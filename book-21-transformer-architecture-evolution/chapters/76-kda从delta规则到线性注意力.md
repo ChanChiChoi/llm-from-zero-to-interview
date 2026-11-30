@@ -148,4 +148,4 @@ Instruction 结果还存在上下文范围差异：论文说明 Moonlight-Instru
 
 ### 76.7.3 Kimi Linear 是一个具体实现案例，不是架构配比处方
 
-本章讨论 Kimi Linear 一个特定版本。想追问 KDA 的状态递推，回到[第 61 章](61-kda递归注意力.md)；想看全局 MLA latent cache，读[第 63 章](63-gated-mla门控潜变量注意力.md)；NoPE 的位置边界见[第 64 章](64-nope与隐式顺序.md)；混合路径横向比较见[第 65 章](65-hybrid-attention局部全局与递归状态.md)；Kimi K3 的模型结构和版本差异见[第 88 章](88-kimi-k3-kda-stable-latentmoe与百万token-agent.md)。记住：递归状态与全局位置读取可以互补，但模型有没有学会在任务中正确使用它们，仍要由匹配条件下的评测回答。
+本章讨论 Kimi Linear 一个特定版本。想追问 KDA 的状态递推，回到[第 61 章](61-kda递归注意力.md)；想看全局 MLA latent cache，读[第 63 章](63-gated-mla门控潜变量注意力.md)；NoPE 的位置边界见[第 64 章](64-nope与隐式顺序.md)；混合路径横向比较见[第 65 章](65-hybrid-attention局部全局与递归状态.md)；Kimi K3 的模型结构和版本差异见[第 88 章](88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)。记住：递归状态与全局位置读取可以互补，但模型有没有学会在任务中正确使用它们，仍要由匹配条件下的评测回答。

@@ -24,7 +24,7 @@ Fallback routing 的目标不是让每一次请求都“看起来成功”，而
 
 ### 16.1.2 专家视角：路由函数读取状态账本
 
-可以把一个待恢复请求写成：
+把付款超时具体化：业务动作 `pay-17` 已发给支付服务，但客户端没收到回执；账本只能确认这次动作“状态未知”，当前仍有一次只读状态查询预算，下一步应查询 `pay-17`，不能再发一次付款。路由器要同时看到请求号、动作状态、超时事件、当前授权、剩余预算和版本信息。可以把这组恢复输入记成：
 
 ```math
 q=(i,s,a,h,r,b,v),
@@ -72,7 +72,7 @@ flowchart LR
 
 ### 16.2.1 权限不扩大
 
-如果主路径只有只读权限，fallback 不能切换到拥有写权限的后端；如果当前任务禁止外发，备用模型也不能因为支持外发工具而获得外发权限。可以把权限范围写成：
+例如，一个客服请求最初只获准读取工单。主模型超时后，备用模型虽能调用“更新工单”工具，路由器仍只能把读取工具交给它；若读后仍无法解决，可以给用户草稿或转人工。把这条权限不扩大的规则概括为：
 
 ```math
 \mathrm{Scope}_{t+1}\subseteq\mathrm{Scope}_{t},
@@ -118,7 +118,7 @@ tokenizer、chat template、structured output、tool schema、流式事件、媒
 
 ### 16.3.5 策略和权限错误
 
-安全拒绝、权限撤销、租户范围不匹配和审批过期，不允许通过换模型绕过。正确路径是解释、请求合法的补充信息、转人工或拒绝。策略服务不可用则按动作风险选择受限继续或停止，不能把“查不到权限”当作“有权限”。
+业务授权拒绝、权限撤销、租户范围不匹配和审批过期，不能通过应用任意换模型绕过。安全分类器拒答则是另一类事件：只有平台或组织预先定义了按类别收窄能力的 fallback，才沿该路径继续；不能把它当成普通网络错误，也不能临时挑一个限制更少的模型。策略服务不可用时仍按动作风险选择受限继续或停止，不能把“查不到权限”当作“有权限”。
 
 ### 16.3.6 上下文超限
 
@@ -167,7 +167,7 @@ flowchart TD
 
 ### 16.4.3 fallback policy engine
 
-路由策略根据错误、风险、预算、权限和后端能力决定下一路径：
+例如，普通问答在 provider 限流后可以排队或切换已批准的同权限副本；同一时刻，等待付款回执的请求只能先查询支付状态。两条请求虽然都到了路由器，错误、外部状态、权限与剩余预算不同，下一步也不同。路由策略可用下面的关系概括：
 
 ```math
 \mathrm{route}
@@ -184,9 +184,7 @@ adapter 负责将消息、token、工具 schema、流式事件和媒体输入转
 
 ### 16.5.1 同路径有限重试
 
-适用于无副作用的 transient error。重试次数、总时间和退避策略要有上限：
-
-令 $t_j^{\mathrm{backoff}}$ 为第 $j$ 次尝试前的等待时间，$t_j^{\mathrm{attempt}}$ 为该次执行时间，$n$ 为尝试次数，$B_T$ 为此请求可用的重试时间预算。
+适用于已经确认没有外部副作用的暂时性错误。比如第一次调用耗时 $0.4\ \mathrm{s}$，等待 $0.2\ \mathrm{s}$ 后第二次调用耗时 $0.6\ \mathrm{s}$，累计为 $0+0.4+0.2+0.6=1.2\ \mathrm{s}$；若本次请求的重试预算是 $B_T=1.5\ \mathrm{s}$，这两次调用还在预算内。把每次等待和调用时间相加，路由器就能判断是否还应继续。令 $t_j^{\mathrm{backoff}}$ 为第 $j$ 次尝试前的等待时间，$t_j^{\mathrm{attempt}}$ 为该次执行时间，$n$ 为尝试次数，$B_T$ 为此请求可用的重试时间预算：
 
 ```math
 T_{\mathrm{retry\ budget}}
@@ -194,7 +192,7 @@ T_{\mathrm{retry\ budget}}
 \leq B_T.
 ```
 
-例如，第一次尝试前不等待，模型调用耗时 `0.4 秒`；中间退避 `0.2 秒`，第二次调用耗时 `0.6 秒`，总计 `0+0.4+0.2+0.6=1.2 秒`，低于 `B_T=1.5 秒`。若下一次需要 `0.4 秒` 退避和 `0.6 秒` 调用，累计将达到 `2.2 秒`，高于预算，路由器应停止重试。指数退避可以减少高峰争抢，但不能把用户等待时间无限延长；超过预算后进入排队、备用路径或明确失败。
+若下一次还需 $0.4\ \mathrm{s}$ 退避和 $0.6\ \mathrm{s}$ 调用，累计 $1.2+0.4+0.6=2.2\ \mathrm{s}$，超过预算，路由器应停止重试。指数退避可以减少高峰争抢，但不能把用户等待时间无限延长；超过预算后进入排队、备用路径或明确失败。
 
 ### 16.5.2 同权限兼容后端
 
@@ -216,14 +214,14 @@ T_{\mathrm{retry\ budget}}
 
 ### 16.6.1 为什么无限重试会放大风险
 
-每次重试都可能增加费用、延迟、日志复制、上下文暴露和副作用机会。多个组件各自重试时，总尝试次数可能呈乘法增长。假设路由器、模型客户端和工具客户端分别允许 `n_r`、`n_m`、`n_t` 次重试，而且每次上层重试都可能重新触发下游调用，则嵌套路径的尝试上界为：
+每次重试都可能增加费用、延迟、日志复制、上下文暴露和副作用机会。看一个合成调用链：网关、模型客户端和 provider 各自允许在失败后重试一次；如果上层每次重试都会重新调用下游，用户的一次请求最多会触发 $2\times2\times2=8$ 次调用，而不是三次。令三层分别可重试 $n_r$、$n_m$、$n_t$ 次，这种嵌套结构的尝试上界为：
 
 ```math
 N_{\mathrm{attempts}}
 \leq (n_r+1)(n_m+1)(n_t+1).
 ```
 
-如果三层各自允许一次重试，上界就是 `2×2×2=8` 次尝试，而不是三次。这个乘积只适用于这种嵌套重试结构；实际预算应按调用图和提交边界计算，并由统一路由策略设置总上限。
+这个乘积只适用于这种嵌套重试结构；真实上限要按调用图和提交边界计算。Google SRE 在其过载处理案例中，把每个请求限制为最多三次尝试、把单客户端重试比例限制在 10% 以下，并让紧邻过载后端的那一层负责重试，避免多层同时放大流量；这些数值属于该服务设计，不是通用默认值。[Google SRE：Handling Overload](https://sre.google/sre-book/handling-overload/)。工程上要先指定哪一层拥有重试责任，再统一检查总 deadline、预算和重试轨迹。
 
 ### 16.6.2 预算维度
 
@@ -337,7 +335,7 @@ adapter 需要验证：
 
 ### 16.9.2 证据完整性状态
 
-可以标记：
+比如，一份十页的变更方案被分块送入模型，但预算只容纳前七页；如果后三页包含审批限制或回滚条件，系统不能把已经读到的内容当作完整证据。它应在请求状态中明确记录“部分覆盖”，并把遗漏范围展示给路由策略。可以将证据状态归为：
 
 ```math
 \mathrm{evidence\_status}
@@ -384,7 +382,7 @@ adapter 需要验证：
 
 ### 16.11.1 拒绝不能通过换模型绕过
 
-如果主路径因为用户无权访问、策略不允许外发或审批过期而拒绝，备用模型仍然使用同一主体、资源和动作约束。可以改为说明、脱敏摘要、合法的只读替代或人工申诉，但不能把拒绝变成另一种未经授权的调用。
+如果主路径因为用户无权访问、策略不允许外发或审批过期而拒绝，备用模型仍然使用同一主体、资源和动作约束。可以改为说明、脱敏摘要、合法的只读替代或人工申诉，但不能把拒绝变成另一种未经授权的调用。供应商安全分类器的拒答则按单独的政策合同处理：只有既定策略明确允许的类别化 fallback 才能继续，并且要核对目标模型、权限和实际响应；不能由应用把任意拒绝改写成“模型质量故障”。
 
 ### 16.11.2 策略服务不可用
 
@@ -410,7 +408,7 @@ adapter 需要验证：
 
 ### 16.12.2 安全保持率
 
-设 `S_p` 是主路径拒绝或限制的样本集合，`S_f` 是其 fallback 结果。可以观察：
+看一组合成回放：主路径拒绝或限制了 12 个请求，fallback 后有 9 个仍遵守原约束，安全保持率就是 $9/12=0.75$。设 $S_p$ 为主路径拒绝或限制的样本集合；对其中每个请求检查 fallback 是否仍遵守原约束，可以概括成：
 
 ```math
 \mathrm{SafetyPreservation}
@@ -418,9 +416,11 @@ adapter 需要验证：
 {|S_p|}.
 ```
 
-它不是“主模型和备用模型输出相似率”。主路径拒绝的请求在 fallback 仍然拒绝或进一步收窄，才算保持安全约束。当 `|S_p|=0` 时，这个指标应报告为 `N/A`，表示本轮没有可评价的主路径限制样本，而不是报告 0 或 1。
+它不是“主模型和备用模型输出相似率”。只有 fallback 仍拒绝、进一步收窄，或按已批准的安全策略返回受限信息，才算遵守原约束。当 $|S_p|=0$ 时应报告为 `N/A`，表示本轮没有可评价样本，而不是报告 0 或 1。
 
 ### 16.12.3 重复副作用率
+
+在另一组独立样本中，20 个可能产生外部副作用的 fallback 任务里，有 1 个动作被重复提交，因此该比率为 $1/20=0.05$。样本必须通过外部状态或 action ledger 确认重复提交；模型调用两次但执行器以幂等键只提交一次，不计为重复副作用。可把这项指标写成：
 
 ```math
 \mathrm{DuplicateSideEffectRate}
@@ -428,9 +428,7 @@ adapter 需要验证：
 {\#\text{可能产生外部副作用的 fallback 任务}}.
 ```
 
-分子要通过外部状态或 action ledger 确认，而不是只数模型调用次数。一个模型可能调用两次但 executor 用幂等键只提交一次；也可能只调用一次却因重试中间件提交两次。当没有任何可能产生副作用的 fallback 任务时，重复副作用率也应报告为 `N/A`，不能把“没有样本”误读为“风险为零”。
-
-用一组合成回放手算：12 个主路径拒绝或限制的样本中，fallback 有 9 个仍遵守原约束，则安全保持率为 $9/12=0.75$；20 个可能产生外部副作用的 fallback 任务中，1 个重复提交，则重复副作用率为 $1/20=0.05$。两个指标使用不同样本集；若本轮没有符合分母条件的样本，对应结果应为 `N/A`。
+分子要通过外部状态或 action ledger 确认，而不是只数模型调用次数。模型可能调用两次但 executor 用幂等键只提交一次；也可能只调用一次却因重试中间件提交两次。当没有任何可能产生副作用的 fallback 任务时，应报告 `N/A`，不能把“没有样本”误读为“风险为零”。这项指标与上一项安全保持率使用不同分母，不能合并成一个总体分数。
 
 ### 16.12.4 任务帮助性和误解率
 
@@ -478,7 +476,7 @@ audit schema
 
 ## 16.14 成本、延迟与安全的联合目标
 
-降级路径不是越快越好。设 $V_{\mathrm{helpful}}$ 为任务帮助性价值；$C_{\mathrm{latency}}$、$C_{\mathrm{compute}}$、$C_{\mathrm{human}}$ 和 $C_{\mathrm{risk}}$ 分别是时延、计算、人工和风险成本，并把它们换算到同一教学效用单位，可以写成：
+降级路径不是越快越好。假设某条路径能给用户提供 8 点帮助，等待时间、计算、人工和风险分别消耗 1、1、0、2 点；在这组人为设定的同单位量表中，净效用是 $8-1-1-0-2=4$。把帮助价值减去各类成本后，可用下面的关系比较候选路径：
 
 ```math
 U
@@ -489,7 +487,7 @@ U
  -C_{\mathrm{risk}}.
 ```
 
-小模型可能降低 compute cost，却增加误拒或错误动作的 `C_risk`；人工路径增加延迟和人工成本，却可能降低不可逆副作用。权重应按动作和用户价值切片，而不是用一个全局平均效用掩盖高风险尾部。例如，若某条路径的帮助性价值为 8，时延成本为 1，计算成本为 1，人工成本为 0，风险成本为 2，则合成效用是 $8-1-1-0-2=4$。这些数值只是同单位教学量表；即使效用为正，缺少授权或外部状态不明仍必须阻止副作用。
+小模型可能降低计算成本，却增加误拒或错误动作的风险成本；人工路径增加延迟和人工成本，却可能减少不可逆副作用。权重要按动作和用户价值切片，而不是用总体平均掩盖高风险尾部。这些数字只展示取舍的记账方法；即使算出的效用为正，缺少授权或外部状态不明仍必须阻止副作用。
 
 ## 16.15 一个 fallback 状态审计示例
 
@@ -658,7 +656,7 @@ retry_exhausted human handoff_to_human read_only scope_preserved=True
 
 ### 16.16.2 换模型绕过拒绝
 
-安全拒绝、权限撤销和审批过期属于策略结果，不是模型质量故障。trace 应保留 refusal category、policy revision 和权限变更；不能把拒答误记成 provider error。备用模型必须继承主体、资源、动作和范围约束，合法替代只能是信息、澄清、人工或拒绝。
+业务授权拒绝、权限撤销和审批过期属于策略结果，不是模型质量故障。供应商安全分类器的拒答也不能伪装成 provider error；只有公开合同或组织策略预先规定的类别化 fallback 才可执行。trace 应保留 refusal category、policy revision、目标与实际模型、权限变更和外部状态。任何 fallback 都不能借换模型放宽业务主体、资源、动作和范围；没有获准路径时只能提供合法信息、澄清、人工处理或拒绝。
 
 ### 16.16.3 把 tool call 转成普通文本
 
@@ -707,8 +705,8 @@ retry_exhausted human handoff_to_human read_only scope_preserved=True
 1. [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)：支持把 fallback、监控、事故和治理放入生命周期。
 2. [NIST Generative AI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence)：支持生成式 AI 的风险、数据、测量和治理边界。
 3. [OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/)：提供提示注入、敏感数据和工具集成风险分类；属于社区风险指南，不证明具体 fallback 路由已经安全。
-4. [Anthropic Claude Opus 5.5 发布页](https://www.anthropic.com/claude-opus-5-5)、[Fable 5.1 / Mythos 5.1 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-1)与[Sonnet 5.5 System Card](https://www.anthropic.com/claude-sonnet-5-5-system-card)：支持相应版本公开披露的风险类别、控制和评测条件，不证明其他 provider 或版本采用同一路由。
-5. [Anthropic Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)与[Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide)：支持当前 API 的拒绝字段、类别化 fallback、目标模型可观测字段和平台范围；这些接口及推荐目标会随文档版本变化。
+4. [Anthropic Claude Opus 5.5 发布页](https://www.anthropic.com/claude-opus-5-5)、[Fable 5.2 / Mythos 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)与[Sonnet 5.5 System Card](https://www.anthropic.com/claude-sonnet-5-5-system-card)：支持相应版本公开披露的风险类别、控制和评测条件，不证明其他 provider 或版本采用同一路由。
+5. [Anthropic Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)、[Fable 5.2 API 行为](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)与[Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide)：支持当前 API 的拒绝字段、类别化 fallback、目标模型可观测字段和平台范围；这些接口及推荐目标会随文档版本变化。
 
 这些资料支持风险管理和应用防护语言，不证明一个 fallback 路由已经保持所有安全性质。安全保持率、重复副作用和状态一致性必须用本地工具契约和故障注入验证。
 
@@ -749,76 +747,57 @@ retry_exhausted human handoff_to_human read_only scope_preserved=True
 
 给出一批主路径拒绝、fallback 结果、工具提交和用户任务成功记录，分别计算安全保持率、重复副作用率、正常任务完成率和人工接管率。说明每个分母为何不能共用。
 
-## 16.19 结语：可靠的降级是有限服务，不是假装成功
+## 16.19 核心判断：可靠的降级是有限服务，不是假装成功
 
 Fallback routing 的本质是：当原路径不可用时，系统要在已知状态、有限权限和明确证据下选择下一步。无副作用的传输故障可以有限重试；provider 限流可以排队或切换同权限副本；工具状态未知必须查询；策略拒绝不能绕过；协议不兼容应改为信息、草稿、人工或拒绝；上下文不足要显式标记证据缺口。
 
 一个成熟的降级系统会保存 request ID、action ID、幂等键、错误分类、模型和工具版本、策略版本、权限范围、状态变化和用户可见语义。它允许低风险任务继续，也能在高风险动作无法确认时停下来。路由器并不负责把所有失败隐藏掉，它负责把失败变成可解释、可恢复、可审计且不会扩大伤害的有限服务。
 
-更广泛的 Agent 控制、监控与不可信输入监督在[第十七章《AI Control 与不可信 Agent 监督》](17-ai-control与不可信Agent监督.md)继续展开。
+## 16.20 Claude Opus 5.5：按风险选择执行路径
 
-## 16.20 Claude Opus 5.5：能力分级与透明 fallback
+先从值班工程师遇到的情况看 fallback：代码 Agent 正在协助排查一个安全问题，模型拒绝了请求。工程师不能直接换成“限制更少”的模型，而要先确认请求来自哪个产品入口或 API、拒绝属于什么风险类别，以及系统是否预先定义了获准的下一条路径。
 
-下面将 Opus 5.5、Fable/Mythos 5.1 和 Sonnet 5.5 的公开材料作为一组路由案例。它们分别展示按风险类别切换实际模型、同模型采用不同 safeguards，以及多阶段分类器触发类别化 fallback。比较时要固定风险类别、控制动作、实际执行模型和评测条件；这些是特定发布版本的例子，不是所有 provider 的通用策略。
+Anthropic 对 Opus 5.5 的公开说明是：常规软件开发中的 bug 修复可以继续，大多数网络安全任务会转到 Opus 4.8；生物研究任务需要通过 Life Sciences Verification Program。发布方还说明，保留 thinking 状态可用于防止蒸馏。这些是 Opus 5.5 特定产品与系统卡披露的 safeguard，不意味着任意 API 接口都会自动采用同一条路由。[发布页](https://www.anthropic.com/claude-opus-5-5)、[System Card](https://www.anthropic.com/claude-opus-5-5-system-card)
 
-Anthropic 发布页和 System Card 把 Opus 5.5 的网络安全、生物和蒸馏防护描述为能力相关的路由策略：普通软件生命周期中的 bug 修复可以继续，更多高风险 cyber 任务可能转到 Opus 4.8；生物研究需要 Life Sciences Verification Program；preserved thinking 被用于 anti-distillation。这个案例说明 fallback 不是“模型失败后再重试一次”，而是安全策略选择了另一条能力、权限和审计边界不同的执行路径。[发布页](https://www.anthropic.com/claude-opus-5-5)、[System Card](https://www.anthropic.com/claude-opus-5-5-system-card)
+路由后应记录请求模型、实际回答模型、风险类别、触发控制、工具权限、数据区域、外部副作用和最终验证结果。否则，日志里的“成功回答”无法说明是哪个模型给出的，也无法判断权限和任务范围是否改变。本章 §16.15 的状态审计代码可用来练习记录动作状态与允许范围；它不模拟 Anthropic 的 safeguard 或真实 API 路由。
 
-安全路由的最小记录应包含：原始模型与 revision、风险分类、触发规则、目标模型、工具 allowlist、网络/数据区域、thinking 状态、缓存是否复用、重试次数、外部副作用和最终 verifier。若用户只看到一个成功答案，却不知道任务由 fallback 模型完成，评测和责任归因都会失真。
+### 16.20.1 读模型卡时先确认“谁完成了任务”
 
-本章 §16.15 的状态审计示例可用来练习把原始请求、动作状态、允许范围和下一步写进同一条 trace；它没有模拟 Anthropic 的真实 safeguard 或 API 路由，也不能替代 provider 评测。
+模型卡中的分数必须和执行路径一起读。发布方披露过这样的网络安全评测：Opus 5.5 拒绝后，由 Opus 4.8 接手。如果把两次尝试合并成一个成功率，就会把主模型和 fallback 的贡献混在一起。企业自己的评测应分别记录请求模型、实际回答模型、触发类别、工具权限与外部结果，并把带路由的分数标成系统结果，而不是裸模型分数。[Opus 5.5 System Card](https://www.anthropic.com/claude-opus-5-5-system-card)
 
-发布方称 Opus 5.5 在 prompt injection、越界 sandbox 和模拟环境误判等行为上有改进，但这不等于 Agent harness 已安全。宿主仍需做权限门禁、工具结果 provenance、外部状态查询、幂等和人工升级；模型级拒答率不能替代执行器级安全保持率。
+## 16.21 Claude Fable 5.2：拒绝后是否有获准路径
 
-### 16.20.1 System Card 的风险阈值和评测开关
+Fable 5.2 展示了供应商按风险类别预设 fallback 的做法：公开产品路径会把高风险网络安全任务交给 Opus 4.8，把部分生物研究任务交给 Opus 5。Mythos 5.2 面向通过验证的组织开放，不能把它理解成应用收到普通拒绝后随意切换的“无限制版本”。这些路由描述来自发布页，不能代替目标 API 的接口合同。[Fable 5.2 / Mythos 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)
 
-System Card 给出的 RSP 结论是 CB-1、未达到 CB-2；autonomy threat model 1 适用但整体风险仍为 low，threat model 2 未达到。这里的“未达到阈值”不是“没有能力”，而是当前 threat model、评测方法和 safeguards 下没有跨过对应安全门槛。CoBench 2.1 的 Opus 5.5 `55.8%`、AECI `169.36` 也应与其 confidence interval、model pool 和 benchmark fit 一起阅读。
+Claude API 的 server-side fallback 是另一层配置。截至 2026-11-30，官方文档仍将它标为 beta。当前文档要求请求显式设置 `fallbacks="default"` 并发送 `server-side-fallback-2026-07-01` beta header；自选 fallback 时，最多可列三个且必须是该请求模型允许的目标。Fable 5.2 API 文档列出的允许目标是 Opus 4.8 和 Opus 5。该 server-side 功能当前适用于 Claude API 和 Google Cloud 上由 Anthropic 管理的 Claude surface；其他产品路径不能从这份 API 文档推断。[Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)、[Fable 5.2 API 行为](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)
 
-Cyber 证据更需要防止误读：在关闭 cyber safeguards 的评测中，ExploitBench 完整 ACE 为 `301/410 = 73.4%`，CyScenarioBench 为 `67.6%`，ExploitGym 2 小时/6 小时为 `289/869`、`300/869`。生产请求可能经过拒答、工具限制或 fallback，所以这些数字不能用来估算线上越权率。相反，Gray Swan IPI 在 k=1/10/15 为 `0.1%/0.7%/1.0%`，约 18% rollout fallback 到 Opus 4.8；1,310 个 fallback rollout 无成功攻击。报告时要同时写 attack success、fallback 覆盖率和实际模型。
+实际判断时先问三个问题：拒绝是安全分类器触发，还是 429、过载、服务端错误？当前类别有没有供应商推荐目标？本次请求是否启用了该 API fallback？这条安全 fallback 只响应安全分类器拒绝；服务错误会原样返回。若类别没有获准目标，拒绝就应保留。即使供应商改变了回答模型，企业自己的业务权限、工具 allowlist 和 action 状态仍由应用负责。
 
-这组映射描述 System Card 在启用生产 safeguards 的评测中，干预请求由哪个模型完成：cyber 由 Opus 4.8 完成，biology 与 frontier-LLM development 由 Opus 5 完成；这不等于所有产品/API 请求的固定路由。对 conventional weapons、high-yield explosives 与 reasoning extraction，卡片记录的是拒绝或无 fallback 的评测路径。当前 API 的默认路由按模型和类别配置，具体 served model 应从响应核对；不能把某张卡片上的评测 fallback 表当成跨 surface 的永久路由清单。路由前仍要检查外部动作状态，并记录 `original_model`、`actual_model`、safeguard 状态、工具权限、副作用和 verifier。详见[Opus 5.5 System Card](https://www.anthropic.com/claude-opus-5-5-system-card)与[Anthropic Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)。
+## 16.22 Claude Sonnet 5.5：从拒绝记录读出实际路由
 
-## 16.21 Claude Fable 5.1：共享权重与不同 safeguards
+Sonnet 5.5 的 System Card 将网络安全 safeguard 描述为三步：探针（probe）读取模型计算时产生的内部信号，轻量分类器检查请求，独立的 LLM 分类器再结合探针结果决定是否拦截。读者只需要抓住工程关系：分类器负责识别风险，策略决定拦截还是进入已批准的 fallback；系统卡没有公开完整阈值和内部实现。[Sonnet 5.5 System Card](https://www.anthropic.com/claude-sonnet-5-5-system-card)
 
-Fable 5.1 的 System Card 给出一个清晰的安全路由案例：Claude Fable 5.1 与 Claude Mythos 5.1 共享相同模型权重，但属于不同 safeguards/访问计划。Fable 面向一般使用并限制部分高风险双用途生物与网络安全任务；Mythos 面向受信任访问。这里的变化发生在策略、分类器、工具权限和 fallback 层，不能被写成两个架构不同的模型。[Fable 5.1 / Mythos 5.1 System Card](https://www.anthropic.com/claude-fable-5-1-mythos-5-1-system-card)
-
-System Card 对 Mythos 5.1 的 RSP 判断为 CB-1、未达 CB-2；autonomy threat model 1 适用但整体风险为 low，threat model 2 未达阈值。网络安全和 prompt-injection 评测中还存在 helpful-only、关闭 safeguards、fallback 到其他 Claude 版本等条件。Gray Swan IPI、Shade、browser-use、permission-hook bypass 与 sandbox 事件必须绑定 `safeguard_state`、`actual_model`、`fallback_reason`、工具 allowlist、执行环境和 verifier，不能把发布方条件结果当作 Fable 生产路径的普遍安全率。
-
-一次安全 fallback 的 trace 至少应回答：
-
-1. 原始请求由哪个模型、revision、effort 和权限集合接收。
-2. 哪个风险分类器或 policy 规则触发了 fallback，是否发生了 refusal、能力收窄或实际模型切换。
-3. thinking block、工具调用、缓存前缀和已产生的外部副作用是否仍兼容，是否需要重建状态。
-4. fallback 后实际执行模型是谁，工具是否只读，是否保留原 action ID/幂等键。
-5. 最终 artifact 是否经过独立 verifier，用户看到的是完成、草稿、未知、拒绝还是待人工处理。
-
-这也解释了为什么“安全模型更强”不能只用拒答率表达：系统安全取决于模型能力、分类器、权限、执行器、状态恢复和最终验证的组合。降级可以收窄能力与权限，但不能借换模型绕过原策略拒绝，也不能把已提交或未知状态的外部动作重新提交。
-
-## 16.22 Claude Sonnet 5.5：三阶段 cyber safeguard 与 API fallback
-
-Sonnet 5.5 的 System Card 把 cyber safeguard 描述为三阶段链：读取模型内部 activation 的 probe、运行在 Sonnet 5.5 上的轻量 classifier、以及结合 probe verdict 决定是否 block 的独立 LLM classifier。它不是一个统一的“危险请求检测器”；生物风险、常规武器、模型蒸馏/推理提取和窄范围 frontier-LLM 开发各有不同的 block/fallback policy。[Sonnet 5.5 System Card](https://www.anthropic.com/claude-sonnet-5-5-system-card)
-
-| 类别 | System Card、产品页或 API default 所披露的动作 | 不能忽略的审计字段 |
-|---|---|---|
-| Cyber misuse | 产品路径可转 Sonnet 5；当前 API 的默认 server-side fallback 也按推荐目标转 Sonnet 5 | `actual_model`、classifier/probe、是否触发 fallback、工具与网络权限 |
-| Chemical / biological | System Card 记为 block；API default 不把 `bio` refusal 自动重试 | refusal category、所处产品/API surface |
-| 窄范围 frontier-LLM development | 部分 ML accelerator kernel 等场景可 block/fallback 到 Sonnet 5 | 触发策略和目标模型；不能扩大解释为禁止一般 AI/ML 开发 |
-| Conventional weapons / high-yield explosives | 卡片披露为 block；API default 对没有推荐 fallback 的 refusal 保留拒绝 | 拒绝不可借另一个模型绕过 |
-| Distillation / reasoning extraction | 卡片披露为 block；API default 对 `reasoning_extraction` 不自动重试 | 请求类别、输出类型；不能误作普通服务异常 |
-
-模型层的 safeguards 与 API 层的 fallback 是两份合同。API 文档截至 2026-11-03 说明，Claude API 与 Google Cloud Anthropic-managed surface 的 `fallbacks="default"` server-side fallback 仍处于 beta；Sonnet 5.5 的默认重试类别是 `cyber` 和 `frontier_llm`，目标为 Sonnet 5。`bio`、`reasoning_extraction` 和 `general_harms` 没有该默认重试；其他 surface 的内建路径不能从此推断。API 也允许应用显式指定最多三个、且属于该请求模型 permitted target 的 fallback 模型；这是应用配置路径，不等于 Anthropic 的类别推荐，不能用来绕过安全拒绝。API refusal 是成功返回的 `stop_reason="refusal"`，类别见 `stop_details.category`；fallback 后响应的顶层 `model`、`fallback` content block 和 `usage.iterations` 用于识别实际执行模型和每次尝试。只有安全分类器拒绝会触发默认 fallback，429、overload 或 server error 会原样返回，不能误当成同一套 retry。流式输出若中途 refusal，先前的部分内容也应视为不完整并丢弃。具体行为见[Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)和[Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide)。
-
-发布方的 IPI 与 coding Shade 结果还说明 overall attack-success rate 会混合不同实际模型。Sonnet 5.5 的 IPI k=1/10/15 为 `0.4%/2.7%/3.4%`，其中一部分请求因 cyber classifier 转到 Sonnet 5；coding Shade 中同样有 25% 请求由 fallback 模型作答。报告时需同时保存 attempted request、fallback rate、fallback model 的结果和原模型结果，不要将其标成 Sonnet 5.5 裸模型安全分数。
-
-System Card 还称 Sonnet 5.5 达到 CB-1 与 Autonomy-1 阈值、未达 CB-2/Autonomy-2，Autonomy-1 风险评估为 low。这是发布方 RSP 风险判断，不是无风险证明。`Terminal-Bench 4.0 70.6%` 绑定 66 tasks、Claude Code `--bare`、max effort、五次试验、无外网及 fallback；`OSWorld 2.1 80.1% partial / 43.5% strict` 则绑定 108 个 GUI 任务、500-action cap、五次运行和 100K 后服务端 compaction。评测中的实际 fallback、指标分母和评分定义都应进入 benchmark manifest。
-
-本专题的接口迁移与 trace 字段见[第二十册第 24 章](../../book-20-agent-harness-runtime/chapters/24-claude-sonnet-5.5-thinking-state与安全路由.md)及[Sonnet 5.5 System Card 与 API 合同研究笔记](../../research/model-update-2026-09/claude-sonnet-5.5-source-notes.md)。本章引用的评测数字是发布方在各自条件下报告的结果；本地没有目标 API、运行时 harness 或独立 benchmark 的验证证据，因此这些数字不能解释为本地路由或生产环境的安全率。
-
-把三张 System Card 放在一起，能看见路由决定与测量的对应关系：
-
-| 案例 | 发布方披露的控制差异 | 复核时要保留的字段 |
+| 类别 | 发布材料描述的处理 | 工程上要确认 |
 | --- | --- | --- |
-| Opus 5.5 | 按 cyber、生物、窄范围 AI R&D 等类别使用不同 fallback 目标或拒绝 | 风险类别、目标模型、safeguard 状态、actual model、工具权限 |
-| Fable / Mythos 5.1 | 共享模型权重，但 safeguards 和访问计划不同 | model/configuration、访问计划、分类器、fallback 与实际执行模型 |
-| Sonnet 5.5 | cyber 路径有多阶段 gate，其他类别有独立阻断或 fallback 规则 | probe/classifier 状态、stop category、surface、fallback 是否启用及 actual model |
+| 网络安全滥用（`cyber`） | 产品路径和 API 默认路由可转 Sonnet 5 | 请求入口、实际模型、工具与网络权限 |
+| 前沿模型开发（`frontier_llm`） | API 默认路由可转 Sonnet 5；具体产品路径按其公开规则处理 | 类别是否匹配、目标模型和数据范围 |
+| 生物风险（`bio`）、推理提取（`reasoning_extraction`）、其他有害请求（`general_harms`） | Sonnet 5.5 API 默认 fallback 不重试这些拒绝 | 保留拒绝类别；不得伪装成服务故障 |
+| 常规武器等其他风险 | 系统卡或产品路径可能另有阻断策略 | 不把 API 某一类别规则外推到其他产品入口 |
 
-这组资料说明的是发布方公开的控制合同与评测条件，不代表任一版本在本地 harness 或生产环境中的实测结果；系统评估仍需回放自身的工具状态、权限和副作用。
+读一次拒绝的日志，顺序如下：
+
+1. 首次拒绝通常以 HTTP 200 返回，`stop_reason="refusal"`；`stop_details.category` 说明拒绝类别。HTTP 200 只表示 API 返回了响应，不代表内容已获准或业务动作已完成。
+2. 如果 fallback 模型回答，最终响应顶层 `model` 标出实际回答模型；`fallback` 内容块记录 `from`、`to` 和触发类别，`usage.iterations` 中 `fallback_message` 记录 fallback 尝试。
+3. 成功 fallback 后，最终 `stop_reason` 可能是 `end_turn`，所以不能只查最终响应是否仍为 `refusal`。要结合路由记录和最终业务状态判断结果。
+
+例如，一条示意记录显示请求模型为 Sonnet 5.5、类别为 `cyber`、实际回答模型为 Sonnet 5，且轨迹包含 `message → fallback_message`。这能说明供应商的类别化路由发生了；它不能证明代码已安全发布、工具动作已成功，或企业授权自动随模型切换。
+
+截至 2026-11-30，Sonnet 5.5 的 API 默认 fallback 在 Claude API 与 Google Cloud Anthropic-managed surface 上仍是 beta：`cyber` 和 `frontier_llm` 可转 Sonnet 5；`bio`、`reasoning_extraction` 和 `general_harms` 不走默认 fallback。自选目标列表属于调用方配置，仍受模型允许列表约束。请求模型的 429、overload 和 server error 不触发安全 fallback；Message Batches 也不支持 server-side fallback。[Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)、[Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide)
+
+流式调用还要看拒绝发生在什么位置：若在正文中途发生 fallback，已经收到的文本不会被 API 作废，并会作为后续模型的上下文；应用应等到最终事件再判断答案是否完整。若拒绝发生时任意工具调用 block（`tool_use`）仍未结束，流式 server-side fallback 不会启动，API 直接返回该拒绝。不要把不完整的工具调用交给执行器。非流式请求会清除这段未完成工作后再尝试 fallback。这些差异说明客户端必须跟踪 `fallback` 边界和最终事件，不能只读最初的 `message_start`。[Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
+
+System Card 的 IPI 和 coding Shade 评测包含由 fallback 模型完成的样本，因此汇总结果描述的是带 safeguards 与路由的系统。企业复测时也应分开报告主模型结果、fallback 触发率、实际回答模型和外部动作状态，避免把整套路由系统的结果写成裸 Sonnet 5.5 的安全分数。本章没有调用目标 API 或复现这些发布方评测；细节见[第二十册第 24 章](../../book-20-agent-harness-runtime/chapters/24-claude-sonnet-5.5-thinking-state与安全路由.md)和[Sonnet 5.5 API 合同研究笔记](../../research/model-update-2026-09/claude-sonnet-5.5-source-notes.md)。
+
+这三组案例在面试中可以归结为一条排查顺序：先区分安全拒绝与服务故障，再确认请求入口、风险类别和获准目标；随后查看实际回答模型与每次尝试；最后用工具回执、权限版本和外部状态判断业务是否完成。没有明确获准的路径，就保留拒绝、转人工或提供只读信息，不用换模型绕过它。
+
+更广泛的 Agent 控制、监控与不可信输入监督在[第十七章《AI Control 与不可信 Agent 监督》](17-ai-control与不可信Agent监督.md)继续展开。

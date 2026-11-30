@@ -1,761 +1,255 @@
-# Qwen3.8：QSA、Gated Residual、N-gram Embedding 与 Muon
+# 第八十三章 Qwen3.8-Flash-Next：QSA、Gated Residual、N-gram Embedding 与 Muon
 
-> 架构与报告资料核验：2026-09-14；Serving/runtime 源码补证：2026-09-24。Qwen3.8 的候选发现来自 [Artificial Analysis](https://artificialanalysis.ai/zh) 的具体模型页面；DataCurve DeepSWE 快照只检出 Qwen3.8 Max。模型规格主要来自 [Qwen3.8-27B 模型卡](https://huggingface.co/Qwen/Qwen3.8-27B)、[Qwen3.8-2.4T-A95B 模型卡](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B)、[Qwen3.8-Flash-Next 模型卡](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) 和 [Flash-Next 技术报告](https://github.com/QwenLM/Qwen3.8-Flash-Next/blob/main/tech_report.pdf)。报告 benchmark、kernel speedup、稳定性和训练效率数字均属于发布方自报。
+> 本章讨论 Qwen3.8-Flash-Next 这一开放权重 checkpoint 的内部架构与作者报告。它被 Qwen 官方称为 Qwen4 架构的早期预览；本章不把托管版 Qwen3.8-Flash、相邻型号或 serving runtime 当作同一证据对象。读者应能从固定配置重建信息流，并判断结构机制、训练选择和实验结论各自能支持什么。技术报告以 [Qwen Team 的 arXiv v1](https://arxiv.org/html/2608.30320v1) 为主，模型规格以 [固定 revision 模型卡](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/812d96e10a0dd82b69d749e68693698cf6c36daa/README.md) 与[固定配置](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/config.json)为准。
 
-## 83.1 先从一个长任务场景开始
+## 83.1 模型身份：一次架构预览，不等于整个 Qwen3.8 家族
 
-设想一个 coding Agent 要处理一个接近百万 token 的代码仓库：它先扫描目录，修改配置，运行测试，再回到很早出现的接口定义。模型要解决两个相互冲突的问题：
+开始讨论架构前，先固定对象：Qwen3.8-Flash-Next 是一个开放权重、多模态、稀疏 MoE checkpoint。官方把它称作 Qwen4 架构的早期预览；同一发布页还区分基于 Flash-Next、带有额外生产特性的托管版 Qwen3.8-Flash。名称相近不意味着两者公开了相同权重、配置或执行路径。本节用模型卡、配置和技术报告建立结构账目，后面所有结论都要回到这个对象和相应来源版本。
 
-1. 每个新 token 都保留全部历史，检索最精确，但 prefill 的注意力计算、KV 读取和服务延迟会随上下文迅速变重。
-2. 把历史压缩成固定状态，解码便宜，但某个早期变量名、错误堆栈或工具结果可能无法被精确取回。
+### 83.1.1 Flash-Next checkpoint 与托管模型的身份边界
 
-Qwen3.8 的架构线索可以看成一组互补动作：Gated DeltaNet（GDN）把大部分前缀压缩成递归状态；QSA 用轻量索引器挑出少量重要上下文；Gated Residual（GR）让网络沿深度保留多条不同历史；N-gram Embedding 在主干之外增加容量；Muon 与 AdamW 的分工则让这些结构能够在更大的 batch 和 learning rate 下训练。
+模型卡将 Flash-Next 描述为可下载的 checkpoint，并将 Qwen3.8-Flash 描述为基于它、带额外生产特性的托管版本。托管产品的默认上下文、工具能力、请求参数或线上延迟，不能反向证明 checkpoint 内部的架构；其他 Qwen3.8 型号的结构也不能仅凭家族名称迁移到 Flash-Next。本章只在这项身份区分影响结构判断时提及相邻对象，不把产品接口扩展为本章主题。
 
-这几项不是五个互不相关的名词。它们共同回答“容量放在哪里、历史如何保留、训练如何稳定、服务如何付费”四个问题。
+### 83.1.2 主干、N-gram 表、MTP 与激活参数分别计账
 
-## 83.2 榜单锚点与模型家族边界
+固定模型卡列出约 125B 主模型参数、每 token 约 6B 激活参数、额外约 51B N-gram embedding 参数和约 4B MTP 参数。把后三项与主干相加可得到一个约 180B 的权重规模账目，但这只是把卡片列出的参数项相加，不能替代统一口径的驻留内存统计。N-gram 表按地址稀疏查取，MTP 是辅助预测模块；它们都不能简单并入每 token 的主干激活参数。权重 dtype、分片和表放置方式还会改变实际存储与带宽需求（见[固定 revision 模型卡](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/812d96e10a0dd82b69d749e68693698cf6c36daa/README.md)）。
 
-### 83.2.1 发现证据不能代替官方规格
+### 83.1.3 静态层布局与 QSA 训练阶段转换
 
-本轮具体 Artificial Analysis 页面和榜单日期是：
+模型卡给出的最终布局是每四层三层 GDN/linear-attention 加一层 QSA，共 48 层；每个 token-mixing 子层后接 MoE。技术报告补充了训练过程：初始混合结构中的全注意力槽，在继续预训练阶段被 QSA 替换。因而“配置中有 full-attention 槽”与“最终模型使用 QSA”描述的是阶段转换和最终结构的不同侧面，不是相互矛盾的两个静态规格。后文会把 GDN 的递归状态路径、QSA 的显式历史读取和每层的专家计算分开追踪（见[技术报告 v1](https://arxiv.org/html/2608.30320v1)）。
 
-| 版本 | Artificial Analysis 记录 | DataCurve DeepSWE | 核验后的公开形态 |
-|---|---:|---|---|
-| Qwen3.8 Max | 2026-08-03 | 有 `qwen3.8-max` 条目 | Qwen Cloud hosted version；官方模型卡说明它基于 A95B |
-| Qwen3.8 2.4T A95B | 2026-08-12 | 本地快照未检出 | 开源 text-only MoE checkpoint |
-| Qwen3.8 27B | 2026-08-14 | 本地快照未检出 | 开源 dense native vision-language checkpoint |
-| Qwen3.8-Flash-Next | 2026-08-26 | 本地快照未检出 | 开源实验性架构预览，官方称面向 Qwen4 的早期路线 |
+## 83.2 GDN 与周期性显式检索：混合 token mixing 的分工
 
-`xhigh`、`medium`、`low` 和 `Non-reasoning` 是评测/请求配置，不是自动新增的基础模型。反过来，Cloud 页面也不能被写成一个下载到本地的独立权重版本。
+GDN 和显式注意力回答的是两个不同问题：前者把已经读过的前缀压入固定大小、随 token 更新的递归状态；后者保留对特定历史位置的直接内容寻址。固定状态能降低序列增长带来的状态负担，却不保证能无损找回任意早期 token。Flash-Next 以三层 GDN 配一层 QSA，保留两种路径。通用 Gated DeltaNet 递推已由第 62 章主讲，这里只唤回理解本模型混合布局所需的差别。
 
-### 83.2.2 一张规格表
+### 83.2.1 GDN 将历史压入可更新的固定状态
 
-| 版本 | 规模 | 层与 token mixing | 专家/额外容量 | 上下文和模态 |
-|---|---|---|---|---|
-| 27B | 27B dense | 64 层；每 4 层 3 GDN + 1 Gated Attention | 无 MoE；MTP 多步训练 | 原生 262,144，约可扩展到 1M；图像、视频 |
-| 2.4T-A95B | 2.4T total、95B active | 92 层；每 4 层 3 GDN + 1 Gated Attention | 512 experts，10 routed + 1 shared | 原生 262,144，约可扩展到 1.01M；text-only |
-| Flash-Next | 主模型 125B、6B/token active；另有 51B N-gram、4B MTP | 48 层；每 4 层 3 GDN + 1 QSA | 512 experts，10 routed + 1 shared；4 branch GR | 原生 262,144，约可扩展到 1M；视觉 |
+可以把单个 head 的 GDN 状态看作一张小型关联表：key 指向一个方向，value 是沿该方向保存的信息。每步先按内容衰减旧状态，再检查当前 key 从旧状态读出的 value 与实际 value 相差多少，最后沿当前 key 的方向写入这份误差。query 随后从新状态读出结果。这样，历史被反复折叠到固定形状状态中，而不再为每个过去 token 保留一行 K/V。
 
-27B 的 hidden size 为 5120，A95B 为 8192，Flash-Next 为 2560。这里的 active parameters 是模型卡或报告的口径，不等于单卡显存、严格 FLOPs 或端到端 tokens/s。下文所有资源计算都把 total weights、active compute、cache、通信和额外 table 分开。
+如果连续输入两个相近 key，第二次写入会修正该方向上已有的关联，不是无条件追加一份完整 outer product。这种内容相关的擦除与写入让 GDN 与简单的累加式线性注意力不同。固定状态节省的是历史表示规模；它也带来容量竞争，因此不能声称每个旧 token 都能被精确恢复。
 
-## 83.3 GDN 与 Gated Attention：压缩历史，但不放弃检索
+### 83.2.2 周期性 full attention 保留对原始位置的读取
 
-### 83.3.1 从普通注意力的成本出发
+每组四层中的注意力槽提供显式的全局 token 读取，其他三层用递归状态传递前缀信息。若一个 query 后来需要根据早期某个确切片段作判断，显式注意力可以直接比较 query 与该位置的 key；GDN 则必须依靠此前压入状态的信息。这两种路径互补，不是由一个单一模块同时实现的两种叫法。
 
-标准 causal attention 在位置 `t` 读取从 0 到 `t` 的全部 key/value。它的优势是“我还保留每个历史 token”，代价是长上下文 prefill 需要大量 query-key pair，并在 decode 时反复读越来越长的 KV。
+报告用 25B-A3B、28 层代理模型比较 full attention、SWA hybrid 与 GDN hybrid。实验结果支持报告设置中的 hybrid 选择，但其训练规模、上下文阶段和完整架构均不同于最终 Flash-Next；不能从模型级基准变化单独归因于 GDN 或某一层布局（见[技术报告 v1 的表 1 与训练条件](https://arxiv.org/html/2608.30320v1)）。
 
-线性注意力可以把历史写入一个固定大小状态 `S`。但固定状态不是无限记忆：不同 token 可能竞争同一组状态方向，模型必须决定什么该衰减、什么该覆盖。因此 Qwen3.8 使用的是带门控的 delta memory，而不是单纯把所有 `k v^T` 相加。
+### 83.2.3 从 Qwen3.5 的 Gated Attention 路线过渡到 QSA
 
-### 83.3.2 Gated DeltaNet 的更新
+Qwen3.5 的混合结构可作为短背景：它在 GDN 之外周期性保留带门控的显式注意力（见[Qwen3.5-397B-A17B 固定模型卡](https://huggingface.co/Qwen/Qwen3.5-397B-A17B/blob/7f74e137107f2d2e056d995ef37f898a1f270d8d/README.md)）。Flash-Next 的主要变化，是把这条显式路径改造成 QSA：不再让每个 query 都对所有历史 token 做完整注意力，而先筛选历史 micro-block，再让核心注意力读取选中的原始 token。这里讨论的是 token-mixing 机制的演进关系，不把 Qwen3.5/3.6 的完整配置、对话协议或服务特性当作 Flash-Next 事实。
 
-对一个 head，令 `S_t` 为 `d_k × d_v` 的状态：
+## 83.3 QSA：先筛选上下文 micro-block，再执行稀疏 attention
 
-```math
-\widetilde{S}_{t-1}=\alpha_t S_{t-1}
-```
+QSA 分为 indexer 和 sparse core attention 两段。Indexer 对压缩后的 key block 估计相关性，决定哪些历史位置进入候选集合；core attention 再用实际 query、key、value 在这些位置上执行注意力计算。Indexer 分数不是最终 attention weight，也不是模型输出。把选择阶段和读取阶段分开，读者才能看清 QSA 如何减轻长上下文索引成本，又会在哪里引入漏选风险。
 
-```math
-e_t=v_t-\widetilde{S}_{t-1}^{\top}k_t
-```
+### 83.3.1 MQA indexer 将 key 压缩为 micro-block 表示
 
-```math
-S_t=\widetilde{S}_{t-1}+\beta_t k_t e_t^{\top}
-```
+固定配置给出四个 indexer query heads、一个共享 key head、每个 head 128 维，压缩率为 $r=4$。因此连续四个 token 的 key 先平均成一个 block 表示，之后再做 RMSNorm；query 保持逐 token 粒度。这样的 MQA indexer 用较少的打分向量扫描更短的 key 序列，而核心注意力仍可在选中块展开后使用原始 token 级 K/V（见[技术报告 v1 的 QSA 设计](https://arxiv.org/html/2608.30320v1)及[固定 revision 配置](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/config.json)）。
+
+为分清符号：$r$ 是每个 block 的 token 数，$K$ 是模型卡报告的索引预算，$H_{\mathrm{idx}}$ 是 indexer query-head 数。它们描述的是 indexer 与候选选择，不等于核心注意力的 head 数或模型的 KV-cache 总量。
+
+### 83.3.2 先池化再加 RoPE：保持位置相位的含义
+
+同一 block 中的 token 位于不同位置，RoPE 会为它们施加不同旋转相位。如果先逐 token 旋转、再平均，平均结果会同时混入内容差异和相位抵消。QSA 先把 key 内容平均，再对压缩表示施加 block 起始位置的 partial RoPE；query 则仍保留自己的 token 位置。这样每个 block 先代表一段内容，再被赋予一个明确的块位置。
+
+可把这一顺序理解为：压缩阶段回答“这一小段大致包含什么”，位置变换再回答“这一小段从哪里开始”。它不是消除位置，而是避免把多个不同位置的相位直接平均。报告对每个 128 维 indexer head 的 64 维施加 partial RoPE，与核心 attention 的 rotary dimension 对齐；这是该模型的配置，不是所有块稀疏方法都必须采用的比例（见[技术报告 v1 的 QSA indexer 说明](https://arxiv.org/html/2608.30320v1)）。
+
+### 83.3.3 block-causal scoring、top-k 选择与尾部 token
+
+对 query 位置 $i$，Indexer 只为因果上已经完整可见的 key block 打分；按报告的条件，block 最后一个位置不大于 $i$ 即可入选，所以 query 恰好落在 block 末尾时，该完整 block 也可评分。每个 indexer head 分别计算 query-key 内积，取 ReLU 后把各 head 的非负分数相加。负相似度不增加块的重要性，尚未完整可见的块不能参加 top-k（见[技术报告 v1 的 block-causal 定义](https://arxiv.org/html/2608.30320v1)）：
 
 ```math
-y_t=S_t^{\top}q_t
+I_{i,b}=\sum_{h=1}^{H_{\mathrm{idx}}}\mathrm{ReLU}\!\left(\left\langle \mathbf{q}^{h}_{i},\bar{\mathbf{k}}_{b}\right\rangle\right),
+\qquad p_b+r-1\le i,
 ```
 
-逐步解释：
+模型卡给出的 $K=2048$、$r=4$ 对应最多选择 $\lceil K/r\rceil=512$ 个完整 block。选中块展开为原始 token 位置后，核心注意力在这些 token 上计算；当前位置所在的未完成尾块中、因果可见的 token 会另外保留。按报告的描述，展开后的选中块按 $K$ 截断，尾部可见 token 再加入最终集合，因此不要把 $K$ 误说成任意输入下最终集合大小的硬上限。
 
-- `alpha_t` 是已有状态的生命周期控制器。它可以让旧信息整体衰减。
-- `e_t` 是当前 key 对应的“还缺多少 value”。如果状态已经能回答当前 key，误差就小。
-- `beta_t` 控制本次修正的写入力度。
-- `k_t e_t^T` 只沿当前 key 的方向写入误差，避免无条件叠加重复关联。
+走一个小轨迹：设 $r=4$，位置从 0 开始编号，当前 query 在 $i=9$。位置 0–3 与 4–7 已是完整块，可以评分；8–11 还没完成，不能让 10、11 泄漏进当前计算，但已可见的 8、9 会作为尾部 token 保留。若 $K=8$，Indexer 最多选两个完整块；这两个块展开后最多给出八个历史 token，尾部的 8、9 另行进入候选。这个例子说明了“块级选择”与“因果可见”如何共同确定候选，并没有规定模型必须选中哪个完整块。
 
-所以 GDN 同时有遗忘、定向擦除和写入。它不是普通 RNN 的标量 hidden state，也不是一个把历史 token 做平均的池化器。
+### 83.3.4 core attention 在稀疏候选上完成内容读取
 
-### 83.3.3 为什么要周期性显式注意力
+完成块选择和尾部合并后，QSA 将被选中的 token 索引展开为稀疏 mask，再在可见位置上执行核心 attention。也就是说，压缩 key 只供 indexer 估计重要性；它不替代核心 attention 的 K/V 内容。若某个块内只有一个 token 与 query 高度相关，平均压缩可能稀释该局部信号，top-k 就有漏掉整块的风险。提高压缩率能减少 indexer 工作，但块变大后候选粒度更粗；精度与开销需一起测量。
 
-GDN 的状态大小固定，适合持续处理长前缀；但它不能保证在任意长距离上逐 token 精确恢复。Qwen3.8-27B 和 A95B 的模型卡把层布局写成每四层三层 GDN、一层 Gated Attention：
+因此一个完整的 QSA 路径要能回答三个问题：哪些块有资格打分，哪些块被选中，以及选中的原 token 如何进入真正的 attention。只报告 top-k 数量而不说明块展开、尾部处理和核心读取，无法复现实际可见上下文。
 
-```text
-GDN -> GDN -> GDN -> Gated Attention
-```
+## 83.4 QSA 的训练与评估：把索引器和主干一起适配稀疏路径
 
-这是一种“多数层便宜记忆、少数层精确检索”的预算分配。Gated Attention 的 G1 在 SDPA 输出后、输出投影前用输入依赖 sigmoid 门调节 head features；固定本层 Q/K/V 时不改写该层 softmax 权重，也不表示在 GDN 与显式 attention 间路由或跳过 attention kernel（机制见 [Qiu 等，NeurIPS 2025](https://proceedings.neurips.cc/paper_files/paper/2025/hash/904e89bb4e632e75fb47f093b620b257-Abstract-Conference.html)）。这组 3:1 布局的路径和计算差异不能归因于 output gate 单独节省 attention 计算。
+训练好的 dense attention 并不会因为加上稀疏 mask 就自然学会在小候选集上运行。若 indexer 选漏重要位置，核心 attention 看不到这些位置；若主干从未接受稀疏上下文训练，其表示也可能依赖原有的稠密读取。Qwen 报告因此先用 dense teacher 教 indexer 近似历史重要性，再在稀疏路径中联合训练主干与 indexer。训练损失、长上下文任务分数和 kernel 时间回答的是不同问题，不能混成一个“QSA 更好”的总指标。
 
-Flash-Next 在继续预训练时把这些 full-attention 层换成 QSA。这里要区分两个说法：Flash 的总体模型卡仍把 token mixing 描述为 GDN + QSA；QSA 的核心仍是显式 attention，只是先通过 indexer 选择稀疏上下文。不能把“有 GDN”简写成“整个模型已经没有 attention”。
+### 83.4.1 dense teacher 用 block 级重要性监督 indexer
 
-## 83.4 QSA：micro-block 级别的稀疏显式注意力
+报告先把 teacher 各 attention head 的 softmax 权重相加，再对每个 query 做 $L_1$ 归一化，得到 token 级重要性分布。为变成 block 级监督，它对每个 block 内的 token 概率取最大值并重新归一化。使用 max 而非平均，意图是避免某个尖锐但关键的 token 被 block 内其他低权重位置冲淡；随后用 KL loss 让 indexer 的 block 分数分布接近 teacher。
 
-### 83.4.1 先压缩 key，再决定看哪里
+warm-up 仅训练 indexer，作者报告的设置为 1,000 steps、每步 8 条 256K-token 序列，约 2B tokens。它是该模型继续预训练阶段的初始化方案，不是稀疏注意力通用训练配方（见[技术报告 v1 的 QSA 训练细节](https://arxiv.org/html/2608.30320v1)）。
 
-QSA 的目标是把“为每个 query 对一百万个 token 打分”变成“先对一批小 block 做便宜筛选，再只展开少数 token”。设 block 大小为 `r`，长度为 `n` 的 key 被划分为不重叠的 micro-block。
+### 83.4.2 sparse training 让主干适应候选上下文
 
-Flash-Next 的公开配置给出：
+Indexer 经过 dense distillation 后，模型切换到 top-k block 展开的 sparse attention，并联合训练 backbone 与 indexer。此时主干不再总能读取完整历史，必须适应候选集合和 indexer 的错误模式。作者报告的 sparse CPT 设置为 8,000 steps、每步 96 条 256K-token 序列，约 200B tokens；报告还称 sparse 与 dense loss 曲线的差距约在 $10^{-4}$ 量级（[技术报告 v1 §2.1.2](https://arxiv.org/html/2608.30320v1#S2.SS1.SSS2)）。
 
-- indexer 使用 4 个 query heads 和 1 个 shared key head，即 MQA 形式。
-- `r=4`，每四个 token 压成一个 block 表示。
-- token budget `K=2048`，因此最多选择 `ceil(2048/4)=512` 个完整 block。
-- 当前 query 所在的未完成尾部 token 额外保留。
+这个 loss 差距是报告特定数据、模型、阶段和训练条件下的观察。它不能保证新任务、新长度或新实现上都不损失质量。理解 QSA 的训练逻辑时，应把“teacher 给 indexer 提供起点”和“sparse 联训让主干适应”看作两个作用不同的阶段（见[技术报告 v1 的 QSA 训练细节](https://arxiv.org/html/2608.30320v1)）。
 
-上面的 `ceil(K/r)` 是报告语境下的完整 block 候选上限；本章 demo 为了验证“总返回 token 不超过预算”，把 causal tail 也计入 `token_budget`，所以会先扣除 tail，再用 `floor((K-|tail|)/r)` 计算可选完整 block 数。生产实现应以报告/源码定义的预算口径为准。
+### 83.4.3 长上下文质量与 kernel 速度分开解释
 
-### 83.4.2 为什么平均池化必须早于 RoPE
+报告中的 QSA/RULER 与 indexer 头数消融使用 35B-A3B 等研究配置，不能直接当成最终 Flash-Next 单模块的独立因果结果。另一个 1M-context 比较报告了相对 paged GQA 的 7.6× prefill 与 4.9× decode attention-module speedup：prefill 使用 16K chunk、batch 1；decode 使用 batch 4，并包含三个 MTP 预测步；计时覆盖 indexer 和 sparse core attention 的 attention 模块。
 
-一个 rotary position embedding 会给不同位置施加不同相位。如果先把每个 key 旋转，再平均四个不同相位的向量，结果既含内容平均，也含相位抵消。QSA 先做内容压缩，再给 block 的起始位置加 partial RoPE：
+这组数字不是端到端请求延迟，也不自动包含模型其他层、MoE 通信、N-gram lookup、调度与网络开销。评价稀疏注意力还需要同时报告候选召回、任务质量、indexer 开销和核心 attention 时间；否则局部 kernel 更快仍不能回答最终质量成本是否合算（见[技术报告 v1 的 QSA 效率分析](https://arxiv.org/html/2608.30320v1)）。
+
+## 83.5 Gated Residual：四条分支上的门控读取与写回
+
+普通残差流让每层都从一条累加路径读取，再把新输出加回同一条路径。Gated Residual（GR）将每个 token 的 residual state 拓宽为四条分支：每个 block 根据当前状态，逐通道选择读哪些分支；block 输出再以每分支一个标量写回。读与写的分辨率不同，是 GR 的关键设计。它不保留 HC/mHC 的分支混合矩阵 $H_{\mathrm{res}}$，因此既改变深度方向的信息路径，也减少了 widened residual 上额外的混合操作。
+
+### 83.5.1 从单流残差到四分支状态
+
+对同一个 token，四条分支是四条并行的残差累积轨迹。每个分支仍包含模型宽度的向量，但不同 block 的输出可以用不同强度写到各条轨迹；后续 block 可再选择是否读取它们。四分支扩大的是 residual 路径的表示容量，不是复制四套完整 Transformer，也不表示每条分支都各自运行 attention 和 MoE。
+
+这会增加 activation 状态及其读写字节，所以“分支更多”不是免费的宽度扩展。GR 的门控需要让这份额外容量发挥作用，同时控制残差幅度和跨层信息流。
+
+### 83.5.2 read gate：逐分支、逐通道形成 block 输入
+
+进入 block 时，每条分支先单独 RMSNorm，并带有该分支自己的缩放参数。低秩 gate 网络读取所有归一化分支，为每个分支的每个 hidden channel 产生一个 sigmoid 权重。每条分支按自己的 gate 逐元素缩放，再对分支求均值，形成该 block 的输入。报告中的 $\mathbf{W}_d$ 与 $\mathbf{W}_u$ 分别承担低秩降维和升维；公式中 $n_r=4$ 是分支数：
 
 ```math
-\bar{k}_b=\mathrm{RMSNorm}\left(\mathrm{AvgPool}(k_{br:(b+1)r-1})\right)
+\widehat{\mathbf{R}}_c=\mathrm{RMSNorm}(\mathbf{R}_c;\boldsymbol{\gamma}_c),\qquad
+\mathbf{G}=\mathrm{unvec}\!\left(\sigma\!\left(\mathbf{W}_u\,\mathrm{SiLU}\!\left(\frac{1}{n_r}\mathbf{W}_d\,\mathrm{vec}(\widehat{\mathbf{R}})\right)\right)\right),\\
+\mathbf{x}=\frac{1}{n_r}\sum_{c=1}^{n_r}\mathbf{G}_c\odot\widehat{\mathbf{R}}_c.
 ```
+
+核心区别是 gate 可随 token 表示变化，并且细到 channel：同一时刻，某个分支可以对一个通道贡献较多、对另一通道贡献较少。它不是“挑一个最重要分支”的离散路由，也不是每个 batch 固定使用同一组分支系数（公式见[技术报告 v1 的 GR 设计](https://arxiv.org/html/2608.30320v1)）。
+
+### 83.5.3 write gate 与移除 $H_{\mathrm{res}}$ 的作用
+
+block 计算输出 $\mathbf{y}$ 后，GR 为每个分支预测一个输入相关标量，再把同一个 block 输出按不同强度写入四条状态。报告形式是 $2\sigma(\cdot)$，因此写入系数落在 0 与 2 之间；它与 read gate 的逐通道 sigmoid 权重不能混为一谈：
 
 ```math
-\bar{k}^{\mathrm{rope}}_b=\mathrm{PRoPE}(\bar{k}_b, br)
+\mathbf{s}=2\sigma\!\left(\frac{1}{n_r}\mathbf{W}_w\,\mathrm{vec}(\widehat{\mathbf{R}})\right),\qquad
+\mathbf{R}'_c=\mathbf{R}_c+s_c\mathbf{y}.
 ```
 
-query 保留自己的 token position。这个顺序是一个很适合面试深挖的实现细节：压缩不只是减少数组长度，还要避免破坏位置语义。
+为看清两种门控，可做一个教学化小算例：假设四条分支归一化后分别为 $[1,0]$、$[0,1]$、$[-1,0]$、$[0,-1]$。为便于手算，把 sigmoid gate 取成示意性近似值：第一个 hidden channel 的 read gate 依次为 $1,0,0,0$，第二个 channel 依次为 $0,1,1,0$。均值后的 block 输入是 $[0.25,0.25]$。再假设 block 输出为 $[2,1]$，四个写 gate 为 $[0.2,1.0,1.5,0.4]$，四条分支将分别加上 $[0.4,0.2]$、$[2,1]$、$[3,1.5]$、$[0.8,0.4]$。这些数值仅展示“read 按分支和通道选择、write 按分支缩放同一输出”的教学关系，不是报告参数或实测 gate 值（公式与设计消融见[技术报告 v1 的 GR 章节](https://arxiv.org/html/2608.30320v1)）。
 
-### 83.4.3 block-causal scoring
+GR 不再对旧分支状态施加 $H_{\mathrm{res}}$ 进行跨分支矩阵混合。移除它可以避免每个 block 为该矩阵操作额外搬运 widened residual 状态；报告的设计消融也发现，在 read/write 已足够灵活后加入 $H_{\mathrm{res}}$ 没有明显收益。GR 仍通过读所有分支、再把新输出写回各分支实现跨层信息流，不能把“没有 mixing matrix”误解成“分支之间完全隔绝”。
 
-对于 query `i` 和 block `b`，只有当这个 block 已经完整出现在 query 之前，indexer 才能对它评分。报告的抽象形式是：
+### 83.5.4 分支利用证据、效率与替代设计边界
+
+在作者的 20-layer probe 中，GR 的额外容量被用于特定跨层路径：五个 checkpoint 都观察到一条分支更常保留较远层的信息，典型跳层约 10.9 层；其他三条更偏局部，典型跳层约 3.4–3.9 层。分支在初始化时可交换，因此“哪一编号分支负责长程”并不固定。这是作者对指定训练模型的路径分析，不是四分支必然形成同一角色的定律，细节见[技术报告 v1 的 residual 路径分析](https://arxiv.org/html/2608.30320v1)。
+
+报告还发现，只读取 gate 最大的两个分支时，pretraining 指标变化较小，但 post-training 质量明显退化，因此没有采用该稀疏读法。FP8 residual storage 在作者设置下把 residual 状态搬运字节约减半，几乎不损失质量；融合 read/write kernel 也是其实现观察。它们都不意味着任意硬件或服务后端可以得到相同加速（见[技术报告 v1 的 GR 消融与效率分析](https://arxiv.org/html/2608.30320v1)）。
+
+与相邻设计比较时，AttnRes 主要在深度方向选择历史 sublayer 输出；mHC 约束多分支之间的流动矩阵；GR 把表达能力集中到按通道的动态读取和按分支的标量写回。三者改变的信息路径不同，实验收益需分别回到各自报告判断。
+
+## 83.6 N-gram Embedding：把局部 token 串变成条件查表
+
+普通 token embedding 只由当前 token ID 寻址；N-gram embedding 还把当前 token 周围的短局部序列作为地址，让模型能从训练得到的表中查出条件向量。查出的内容经 contextual gate 注入指定层的 residual 表示。它扩展的是可寻址参数容量，不是外部文档检索，也不是随上下文增长的 attention cache。
+
+### 83.6.1 从 token 后缀构造 bigram/trigram 地址
+
+假设分词后某处连续三个 token ID 对应“缓存”“失效”“重算”。在处理第三个 token 时，局部查表可使用以当前位置结尾的二元或三元 token 序列作为键；多头 hashing 把这些离散键映射到有限 embedding slots，再从表中取回向量。不同 n-gram 可能哈希到同一个 slot，故 slot 是可学习的压缩地址，不是无碰撞的完整词组词典。
+
+固定配置报告 n-gram size 为 3、约 20M slots，并将注入点列为第 2 层。作者使用 multi-head hashing 和 contextual gating，让查出的向量按当前上下文参与 residual 更新。具体 hash 和 gate 参数属于模型实现细节，不应从 N-Grammer、Engram 或其他局部记忆方案直接推定（见[固定 revision 配置](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/config.json)与[技术报告 v1](https://arxiv.org/html/2608.30320v1)）。
+
+### 83.6.2 条件记忆表、主干计算与 host-memory prefetch
+
+这张表是在训练中学到的模型参数，地址来自当前 token 局部上下文。它与其他三种机制的对象不同：
+
+| 机制 | 被保存或寻址的对象 | 读取方式 |
+| --- | --- | --- |
+| N-gram embedding | 训练所得的局部 token 序列向量 | 按当前后缀确定性 hash 查表，经门控注入主干 |
+| RAG | 外部文档或知识片段 | 请求时按检索条件查询外部索引 |
+| KV cache | 当前序列各层已计算的 key/value | 生成时按历史位置复用 |
+
+模型卡列出的约 51B table parameters 若以 BF16 全量存储，粗略容量为 $51\times10^9\times2$ bytes，约 102 GB（十进制），即约 95 GiB；这是按参数量和 dtype 推得的原始数据量，不包含索引、分片、冗余和运行时缓冲，也不代表作者实际常驻方式。报告描述确定性寻址和 host-memory asynchronous prefetch，让容量与主干计算设备分开放置，并尝试将数据移动与前层计算重叠。这样可减少 accelerator 上需要驻留的表数据，但不能消除随机访问延迟和主机互连带宽成本（见[技术报告 v1 的 N-gram 设计与实现](https://arxiv.org/html/2608.30320v1)）。
+
+### 83.6.3 表规模、插入层与质量指标不必同向
+
+报告分别考察插入层位置、固定总参数预算和额外扩表。在固定预算实验中，增加 N-gram 表会相应减少 MoE expert 参数；loss 对表规模并非单调变化，多个下游指标也没有相对 MoE-only baseline 的一致增益。在额外参数实验中，词表从较小规模扩大时训练 loss 持续下降，但多数下游指标会饱和或波动，部分中文指标则随表规模提升。两种实验回答的问题不同，不能把后一种结果概括成“表越大模型就全面越强”（见[技术报告 v1 表 7–9](https://arxiv.org/html/2608.30320v1)）。
+
+这个差异能帮助读者区分拟合能力和任务能力：查表容量增加可以更好地记住局部 token 组合，从而降低训练目标；若基准任务需要的能力不由这些局部模式主导，下游收益便不会按相同比例增长。成本判断还要把表参数量、每 token 查表频次、host-device 传输和下游任务价值放在一起，而不能只看预训练 loss。
+
+## 83.7 Muon 与 AdamW：按参数几何拆分优化职责
+
+Muon 不是把权重矩阵“变成正交矩阵”的约束，而是对 momentum 更新方向做近似正交化，再把所得方向用于更新参数。它针对二维线性映射权重；标量、向量、embedding 和输出层未必适合相同变换。Qwen 报告因此按参数语义把 Muon 与 AdamW/Adam 分工，并在正交化前拆开物理上融合、语义上独立的矩阵。
+
+### 83.7.1 momentum 更新的近似正交化
+
+先看一个理想化矩阵。若 momentum 更新 $M$ 的奇异值分解为 $M=U\Sigma V^\top$，其大部分幅度可能集中在少数奇异方向。理想的极分解方向 $UV^\top$ 保留左右奇异向量，却把奇异值尺度压平。Muon 用 Newton–Schulz 迭代近似这一步，使更新方向不完全被最大奇异值支配；近似发生在更新上，不是让模型权重本身始终正交。这个直觉可参看 [Muon 作者对更新正交化的解释](https://kellerjordan.github.io/posts/muon/)，具体算法版本和迭代策略以 Qwen 报告为准。
+
+Qwen 报告对 Nesterov momentum 使用 $\mu=0.95$，以 Polar Express 的逐步系数做 Newton–Schulz 迭代，共 8 步，并按矩阵形状使用 $\gamma(A,B)=0.2\sqrt{\max(A,B)}$ 的更新缩放。可把报告实现的主要关系简记为（见[技术报告 v1 的优化器设置](https://arxiv.org/html/2608.30320v1)）：
 
 ```math
-I_{i,b}=\sum_h\mathrm{ReLU}\left(\langle q_{i,h},\bar{k}_{b,h}\rangle\right),
-\qquad br+r-1\leq i
+\widetilde{\mathbf{M}}_{t}=\mathrm{NS}_{8}\!\left(\frac{\mathbf{M}_{t}}{\lVert\mathbf{M}_{t}\rVert_{F}+10^{-14}}\right),\\
+\mathbf{W}_{t+1}=\mathbf{W}_{t}-\eta\,\gamma(A,B)\,\widetilde{\mathbf{M}}_{t},
+\qquad \mathbf{M}_{t}\in\mathbb{R}^{A\times B}.
 ```
 
-ReLU 让负相似度不贡献重要性；block-causal 条件避免 query 偷看尚未完整暴露的 block。之后取分数最高的 block：
+这里 $\mathrm{NS}_8$ 表示报告采用的八步近似正交化流程，输入是做 Frobenius 归一化后的 Nesterov momentum，数值稳定项为 $10^{-14}$。它会改变线性层矩阵更新的奇异方向相对尺度；不能据此断言训练更快、梯度更准确或任意矩阵都获得无条件收益。作者报告把缩放系数与矩阵形状、迭代数作为训练方案的一部分。
 
-```math
-B_i=\mathrm{TopK}_{\lceil K/r\rceil}\left(\{I_{i,b}\}_b\right)
-```
+### 83.7.2 参数分组与 fused matrix 拆分
 
-展开 `B_i` 的 token index，合并尾部 token，才得到核心 attention 的可见集合 `S_i`。它不是“选 512 个 token”，而是先选最多 512 个 block，再展开至 token 预算；block 边界和尾部规则会影响检索召回。
+报告把 attention 的 Q/K/V/O 投影、GDN 的输入与输出投影、MoE routed/shared expert 的 fc1/fc2，以及 N-gram 的 key/value 投影交给 Muon。输入 embedding、输出 head、MoE router 和 GR 的两个低秩投影用 AdamW；N-gram embedding table 使用关闭 weight decay 的 Adam。router 的早期波动、低秩矩阵的细长形状和 embedding/table 的参数角色，是报告采用不同优化器的背景，不能把这个分组提升为所有模型的通则（见[技术报告 v1 的优化器分组](https://arxiv.org/html/2608.30320v1)）。
 
-### 83.4.4 两阶段训练解决候选选择和主干适应
+Megatron 风格实现可能把 QKV、SwiGLU fc1 或 GDN 输入投影存成一个 fused matrix；但其中可能拼接了不同 head 或独立 gate/up 算子。若对拼接后的整体矩阵直接正交化，就会跨语义子矩阵混合奇异方向，而且用于更新缩放的矩阵形状也不再对应真实线性映射。报告在正交化前按 head 或 gate/up 等语义拆分，再分别处理并恢复原有布局。Muon 的多次矩阵运算和许多较小的分块更新也带来训练系统调度成本；CUDA graph 等属于报告的优化器实现，不是 Muon 数学定义。
 
-如果直接在 full-attention checkpoint 上启用 QSA，indexer 可能选错上下文，主干也没有学过这种稀疏分布。Flash-Next 技术报告的两阶段流程是：
+### 83.7.3 联合 scaling law 与训练稳定性证据
 
-**Stage 1：dense distillation。** 先让 full-attention teacher 对每个 query 产生 token-level attention 分布。在每个 block 内使用 max pooling，而不是平均 pooling，以保留一个尖锐但重要的 token；再用 KL loss 让 indexer 的 block scores 接近 teacher 分布。报告设置约 1,000 steps、8 条 256K 序列、约 2B tokens。
+优化器与架构不是互相独立的旋钮。Qwen 报告称，采用新架构和 Muon 后重新拟合 scaling hyperparameters，得到更大的近优 learning rate 与 batch size；作者还在提高到最优学习率数倍的 stress test 中观察训练稳定性，并报告最终训练阶段平稳。某个单变量对照能帮助隔离 GR gate 的稳定作用，但整体方案同时变更了架构、优化器与训练配置，不能把全部收益归给 Muon 或 GR 中的一个。
 
-**Stage 2：sparse training。** 启用稀疏核心 attention，联合更新 backbone 和 indexer，使主干逐渐适应被选出的 token 集合。报告设置约 8,000 steps、96 条 256K 序列、约 200B tokens。
+在报告的一组单变量对照中，作者固定 28-layer 模型、AdamW、结构和数据顺序，只切换 GatedNorm gate，并在最优学习率 3 倍处测量；开启 gate 后 loss spike 从每 10,000 步 32 次降到 3.2 次，越过 gradient-norm clipping threshold 的次数从 256 降到 20。这个对照支持 gate 在该压力测试中的稳定性贡献，不代表完整 GR、Muon 或生产模型的独立因果收益。报告中的代理规模、token budget、训练顺序、学习率倍率和 spike 判据都是结论的组成部分。它们支持的是作者所测模型和 recipe 下的判断。迁移到另一组模型时，应重新对齐数据、token budget、batch、学习率、优化器分组和训练系统，再比较 loss、下游基准、更新成本与梯度稳定性；不能把“报告里不需要 batch-size warmup”改写成 Muon 普遍不需要 warmup。条件见[技术报告 v1 的 stability 实验](https://arxiv.org/html/2608.30320v1)。
 
-这也解释了为什么“有一个 indexer”不足以复现 QSA。需要同时固定 teacher 分布、block 因果 mask、max pooling、top-k、尾部 token、联合训练和 kernel。
+## 83.8 把组件放回一张模型账本：结构、状态与模型级证据
 
-### 83.4.5 复杂度和报告数字的正确读法
+四项设计放在同一模型中，但改变的是不同资源和信息路径：GDN 表示压缩前缀的递归状态；QSA 限定周期性显式注意力读取哪些历史 token；GR 扩宽深度方向的 residual activation；N-gram 增加局部条件查表参数；MoE 按 token 选择部分专家参与计算；Muon 则改变训练时二维矩阵的更新方向。只有拆开这些账目，才不会把参数规模、激活参数、缓存和速度混成同一个“轻量”指标。
 
-报告把压缩 indexer 的复杂度写成约 `O(n^2/r)`；压缩倍率会降低平方项的常数，但不等于任意 `n` 都是线性。若只看固定 `K` 的核心 sparse attention，可以把它教学式地写成 `O(nK)`，但完整成本仍包含：
+### 83.8.1 48 层结构里 attention 与 MoE 如何拼接
 
-- indexer 的 query-key scoring。
-- block top-k 和 token 展开。
-- QSA core attention 的 sparse gather。
-- 分页、padding、batch 和 kernel launch。
-- MTP 多步中 index 复用的缓存一致性。
+固定配置可整理为 12 组、每组四层：三层 GDN 后接一层 QSA，共 36 个 GDN token mixer 和 12 个 QSA 槽。模型卡列出 512 个 experts，每 token 选择 10 个 routed experts，并加一个 shared expert；MoE 位于 token mixer 之后。GR 为每个子层提供四分支 residual 读写，N-gram 表只在指定层注入（见[固定 revision 模型卡与配置](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/812d96e10a0dd82b69d749e68693698cf6c36daa/README.md)）。
 
-技术报告自报的对照结果是：full attention 与 QSA 的九项平均分从 75.9 到 76.8；512K--1M RULER 从 90.08 到 93.00；1M 的 8-needle MRCR 从 20.71 到 26.44；1M kernel-level prefill 约 7.6x、decode 约 4.9x。这里的 prefill 使用 16K chunk、batch size 1，decode 使用 batch size 4 和三个额外 MTP steps，并以 FlashInfer 实现作基线。它们是发布方自报，不是本项目独立测量。
+这几种“稀疏”不可合并成一个概念：QSA 稀疏选择历史 token，MoE 稀疏选择前馈专家，N-gram 是稀疏地址查表。它们作用于不同轴、保存不同对象，带来不同的质量风险与系统成本。
 
-## 83.5 Gated Residual：让四条历史通道各司其职
+### 83.8.2 递归状态、稀疏历史读取、embedding 表与 residual 分支
 
-### 83.5.1 为什么加宽 residual stream
+| 组件 | 主要表示 | 主要节省或增加项 | 不能代替什么 |
+| --- | --- | --- | --- |
+| GDN | 每 head 固定形状递归状态 | 减少为每层保留完整历史 token 的需要 | 不能保证逐 token 无损回读历史 |
+| QSA | indexer 分数、所选 token 与显式 attention K/V | 限制周期性 full-attention 槽的历史读取范围 | 不是无 indexer 开销的固定状态 |
+| GR | 四路 residual activation | 增加深度方向的可选择信息路径 | 不等于四份独立模型或四倍参数 |
+| N-gram | 训练得到的局部上下文 embedding 表 | 增加可寻址参数容量，lookup 算术量相对稀疏 | 不是 RAG，也不是 KV cache |
+| MoE | 专家参数与路由结果 | 增大总容量而仅选部分专家计算 | 不等于 QSA 的 token 选择 |
 
-标准 residual 的优点是每个 block 都有一条直达输出的路径，缺点是所有层共享同一个累加器。早期写入的信息必须和后续所有写入混在一起，后面的 block 没有办法同时表达“我想保留第一层的一个 feature”和“我想使用最近一层的另一个 feature”。
+因此，6B 每 token 激活参数不能单独代表部署成本：还要分别问权重怎样驻留和分片、QSA 如何访问历史、GDN 状态占多少、GR 搬运多少分支、N-gram 表的数据从哪里来，以及 MoE 路由是否需要跨设备通信。理论复杂度和参数计数只帮助列出成本来源，无法替代指定硬件与负载上的实测。
 
-把 residual 改成四个 branch 可以提供四个不同的积累轨迹，但如果每个 block 简单地把四个 branch 相加，又只是在增加内存和带宽。GR 的重点是让读取粒度足够细。
+### 83.8.3 MTP 与 QSA index reuse 的窄边界
 
-### 83.5.2 read gate 与 write gate
+模型卡另列 MTP 辅助模块，技术报告说明其多步预测可在后续 speculative steps 重用 QSA 的 top-k indices，并报告特定四步推测解码设置下的平均接受长度几乎不变。这说明候选索引可以成为预测头之间共享的架构接口。它不等于已经说明完整的 speculative sampling、拒绝回退或线上推理策略；这些职责属于推理与部署内容，本章只保留索引复用这一窄连接（见[技术报告 v1 的 MTP/QSA 实验](https://arxiv.org/html/2608.30320v1)）。
 
-设四条 residual branch 为 `R_i`，每条 branch 先单独 RMSNorm：
+### 83.8.4 Flash-Next 与 Qwen3.5 的模型级比较不能拆成单模块因果
 
-```math
-\widehat{R}_i=\mathrm{RMSNorm}(R_i;\gamma_i)
-```
+技术报告摘要称，在 14 项预训练基准中，Flash-Next 有 8 项领先于 Qwen3.5-397B-A17B 前代模型，其余差距不超过 2.6 points；报告还比较了约三分之一 active parameters、三分之一 training tokens 和约九分之一 training FLOPs。它们是作者对整套模型与训练方案的报告。QSA、GR、N-gram、Muon、数据规模和训练超参数一起变化，所以整模型比较不能证明其中任何一项单独造成了质量或成本收益；数字只适用于报告所列模型、任务和训练口径（见[技术报告 v1 摘要与表 11](https://arxiv.org/html/2608.30320v1)）。
 
-所有 branch 拼接后预测逐元素 read gate `G_i`，再形成 block 输入：
+## 83.9 面试中的架构追问：从机制推出验证设计
 
-```math
-G=\mathrm{unvec}\left(\sigma\left(W_u\,\mathrm{SiLU}\left(\frac{1}{n_r}W_d\,\mathrm{vec}(\widehat{R})\right)\right)\right)
-```
+面试中，能复述组件名称还不够；应把架构主张翻译成可以区分机制、质量和代价的实验。如果有人说“QSA 快而且不损质量”或“N-gram 表越大越好”，追问要先定位具体改动，再固定其他变量，分别测量候选质量、任务结果与资源消耗。
 
-```math
-x=\frac{1}{n_r}\sum_i G_i\odot\widehat{R}_i
-```
+### 83.9.1 如何验证 QSA 候选选择既快又没有丢失关键信息
 
-block 输出为 `y=F(x)`，写回每个 branch 时只使用 branch-level scalar：
+先测 indexer 选择是否覆盖任务所需的历史证据，例如 block recall、关键 token recall 和尾块边界行为；再固定模型、数据和训练路径，对齐长上下文任务的质量；最后分别测 indexer、sparse core attention 和整个模型请求的 prefill/decode 时间。要记录 context length、batch、chunking、MTP 设置、硬件和 paged-attention baseline。只拿 attention-module speedup 不能推导端到端延迟，只拿一个任务分数也不能说明索引开销值得。
 
-```math
-s=2\sigma\left(\frac{1}{n_r}W_w\mathrm{vec}(\widehat{R})\right),
-\qquad R'_i=R_i+s_i y
-```
+### 83.9.2 为什么 N-gram loss 改善不能决定表预算
 
-于是 read 是 channel 粒度的，write 是 branch 粒度的。GR 删除 `Hres` branch mixing operator，避免每个 block 再把完整 residual state 读出来做矩阵混合；read 中已有 normalization，所以它可以直接承担 pre-norm 的作用。
+至少设计两组实验：一组固定总参数预算，扩表时同步调整 MoE 参数；另一组保持 MoE 预算不变、增加 N-gram 参数。分别报告训练 loss、多个下游任务、表容量、lookup 带宽和目标硬件上的存储成本。两组实验的因果问题不同；如果 loss 持续改善而任务收益饱和，应根据目标任务的边际收益与数据搬运成本选择表预算，而不是把 loss 当作总体能力的替代指标。
 
-### 83.5.3 和 AttnRes、mHC 的边界
+### 83.9.3 如何隔离 GR、QSA 与 Muon 的因果贡献
 
-这几个名字经常在面试中被放到同一张表，但它们优化的方向不同：
+设计 matched ablations，共享 tokenizer、数据顺序、模型规模、token budget、训练 schedule 和评估 harness，再单独切换一个组件；如组件之间可能交互，再补交互项实验。对 GR 记录激活幅度、梯度稳定性与 post-training quality；对 QSA 记录 recall、长上下文任务分数和模块时间；对 Muon 记录训练 loss、稳定性与 optimizer step 成本。Flash-Next 的整模结果只能形成候选解释，不能替代这些控制变量证据。
 
-| 方法 | 主要对象 | 关键取舍 |
-|---|---|---|
-| Attention Residuals | 不同深度的历史 sublayer 输出 | 用 attention 选择“读哪一层”，表达力强，需管理深度方向的缓存/通信 |
-| mHC | 多分支 residual 之间的流动 | 用双随机矩阵约束 branch mixing，强调稳定性和封闭性 |
-| Gated Residual | 四分支 residual 的读写 | read 用逐元素 gate，write 用 branch scalar，删除 `Hres`，减少 memory traffic |
+## 83.10 来源、版本与本章结论边界
 
-报告还评估了 FP8 residual storage 和 fused read/write。FP8 的收益来自减少 widened residual 的搬运字节，不是因为“低精度一定更快”；必须测量量化误差、激活范围、kernel 融合和 post-training 回归。
+本章的 Qwen 专属事实应回到作者报告和固定 checkpoint 资料；关联方法只负责解释一般机制或提供比较入口。报告数字属于发布方的实验，不是本地运行或独立复现；模型卡和配置支持公开规格，不披露全部训练实现。研究与版本变化时应重新核对对象、来源和实验条件。
 
-## 83.6 N-gram Embedding：容量、地址和带宽的重新分配
+### 83.10.1 Qwen 技术报告和开放权重固定 revision
 
-### 83.6.1 它到底查什么表
+主架构、QSA 训练、GR、N-gram、Muon 和报告实验以 [Qwen Team 技术报告 v1](https://arxiv.org/html/2608.30320v1) 为准。模型卡、层类型、参数分项、indexer budget 和 N-gram 配置以 [固定 revision README](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/812d96e10a0dd82b69d749e68693698cf6c36daa/README.md) 与[对应 config](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/config.json) 为准。若报告描述训练阶段而模型卡描述最终权重，应保留各自的时间点，不把它们强行压成一张静态结构表。
 
-若当前 token 序列为 `a, b, c`，模型可以用 `b,c` 或 `a,b,c` 这样的局部 n-gram 形成地址，从 embedding table 取一个向量，并把它加入当前 token representation。它依赖当前上下文的局部离散索引，而不是外部文档。
+### 83.10.2 related work 与 teaching sources 的边界
 
-Flash-Next 的公开配置给出 Layer 2、bigrams/trigrams 和 20,000,000 个 n-gram slots；模型卡和报告给出的额外参数规模约为 51B。由于地址是确定的，表可以从 accelerator offload 到 host memory，再用 asynchronous prefetch 与主干第一层计算重叠。
-
-### 83.6.2 和 RAG、KV cache 的区别
-
-| 机制 | 保存的东西 | 是否外部知识 | 读写时机 |
-|---|---|---|---|
-| N-gram Embedding | 随局部 token 地址索引的训练参数 | 否 | 每个 token 查表，训练后固定在模型中 |
-| RAG | 检索到的文档片段 | 是 | 请求级检索，内容会变化 |
-| KV cache | 当前请求已有层的 K/V | 否 | prefill 写入，decode 复用 |
-
-N-gram 的主要工程问题不是额外的 dense FLOPs，而是表容量、随机读、预取命中、host-device 带宽和多租户隔离。它是“把参数放到算力之外”的容量扩展路线。
-
-### 83.6.3 为什么 loss 下降不等于下游全赢
-
-报告在固定总参数预算和增加总参数两种设置下都强调了 loss 与 benchmark 的分离：固定预算时，约 10x base vocabulary 的局部 loss 较优，但下游没有稳定的全面提升；增加 vocabulary 时 loss 近似单调下降，下游结果却会饱和或波动，中文评测的一些切片改善更明显。
-
-所以实验报告至少要同时写：训练 loss、uncheatable/out-of-domain PPL、通用能力、代码、推理、长上下文和单位成功成本。只看 loss 会把一个更大的 lookup table 误判成普遍能力提升。
-
-## 83.7 Muon + AdamW：优化器也属于架构设计
-
-### 83.7.1 为什么不全用一种优化器
-
-Muon 的核心是对矩阵参数的 momentum 做 Newton-Schulz orthogonalization，使更新方向更接近矩阵几何上的均衡方向。它更适合真正承担二维线性映射的权重，不一定适合词表、router 或极其细长的低秩矩阵。
-
-Flash-Next 报告的参数分工如下：
-
-| 参数类别 | 优化器 | 原因/证据边界 |
-|---|---|---|
-| attention q/k/v/o、GDN input/output、MoE expert FC、N-gram key/value projection | Muon | 矩阵作为线性映射；使用 8 次 Newton-Schulz |
-| input embedding、LM head、MoE router、GR low-rank projections | AdamW | router 早期容易被 Muon 放大波动；细长低秩投影的消融更适合 AdamW |
-| N-gram embedding table | Adam，关闭 weight decay | 查表参数不是同一种线性映射 |
-
-Nesterov momentum 的 `mu=0.95` 和 8 次 Newton-Schulz 是报告配置。这里不把报告 OCR 中未稳定呈现的 shape scaling 精确公式写入结论；复现时应直接以原始报告/源码和 checkpoint 对照。
-
-### 83.7.2 fused parameter 必须先按语义拆分
-
-Megatron 风格实现可能把 QKV 存成一个 fused matrix，把 SwiGLU 的 gate/up 存成一个 `fc1`。但这些矩阵在语义上是多个独立线性算子。若直接对拼接矩阵做正交化，会发生两件坏事：
-
-1. 不相关子块的奇异方向被混合。
-2. 矩阵形状改变，更新缩放不再对应真实算子。
-
-报告因此先在 per-head 或 gate/up 粒度拆分，分别做 Newton-Schulz，再 gather 回原布局。拆分后小矩阵很多，单步容易被 kernel launch 限制，所以用 CUDA graph 组织优化器步骤。
-
-跨 TP/DP 分片时，还需要让每个逻辑 Muon 矩阵被完整重构，并均衡不同矩阵的正交化 FLOPs。报告把这一分布式优化器工作称为 Canzona。它提示一个很实用的面试结论：优化器选择会改变并行布局、通信和 kernel 设计，不只是替换一个 `optimizer.step()`。
-
-### 83.7.3 scaling law 与 batch-size warmup
-
-报告称新架构与 Muon 一起把近优 batch size 和 learning rate 推高，并重拟 scaling law。在一个 batch-size 实验中，逐渐从小 batch ramp 到目标 batch 没有优于一开始直接使用目标 batch；同样 token budget 下 warmup 还多约 18.8% optimizer steps。于是 Flash-Next 的生产 recipe 不使用传统 batch-size warmup。
-
-这不是“所有 Muon 训练都不需要 warmup”的定理。正确表达是：在该报告的数据、模型规模、学习率、token budget 和稳定性测试下，作者选择了 constant target batch；迁移到新模型和硬件需重新测 loss、gradient norm、overflow、吞吐和 checkpoint resume。
-
-## 83.8 Thinking protocol：把推理预算和模型身份分开
-
-### 83.8.1 三个相似字段各自解决什么
-
-- `enable_thinking`：是否输出 thinking block。27B 和 Flash-Next 可以按请求关闭；A95B 模型卡明确不能关闭。
-- `reasoning_effort`：请求级推理深度/预算档位。`low`、`medium`、`xhigh` 是不同调用条件，不是新的 checkpoint。
-- `preserve_thinking`：是否把历史消息中的 thinking block 保留到后续上下文。它是对话协议和上下文组织字段，不等于内部永久记忆。
-
-27B、A95B 和 Flash-Next 都默认保留 thinking context，但 A95B 的 thinking 是强制的。Qwen Cloud 的参数封装方式可能与本地 Transformers/vLLM 的 `chat_template_kwargs` 不同，迁移时需以对应服务文档和实际响应回归为准。
-
-### 83.8.2 为什么低 effort 可能让长任务更慢
-
-对独立问答，减少 reasoning token 常常能降低单轮延迟。对 Agent 长任务，低 effort 可能造成：
-
-1. 计划不完整，工具调用顺序错误。
-2. 代码修改后没有充分运行测试。
-3. 环境反馈没有被整合，下一轮重复失败。
-4. harness 触发更多重试或上下文恢复。
-
-所以应报告总任务耗时和单位成功成本，而不只是每轮 TPOT：
-
-```math
-\text{unit success cost}=\frac{\text{input cost}+\text{output/reasoning cost}+\text{tool/runtime cost}}{\text{successful tasks}}
-```
-
-若没有成功任务，分母为空，指标应为 `not_applicable`，不能写成零成本。
-
-## 83.9 长上下文 Serving 的成本账本
-
-### 83.9.1 三本参数账
-
-Flash-Next 至少要同时记录：
-
-```text
-主干权重：125B total
-主干每 token 激活：约 6B active proxy
-N-gram table：约 51B，模型卡还列 20M slots
-MTP：模型卡另列约 4B 参数
-```
-
-第一行决定权重存储和分片，第二行近似主要 token 计算，第三行决定额外 table 的存储/带宽，第四行影响 speculative draft 路径。它们不能相加后再把总数当 FLOPs，也不能拿 6B active 直接估算单卡显存。
-
-### 83.9.2 QSA、GDN 和 cache 的不同账目
-
-- GDN 解码状态是固定形状的每头状态，主要代价是状态读写和递归计算。
-- QSA 仍要支付 indexer、top-k 和 sparse gather；它不是“零成本只取 2048 token”。
-- MTP 可能复用 QSA top-k indices，但需要保证多个预测步的状态和位置语义一致。
-- N-gram table 的表参数不等于 KV cache，host-memory prefetch 也会受到带宽和并发冲突影响。
-- QSA 层的显式 attention 仍需保存/读取其实际 cache；不能因为 GDN 有固定状态，就把整模型 cache 当成常数。
-
-### 83.9.3 一个教学级 KV/通信近似
-
-对仍然保存显式 K/V 的层，可以先写一个粗略 cache 账本：
-
-```math
-M_{KV}\approx B\times T\times L\times H_{KV}\times d\times 2\times \text{bytes}
-```
-
-`B` 是 batch，`T` 是 token 数，`L` 是需要该 cache 的层数，`H_KV` 是 KV heads，`d` 是 head dimension，2 表示 K 和 V。它只覆盖显式 cache，不包括页表、indexer、tail、workspace、权重和 residual branches。
-
-MoE 的 dispatch 也要单独估算：
-
-```math
-N_{assign}\approx B\times T\times k_{route}\times L_{sparse}
-```
-
-对于 Flash-Next，FFN 每 token 选择 10 个 routed experts，还要计算 shared expert；具体通信 payload 还取决于 hidden size、EP 拓扑、padding、local hit、all-to-all 实现和 overlap。active parameter 只是计算口径的起点。
-
-### 83.9.4 Hosted Max 不能用 open checkpoint 账本替代
-
-官方模型卡说明 Qwen3.8-Max 基于 Qwen3.8-2.4T-A95B，并给出视觉输入、非 thinking、默认 1M 和 built-in tools 等托管特性。它可以作为产品路线的证据，但不能据此假定：
-
-- hosted 端暴露了全部 open checkpoint 参数。
-- 线上 context、限流、缓存和工具实现与本地后端相同。
-- 27B/Flash 的 QSA、GDN、MTP 细节自动适用于 Max。
-
-面试中应把“基础模型关系”“服务端能力”“线上实测”列成三列。
-
-### 83.9.5 Serving runtime：QSA 与 PLE 是多套状态/内存账
-
-Qwen 官方 README 将 Flash-Next 称为 Qwen4 架构的早期预览，并给出 SGLang/vLLM 的 262,144 context、TP=4 启动命令。这里的 Qwen4 是官方对架构路线的描述，不据此新增模型候选；服务命令也只证明文档推荐，不能代替实际部署验收。
-
-固定版本源码把架构名和服务实现对应起来：vLLM `v0.30.0` 在 registry 中注册 `Qwen4ExpForConditionalGeneration` / `Qwen4ExpMTP`，实现位于独立 `qwen4_exp` 目录；SGLang `v0.5.20` 也有 Qwen4Exp、MTP 和 PLE 专属模块。不要因为代码复用了 Qwen3Next/Qwen3.5 的组件，就把 Flash-Next 简化成普通 Qwen3-Next；配置的架构名是 `Qwen4ExpForConditionalGeneration`。
-
-| 运行时 | 可从固定源码确认的实现 | 重要约束/边界 |
-|---|---|---|
-| vLLM `v0.30.0` | QSA owner 调用 Triton sparse paged-attention；索引器维护 raw-key circular state、压缩 key cache、top-k buffer；MTP 首步选索引、后续 draft 步复用对齐行。N-gram/PLE 支持 device table 与 pinned-host/UVA lookup；Gated Residual 用 grouped RMSNorm、低秩 gate projection，并融合 residual combine/norm。 | 当前 NVIDIA QSA 实现把 QSA 激活/QKV 与主 KV 路径限制在 BF16，不支持 KV quantization/context parallelism；压缩 indexer-key cache 可为 BF16 或 FP8 E4M3。FP8 权重与 BF16 主 KV 是两项独立设置。 |
-| SGLang `v0.5.20` | QSA indexer 在特定 graph-capture/小 batch 条件下，可放入 alternate CUDA stream，与当前 stream 的 Q/K/V 准备工作并行，之后再启动 attention；MTP 可重用 target-aligned sparse indices。PLE offload 支持 pinned-host 和 file-backed sparse `mmap`。 | indexer 并非与最终 attention kernel 重叠。PLE 明确不兼容 two-batch overlap 和 N-gram speculation，speculative `topk` 仅支持 1。file backend 需要设备能经 host page tables 访问 pageable memory，不是通用替代品。 |
-
-这也解释为什么“6B active”不等于“轻量部署”：主干权重、51B N-gram table、主 KV、QSA raw/compressed side cache、MoE 通信和 workspace 分别占用不同资源。约 47.7 GiB 的 FP8 PLE 表容量来自 SGLang 源码注释；vLLM recipe 则另行提醒 H100 80GB/GPU 对 51B PLE/N-gram 表余量不足。SGLang 通过 file-backed mmap、按需 page fault、`WILLNEED` 预取和 RSS trimmer 面向特定统一内存设备处理容量压力。Pinned-host/UVA 能释放离散 GPU 的部分 HBM，却不能消除随机读取延迟和 host-device 带宽成本。
-
-vLLM recipe 页面（2026-09-17 更新）标注版本 `0.29.0+`，列出 H100/H200、GB200/GB300、MI355X 等部署配置。其记录的 FP8 checkpoint 验证是 4×H200、TP4、最大序列 16,384、eager、16 sequences 和 8192 batched tokens，并使用 commit `d1b4028d7e`；recipe 还说明 GB300 的 TP2 是 FP8 最低配置、TP4/TEP4 配置包含 MTP3，而 8×H200 需 TEP8，plain TP8 与 128-wide quantization blocks 不兼容。这些都应保留为该版本 recipe 的条件，不外推为任意硬件/上下文下的性能保证。
-
-源码树包含 QSA reference、PLE shard/offload 和 Gated Residual 运算测试；本轮只检查了固定 tag 源码及测试文件，未运行 pytest、安装 wheel、加载权重或做 GPU profiling。因此当前结论是 **vLLM/SGLang stable source support paths confirmed**，不是完整运行时或生产验收。
-
-## 83.10 零依赖 QSA/GR 教学 demo
-
-下面的程序只用 Python 标准库。它做四件事：对 block 做压缩和因果选择，保留尾部 token；模拟四分支 GR 的 read/write；计算 total/active/N-gram 参数账本；用断言锁定教学不变量。它没有实现 RoPE、softmax、真实 kernel、MoE all-to-all 或 GPU offload，不应被当作生产实现。
-
-```python
-from math import sqrt
-
-
-def dot(left, right):
-    if len(left) != len(right):
-        raise ValueError("vectors must have the same length")
-    return sum(x * y for x, y in zip(left, right))
-
-
-def average_blocks(keys, block_size):
-    if not keys or block_size <= 0:
-        raise ValueError("keys and block_size must be positive")
-    blocks = []
-    for start in range(0, len(keys) - block_size + 1, block_size):
-        block = keys[start:start + block_size]
-        blocks.append([sum(row[col] for row in block) / block_size
-                       for col in range(len(block[0]))])
-    return blocks
-
-
-def qsa_select(keys, query, query_index, block_size=4, token_budget=8):
-    if not keys or not query:
-        raise ValueError("keys and query must be non-empty")
-    if not 0 <= query_index < len(keys):
-        raise ValueError("query_index is out of range")
-    if block_size <= 0 or token_budget <= 0:
-        raise ValueError("block_size and token_budget must be positive")
-
-    complete_blocks = average_blocks(keys, block_size)
-    scored = []
-    for block_id, block_key in enumerate(complete_blocks):
-        block_end = (block_id + 1) * block_size - 1
-        if block_end <= query_index:
-            scored.append((max(0.0, dot(query, block_key)), block_id))
-
-    # Reserve the incomplete causal tail before selecting complete blocks.
-    tail_start = ((query_index + 1) // block_size) * block_size
-    tail = list(range(tail_start, query_index + 1))
-    if len(tail) > token_budget:
-        raise ValueError("token_budget must fit the causal tail")
-    complete_token_budget = token_budget - len(tail)
-    block_budget = complete_token_budget // block_size
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    chosen = [block_id for _, block_id in scored[:block_budget]]
-    selected = set()
-    for block_id in chosen:
-        start = block_id * block_size
-        selected.update(range(start, min(start + block_size, len(keys))))
-
-    # Keep the currently incomplete causal tail, as QSA does.
-    selected.update(tail)
-    ordered = sorted(selected)
-    return ordered, chosen
-
-
-def rms(vector, eps=1e-6):
-    if not vector:
-        raise ValueError("vector must be non-empty")
-    return sqrt(sum(value * value for value in vector) / len(vector) + eps)
-
-
-def gated_residual(branches, read_gates, write_gates, block_output):
-    if len(branches) != 4 or len(read_gates) != 4 or len(write_gates) != 4:
-        raise ValueError("the teaching model uses four branches")
-    if not block_output:
-        raise ValueError("block_output must be non-empty")
-    width = len(block_output)
-    if any(len(branch) != width for branch in branches):
-        raise ValueError("all branches must have the same width")
-    if any(len(gate) != width for gate in read_gates):
-        raise ValueError("read gates must match branch width")
-
-    normalized = []
-    for branch in branches:
-        scale = rms(branch)
-        normalized.append([value / scale for value in branch])
-    read = [sum(normalized[index][col] * read_gates[index][col]
-                for index in range(4)) / 4.0
-            for col in range(width)]
-    written = [[branches[index][col] + write_gates[index] * block_output[col]
-                for col in range(width)] for index in range(4)]
-    return read, written
-
-
-def parameter_ledger(main_total_b, active_b, ngram_b, mtp_b):
-    values = {
-        "main_total_b": main_total_b,
-        "active_b": active_b,
-        "ngram_b": ngram_b,
-        "mtp_b": mtp_b,
-    }
-    if any(value < 0 for value in values.values()):
-        raise ValueError("parameter values must be non-negative")
-    values["storage_b_proxy"] = main_total_b + ngram_b + mtp_b
-    return values
-
-
-keys = [[1.0, 0.0], [0.9, 0.1], [0.0, 1.0], [0.1, 0.9],
-        [1.0, 1.0], [0.8, 0.7], [0.2, 0.3], [0.4, 0.2],
-        [0.9, 0.8], [0.1, 0.2], [0.7, 0.9]]
-selected, blocks = qsa_select(
-    keys, query=[1.0, 0.8], query_index=9,
-    block_size=4, token_budget=6,
-)
-assert all(index <= 9 for index in selected)
-assert len(selected) <= 6
-assert selected[-2:] == [8, 9]
-
-branches = [[1.0, 2.0], [2.0, 1.0], [0.5, 1.5], [1.5, 0.5]]
-read, written = gated_residual(
-    branches,
-    read_gates=[[1.0, 0.5], [0.5, 1.0], [1.0, 1.0], [0.25, 0.75]],
-    write_gates=[0.5, 0.0, 1.0, 0.25],
-    block_output=[2.0, 3.0],
-)
-assert len(read) == 2 and len(written) == 4
-ledger = parameter_ledger(125, 6, 51, 4)
-assert ledger["storage_b_proxy"] == 180
-print("qsa_blocks=", blocks)
-print("qsa_tokens=", selected)
-print("gr_read=", [round(value, 3) for value in read])
-print("gr_branch_count=", len(written))
-print("parameter_ledger=", ledger)
-```
-
-运行现象应该说明三件事：QSA 只返回因果可见的有限 token，GR 的 branch 数保持为四且 read/write 粒度不同，参数账本把 125B 主干、6B active、51B N-gram 和 4B MTP 分列。这个 demo 没有把 active 参数当成 storage，也没有把 QSA 选择当成真实 GPU latency。
-
-## 83.11 面试追问与实验设计
-
-### 追问 1：QSA 为什么不是简单的 top-k token attention？
-
-回答应包含三步：先在 micro-block 上压缩 key，再用 block-causal indexer 选 block，最后展开为 token 并合并未完成尾部。`K=2048`、`r=4` 意味着最多 512 个完整 block，不是一次只算 512 个 token。复杂度还要加 indexer、top-k 和 sparse gather。
-
-### 追问 2：为什么 QSA 要先池化再做 RoPE？
-
-先旋转再平均会把不同位置的 rotary phase 混在一起，导致 block 表示的内容和位置信息相互抵消。先做内容平均，再给 block 起始位置做 partial RoPE，可以让压缩表示只承担一个明确的 block position。
-
-### 追问 3：GDN 与 QSA 是竞争关系还是互补关系？
-
-互补。GDN 以固定状态低成本吸收大部分前缀，适合递归处理；QSA 保留稀疏显式 token 检索，补回固定状态不能精确表达的远端证据。前者节省状态成本，后者维护检索能力。
-
-### 追问 4：GR 和 mHC 的区别是什么？
-
-mHC 的重点是约束 branch mixing 的双随机结构；GR 的重点是四分支 residual 上的逐元素 read gate 和 branch scalar write，并删除 `Hres`。二者都在稳定深层残差流，但读写自由度、通信和 kernel 代价不同。
-
-### 追问 5：为什么 N-gram embedding 不是 RAG？
-
-N-gram 只按当前 token 局部上下文索引训练好的内部 table，不从外部文档检索，不改变请求级知识来源；它也不是 KV cache。它把参数容量从 accelerator 主干计算中部分移到 table storage 和带宽。
-
-### 追问 6：为什么 Muon 不能覆盖全部参数？
-
-Muon 的几何假设更适合二维线性映射。embedding table、router 和某些细长低秩 projection 的结构不同，报告的消融发现 AdamW/Adam 更合适；fused matrix 还必须按语义拆分后再正交化。优化器分工是 checkpoint 与训练系统的一部分。
-
-### 追问 7：A95B 和 Max 是不是两个独立模型？
-
-A95B 是公开 text-only MoE checkpoint；Max 是官方页面说明基于它的托管版本，加入视觉、非 thinking、默认 1M 和工具等产品能力。不能把 Cloud service 当成另一个公开 open checkpoint，也不能把 hosted 行为全部外推到本地权重。
-
-### 建议实验
-
-1. **QSA 召回消融**：固定随机种子和 teacher，比较 `r=1/2/4/8`、max/average pooling、是否保留 tail，记录 salient-token recall、RULER/needle 检索、indexer latency 和核心 attention latency。
-2. **QSA 训练阶段消融**：比较只做 dense distillation、只启用 sparse、两阶段联合训练，报告短上下文 loss、长上下文 recall、MTP accepted length 和 post-training 回归。
-3. **GR 稳定性实验**：比较单 residual、四分支无 gate、四分支 scalar gate 和 GR，固定 batch 与 learning rate，记录 activation max、gradient p99.9、loss spikes、residual bytes 和 downstream accuracy。
-4. **N-gram 容量账本**：固定总参数预算与 MoE 预算，改变 table vocabulary，分别报告 loss、out-of-domain PPL、代码/中文切片、host bandwidth、prefetch miss 和单位成功成本。
-5. **Muon 分工实验**：比较全 AdamW、按报告分工、错误地对 fused matrix 直接正交化，检查 loss、router overflow、梯度尖峰、optimizer step time 和 resume 一致性。
-
-所有实验都要固定模型 revision、tokenizer、后端、硬件、batch、context、effort、工具和评测 harness。报告发布方自报结果时，必须和本地结果分栏。
-
-## 83.12 来源与待核验边界
-
-- [Qwen3.8-27B 模型卡](https://huggingface.co/Qwen/Qwen3.8-27B)：27B dense、视觉、64 层、GDN/Gated Attention、thinking 控制和 MTP 字段。
-- [Qwen3.8-2.4T-A95B 模型卡](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B)：2.4T/95B active、92 层、512 experts、text-only 和强制 thinking。
-- [Qwen3.8-Flash-Next 模型卡](https://huggingface.co/Qwen/Qwen3.8-Flash-Next)：125B/6B active、51B N-gram、QSA/GR/MTP、视觉、配置和服务入口。
-- [Qwen3.8-Flash-Next GitHub](https://github.com/QwenLM/Qwen3.8-Flash-Next)：实验性架构概览、代码和技术报告入口。
-- [Qwen 官方固定 README](https://github.com/QwenLM/Qwen3.8-Flash-Next/blob/69885871a64393807d988b27b1b5e380e8f28526/README.md)：Qwen4 架构预览表述及 SGLang/vLLM/TokenSpeed 部署命令。
-- [Flash-Next 技术报告](https://github.com/QwenLM/Qwen3.8-Flash-Next/blob/main/tech_report.pdf)：GDN、QSA、GR、N-gram、Muon、scaling law、稳定性和评测；28 页报告中的速度、loss、benchmark 与稳定性为作者自报。
-- [vLLM v0.30.0 Qwen4Exp source](https://github.com/vllm-project/vllm/tree/v0.30.0/vllm/models/qwen4_exp)、[registry](https://github.com/vllm-project/vllm/blob/v0.30.0/vllm/model_executor/models/registry.py) 与 [QSA/PLE/HC tests](https://github.com/vllm-project/vllm/tree/v0.30.0/tests/models/qwen4_exp)：固定 release source evidence；本章未运行这些测试。
-- [vLLM Qwen3.8-Flash-Next recipe](https://recipes.vllm.ai/Qwen/Qwen3.8-Flash-Next)：动态部署 recipe 与其硬件/FP8 条件，数字属于该 recipe 的自述配置。
-- [SGLang v0.5.20 Qwen4Exp source](https://github.com/sgl-project/sglang/tree/v0.5.20/python/sglang/srt/models)：QSA、MTP 和 PLE offload 的固定 tag 实现入口。
-- [Artificial Analysis Qwen3.8 Max](https://artificialanalysis.ai/models/qwen3-8-max)、[27B](https://artificialanalysis.ai/models/qwen3-8-27b)、[A95B](https://artificialanalysis.ai/models/qwen3-8-2-4t-a95b)、[Flash-Next](https://artificialanalysis.ai/models/qwen3-8-flash-next)：本章的候选发现来源。
-- [DataCurve DeepSWE](https://deepswe.datacurve.ai/)：本轮快照只辅助确认 Qwen3.8 Max 条目。
-
-vLLM/SGLang 固定 tag 已确认存在相应 Qwen4Exp、QSA、PLE、Gated Residual 与 MTP 实现；但目标硬件 profile、完整 262K/多模态压力测试、cache/state recovery、线上接受率、跨后端行为、全系列训练配方和 independent benchmark 仍待核验。没有这些证据，不能把报告中的 `7.6x`、`4.9x`、loss、recipe 配置或 Agent 结果写成普遍保证。
-
-## 83.13 Qwen3.8 Max (0902)：把 revision 当作服务契约
-
-Qwen3.8 Max (0902) 是本章架构主线的一个重要边界案例。Artificial Analysis 将 canonical `qwen3-8-max` 展示为 `Qwen3.8 Max (0902)`，Qwen Cloud 官方页则给出 alias `qwen3.8-max-2026-09-02`，并称它是 `qwen3.8-max` 的 upgraded snapshot。这里的“新”首先发生在 hosted service 的 revision 和接口契约上，而不是已公开一个新的本地权重架构。
-
-官方页面给出的资源边界是：context `1M`、普通最大输入 `991K`、thinking 最大输入 `983K`、最大输出 `131K`。这几个数字不能直接相加来估计并发，因为 reasoning token、工具 schema/结果、缓存、KV、workspace、batch 和 provider 限流也会占用预算。AA 页面约 `984K` 的第三方 context 字段只能作为榜单目录字段，不能覆盖官方 API 的模式级上限。
-
-0902 的高频面试点是协议组合：`reasoning_effort` 可选 `low/medium/xhigh`，默认 `xhigh`，且不能与 `thinking_budget` 同时设置；thinking 模式下 `tool_choice` 只能是 `auto` 或 `none`，需要强制选择某个工具时必须关闭 thinking。也就是说，effort 是请求级预算控制，tool choice 是接口约束，二者都不应被记录成新的模型架构。多模态调用还要遵循 `MultiModalConversation` 接口，不能把普通文本消息模板直接外推。
-
-Context Cache 文档又把 Qwen Max 的缓存拆成 explicit、implicit 和 session 三类。它们的 owner、生命周期、命中、计费和失效语义不同，最小缓存长度为 `1,024` tokens；这不等于三种“永久 GPU KV cache”。在 serving 设计中，cache identity 至少要与模型 revision、tokenizer/template、租户、权限、输入前缀和会话状态关联，并在 trace 中记录命中、失效、重算和实际费用。
-
-### 83.13.1 从“缓存类型”追到可执行协议
-
-7890 重新取得的 QwenCloud Context Cache 正文把上面的分类变成了可以写进 adapter 的门禁：
-
-| 检查项 | 官方可观察合同 | 面试中的系统含义 |
-|---|---|---|
-| Explicit marker | `cache_control.type` 只能是 `ephemeral`；单请求最多 4 个 marker，超过时只有最后 4 个生效 | marker 不是任意 metadata；客户端必须规范化并记录实际生效位置 |
-| Prefix window | `1,024` tokens 只是具备缓存资格的条件，不保证实际命中；marker 向前最多检查 20 个 content block | 并行工具结果不能无限拆分；需要把 content-block 距离纳入 prompt layout 和 trace |
-| Follow-up message window | 示例中的其他消息 `≤20` 时可命中既有 block A、刷新 TTL 并建立扩展 block；`>20` 时 A 不复用，按完整上下文创建新 block | 这是 message 数量规则，不是上面的 content-block lookback；两种窗口必须分开计量 |
-| API/cache combination | Chat Completions、DashScope、Anthropic-compatible API 下 explicit/implicit 互斥；Responses 未开 session 时，支持的模型仍可走 implicit cache | adapter 要把 endpoint、cache mode 和响应 schema 作为协议版本记录 |
-| TTL | explicit/session 为 5 分钟，命中会刷新；implicit 没有固定 TTL，由 provider 清理长期未使用数据 | hit rate、expiry、recompute 和 provider scheduler 要分开观测，不能假定“命中过一次就永久热” |
-| Tenant/model boundary | implicit/explicit cache 按 account 隔离，cache data 也按 model 隔离 | prefix key 至少要包含 account、model/revision、tokenizer/template、权限和 session lineage |
-| Usage | Responses API 示例用 `usage.input_tokens_details.cached_tokens`；Chat Completions 示例用 `usage.prompt_tokens_details.cached_tokens` | 字段随 endpoint 变化；不能把一种 API 的 usage schema 硬套给另一种，也不能用简单相减估 GPU KV 字节 |
-
-显式 cache 的文档典型口径是创建按标准输入价 `125%`、命中 `10%`；隐式 cache 创建 `100%`、命中 `20%`；session cache 的账单取决于实际采用的 cache 类型。产品页另有当前美元价格字段，必须以同一 alias 和同一时点的价格页/usage 为准。这里的计费比例、TTL 和 lookback 是 hosted provider 合同，不是 Qwen3.8 Max 的 attention、KV layout 或内部调度实现。
-
-Session cache 还要求把 `x-dashscope-session-cache: enable`、Responses API 和 `previous_response_id` 作为一个 lineage 验证：第一轮创建状态，后续轮次沿 response id 继续；账户、模型、过期和切换任何一项不匹配，都应触发重新计算或明确错误。Responses API 会取回前一轮 input/output 并追加新 input，但不会自动继承前一轮 `instructions`；调用方必须按当前请求重发。`previous_response_id` 不能与 `conversation` 同用，response ID 文档有效期为 7 天，`store=false` 的 response 不能续接。它与控制台对话历史不是同一个功能，也不能把 session cache 误写成永久记忆。
-
-本轮新增的零依赖 [`qwen_max0902_cache_contract_audit.py`](../../research/model-update-2026-09/code/qwen_max0902_cache_contract_audit.py) 只模拟宿主门禁：验证 `reasoning_effort`/`thinking_budget` 互斥、thinking 下 forced tool 拒绝、四-marker 截断、content-block/message 两种 20 上限、endpoint-specific `cached_tokens` 解析、5 分钟 expiry/reset、account/model 隔离、implicit 非保证命中和 session response lineage。输出证据等级为 `local_protocol_toy`，不代表 QwenCloud 生产实现、真实命中率、价格结算或模型质量。
-
-产品页对 coding、工程规模项目、长周期 autonomous development、多工具 Agent 和视觉理解的描述应转成可验收的任务契约：固定 0902 alias、effort、工具、环境、超时、verifier 和输出预算，测任务成功率、恢复率、TTFT、TPOT、p95、cache hit 和单位成功成本。它们不能直接被写成 QSA、GDN、MoE、训练数据或生产 kernel 的证据。
-
-本轮 DataCurve 只有 `mini_swe_agent_qwen3_8_max_xhigh` 泛化行，没有 0902 精确行。因此其 Pass@1、成本、输出 token 和 Agent steps 只能作为 Qwen3.8 Max 系列的 harness 参考，不能迁移为 0902 revision 的独立模型分数。0902 的参数、层排布、专属训练报告、线上 acceptance rate 和目标硬件 profiling 仍待核验。
-
-## 83.14 Qwen3.5-397B-A17B：Qwen3.8 架构演进的前置锚点
-
-Qwen3.5-397B-A17B 是理解 Qwen3.8 的更早锚点。它已经出现在 Artificial Analysis，页面的 Reasoning/Non-reasoning 是同一基础模型的运行配置；DataCurve 当前没有精确的 `mini_swe_agent_qwen3_5_397b_a17b_*` 行，因此不能把其他 Qwen 模型的 Agent 评测迁移到这里。官方模型卡、固定 `config.json`、Qwen 官方仓库和发布博客则提供了 397B/17B、混合架构、原生视觉和 serving 的核验字段。
-
-### 83.14.1 公开结构：Gated DeltaNet、Gated Attention 与 MoE
-
-模型卡给出的最小结构账本如下：
-
-| 字段 | Qwen3.5-397B-A17B 的公开口径 | 为什么重要 |
-|---|---|---|
-| 参数 | 397B total、17B activated | active 参数只描述 token 的计算路径，不等于总权重、KV/state cache 或并发显存 |
-| 深度与宽度 | 60 层、hidden size 4096 | 可用于粗略 FLOPs 和通信账本，不能替代完整实现配置 |
-| 层布局 | 15 次重复 `3 x (Gated DeltaNet -> MoE) + 1 x (Gated Attention -> MoE)` | 递归 state 和显式 attention 周期性交替，形成 hybrid token mixing |
-| Gated DeltaNet | 64 个 value heads、16 个 query/key heads、head dimension 128 | 以固定大小 state 压缩前缀，推理时不能按普通 full-attention KV 处理 |
-| Gated Attention | 32 Q heads、2 KV heads、head dimension 256、RoPE dimension 64 | 提供显式历史交互；2 KV heads 带来 GQA-like KV 共享，但不公开完整 kernel |
-| MoE | 512 experts，10 routed + 1 shared，expert intermediate dimension 1024 | 总容量和每 token 计算量分离，路由、通信和专家驻留必须单独计账 |
-
-这组字段与 Qwen3.8 的公开材料构成清晰的演进关系：Qwen3.8 README 称其建立在 Qwen3.5 的架构基础上；Qwen3.8/Flash-Next 再加入 QSA、Gated Residual、N-gram Embedding 和更具体的 Muon 训练分工。不能反向把这些 Qwen3.8 细节写成 Qwen3.5 已经公开的技术。
-
-### 83.14.2 Gated DeltaNet 的状态更新直觉
-
-教学上，可把 Gated DeltaNet 的状态写成：
-
-```math
-\widetilde{S}_{t-1}=\alpha_t S_{t-1}
-```
-
-```math
-e_t=v_t-\widetilde{S}_{t-1}^{\top}k_t
-```
-
-```math
-S_t=\widetilde{S}_{t-1}+\beta_t k_t e_t^{\top}
-```
-
-```math
-y_t=S_t^{\top}q_t
-```
-
-`S_t` 是固定形状的递归 state，`alpha` 控制已有信息的保留，`beta` 控制本次 delta 写入；`e_t` 表示当前 value 与 state 读出之间的误差。它的面试重点不是背公式，而是说明这条路径把历史压缩为可更新 state，因而在长序列推理中拥有不同于显式 attention 的 cache 形态。
-
-这里的公式是理解 Gated DeltaNet 的教学抽象。官方模型卡公开的是模块名称、head layout 和层排布，并没有在本轮公开 Qwen3.5 的完整 state layout、kernel、跨卡同步或硬件 profiling。不要把 Qwen3.8 Flash-Next 报告的 QSA、Gated Residual 或 N-gram 公式回填到 Qwen3.5。
-
-### 83.14.3 原生多模态与 Agent 训练声明
-
-Qwen3.5 是带 vision encoder 的 causal language model。固定配置公开了 vision encoder 的部分字段：27 层、hidden size 1152、16 heads、patch size 16、temporal patch size 2，输出 hidden size 4096。模型卡和博客进一步把它定位为 early-fusion multimodal foundation，并声明使用 trillions of multimodal tokens、扩展到 million-agent environments 的 RL、asynchronous RL framework 和 201 languages/dialects。
-
-这些内容可转化为面试中的系统问题：视觉 token 如何与文本 token 对齐；视频 temporal patch 如何进入统一序列；rollout、环境、verifier 和 learner 如何异步解耦；policy version 与轨迹 freshness 如何管理。但它们仍是 Qwen 官方发布声明，不是完整训练 recipe 或独立复现。vision encoder 的公开配置也不能证明视觉预训练 loss、跨模态对齐损失、图像/视频 token 预算或生产吞吐。
-
-### 83.14.4 MTP 与混合 cache 的 serving 边界
-
-模型卡明确写出 `MTP: trained with multi-steps`，并给出 SGLang `NEXTN` 与 vLLM `qwen3_next_mtp` 的 speculative decoding 示例。完整 MTP 账本要分开：draft tokens、target verification、accepted length、rollback 和 committed KV。打开 `speculative` 参数本身不能证明线上加速，因为 acceptance rate、batch、后端 kernel、工具调用和视觉路径都会改变结果。
-
-Qwen3.5 的 serving 示例还揭示一个容易忽略的边界：`--language-model-only` 可以跳过 vision encoder，释放显存给 KV cache。这是服务模式选择，不是新的模型 checkpoint；同一个模型在 multimodal mode 与 language-only mode 下，显存、输入协议、缓存容量和验收指标不同。官方示例建议 8-GPU tensor parallel，也只是发布方示例配置，不能当作所有硬件的最低要求。
-
-### 83.14.5 与 Qwen3.8 的对照
-
-| 维度 | Qwen3.5-397B-A17B | Qwen3.8 公开材料 |
-|---|---|---|
-| 主体 | 397B total / 17B active | 27B dense、2.4T/95B 和 Flash-Next 等多个形态 |
-| 混合核心 | Gated DeltaNet + Gated Attention + sparse MoE | 延续 GDN/GA，并在 Flash-Next 展开 QSA、Gated Residual、N-gram、Muon 等路线 |
-| 多模态 | 原生 vision-language，带 vision encoder | 不同 checkpoint 的视觉支持和 hosted/open 边界分别核验 |
-| 长上下文 | 原生 262,144，可用 YaRN 扩展约 1,010,000 | 同样需要区分原生窗口、外推配置、有效召回和服务端上限 |
-| MTP | 模型卡声明 multi-step training，提供 NEXTN/MTP serving 示例 | Flash-Next 的 MTP 与 QSA 结合更具体，但不能迁移回 Qwen3.5 |
-
-面试中可以用一句话收束：Qwen3.5 已把“递归 state + 周期性显式 attention + sparse MoE + 原生视觉 + Agent RL”作为公开基础方向，Qwen3.8 再围绕稀疏显式检索、残差流、外置容量和优化器协同做更激进的工程化展开。
-
-### 83.14.6 证据与待核验清单
-
-- Artificial Analysis 的 Intelligence Index、context、速度和价格是第三方配置字段；DataCurve 没有 Qwen3.5-397B-A17B 精确行，不能迁移其他 Qwen 的 DeepSWE 结果。
-- Qwen 官方的 multimodal token、million-agent RL、异步 RL 和 benchmark 数字是发布方自报；不能写成独立复现或完整训练配方。
-- 参数、层排布和 serving 示例来自官方模型卡/配置；完整 GDN/GA kernel、state layout、MTP acceptance length、视觉独立复现、目标硬件 profiling 和 Qwen3.5-Plus hosted/open 精确服务差异仍待核验。
-- 研究证据详见 [`Qwen3.5-397B-A17B 官方资料摘记`](../../research/model-update-2026-09/qwen3.5-397b-a17b-source-notes.md)。本节不新增 Qwen3.5 独立章节，以免与 Qwen3.8 的混合架构专题重复。
-
-## 83.15 Qwen3.6-35B-A3B：混合架构与历史 Thinking Preservation
-
-Qwen3.6-35B-A3B 于 2026-04-16 出现在 Artificial Analysis 的 Reasoning 与 Non-reasoning 配置中。它们是同一模型的配置，不应按两行算成两个锚点。DataCurve 当前没有精确 Agent 结果，因此不能借用其他 Qwen 型号的 DeepSWE 分数。证据明细见 [`qwen3.6-35b-a3b-source-notes.md`](../../research/model-update-2026-09/qwen3.6-35b-a3b-source-notes.md)。
-
-### 83.15.1 周期性 Gated Attention 与 Gated DeltaNet
-
-官方模型卡公开 35B total / 3B activated、40 层与 256 experts（每 token 8 routed + 1 shared）。层布局为：
-
-```text
-10 × [3 × (Gated DeltaNet → MoE) + 1 × (Gated Attention → MoE)]
-```
-
-也就是用三层 Gated DeltaNet 的状态式 token mixing，再周期性插入一层显式 Gated Attention，让低成本状态更新与更直接的历史检索交替出现。模型卡还公开了 GDN 的 32V/16QK heads、head dimension 128，以及显式 attention 的 16Q/2KV、head dimension 256、RoPE dimension 64。此处只复述 Qwen3.6 的模型卡字段；不能把 Qwen3.8 Flash-Next 的 QSA、Gated Residual、N-gram embedding 或 Muon 反向搬到本模型。
-
-### 83.15.2 Thinking Preservation 是模板协议，不是长期记忆
-
-这次更值得面试追问的不是新增一个“memory 模块”，而是**训练行为与对话序列化接口配套设计**。Qwen 官方称 Qwen3.6 经额外训练，可以保留并利用旧消息的 thinking traces；固定 chat template 展示了实际控制点：
-
-- 默认只把最近 user turn 之后生成的 assistant reasoning block 序列化进 prompt；
-- 设 `preserve_thinking=True` 后，历史 assistant thinking block 也进入渲染后的 prompt；
-- `enable_thinking` 独立控制生成 prompt 的 thinking 模式，不负责决定旧历史是否保留。
-
-因此，模型卡所说的“利用历史思考”依赖调用方持续提供 transcript，并由 chat template 决定保留哪些字段。它不是跨会话记忆、不是可变 workspace，也不保证模型在任何被删减/重排过的 transcript 上都能恢复旧计划。完整状态边界与 API surface 差异见第二十册第 21 章 21.30。
-
-官方卡还公开 native context 262,144 tokens、以 YaRN `factor=4.0` 为例扩展约 1,010,000 tokens，以及 MTP multi-step training。static YaRN 的缩放因子可能影响短上下文；推理框架的 MTP 参数与 acceptance rate 也不能互相替代。完整训练 recipe、权重加载、推理效果和硬件 profile 目前均未独立验证。
-
-### 83.15.3 Agent benchmark 分数绑定 evaluator 与执行器
-
-Qwen Team 的[官方发布博客](https://qwen.ai/blog?id=qwen3.6-35b-a3b)补出了模型卡之外的比较表。以下是发布方报告的 Qwen3.5-35B-A3B → Qwen3.6-35B-A3B 分数，不是本项目复现：
-
-| Benchmark | Qwen3.5-35B-A3B | Qwen3.6-35B-A3B |
-|---|---:|---:|
-| SWE-bench Verified | 70.0 | 73.4 |
-| SWE-bench Pro | 44.6 | 49.5 |
-| Terminal-Bench 2.0 | 40.5 | 51.5 |
-| SkillsBench Avg5 | 4.4 | 28.7 |
-| QwenClawBench | 47.7 | 52.6 |
-| NL2Repo | 20.5 | 29.4 |
-
-SWE-bench Pro 的部分任务经修订，发布方称在 refined set 上重跑全部基线；Terminal-Bench 2.0 使用 Harbor/Terminus-2、3 小时 timeout、32 CPU/48 GB RAM、256K context、最高 80K output 并取 5 次均值；SkillsBench 用 OpenCode，只测 78 个 self-contained 子集任务，排除 API-dependent tasks，也取 5 次均值。NL2Repo 的对比模型使用 Claude Code、最多 900 turns。结果因此是“模型 + task set + harness + 资源 + 重复策略”的组合，而非脱离评测版本的裸模型常数。
-
-评测器和模拟器本身也会改变结论：该博客称 TAU3-Bench 使用 GPT-5.2 low-reasoning 作为 user model 并配默认 BM25；VITA-Bench 改用 Claude 4 Sonnet 作 judge，因为当时原指定的 Claude 3.7 Sonnet 已不可用；MCPMark 固定 GitHub MCP v0.30.3，且 Playwright responses 截断到 32K tokens；MCP-Atlas 使用公开集并以 Gemini 2.5 Pro 判分。这些外部模型只作为 Qwen 发布方评测流程的依赖记录，不是本项目另行发现或追踪的模型锚点。QwenClawBench 被标为内部、real-user-distribution 评测，缺少足以独立重建的 task/verifier 细节；QwenWebBench 的自动渲染、多模态 judge 和 Bradley–Terry/Elo 输出也不等同客观 pass rate。
-
-面试审计应逐项固定 task revision、Agent CLI/runtime、user simulator、judge model/version、工具版本、输出截断、资源预算和 seeds/runs；如果其中任何一项改变，应检查所有 baseline 是否在相同条件重跑。更多脚注与来源哈希见 [Qwen3.6-35B-A3B 研究笔记](../../research/model-update-2026-09/qwen3.6-35b-a3b-source-notes.md)。
-
-### 83.15.4 Hosted API alias 与客户端预算
-
-官方博客把该 checkpoint 的百炼调用名写为 `qwen3.6-flash`，同时展示 OpenAI-compatible Chat Completions/Responses、Anthropic-compatible API 与 OpenClaw/Qwen Code/Claude Code 集成。这是已由 Artificial Analysis 发现的 35B-A3B 锚点之 hosted/API 命名证据，不据 `Flash` 另增一个排行榜候选；本项目未实际调用 endpoint。OpenClaw 示例中的 128K context / 16K output 是客户端预算，不能覆盖模型卡的 262,144 native context，详见第二十四册第 61 章 61.32。
-
-## 83.16 Qwen3.6-27B：混合线性注意力的 dense 路线
-
-AA 在 2026-04-22 同时列出 `qwen3-6-27b` Reasoning 与 Non-reasoning；这是一个 Qwen3.6-27B 基础锚点的两种配置。DataCurve 当前没有其精确 Agent 行。与上一节 35B-A3B 的 MoE 结构不同，Qwen 官方 ModelScope 卡将 27B 明确描述为 **dense model**，其 FFN 是 dense，而不是每 token 路由专家。
-
-### 83.16.1 Dense FFN 与周期性 full attention
-
-Qwen3.6-27B 的 64 层可写作：
-
-```text
-16 × [3 × (Gated DeltaNet → FFN) + 1 × (Gated Attention → FFN)]
-```
-
-每四层三层线性/状态式 Gated DeltaNet，再插一层完整 Gated Attention；config 也按 `linear_attention × 3 + full_attention × 1` 重复。它的 FFN intermediate size 是 17,408，GDN 为 16QK/48V、dimension 128，Gated Attention 为 24Q/4KV、head dimension 256、RoPE dimension 64。
-
-| | Qwen3.6-27B | Qwen3.6-35B-A3B |
-|---|---|---|
-| 主体 | 27B dense FFN | 35B total / 3B active sparse MoE |
-| 层数 | 64 | 40 |
-| 每 token FFN | Dense intermediate 17,408 | 256 experts 中 8 routed + 1 shared |
-| Token mixing | 每 4 层 3×GDN + 1×Gated Attention | 同样的 3+1 节奏，每层接 MoE |
-| context | Native 262,144；YaRN `factor=4.0` 示例约 1,010,000 | Native 262,144；同类 YaRN 外推提示 |
-
-同一混合 token-mixing 节奏不意味着部署成本相同：dense 与 MoE 的 active parameters、权重常驻、路由和通信必须分开记账；模型参数名中 `Qwen3_5ForConditionalGeneration` 则是 config/runtime 命名，不是改写排行榜 canonical identity 的理由。
-
-### 83.16.2 MTP 与 Thinking Preservation 的版本边界
-
-官方 config 声明一个 MTP hidden layer、非独立 dedicated embeddings；模型卡另给出 multi-step training。SGLang recipe 使用 NEXTN/3 steps/4 draft tokens，vLLM 示例使用 `qwen3_next_mtp`/2 speculative tokens。这些是框架专属配置示例，不是相同推测解码路径的性能对照；本项目没有独立测 MTP acceptance length、硬件速度或显存收益。另有一篇第三方预印本报告了 Qwen3.6-27B-FP8 的 B=1 GDN 树形验证结果及其严格证据边界，见 83.16.4。
-
-Qwen3.6-27B 与 35B-A3B 的 chat-template 哈希相同，均有 `preserve_thinking`；它说明一个 Qwen3.6 家族共享的对话序列化接口，不应重复算成 27B 新发明。仍要分清历史 thinking 注入、当前 `enable_thinking` 及显式 workspace memory。
-
-### 83.16.3 官方 benchmark 不是脱离 harness 的裸分数
-
-Qwen 官方模型卡披露了若干评测脚注：SWE-Bench Pro 的问题修订后重跑全部基线；Terminal-Bench 2.0 绑定 Harbor/Terminus-2、3 小时与 CPU/RAM 预算；SkillsBench 只评 78 个无 API 依赖子集并取五次均值；QwenWebBench 将代码自动渲染后交给多模态 judge，再用 Bradley–Terry/Elo 汇总。后一种分数是带 evaluator 的偏好排序，不是客观 pass rate；前几种数字也都绑定 task-set/harness/runtime 条件。
-
-可面试的追问是：如果 benchmark 修改任务，是否重跑所有 baseline？多模态 judge 的版本、浏览器和渲染设置是否固定？Elo 的 pairwise coverage 与不确定性如何报告？详细来源与证据边界见 [`qwen3.6-27b-source-notes.md`](../../research/model-update-2026-09/qwen3.6-27b-source-notes.md)。
-
-### 83.16.4 GDN Tree-Scan：混合模型的树验证还要守住递归状态
-
-普通 attention-only transformer 的树形 speculative verification，核心是让每个候选行只能看到 prompt 与祖先节点；Gated DeltaNet 这类 recurrent-hybrid 模型还要求每个树节点携带沿真实 root-to-node 路径得到的 recurrent state。若把打包后的前一行状态错误地交给兄弟节点，即使 attention ancestry mask 正确，候选仍建立在不可能的递归历史上。
-
-第三方预印本 [GDN Tree-Scan](https://arxiv.org/abs/2609.23900v1) 描述的 vLLM 路线结合 FA2 tree-bias attention、branch-local GDN scan/replay、原生 MTP spine、device-side multidraft commitment，以及只发布 accepted chain 的状态边界。它提供一个重要的 serving 面试点：对混合架构，验证不仅要管 KV/attention mask，还要把循环状态的分支、回滚和最终提交纳入同一个树契约。
-
-作者在 Qwen3.6-27B-FP8、B=1、temperature 0.6、四个 SWE/Codex task 上报告，cat6root 相比 native 五步 MTP：每次 verify 的 committed tokens 从 4.11 增至 4.82（+17.2%），verify-forward 时间约为 0.137/0.138 秒；token-weighted decode TPS 从 18.80 到 23.88（+27.0%），per-request-equal TPS 仅 +4.0%。这不是 27% 端到端任务提速：重复 prefill 很重且未启用 prefix cache，论文未报告可推广的 task-wall 增益。
-
-正确性论据是 40-turn recurrent-oracle p-rescore 中的模型 argmax flip 落在观察到的 native numerical floor 附近；它不是完整分布距离证明，也没有 request-cluster bootstrap。作者仍将 B=4、多 seeds 与阶段耗时归因留作后续门槛。这些数字是单作者 arXiv 预印本的自报结果，本项目未运行其 pinned artifact 或独立复现；不归作 Qwen 官方性能数字。详见 [`qwen3.6-27b-source-notes.md`](../../research/model-update-2026-09/qwen3.6-27b-source-notes.md)。
-
-### 83.16.5 官方发布博客：评测分数与 Agent 接入边界
-
-Qwen Team 的[官方发布博客](https://qwen.ai/blog?id=qwen3.6-27b)称，27B dense 多模态模型在智能体编程任务上超过前代 Qwen3.5-397B-A17B；发布方给出的代表性分数如下：
-
-| Benchmark | Qwen3.6-27B | Qwen3.5-397B-A17B |
-|---|---:|---:|
-| SWE-bench Verified | 77.2 | 76.2 |
-| SWE-bench Pro | 53.5 | 50.9 |
-| Terminal-Bench 2.0 | 59.3 | 52.5 |
-| SkillsBench | 48.2 | 30.0 |
-
-这些是发布方报告的结果，不是独立复现。尤其 SWE-bench Pro 使用修订后的部分任务并在修订集上重跑全部基线；SkillsBench 只包含 78 个 self-contained 子集任务。应连同 83.16.3 的 harness、资源和重复次数一起阅读，不能将分数解释成与评测设置无关的模型常数，也不能据此推断未披露的训练技术。
-
-博客还展示 `preserve_thinking`、OpenAI-compatible Chat Completions/Responses、Anthropic-compatible API，以及 OpenClaw、Qwen Code、Claude Code 接入示例。这些说明产品/API 与 transcript 接入面，不是架构披露；OpenClaw 示例的 128K context / 16K output 是客户端预算，低于模型卡的 262,144 native context。博客对百炼 API 可用状态的文字有不一致，本项目未调用真实 endpoint，因此不作可用性结论。官方文章通过 Qwen 文章 API 取得正文，题名、日期、快照哈希和其余证据边界见研究笔记。
+第 62 章的 Gated DeltaNet 负责通用递归机制；[Muon 作者说明](https://kellerjordan.github.io/posts/muon/)帮助理解矩阵更新的近似正交化；[N-Grammer](https://arxiv.org/abs/2207.06366) 与 [Engram](https://arxiv.org/abs/2601.07372) 提供局部 token 序列寻址记忆的相关背景；[Stanford CS336 Spring 2026](https://cs336.stanford.edu/)及其 attention alternatives/MoE 课程材料可用于对照讲解顺序。这些来源不能替代 Qwen 报告对该模型的定义、配置与实验核验。

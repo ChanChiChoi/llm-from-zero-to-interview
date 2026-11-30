@@ -128,7 +128,7 @@ Qwen3.8-Flash-Next 技术报告公开每组 3 层 Gated DeltaNet（GDN）配 1 �
 
 Kimi K3 技术报告 v2 说明，其主干重复每组三层 KDA 接一层 Gated MLA，并在最后另加一个 Gated MLA 层。报告把 KDA 描述为 position-sensitive、recency-aware 的序列混合，把 Gated MLA 描述为全局内容交互；MLA 层本身对 query/key 使用 NoPE。[Kimi K3 技术报告 v2 §2.1—2.1.2](https://arxiv.org/html/2607.24653v2)
 
-报告所称 1M context 同时依赖长文本数据处理、渐进 context extension、后训练任务和系统基础设施，不能归因给 $3:1$ 层比、KDA 或 NoPE 单项。位置分工见[第 64 章](64-nope与隐式顺序.md)，Gated MLA 的缓存表示见[第 63 章](63-gated-mla门控潜变量注意力.md)，完整模型证据由[第 88 章](88-kimi-k3-kda-stable-latentmoe与百万token-agent.md)负责。
+报告所称 1M context 同时依赖长文本数据处理、渐进 context extension、后训练任务和系统基础设施，不能归因给 $3:1$ 层比、KDA 或 NoPE 单项。位置分工见[第 64 章](64-nope与隐式顺序.md)，Gated MLA 的缓存表示见[第 63 章](63-gated-mla门控潜变量注意力.md)，完整模型证据由[第 88 章](88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)负责。
 
 ## 65.6 怎样检验路径分工是否兑现
 

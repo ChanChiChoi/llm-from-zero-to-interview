@@ -4,7 +4,7 @@
 
 本文件用于把二十四本书组织成可执行学习路径，并根据当前正文进度动态调整。
 
-进度文件按计划类型分工：`progress.md` 只记录第一次计划的全书编写与首轮 QA；`progress_v2.md` 记录常态化全书精修；`progress_v3.md` 记录以排行榜新进模型为锚点的新模型、新知识点及周边技术更新。模型事实和来源证据进入 `research/`。
+书籍审阅、正文与配套修改、验收状态和交接统一记录在 [`progress/`](progress/)；联网发现的新知识点及其来源证据进入 `research/`。
 
 ## 当前可优先阅读内容
 
@@ -44,12 +44,12 @@
 
 ## 当前维护路线
 
-排行榜模型资料专题已完成当前一轮收口：AA/DataCurve 重点 canonical 均已登记并形成可追溯资料链，Gemini 4 Argon 的 Google 官方发布资料已接入第二十一册第 95 章。后续只在排行榜出现新重点模型或已有模型出现新的权威资料时增量更新，不把工程待验证项误写成已完成验收；相关执行记录见 [`progress_v3.md`](progress_v3.md)，来源证据见 `research/`。
+排行榜候选资料登记已完成一轮；Gemini 4 Argon 第 95 章现按 Google DeepMind 模型卡收录稀疏 MoE Transformer 与多模态架构披露，并将 API 长解码、长上下文评测和模型结构分层记录。榜单只用于发现候选，不能代替架构证据；后续仅在出现新的权威资料或重要模型时增量更新。执行状态见[第九十五章审计](progress/book-21-transformer-architecture-evolution/chapter-95-audit.md)，Argon 来源见[研究记录](research/model-update-2026-09/gemini-4-argon-architecture-evidence-2026-11-26.md)。
 
 1. 第一优先级：继续推进尚未收口章节的常态化全书精修；第二十四册现有第 1-60 章已完成阶段性精修，可进入总体验收和目录/索引一致性检查。
 2. 第二优先级：补充 demo 级 Python 代码，优先覆盖 cross entropy、attention、sampling、KV Cache、RAG、Agent 工具调用和推理调度等高频知识点。
 3. 第三优先级：联网校验高时效主题，重点包括优化器、后训练算法、推理框架、Agent 协议、多模态、Reasoning、AI Infra 和架构演进。
-4. 第四优先级：同步更新第四册百科、`INTERVIEW_BANK.md`、`EXERCISES.md`、`PROJECTS.md`、`PAPERS.md`、`GLOSSARY_EN_ZH.md`、`KNOWLEDGE_GRAPH.md`；全书精修结果记入 [`progress_v2.md`](progress_v2.md)，新模型和新知识点更新结果记入 [`progress_v3.md`](progress_v3.md)。
+4. 第四优先级：同步更新第四册百科、`INTERVIEW_BANK.md`、`EXERCISES.md`、`PROJECTS.md`、`PAPERS.md`、`GLOSSARY_EN_ZH.md`、`KNOWLEDGE_GRAPH.md`；编辑决定和执行状态记入 [`progress/`](progress/)，新知识点及来源证据记入 `research/`。
 
 ## 新模型专题插入路线
 
@@ -70,21 +70,25 @@ DeepSWE v1.1 评测专题贯穿第七册、第十七册和第二十册：先读 
 DeepSeek V4.1-Flash 路线接在第二十一册第 80 章之后：阅读第 81 章的模型身份、CED、CSA2/HSI、Bounded Replay、FP4 global KV、MoE/Engram、mHC、DSpark、视觉路径与证据边界；再用第六册和第二十四册学习 cache、serving 与测量，用第五册/第十六册学习训练和后训练，用第十五册学习多模态模型，用第十七册/第二十册学习 Agent harness、verifier、工具权限和恢复评估。固定 revision 和 1017 benchmark 均按来源版本与评测条件解读，不把整体分数归因于单一架构组件。
 当前 serving 顺序补充为：固定 HF reference -> vLLM main -> vLLM `v0.30.0` stable release/source -> SGLang main/stable 对照 -> 完整权重 -> 数值/召回/DSpark acceptance -> 目标硬件与 tool/verifier/SLO。v0.30.0 registry、wheel 和 release notes 只能通过 release-surface gate，不能跳过 full-weight、FP4、EPD、rollback 与生产门禁。
 
-K2 Horizon MoVA 36B/A4B 路线接在第二十一册第 81 章之后：阅读第 82 章的 dense/sparse layer 排布、MoVA value routing、FFN top-k、GQA KV cache、512K 分阶段训练和 TP/EP serving，再用第五册区分 0.9B 的 MOPD 披露与 36B 未公开 recipe，用第六册建立双路由 dispatch/通信/显存账本。随后学习 K2 7B Uno 的冻结 AR base、LoRA diffusion draft 与 `Psi-Spec` rejection verification，并用固定 revision、采样器、硬件和 harness 测接受长度、回退和有效 token。Uno 只作为锚点周边技术，不新增模型候选。
+K2-Horizon 路线接在第二十一册第 81 章之后：第 82 章先区分 3.7B dense sibling、36B-A4B 的前三层 dense/后 45 层 MoVA 与 FFN MoE，再追踪 Grouped RMSNorm、selection-only router bias、softplus gate 和 GQA KV 账本。模型级对照以报告中的 32B dense 为准，不能把 3.7B 当作 matched baseline。随后学习 512K 分阶段训练证据及其任务质量边界；Uno 部分只覆盖报告中 0.9B/7B adapter 的并行 draft、Ψ-Spec 拒绝采样与分布保证，不扩展为 serving 手册或普遍速度承诺。
 
 新模型发现规则：后续只从 Artificial Analysis 与 DataCurve DeepSWE 两个排行榜发现候选；沿已选锚点追踪到的官方 adapter、论文、训练方法、推理内核和部署工具可以作为周边技术，但必须单独标注，不得绕过两个排行榜新增独立模型。
 
-Qwen3.8 专题路线：在第二十一册第 82 章之后阅读第 83 章，先掌握 GDN/Gated Attention 的混合记忆，再做 QSA 的 block 选择与两阶段训练实验，随后连接 Gated Residual 的深度残差流、N-gram 的 host-memory 带宽账本和 Muon/AdamW 的参数分组。用第四册查术语，用第五册复盘优化器和训练稳定性，用第六册复算 cache/显存/成本，用第七册区分报告自报与独立评测，再用第十六册和第十七册练习 thinking protocol、工具调用和长任务 harness。Max 作为 A95B hosted version 学习，不当作独立 open checkpoint。
+Qwen3.8-Flash-Next 专题路线：在第二十一册第 82 章之后阅读第 83 章，从 GDN 与周期性显式检索的分工进入，再追踪 QSA block 选择、dense distillation 与 sparse training，连接四分支 Gated Residual、N-gram 条件查表和 Muon/AdamW 参数分组。用第四册查术语，用第五册复盘优化器与训练稳定性，用第六册复算状态、带宽和资源账本，用第七册区分作者报告与独立评测。27B/A95B、Max 托管产品、thinking/tool 协议和 serving runtime 另按各册职责阅读，不并入第 83 章。
 
-DeepSeek V4 Flash Vision 专题路线：在第二十一册第 85 章先区分 Artificial Analysis 的历史 `deepseek-v4-flash-vision` 配置、官方 `deepseek-v4-flash-vision-exp` 实验 alias 和当前 `deepseek-flash`/V4.1-Flash served model；再学习图片 detail/resize/token 预算、Files `file_id` 生命周期、Responses `function_call_output(input_image)` 和流式事件回放。用第六册建立图像/文本/工具/重试/传输的单位成功成本账本，用第十七册和第二十册审计权限、取消、恢复、artifact 和 verifier。DataCurve 没有 Vision 同名行，不迁移 V4 Flash/Pro 分数；历史 384 与当前约 1024 image-token 规则始终绑定日期、alias、detail、provider 和 response model。
+DeepSeek V4 Flash Vision Exp 专题路线：在第二十一册第 85 章按日期重建 2026-08 实验发布、`deepseek-v4-flash-vision-exp` 请求 alias、V4.1-Flash 兼容路由和当前 1017 服务版本；区分发布名称、请求值、served model 与固定 checkpoint/config。历史每图 384 token 与当前最多 1024 tokens 的图像处理规则只作为 API 计费/预处理证据，不据此推导视觉架构；V4.1-Flash 的结构细节见第 81 章。图像部署、VLM 架构、Agent 评估和兼容 API 合同分别转第六册第 10 章、第十五册第 3—4 章、第十七册第 10 章和第二十册第 22 章。
 
-Kimi K2.6 专题路线：在第二十一册第 90 章先拆开 1T/32B、MLA/YaRN、MoonViT、native INT4 和 K2.5 架构复用，再阅读第十七册的 Agent Swarm 协作协议与第二十四册的 multi-turn/tool serving。练习 `preserve_thinking`/`reasoning_content` 的状态回放、工具 schema/权限/执行回执、KV/cache/量化和 300 sub-agents 的 DAG/预算/隔离 workspace；最后用 KVV 六类测试和固定硬件/harness 验收。K2.6 当前是 AA 单榜资料级闭环，DataCurve 无精确行，不迁移 K2.7 Code/K3 的 Agent 分数。
+Kimi K2.6 专题路线：在第二十一册第 90 章读取 MoE/MLA 主干和 MoonViT-3D 视觉路径，按模型卡与 K2.5 技术报告分别标注直接披露和沿架构继承关系重建的细节。接着用第十五册补视觉编码、VLM 连接器和媒体 token 预算，用第十七册学习 Agent Swarm 的任务协作，用第二十四册学习 multi-turn/tool serving 和 KVV 验收。练习重点是区分 384/top-8 模型专家与产品 sub-agent、模型卡 coordinated steps 与帮助页 tool calls/steps 的原词边界、K2.5 首发/K2.6 升级/当前 K3-powered 产品状态，以及 KVV 检查与模型架构证据。
 
-Qwen3-Omni 专题路线：在第二十一册第 91 章先区分 Instruct、Thinking、Captioner 三个同家族 artifact，再学习 Thinker/Talker 的理解—语音生成分工、AuT 的 12.5 Hz/80 ms 时间粒度、视觉 encoder、TM-RoPE 和真实 timestamp 对齐。随后练习首码本 AR + residual-codebook MTP、Code2Wav 和多码本 latency manifest；用第十五册理解多模态输入/语音输出，用第十六册/第十七册审计 Thinker 的 RAG、function calling、policy、verifier 和取消恢复，用第六册/第二十四册测异步 chunked prefill、音频 packet、显存、TTFT/首包和并发。Qwen3-Omni 是 AA 单榜内容专题闭环，DataCurve 没有精确行；报告的 `234/547 ms` 是发布方口径，不替代目标硬件 profiling 和线上 acceptance。
+Kimi K2.7 Code 专题路线：在第二十一册第 94 章从固定模型卡/config 读出 MoE、MLA、上下文与 INT4 schema，再用一个合成 token 追踪公开结构字段。对照 K2.6 的架构继承声明与 K2.7 配置，区分家族结构延续、训练/权重未知项和发布方 coding benchmark 条件；不要将分数归因于某个模块。第六、二十四册承接 cache/runtime 与资源测量，第七册承接 benchmark 可比性，第十七、二十册承接 coding Agent 的宿主、工具和 verifier。
 
-K2 Horizon 3.7B 专题路线：先阅读第二十一册第 82 章新增的 dense 对照，画出 36 层 dense、32Q/8KV GQA、524K RoPE 和 `num_experts=0` 的执行图，再和 36B/A4B 的前 3 层 dense、后 45 层 MoVA/FFN 双路由对照。用第五册按阶段增量理解 22.9T/8K、32K/128K/512K midtraining、512K SFT、RL expert merge 和中间 checkpoint；用第六册计算 dense GEMM、KV、long-prefill、parser、migration 和 H200 TTFT/TPOT 账本；用第七册把 AA 指标、SGLang/vLLM 发布方结果、DataCurve 缺失和本地实测分栏。旧 APPENDIX 的 `XllmForCausalLM`/FP32 只作为版本冲突练习，Uno 与 0.9B MOPD 只作为关联资料，不新增候选模型。
+Qwen3-Omni 专题路线：在第二十一册第 91 章以 2025 年技术报告 v1 为固定对象，辨认 Instruct、Thinking、Captioner artifact，沿 AuT/视觉 encoder、TM-RoPE、Thinker、Talker、MTP 和 Code2Wav 走查一个合成音视频问题。重点区分表示时间粒度与首包延迟，并审慎处理报告对 Thinker 高层文本表示、离散文本 token 和当前流式文本的不同表述。第十五册承接通用媒体与 RVQ/codec，第九十二章承接 Qwen3-VL，第九十三章比较 Qwen3.5-Omni；可选宿主检索/工具责任由第十七、二十册承接，服务并发与异步调度由第二十四册承接。2026 年 Qwen3.8-Omni-Flash 属于另一份模型报告，应独立审视，不把它的架构、上下文长度或 Agent 能力倒灌进第 91 章。
 
-Qwen3-VL-235B-A22B 专题路线：先阅读第二十一册第 92 章，画出视觉 encoder、merger、DeepStack、Qwen3 MoE 和视频 timestamp 的数据流；再用第十五册计算 patch/grid、temporal bin、视觉 token 与 262K context 的预算，用第五册按 S0-S3 分析 merger 对齐、1T multimodal pretraining、32K/262K long-context adaptation 和 square-root normalized loss。用第十六册拆 SAPO、answer/reasoning/tool reward 和视觉推理，用第十七/二十册验证 GUI action 的 schema、权限、执行、观察回灌和独立 verifier，用第六册/第二十四册建立 visual prefill、expert dispatch、KV/cache、TP/EP、TTFT/TPOT、失败恢复和目标硬件 profiling 账本。把 AA 目录字段、论文自报结果、上游 raw main 和本地实测分开记录。
+K2-Horizon-3.7B 专题路线：用第二十一册第 82 章复原 36 层 dense decoder、32Q/8KV GQA、Grouped RMSNorm 与 512K 位置配置，并明确它是家族 dense sibling，不是 36B-A4B 的 matched dense baseline；报告中的主要 dense 对照是 32B。再与 36B-A4B 的前三层 dense、后 45 层 MoVA/FFN 双路由对比，计算 KV 静态账本并分清结构推算与实测。Uno 作为 0.9B/7B 的关联 adapter 机制阅读；不把旧迁移、serving 配方或 0.9B 训练分支并入第 82 章架构结论。
+
+Qwen3-VL 专题路线：读第二十一册第 92 章，沿视觉编码器、2×2 merger 与 decoder 追踪图像输入，再分别说明 MRoPE 三轴、Interleaved-MRoPE、DeepStack 和显式时间文本承担的线索。用一段合成的三帧视频复走视觉 token、坐标、残差特征和时间戳四条信息路径；核对报告中 DeepStack 消融的模型规模、预训练量和是否 post-training，并说明报告没有给出 Interleaved-MRoPE 的单组件消融。第十五册补通用媒体输入和 token 预算，第九十三章承接 Qwen3.5-Omni 的 AuT、TM-RoPE/timestamp、ARIA 与 RVQ/MTP/Code2Wav；训练课程、Agent 宿主与 serving 部署分别由第五、十七/二十、第六/二十四册承接。
+
+Qwen3.5-Omni 专题路线：在第二十一册第 93 章固定阅读技术报告 v2，先画出音频/视觉 encoder 到 Thinker、再到 Talker/RVQ/MTP/Code2Wav 的模型内信息路径。用 2.4 秒合成音轨和三个取样画面追踪 6.25 Hz/约 160 ms AuT 表示、秒数文本 timestamp、视频动态 temporal ID 和 h/w 位置；不要捏造 timestamp 到 ID 的取整式。再用每 text token 最多两个 speech token 的教学上限逐前缀核对 ARIA；该数值是教学设定，不是报告 ratio。与第 91 章 Qwen3-Omni v1 的 12.5 Hz/80 ms 比较时只谈表示粒度，不推首包延迟。第五册承接训练，第十五册承接媒体与 codec，第十七/二十册承接宿主 Agent，第六/二十四册承接 serving 与计时。
 
 Qwen3.7 Plus 专题路线：先读 [`qwen3.7-plus-source-notes.md`](research/model-update-2026-09/qwen3.7-plus-source-notes.md)，确认它是 Artificial Analysis 的 AA 单榜锚点和 Alibaba Cloud 托管 snapshot，不把 DataCurve 相邻 Qwen 行迁移过来。再用第十五册拆 text/image/video 的有效预算和媒体 revision，用第十七册练 `proposal -> permission -> executor -> observation -> verifier` 的 GUI/mobile action replay，用第二十册记录 region/scope、alias、snapshot、tool schema 和状态恢复，用第二十四册比较 prefix completion、Context Caching、GPU KV cache、长输入价格和视觉 prefill。最后用本地 toy harness 测截图 revision、坐标失效、Structured Outputs/Web Search capability 差异、缓存失效和单位成功成本；不新增重复 Transformer 章节，也不把官方产品定位写成未公开内部架构。
 

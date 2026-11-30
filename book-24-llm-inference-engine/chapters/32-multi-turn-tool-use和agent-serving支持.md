@@ -1545,7 +1545,7 @@ README 的未支持项（如 `logprobs`、server-side web search、JSON Schema/s
 
 ## 32.45 Kimi K3：固定权重清单与双状态 cache
 
-K3 的 hybrid serving 需要先做 artifact gate，再做 runtime gate。固定 HF revision `f831ab66814297da540d832a5235f8e904f29d06` 的 `model.safetensors.index.json` 记录 `497,220` 个 tensor 和 96 个连续分片；零依赖审计脚本 [`kimi_k3_manifest_audit.py`](../../research/model-update-2026-09/code/kimi_k3_manifest_audit.py) 会检查分片连续性、93 层映射、69/24 attention partition、896 experts 覆盖和 MXFP4 packed/scale 配对。
+K3 的 hybrid serving 需要先做 artifact gate，再做 runtime gate。固定 HF revision 的 [`model.safetensors.index.json`](https://huggingface.co/moonshotai/Kimi-K3/blob/f831ab66814297da540d832a5235f8e904f29d06/model.safetensors.index.json) 将 `497,220` 个 tensor 名映射到 96 个分片。静态核对时应检查分片连续性、93 层映射、69/24 attention partition、896 experts 覆盖和 MXFP4 packed/scale 配对；这些 metadata 检查不表示权重已下载、加载或通过目标硬件运行验收。
 
 ```yaml
 model: kimi-k3

@@ -44,3 +44,10 @@
 - **阅读位置**：2026 LLM Top 10 资源页版本说明；术语表对 direct/indirect prompt injection 和 jailbreak 目标的区分；LLM01:2026 对 direct injection 与 jailbreak 的关系说明。
 - **来源支持的事实**：2026 Top 10 将 jailbreak 作为 direct prompt injection 的一个目标子类；当前 OWASP 术语表分别说明 prompt injection 的输入/信任边界和 jailbreak 的安全绕过目标，并指出两类攻击可能组合。分类用于组织风险和测试，不代表所有安全资料都采用相同本体。
 - **证据等级与边界**：source-backed（OWASP 社区分类与动态术语表）。不能据分类推出不同风险必然互斥或一个检测器适用于所有类别；实际评估应按输入来源/信任边界、攻击目标、工具动作和最终影响多轴标记。
+
+## NIST 与 OWASP Agent 控制资料复核（2026-11-30）
+
+- **来源**：[NIST AI RMF 官方页面](https://www.nist.gov/itl/ai-risk-management-framework)、[NIST AI RMF Generative AI Profile（AI 600-1）](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf)、[OWASP AI Agent Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html)、[OWASP Agent Control Standard 资源页](https://genai.owasp.org/resource/agent-control-standard-acs/)。
+- **阅读范围与版本状态**：2026-11-30 复核 NIST AI RMF 页面及 GenAI Profile 的治理/风险管理条目；阅读 OWASP Cheat Sheet 的最小权限、工具授权中间件和外部输入章节，以及 ACS 资源页（2026-09-01）。
+- **来源支持的工程做法**：NIST 页面说明 AI RMF 1.0 用于自愿风险管理、覆盖设计到评估，并标明框架正在修订；GenAI Profile 的建议应按系统生命周期、风险和角色选择。OWASP Cheat Sheet 建议按工具和资源收紧权限、把授权放在 Agent 上下文之外的执行组件，并将检索文档、API 响应等外部内容视为不可信输入。ACS 资源页说明其规范以 middleware hooks 暴露运行时控制点。
+- **证据边界**：这些资料支持设计与检查路径，不证明某个实现已经正确授权、阻断或安全运行；框架/指南/规范不是目标系统的评测结果或安全认证。用企业研究助手作讲解锚点时，仍需分别查看引用、身份/检索、工具审批与外部状态证据。

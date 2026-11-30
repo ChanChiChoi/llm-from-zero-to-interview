@@ -1,18 +1,24 @@
 # 第三章 KV Cache 与内存管理：把每个 token 的状态放在哪里
 
-上一章说明了 decode 为什么会随着上下文变长而变慢。本章继续追问：模型究竟保存了什么，保存了多少，为什么同一个模型在不同并发和长度分布下会有完全不同的显存表现，以及推理引擎如何在请求不断加入和结束的情况下管理这些状态。
+继续跟踪上一章的企业内部知识助手。一个批次里同时来了三个请求：普通报销问答有 680 个输入 token，带长制度文档的 RAG 请求有 3,360 个，带工具步骤的 Agent 请求有 1,420 个。它们刚完成输入处理，即将开始生成；输出越长，GPU 显存占用还会继续增加。工程师要回答的不是“缓存是什么”这一句，而是：每条请求留下了什么状态？这些状态为什么会增长？请求结束后怎样回收？模型能加载、服务却在 decode 中 OOM 时，先查哪本账？
 
-初学者可以先记住一句话：自回归生成时，历史 token 的 key 和 value 已经算过了，后续步骤可以复用它们；这份被复用的历史状态就是 KV Cache。它用显存换掉重复计算，但不会让历史上下文从计算中消失，新 token 仍然要用 query 访问历史 K/V。
+先把主线说清：模型处理输入时，会为历史 token 算出后续还要用的 key 和 value；生成回答时，推理引擎把这些状态留在显存里，下一步直接读取，而不是把历史部分全部重算。这份可复用状态叫 KV Cache。它省掉了重复计算，但没有让历史 token 消失；新 token 仍要拿自己的 query 去读取历史 K/V。
 
-专家需要再拆开四个问题。第一，cache 的 shape 由层数、K/V head 数、head dimension、上下文长度和数据类型共同决定。第二，MHA、MQA、GQA，甚至 MLA 或混合状态架构，保存的东西并不相同。第三，连续显存预留会产生碎片和空闲槽，PagedAttention 一类方法解决的是地址映射和分配问题，不是改变 attention 数学。第四，量化、prefix 复用、淘汰和跨 GPU 拆分都必须同时考虑质量、隐私、通信和恢复语义。
-
-本章建立 KV Cache 的内存与生命周期模型。第 2 章已经解释 prefill/decode 和指标口径，第 6 章会进一步讨论 batching 与调度，第 7 章讨论模型和 cache 的量化，第 8 章讨论并行推理；这里不把它们的实现细节提前写成另一份手册，而是把后续章节共同依赖的账算清楚。
+本章会一直沿用这三个请求来算显存、解释分页和排查 OOM，再用一个员工共享制度前缀、但各自携带私有材料的例子解释 prefix cache 的复用边界。演示中的请求长度和硬件数字都是教学设定，不是线上测量。读完后，读者应能从模型配置和请求长度估算状态大小，解释不同架构和分配策略改变了什么，并在面试追问时说明质量、容量、延迟和隔离之间的取舍。第 2 章已讲 prefill/decode 的基础，第 6 章讲 batching 与调度，第 7 章讲量化，第 8 章讲并行；本章先把这些机制共用的状态与显存账讲清。
 
 ## 3.1 KV Cache 为什么存在
 
 ### 3.1.1 Self-Attention 中的 K、V
 
-对某一层的隐藏状态 X，self-attention 通常先计算：
+回到刚才的报销问题。输入处理完后，模型已经为“出差”“住宿”“报销”等 token 在每一层算出了两类信息：一类供后续 token 判断“该看哪些历史位置”，另一类供它从这些位置取回内容。前者叫 key（K），后者叫 value（V）。新生成的 token 会带着自己的 query（Q）与历史 K 匹配，再按匹配权重汇总历史 V。可以先用下表记住三者在这一步的分工：
+
+| 对象 | 在 decode 中做什么 | 是否随新 token 到来而新增 |
+| --- | --- | --- |
+| Query（Q） | 表示当前 token 正在寻找什么信息 | 每一步都为新 token 计算 |
+| Key（K） | 让当前 query 与历史位置比较匹配程度 | 每个 token 写入一次，后续复用 |
+| Value（V） | 提供匹配位置上的内容供注意力加权汇总 | 每个 token 写入一次，后续复用 |
+
+把这套关系写成公式，方便后面准确说明“缓存了哪一步的结果”。对某一层的隐藏状态 X，self-attention 通常先计算：
 
 ~~~math
 Q=XW_{Q},\qquad K=XW_{K},\qquad V=XW_{V}.
@@ -33,7 +39,7 @@ Q=XW_{Q},\qquad K=XW_{K},\qquad V=XW_{V}.
 
 ### 3.1.2 Cache 保存的不是 logits
 
-KV Cache 保存的是各层 attention 的 K 和 V，通常不保存完整的 logits 序列。logits 是当前最后位置对整个词表的输出，生成策略选出一个 token 后，下一步的模型状态会继续变化；历史 token 的 K/V 才是可以稳定复用的中间结果。
+员工的问题处理完后，模型会给词表中的候选 token 打分；这些分数叫 logits。模型选出“可以”后，下一步会把这个新 token 送入模型，计算它自己的状态并预测后续内容；此前已经处理过的输入部分不必重算。因此，KV Cache 保存的是各层 attention 的 K 和 V，通常不保存整段 logits 历史。可以把它理解为“保留后续步骤还会读取的中间状态”，而不是“把模型刚才说过的话和所有候选分数都存起来”。
 
 这一区分很重要：
 
@@ -46,7 +52,16 @@ KV Cache 保存的是各层 attention 的 K 和 V，通常不保存完整的 log
 
 ### 3.1.3 从空状态到释放
 
-一个请求的 cache 生命周期可以画成：
+继续跟踪一个请求，从进入模型到客户端取消：
+
+| 时刻 | 请求发生什么 | cache 状态怎样变化 |
+| --- | --- | --- |
+| 刚到达 | 请求还没有经过模型 | 没有这条请求的 K/V |
+| prefill 完成 | 模型已处理整段输入 | 各层输入位置的 K/V 已写入 |
+| decode 继续 | 每次生成一个新 token | 读取历史状态，并追加新 token 的 K/V |
+| 完成、取消或报错 | 这条请求不再继续生成 | 释放它独占的状态；共享前缀则按引用数决定是否保留 |
+
+把这条生命周期压缩成状态图，可以看到结束、取消和失败都必须通向清理：
 
 ~~~text
 empty
@@ -56,9 +71,13 @@ empty
   -> release, prefix reuse, offload, or eviction
 ~~~
 
-请求完成后，属于该请求的私有状态必须及时释放；如果它的前缀被允许进入可复用 cache，则只能保留经过权限和版本校验的公共部分。客户端断开、服务超时和工具调用失败都必须触发同样的清理语义。很多所谓“KV Cache 泄漏”并不是 CUDA 内核永远不释放，而是异常路径没有把请求从 active table、block table 或 prefix cache 引用中移除。
+请求完成后，属于该请求的私有状态必须及时释放；如果某段前缀获准复用，则只保留经过权限和版本校验、且属于允许共享信任域的状态。客户端断开、服务超时和工具调用失败都必须触发同样的清理语义。很多所谓“KV Cache 泄漏”并不是 CUDA 内核永远不释放，而是异常路径没有把请求从 active table、block table 或 prefix cache 引用中移除。
 
 ## 3.2 Cache 的形状和单位 token 账本
+
+先不急着看张量形状，用一个能复算的容量例子认识这笔账。假设模型有 32 层、每层 8 个 K/V heads、每个 head 128 个数，cache 用 BF16（每个数 2 bytes）。在这组教学配置下，一个上下文 token 在所有层留下的 K/V 数据约占 128 KiB。于是前面三个请求的输入状态约为：680 token 对应 85 MiB，3,360 token 对应 420 MiB，1,420 token 对应 177.5 MiB，合计约 682.5 MiB。它只是 KV 数值载荷，还没有算 block 尾部空位、scale、通信 buffer 和其他显存用途。
+
+这个例子先让读者看见“上下文总 token 数”和“每 token 的状态成本”怎样相乘。下面再把计算写成通用公式，并说明哪些模型配置会改变它。
 
 ### 3.2.1 标准 MHA 的形状
 
@@ -153,6 +172,15 @@ M_{\mathrm{KV}}
 
 ### 3.3.1 Prefill 如何写入 cache
 
+仍以一个有 500 个输入 token 的报销问题为例。Prefill 不是只为最后一个 token 留状态，而是把整段输入各位置的 K/V 都算出来：每层从位置 0 写到位置 499。Prefill 最后位置产生的 logits 可以选出首个输出 token；这个首 token 的 K/V 要等它作为新输入参与下一次前向时才写入 cache。之后模型只需为新位置计算状态，并按兼容的位置规则继续生成。
+
+| 阶段 | 处理的 token | cache 变化 | 下一步怎样使用 |
+| --- | --- | --- | --- |
+| Prefill | 输入位置 0–499 | 写入这些位置的各层 K/V | 用最后位置的 logits 选出首个输出 token |
+| 首 token 输出 | 采样得到一个新 token | 此时还没有为这个 token 写 K/V | 把它作为下一次前向的输入 |
+| 后续 decode | 首个输出 token 位于位置 500 | 计算并追加位置 500 的 K/V | 新 query 可以读取 0–500 的状态并预测下一个 token |
+| 更后续的 decode | 位置 501、502…… | 每步继续追加 | 历史状态保留，新状态逐步变长 |
+
 输入有 $T_{\mathrm{in}}$ 个 token 时，prefill 会在每层产生整段 K/V，并把它们写入从位置 0 到 $T_{\mathrm{in}}-1$ 的状态槽。若使用 RoPE 或其他位置编码，写入 cache 的 K 通常已经包含相应的位置信息；后续 query 必须采用兼容的位置计算和 position ids。
 
 这意味着 cache 不是可以脱离上下文随意搬运的普通 tensor。下列变化可能使一个看似相同的前缀不能复用：
@@ -181,7 +209,16 @@ V_{l}^{(t+1)}=V_{l}^{(t)}\mathbin{\|}V_{l,\mathrm{new}}.
 
 ### 3.4.1 被省掉的重复投影
 
-设当前上下文长度为 $T_{\mathrm{ctx}}$，hidden size 为 d。如果每一步都重新计算全部历史 token 的 K/V，历史投影的工作量数量级是：
+假设一条 RAG 请求输入了 3,000 个 token，随后连续生成 4 个 token。Prefill 已经处理过输入并从最后位置的 logits 选出第一个输出 token。若没有 cache，后续预测要重新为已有历史计算 K/V；若有 cache，输入的 K/V 留在显存中，每次只为刚生成、即将作为新输入的 token 计算 K/V。两种方式的差别可以先看成“反复做旧工作”与“保留旧结果、只追加新结果”：
+
+| 时刻 | 没有 cache | 有 cache |
+| --- | --- | --- |
+| prefill 完成 | 输入 K/V 已算出，但后续不保留 | 输入 K/V 写入 cache |
+| 选出首个输出 token | 由 prefill 最后位置的 logits 采样；尚未为它计算 K/V | 同样由 prefill logits 采样；尚未为它计算 K/V |
+| 预测第二个输出 token | 重新计算输入和首 token 的 K/V | 读取已缓存的输入 K/V，只计算首 token 的新 K/V |
+| 再往后的输出 | 每一步重新计算越来越长的历史 | 每一步读取历史 cache，只计算并追加一个新位置 |
+
+现在再用数量级表达这种差别。设当前上下文长度为 $T_{\mathrm{ctx}}$，hidden size 为 d。如果每一步都重新计算全部历史 token 的 K/V，历史投影的工作量数量级是：
 
 ~~~math
 C_{\mathrm{no\ cache}}
@@ -201,7 +238,7 @@ d^2.
 
 ### 3.4.2 没有被省掉的历史读取
 
-新 query 仍要和历史 key 做相似度，再聚合历史 value。attention 主项对单个 decode step 的数量级是：
+cache 让模型不必重算旧 K/V，但每生成一个新 token，模型仍要拿新 query 与当前上下文里的历史 key 比较，再按注意力权重读取对应 value。比如一段 3,000-token 的制度文档不会因为“已缓存”就从这一步消失：它不再重复投影，却仍可能被新 query 逐步访问。attention 主项对单个 decode step 的数量级是：
 
 ~~~math
 C_{\mathrm{decode,attn}}
@@ -218,6 +255,16 @@ H_{q}T_{\mathrm{ctx}}D_{h}.
 更准确的工程表述是：“KV Cache 将重复的历史 K/V 投影换成状态读取；它降低了大量重复计算，但 decode 的 attention 读取、模型权重访问和逐步调度仍然存在。”
 
 ## 3.5 MHA、MQA、GQA：K/V head 数的取舍
+
+这三种结构的直观差别，是多少个 query head 共用一份历史 K/V。假设模型有 8 个 query heads：
+
+| 结构 | K/V heads | 共享关系 | 对 cache 大小的直观影响 |
+| --- | ---: | --- | --- |
+| MHA | 8 | 每个 query head 有自己的 K/V | 状态份数最多 |
+| GQA | 4 | 每两个 query heads 共用一组 K/V | 约保留 MHA 一半的 K/V 状态 |
+| MQA | 1 | 8 个 query heads 共用一组 K/V | 状态份数最少 |
+
+这张表只展示 K/V head 数对状态大小的影响。实际模型是否采用相应结构、质量如何，以及 runtime 是否支持对应映射，都要以模型配置、权重和测试结果为准；不能只在部署参数里把 head 数改小。
 
 ### 3.5.1 MHA 保存什么
 
@@ -272,6 +319,17 @@ R_{\mathrm{GQA/MHA}}
 
 ## 3.6 MLA、滑动窗口与递归 state：不都是同一种 cache
 
+读模型配置时，不能看到 `num_attention_heads` 就假设每层都保存同一种完整历史。常见状态可以先按“保存什么、会随什么增长”区分：
+
+| 结构 | 每层或每序列保留的历史状态 | 长度增加时的大致变化 |
+| --- | --- | --- |
+| Full attention（MHA/GQA/MQA） | 每个历史 token 的 K/V | 通常随上下文 token 数增长 |
+| Sliding-window attention | 最近窗口内的 K/V | 窗口填满后，状态长度受窗口限制 |
+| MLA | 压缩 latent 与位置相关状态 | 取决于模型的 latent layout，不能套标准 K/V head 公式 |
+| 递归或线性 attention | 汇总历史的递归 state | 状态形状可能固定，但每步都要正确更新 |
+
+先识别状态类型，再算每层保存多少；混合架构可能在同一个模型中同时出现多种状态。
+
 ### 3.6.1 MLA 不能套用 $H_{\mathrm{kv}}$ 公式
 
 Multi-head Latent Attention（MLA）类架构的思路不是简单减少 K/V head，而是把历史信息压缩到低维 latent，并可能额外保存与位置编码相关的解耦 key。用抽象符号表示，单层每个 token 的 cache 可以近似写成：
@@ -322,6 +380,10 @@ A 是显式 attention 层集合，$W_{l}$ 是该层的窗口（global 层可以�
 面对新的模型架构，先画出每一层的 history state layout，再选择 runtime；不要只根据参数量、模型名称或“支持超长上下文”的宣传语推断显存。
 
 ## 3.7 显存账本：cache 只是其中一项
+
+继续用前面的三条请求。刚完成输入处理时，它们合计有 5,460 个 token；按前面的 GQA 教学配置，KV 数值载荷约为 0.667 GiB，分页后约为 0.703 GiB。现在假设 GPU 有 12 GiB：权重占 8.5 GiB，prefill 峰值激活约 1.0 GiB，workspace 约 0.8 GiB，通信 buffer 约 0.4 GiB，池外 runtime 约 0.3 GiB，另留 0.6 GiB 安全余量。逐项相减只剩 0.4 GiB 给 KV pool。也就是说，权重能放下，当前请求状态仍放不下；后续生成还会继续增加 cache。
+
+这个算例说明为什么不能看到“还剩几 GiB”就全部分给 cache。先列出一张能解释 OOM 的账，再用公式表达各项之间的关系：
 
 ### 3.7.1 总显存组成
 
@@ -397,6 +459,8 @@ M_{\mathrm{KV,rank}}
 ## 3.8 PagedAttention：逻辑连续，物理分散
 
 ### 3.8.1 连续分配的困难
+
+把前面的三个请求想成三段会不断变长的 cache。短请求可能从 680 个输入 token 继续长到 800；长 RAG 请求也许达到数千 token；Agent 还可能在工具返回后再次调用模型。如果每条请求必须占一段连续显存，服务一开始就不知道该预留多大；后续变长时，原位置旁边也未必还有空闲空间。
 
 最朴素的 cache allocator 为每条请求预留一段连续空间。请求刚开始时不知道最终会生成多少 token，于是有三种选择：
 
@@ -508,7 +572,9 @@ copy-on-write 的关键不是“复制整条 cache”，而是只隔离将被改
 
 ### 3.9.1 理想空间收益
 
-如果 cache 的数据部分从 $b_{\mathrm{old}}$ 字节变成 $b_{\mathrm{new}}$ 字节，在相同 token 数、shape 和无额外元数据的理想条件下：
+如果前面三条请求的 BF16 cache 载荷约 0.667 GiB，而 GPU 留给 KV pool 的预算只有 0.4 GiB，单纯改变分配方式仍然放不下这些数值本身。降低 cache 数据位宽是另一种办法：理想情况下，BF16 每个数用 2 bytes，INT8 用 1 byte，数值载荷会接近减半；代价是要保存 scale 等信息，并确认注意力 kernel 能正确读取低精度状态。
+
+现在把“理想情况下减半”写成比例。若 cache 的数据部分从 $b_{\mathrm{old}}$ 字节变成 $b_{\mathrm{new}}$ 字节，在相同 token 数、shape 和无额外元数据的条件下：
 
 ~~~math
 \frac{M_{\mathrm{new}}}{M_{\mathrm{old}}}
@@ -523,6 +589,10 @@ copy-on-write 的关键不是“复制整条 cache”，而是只隔离将被改
 scale 粒度本身也有可见的计数差异。仍假设 32 层、每层 8 个 KV heads，若一个 K 或 V head 各用一个 scale group，每层有 $2\times 8=16$ 个组；若每个 head-channel 独立成组，且 $D_{h}=128$，则每层变为 $2\times 8\times 128=2048$ 个组，数量扩大 128 倍。scale 是否按 token、block 或整个运行期复用会进一步改变元数据总字节和更新成本；这个计数只比较组数，不代表某个框架确实采用该 layout。核对配置时要读明白 scale 的轴、每组覆盖多少 cache 元素，以及新 token 到来后何时重定标。
 
 ### 3.9.2 量化和反量化
+
+把一组浮点 K/V 写进低位宽格式，可以按四步理解：先看这组数的范围，确定 scale；用 scale 把每个数换算到整数刻度；四舍五入并限制在目标整数范围内；读取时再用 scale 还原成近似值。scale 取得太大，小数值会挤在少数几个刻度上；取得更细，scale 数量和运行时读取成本又会增加。
+
+用数据流记住来回过程：`浮点 K/V → 缩放、取整和裁剪 → 低位整数 → 乘回 scale → 近似的浮点值`。压缩前关注数据落在哪个整数格点，读取时则关注还原误差怎样影响 attention。
 
 一种常见的对称或仿射量化可以写成：
 
@@ -580,7 +650,9 @@ KV 是逐 token 到达的流式状态，按 channel 量化 K 还带来实现问�
 
 ### 3.10.1 哪些前缀适合复用
 
-常见共享前缀包括固定 system prompt、企业助手规则、稳定的工具 schema、RAG 模板和多轮对话中未改变的历史部分。若前缀 token 数为 $T_{\mathrm{shared}}$，完整 prompt 为 $T_{\mathrm{prompt}}$，最粗的 prefill 复用比例直觉是：
+回到企业知识助手：每条请求都可能带相同的企业回答规则和工具字段，但员工提交的制度文档、检索结果和个人历史各不相同。相同规则如果经过同一 tokenizer/template，且模型、位置配置与信任域也一致，就可能复用已经算过的前缀 K/V；员工各自的私有材料不能仅因为“前几段文字一样”就跨租户共享。
+
+常见共享前缀还包括稳定的 RAG 模板，以及同一会话中没有改变的历史部分。若前缀 token 数为 $T_{\mathrm{shared}}$，完整 prompt 为 $T_{\mathrm{prompt}}$，最粗的 prefill 复用比例直觉是：
 
 ~~~math
 R_{\mathrm{prefix}}
@@ -626,16 +698,16 @@ R_{\mathrm{prefix}}
 
 ### 3.10.5 vLLM 与 TensorRT-LLM 的复用管理差异
 
-相同的“复用 prefix”能力可以落成不同的数据结构和淘汰策略。vLLM v0.32.0 的 v1 设计文档说明它用 parent hash、block token 和 extra hash 标识 block，只缓存 full blocks，并在 block 对象上维护引用数和 free queue；TensorRT-LLM 的 [KV Cache System 页面](https://nvidia.github.io/TensorRT-LLM/features/kvcache.html)（2026-11-02 访问）描述 radix tree 搜索、优先级 LRU，以及把 GPU 淘汰的状态复制到 secondary memory 后继续复用。该页面在访问时还提示其“仅淘汰 radix-tree leaf”的 caveat，并称这对 limited-attention layers 不理想；页面同时介绍多个 cache manager，但该 caveat 没有在此处绑定到明确的 manager/release，因此部署时不能把它外推到所有 TensorRT-LLM 版本或模式。
+相同的“复用 prefix”能力可以落成不同的数据结构和淘汰策略。vLLM v0.32.0 的 v1 设计文档说明它用 parent hash、block token 和 extra hash 标识 block，只缓存 full blocks，并在 block 对象上维护引用数和 free queue；TensorRT-LLM 的 [KV Cache System 页面](https://nvidia.github.io/TensorRT-LLM/latest/features/kvcache.html)（2026-11-25 访问）描述 radix tree 搜索、优先级 LRU，以及按配置把 GPU 淘汰的状态移到 host 或 disk tier 后继续复用。该页面也提示当前代码只淘汰 radix-tree leaf，这对 limited-attention layers 不理想；同一页面说明 KV cache manager V2 已是默认，V1 自 TensorRT-LLM 1.4 起进入弃用期，但 leaf-only caveat 没有在该段落绑定到明确的 manager/release，因此部署时不能把它外推到所有版本或模式。
 
 | 设计选择 | vLLM v1 文档 | TensorRT-LLM 文档 | 读者应核验的影响 |
 | --- | --- | --- | --- |
 | 查找结构 | block hash 链，包含前序 block | radix search tree | 最长前缀查询和树/哈希维护成本不同 |
 | 复用命名 | block token、parent hash、extra hash；支持多模态 hash 与 cache salt | 依赖 prompt/block reuse 配置与模型支持 | 模型、adapter、多模态输入和租户命名空间要怎样隔离 |
-| 驻留策略 | cached-free block 进入 free queue，压力时按 LRU 失效 | prioritized LRU，可将 primary block offload 到 secondary memory | 热前缀保留、CPU/host memory 和数据传输成本 |
-| 公开限制 | v0.32.0 文档只缓存 full blocks；hash 细节和序列化算法需按部署版本核对 | 访问日页面提示 leaf-only eviction 等 caveat，但未在该处绑定具体 manager/release | 结论必须绑定实际 runtime release、模型结构和配置 |
+| 驻留策略 | cached-free block 进入 free queue，压力时按 LRU 失效 | prioritized LRU；按 manager 和配置可转存到 host 或 disk tier | 热前缀保留、冷层容量、回迁和数据传输成本 |
+| 公开限制 | v0.32.0 文档只缓存 full blocks；hash 细节和序列化算法需按部署版本核对 | 当前文档给出 leaf-only eviction caveat，但没有在该段落绑定具体 manager/release | 结论必须绑定实际 runtime release、manager、模型结构和配置 |
 
-该对照只说明公开文档中的实现差异，并不是同一模型上的性能排名。上线前应把 reuse hit token、prefill 节省、GPU/host block 水位、淘汰、迁移字节、延迟和跨租户隔离用同一 trace 测量。
+版本会改变缓存命中边界和可用的内存层级。当前 vLLM 文档提供 `prefix_match_unit`，在 cache group 条件允许时，匹配边界可以细于物理 KV block；当前 TensorRT-LLM 文档则把 host 与 disk tier 放进 V2 cache manager 的能力说明中。[vLLM Engine Arguments](https://docs.vllm.ai/en/latest/configuration/engine_args/)；[TensorRT-LLM KV Cache System](https://nvidia.github.io/TensorRT-LLM/latest/features/kvcache.html)。因此，上表是两个公开文档版本的实现例子，不是永远不变的产品对照，也不是同一模型上的性能排名。上线前应把实际 release、manager、reuse hit token、prefill 节省、GPU/host/disk 水位、淘汰、迁移字节、延迟和跨租户隔离用同一 trace 测量。
 
 ## 3.11 长上下文与 cache 淘汰策略
 
@@ -670,8 +742,6 @@ M_{\mathrm{KV,pool,allocated}}
 
 这里按物理 block 只计一次：正在被请求引用的共享 block 归入 active；不再被活动请求引用、但仍能命中的 block 归入 reusable；已映射进预分配池、尚未使用的 block 归入 free。一个已分配 block 的尾部空槽进入 tail,unused，scale、block table 和 allocator 结构进入 metadata。若 runtime 按需向 CUDA 申请内存、没有预分配空闲 block，则 free,allocated 可为零；若它预先保留整池显存，空闲 block 仍占用 GPU，不能从“当前 token 载荷”里消失。监控若把活跃 token、可重用 block、空闲 block 和池外 allocator 读数混作一个百分比，就无法决定应淘汰前缀还是减少活跃请求。
 
-活跃请求 cache 是当前生成正确性所需的运行状态；可复用 prefix cache 是未来请求可能使用的性能优化。前者优先保证语义和请求隔离，后者可以按 LRU、成本收益和显存水位淘汰。共享物理 block 即使同时能被新请求命中，也只按 active 物理页计一次；释放一条请求的引用，并不代表该页可以直接回收，仍要看其他引用和缓存保留策略。
-
 跨请求 reusable cache 的容量不能用当前 active token 总数替代。前者取决于请求 trace、前缀重合、时间间隔、淘汰策略和希望保留的命中覆盖率。KVSET 论文把页级 LRU 前缀访问 trace 转为 stack distance，用 Mattson stack 算法和 Fenwick tree 一次估算多个容量点；它问的是“为让多少比例的请求保留其理论可命中前缀，需要多少存储”，而不是“此刻并发请求的 KV payload 有多少”。论文的一个内部 coding-agent trace 包含 24,000 个请求，作者报告约 1 TiB 可满足 95% request coverage、约 5 TiB 可满足 99%，而 99.9% 在已观察 trace 中没有显示收敛；这里的 coverage 指请求保留其无限 cache 下理论 hit rate 的比例，不是普通请求命中率。这组容量只说明该 trace 的尾部成本，绑定其模型、SGLang/Mooncake、H20、FP8 KV 和 LRU 设置，不能作为其他服务的容量建议；KVSET 当前也只分析 full-attention 状态和 LRU 策略。[KVSET 原论文 v1](https://arxiv.org/abs/2609.27746v1)。
 
 ### 3.11.3 H₂O 与 StreamingLLM：有限预算保留哪些 token
@@ -697,6 +767,8 @@ H₂O 的论文将累计 attention score 作为 heavy-hitter 代理，并与 rec
 即使每个 token 的 cache 成本看起来不大，单请求也可能占用大量显存；如果模型有多层 global attention，窗口策略也不会自动帮它保存全部能力。容量、有效检索、跨段推理和单位成功成本应分别测量，不能把 context window 的宣传上限当作可承载并发。
 
 ## 3.12 OOM 排查：从数字到账本
+
+常见故障是“模型启动成功，短问题能答，长文档或并发上来后在 decode 中报 CUDA out of memory”。这时不要先归因于模型权重太大：权重加载只是常驻部分，活跃请求的 K/V 会随上下文变长，prefill 也会申请额外激活和 workspace。先分清发生阶段，再把采样到的请求长度、block 数和各类显存峰值放进同一账本。
 
 ### 3.12.1 先确认 OOM 发生在哪个阶段
 
@@ -743,7 +815,11 @@ cache 排查中常见三种分母：
 
 ## 3.13 一个零依赖的 KV Cache 内存审计 demo
 
-下面的 demo 用三条不同长度请求比较 MHA、GQA 和 MQA 的理论 cache，模拟静态最大长度预留与分页 block 分配的差异，并估算 INT8 数据部分的理想空间变化。它不实现真实 attention，也不模拟 GPU allocator；输出中的 diagnostics 是对教学假设的解释，不是线上发布结论。代码状态：静态审阅，未运行（2026-11-02）。
+下面的 demo 用三条不同长度请求比较 MHA、GQA 和 MQA 的理论 cache，模拟静态最大长度预留与分页 block 分配的差异，并估算 INT8 数据部分的理想空间变化。它不实现真实 attention，也不模拟 GPU allocator；输出中的 diagnostics 是对教学假设的解释，不是线上发布结论。
+
+第一次读时可以跳过输入校验细节，先跟住四处：`requests` 里的三条长度；`kv_bytes` 如何把 token 数换成理论字节；`page_rows` 如何按 block 向上取整；`diagnostics` 如何比较两种方案是否超出示例预算。最后再看 `expect_contract_error`，它演示输入不合法时程序怎样拒绝给出容量结论。
+
+代码状态：静态审阅，未运行（2026-11-26）。
 
 ~~~python
 import math
@@ -751,9 +827,9 @@ from copy import deepcopy
 
 
 requests = [
-    {"id": "chat", "prompt_tokens": 600, "generated_tokens": 80, "reserved_tokens": 1024},
-    {"id": "rag_long", "prompt_tokens": 3200, "generated_tokens": 160, "reserved_tokens": 4096},
-    {"id": "agent", "prompt_tokens": 1200, "generated_tokens": 220, "reserved_tokens": 2048},
+    {"id": "chat", "prompt_tokens": 680, "generated_tokens": 0, "reserved_tokens": 1024},
+    {"id": "rag_long", "prompt_tokens": 3360, "generated_tokens": 0, "reserved_tokens": 4096},
+    {"id": "agent", "prompt_tokens": 1420, "generated_tokens": 0, "reserved_tokens": 2048},
 ]
 
 layers = 32
@@ -989,7 +1065,7 @@ empty batch: requests must be a non-empty list
 
 ## 3.15 一个长上下文多租户服务的 cache 设计
 
-考虑一个企业分析服务。每个租户都有固定的 system policy 和工具 schema，用户请求会附带 4k--32k token 的文档，服务需要支持并发分析，同时不能让一个租户复用另一个租户的私有历史。目标不是把所有请求都塞进显存，而是在给定质量、延迟和隔离条件下决定哪些状态值得保留。
+把本章最后一节当成一次系统设计面试题：如何部署一个支持长文档、多并发的企业知识助手，同时避免租户之间复用私有历史？每个租户都有固定的 system policy 和工具 schema，用户请求会附带 4k--32k token 的文档。回答时先列状态和内存账，再选择分页、量化、复用与淘汰策略，最后说明隔离和质量验证；目标是在给定质量、延迟和权限条件下决定哪些状态值得保留。
 
 先建立单 token 账本。假设模型有 32 层、32 个 query heads、8 个 K/V heads、head dimension 为 128，cache 使用 BF16。一个上下文 token 的理论 cache 成本为：
 
@@ -1045,7 +1121,7 @@ prefix_token_hash
 4. [vLLM v0.32.0 Paged Attention Design](https://docs.vllm.ai/en/v0.32.0/design/paged_attention/)：该页明确说明它是基于原论文的历史文档，不描述当前 vLLM 代码实现；这里只用来理解论文机制。
 5. [vLLM v0.32.0 Automatic Prefix Caching Design](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)：核对 block hash、full-block 缓存、多模态 extra hash、引用/淘汰和 cache salt；安全收益仍需结合实际信任域设计。
 6. [vLLM v0.32.0 Quantized KV Cache](https://docs.vllm.ai/en/v0.32.0/features/quantization/quantized_kvcache/)：核对该版本公开的 FP8 cache scale、校准和 backend 选项；不能据此推断支持 KIVI 的 2-bit 格式。
-7. [TensorRT-LLM KV Cache System](https://nvidia.github.io/TensorRT-LLM/features/kvcache.html)：访问日期 2026-11-02；页面描述 block reuse、优先级淘汰和 offload，并提醒若干当前实现限制；页面随 release 与 manager 演进。
+7. [TensorRT-LLM KV Cache System](https://nvidia.github.io/TensorRT-LLM/latest/features/kvcache.html)：访问日期 2026-11-25；当前文档描述 radix-tree reuse、优先级淘汰及 host/disk tier，并说明 V2 manager 默认、V1 自 1.4 起进入弃用期。leaf-only eviction 的限制没有在相关段落绑定到具体 manager/release，实际部署应核对目标版本和配置。
 8. [Multi-Query Attention](https://arxiv.org/abs/1911.02150)：MQA 原始论文，说明共享 K/V 的动机与质量/效率取舍。
 9. [GQA: Training Generalized Multi-Query Transformer Models](https://arxiv.org/abs/2305.13245)：GQA 原始论文，说明从 MHA 到较少 K/V head 的方法和实验。
 10. [DeepSeek-V2: A Strong Mixture-of-Experts Language Model](https://arxiv.org/abs/2405.04434)：MLA 公开设计的重要技术报告；MLA cache 不能直接套用标准 MHA/GQA 公式。
@@ -1057,6 +1133,7 @@ prefix_token_hash
 16. [Mamba: Linear-Time Sequence Modeling with Selective State Spaces](https://arxiv.org/abs/2312.00752)：递归 state 取代 full attention history 的原始研究之一。
 17. [Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State Space Duality](https://arxiv.org/abs/2405.21060)：Mamba-2 及 SSM/attention 关系的研究资料，用于理解非 full-KV 状态的边界。
 18. [Hugging Face Chat Templates v5.17.0](https://huggingface.co/docs/transformers/v5.17.0/en/chat_templating)：核对模板和特殊 token 对最终前缀 token 序列的影响。
+19. [vLLM Current Engine Arguments: `prefix_match_unit`](https://docs.vllm.ai/en/latest/configuration/engine_args/)：访问日期 2026-11-25；当前文档说明在 cache group 允许时，前缀匹配边界可以细于物理 KV block；匹配粒度不等于状态存储粒度，也不代表每种模型布局都支持相同边界。
 
 对于新发布模型，资料可信度应按顺序判断：官方技术报告或模型卡是否明确写出 attention/state layout；公开代码是否与报告一致；目标 runtime 是否真正支持该 layout；最后才是当前硬件上的 cache bytes、TPOT 和质量实测。社区帖子或模型名称中的“超长上下文”“线性 attention”不能单独证明部署内存恒定。
 

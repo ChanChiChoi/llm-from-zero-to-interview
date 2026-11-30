@@ -1,6 +1,6 @@
 # 第二十一册《Transformer 架构详解、升级变种与未来架构演进》架构审视
 
-审视日期：2026-11-20；状态更新：2026-11-25。册级架构审视完成；截至本次更新，已完成第 1—81 章正文首轮审阅与修订。第 12 章两处、第 14 章一处、第 18 章一处、第 20 章两处、第 21 章一处及第 24—27、29—33、35、37—44、52 章公式和第 53—55、61—81、88 章公式的 GitHub MathJax 实际渲染尚待验收；第 32、33、43 章 Mermaid 的 GitHub 页面渲染也待验。第 56—60 章无公式、代码或 Mermaid 图；第 82—95 章尚未逐章审阅，共 14 章，不能据目录提前判定章节内容正确或可合并。全套书精修 goal 继续 active；不更新 PDF 或 `plan.md`。
+审视日期：2026-11-20；状态更新：2026-11-26。册级架构审视完成；截至本次更新，已完成第 1—89 章正文首轮审阅与修订。第 12 章两处、第 14 章一处、第 18 章一处、第 20 章两处、第 21 章一处及第 24—27、29—33、35、37—44、52 章公式和第 53—55、61—83、88—89 章公式的 GitHub MathJax 实际渲染尚待验收；第 32、33、43 章 Mermaid 的 GitHub 页面渲染也待验。第 56—60 章无公式、代码或 Mermaid 图；第 90—95 章尚未逐章审阅，共 6 章，不能据目录提前判定章节内容正确或可合并。全套书精修 goal 继续 active；不更新 PDF 或 `plan.md`。
 
 ## 书册契约
 
@@ -161,3 +161,99 @@
 正文与大纲各有 9 个 H2、22 个 H3，标题顺序一致；两份目录也列出 80.1–80.9 与下级标题。四组 math 围栏源码成对，pair 数和标准 speculative sampling 状态关系已静态核对，跨章本地链接存在，git diff --check 通过。GitHub MathJax 实际页面渲染尚待验收；未运行代码、测试、模型、API、kernel、benchmark 或 PDF 构建，未更新 PDF 或 plan.md。目标读者试读、外链终审和第二十一册连续复读仍属于全册门禁。
 
 第二十一册第 1—80 章已完成首轮正文审阅与修订，第 81—95 章共 15 章待精修；下一入口为第八十一章《DeepSeek V4.1-Flash：CED、CSA2、缓存重算与原生多模态》。全套书精修 goal 继续 active。
+
+
+## 第八十二章完成时的结构与证据边界（2026-11-25）
+
+第八十二章按主题思想不变重写，收束到 3.7B dense sibling、36B-A4B 的双路稀疏层、Grouped RMSNorm、selection-only MoVA bias、Softplus attention gate、分阶段长上下文和 GQA KV 账本，并将 Uno 限定为 0.9B/7B diffusion adapters。32B 是 IFM 报告中的主要 dense comparator；其模型级比较不能隔离 MoVA 单项因果贡献。旧稿将 MOPD、服务/parser、H200 性能与其他规模架构混排，修订诊断和交接见[第八十二章精修审计](chapter-82-audit.md)。
+
+事实、固定 revision、教学材料与外推边界见[K2-Horizon 架构与 Uno 研究记录](../../research/k2-horizon-architecture-and-uno-evidence-2026-11-25.md)。正文、大纲、读者目录与设计目录的 13 个 H2、35 个 H3 标题名称、层级和顺序一致；两份目录链接有效。10 组块公式和行内定界通过源码检查，关键参数/缓存计算及 Ψ-Spec 拒绝残差已手工复核；`git diff --check` 通过。GitHub MathJax 页面尚未实际渲染，公式视觉验收仍待完成；未运行测试、代码、模型或 benchmark，未更新 PDF 或 `plan.md`。
+
+第二十一册第 1—82 章已完成首轮正文审阅与修订，第 83—95 章共 13 章待精修；下一入口为第八十三章《Qwen3.8：Qwen3.5 前置、QSA、Gated Residual、N-gram Embedding 与 Muon》。全套书精修 goal 继续 active。
+
+## 第八十三章完成时的结构与证据边界（2026-11-25）
+
+第八十三章保留 Qwen3.8-Flash-Next 的内部架构主线，按模型身份与参数账目、GDN/QSA 混合 token mixing、QSA indexer 与两阶段训练、四分支 GR 读写、N-gram 条件查表、Muon/AdamW 分工和作者实验边界重写。Qwen3.5 仅作 GDN+Gated Attention 的短背景；Max hosted API/cache、serving runtime、Qwen3.6 独立主题和长服务审计 demo 已移出本章。固定 revision、作者报告、教学来源及外推边界见[研究记录](../../research/qwen38-flash-next-architecture-evidence-2026-11-25.md)，诊断与编辑决定见[第八十三章精修审计](chapter-83-audit.md)。
+
+正文、章节大纲、读者目录和设计目录的 10 个 H2、32 个 H3 标题名称、层级和顺序一致；共享索引与配套题目已同步。QSA 的完整块因果边界按报告条件表述，并明确 query 位于块末尾时该块可参与评分；资源数字、训练结果和模型级比较均限定到报告/配置条件。公式源码和数学含义已静态复核；GitHub MathJax 页面实际渲染仍待验收。未运行代码、测试、模型、API、kernel 或 benchmark，未更新 PDF 或 plan.md。
+
+第二十一册第 1—83 章已完成首轮正文审阅与修订，第 84—95 章共 12 章待精修；下一入口为第八十四章《GLM-5.3-Flash：混合注意力与视觉闭环》。全套书精修 goal 继续 active。
+
+## 第八十四章完成时的结构与证据边界（2026-11-25）
+
+第八十四章按主题思想不变重写，主线收束为固定 checkpoint 的 45 层混合布局、KDA 与稀疏 MLA/DSA、IndexPool 候选压缩、mHC 残差流、视觉执行反馈和资源/效率证据。标准 GLM-5.3 与 Flash 的模型对象分开；索引器候选漏检、有限轮 Sinkhorn、视觉执行与宿主验收，以及发布方 3.01×/4.44× 比较均注明适用边界。MTP、EPD、API、逐版本 serving recipe 和 runtime 源码审计不再归入第 84 章；配套索引中的相关 Serving/runtime 资料保留为跨册参考。完整事实、revision、来源和待核项见[研究记录](../../research/model-update-2026-09/glm-5.3-flash-source-notes.md)，旧稿诊断与写作决定见[第八十四章精修审计](chapter-84-audit.md)。
+
+正文、大纲、读者目录和设计目录的 10 个 H2、26 个 H3 标题逐项一致；正文两组概念图共 4 个围栏标记且成对，本章没有 MathJax 公式或可执行代码。章节、大纲与两份目录的本地 Markdown 链接静态检查均通过，`git diff --check` 通过。未运行代码、测试、模型、API、kernel、benchmark 或 PDF 构建；目标读者试读、外链终审、GitHub 页面查看和第二十一册连续复读仍属于后续门禁。未更新 PDF 或 `plan.md`。
+
+第二十一册第 1—84 章已完成首轮正文审阅与修订，第 85—95 章共 11 章待精修；下一入口为第八十五章《DeepSeek V4 Flash Vision：多模态 API、工具回灌与路由账本》。全套书精修 goal 继续 active。
+
+## 第八十五章完成时的结构与证据边界（2026-11-25）
+
+第八十五章重定为 DeepSeek-V4-Flash-Vision-Exp 模型身份与架构证据案例。按日期区分实验发布名称、请求 alias、旧名兼容路由和 2026-11-25 当前 V4.1-Flash-1017 服务对象；历史 384 与当前最多 1024 tokens/image 仅作为接口处理/计费规则，不推导视觉架构。V4.1-Flash 的技术报告和固定配置归属第 81 章；本轮查阅的官方来源没有给出 Vision-Exp 独立固定 checkpoint/config，内部结构保留 unknown。旧稿的 Files/Responses/Agent API 操作、榜单快照和长 demo 从本章移除，交由相关书册章节承接。
+
+正文、[第八十五章大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/85-DeepSeek-V4-Flash-Vision-Exp模型身份与架构证据边界.md)、读者目录与设计目录各有 8 个 H2、15 个 H3，层级和顺序一致。定向链接检查 17 个目标均存在，`git diff --check` 通过；正文没有公式或可执行代码。未调用 API、运行测试/模型/benchmark，未更新 PDF 或 `plan.md`。读者试读、GitHub 页面查看、外链终审及第二十一册连续复读仍待全册门禁。
+
+第二十一册第 1—85 章已完成首轮正文审阅与修订，第 86—95 章共 10 章待精修；下一入口为第八十六章《GLM-5.2：IndexShare、MTP 与长轨迹 RL》。全套书精修 goal 继续 active。
+
+## 第八十六章完成时的结构与证据边界（2026-11-25）
+
+第八十六章按主题思想不变重写，范围收束为 GLM-5.2 长上下文架构：DSA 候选访问路径、四层 IndexShare、IndexCache 方法边界、MTP 训练目标与推理 draft，以及 KVShare 所针对的 hidden-state/KV 来源差异。旧稿中的 SAO、长轨迹 harness、critic-PPO、compaction 和 anti-hack 内容没有声称已迁移，是否已由第 5、17、20 册现有章节覆盖仍待跨册复审；serving/runtime 也待按第 6、24 册职责复核。来源与证据边界见[GLM-5.2 研究记录](../../research/model-update-2026-09/glm-5.2-source-notes.md)，旧稿诊断与编辑决定见[第八十六章精修审计](chapter-86-audit.md)。
+
+正文、大纲、读者目录和设计目录的 9 个 H2、22 个 H3 标题名称、层级和顺序一致；配套论文、练习、面试题、术语、知识图谱、模型时间线及前沿索引已同步。正文没有公式或代码；正文、大纲与审计记录的本地链接检查和 `git diff --check` 均通过，详细范围见[第八十六章精修审计](chapter-86-audit.md)。未运行测试、代码、模型、API、kernel、benchmark 或 PDF 构建，未更新 PDF 或 `plan.md`。独立 index recall、目标硬件端到端 profile、跨册 RL/harness 与 serving 覆盖、外链终审、读者试读及第二十一册连续复读仍待后续检查。
+
+第二十一册第 1—86 章已完成首轮正文审阅与修订，第 87—95 章共 9 章待精修；下一入口为第八十七章《GPT-OSS：开放权重 MoE、Harmony 与可变推理》。全套书精修 goal 继续 active。
+
+## 第八十七章完成时的结构与证据边界（2026-11-25）
+
+第八十七章按主题思想不变重写，将范围收束到 GPT-OSS-120b/20b 的公开架构、模型级 Harmony 协议和 variable-effort 条件。正文分别解释 total/active/checkpoint 口径、top-4 MoE、交替 banded/dense attention、GQA、RoPE/YaRN、仅用于 MoE 权重的 MXFP4，以及 `<|end|>`、`<|return|>`、`<|call|>` 的协议语义与宿主边界。模型卡成绩与发布方部署目标不被写成单组件因果或通用性能保证。旧稿中的 provider 兼容、raw CoT 回放、安全治理和 Agent benchmark 不声称已迁移；跨册覆盖仍待复审。来源和版本边界见[GPT-OSS 研究记录](../../research/model-update-2026-09/gpt-oss-source-notes.md)，旧稿诊断与编辑决定见[第八十七章精修审计](chapter-87-audit.md)。
+
+正文、大纲、读者目录和设计目录的 8 个 H2、23 个 H3 标题名称、层级和顺序一致；Harmony 轨迹使用一个成对的 `text` 围栏，无 MathJax 公式或可执行代码。第 87 章资料包中 382 个本地 Markdown 链接目标静态核对无缺失；`git diff --check` 通过。共享索引其他章节仍存在历史缺失链接，未计入本章结果。`PROJECTS.md` 中 GPT-OSS 审计项目已明确为跨册模型/runtime 集成实验，并区分静态架构字段、provider adapter 与宿主责任。未运行测试、代码、模型、API、kernel、benchmark 或 PDF 构建，未更新 PDF 或 `plan.md`。外链终审、读者试读和第二十一册连续复读仍待全册门禁。
+
+第二十一册第 1—87 章已完成首轮正文审阅与修订，第 88—95 章共 8 章待精修；下一入口为第八十八章《Kimi K3：KDA、AttnRes、Stable LatentMoE 与百万 token Agent》。全套书精修 goal 继续 active。
+
+## 第八十八章完成时的结构与证据边界（2026-11-26）
+
+第八十八章按主题思想不变重写，将旧稿中 KDA、MoE 与 1M context 主线及大量训练配方、benchmark、Agent harness、serving、cache、kernel 和 runtime 拼接内容收敛为架构案例。新正文按序列、深度、通道三个轴解释 KDA/Gated MLA 混合注意力、Block AttnRes 和 Stable LatentMoE，补足 MoonViT-V2 进入共享主干的结构入口，并区分模型配置、报告训练/效果主张和系统验收。旧稿中的 QAT/Per-Head Muon、MoonEP/sandbox、XTM/harness/benchmark、serving/cache/kernel/runtime、vLLM/SGLang/DSpark/ROCm、FlashKDA 与 DFlash 没有声称已迁移；其跨册主讲位置仍待复核。研究来源与编辑诊断见[Kimi K3 架构来源记录](../../research/model-update-2026-09/kimi-k3-source-notes.md)和[第八十八章精修审计](chapter-88-audit.md)。
+
+正文、大纲、读者目录和设计目录的 6 个 H2、19 个 H3 标题名称、层级和顺序一致。逐式静态核对 KDA 状态递推与教学矩阵、衰减参数化、AttnRes 深度权重、LatentMoE 路由/投影、QB quantile 与 SiTU-GLU 幅值关系；正文 13 个 math block fences 和行内数学定界符成对，源码扫描发现的裸露 `\mathbf{x}` 已修复。第 88 章公式的 GitHub MathJax 页面渲染仍待确认；本章正文、大纲、两份目录、来源记录及进度文件的本地 Markdown 链接静态解析无缺失，`git diff --check` 通过。未运行代码、测试、API、模型、benchmark 或 PDF 构建，未更新 PDF 或 `plan.md`。旧稿运行时内容的跨册覆盖、外链终审、目标读者试读及第二十一册连续复读仍待后续门禁。
+
+第二十一册第 1—89 章已完成首轮正文审阅与修订，第 90—95 章共 6 章待精修；下一入口为第九十章《Kimi K2.6：Native Multimodal、Agent Swarm 与推理验收》。全套书精修 goal 继续 active。
+
+## 第九十章完成时的结构与证据边界（2026-11-26）
+
+第九十章按主题思想不变重写，将架构、Agent harness、API、KVV、榜单和 Kimi Code 资料从混合清单改为明确分层。正文聚焦 K2.6 的 MoE/MLA 文本主干和由 K2.5 报告承接的 MoonViT-3D 视觉路径；跨版本细节标为架构继承下的重建，不把 K2.5 训练或评测结果转给 K2.6。Agent Swarm 保留模型卡和动态帮助页的计数措辞及 K2.5 首发/K2.6 升级/当前 K3 状态；steps 与 tool calls 的对应关系未被来源定义，发布方速度主张没有写成独立 benchmark。KVV 只作为指定后端实现的验收边界。
+
+正文、[第九十章大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/90-Kimi-K2.6-Native-Multimodal-Agent-Swarm与推理验收.md)、读者目录与设计目录的 6 个 H2、16 个 H3 标题名称、层级和顺序已核对一致。正文、大纲和研究记录共 17 个本地 Markdown 链接目标静态检查无缺失，两份目录的正文目标存在。共享论文、路线、术语、知识图谱、练习、面试题和项目索引已同步本章职责。正文无公式、代码或 Mermaid 图；外链只做了本章来源核对，不代表全册外链终审。全章审计见[第九十章精修审计](chapter-90-audit.md)。
+
+本轮 27 个章节相关本地链接目标和标题结构检查均通过，`git diff --check` 通过。未运行测试、代码、模型、API、kernel、benchmark 或 PDF 构建；未更新 PDF 或 `plan.md`。读者试读、旧稿边缘内容的跨册覆盖、全册外链终审及第二十一册连续复读仍待全册门禁。
+
+第二十一册第 1—90 章已完成首轮正文审阅与修订，第 91—95 章共 5 章待精修；下一入口为第九十一章《Qwen3-Omni：Thinker-Talker、AuT 与流式多模态》。全套书精修 goal 继续 active。
+
+## 第九十一章完成时的结构与证据边界（2026-11-26）
+
+第九十一章按主题思想不变重写，固定讨论 Qwen Team 2025 年技术报告 v1 和固定 revision 官方 README。正文围绕 AuT/视觉输入表示、TM-RoPE 时间与空间位置、Thinker/Talker 职责、多码本语音生成、MTP 残差预测与 Code2Wav 波形解码展开。AuT 的 12.5 Hz/约 80 ms 明确为表示粒度；Talker 文本条件的报告差异和 timestamp 映射细节保留为公开证据边界；MTP 不再被写成一次性并行输出残差码本。2026 年 Qwen3.8-Omni-Flash 标为另一模型报告。来源和主张边界见[第九十一章来源记录](../../research/model-update-2026-09/qwen3-omni-source-notes.md)，旧稿诊断和取舍见[第九十一章精修审计](chapter-91-audit.md)。
+
+正文、[第九十一章大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/91-Qwen3-Omni-Thinker-Talker-AuT与流式多模态.md)、读者目录和设计目录的 6 个 H2、19 个 H3 标题名称、层级与顺序一致。面试题、练习、项目、术语、知识图谱、PAPERS、书系入口与架构时间线已同步本章范围。正文的 32 组行内公式完成源码与数学口径检查；GitHub 页面逐式渲染仍待确认，故公式专项门禁未全部通过。章节正文、大纲、研究记录及目录入口的本地链接静态检查无缺失，`git diff --check` 结果见[本章审计](chapter-91-audit.md)。未运行测试、代码、模型、API、kernel、benchmark 或 PDF 构建，未更新 PDF 或 `plan.md`。读者试读、外链终审与第二十一册连续复读仍待后续门禁。
+
+第二十一册第 1—91 章已完成首轮正文审阅与修订，第 92—95 章共 4 章待精修；下一入口为第九十二章《Qwen3-VL：Interleaved-MRoPE、DeepStack 与视频时间戳》。全套书精修 goal 继续 active。
+
+## 第九十二章完成时的结构与证据边界（2026-11-26）
+
+第九十二章按主题思想不变重写，将模型身份/榜单、训练课程、Agent 奖励、GUI/宿主、serving 和无来源时间戳取整 demo 从架构正文主线移出。正文沿视觉编码器—merger—decoder、MRoPE 三轴、Interleaved-MRoPE、DeepStack、显式视频时间文本和一段合成多帧走查展开。DeepStack 结果限于报告的内部 15B-A2B、200B 预训练 tokens、未做 post-training 验证条件；不将视频总体结果归给单组件，也不补写报告未披露的 ViT 层索引。研究依据见[来源记录](../../research/model-update-2026-09/qwen3-vl-source-notes.md)，编辑诊断见[第九十二章精修审计](chapter-92-audit.md)。
+
+正文、[第九十二章大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/92-Qwen3-VL-Interleaved-MRoPE-DeepStack与视频时间戳.md)、读者目录和设计目录的 6 个 H2、20 个 H3 标题名称、层级与顺序一致；书系入口、路线、论文索引、时间线、知识图谱、术语、面试题、练习和项目索引已同步。正文 8 个本地链接、PAPERS 专题块 2 个本地链接和两份目录正文入口静态检查无缺失。正文无代码、公式或 Mermaid；`git diff --check` 通过。未运行测试、代码、模型、API、kernel、benchmark 或 PDF 构建；未更新 PDF 或 `plan.md`。目标读者试读、全书历史链接重扫及全册连续复读仍待后续门禁。
+
+第二十一册第 1—92 章已完成首轮正文审阅与修订，第 93—95 章共 3 章待精修；下一入口为第九十三章《Qwen3.5-Omni：ARIA、AuT 时间粒度与流式语音》。全套书精修 goal 继续 active。
+
+## 第九十三章完成时的结构与证据边界（2026-11-26）
+
+第九十三章按主题思想不变重写，将正文聚焦于 Hybrid MoE Thinker/Talker、AuT 的 16 倍下采样与 6.25 Hz/约 160 ms 表示、TM-RoPE/timestamp、ARIA 前缀 speech:text 比率约束，以及 RVQ/MTP/Code2Wav 的语音输出路径。v1 的 12.5 Hz/约 80 ms 仅作表示粒度比较，不推断首包延迟；报告未披露的 timestamp 取整公式、完整 ARIA 学习细节和 ARIA 独立消融均保留为未知。合成音视频轨迹与比例上限明确标为教学设定。研究依据见[来源记录](../../research/model-update-2026-09/qwen3.5-omni-source-notes.md)，旧稿诊断与取舍见[第九十三章精修审计](chapter-93-audit.md)。
+
+正文、[第九十三章大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/93-Qwen3.5-Omni-ARIA-AuT时间粒度与流式语音.md)、读者目录与设计目录的 6 个 H2、20 个 H3 标题名称、层级与顺序一致；书系入口、路线、论文、练习、面试题、术语、知识图谱、项目索引和架构时间线已同步。章节相关的 12 份文件中 15 个本地链接目标静态检查均存在。正文没有公式、代码或 Mermaid 图。git diff --check 通过。未运行测试、代码、模型、API、kernel、benchmark 或 PDF 构建；未更新 PDF 或 plan.md。目标读者试读、外链终审、历史链接全册重扫及第二十一册连续复读仍待全册门禁。
+
+## 第九十四章完成时的结构与证据边界（2026-11-26）
+
+第九十四章按主题思想不变重写，聚焦 K2.7 固定 revision 中的 1T/32B active、384/top-8/1 shared MoE、MLA rank/位置维度、256K/YaRN 配置、pack-quantized INT4 schema 与 coding benchmark 条件。正文区分模型卡的 “built upon K2.6”、部署指南的同架构声明和 config 字段；不将其扩展成相同权重、训练配方或 runtime 的结论。API/工具状态、视频循环、高速服务路由和部署配方已从架构正文移出，旧的缺失脚本链接也已清除。研究依据见[来源记录](../../research/model-update-2026-09/kimi-k2.7-code-architecture-evidence-2026-11-26.md)，诊断与决定见[第九十四章精修审计](chapter-94-audit.md)。
+
+正文、大纲、读者目录和设计目录的 6 个 H2、21 个 H3 标题名称、层级与顺序一致；书系入口、路线、论文、练习、面试题、术语、知识图谱、项目索引和架构时间线已同步。相关正文/大纲/来源/目录与索引块中 15 个本地链接静态解析无缺失。新增一条教学用 MoE 标量演算，源码定界及算术检查通过；GitHub 公式视觉渲染未验证，故公式专项门禁未全部通过。无代码或 Mermaid 图。`git diff --check` 通过。未运行测试、代码、模型、API、kernel、benchmark 或 PDF 构建；未更新 PDF 或 `plan.md`。目标读者试读、外链终审、历史链接全册重扫及第二十一册连续复读仍待整册门禁。
+第二十一册第 1—95 章已完成首轮正文审阅与修订；读者试读、全册连续复读和历史链接末轮复核仍待整册门禁。第 94 章 GitHub 公式实际渲染仍待验收。第 95 章正文与配套修改已完成，详见[第九十五章精修审计](chapter-95-audit.md)。全套书精修 goal 继续 active。

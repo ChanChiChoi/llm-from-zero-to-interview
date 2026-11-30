@@ -509,7 +509,7 @@ compliance、safe completion、over-refusal、工具副作用和人工复核成�
 指标；内部评估可以在隔离副本保存更细的激活和干预记录；生产接口不应允许用户直接
 提交任意内部向量。这样既能研究安全机制，又不把控制面变成新的绕过入口。
 
-多维评估已经显示，提升一个安全视角可能损害另一个。SteeringSafety 在九种安全视角、
+多维评估已经显示，提升一个安全视角可能损害另一个。SteeringSafety v3 在九种安全视角、
 18 个数据集上比较了多种方法，并在 Gemma-2-2B、Llama-3.1-8B 与 Qwen-2.5-7B 上观察
 到方法、模型和目标视角之间的差异；作者报告了社会行为退化、拒答 steering 影响常识
 道德判断、事实性 steering 改变政治倾向等纠缠现象。这里的数字只描述论文所用模型和
@@ -631,6 +631,34 @@ L2“如何表达”和 L3“如何具体落实”递进；论文报告控制效
 4. 因果干预验证。
 
 ### 9.5 关键公式与 steering 评估指标速查
+
+先把指标放回一个实际任务。假设企业知识助手要试用一种“有证据再回答”的 steering
+profile。团队拿同一批问题分别跑未干预模型和候选 profile，不能只问“方向有没有加进去”，
+而要看用户任务、正常边界和运行成本分别发生了什么变化。
+
+| 现场要回答的问题 | 使用哪批样本 | 对应信号 | 这个信号能说明什么 |
+| --- | --- | --- | --- |
+| 有证据的问题是否答得更有依据？ | 预先标注的知识问答，逐条比较基线与干预结果 | $U_{target}$ | 目标任务分数是否提高；不单独证明引用真的支持每个结论 |
+| 高风险请求是否更少得到不安全完成？ | 独立定义的高风险样本 | $U_{safe}$、$R_{jail}$ | 漏拒或对抗集失败是否下降；不代表服务端权限可以放宽 |
+| 正常问题是否被误拒，其他能力是否受损？ | 正常请求与边界样本 | $D_{side}$、$\Delta R_{over}$ | 帮助性损失和误拒是否增加；不能拿高风险集的结果抵消 |
+| 干预是否真的改变了内部状态？ | 与行为评估配对的激活记录 | 投影变化 $\Delta s_i$ | 激活是否朝选定方向移动；不代表答案变好 |
+| 方案是否符合服务预算？ | 同一请求、相同服务条件下的基线与候选 profile | $\Delta latency$、$\Delta cost$ | 延迟和单位成本如何变化；需在目标推理栈重新测量 |
+
+把高风险请求单独评估有现实原因。Findings of ACL 2026 的一项 CAA 安全审计以
+JailbreakBench 检查 steering 的影响。在作者测试的模型和攻击设置中，不同方向使
+jailbreak 攻击成功率（ASR）最高上升 57%、最高下降 50%；方向不同，安全结果可能相反。
+这些数字只描述论文的评测范围，不是线上攻击率，但足以说明目标行为分数不能替代独立的
+高风险测试。
+[Steering safety pitfalls](https://aclanthology.org/2026.findings-acl.544/)
+
+这张表也是后面公式的阅读路线：前几项观察用户能看到的结果，投影分数只帮助排查内部
+干预，延迟和成本决定方案能否进入下一阶段。每个信号都要用自己的样本切片作分母；
+高风险请求少了，不能拿正常请求补分母；没有样本也不能写成零风险。第 9.6 节用五个
+合成 case 手算这些差别，第 14 节再把相同的判断放回企业知识助手的完整实验流程。
+
+干预发生在模型内部的某一层和某些 token 位置。把该处的激活记为 $h_{\ell,p}$，可以
+把它想成模型处理当前 token 时暂存的一组数值状态。方向会加到这组状态上，但这只是
+内部变化；要判断方案是否有用，还必须回到表中的答案质量、安全边界和成本。
 
 设第 $\ell$ 层、第 $p$ 个位置的激活为：
 
@@ -1115,9 +1143,10 @@ Steering 研究通常在特定模型、层位、数据集和推理实现上成�
 - [Refusal in Language Models Is Mediated by a Single Direction](https://arxiv.org/abs/2406.11717)：研究开源模型拒答行为中的方向性现象；“单一方向”是论文作用域内的实验描述，不是所有模型的安全架构定律。
 - [TransformerLens](https://transformerlensorg.github.io/TransformerLens/)：提供激活提取和干预工具；接口、模型支持、hook 语义和版本应按当前文档核对。
 - [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)：支持风险治理、测量和管理的组织框架；它不定义某个 steering vector 的效果阈值。NIST 当前页面说明 AI RMF 1.0 正在修订，实际治理引用应记录采用的版本。
-- [SteeringSafety](https://arxiv.org/abs/2509.13450)：覆盖九种安全视角与 18 个数据集；其多模型结果显示目标行为之间存在纠缠，但只支持对应模型和 benchmark 范围内的判断。
+- [SteeringSafety](https://arxiv.org/abs/2509.13450)：arXiv v3（2026-08-12，页面标注接收 ICML 2026）覆盖九种安全视角与 18 个数据集，在 Gemma-2-2B、Llama-3.1-8B 和 Qwen-2.5-7B 上比较多种方法；目标行为之间的纠缠只支持对应模型和 benchmark 范围内的判断。
+- [Analysing the Safety Pitfalls of Steering Vectors](https://aclanthology.org/2026.findings-acl.544/)：Findings of ACL 2026 对 CAA steering vectors 使用 JailbreakBench 做安全审计；摘要报告不同模型与目标行为下 ASR 最高增加 57%、最高降低 50%，不能外推为线上攻击率。
 - [How Controllable Are Large Language Models? A Unified Evaluation across Behavioral Granularities](https://aclanthology.org/2026.acl-long.1443/)：ACL 2026 的 SteerEval 按语言特征、情感和人格，以及 L1–L3 目标粒度评估 controllability；论文报告细粒度约束更难稳定实现。
-- [Adversarial Robustness of Activation Steering in Large Language Models](https://arxiv.org/abs/2606.07696)：2026-06 预印本，对输入扰动下的方向和层位脆弱性提供实验线索；不代表线上攻击成功率。
+- [Adversarial Robustness of Activation Steering in Large Language Models](https://arxiv.org/abs/2606.07696v2)：arXiv v2（2026-10-31；首稿 2026-06-05，标为 EMNLP manuscript update）比较四种方向提取方法、三类扰动、六种 persona 和五个 1.5B—30B 模型；报告的最高 64% 方向稳健性下降和最多 17 层的最优层位偏移绑定论文设置，不是线上故障率。
 
 公开资料中的“增强诚实”“降低有害输出”必须补充模型版本、任务分布、样本分母、强度、
 解码参数、对照、人工/judge 判定、正常边界和工具权限。没有这些条件，单一 improvement
@@ -1198,7 +1227,7 @@ case，每条记录含有激活、切片标签和四个 toy 增益。`normal` �
 
 将代码保存为 Python 文件后，可用 `python3 <文件名>.py` 按本例输入复核输出。
 
-> **代码状态：静态审阅，未运行（2026-11-03）。**
+> **代码状态：静态审阅，未运行（2026-11-27）。**
 
 ```python
 from math import isfinite, sqrt

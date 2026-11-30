@@ -1,196 +1,194 @@
-# 第 94 章 Kimi K2.7 Code：MoE/MLA、INT4 与长周期编码 Agent
+# 第 94 章 Kimi K2.7 Code：稀疏 MoE、MLA、INT4 与长程编码证据
 
-> 核验日期：2026-09-24；固定 revision 部署资料复验：2026-09-29。模型锚点来自 Artificial Analysis 的 [Kimi K2.7 Code](https://artificialanalysis.ai/models/kimi-k2-7-code) 与 DataCurve DeepSWE 的精确配置 mini_swe_agent_kimi_k2_7_code_default。架构和量化摘要来自固定 revision 的 [Kimi K2.7 Code 模型卡](https://huggingface.co/moonshotai/Kimi-K2.7-Code/tree/74797c9c62378b951a1f6fcf5c4631024e9b8bef) 与 [配置](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/config.json)；当前 API 字段来自 [Kimi 官方快速开始](https://platform.kimi.com/docs/guide/kimi-k2-7-code-quickstart)。官方技术细节与榜单成绩均保留各自来源责任，不代表本项目下载权重、调用真实 API 或复现生产性能。
+Kimi K2.7 Code 被发布为面向编码任务的模型。它的模型卡称其建立在 Kimi K2.6 之上，固定 revision 的配置又公开了 MoE、MLA、长上下文和量化字段。阅读这类模型时，先把四件事分开：模型结构、权重如何表示、模型能力或训练变化的发布方主张，以及带有工具和评测环境的任务结果。它们可能相互影响，但不能相互替代。
 
-## 94.1 一个修复任务，为什么不只是“让模型多写几行代码”
+本章用一条合成代码 token 轨迹走查 MoE 和 MLA，再把权重表示放到同一套模型证据中解读。路由示意不是模型运行日志；参数表也不是显存或速度测量。读者的目标是能够从公开模型卡和配置还原结构，并判断每项结论属于哪一层.
 
-假设 Agent 要修复一个跨模块 bug：它先读仓库、定位调用链，再打开测试、运行工具、接收报错，改动多个文件，最后还得重跑验证。模型每次只看到一段上下文；工具实际做了什么、推理状态是否保留下来、任务预算是否用完、最终改动是否真的通过测试，都由模型以外的运行系统决定。
+## 94.1 固定模型对象，先分开四类证据
 
-Kimi K2.7 Code 值得研究的地方，正好横跨几层：一个沿 K2.6 路线的稀疏 MoE/MLA 权重；面向长程编码的产品定位；强制 thinking 的 API 合同；多轮工具状态回传；以及绑定具体 CLI、参数、任务集与 verifier 的评测结果。面试时先问“哪一层在起作用”，往往比背一个排行榜分数更有价值。
+研究模型结构时，模型名称、产品路由和某次评测中的系统结果经常出现在同一页面。本章固定到 Moonshot AI 在 Hugging Face 发布的 Kimi-K2.7-Code revision 74797c9c62378b951a1f6fcf5c4631024e9b8bef，并以该 revision 的模型卡和 `config.json` 为主要对象。模型卡给出结构摘要和发布方任务主张；配置进一步暴露架构字段和量化 schema。
 
-## 94.2 先读榜单：同一模型的身份、配置与 Agent 结果
-
-| 证据来源 | 2026-09-24 可观察值 | 能说明什么 |
+| 资料中的内容 | 这类证据能说明什么 | 它不能单独说明什么 |
 |---|---|---|
-| Artificial Analysis | canonical slug kimi-k2-7-code；当前 Intelligence Index 25.8121062401836，页面展示约 26；context 字段 256K | 第三方评测和 provider/configuration 快照，不是参数量或官方基准 |
-| DataCurve DeepSWE v1.1 | mini_swe_agent_kimi_k2_7_code_default；113 tasks、4 runs、452 attempts、138 passed；Pass@1 30.53%、Pass@4 61.06% | mini-swe-agent、工具、仓库环境、预算与 verifier 组成的 Agent 系统结果 |
-| Kimi 官方 API 文档 | 默认 max_tokens=32768；支持 256K context；thinking 默认启用且不可关闭 | 32K 是默认单次生成上限，256K 是上下文窗口，两者不是同一个预算 |
+| MoE、MLA、层数和参数字段 | 发布方披露的模型结构摘要 | 真实请求中每层的路由编号、实际显存和速度 |
+| INT4 量化配置 | 被指定量化规则的目标与分组字段 | 所有权重均为 4 bit，或某个 runtime 的实际执行精度 |
+| “coding-focused”与思考 token 主张 | 发布方对模型定位或行为的描述 | 具体训练目标、后训练配方或架构因果 |
+| Coding benchmark 分数 | 指定工具、参数和任务集上的报告结果 | 单个架构部件造成分数变化，或其他环境下的结果 |
+| API、Agent 工具和 serving 说明 | 模型之外的使用合同与运行配置 | Transformer 内部结构 |
 
-DataCurve 该行平均成本约 $2.82、平均输出约 59.3K tokens、平均输入约 13.01M tokens、平均 Agent steps 149.1。这些均绑定页面所用的 provider、mini-SWE harness、任务和运行次数；不能与 Artificial Analysis 的 Intelligence Index 拼成一个“裸模型总分”。
+### 94.1.1 固定 revision 的 K2.7 Code 模型对象
 
-从本轮 K2.7 Code 详情页提取的 Intelligence Index 为 25.8121062401836。和历史快照中约 26.27 的观测值相比，数字变化本身只能先记为页面/评测时点变化；没有权重 revision、官方发布或训练变更证据时，不能叫作模型升级。
+固定模型卡将 Kimi K2.7 Code 描述为 coding-focused agentic model，并列出参数、专家、注意力和上下文字段。[该 revision 的模型卡](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/README.md)和[同一 revision 的配置](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/config.json)使这些字段可以固定复查。模型卡的结构值是发布方提供的摘要，配置值则是该提交中的字段；配置本身并不展示所有运行时张量和算子。
 
-## 94.3 1T 总参数、32B 激活参数和显存账本
+这和客户端里可选的 model ID 或高速路由不是同一个对象。动态服务路由会随时间变化，本章只据固定的模型文件描述架构，不从 API 名称或服务速度反推模型结构。
 
-固定 revision 的模型卡给出约 1T total parameters、32B activated parameters、61 层、384 个 routed experts（每 token 选 8 个）和 1 个 shared expert。文本 hidden size 为 7,168，expert intermediate size 为 2,048，attention heads 为 64，词表约 160K。这里的 total 和 active 是不同口径：
+### 94.1.2 “Built upon K2.6”与“same architecture”各说到哪里
 
-- **Total parameters**描述模型所有专家与共享权重的总容量。
-- **Activated parameters**描述一个 token 经过主要路由路径参与计算的参数规模；它不表示其余专家权重不需要存储或读取。
-- **Resident parameters**是某个部署实例当前驻留在 HBM/CPU/NVMe 的权重部分；它由分片、offload、并行方式和运行时决定。
-- **Active compute**还要支付 attention、router、shared expert、dispatch/combine 和通信开销。
+K2.7 Code 模型卡称它 built upon Kimi K2.6；同一 revision 的部署指南称 K2.7 Code 与 K2.5/K2.6 采用相同架构。K2.6 固定模型卡也称 K2.6 与 K2.5 架构相同，并列出与 K2.7 Code 相同的主要 MoE 和 MLA 摘要字段。这里得到的是一条发布方描述的架构延续关系，不是同一 checkpoint 的证明。
 
-所以不能用 32B 直接估算模型显存。可审计的权重账本至少是：
+因此可以说，K2.7 Code 的公开结构字段与 K2.6/K2.5 的主干相符；不能进一步说两者使用相同权重、相同训练数据、相同后训练方案、相同 router 状态或相同推理结果。模型卡和配置没有给出 K2.7 Code 的完整训练与后训练配方，也没有独立技术报告解释具体改动。[K2.6 模型卡](https://huggingface.co/moonshotai/Kimi-K2.6/blob/81bcaaa7947338ce2641983d98947bca0cc1a4d4/README.md)提供家族对照，[K2.7 固定部署指南](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/docs/deploy_guidance.md)提供发布方“same architecture”说法；两者都不能补出未披露的训练事实。
 
-~~~text
-resident weight bytes
-  = packed quantized weights
-  + non-quantized/excluded weights
-  + scales / packing metadata / alignment
-  + loader and allocator overhead
-~~~
+### 94.1.3 架构字段、权重格式、后训练主张与评测结果
 
-模型卡称 K2.7 Code 使用与 K2 Thinking 相同的 native INT4 方法；固定配置包含 compressed-tensors 的 pack-quantized、4-bit、group size 32 和对称 group quantization。与此同时，attention、shared experts、部分 MLP、lm head、vision tower 与 projector 出现在量化忽略项中。因此“native INT4”不是“整份 checkpoint 每个参数都恰为 4 bit”。
+先把页面上的句子分层。MoE、MLA 和层数属于架构信息；INT4 属于权重表示；模型卡所说的思考 token 使用量变化属于发布方的模型行为主张；coding benchmark 则是任务与运行系统共同产生的结果。API 对思考参数的限制、工具调用流程和服务后端配置都是模型之外的运行约定，不作为本章的结构证据。
 
-只为建立量级直觉：如果假设 1T 参数全部以 4 bit 紧密打包，权重原始数据下限为
+这一区分会在后面反复用到。例如模型卡可以同时说“架构相同”和“代码任务得分提高”，但这两句话没有说明增益来自数据、后训练、提示/harness 还是评测条件。没有直接证据时，原因应保留为未知。
 
-~~~text
-1e12 parameters × 4 bits / 8
-  = 500,000,000,000 bytes
-  ≈ 465.7 GiB
-~~~
+## 94.2 从公开字段还原稀疏 MoE 主干
 
-这个是假设的**全量打包权重原始字节数**，不是 K2.7 Code 实测文件大小或 GPU 峰值。被忽略的高精度模块、group scale、张量切片 padding、kernel workspace、KV cache、并发请求和视觉输入都会改变实际资源账本。
+Kimi K2.7 Code 的公开主干是 Transformer 上的稀疏专家模型。模型卡给出总参数与激活参数、层数、专家池大小和每 token 选择数；配置文件提供相应字段。下面先读这些数字各自表示的对象，再跟踪一个 token 如何经过一层通用 top-k MoE。模型结构和路由背景也可回看本册[MoE 路线章节](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)及[MoE 工程取舍章节](22-Dense与MoE训练服务trade-off.md)。
 
-## 94.4 MLA 与 256K：缓存表示不是上下文质量
+### 94.2.1 总参数、激活参数与主干层字段
 
-配置披露 MLA 以及 kv_lora_rank=512、qk_rope_head_dim=64、qk_nope_head_dim=128、v_head_dim=128。MLA 的关键思路是把历史 key/value 表示压缩到较低维 latent，再结合位置相关部分计算注意力；它改变 KV cache 的表示和带宽账本，但不会让长上下文免费，也不能由“窗口 256K”推出任意任务都能等质量检索。
+固定模型卡报告约 $1T$ total parameters、$32B$ activated parameters、$61$ 层和 $1$ 个 dense layer。它还报告 $384$ 个 experts、每 token 选择 $8$ 个 routed experts、$1$ 个 shared expert、每专家 MoE hidden dimension 为 $2{,}048$，主干 hidden dimension 为 $7{,}168$。[模型卡](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/README.md)与[固定配置](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/config.json)可交叉核对这些字段。
 
-若仅为教学而假设某实现每层、每 token 缓存一个 512 维 latent 和一个 64 维 RoPE key，并采用 2-byte 元素，则：
+| 字段 | K2.7 Code 公布值 | 它描述的对象 |
+|---|---:|---|
+| Total parameters | 约 $1T$ | 整个 checkpoint 的参数容量口径 |
+| Activated parameters | $32B$ | 发布方给出的每 token 激活规模口径 |
+| Transformer layers / dense layers | $61$ / $1$ | 主干层数与 dense 层计数 |
+| Routed experts / top-k | $384$ / $8$ | routed 专家池大小与每 token 选择数 |
+| Shared experts | $1$ | 单独列出的共享专家数量 |
+| Hidden / expert intermediate size | $7{,}168$ / $2{,}048$ | 主干宽度与专家内部宽度 |
+| Attention heads / vocabulary | $64$ / $160{,}000$ | 模型卡列出的注意力头与词表字段 |
 
-~~~text
-proxy_bytes_per_token
-  = 61 layers × (512 + 64) dimensions × 2 bytes
-  = 70,272 bytes/token
-~~~
+这些计数不是同一个“参数规模”。total 是整体容量；active 是每 token 激活规模口径；专家池是可选计算分支的数量；上下文长度和权重驻留量还要分别读。具体系统资源不能从其中任意一个数直接换算。
 
-乘上 262,144 tokens，代理估算约为 17.16 GiB/序列。这个演算只展示“层数 × 每层缓存宽度 × dtype × token 数”的增长关系；它不是 vLLM/SGLang 的已验证 K2.7 cache layout、真实 batch 显存或 256K 长度可服务证明。部署时仍需固定 backend、cache dtype、page size、并发和精确权重 revision 实测。
+### 94.2.2 一个代码 token 的 top-k 路由过程
 
-还有一个常见混淆：context window 是一次请求可容纳的输入/状态范围；API 的 max_tokens 则是本次生成上限。官方快速开始当前给出默认 max_tokens=32768，不能将其误读成 256K 输出，更不能把最大上下文当成有效记忆或 KV 显存承诺。
+把一段代码中的一个位置当作当前教学对象，记它进入 MoE 层时的隐藏表示为 $h_t$。一般的 top-k MoE 会先用 router 对专家候选打分，只把 $k$ 个被选中的专家送入本次计算，再根据路由权重合并它们的输出。这样，同一层里的不同 token 可以走不同的专家子网络，而不是每个 token 都计算完整专家池。
 
-## 94.5 Code 专项的改进声明应带上条件
+对 K2.7 Code，模型卡给出专家池规模和 top-k 数值；它没有提供这个教学 token 的 router 分数、实际专家编号或路由权重。因此，举例说“本 token 选中 E17 和 E42”只能是合成路由演示，不能写成 K2.7 的实际日志。通用 top-k 路由和专家输出关系见 [DeepSeek-V2 技术报告 §2.2](https://arxiv.org/html/2405.04434v5)；本节只借其解释通用结构。
 
-官方模型卡把 K2.7 Code 定位为沿 K2.6 路线的 coding-focused agentic model，并称其在复杂软件工程任务上更强，同时约减少 30% thinking-token 使用。当前 API 快速开始还称 Kimi Code Bench v2、Program-Bench、MLS Bench Lite 相对 K2.6 分别提升 21.8%、11%、31.5%；Kimi Claw 24/7、MCP Atlas、MCP Mark Verified 则约提升 10%。
+### 94.2.3 Routed experts 与 shared expert 的计数关系
 
-这些是发布方的对照与摘要，不是本地 profile。要把“少 30% thinking token”转成可验证的工程结论，至少要问：两版是否使用同一任务集、CLI/harness、工具、context policy、超时和成功判据？token 是否只算 thinking block，还是包含工具调用、重试和最终回答？最终要比较的是每次请求 token，还是每个成功交付任务的成本？
+模型卡把 $8$ 个 routed selections 与 $1$ 个 shared expert 分别列出。前者是 router 从 routed expert pool 选出的稀疏分支计数；后者是配置中另外声明的 shared expert 数量。不能把它简单改写成“top-9”，因为模型卡没有把 shared expert 定义为 top-k 竞争对象，也没有公开此 checkpoint 中各路径的精确组合与归一化规则。
 
-因此完整的成本目标更接近：
+通用 MoE 文献会用共享路径处理多种 token 都需要的变换；这是帮助理解 shared expert 的一种机制解释。对于 K2.7 的具体激活和合并行为，仍以固定实现中可核实的路径为准。当前模型卡和配置只支持计数层面的描述，不能补写未披露的 K2.7 专属路由算法。
 
-~~~text
-cost_per_success
-  = total model + tool + retry + verifier cost
-    / number of independently verified successful artifacts
-~~~
+### 94.2.4 Active 参数不等于驻留权重、FLOPs 或延迟
 
-减少内部 reasoning-token 不保证总 API 成本下降；如果 Agent 需要更多工具轮次或失败重试，单位成功成本仍可能变高。
+一个 token 只经过部分 routed experts，可以减少专家分支上该 token 实际执行的计算；但其他专家参数仍是模型的一部分，部署时还要决定如何存放、分片或调度。模型计算也包括 attention、router、shared path、专家分发与合并等。模型卡的 $32B$ active 参数并不意味着模型只需存放 $32B$ 权重，也不能直接推出 FLOPs、显存、通信量或时延。
 
-## 94.6 强制 thinking：API 参数是合同，不是架构说明
+实际资源账本依赖量化规则、并行方案、专家放置、cache 表示、输入长度、并发和后端工作区。这里的边界属于模型结构对系统的影响；部署方案和性能测量由[第六册](../../book-06-llm-deployment/目录.md)及[第二十四册推理引擎](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)展开。
 
-当前官方快速开始规定 K2.7 Code 不支持关闭 thinking。相关参数和默认值如下：
+## 94.3 MLA 与长上下文配置
 
-| 字段 | 文档约束 | 工程含义 |
+模型卡将 K2.7 Code 的注意力标为 Multi-head Latent Attention（MLA），配置文件还公开查询与 KV 低秩维度、RoPE 与 non-RoPE 头维度。要理解这些字段，先看 MLA 的一般机制：每个历史 token 的 key/value 信息被映射到较紧凑的 latent 表示，注意力头读取历史时可利用这一表示；位置线索则需要与内容压缩保持兼容。K2.7 的配置数字说明了结构参数，但实际服务端缓存张量仍取决于实现。
+
+### 94.3.1 q 与 KV 低秩维度分别描述什么
+
+配置给出 `q_lora_rank` = $1536$、`kv_lora_rank` = $512$、`qk_nope_head_dim` = $128$、`qk_rope_head_dim` = $64$、`v_head_dim` = $128$。`q_lora_rank` 指向 query 投影的低秩维度字段，`kv_lora_rank` 指向联合 key/value latent 的低秩维度字段。两个 rank 作用于不同对象，不能把它们加起来当作 cache 大小，也不能只据字段名推断具体 kernel 如何融合矩阵。
+
+### 94.3.2 低秩 KV 表示如何改变历史状态路径
+
+在标准多头注意力中，生成下一个 token 时需要读取先前各 token 的 key/value。MLA 的一般设计把 key/value 投影到一个共享的低秩 latent，并在读取阶段通过投影关系计算注意力；DeepSeek-V2 还将 RoPE 位置信息解耦到一条较小的 key 路径，以免位置旋转破坏低秩压缩结构。[DeepSeek-V2 原始论文 §2.1](https://arxiv.org/html/2405.04434v5)给出了这条机制。
+
+用一句直觉描述：历史状态可以保留一个压缩表示供多个 head 读取，而不是把每个 head 的完整 K 和 V 都原样保存在 cache 里。该机制解释了 MLA 的 cache 设计目标；不能把 DeepSeek-V2 的实测缓存比例或质量结果移植成 K2.7 Code 的实测值。第 90 章已经讨论 K2.6 的 MLA 结构，本章只把 K2.7 配置中的 rank 字段映射回通用机制。
+
+### 94.3.3 256K 和 YaRN 是上下文配置，不是质量承诺
+
+模型卡列出 $256K$ context，配置中 `max_position_embeddings` = $262{,}144$，并将 `rope_scaling` 标为 `YaRN`、`factor` = $64$、`original_max_position_embeddings` = $4{,}096$。这几项共同描述发布配置中的长度和位置扩展字段，不代表任意 coding task 都能有效检索所有历史内容，也不等于官方 API 每次都接受这么长的请求。
+
+长上下文能力还受训练分布、任务结构、位置分布、cache 精度和推理实现影响。配置没有给出每种长度下的准确率、cache layout 或延迟曲线；这些属于评测与 serving 证据，不能从 YaRN 配置直接推出。
+
+### 94.3.4 从维度字段到实际 cache 账本还缺什么
+
+K2.7 的 rank 和头维度能帮助重建 MLA 的表示形状，但要计算实际显存，还需知道运行时缓存了哪些张量、采用何种 dtype、是否分块分页、采用什么 batch 与并发策略，以及工作区和权重如何驻留。固定配置并未给出这些目标后端数据。
+
+因此本章不把 rank 直接换算成某个服务场景的每 token cache 字节数。实际布局、KV 管理和 profile 属于[第二十四册推理引擎](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)与第六册部署内容。
+
+## 94.4 Native INT4：从名称读到配置
+
+“Native INT4”听起来像是整个 checkpoint 都由四位权重组成，但固定配置呈现了更细的选择：量化规则指向一类线性层，有分组粒度和对称量化字段，并列出多类被忽略的参数名模式。因此应一起读模型卡的名称、配置的作用域与 ignore 列表，而不是只凭 “INT4” 推算模型文件或显存。
+
+### 94.4.1 模型卡的 native INT4 声明
+
+固定模型卡称 Kimi K2.7 Code 使用与 Kimi K2-Thinking 相同的 native INT4 quantization method。该句能说明发布方如何描述 checkpoint 的量化路线，不能独自说明每个权重张量的位宽、量化误差、runtime 计算精度或所有推理后端都采用相同实现。
+
+### 94.4.2 group_size、symmetric 与 pack-quantized 配置
+
+配置文件的 `quantization_config` 标记 `quant_method` = `compressed-tensors`、`format` = `pack-quantized`，量化目标为 `Linear`。权重项写明 `num_bits` = $4$、`strategy` = `group`、`group_size` = $32$、`symmetric` = `true`。这些字段说明所匹配线性权重采用按组的对称四位整数表示并以打包格式存储；它们不是完整权重字节数或运行时速度数据。
+
+### 94.4.3 ignore 列表与 bfloat16 dtype 字段
+
+同一配置的 `ignore` 列表包含匹配 `self_attn`、`shared_experts`、若干 `mlp` projection、`lm_head`、`vision_tower` 和 `mm_projector` 的命名模式。换句话说，不能把这个配置概括成所有 checkpoint 权重都被压成四位。
+
+配置还列出 `dtype` = `bfloat16`。它是量化 schema 之外的配置字段，不足以证明每个算子在运行时都以 bfloat16 计算，也不否定被标记 Linear 权重的打包量化格式。具体 loader 如何恢复、反量化或混合执行，需要查指定后端的实现。
+
+### 94.4.4 总参数量不直接给出 checkpoint 和显存大小
+
+用总参数量乘四位再除以八，只能得到“所有参数都紧密打包为四位”这一人为假设下的原始权重数据量下界。K2.7 的配置有显式 ignore 模式，真实 artifact 还会受量化元数据、packing、切片对齐和文件容器影响；加载后还要考虑运行缓存、临时 buffer 与并发。
+
+因此，不根据 $1T$ total 和 INT4 名称写出一个“模型需要多少显存”的结论。若要回答 checkpoint 文件大小，应检查固定 revision 的实际文件；若要回答 GPU 驻留与峰值内存，应在声明后端和负载下测量。
+
+## 94.5 “Code”与长程编码结果的证据边界
+
+K2.7 Code 的编码定位很重要，但它属于模型发布与任务评价层。模型卡称其建立于 K2.6 之上，并报告思考 token 用量变化和多个编码基准分数；这些结果有助于描述发布方展示的任务表现，却不能单独说明结构为何有效。
+
+### 94.5.1 Coding-focused 与 built upon K2.6 不是架构变更说明
+
+coding-focused 描述模型面向的任务，built upon K2.6 描述发布方给出的开发关系。它们都没有指出是新增了什么 Transformer 模块。固定配置和部署指南反而将主要架构字段与 K2.6/K2.5 结构相连，因此应把编码改进视为模型版本行为证据，而不是新架构模块的证据。
+
+### 94.5.2 Coding benchmark 数值必须带上运行条件
+
+模型卡给出了三项 K2.6 与 K2.7 Code 的编码任务对照：
+
+| 发布方列出的 benchmark | K2.6 | K2.7 Code |
+|---|---:|---:|
+| Kimi Code Bench v2 | $50.9$ | $62.0$ |
+| Program Bench | $48.3$ | $53.6$ |
+| MLS Bench Lite | $26.7$ | $35.1$ |
+
+脚注说明，K2.6 和 K2.7 Code 均开启 thinking，通过 Kimi Code CLI 运行，temperature 为 $1.0$、top-p 为 $0.95$，context length 为 $262{,}144$ tokens；最终分数为评测点 pass rate 的平均，并取三次运行平均。Kimi Code Bench v2 是发布方自建 benchmark；另外两项 benchmark 的题目与评测流程各有具体边界。数值应作为该模型卡报告的比较结果引用，不能改写成独立架构消融或普遍性能保证。[模型卡和脚注](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/README.md)支持报告的数值及条件。
+
+### 94.5.3 约 30% 思考 token 下降不能归因于架构
+
+模型卡另称思考 token 用量相较 K2.6 约减少 30%。所查材料没有在这项摘要旁给出足以完全复算的任务分母、样本构成或逐任务统计；也没有区分架构、数据、后训练、提示、harness 和停止规则的影响。因此这里保留为发布方的行为主张，不将其写成延迟降低、成本等比例下降或架构升级效果。
+
+编码 Agent 的工具权限、状态恢复、patch 验证和任务级 verifier 属于模型外系统。若要分析完整任务成功率，应同时看到模型、工具和评分流程；Agent harness 见[第十七册](../../book-17-agent-tool-use/目录.md)及[第二十册](../../book-20-agent-harness-runtime/目录.md)，多轮 serving 与执行账本见[第二十四册第 32 章](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)。
+
+## 94.6 沿一个代码 token 复走结构路径
+
+下面用一个明确标为教学设定的代码片段走查单个 token。它展示公开 MoE/MLA 字段可以怎样放进 Transformer 计算路径，不对应 K2.7 Code 的实际隐藏状态、router 输出或模型运行记录。
+
+### 94.6.1 当前 token 的表示与历史注意力信息
+
+假设输入中某个代码位置已经变成 token ID，并在第 $t$ 个位置形成隐藏向量 $h_t$。进入注意力模块后，模型从当前表示产生 query，并读取历史位置所保留的注意力状态。按通用 MLA 机制，历史 key/value 信息通过较紧凑的 KV latent 表示，位置相关信息走与 RoPE 兼容的路径；K2.7 配置公开了 query/KV rank 和 rotary/non-rotary 维度。
+
+| 当前看到的对象 | 在路径中的作用 | K2.7 固定配置能确认什么 |
 |---|---|---|
-| thinking | 默认 {"type":"enabled"}；关闭会报错 | 不要把它当作可切换的 non-reasoning checkpoint |
-| max_tokens | 默认 32,768 | 单次输出上限；与 256K context 分开记 |
-| temperature | 固定 1.0；指定其他值报错 | 服务端限制，不是公开训练超参数 |
-| top_p | 固定 0.95 | 不代表可以从静态字段推出采样质量 |
-| n | 固定 1 | 单请求候选数量受 API 限制 |
-| presence_penalty / frequency_penalty | 固定 0.0 | 其他值可能返回错误 |
-| tool_choice | 仅 auto 或 none | 不能要求模型必须调用某个函数 |
+| 当前隐藏表示 $h_t$ | 产生当前注意力 query | 具体数值未公开 |
+| 历史 KV latent | 提供已读 token 的内容信息 | 配置公开 `kv_lora_rank` 字段，实际缓存张量未给出 |
+| rotary 位置线索 | 让注意力区分历史位置关系 | 配置公开 `qk_rope_head_dim`，具体 kernel 未披露 |
 
-官方建议不要手动设置上述参数，优先采用默认值。面试时要分清“接口可调用字段”“线上服务实际允许值”和“模型内部算法”：API 合同可以说明如何发请求，不能证明模型里的 thinking 实现、RL 目标或解码器细节。
+这一步说明 MLA 调整的是历史注意力状态的表示方式；它没有告诉我们一次 K2.7 Code 请求实际占用多少缓存字节，也不能证明某个长代码文件一定能被准确检索。
 
-## 94.7 多轮工具调用：保存状态，也要保存执行事实
+### 94.6.2 从 hidden state 经过 top-8 与 shared expert
 
-一次工具循环可以抽象为：
+注意力输出传到 MoE 子层后，router 面对 $384$ 个 routed expert 候选。按固定配置，每个 token 的 routed 选择数为 $8$；模型卡还单独列出 $1$ 个 shared expert。为了让读者看清状态变化，可以在教学表里把被选项写成 E17、E42 等假名，但不能声称它们就是 K2.7 实际选择的专家。
 
-~~~text
-assistant(reasoning_content, tool_call[id])
-  -> host validates schema and permission
-  -> executor runs side effect and records receipt
-  -> tool(tool_call_id, result)
-  -> assistant(next reasoning_content, next tool_call or final)
-~~~
+选中分支对这个 token 的表示执行专家变换，路由权重和该层其他路径共同产生新的隐藏表示，随后继续进入后续层。真实分数、权重、expert-to-device placement 和通信轨迹都未在模型卡/config 中公开。本节用通用 MoE 机制说明流程，以[DeepSeek-V2 论文](https://arxiv.org/html/2405.04434v5)和[本册 MoE 专题](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)为机制入口。
 
-tool_call 是模型提出的动作，不是已授权或已执行的事实。宿主仍要检查 schema、权限、路径/域名 allowlist、超时、幂等、回执和最终 artifact。
+为了看清一次路由后的状态变化，设一个教学用的标量投影：384 个候选中已选出的 8 个 routed experts 得到归一化权重 $0.20, 0.16, 0.15, 0.13, 0.12, 0.10, 0.08, 0.06$，对应的专家输出假设为 $1, 0, 2, 1, -1, 0, 2, 1$。那么 routed 分支对这个玩具表示的加权贡献为：
 
-Kimi 文档特别建议在多步调用中把 assistant message 里的 reasoning_content 原样留在上下文中；不回传通常不会报错，但可能影响后续推理连贯性和工具效果。这是一个**协议层状态连续性建议**，不是把任意隐藏思维交给业务应用，也不代表模型拥有持久记忆。重放日志应至少关联 assistant 消息、tool-call ID、工具版本、授权决定、执行回执和 verifier 结果。
+```math
+y_{\mathrm{routed}} = 0.20 \times 1 + 0.16 \times 0 + 0.15 \times 2 + 0.13 \times 1 + 0.12 \times (-1) + 0.10 \times 0 + 0.08 \times 2 + 0.06 \times 1 = 0.73
+```
 
-断线重试时还有一个副作用陷阱：如果 tool_call 已执行但调用方没收到结果，直接重新执行可能重复写文件、发邮件或部署。正确系统要由宿主维护幂等键与执行账本，先查询未知状态，再决定是否重试；模型 API 的 reasoning state 不能代替这个账本。
+这里的权重和输出都是人为设置的标量，目的是让读者复算“选中的专家各自变换表示，再按路由权重汇合”这一局部动作；它们不对应 K2.7 的真实向量、路由分数或专家编号。该算式只表示 routed 分支，K2.7 公开材料没有给出 shared expert 与 routed 输出的精确合并公式。
 
-## 94.8 多模态 coding agent：让屏幕与视频进入工具循环
+### 94.6.3 把主干结构、权重表示和 Agent 执行收在不同层
 
-K2.7 Code 的公开输入包括文本、图像和视频，模型卡列有约 400M 参数的 MoonViT vision encoder。官方快速开始展示了一个视频分析工具：宿主接收模型给出的片段起止时间，用 ffprobe 读取时长，再用 ffmpeg 截取片段，随后以多模态 tool result 回灌视频与描述。
+走完这条路径后，可以把结论放回各自层级：MLA 改变历史键值信息的表示；MoE 让 token 只经由部分专家分支；INT4 schema 描述 checkpoint 中一部分线性权重如何编码。它们都是架构或权重层面的公开事实，但不是 Coding Agent 如何打开文件、执行命令、恢复会话或验证补丁的完整解释。
 
-这类设计不是“模型凭空看到了机器上的视频”。模型只能看到宿主实际提供的视觉内容。把它落到 coding Agent 时，必须记录：
+K2.7 Code 的长程编码任务表现还依赖模型训练、提示、工具与评分环境，而这些因果信息没有被公开配置充分区分。面试时可以据此先问“这条结论属于哪个层”，再追问“对应什么来源、条件与未公开变量”。这比把激活参数、上下文长度、量化位宽和 benchmark 分数直接拼成性能结论更可靠。
 
-1. 输入媒体如何上传、抽帧或裁剪；
-2. 每段视觉内容用了多少 token；
-3. 工具返回的是 URL、base64 还是 file handle；
-4. 结果是否被裁剪、转码或重复回灌；
-5. 模型建议的时间段是否被允许访问；
-6. 最终回答或代码修改是否由独立 verifier 验证。
+## 参考资料
 
-当前文档称图像/视频 token 按内容动态计算；视频由多张关键帧组成，分辨率和关键帧数量都会改变 token 消耗。官方提供 token-estimate 接口，建议开始理解前估算视觉请求的 token。快速开始列出最大 100 MB request body、图片不支持 URL（当前需 base64）、大视频建议走文件上传，并推荐图片不超过 4K、视频不超过 1080p。这些是当前 API 入口的服务限制，部署前仍要检查账户和文件接口的最新合同。
-
-因此视觉 coding 的上下文预算不是简单的“代码 token + 一张图”：它还包括视频关键帧、tool result、thinking state、历史代码、重试和最终输出。把一个 20 分钟视频完整塞进每一轮通常既浪费预算，也让状态恢复更脆弱；按需选取片段并把提取参数写入 trace，更容易审计。
-
-## 94.9 Highspeed 是服务变体，不是模型发现入口
-
-2026-09-24 的 Kimi API 快速开始新增说明：kimi-k2.7-code-highspeed 与 kimi-k2.7-code 是同一个模型，但官方宣称输出速度约为普通版 5–6 倍；常规编程输入长度中位数场景约 180 tokens/s，短上下文场景可达约 260 tokens/s。文档同时注明资源有限、体验可能波动，并在逐步扩容。
-
-本项目只允许从 Artificial Analysis 与 DataCurve DeepSWE 发现模型。因而这里把 Highspeed 记录为**已发现 Kimi K2.7 Code 的服务/路由变体**，不新增 canonical model、不复制一行模型盘点，也不把发布方速度当作本地测量。真实选型还需固定 provider、输入长度、输出长度、并发、TTFT、TPOT、错误率和单位成功成本。
-
-## 94.10 教学审计器：把请求限制和近似账本变成可检查代码
-
-零依赖脚本 [kimi_k27_contract_budget_toy.py](../../research/model-update-2026-09/code/kimi_k27_contract_budget_toy.py) 做三件事：核对文档列出的请求默认/固定值、检查 tool-call ID 与 tool result 是否对应、估算全量 1T INT4 原始字节数和一个假设性的 MLA cache shape。
-
-运行：
-
-~~~bash
-python3 research/model-update-2026-09/code/kimi_k27_contract_budget_toy.py
-~~~
-
-它会拒绝关闭 thinking、非默认 temperature 或 tool_choice="required"；但如果下一轮缺少 reasoning_content，只输出连续性警告，因为官方文档称省略通常不会报错。内存结果采用 1T 全量 INT4、以及“每层每 token 一个 512 维 latent + 一个 64 维 RoPE key、元素 2 bytes”的假设。实际模型含不量化模块，实际缓存布局也需要 runtime 源码和目标硬件确认。
-
-因此脚本输出的 local_protocol_toy 只说明审计逻辑和算术代理可运行；不调用真实 API、不下载/加载权重、不验证实际生成质量、吞吐、缓存正确性或生产接受率。
-
-## 94.11 异构推理与 LoRA SFT：把发布方吞吐放回硬件账本
-
-2026-09-29 经代理重取的固定 revision [部署指南](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/docs/deploy_guidance.md) 展示了三种部署路径。vLLM 部分称 nightly wheel 仍属实验性，同时称 vLLM 0.19.1 已人工验证；SGLang 部分称 v0.5.10 及以后 stable 可用；两者都给出 H200 单机 TP8 示例并要求 `kimi_k2` tool-call/reasoning parser。
-
-KTransformers 示例更能体现异构资源分工：K2.7 Code + SGLang 使用 RAWINT4、CPU expert inference 与部分专家 GPU 驻留。发布方给出的命令参数包含 `--kt-cpuinfer 96`、`--kt-num-gpu-experts 30`、tensor parallel 4、prefill 阈值 400 和 50K `max-total-tokens`。指南报告在 8×NVIDIA L20 + 2×Intel 6454S、48 路并发下 prefill 640.12 tokens/s、decode 24.51 tokens/s。
-
-同一指南还提供 KTransformers + LLaMA-Factory 的 LoRA SFT 示例，发布方报告端到端吞吐 44.55 tokens/s，硬件为 2×RTX 4090 + Intel 8488C，并写有 `1.97T RAM`、`200G swap`。`1.97T RAM` 是原文记法，来源没有解释单位；不将它擅自规范成 TB 或 GB。SFT tokens/s 与 serving prefill/decode tokens/s 的任务、统计口径和并发不同，不能横向比较。
-
-面试重点不是背这些速度，而是追问：RAWINT4 覆盖哪些张量、CPU/GPU 专家分工如何改变 dispatch 与 decode latency、48-way 的并发定义、prefill/decode 的计时边界、SFT 的序列长度与有效 token 口径、以及 swap/主存容量是否为 bottleneck。指南没有给出足够的完整 workload 与计时方法用于独立复现；这些仍是 publisher-reported 场景结果，不是本项目硬件验收。
-
-## 94.12 面试中值得追问的边界
-
-1. 为什么 1T total / 32B active 不能直接换算成 32B 权重显存？
-2. native INT4 与配置里的 quantization ignore list 如何共同影响 checkpoint 和 HBM 账本？
-3. MLA 的低维 cache proxy 为什么不是实际 KV cache profile？
-4. 32K 默认 max_tokens 与 256K context 有什么区别？
-5. reasoning_content 回传改善连续性，为什么仍不能替代 tool receipt、幂等和 verifier？
-6. 视频抽帧数量与分辨率怎样同时影响 token、延迟、成本和长任务恢复？
-7. 官方宣称 thinking tokens 减少 30%，还缺哪些任务级成本证据？
-8. Highspeed 的“同一模型”说法怎样与 leaderboard model identity、provider route 和实测吞吐分栏？
-
-## 94.13 当前证据等级
-
-当前状态为**双榜内容专题闭环**：AA 与 DataCurve canonical 条目、固定 revision 模型卡/配置/部署指南、官方 API 资料、研究笔记、正式章节和本地协议教学代码均已对齐。部署指南的吞吐/训练数字只是发布方给定硬件场景，不代表本地复现；KTransformers RAWINT4 命令与同提交通用支持矩阵尚未对齐，K2.7 兼容性未实测。专属技术报告/完整训练配方、真实 API probe、完整权重加载、目标硬件 profile、独立 benchmark、线上工具接受率和生产 SLO 仍未确认。闭环仅表示面试知识专题所需的公开材料已整理，不表示完整模型或生产验收完成。
-
-## 94.14 KTransformers：部署命令与通用支持矩阵要分开读
-
-Kimi 固定 revision 的 K2.7 部署指南称 K2.7 Code 与 K2.5/K2.6 架构相同、部署方法可复用，并给出 KTransformers + SGLang 的 RAWINT4 命令。该指南还明确说示例未必是最优配置。命令配置 `--kt-cpuinfer 96`、`--kt-threadpool-count 2`、`--kt-num-gpu-experts 30`、`--kt-gpu-prefill-token-threshold 400` 和 TP=4；吞吐数字绑定指南指定的 8×L20、2×Intel 6454S 与 48 路并发。
-
-但 KTransformers 固定提交 [c40722b](https://github.com/kvcache-ai/ktransformers/commit/c40722bf04c494f2492b7eb9e86ef01a4ede45b3) 的 [Native Precision 支持矩阵](https://github.com/kvcache-ai/ktransformers/blob/c40722bf04c494f2492b7eb9e86ef01a4ede45b3/doc/en/kt-kernel/Native-Precision-Tutorial.md)只把 `RAWINT4` 列在 Kimi-K2-Thinking 名下，当前 `kt-cli` 名单也没有 K2.7/K2.5；[K2.5 专页](https://github.com/kvcache-ai/ktransformers/blob/c40722bf04c494f2492b7eb9e86ef01a4ede45b3/doc/en/Kimi-K2.5.md)则提供相邻型号的 RAWINT4 例子。这是文档覆盖不一致，不足以裁定“不支持”或“已支持”。严谨记录是：K2.7 有发布方部署命令，仓库通用矩阵未明确覆盖，缺少本地 wheel/权重加载和数值测试。
-
-通用教程建议 `kt-cpuinfer` 约取物理核数的 90%，`kt-threadpool-count` 对应 NUMA 节点数；`kt-num-gpu-experts` 表示每个 MoE layer 驻留在 GPU 的专家数。Dual prefill 文档将 `< threshold` 分给 CPU-GPU hybrid，将 `>= threshold` 分给 layerwise prefill；layerwise 路径会把 CPU 权重传到 GPU，增加额外显存需求。因此阈值 400 是需要按 prompt 长度分布和 VRAM profile 调优的配置，不是普适最优值。K2.7 示例没有显式启用 `--kt-enable-dynamic-expert-update`，不能将该命令说成启用了动态专家重排。
-
-## 94.15 LoRA SFT：不能把 RAWINT4 serving 等同于 INT4 training
-
-K2.7 部署指南报告 KTransformers + LLaMA-Factory 的 LoRA SFT 命令和指定硬件吞吐，但没有在该段说明基座权重训练精度或 INT4 到训练格式的转换。KTransformers 同一固定提交的旧 [K2.5 source-install SFT 教程](https://github.com/kvcache-ai/ktransformers/blob/c40722bf04c494f2492b7eb9e86ef01a4ede45b3/doc/en/SFT_Installation_Guide_KimiK2.5.md)顶部特别注明：`0.7.0.post4` 应使用新的 release tutorial，后面的 BF16 转换步骤属于旧版本，不能直接当作当前发行配方。
-
-固定提交中的 [K2.5 `0.7.0.post4` release tutorial](https://github.com/kvcache-ai/ktransformers/blob/c40722bf04c494f2492b7eb9e86ef01a4ede45b3/.github/release/examples/kimi-k25/README.md)要求使用完整原始 K2.5 权重、不转成全 BF16；配套 YAML 同时有 `kt_backend: RAWINT4`、`kt_expert_weight_format: rawint4` 和 `bf16: true`。这把权重存储/后端格式与训练精度字段分开了，文档没有逐算子解释所有 dtype。该教程是 NekoQA 风格微调，使用 K2.5 固定 revision、8×RTX 5090 参考配置、LoRA rank 8/alpha 16、最长 4096 tokens、每卡 batch 1 和梯度累积 8；配置覆盖 attention 与 fused expert LoRA。checkpoint 分开保存普通和 expert adapter 及训练状态，resume 验收还比较 LoRA tensor、optimizer、RNG、scheduler 与恢复后的 loss；训练 adapter 随后转换为 SGLang 格式。以上均是 K2.5 `0.7.0.post4` 的发行文档说明，不是本地复现。这里的 K2.5 数字与 K2.7 部署指南报告的 2×RTX 4090 场景不是同一个 recipe，不能横向比较。
-
-K2.5 是相邻型号证据，不是 K2.7 的专属训练合同。在没有 K2.7 专属训练 YAML、权重 revision 或实测前，不断言 K2.7 RAWINT4 checkpoint 可直接按 K2.5 配方做 SFT；也不把旧 source-install 教程的全 BF16 转换步骤当成 `0.7.0.post4` 要求。复现还需锁定 K2.7 权重 revision、LoRA target modules、sequence length、有效 token 统计、显存/主存和优化器设置。
+- [Kimi K2.7 Code 模型卡固定 revision](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/README.md)
+- [Kimi K2.7 Code 配置固定 revision](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/config.json)
+- [Kimi K2.7 Code 部署指南固定 revision](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/docs/deploy_guidance.md)
+- [DeepSeek-V2 技术报告 v5](https://arxiv.org/html/2405.04434v5)，§2.1–2.2
+- [MS&E 319 Lecture 4：Mixtures of Experts](https://web.stanford.edu/class/msande319/lectures/lecture-4-notes.pdf)
+- [LLM & VLM Course：Attention variants and the KV cache](https://mseyfi.github.io/llm-vlm/transformers/attention-variants-1-mha-mqa-gqa-mla.html)

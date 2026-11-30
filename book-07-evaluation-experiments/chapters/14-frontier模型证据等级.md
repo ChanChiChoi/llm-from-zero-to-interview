@@ -2,8 +2,9 @@
 
 ## 14.1 “官方说了”究竟证明了什么
 
-前沿模型发布时，信息往往在很短时间内同时出现：模型卡、技术报告、产品博客、
-API 文档、权重配置、排行榜截图、开发者帖子和媒体转述。它们可能都在谈同一个
+前沿模型（frontier model，处于当前能力前沿的模型）发布时，信息往往在很短时间
+内同时出现：模型卡、技术报告、产品博客、API 文档、权重配置、排行榜和评测基准
+（benchmark，即一组固定任务及其判分规则）截图、开发者帖子和媒体转述。它们可能都在谈同一个
 模型，却承担不同的证明责任。
 
 模型卡可以说明公开配置和作者报告的测试；产品页面可以说明一个接口字段；技术
@@ -16,9 +17,10 @@ API 文档、权重配置、排行榜截图、开发者帖子和媒体转述。�
 个产品家族。证据等级是一种写作和实验纪律：每个判断都要知道由什么支持、支持
 到什么范围、还缺什么证据。
 
-本章要建立的不是一个给模型永久打分的排行榜，而是一套能随着新资料更新的 claim
-ledger。它要求作者把最小命题、来源、条件、实验、作用域和未知项放在一起，最后
-才决定句子可以写多强。
+本章要建立的不是一个给模型永久打分的排行榜，而是一套能随着新资料更新的主张
+台账（claim ledger）。本章把一条可单独核对的判断称为 claim（主张）；台账每行
+记录一个主张，以及来源、测试条件、适用范围、未知项和当前状态。这样，读者看到
+“支持百万上下文”或“代码能力领先”时，可以顺着记录查清它具体证明了什么。
 
 ## 14.2 先把宣传句拆成最小 claim
 
@@ -26,7 +28,7 @@ ledger。它要求作者把最小命题、来源、条件、实验、作用域�
 
 例如：
 
-> 新的 MoE 模型在百万上下文下推理更强。
+> 新的 MoE（混合专家）模型在百万上下文下推理更强。
 
 至少包含以下命题：
 
@@ -45,6 +47,10 @@ ledger。它要求作者把最小命题、来源、条件、实验、作用域�
 ### 14.2.1 最小 claim 的记录字段
 
 一条 claim 至少应有：
+
+`revision` 是模型、权重、代码或文档的版本标识。只有模型显示名而没有 revision，
+就可能把服务更新前后的结果误当成同一次实验。`scope` 是这条判断实际覆盖的任务
+和运行条件。
 
 ~~~text
 claim_id:
@@ -67,9 +73,12 @@ status:
 ~~~
 
 这些字段不是为了增加表格工作，而是为了防止一句话承担太多隐含结论。claim_type
-可以是 interface、artifact、architecture、training、task_result、production
-或 inference；source_type 可以是 paper、technical_report、model_card、
-official_doc、repository、vendor_report、independent_eval 或 community_signal。
+可以是 interface（接口）、artifact（模型文件/配置）、architecture（架构）、
+training（训练）、task_result（任务结果）、production（生产表现）或 inference
+（推断）；source_type 可以是 paper（论文）、technical_report（技术报告）、
+model_card（模型卡）、official_doc（官方文档）、repository（代码/配置仓库）、
+vendor_report（厂商报告）、independent_eval（第三方评测）或 community_signal
+（社区线索）。
 
 ### 14.2.2 事实、实验和推断要分栏
 
@@ -83,7 +92,7 @@ official_doc、repository、vendor_report、independent_eval 或 community_signa
 
 例如页面称模型为 frontier reasoning model，可以作为产品定位事实；不能据此推
 断它使用了某个 RL 算法。若报告给出数学分数，要保存题目版本、采样、reasoning
-effort、工具、去污染和 judge 规则。
+effort（请求中的推理投入档位）、工具、去污染和评分规则。
 
 ## 14.3 五层证据链
 
@@ -94,7 +103,7 @@ effort、工具、去污染和 judge 规则。
 
 接口层回答：
 
-- API 或 SDK 是否接受某个字段；
+- API（程序调用接口）或 SDK 是否接受某个字段；
 - context window 的计数单位是什么；
 - 输入和输出预算如何分配；
 - 模型 ID 和发布日期是什么；
@@ -105,7 +114,7 @@ effort、工具、去污染和 judge 规则。
 
 ### 14.3.2 Artifact 层
 
-Artifact 层回答：
+Artifact（可下载或部署的模型产物）层回答：
 
 - 权重是否公开；
 - config 中有哪些层、head、expert、vocabulary 和 position 字段；
@@ -136,7 +145,8 @@ Artifact 层回答：
 - 成功标准和判定器是什么；
 - 是否有独立基线和不确定性；
 - 是否包含关键切片、污染控制和失败分析；
-- 结果是否来自模型本身，还是来自工具和 Agent harness。
+- 结果来自模型本身，还是来自工具和 Agent harness（围绕模型运行提示、工具、重试
+  和判分器的评测执行框架）。
 
 任务层是从“它声称具备某能力”走向“在指定条件下观察到某行为”的关键。公开
 benchmark、内部 golden set 和独立复现需要明确分开。
@@ -146,7 +156,7 @@ benchmark、内部 golden set 和独立复现需要明确分开。
 生产层回答：
 
 - 真实用户或真实流量是否获得价值；
-- 延迟、吞吐、成本和错误率是否满足 SLO；
+- 延迟、吞吐、成本和错误率是否满足服务目标（SLO，例如 P95 延迟、错误率和预算门槛）；
 - 权限、隐私、安全和审计是否可接受；
 - 失败能否降级、回滚和恢复；
 - 模型更新后结论是否仍成立。
@@ -163,7 +173,7 @@ benchmark、内部 golden set 和独立复现需要明确分开。
 不能因为前一层成立，就把后一层当作自然推论。证据链的价值恰恰在于把这种跳跃
 暴露出来。
 
-## 14.4 四类常见材料及其证明责任
+## 14.4 常见证据材料及其证明责任
 
 ### 14.4.1 论文和技术报告
 
@@ -244,8 +254,8 @@ rope_scaling 的字段只能说明配置存在相关参数，不能独立证明�
 | [Datasheets for Datasets](https://arxiv.org/abs/1803.09010) | 数据集来源、组成、采集、处理、推荐用途和限制缺少统一记录；提出面向数据集生命周期的说明书 | 把“模型训练了什么”拆成可追踪的数据来源、许可、覆盖和处理问题 | 数据说明不等于某个模型真的消费了该数据。应继续绑定实际训练清单、数据快照、去重/过滤记录与模型 revision |
 | [HELM](https://arxiv.org/abs/2211.09110) | 公开模型通常在不同场景、适配和指标上各自报分，横向比较缺少共同条件；以场景 × 适配 × 多指标组织评估，并公开 prompts/completions | 原论文覆盖 30 个模型、42 个场景，并把共同核心场景的模型覆盖从此前平均 17.9% 提高到 96%；多指标矩阵能显示准确率、校准、鲁棒、公平、毒性和效率之间的取舍 | 场景集合是广泛但有限的可行子集，不是任一产品的真实流量；统一 harness 也不保证任务代表性。应补目标任务切片、私有 holdout 和线上观测 |
 | [CheckList](https://aclanthology.org/2020.acl-main.442/) | 总准确率掩盖具体行为失败；用能力清单配合最小功能、行为不变性和方向性预期测试构造反例 | 一项商用情感分类器用户研究找出此前未发现且可行动的缺陷；另一项用户研究中，使用 CheckList 的从业者写出约两倍测试并发现近三倍 bug。它把失败落到“哪种输入变化导致哪种行为错误” | 能力清单、扰动有效性和 oracle 质量决定覆盖；它不估计线上错误率。应把关键行为用目标语料复核，并保存失败用例和修复回归 |
-| [G-Eval](https://aclanthology.org/2023.emnlp-main.153/) | 参考答案指标难覆盖开放生成质量；让 LLM 从评价标准生成细化步骤，再用表单式打分，论文还试验评分 token 概率加权 | GPT-4 在论文 SummEval 摘要任务上的人工相关性达到 Spearman ρ=0.514；说明 rubric、步骤和聚合方式会影响 judge 结果 | 结果绑定摘要/对话任务、GPT-4 和人工标签，论文也观察到偏向 LLM 生成文本的风险；相关性不是事实正确率。应在目标任务上做人工校准、顺序交换、答案反事实和独立 holdout |
-| [Evaluation Cards](https://arxiv.org/abs/2606.09809) | benchmark、模型卡、评测运行和公司博客分散，读者难以比较并追到聚合分数来源；提出把 benchmark 元数据、run 数据和 model 元数据组合成记录，并给不同读者解释视图 | 论文从 52 篇工作和 10 次访谈提炼 schema，提出复现性、文档完整度、来源/风险、分数可比性四类信号，并在其监测工具中分析 5,816 个模型、635 个 benchmark、101,843 条结果 | 这是 2026 年 arXiv 预印本和报告层工具，不验证底层模型声明为真；信号质量依赖输入记录与抽取。它补充本章的 Claim Ledger：Evaluation Card 聚合一轮评测的可解释字段，Claim Ledger 追踪单条最小命题及其支持/反证 |
+| [G-Eval](https://aclanthology.org/2023.emnlp-main.153/) | 参考答案指标难覆盖开放生成质量；让 LLM 从评价标准生成细化步骤，再用表单式打分，论文还试验评分 token 概率加权 | 在论文的 SummEval 摘要任务中，GPT-4 评分与人工排序的 Spearman 相关系数为 0.514；这个数衡量的是两种排序的一致程度 | 结果绑定摘要/对话任务、GPT-4 和人工标签，论文也观察到偏向 LLM 生成文本的风险；排序相关不等于事实正确率。应在目标任务上做人工校准、顺序交换、答案反事实和独立 holdout |
+| [Evaluation Cards（arXiv v2，2026-06-09）](https://arxiv.org/abs/2606.09809) | benchmark、模型卡、评测运行和公司博客分散，读者难以比较并追到聚合分数来源；提出把 benchmark 元数据、run 数据和 model 元数据组合成记录，并给不同读者解释视图 | v2 预印本从 52 篇工作和 10 次访谈提炼 schema，提出复现性、文档完整度、来源/风险、分数可比性四类信号，并报告监测工具覆盖 5,816 个模型、635 个 benchmark、101,843 条结果 | 这是 arXiv 预印本和报告层工具，不验证底层模型声明为真；信号质量依赖输入记录与抽取。它补充本章的 Claim Ledger：Evaluation Card 聚合一轮评测的可解释字段，Claim Ledger 追踪单条最小命题及其支持/反证 |
 
 这些路线适合串成一条证据链：Datasheet 说明数据来源，Model Card 说明模型用途与
 限制，HELM 提供共同场景和指标，CheckList 找到具体行为反例，G-Eval 等 judge
@@ -292,7 +302,14 @@ rope_scaling 的字段只能说明配置存在相关参数，不能独立证明�
 
 ## 14.6 一个内部证据分数，但不要把它当真值
 
-团队可以给 claim 定义内部审计分数：
+审阅“这个模型能可靠修复代码缺陷”时，你可能有一份独立测试：它只测了一个仓库，
+没有记录自动重试，也没有其他团队用相同输入复跑。先不要急着给结论打总分，先
+把证据拆成几项：来源能否找回、材料是否直接回答这个 claim、条件是否齐全、来源
+是否独立、别人能否复现。
+
+假设团队按这五项各给 0—1 分，依次为 1.0、0.8、0.5、0.3、0.4，且五项等权。
+手算是 $(1.0+0.8+0.5+0.3+0.4)/5=0.60$。这个例子先说明了分数代表什么，再用
+公式写出团队采用的口径：
 
 ~~~math
 E(c)=
@@ -301,24 +318,22 @@ E(c)=
 \qquad 0\le s_j(c)\le1
 ~~~
 
-其中 s_j 可以表示可追溯性、命题贴合度、条件完整性、独立性或可复现性，w_j 是
-团队给这些维度的权重。这个分数不是学术标准，也不是 claim 为真的概率。它的
-作用只是提醒团队：某个核心结论是否只有一张截图支持，是否缺少版本和条件。
+其中，$s_j$ 是某一项的评分，$w_j$ 是团队给该项的权重。这个汇总值只是提醒大家
+检查缺口，不表示 claim 有 60% 概率为真。实际记录还要保留每项评分、规则和审阅
+者，不能只留一个总分。
 
-更重要的是保存作用域：
-
-~~~math
-\mathrm{scope}(c)=
-(\mathrm{model\_revision},\mathrm{task},\mathrm{harness},
-\mathrm{budget},\mathrm{date})
-~~~
-
-作用域越窄，句子越不能被改写成通用能力。一个分数很高但作用域只有单次内部
-实验的 claim，仍然不能写成所有用户都能观察到的模型定律。
+最重要的是给结论划清适用范围。一条模型能力结论至少要注明模型版本、任务、评测
+工具链、预算和测试日期。一次内部代码测试分数再高，也不能自动写成“该模型能在
+所有项目中可靠修复缺陷”。
 
 ### 14.6.1 证据覆盖率
 
-如果一个结论由 k 个最小命题组成，可以定义有足够证据支持的命题覆盖率：
+假设“模型能修复代码缺陷”被拆成四条：指定版本存在、测试集可找回、任务成功率
+达到门槛、结果能在生产环境复现。前三条各占 1 份，最后一条占 3 份；若只有前
+三条有直接证据，已覆盖权重是 3，总权重是 6，覆盖率为 $3/6=50\%$。这个比例
+突出显示高权重的“生产复现”仍缺证，不表示整个 claim 只有 50% 可信。
+
+对复合结论可以计算有直接证据覆盖的权重比例：
 
 ~~~math
 \mathrm{Coverage}(C)=
@@ -326,39 +341,31 @@ E(c)=
 {\sum_{i=1}^{k}w_i}
 ~~~
 
-高风险命题可以有更高权重。覆盖率为 1 也不代表命题正确，因为 supported 只表
-示来源与命题匹配；来源本身可能错误，实验可能有偏差。覆盖率要与来源审查、独
-立复现和不确定性一起使用。
+$c_i$ 是拆开的子命题，$w_i$ 是它的重要性权重。高风险、会影响采购或上线决策
+的子命题可以给更高权重。覆盖率即使达到 100%，也只表示列出的命题都找到了贴合
+来源；来源或实验仍可能有错，所以要同时保存未解决问题和反证。
 
 ### 14.6.2 条件完整率
 
-如果一个实验要求记录 r 个条件字段，实际记录了 q 个，可以用：
+假设团队规定一份代码评测必须记录模型版本、仓库版本、工具、重试策略、隐藏测试
+结果、判定器和成本共 7 项。报告只写了其中 5 项，条件完整率就是 $5/7\approx71\%$。
+如果漏掉的是重试策略或隐藏测试版本，这比缺少一个不影响复现的备注严重得多，
+所以比例旁边必须点名缺失字段。
+
+若评测约定了 $r$ 个必需条件、实际记录了 $q$ 个，可以用下面的比例快速找缺口：
 
 ~~~math
 \mathrm{ConditionCompleteness}=\frac{q}{r}
 ~~~
 
-这同样是审计信号，不是科学质量分数。缺少一个决定性条件，可能比缺少三个无关
-字段更严重，因此实际报告还要列出缺失字段名称。
+这个比例是审计信号，不是整体质量分数；不同字段的重要性不同，不能用它替代缺失
+字段清单。
 
-### 14.6.3 用一组假设输入手算三种审计信号
+### 14.6.3 把三个信号用于同一次审查
 
-假设团队正在审阅一条“模型能在指定代码任务中可靠修复缺陷”的 claim。为便于
-展示，团队给可追溯性、命题贴合度、条件完整性、独立性和可复现性五个维度各记
-一个 0—1 的内部值，且暂时等权：1.0、0.8、0.5、0.3、0.4。代入内部证据分数的定义式：
-$E(c)=(1.0+0.8+0.5+0.3+0.4)/5=3.0/5=0.60$。这里 $0.60$ 只是这组审阅者
-定义下的汇总提示，不表示 claim 有 60% 概率为真；若改权重或评分规则，分数也会
-变化。报告应保留各维度原值、评分定义和打分人，不能只留下总分。
-
-再把复合 claim 拆成四个子命题，示例权重为 `1、1、2、2`，其中前三项有贴合的
-来源，最后一项尚无证据。于是总权重为 $1+1+2+2=6$，已支持权重为
-$1+1+2=4$，覆盖率是 $4/6\approx0.667$。最后一项权重较高，意味着最重要的一个
-命题仍缺证；只报告 66.7% 会掩盖这个事实，所以还要逐项列出未支持内容。
-
-若八个必需条件中只记录了六个，条件完整率为 $q/r=6/8=0.75$。例如缺失的两项
-是 verifier 版本和重试策略时，它们可能直接改变“修复成功”的判定。三种计算的
-输入都是教学假设值，比例没有单位；每项各自回答一个审计问题，不能相加、平均
-成概率或替代对原始记录的阅读。
+继续看代码修复 claim：内部审计分是 0.60，子命题覆盖率是 50%，七项必要条件只
+记录五项。三项信号共同指出，重试方式和生产复现还缺证据。对外结论应限定到已经
+测试的仓库和条件；上线前再补重试配置、生产流量和失败恢复验证。
 
 ## 14.7 从来源到结论的工作流
 
@@ -407,7 +414,7 @@ $1+1+2=4$，覆盖率是 $4/6\approx0.667$。最后一项权重较高，意味�
 - 1M 声明先测输入完整、位置、多证据和引用；
 - 代码能力先测相同仓库任务和隐藏测试；
 - 工具能力先测权限、参数和副作用；
-- reasoning 声明先固定 budget、采样和 verifier。
+- reasoning 声明先固定 budget、采样和 verifier（负责判定任务通过与否的程序或人工规则）。
 
 ### 14.7.7 第七步：写出能说和不能说
 
@@ -420,12 +427,16 @@ $1+1+2=4$，覆盖率是 $4/6\approx0.667$。最后一项权重较高，意味�
 
 ## 14.8 Worked Example：审计“某模型使用 NoPE”
 
-社区帖子说“这个模型没有 RoPE”。不能据此直接断定模型没有顺序机制，而要检查
-官方模型卡、config、论文、源码和 attention 路径。
+NoPE 是 No Positional Encoding 的简称，常用来描述不显式给注意力加入位置编码的
+设计；首先要查清它适用于一个注意力分支、部分层，还是整套模型。RoPE（旋转位置
+编码）和 ALiBi（给注意力分数增加位置偏置）是两种显式位置处理方式。
 
-可能的结果是：某一分支不施加 RoPE，但 causal mask、递归 state 或其他层仍然提供
-顺序信息。也可能是社区把“没有显式 RoPE”误写成“没有位置编码”，或者把某个
-实验分支误认为完整模型。
+社区帖子说“这个模型没有 RoPE”。不能据此直接断定模型没有顺序机制，而要检查
+官方模型卡、配置、论文、源码和 attention 路径。因果遮罩（causal mask）规定每个
+token 只能看到当前位置及之前的内容；不同位置可见的前缀不同，模型有机会从中学
+到顺序线索，但这不保证能准确恢复所有绝对位置。某个分支也可能不施加 RoPE，却
+由其他层或递归状态保留顺序信息。社区还可能把“不显式使用 RoPE”扩大成“完全没
+有位置信息”，或把实验分支误认为完整模型。
 
 ### 14.8.1 逐层核验
 
@@ -484,6 +495,11 @@ $1+1+2=4$，覆盖率是 $4/6\approx0.667$。最后一项权重较高，意味�
 分数更高，可能来自检索、重试、代码执行、人工审核或更大的推理预算。
 
 ### 14.9.2 评测差异的分解
+
+假设两份报告都称“修复率提高了 5 个百分点”：第一份允许代码搜索和自动重试，
+第二份只让模型直接生成补丁。眼前的差异不能直接归到模型上，因为两份实验还改
+变了工具和 harness。换句话说，先找出比较条件的差异，再决定要固定什么、单独测
+什么。
 
 设观察到的结果差异为 ΔY，可以把它抽象成：
 
@@ -810,7 +826,18 @@ context”可以拆成输入接口、tokenizer/runtime、长位置训练和有�
 信号。它不是自动决定事实真伪，也不把证据分数当概率；它的作用是发现一条句子
 是否跨越了当前证据能支持的范围。
 
-> 代码状态：静态审阅，未运行（2026-11-03）。下方输出按代码分支手工推演，不是运行记录。
+先看代码要处理的三条记录：
+
+| 记录 | 已有材料 | 当前能说到哪一步 |
+| --- | --- | --- |
+| 接口声明 | 官方文档直接支持字段语义，版本和范围已记录 | 可以报告接口行为；还没有任务能力证据 |
+| 任务结果 | 独立测试通过，模型和任务范围齐全 | 可以报告该任务下的结果；生产流量仍未知 |
+| 架构说法 | 只有社区帖子，缺少 revision、config 和实现路径 | 先保留为观察项，不能写成已确认架构 |
+
+下面的代码把这三条记录转换成信号、动作和一个带范围的决定。它不会替读者检
+查来源网页，也不会验证填写的范围字段。
+
+> 代码状态：静态审阅，未运行（2026-11-26）。下方输出按代码分支手工推演，不是运行记录。
 
 ~~~python
 claims = [
@@ -1044,117 +1071,126 @@ decision=publish_scoped_task_claim_and_hold_architecture
 
 ## 14.22 先用证据链限定句子
 
-证据等级不是给模型贴永久标签，而是限定当前句子可以说多强。官方 API 文档适合
-支持字段语义和调用约束；模型卡适合支持公开结构、训练规模或评测条件；论文适
-合支持方法定义；独立复现适合检验结果是否跨实现成立；线上实验还要加入真实分
-流、延迟、成本、安全和治理。
+证据等级用来确定一句话能够覆盖多大范围。官方接口文档可以支持字段和请求约束；
+模型卡与技术报告可以支持发布方公开的方法和测试条件；独立测试可以补充指定任务
+上的外部证据；目标产品还需要自己的数据、运行条件和上线结果。
 
-一个可信的技术结论要经过：
+审阅一条模型发布结论时，可以按这条顺序走：先拆出一句话里的几个判断，再给每个
+判断找最贴合的来源；把模型版本、任务版本、执行工具、预算和判定方法记录下来；
+最后写清楚证据支持什么、尚未覆盖什么。下面用三份发布材料练习这套做法，不把它们
+当作模型排行榜。xAI 和 Anthropic 官方发布页于 2026-11-30 复核；动态第三方页面仍
+按正文标出的查阅日作为历史快照。
 
-1. 把宣传句拆成最小 claim；
-2. 规范化模型名称、ID、revision 和日期；
-3. 保存原文上下文、来源类型和作用域；
-4. 对齐 prompt、工具、预算、数据、harness 和判定器；
-5. 区分来源事实、实验结果和本书推断；
-6. 记录统计不确定性和来源不确定性；
-7. 对关键命题做最小独立复现；
-8. 明确当前资料不能推出什么；
-9. 在新资料出现时维护 claim ID，而不是只追加链接。
+### 14.22.1 Grok 4.7：发布方 benchmark 与第三方运行分开记录
 
-越新的模型，越应该明确哪些是事实、哪些是实验、哪些是推断、哪些仍然未知。能
-够准确写出未知，不会削弱技术判断，反而让已经被证据支持的部分更可信。
+xAI 的[发布页](https://x.ai/news/grok-4-7)报告 Grok 4.7 在 DeepSWE v1.1 上得到
+71.0%，脚注注明使用 high effort。它能支持的完整句子是：“xAI 在其发布材料中
+报告 Grok 4.7 以 high effort 在 DeepSWE v1.1 得到 71.0%。”这条证据来自模型
+发布方，适用于这次发布的报告口径。
 
-### 14.22.1 Grok 4.7：发布方 benchmark 与榜单结果分账
+同一张表还列出 GPT-5.6 Sol 的 72.7%（max effort）和 Fable 5.1 的 70.0%
+（max effort）。这些数字容易被读成直接排名，但 effort 已经不同；发布页没有逐
+项给出足以确认运行环境、工具、重试和判分器完全一致的信息。审阅时应把它们标为
+“发布方同表结果”，把未披露条件列为未知，暂时不把差异归因到模型本身。
 
-Grok 4.7 的[官方发布页](https://x.ai/news/grok-4-7)称该版本使用更大的
-base model、更长的强化学习训练，以及偏向数小时长任务的困难任务混合；发布页还
-称模型针对 Grok Bot harness 做了适配。这些属于发布方方法描述，不披露参数规模
-或完整训练配方，也不能证明不同 Agent harness 都有相同收益。官方 [API 模型页](https://docs.x.ai/developers/models/grok-4.7)
-支持核验 model ID、500K context、输入模态和 effort 等接口合同。
+这里的 effort 是请求中用于选择推理投入程度的档位。不同服务商各自定义 high、
+max 等选项，所以档位名称相似也不能说明实际时间、token 消耗或计算预算相同。
 
-[Artificial Analysis 条目](https://artificialanalysis.ai/models/grok-4-7)展示
-xhigh provider 配置的综合分数、速度和成本；发布页报告的 CursorBench 4.0 为
-`46.3%`、DeepSWE v1.1 为 `71.0%`（脚注注明 high effort），Terminal-Bench 4.0 为
-`37.6%`。这些是发布方 benchmark 结果；原页面未逐项披露所有 prompt、工具、环境
-和 verifier 字段，引用时应保留已披露条件，并把缺失字段记为未知。
-[DataCurve DeepSWE v1.1](https://deepswe.datacurve.ai/)
-当前页面标注 113 个任务、更新于 2026-09-22，并说明参测模型统一使用
-`mini-swe-agent`；页面可见 Grok 4.6 配置，没有 Grok 4.7 的精确配置行。这只说明
-当前可见快照未列出该行，不能迁移相邻版本成绩，也不能把缺失当成零分或失败。
-完整来源见[研究记录](../../research/model-update-2026-09/grok-4.7-source-notes.md)。
+[官方 API 文档](https://docs.x.ai/developers/models/grok-4.7)列出 model ID
+`grok-4.7`、500,000-token context，以及 low、medium、high、xhigh 等请求设置。这
+些字段证明接口合同；它们不能证明模型在 500,000-token 文档里能找到证据、完成跨
+文档推理或控制成本。接口测试和任务测试应分别记账。
 
+[DeepSWE v1.1 第三方运行页面](https://deepswe.datacurve.ai/)提供另一条证据路径：
+页面说明该版有 113 个任务，并把完成后的代码放到隔离环境中运行测试。2026-11-27
+查看的配置列表含 Grok 4.6，没有 Grok 4.7 的精确配置行。因此当前页面没有给出
+Grok 4.7 的这项第三方结果；缺少这一行不等于零分，也不能把 Grok 4.6 的成绩移
+给 4.7。
 
-评测报告至少要把下列字段作为 manifest 的一部分：
+如果团队要独立验证这条代码能力结论，应先固定 DeepSWE 版本、模型 ID、effort、
+Agent 工具链、重试/超时策略和测试容器，再运行同一批任务。报告分别列出通过任
+务数、失败类型、单个成功任务成本和运行配置。面试时，能说明“发布表支持什么、
+第三方页缺什么、下一步怎样复测”，比只复述 71% 更有用。
 
-```text
-model_id / revision / provider / effort
-benchmark / task revision / prompt / tool set
-harness / environment / timeout / retry / verifier
-score / cost / output tokens / agent steps / date
-```
+[本例研究记录](../../research/model-update-2026-09/grok-4.7-source-notes.md)保存了
+发布页、接口页与 DeepSWE 页面各自的核验范围和证据边界。
 
-
-### 14.22.2 Claude Opus 5.5：质量、成本与 fallback 的三账
-
-Artificial Analysis 的 [Opus 5.5 条目](https://artificialanalysis.ai/models/claude-opus-5-5)
-是带 effort 与 default fallback 的第三方配置记录；Anthropic 的[发布页](https://www.anthropic.com/claude-opus-5-5)
-和 [System Card](https://www.anthropic.com/claude-opus-5-5-system-card)是发布方
-评测资料。引用分数时要分开标明来源和执行条件。
-
-Opus 5.5 的 Artificial Analysis 条目是 `max with fallback`，而 Anthropic 发布页又同时给出 max、xhigh 和 default/medium 的 benchmark/成本描述。评测 manifest 不能只保存一个模型名，应至少拆成：
-
-| 账本 | 必须固定 | 不能替代 |
-|---|---|---|
-| 模型账 | canonical slug、revision、provider、effort、fallback policy | 内部参数或架构 |
-| Harness 账 | tools、permissions、sandbox、task/environment、retry、verifier | 裸模型能力 |
-| 成本账 | input、cache read/write、output、tool、retry、fallback、wall clock | 只看 token 单价 |
-
-发布方报告的 Terminal-Bench、FrontierCode、CursorBench、OSWorld、AutomationBench 和 WANDR 应保留为发布方/harness 结果；[DataCurve DeepSWE v1.1 当前快照](https://deepswe.datacurve.ai/)没有 `mini_swe_agent_claude_opus_5_5_*` 精确行，不能迁移 Opus 5 或 Fable 5.1 的 Agent 结果。若安全干预导致 cyber 任务交给 Opus 4.8，或 biology / frontier LLM development 任务交给 Opus 5，最终结果应另记 `actual_model` 和 `fallback_reason`。
-
-一个公平实验应分别画 quality-cost、quality-steps 和 verified-success-latency 曲线，并报告 token、工具轮次、fallback 次数、失败类别和 artifact verifier。这样才能区分“模型更有效率”“模型更少触发安全路由”和“任务 harness 更宽松”三种解释。
-
-Anthropic 当前[Opus 5.5 发布页](https://www.anthropic.com/claude-opus-5-5)把
-`81.8%` partial 标为 OSWorld 2.1；System Card 则把 `81.8%/48.7%` partial/strict
-标为 OSWorld 2.0。两处应分别保留来源、版本标签和成功定义；相同的 partial 数字
-本身不能确认使用了同一任务修订，System Card 的 strict 分数也不能移植到 2.1。
-若只写“OSWorld 81.8%”，读者无法判断引用的是哪一次实验。
-
-#### 14.22.2.1 System Card 数字也必须带配置
-
-Opus 5.5 的 System Card 把“能力分数”和“安全行为”放进了同一份条件账本。Terminal-Bench 4.0 的 `66.36%` 绑定 xhigh、Claude Code `--bare` 和 5 trials；ProgramBench 的 `91.2%` 绑定 166 个 golden tasks；OSWorld 2.0 的 partial/strict 是 `81.8%/48.7%`，绑定 108 tasks、1080p、最多 500 actions、5 runs，以及超过 100K tokens 后的 server-side compaction。评测报告若只复制分数而丢掉成功定义和上下文策略，就不能复现原 claim。
-
-System Card 的 CoBench 2.1 `55.8%`、AECI `169.36` 和 Cyber 的 ACE `301/410 = 73.4%` 也不能放在同一列当作“综合能力”。AECI 使用新的 374 benchmarks、7,985 observations 和 732 models fit；Cyber 数字又明确关闭 safeguards。应在 manifest 中增加：
+评测记录至少要保留：
 
 ```text
-snapshot / safeguard_state / fallback_policy
-benchmark_revision / success_definition / trials
-effort / harness / tools / environment / verifier
-raw_score / confidence_interval / actual_model / artifact
+model_id / revision / provider / effort / date
+benchmark_revision / tasks / harness / tools
+retry / timeout / verifier / score / cost
 ```
 
-多 Agent 的 ProgramBench 同分约 `2.7x` latency improvement 和 DRACO `0.5x` latency budget 下约 `2.8x` speedup 是 derived latency，不是 wall-clock。它们可以作为编排研究证据，但不能替代并发、排队、共享工具、失败恢复和真实墙钟的独立验收。
+### 14.22.2 Claude Opus 5.5：同一个数字也要看任务版本和判分
 
-### 14.22.3 Claude Fable 5.1：System Card 的条件化评测
+Anthropic 的[发布页](https://www.anthropic.com/claude-opus-5-5)与
+[System Card](https://www.anthropic.com/claude-opus-5-5-system-card)都给出评测结果，但它们对
+OSWorld 使用的任务版本和分数类型需要分别读。发布页把 81.8% 标为 OSWorld 2.1
+partial；System Card 在 OSWorld 2.0 下列出 81.8% partial 和 48.7% strict。
+OSWorld 2.0 的任务平均包含多个评分检查点：partial 反映检查点完成程度，binary/
+strict 则看整项工作流是否通过。两个版本恰好有相同的 partial 数字，仍不能说明
+任务文件、运行条件和成功定义相同。
 
-Claude Fable 5.1 的证据至少分成三层：Artificial Analysis 的 provider/configuration 指标、Anthropic System Card 的发布方评测，以及 DataCurve `mini-swe-agent` 的精确 Agent 行。[DataCurve DeepSWE v1.1 当前快照](https://deepswe.datacurve.ai/)显示 Fable 5 配置，但没有 `mini_swe_agent_claude_fable_5_1_*` 精确行，所以不能把 Fable 5 的 Pass@1、成本或 steps 借给 Fable 5.1。
+一个工程师看到“OSWorld 81.8%”时，应追问：用的是 2.0 还是 2.1？这是 partial
+还是整项通过？跑了多少任务和轮次？工具、最大动作数、分辨率和上下文压缩怎样设
+置？答案未齐之前，记录来源原句和版本，不把同名数字拼在一起。
 
-System Card 正文报告了 Terminal-Bench 4.0 `55.8%`、Terminal-Bench-Science 0.1 `52.6%`、CursorBench `73.4%`、OSWorld partial/strict `77.9%/41.7%`、GDPval-AA v2 `1853`、AutomationBench `31.4%` 和 ProgramBench `87.6%`。这些结果仍需要记录 benchmark revision、snapshot、effort、工具、任务环境、fallback、safeguards、试验次数和成功判定；OSWorld 的 partial 与 strict 不是同一个分母，不能只挑更高的数字。
+运行系统还可能把部分任务交给备用模型。这里的 fallback 指系统在某些请求上转由
+另一模型处理；safeguards 是服务端的安全防护设置，可能拦截或改变请求路由。Opus 5.5 发布页说明评
+测打开了 production safeguards，触发时 cyber 任务由 Opus 4.8 完成，biology 和
+frontier LLM development 任务由 Opus 5 完成。若报告请求的是 Opus 5.5，测试记
+录仍需保存实际执行模型和触发原因。
 
-安全评测还揭示了一个常被忽略的变量：发布页称 Fable 5.1 与 Mythos 5.1 是同一模型的不同 safeguards 配置；它支持对服务策略的区分，但不应被扩写成未公开的权重或训练细节。部分 cyber、biology 和 prompt-injection 结果来自 Mythos、helpful-only 或关闭 safeguards 的配置。Gray Swan IPI、Shade coding、browser-use、permission-hook bypass 和 sandbox vulnerability 应分别保存 `safeguard_state`、`actual_model`、`fallback_reason`、工具权限和 verifier。发布方结果可以支持“在该条件下观察到某行为”，不能直接支持“Fable 裸模型在生产中具有该分数/风险”。
+#### 14.22.2.1 把 System Card 条件带进复测
 
-因此评测 manifest 至少要拆成：
+Opus 5.5 System Card 的 Terminal-Bench 4.0 分数为 66.36%，绑定 xhigh、Claude
+Code `--bare` 和 5 次试验；OSWorld 2.0 还记录 108 个任务、1080p、最多 500 个
+动作、5 次试验，以及输入超过 100K token 后的服务端上下文压缩。这些不是脚注装
+饰，而是别人复测时要固定或明确标注的条件。
 
-```text
-model_id / snapshot / provider / effort
-benchmark / task_revision / tools / permissions
-safeguard_state / fallback_policy / actual_model
-harness / environment / timeout / trials / verifier
-score / cost / output_tokens / agent_steps / date
-```
+同一张卡还包含 ProgramBench、CoBench、AECI 和 Cyber 等不同任务与量表。例如
+Cyber ACE 的 301/410（73.4%）来自关闭 safeguards 的设置。它应与打开安全拦截的
+生产配置分开报告；也不能把百分比、Elo 和其他任务分数相加成“综合能力”。
 
-如果无法填出实际执行模型或 safeguards 状态，结果应标为发布方条件证据或 `not_comparable`，而不是进入跨模型排行榜。Fable 5.1 当前适合用于训练“证据分层、fallback 归因和安全开关”的面试题，不足以支持参数、架构、完整训练 recipe 或独立能力结论。
+复测时把请求的模型、实际执行模型、安全设置、任务/评测版本、工具、动作预算、
+试验次数、成功定义、成本和原始产物放进同一份记录。这样出现分数差异时，团队才
+能先定位是模型、版本、工具还是判分条件发生了变化。
 
-Anthropic 的[发布页](https://www.anthropic.com/claude-fable-and-mythos-5-1)与[System Card](https://www.anthropic.com/claude-fable-5-1-mythos-5-1-system-card)说明 Fable 5.1 和 Mythos 5.1 是同一模型的不同 safeguards 配置；[Artificial Analysis](https://artificialanalysis.ai/models/claude-fable-5-1)提供 max/default-fallback 配置指标。DeepSWE 页面在 2026-09-22 的公开更新中有 Fable 5、没有 Fable 5.1 的精确 Agent 行。上述三个来源各回答不同问题，不得把发布方安全分数、第三方 provider 指标与独立 Agent 行混成一个能力排名。详细字段见[研究记录](../../research/model-update-2026-09/claude-fable-5.1-source-notes.md)。
+### 14.22.3 Claude Fable 5.1→5.2：安全设置和版本会改变评测对象
+
+Anthropic 的发布材料称 Fable 5.1 与 Mythos 5.1 是同一模型的不同 safeguards
+配置。写作时应把这句话标为“发布方对产品配置关系的说明”；公开材料并未因此
+提供可核验的全部权重和训练细节。
+
+System Card 报告 Fable 5.1 在 Terminal-Bench 4.0 得到 55.8%，在 OSWorld 2.0
+得到 77.9% partial、41.7% strict。引用时要保留任务版本、判分方式、安全设置、
+effort、工具和试验数。安全拦截、任务转交和备用模型会影响最终系统结果，因此
+最好同时记录 requested_model、actual_model、safeguard_state 和 fallback_reason。
+
+2026-11-27 查看时，DeepSWE v1.1 页面列出 Fable 5 的运行结果，没有 Fable 5.1 的
+精确配置行。
+这让读者知道该页面当时没提供这一项；不能据此推断 Fable 5.1 没被任何人测过，也
+不能把 Fable 5 的成本、通过率或步骤数迁移过来。
+
+截至 2026-11-30，Fable 5.2 的[官方发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)
+和 [System Card](https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf)
+已有各自的新版本材料。发布页报告 Fable 5.2 在 OSWorld 2.1 offline set 的 partial
+分数为 89.3%，同表 Fable 5.1 为 83.5%；而上文引用的 5.1 System Card 数字属于
+OSWorld 2.0，且同时报告 partial 与 strict。任务版本和成功口径不同，不能把这些
+数字相减后写成可信的版本提升率。
+
+这张新表还注明：除特别说明外，各模型采用各自可用的最高 effort，safeguards
+开启。审计时可以准确写成“Anthropic 的 2026-11-09 发布页在其 OSWorld 2.1
+设置下报告了上述分数”；若要断言模型版本本身带来了提升，还需从系统卡确认题目、
+harness、判分器、运行次数和资源预算是否可比，并用相同协议复测。发布方表格是
+有用的比较线索，不是独立复现或生产结论。
+
+[Anthropic Fable 5.1 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-1)、
+[System Card](https://www.anthropic.com/claude-fable-5-1-mythos-5-1-system-card)、
+[DeepSWE v1.1 页面](https://deepswe.datacurve.ai/)回答的是不同问题：产品配置、发布
+方评测和第三方运行情况。逐项核实后再写结论；本章[研究记录](../../research/book07-frontier-model-claim-evidence-2026-11-26.md)列出查阅范围与边界。
 
 ## 14.23 本章小结
 

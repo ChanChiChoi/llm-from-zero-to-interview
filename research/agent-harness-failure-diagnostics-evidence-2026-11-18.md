@@ -36,3 +36,14 @@
 - 日志和 trace 的诊断价值不构成收集原始 prompt、token、文件内容、命令环境变量或凭证的理由。各平台的脱敏能力与策略不同，部署方仍须核验实际数据流。
 - 使用合成任务的事故复走只能说明一条机制路径；它不证明真实用户事件的发生频率，也不支持“最常见故障”的总体排序。
 - 将“保存失败样本并回归”与“确定性复现”分开：mock/snapshot 可锁定部分外部输入，但真实模型、provider、工具和环境仍可能变化。
+
+## 2026-11-27 官方文档复核：重试边界与安全 fallback
+
+| 来源 | 本次核对内容 | 可支持的结论 | 边界 |
+|---|---|---|---|
+| [Google SRE: Handling Overload](https://sre.google/sre-book/handling-overload/) | 每请求尝试上限、客户端重试预算、过载时重试责任层 | 文中记录的一个 Google 服务将每请求限制为最多三次尝试、将客户端重试比例限制在 10% 以下，并由紧邻过载依赖的那层决定重试，以避免多层重试的组合放大。 | 这是 Google 具体服务的参数和架构实践，不是跨系统推荐阈值。 |
+| [RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2) | 幂等方法、非幂等请求自动重试要求 | 对非幂等方法，客户端只有能确认原请求未应用，或确认语义实际幂等时，才应自动重试；HTTP 方法名本身不能替代业务操作的提交契约。 | HTTP 语义不描述支付或其他特定 API 的去重实现。 |
+| [OpenAI Agents SDK Models](https://openai.github.io/openai-agents-python/models/) 与 [LangGraph Fault Tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance) | 当前 SDK 的 timeout/replay-safety 和图节点重试恢复边界 | Agents SDK 区分单次模型调用 timeout 与整个 agent run、工具和 backoff；重试仍受 safe/unsafe/unknown replay-safety 限制。LangGraph 文档说明重试会从节点开头重新执行，节点内副作用要使用幂等键、upsert 或读后写保护。 | 两者均为特定框架持续更新的公开实现合同，不能推断其他 runtime 的超时、checkpoint 或 side-effect 语义。 |
+| [Anthropic Claude Fable 5.2 / Mythos 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)、[Fable 5.2 API 行为](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2) 与 [Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback) | 2026-11-27 可见的发布方产品策略、API 拒绝及 fallback 响应 | 发布页称 Fable 5.2 在部分高风险 cyber / biology 任务上使用安全分类器，并在公开产品路径转向 Opus 4.8 / Opus 5；Mythos 5.2 面向经核验组织。API 文档将安全分类器 refusal 表示为 HTTP 200 与 `stop_reason: refusal`，并要求显式选择 fallback 方式；默认 server-side fallback 按拒绝类别走推荐路径，只有分类器拒绝触发，429、overload 与 server error 不在此路径。响应字段可用来核对实际服务模型和迭代。 | 产品发布页、API server-side fallback 和其他云端产品的路径不是同一合同；server-side fallback 页面标 beta，推荐目标、分类、字段支持和计费可能变化。不能把受控 refusal fallback 外推成“用户可任意换模型绕过业务授权”。 |
+
+证据状态：以上均为 2026-11-27 访问的官方页面/标准。来源支持其公开范围内的框架合同、标准语义、某项生产实践与厂商产品/API 行为；不证明本地代码、具体企业运行时或 fallback 配置已验证。

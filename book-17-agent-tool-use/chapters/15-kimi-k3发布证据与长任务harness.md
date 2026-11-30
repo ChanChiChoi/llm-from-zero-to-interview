@@ -164,7 +164,7 @@ Kimi K3 的公开资料把 KDA、AttnRes、稀疏专家、低精度训练和长�
 
 ## 15.9 技术报告补证：协议不是隐藏状态的字符串拼接
 
-K3 技术报告把工具交互写成 XTM 风格的消息结构，使用 `[open]`、`[sep]`、`[close]` 和 `[end_of_msg]` 等特殊 token。全局 option 可以声明工具和 `reasoning_effort`，一次请求的 option 可以声明 `tool_choice` 与 `response_format`。工具集还可以通过后续 `tool-declare` message 动态扩展，这使得工具 schema 的加载成为上下文协议的一部分，而不是初始化时一次性拼接的字符串。XTM 是 K3 报告描述的模型消息合同，不是 MCP 或 A2A 标准；跨消息工具协议可对照[第十六册第 19 章《Interleaved Thinking 与工具协议》](../../book-16-reasoning-models/chapters/19-interleaved-thinking与工具协议.md)和[第二十二册第 2 章《Function Calling 的输入输出协议》](../../book-22-tool-protocol-ecosystem/chapters/02-function-calling的输入输出协议.md)。
+K3 技术报告把工具交互写成 XTM 风格的消息结构，使用 `[open]`、`[sep]`、`[close]` 和 `[end_of_msg]` 等特殊 token。全局 option 可以声明工具和 `reasoning_effort`，一次请求的 option 可以声明 `tool_choice` 与 `response_format`。工具集还可以通过后续 `tool-declare` message 动态扩展，这使得工具 schema 的加载成为上下文协议的一部分，而不是初始化时一次性拼接的字符串。XTM 是 K3 报告描述的模型消息合同，不是 MCP 或 A2A 标准；跨消息工具协议可对照[第十六册第 19 章《Interleaved Thinking 与工具协议》](../../book-16-reasoning-models/chapters/19-interleaved-thinking与工具协议.md)和[第二十二册第2章：工具调用往返与结果关联](../../book-22-tool-protocol-ecosystem/chapters/02-工具调用往返与结果关联.md)。
 
 assistant 消息分为 `think`、`response` 和 `tool` channel。thinking channel 即使为空也保留结构；tool call 和 tool result 通过 `tool/index` 配对。对 Agent harness 来说，最小可恢复状态至少应包括 channel、tool index、工具声明版本、reasoning effort、工具回执和权限决定。只保存最终可见回答，会导致重试时重复调用、跨模型切换时丢失工具归属，或者把旧工具结果错误地回灌给新请求。
 
@@ -235,4 +235,4 @@ Kimi 在 2026-10 发布 K3.1 Pro，并将它描述为 K3 的后训练版本，�
 
 长任务的实验记录至少应把 model/API ID、权重 revision（若本地运行）、产品 provider、protocol、reasoning effort、harness 与 task-set revision、环境/硬件、预算、fallback 和上下文压缩策略放在同一条 manifest 中。少了其中一项，复现差异可能来自模型，也可能来自接口路由、会话状态或执行环境。
 
-本节的版本证据入口包括 [K3.1 Pro 官方发布文章](https://www.kimi.ai/en/blog/kimi-k3-1-pro)、[固定模型卡与 config](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/6d0a0202956796543364d666ab19c6ad1a494ee1)、[Kimi API Quickstart](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart)和 [Kimi Code 模型文档](https://www.kimi.com/code/docs/kimi-code/models.html)。工具调用 trace 的持久化与回放设计见[第二十二册第 14 章](../../book-22-tool-protocol-ecosystem/chapters/14-工具日志trace-replay和审计.md)。发布方资料给出产品与评测声明；它们不替代独立对照、目标硬件实测或线上 Agent 验收。
+本节的版本证据入口包括 [K3.1 Pro 官方发布文章](https://www.kimi.ai/en/blog/kimi-k3-1-pro)、[固定模型卡与 config](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/6d0a0202956796543364d666ab19c6ad1a494ee1)、[Kimi API Quickstart](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart)和 [Kimi Code 模型文档](https://www.kimi.com/code/docs/kimi-code/models.html)。工具调用 trace 的持久化与回放设计见[第二十二册第14章：工具调用追踪与审计](../../book-22-tool-protocol-ecosystem/chapters/14-工具调用追踪与审计.md)。发布方资料给出产品与评测声明；它们不替代独立对照、目标硬件实测或线上 Agent 验收。

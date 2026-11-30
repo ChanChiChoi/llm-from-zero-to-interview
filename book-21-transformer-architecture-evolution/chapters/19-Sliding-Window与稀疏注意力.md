@@ -69,7 +69,7 @@ BigBird 将三类连接合在同一 attention pattern 中：每个 token 读取�
 
 局部、扩张、global 和 BigBird 的随机边都可以由 pattern 预先指定。另一类方法会根据当前 query 选择历史位置：DeepSeek Sparse Attention（DSA）使用 query-conditioned indexer 给历史位置评分，再将选出的 top-$k$ KV entries 交给主 attention 读取。indexer 的分数负责挑候选，主 attention 才在候选上计算 attention 输出；两者不能混成一个“softmax 只看 top-$k$”的说法。[DeepSeek-V3.2 技术报告](https://arxiv.org/abs/2512.02556)；算法讲解与 indexer 扫描成本见[Stanford MS&E 319 Lecture 5](https://web.stanford.edu/class/msande319/lectures/lecture-5-notes.pdf)。
 
-内容选择让不同 query 可以读取不同位置，但筛选器也要为历史打分，候选选择、KV 状态和主 attention 读取各有成本。主 attention 的候选数量不能代表整套方法的总复杂度，也不能证明关键证据总能进入候选集。DSA 的模型字段和实现细节由[第八十九章](89-glm-5-dsa-slime与agentic-engineering.md)等模型案例承接；动态选择与块级执行的通用问题由第二十六章展开。
+内容选择让不同 query 可以读取不同位置，但筛选器也要为历史打分，候选选择、KV 状态和主 attention 读取各有成本。主 attention 的候选数量不能代表整套方法的总复杂度，也不能证明关键证据总能进入候选集。GLM-5 的 DSA 模型字段与架构证据见[第八十九章](89-glm-5-dsa-mla-moe-long-context.md)；动态选择与块级执行的通用问题由第二十六章展开。
 
 读到一个稀疏 attention 声明时，可以依次分清三件事：mask 或选择器允许谁读取谁；多个 attention 层是否提供从证据到 query 的路径；目标任务是否实际保留并使用了证据。最后一项需要任务级评测，不能从连接图推断。[StreamingLLM](https://arxiv.org/abs/2309.17453) 还提示，流式生成中保留初始 attention-sink KV 与近期窗口是一种推理时 cache 策略，不等于训练时采用滑动窗口，也不能找回已从缓存淘汰的中间内容；相关状态管理见[第十一章](11-kv-cache长上下文推理和显存增长问题.md)与[第十五章](15-Transformer流式在线与低延迟局限.md)。
 

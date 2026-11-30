@@ -44,8 +44,8 @@
 
 ### 输入扰动下的 activation-steering 鲁棒性
 
-- **来源：** Le & Le, *Adversarial Robustness of Activation Steering in Large Language Models*, arXiv v1，2026-06-05，[论文](https://arxiv.org/abs/2606.07696)。阅读摘要。
-- **证据支持：** 作者比较四种方向提取方法、三类文本扰动、六个人格和五个 1.5B—30B 模型；摘要报告方向稳健性最高下降 64%，自动选择的最佳层位在扰动后最多偏移 17 层，并提出从扰动输入重提方向只能部分恢复部分设置。
+- **来源：** Le & Le, *Adversarial Robustness of Activation Steering in Large Language Models*, arXiv v2（2026-10-31；首稿 2026-06-05，页面标为 EMNLP manuscript update），[论文](https://arxiv.org/abs/2606.07696)。复核当前版本摘要与历史。
+- **证据支持：** 作者比较四种方向提取方法、三类文本扰动、六个人格和五个 1.5B—30B 模型；摘要报告方向稳健性最高下降 64%，自动选择的最佳层位在扰动后最多偏移 17 层。由扰动输入重提方向只在 PCA 与 MD 的部分中大型模型设置中部分恢复 steerability，仍未稳定找到更好的层位。
 - **边界：** 这些是预印本所用攻击、模型、扰动和评分口径下的实验结果；不是线上攻击成功率或所有输入改写下的普遍退化率。
 
 ### Spherical Steering
@@ -60,6 +60,24 @@
 - **证据支持：** 论文将常见激活 steering 解释为比例控制器，并提出 Proportional-Integral-Derivative（PID）steering：比例项对齐目标语义方向，积分项跨层累积误差，微分项抑制快速变化造成的过冲。
 - **边界：** 摘要所称稳定性联系依赖论文的控制模型、假设和实验配置；不能直接当作任意生成过程或运行时策略的稳定保证。
 
+## 2026-11-30：第八章安全副作用和论文版本复核
+
+### CAA steering 的安全副作用
+
+- **来源：** Li et al., *Analysing the Safety Pitfalls of Steering Vectors*, Findings of ACL 2026，[ACL Anthology 正式页面](https://aclanthology.org/2026.findings-acl.544/)及[论文 PDF](https://aclanthology.org/2026.findings-acl.544.pdf)。复核摘要、出版信息和论文中的评测范围。
+- **证据支持：** 该论文使用 JailbreakBench 对 CAA steering vectors 做统一安全审计。作者报告不同 steering 目标会使 jailbreak ASR 最高增加 57%或最高降低 50%，方向与其目标及 refusal 子空间重叠有关；攻击放大在简单模板攻击下更明显。
+- **边界：** 数字取自作者的模型族、向量、JailbreakBench 和攻击设置；不能当作线上攻击率、所有 steering 方法的通用效应，或可直接用于生产的风险阈值。
+
+### SteeringSafety 当前版本
+
+- 复核 [arXiv v3 页面](https://arxiv.org/abs/2509.13450)：2026-08-12 修订，页面标注接收 ICML 2026；摘要覆盖九种安全视角、18 个数据集，并列出 Gemma-2-2B、Llama-3.1-8B 和 Qwen-2.5-7B。
+- 章内应把跨目标纠缠、社会行为退化、拒答与规范判断变化、事实性 steering 与政治倾向变化表述为这些指定基准上的作者结果；不写成生产环境的普遍副作用率。
+
+### 对抗扰动研究版本
+
+- [Adversarial Robustness of Activation Steering](https://arxiv.org/abs/2606.07696) 当前为 arXiv v2（2026-10-31），页面注明 EMNLP manuscript update；方向提取、扰动、persona 和模型范围与前述证据条目绑定。
+- 将章内“2026-06 预印本”更新为明确的 v2 和首稿日期，避免读者把当前页面误认为仍停留在首稿。
+
 ## 治理框架状态
 
 ### NIST AI RMF
@@ -67,3 +85,17 @@
 - **来源：** NIST, [AI Risk Management Framework 官方页面](https://www.nist.gov/itl/ai-risk-management-framework)，2026-11-03 页面访问。阅读框架概览与当前版本说明。
 - **证据支持：** 页面称 AI RMF 1.0 正在修订，并说明 2026-04-07 发布了面向关键基础设施可信 AI 的 Profile concept note。该框架面向 AI 产品、服务和系统的风险管理，声明为自愿使用。
 - **边界：** 这是风险治理框架的状态与用途说明，不定义 activation steering 的技术效能、统一阈值或发布认证；正式使用时需固定所引用版本及适用组织范围。
+
+## 2026-11-27：第八册第八章指标讲解复核
+
+### Steering 评估应把用户结果、内部变化和副作用分开
+
+- **研究问题：** 企业知识助手尝试 activation steering 时，如何把目标行为变化与真实任务结果、安全边界和运行成本区分开，避免把激活沿某个方向移动误当成产品效果。
+- **检索范围：** 2026-11-27 检索 ACL Anthology、arXiv 与 PMLR 原始论文页面；关键词包括 activation steering evaluation, controllability granularity, side effects, jailbreak attack success rate。核对论文摘要、出版信息和公开实验范围；未运行论文代码。
+- **来源一：** Xu et al., *How Controllable Are Large Language Models? A Unified Evaluation across Behavioral Granularities*, ACL 2026，[正式论文页](https://aclanthology.org/2026.acl-long.1443/)。
+- **证据支持：** SteerEval 将语言特征、情感和人格行为按“表达什么、如何表达、如何具体落实”分层；作者报告细粒度约束下的可控性下降。该结果支持把抽象行为目标和可观察的具体约束分别评估。
+- **来源二：** Li et al., *Analysing the Safety Pitfalls of Steering Vectors*, Findings of ACL 2026，[正式论文页](https://aclanthology.org/2026.findings-acl.544/)。
+- **证据支持：** 作者对 CAA steering vectors 做统一安全审计，并报告被 steering 改变的 jailbreak ASR 在不同模型与目标行为中可升可降；摘要所报告最高增幅为 57%、最高降幅为 50%。这支持将高风险样本、正常边界和一般目标任务分开记分。
+- **来源三：** Yang et al., *Does Steering Break Your Model? A Multi-Dimensional Evaluation Suite for LLM Steering Methods*（SteerScope），arXiv:2610.07722，2026-10-06，[arXiv 页面](https://arxiv.org/abs/2610.07722)。
+- **证据支持：** 预印本提出跨目标效果、语言质量、任务能力、安全可靠性、分布外泛化与样本敏感性等多维评估；在作者对齐的模型、任务和协议中，报告激活 steering 与 prompt steering 之间存在效果—副作用取舍。
+- **边界：** SteerScope 是预印本；上述数字和比较均限于各论文给出的模型、数据、攻击与评分方法，不能外推为生产攻击率或 steering 方法的一般排名。激活投影变化是内部诊断信号，不能代替答案质量、引用支持率、误拒、安全失败及延迟/成本的独立测量。

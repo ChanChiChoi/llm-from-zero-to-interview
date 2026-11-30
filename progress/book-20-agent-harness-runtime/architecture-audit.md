@@ -121,7 +121,7 @@
 
 ## 开放风险与交接
 
-- 第 21 章移除的 Claude Fable 5.1 provider thinking-state 候选已在第 24 章定向核验：其必要读者价值由 Sonnet 5.5 的 model-binding 兼容边界承接，不单独扩成 Fable 主题。Qwen3.6 source-note 链接仍在第二十一册第 83 章 §83.15，待该册逐章审阅时处理。
+- 第 21 章移除的 Claude Fable 5.1 provider thinking-state 候选已在第 24 章定向核验：其必要读者价值由 Sonnet 5.5 的 model-binding 兼容边界承接，不单独扩成 Fable 主题。原先把 Qwen3.6 thinking-state 交给第二十一册第 83 章 §83.15 的交接已于 2026-11-25 被更正：该章现只讲 Flash-Next 内部架构，不含 Qwen3.6 内容；Qwen3.6 主讲位置仍待相应 model-interface/runtime 章节审阅时决定，详见[第 21 章交接修订](chapter-21-audit.md)。
 - 第 23 章和 `BOOK_SERIES.md` 对缺失的 `gemini-3.8-flash-source-notes.md` 的引用已删除，改用 2026-11-19 的官方 Interactions 状态证据记录。thought signature 的 requiredness 表述仍存在文档标记差异；本轮未调用真实 endpoint，正文将其保留为待目标接入方确认的边界。
 - 第 1 章原有“0 依赖 Python demo”承诺、9 个固定阈值和约 330 行 toy auditor 已移除；内容改由完整合成修复轨迹、最小伪代码和任务特定验收解释。其余章节中仍有 Python demo 或自动 gate 的部分尚待逐章核验；决定删除代码时须保留必要的过程、数值解释和明确去向。
 - 第 2 章原有运行指标公式及 `G_runtime` 固定门槛已移除；核心观察意图改为记录 session/tenant 隔离、phase 转移、context 来源与新鲜度、adapter/parser/registry 错误、执行回执、恢复/checkpoint 和取消/超时事件，并要求为任何汇总率声明单位和分母。旧的 GPT-5.6 运行时归属快照由 OpenAI 当前公开 Agents API/SDK/Responses API 对比替代；Qwen3.7 Plus region/scope 能力细节待第二十二册第 47 章复核和承接，不能在第二十册正文里留作无去向内容。

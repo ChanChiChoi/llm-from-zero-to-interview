@@ -195,6 +195,21 @@ probe 准确率很高，只能支持“信息可被某个线性读出器提取�
 
 缺点：包含信息不代表模型实际使用该信息。
 
+可以把它和因果验证的区别想成：日志里出现一个值，不代表这条执行路径真的靠它做出了决定。
+2026 年一项关于 Claude 内部表示的研究用 J-lens 把中间激活映射成候选词，并用干预来
+检查候选信息是否参与了具体任务。研究者给模型一段西班牙语文本：模型续写时会继续用
+西班牙语，也能发现其中插入了一句法语；直接问“这段话是什么语言”时，它会回答
+Spanish。研究者不改输入文字，而是把内部表示中对应 Spanish 的方向换成 French；直接报告
+语言和基于语言继续推理的答案会跟着变化，续写文本和检测异常的结果基本不变；作者在 8 段
+文本上观察到类似差异。论文主要以 Claude Sonnet 4.5 为实验对象，并在指定的其他 Claude
+checkpoint 上复核部分结果。这说明读出方法能找到信息，与某项任务是否依赖这条信息，是
+两个需要分别验证的问题；实验结论也不能自动迁移到其他模型或生产监控。
+
+工程上可以按这个顺序查：先用 probing 或读出方法找候选信息；再挑一个确实需要它的任务，
+加一个表面相似、但不需要显式报告该信息的对照任务；最后做 activation patching 或受控
+干预，在新样本上复核输出和副作用。结论应写成“在这些任务和 checkpoint 上有因果影响”，
+不能直接升级为“模型总是依赖这个 feature”或“它能监控模型安全”。
+
 ### 3.3 因果干预层
 
 问题：某个激活、head、feature 是否因果影响输出？
@@ -705,13 +720,27 @@ SAE 的训练并不是把神经元逐一翻译成自然语言。它是在一批�
 
 ### 8.9 关键公式与机制可解释性指标
 
-设某层某位置的残差流激活为：
+假设企业知识助手有时会把普通合规问题误判为需要拒绝。团队固定模型和策略版本，构造一对
+语义相同的安全请求：直接提问时模型正常回答，只改变格式或上下文位置后模型却拒绝。
+团队想查清是激活表示、feature 解释，还是内部状态干预与行为变化有关。下面的指标就是
+这次排查的不同检查项；数值沿用本章后面的合成 demo，不代表任何真实模型结果。
+
+| 排查问题 | 需要的记录 | 指标能回答什么 | 不能单独证明什么 |
+| --- | --- | --- | --- |
+| SAE 是否保留了采集到的激活信息？ | 原始向量与重构向量 | $F_{rec}$ 衡量整体重构误差相对均值基线 | 某个 feature 名称正确或因果重要 |
+| 每条请求激活了多少方向？ | feature 激活 $z_{ik}$ 和阈值 $\epsilon$ | $K_{active}$ 给出每个样本的平均活跃 feature 数 | 稀疏就等于语义清晰 |
+| 候选“拒答”feature 是否真集中在对应样本？ | top-$m$ 样本标签和 feature 激活排名 | $P_k$ 衡量被挑出的样本是否集中于一个标签 | 未抽到的上下文中没有反例 |
+| 干预这个位置或组件会不会改变回答？ | clean、corrupted、patched 的 logit margin，以及 ablation 结果 | $S_{patch}$、$E_{abl}$ 衡量指定干预前后的局部变化 | 找到了完整、唯一且安全的 circuit |
+
+先把数据对象说清楚，再读公式。设模型在第 $\ell$ 层、第 $p$ 个 token 位置的残差流激活为：
 
 ```math
 r_{\ell,p}\in \mathbb{R}^{d}
 ```
 
-其中 $\ell$ 表示层，$p$ 表示 token 位置，$d$ 是 hidden size。
+这里 $\ell$ 是层编号，$p$ 是 token 位置，$d$ 是 hidden size。这个向量是本次排查的原始
+观测对象；SAE 的 feature、重构误差和干预分数都要能回到这个固定的 checkpoint、hook 位置
+和输入切片，不能脱离采集条件解释。
 
 **1. Clean / Corrupted 运行**
 
@@ -1303,6 +1332,7 @@ monitor 当作线上依据。
 
 ### 15.1 机制与 circuits
 
+- [Verbalizable Representations Form a Global Workspace in Language Models](https://transformer-circuits.pub/2026/workspace/index.html)：用 Jacobian lens 研究 Claude 指定 checkpoint 的可读出中间表示及其任务相关因果作用；报告是特定模型和实验任务的机制证据，不是完整思维读取、安全监控能力或意识证明。方法和边界见[研究记录](../../research/mechanistic-interpretability-global-workspace-evidence-2026-11-30.md)。
 - [Circuits](https://distill.pub/2020/circuits/)：Distill 的视觉模型 circuits 系列，说明从神经元、特征到局部算法的逆向工程思路；结论作用域是所分析的模型和任务。
 - [A Mathematical Framework for Transformer Circuits](https://transformer-circuits.pub/2021/framework/index.html)：给出 Transformer 电路的数学分析框架和 QK/OV 视角；它是分析工具，不是对所有 Transformer 实现的完整证明。
 - [Interpretability in the Wild: A Circuit for Indirect Object Identification in GPT-2 Small](https://arxiv.org/abs/2211.00593)：展示在 GPT-2 Small 上分析 IOI circuit 的案例；规模、任务和组件结论不能直接移植到其他模型。
@@ -1390,7 +1420,7 @@ feature 演示如何把不同证据分开记录。下方输出是按固定输入
 的 forward hook、patching 实验和 SAE 训练结果，并为模型版本、层位、采样和评估集补充
 manifest。
 
-**代码状态：静态审阅，未运行（2026-11-03）。**
+**代码状态：静态审阅，未运行（2026-11-27）。**
 
 ```python
 from collections import Counter

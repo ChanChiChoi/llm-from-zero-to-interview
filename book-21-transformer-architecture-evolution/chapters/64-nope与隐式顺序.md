@@ -80,4 +80,4 @@ Kimi K3 v2 报告说明，其 MLA 层使用 NoPE，不对这些层的 query 和 
 
 ### 64.5.2 一百万 token 窗口不能归因于 NoPE 单项
 
-Kimi K3 报告将其长上下文位置处理与 KDA 的递归门控和衰减联系起来；同一长上下文章节还描述了长文本数据处理、任务构造和逐阶段扩展训练。[技术报告 v2 §3.4](https://arxiv.org/html/2607.24653v2#S3.SS4)披露的是该模型的设计与训练路线，不是 NoPE 单项的受控消融。因此一百万 token 的窗口不能作为“NoPE 单独带来长上下文能力”的证据；完整模型案例由[第 88 章](88-kimi-k3-kda-stable-latentmoe与百万token-agent.md)负责。
+Kimi K3 报告将其长上下文位置处理与 KDA 的递归门控和衰减联系起来；同一长上下文章节还描述了长文本数据处理、任务构造和逐阶段扩展训练。[技术报告 v2 §3.4](https://arxiv.org/html/2607.24653v2#S3.SS4)披露的是该模型的设计与训练路线，不是 NoPE 单项的受控消融。因此一百万 token 的窗口不能作为“NoPE 单独带来长上下文能力”的证据；完整模型案例由[第 88 章](88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)负责。

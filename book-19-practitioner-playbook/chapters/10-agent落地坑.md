@@ -145,7 +145,7 @@ stop：completed、failed、blocked、need_input、need_confirmation、budget_ex
 
 ## 10.5 工具 registry 和选择策略
 
-registry 是工具发现和路由的合同，不是最终安全边界。每个工具应包含名称、用途、不适用场景、输入/输出 schema、执行者、权限范围、风险、副作用、幂等语义、超时和版本；真正的授权仍须在执行处重查。工具参数、registry 和权限模型的完整设计见[第二十二册第五章](../../book-22-tool-protocol-ecosystem/chapters/05-工具调用中的参数生成校验和修复.md)、[第九章](../../book-22-tool-protocol-ecosystem/chapters/09-tool-registry的设计名称描述schema权限和版本.md)和[第十二章](../../book-22-tool-protocol-ecosystem/chapters/12-工具权限模型用户权限租户权限和工具权限.md)。
+registry 是工具发现和路由的合同，不是最终安全边界。每个工具应包含名称、用途、不适用场景、输入/输出 schema、执行者、权限范围、风险、副作用、幂等语义、超时和版本；真正的授权仍须在执行处重查。工具参数、registry 和权限模型的完整设计见[第二十二册第5章：参数生成与业务验证](../../book-22-tool-protocol-ecosystem/chapters/05-参数生成与业务验证.md)、[第二十二册第9章：工具注册表与能力描述](../../book-22-tool-protocol-ecosystem/chapters/09-工具注册表与能力描述.md)和[第二十二册第12章：工具身份与授权模型](../../book-22-tool-protocol-ecosystem/chapters/12-工具身份与授权模型.md)。
 
 ### 10.5.1 工具描述要避免语义重叠
 
@@ -270,7 +270,7 @@ unknown_external_state -> completed：拒绝，转人工或查询
 tool_success -> completed：仍需检查任务验收条件
 ```
 
-这条约束应该在编排器或业务服务中执行，而不是只写在系统提示词（system prompt）中。工具结果解析和失败重试见[第二十二册第六章](../../book-22-tool-protocol-ecosystem/chapters/06-工具返回结果如何进入上下文.md)和[第七章](../../book-22-tool-protocol-ecosystem/chapters/07-工具调用失败重试降级和人工接管.md)。
+这条约束应该在编排器或业务服务中执行，而不是只写在系统提示词（system prompt）中。工具结果解析和失败重试见[第二十二册第6章：工具结果回填与模型上下文](../../book-22-tool-protocol-ecosystem/chapters/06-工具结果回填与模型上下文.md)和[第二十二册第7章：工具调用失败恢复与人工交接](../../book-22-tool-protocol-ecosystem/chapters/07-工具调用失败恢复与人工交接.md)。
 
 ## 10.9 状态、checkpoint 和长任务恢复
 
@@ -375,7 +375,7 @@ Agent 读取网页、邮件、工单、代码、RAG 文档和工具返回值时�
 预算、重试、延迟、成本、确认和最终业务状态
 ```
 
-例如订单更新被拒时，trace 可记录脱敏后的主体/资源 ID、动作名、参数版本或摘要、授权决策、阻断原因、执行状态和关联 ID；通常无需把完整地址、访问令牌或整封邮件复制到运维日志。设置保留期限、访问控制和导出审计，并核对采集默认值。OpenTelemetry 当前处于开发状态的 GenAI 语义约定把指令、输入、输出及工具参数/结果内容设为显式选择采集；当前 OpenAI Agents SDK 文档则写明其 `trace_include_sensitive_data` 默认开启，并提醒单独注册的脱敏处理器失败时，其他 exporter 仍可能收到原始数据。后者只适用于该 SDK 的当前公开实现，具体部署要按固定版本复核。更完整的实现审计见[第二十册第九章](../../book-20-agent-harness-runtime/chapters/09-trace日志回放与可观测性.md)和[第二十二册第十四章](../../book-22-tool-protocol-ecosystem/chapters/14-工具日志trace-replay和审计.md)。[OpenTelemetry 内容采集约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md)；[OpenAI Agents SDK tracing](https://openai.github.io/openai-agents-python/tracing/)
+例如订单更新被拒时，trace 可记录脱敏后的主体/资源 ID、动作名、参数版本或摘要、授权决策、阻断原因、执行状态和关联 ID；通常无需把完整地址、访问令牌或整封邮件复制到运维日志。设置保留期限、访问控制和导出审计，并核对采集默认值。OpenTelemetry 当前处于开发状态的 GenAI 语义约定把指令、输入、输出及工具参数/结果内容设为显式选择采集；当前 OpenAI Agents SDK 文档则写明其 `trace_include_sensitive_data` 默认开启，并提醒单独注册的脱敏处理器失败时，其他 exporter 仍可能收到原始数据。后者只适用于该 SDK 的当前公开实现，具体部署要按固定版本复核。更完整的实现审计见[第二十册第九章](../../book-20-agent-harness-runtime/chapters/09-trace日志回放与可观测性.md)和[第二十二册第14章：工具调用追踪与审计](../../book-22-tool-protocol-ecosystem/chapters/14-工具调用追踪与审计.md)。[OpenTelemetry 内容采集约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md)；[OpenAI Agents SDK tracing](https://openai.github.io/openai-agents-python/tracing/)
 
 ## 10.14 Agent 评估分层
 

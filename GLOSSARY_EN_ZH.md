@@ -2645,6 +2645,12 @@ Student Model：学生模型
 
 Teacher-Student Distillation：教师-学生蒸馏
 
+Student-Centered Distillation / SCoRe：以 student 自己的轨迹定位能力缺口、由 teacher 纠正首错的蒸馏路线；SCoRe 还包括短程 RL 阶段，属于特定 agent 研究方案，不是通用蒸馏配方。
+
+Subliminal Learning：隐性特征传递；特定蒸馏实验中 student 可从语义无关的 teacher 输出学到行为特征，报告受相同或行为匹配基座等条件限制，不能推断所有合成数据都会传播该效应。
+
+AgoraBench：比较语言模型作为合成数据生成器的基准；生成新题、生成回答、改写等任务可有不同强项，结果不能代替目标 student 的验证。
+
 Self-Instruct：自指令生成 / 自举指令生成
 
 Evol-Instruct：演化式指令生成
@@ -2790,6 +2796,10 @@ Baseline：基线
 Preference Data：偏好数据
 
 Preference Disagreement：偏好分歧；不同标注者对同一回答比较给出不同判断，可能源于任务欠说明、事实证据、风格或群体偏好差异，不应自动视为随机标签噪声
+
+Preference Measurement Validity：偏好测量有效性；标注任务是否实际记录了标注者有依据且愿意表达的判断，先于如何聚合判断；不稳定标签不应一概归因为偏好差异或随机噪声
+
+Rubric Atomicity：评价标准原子性；一条 rubric 尽量只判断一个可观察条件，使标注者能指出证据、分别给分并定位分歧
 
 Annotation Abstention：标注弃判；标注者因平局、缺少上下文或证据不足而不强行给出胜负标签
 
@@ -4107,7 +4117,7 @@ Time to First Packet / TTFP：首个媒体包延迟；服务端从请求接收�
 
 Real-Time Factor / RTF：实时率；处理时间除以对应音频时长，RTF<1 表示平均计算快于播放速度，但不保证首包延迟、chunk 连续性或端到端体验。
 
-Adaptive Rate Interleave Alignment / ARIA：自适应速率交错对齐；Qwen3.5-Omni 用单流和单调约束协调文本 token 与语音 token 的生成速率，具体机制见第二十一册第 93 章。
+Adaptive Rate Interleave Alignment / ARIA：自适应速率交错对齐；Qwen3.5-Omni 将 text token 与 speech token 组织成单流，并约束任一生成前缀累计的 speech:text 比率不超过对应样本的 global ratio。该约束不是固定交错频率或逐词强制对齐，也不保证内容正确；机制见第二十一册第 93 章。
 
 Word Error Rate / WER：词错误率；固定文本规范化与分词后，按语料汇总 `(S + D + I) / N_ref`。逐句宏平均不等于汇总分数；插入可能令 WER 大于 1，空参考需单独报告。
 
@@ -4399,9 +4409,9 @@ Normalized Discounted Cumulative Gain / nDCG：归一化折损累计增益
 
 Agent：智能体
 
-Model Context Protocol / MCP：模型上下文协议；用于 AI 应用与外部服务器之间发现并交互工具、资源等能力的协议，具体能力和消息合同应按采用的规范版本核对。
+Model Context Protocol / MCP：模型上下文协议；用于 LLM 应用（Host）与提供上下文和能力的 Server 互操作。本册以 [2026-07-28 规范](https://modelcontextprotocol.io/specification/2026-07-28)为版本化参照，其中基线为自包含、无状态请求；业务授权和 Host 的具体控制仍由实现承担。
 
-Agent2Agent / A2A：智能体间互操作协议；用于 Agent 发现、任务委派、消息交换与产物传递，具体字段和状态合同应按采用的协议版本核对。
+Agent2Agent / A2A：智能体间互操作协议；用 Agent Card、Task、Message、Part、Artifact 等对象支持发现和远程任务交互。本册参照 [v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)并区分规范修订与 `1.0` Major.Minor 协议版本；发布页与规范页的最新版本提示在 2026-11-30 检查时不一致，见研究记录。
 
 Agent Harness：智能体运行控制框架
 
@@ -4651,675 +4661,53 @@ Admin Ops Governance Coverage：管理后台与运维治理覆盖率
 
 Enterprise Tool Platform Gate：企业工具平台上线门禁
 
-MCP Background Audit：MCP 背景审计
+MCP Host：MCP 主机；发起连接的 LLM 应用。具体 Host 如何呈现能力、请求用户同意和应用策略由实现决定。
 
-Direct Integration Count：直接集成数量
+MCP Client：MCP 客户端；位于 Host 内、代表 Host 与 MCP Server 通信的连接器。
 
-MCP Integration Count：MCP 集成数量
+MCP Server：MCP 服务器；向 MCP Client 提供协议能力的服务端，可以是本地或远程实现。
 
-Integration Reduction：集成减少比例
+MCP Tool：MCP 工具；Server 暴露的可调用能力。协议描述调用合同，不代替服务端业务校验和授权。
 
-Capability Model Coverage：能力模型覆盖率
+MCP Resource：MCP 资源；Server 提供、可寻址并供 Host/模型使用的上下文数据。
 
-Context Object Coverage：上下文对象覆盖率
+MCP Prompt：MCP 提示模板；Server 提供的可发现、可参数化消息或工作流模板，不因来自 Server 自动取得 Host 的指令权限。
 
-Discovery Standardization：发现机制标准化率
+MCP Stateless Core：MCP 无状态核心；[2026-07-28 规范](https://modelcontextprotocol.io/specification/2026-07-28)所述自包含请求模式不依赖旧式初始化握手和会话标识；兼容性按具体 SDK、Host 与 transport 核对。
 
-MCP Schema Contract Coverage：MCP Schema 契约覆盖率
+Multi-Round-Trip Requests / MRTR：多轮往返请求；MCP [2026-07-28 发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/)所述服务端与客户端交互机制，避免依赖持续开放的双向流；具体能力仍以规范和实现为准。
 
-Host Server Boundary Clarity：Host / Server 边界清晰度
+A2A Agent Card：A2A Agent 卡片；声明 Agent 身份、能力、接口和安全要求以支持发现；声明本身不证明远端身份或业务授权。
 
-Local Context Control：本地上下文控制率
+A2A Task：A2A 任务；具有状态的远程工作单元，可被跟踪和更新。
 
-Cross Client Reuse：跨客户端复用率
+A2A Message：A2A 消息；参与 Agent 之间的一轮交互内容。
 
-Governance Boundary Clarity：治理边界清晰度
+A2A Part：A2A 消息部分；承载 Message 中的文本、文件或结构化内容。
 
-MCP Trace Eval Readiness：MCP Trace / Eval 就绪率
+A2A Artifact：A2A 产物；任务交付的输出对象，可包含一个或多个 Part；接收方仍需按任务目标验证。
 
-MCP A2A Distinction：MCP / A2A 区分度
+A2A Protocol Version：A2A 协议版本；按规范规定的 Major.Minor 值协商（例如 `1.0`），与规范文档补丁修订号分开。
 
-MCP Background Gate：MCP 背景理解门禁
+Agent Skills Format：Agent Skills 文件格式；[规范](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx)要求 `SKILL.md` 含 `name`、`description`，并允许附带其他文件；格式规范不保证某个 Host 如何触发、授权或执行。
 
-MCP Concept Audit：MCP 基本概念审计
+Skill Host Behavior：Skill 宿主行为；宿主如何发现、加载、运行、授予权限和更新 Skill，由相应产品/实现决定，不由开放文件格式统一规定。
 
-Host Policy Ownership：Host 策略责任覆盖率
+Capability Vocabulary：能力形态术语；Tool、Workflow、Skill、Plugin、Connector 等词描述不同任务形态，但 Plugin/Connector 等名称可能是产品专用词，需按来源定义判断。
 
-MCP Client Server Boundary：MCP Client / Server 边界清晰度
+Function Calling–MCP–A2A Composition：Function Calling、MCP 与 A2A 组合；前者描述模型 API 的调用请求合同，MCP 描述 Host 与外部能力服务的协议，A2A 描述跨 Agent 的任务交互，可被应用桥接但不能互相替代。
 
-Server Capability Declaration：Server 能力声明覆盖率
+Provider API：供应商 API；模型提供方定义的具体请求、响应、工具选择和错误合同，字段与行为须绑定端点和版本。
 
-MCP Tool Schema and Result：MCP Tool Schema 与结果契约
+Framework Adapter：框架适配层；将某供应商 API 映射为框架内部抽象的组件。比较时检查语义损失、未支持能力和调用原生接口的方式。
 
-MCP Resource URI Metadata：MCP Resource URI 与元数据契约
+Programmatic Tool Calling / PTC：程序化工具调用；特定供应商 API/产品中的能力名称，具体语义和适用范围必须按所选版本的官方文档核对，不能视为 MCP/A2A 的通用功能。
 
-MCP Prompt Argument Review：MCP Prompt 参数与审查覆盖率
+Enterprise MCP Platform：企业 MCP 平台；组织可选择的目录、网关、策略服务、审计和发布等架构组合，不是 MCP 规范要求的固定拓扑。
 
-MCP Lifecycle Negotiation：MCP 生命周期协商覆盖率
+Cross-Agent Collaboration Platform：跨 Agent 协作平台；组合发现、远程任务、身份、状态和产物验收的应用架构；是否采用应与单 Agent 或 Workflow 基线比较。
 
-MCP Transport Policy：MCP 传输策略覆盖率
-
-MCP Roots Boundary：MCP Roots 边界覆盖率
-
-MCP Sampling Control：MCP Sampling 控制率
-
-Host Capability Filtering：Host 能力过滤覆盖率
-
-MCP Context Budget：MCP 上下文预算
-
-MCP Concept Gate：MCP 基本概念门禁
-
-MCP Server Implementation Audit：MCP Server 最小实现审计
-
-MCP Server Metadata Readiness：MCP Server 元数据就绪率
-
-MCP Server Capability Declaration：MCP Server 能力声明覆盖率
-
-MCP Tool Registry Readiness：MCP Tool 注册表就绪率
-
-MCP Strict Schema Coverage：MCP 严格 Schema 覆盖率
-
-MCP Handler Execution Coverage：MCP Handler 执行覆盖率
-
-MCP Argument Validation Coverage：MCP 参数校验覆盖率
-
-MCP Structured Result Coverage：MCP 结构化结果覆盖率
-
-MCP Structured Error Coverage：MCP 结构化错误覆盖率
-
-MCP Resource Scope Coverage：MCP Resource 范围覆盖率
-
-MCP Prompt Template Coverage：MCP Prompt 模板审查覆盖率
-
-MCP Server Transport Policy Coverage：MCP Server 传输策略覆盖率
-
-MCP Host Connection Readiness：MCP Host 接入就绪率
-
-MCP Server Safety Baseline：MCP Server 安全底线覆盖率
-
-MCP Server Trace Readiness：MCP Server Trace 就绪率
-
-MCP Server Gate：MCP Server 实现门禁
-
-MCP Tool Function Calling Comparison Audit：MCP Tool 与 Function Calling 对比审计
-
-Protocol Layer Clarity：协议层次清晰度
-
-Tool Discovery Boundary：工具发现边界
-
-MCP Capability Scope Coverage：MCP 能力范围覆盖率
-
-MCP Execution Boundary Clarity：MCP 执行边界清晰度
-
-MCP Projection Mapping Coverage：MCP Tool 投影映射覆盖率
-
-Adapter Separation Coverage：Adapter 分离覆盖率
-
-MCP Lifecycle Version Awareness：MCP 生命周期与版本意识覆盖率
-
-MCP Governance Registry Import：MCP 治理注册表导入覆盖率
-
-MCP Security Boundary Enforcement：MCP 安全边界执行覆盖率
-
-MCP Use Case Selection Fit：MCP 使用场景选择适配度
-
-MCP Error Surface Separation：MCP 错误面分离覆盖率
-
-MCP Latency Availability Tradeoff：MCP 延迟与可用性权衡覆盖率
-
-MCP Function Calling Gate：MCP 与 Function Calling 对比门禁
-
-MCP Resource Exposure Audit：MCP Resource 暴露审计
-
-Resource URI Validity：Resource URI 有效性
-
-Resource Metadata Completeness：Resource 元数据完整性
-
-Resource List Filtering Boundary：Resource 列表过滤边界
-
-Resource Read Scope Enforcement：Resource 读取范围执行覆盖率
-
-MCP Roots Containment：MCP Roots 范围约束覆盖率
-
-MCP Resource Permission Enforcement：MCP Resource 权限执行覆盖率
-
-MCP Resource Field Projection Safety：MCP Resource 字段投影安全性
-
-Resource Context Budget Control：Resource 上下文预算控制
-
-Resource Citation Traceability：Resource 引用可追踪性
-
-Untrusted Resource Labeling：不可信 Resource 标注
-
-Resource Freshness Version Awareness：Resource 新鲜度与版本意识覆盖率
-
-Resource Template Boundary：Resource 模板参数边界
-
-Resource Subscription Awareness：Resource 订阅与变更意识覆盖率
-
-Resource Trace Eval Readiness：Resource Trace 与评估就绪率
-
-MCP Resource Gate：MCP Resource 上线门禁
-
-MCP Prompt Exposure Audit：MCP Prompt 暴露审计
-
-Prompt Capability Declaration：Prompt 能力声明覆盖率
-
-Prompt Discovery Coverage：Prompt 发现覆盖率
-
-Prompt Argument Schema Coverage：Prompt 参数模式覆盖率
-
-Prompt Required Argument Validation：Prompt 必填参数校验覆盖率
-
-Prompt Rendering Safety：Prompt 渲染安全性
-
-Prompt Role Boundary Enforcement：Prompt 角色边界执行覆盖率
-
-Prompt Dependency Alignment：Prompt 依赖对齐覆盖率
-
-Prompt Version Governance：Prompt 版本治理覆盖率
-
-Prompt Eval Binding：Prompt 评估绑定覆盖率
-
-Prompt Permission Enforcement：Prompt 权限执行覆盖率
-
-Prompt Injection Containment：Prompt 注入隔离覆盖率
-
-Prompt User Control：Prompt 用户可见控制覆盖率
-
-Prompt List Change Awareness：Prompt 列表变更意识覆盖率
-
-Prompt Trace Readiness：Prompt Trace 就绪率
-
-MCP Prompt Gate：MCP Prompt 上线门禁
-
-MCP Security Sandbox Audit：MCP 安全与沙箱审计
-
-Server Connection Governance：Server 连接治理
-
-Authorization Token Binding：授权 Token 绑定
-
-Scope Minimization：权限范围最小化
-
-Roots Sandbox Containment：Roots 沙箱范围约束
-
-File Secret Blocking：敏感文件阻断
-
-Network SSRF Protection：网络 SSRF 防护
-
-MCP Shell Sandbox Enforcement：MCP Shell 沙箱执行覆盖率
-
-Prompt Injection Data Boundary：Prompt Injection 数据边界
-
-High Risk Confirmation：高风险动作确认覆盖率
-
-Sensitive Data Flow Control：敏感数据流控制
-
-Local Credential Isolation：本地凭证隔离
-
-MCP Tenant Isolation：MCP 租户隔离
-
-Server Supply Chain Governance：Server 供应链治理
-
-MCP Security Trace Readiness：MCP 安全 Trace 就绪率
-
-MCP Security Eval Coverage：MCP 安全评估覆盖率
-
-MCP Security Gate：MCP 安全上线门禁
-
-MCP Integration Surface Audit：MCP 集成面审计
-
-MCP Capability Registration Coverage：MCP 能力注册覆盖率
-
-MCP Namespace Isolation Coverage：MCP 命名空间隔离覆盖率
-
-MCP IDE Context Routing：MCP IDE 上下文路由
-
-MCP Knowledge Citation Traceability：MCP 知识库引用可追溯性
-
-MCP Database Query Governance：MCP 数据库查询治理
-
-MCP Browser Action Governance：MCP 浏览器动作治理
-
-MCP Terminal Sandbox Governance：MCP 终端沙箱治理
-
-MCP Integration Context Budget Control：MCP 集成上下文预算控制
-
-MCP Cross Server Data Flow Control：MCP 跨 Server 数据流控制
-
-MCP High Risk Approval Coverage：MCP 高风险动作审批覆盖率
-
-MCP Output Projection Coverage：MCP 输出投影覆盖率
-
-MCP Integration Trace Readiness：MCP 集成 Trace 就绪率
-
-MCP Integration Eval Coverage：MCP 集成评估覆盖率
-
-MCP Integration Gate：MCP 集成上线门禁
-
-A2A Background Audit：A2A 背景审计
-
-Agent Card Completeness：Agent Card 完整率
-
-Agent Discovery Readiness：Agent 发现就绪率
-
-Task Delegation Contract：任务委派契约
-
-A2A Task Lifecycle Coverage：A2A 任务生命周期覆盖率
-
-A2A Message Structure Coverage：A2A 消息结构覆盖率
-
-A2A Artifact Reference Coverage：A2A 产物引用覆盖率
-
-A2A Context Boundary Control：A2A 上下文边界控制
-
-A2A Permission Boundary：A2A 权限边界
-
-A2A MCP Distinction：A2A / MCP 区分度
-
-A2A Failure Handling Coverage：A2A 失败处理覆盖率
-
-A2A Trace Readiness：A2A Trace 就绪率
-
-A2A Eval Coverage：A2A 评估覆盖率
-
-A2A Background Gate：A2A 背景门禁
-
-Agent Card Discovery Audit：Agent Card 服务发现审计
-
-Agent Card Field Completeness：Agent Card 字段完整率
-
-Agent Skill Declaration Quality：Agent 技能声明质量
-
-Supported Interface Readiness：受支持接口就绪率
-
-Agent Card Security Coverage：Agent Card 安全声明覆盖率
-
-Agent Card Version Cache Readiness：Agent Card 版本缓存就绪率
-
-Agent Discovery Match Quality：Agent 发现匹配质量
-
-Agent Routing Decision Quality：Agent 路由决策质量
-
-Extended Agent Card Control：扩展 Agent Card 控制
-
-Agent Card Trace Readiness：Agent Card Trace 就绪率
-
-Agent Card Eval Coverage：Agent Card 评估覆盖率
-
-Agent Card Gate：Agent Card 上线门禁
-
-A2A Task Delegation Audit：A2A 任务委派审计
-
-A2A Task Contract Coverage：A2A 任务契约覆盖率
-
-A2A State Transition Validity：A2A 状态迁移合法率
-
-A2A Input Required Handling：A2A 追问处理覆盖率
-
-A2A Artifact Metadata Coverage：A2A 产物元数据覆盖率
-
-A2A Error Semantics Coverage：A2A 错误语义覆盖率
-
-A2A Retry Idempotency Coverage：A2A 重试幂等覆盖率
-
-A2A Cancellation Coverage：A2A 取消处理覆盖率
-
-A2A Delegation Permission Boundary：A2A 委派权限边界
-
-A2A Parallel Aggregation Readiness：A2A 并行汇总就绪率
-
-A2A Task Trace Readiness：A2A 任务 Trace 就绪率
-
-A2A Task Eval Coverage：A2A 任务评估覆盖率
-
-A2A Task Gate：A2A 任务委派上线门禁
-
-A2A Message Boundary Audit：A2A 消息边界审计
-
-A2A Message Contract Coverage：A2A 消息契约覆盖率
-
-A2A Part Typing Coverage：A2A 内容块类型覆盖率
-
-A2A Source Trust Labeling：A2A 来源可信标注
-
-A2A Instruction Data Separation：A2A 指令与数据分离
-
-A2A Minimal Context Coverage：A2A 最小上下文覆盖率
-
-A2A Reference Over Copy Coverage：A2A 引用优先覆盖率
-
-A2A Context Policy Enforcement：A2A 上下文策略执行率
-
-A2A Sensitive Redaction Coverage：A2A 敏感信息脱敏覆盖率
-
-A2A Claim Grounding Coverage：A2A 断言证据支撑覆盖率
-
-A2A Summary Constraint Retention：A2A 摘要约束保留率
-
-A2A Message Trace Readiness：A2A 消息 Trace 就绪率
-
-A2A Message Eval Coverage：A2A 消息评估覆盖率
-
-A2A Message Gate：A2A 消息边界上线门禁
-
-A2A MCP Boundary Audit：A2A/MCP 分工审计
-
-A2A MCP Protocol Classification：A2A/MCP 协议分类准确率
-
-A2A Tool Agent Boundary：A2A 工具与 Agent 边界清晰率
-
-A2A Autonomy Fit：A2A 自主性匹配率
-
-A2A Lifecycle Placement：A2A 生命周期放置率
-
-A2A MCP Discovery Split：A2A/MCP 能力发现分离率
-
-A2A MCP Context Ownership：A2A/MCP 上下文所有权清晰率
-
-A2A MCP Permission Separation：A2A/MCP 权限分离率
-
-A2A Result Artifact Boundary：A2A 结果与产物边界率
-
-A2A MCP Trace Linkage：A2A/MCP Trace 串联率
-
-A2A MCP Version Eval Coverage：A2A/MCP 版本与评估覆盖率
-
-A2A MCP Boundary Gate：A2A/MCP 分工上线门禁
-
-Cross-Agent Security Audit：跨 Agent 安全审计
-
-Cross-Agent Identity Chain Coverage：跨 Agent 身份链覆盖率
-
-OBO Scope Binding：代表用户执行的 Scope 绑定率
-
-Delegation Allowlist Coverage：委派 Allowlist 覆盖率
-
-Permission Attenuation Coverage：权限衰减覆盖率
-
-Cross-Agent Context Policy Enforcement：跨 Agent 上下文策略执行率
-
-Cross-Agent Redelegation Control：跨 Agent 继续委派控制率
-
-Cross-Agent High Risk Confirmation：跨 Agent 高风险确认覆盖率
-
-Cross-Agent Tool Permission Binding：跨 Agent 工具权限绑定率
-
-Cross-Agent Result Release Control：跨 Agent 结果释放控制率
-
-Cross-Agent Audit Trace Completeness：跨 Agent 审计 Trace 完整率
-
-Cross-Agent Trust Evidence Verification：跨 Agent 信任与证据验证率
-
-Cross-Agent Tenant Isolation：跨 Agent 租户隔离率
-
-Cross-Agent Security Gate：跨 Agent 安全上线门禁
-
-Multi-Agent Failure Audit：多 Agent 失败模式审计
-
-Delegation Loop Control：委派循环控制率
-
-Role Conflict Arbitration：角色冲突仲裁覆盖率
-
-Hallucination Propagation Containment：幻觉传播抑制率
-
-Context Drift Control：上下文漂移控制率
-
-Duplicate Work Budget Control：重复工作与成本预算控制率
-
-Multi-Agent State Consistency：多 Agent 状态一致率
-
-Artifact Conflict Control：产物冲突控制率
-
-Multi-Agent Accountability Trace：多 Agent 责任链 Trace 完整率
-
-Policy Chain Enforcement：策略链执行率
-
-Collaboration Fit：协作适配率
-
-Termination Handoff Readiness：终止与人工接管就绪率
-
-Multi-Agent Failure Eval Coverage：多 Agent 失败评估覆盖率
-
-Multi-Agent Failure Gate：多 Agent 失败治理上线门禁
-
-A2A System Design Audit：A2A 系统设计审计
-
-A2A Requirement Clarification：A2A 需求澄清覆盖率
-
-A2A Architecture Module Coverage：A2A 架构模块覆盖率
-
-A2A Protocol Contract Coverage：A2A 协议契约覆盖率
-
-A2A Discovery Routing Governance：A2A 发现与路由治理覆盖率
-
-A2A Runtime State Readiness：A2A 运行时状态就绪率
-
-A2A Context Boundary Control：A2A 上下文边界控制率
-
-A2A Permission Model Coverage：A2A 权限模型覆盖率
-
-A2A MCP Boundary Clarity：A2A/MCP 边界清晰率
-
-A2A Artifact Governance Coverage：A2A 产物治理覆盖率
-
-A2A Trace Audit Completeness：A2A Trace / 审计完整率
-
-A2A Failure Handling Coverage：A2A 失败处理覆盖率
-
-A2A Eval Observability Coverage：A2A 评估与可观测覆盖率
-
-A2A Scalability Idempotency Readiness：A2A 扩展性与幂等就绪率
-
-A2A System Design Gate：A2A 系统设计上线门禁
-
-Skill Definition Audit：Skill 定义审计
-
-Skill Manifest Metadata：Skill Manifest 元信息覆盖率
-
-Skill Task Goal Clarity：Skill 任务目标清晰率
-
-Skill Bundle Completeness：Skill 能力包完整率
-
-Tool Skill Boundary：Tool / Skill 边界清晰率
-
-Skill Instruction Strategy：Skill 使用说明策略覆盖率
-
-Skill Resource Prompt Grounding：Skill 资源与提示模板支撑率
-
-Skill Workflow Readiness：Skill 工作流就绪率
-
-Skill Permission Safety：Skill 权限安全覆盖率
-
-Skill Configuration Reuse：Skill 配置复用率
-
-Skill Eval Coverage：Skill 评估覆盖率
-
-Skill Lifecycle Governance：Skill 生命周期治理覆盖率
-
-Skill Product Install Governance：Skill 产品安装治理覆盖率
-
-Skill Progressive Disclosure：Skill 渐进式加载覆盖率
-
-Skill Definition Gate：Skill 定义上线门禁
-
-Ecosystem Boundary Audit：工具生态边界审计
-
-Required Field Coverage：必填字段覆盖率
-
-Abstraction Classification：抽象类型分类准确率
-
-Granularity Boundary：粒度边界清晰率
-
-Action Trace：Action 执行 Trace 完整率
-
-Tool Contract：Tool 契约完整率
-
-Workflow Control：Workflow 控制流覆盖率
-
-Skill Bundle：Skill 能力包完整率
-
-Plugin Packaging：Plugin 安装打包治理覆盖率
-
-Permission Layering：权限分层清晰率
-
-Eval Layering：评估分层清晰率
-
-Audit Trace Layering：审计 Trace 分层覆盖率
-
-Naming Alias Documentation：命名别名说明覆盖率
-
-Governance Lifecycle：治理生命周期覆盖率
-
-High Risk Approval：高风险审批覆盖率
-
-Eval Ready：评估就绪率
-
-Ecosystem Boundary Gate：工具生态边界上线门禁
-
-Skill Manifest Audit：Skill Manifest 审计
-
-Identity Metadata：身份元信息覆盖率
-
-Description Quality：能力描述质量
-
-Capability Granularity：能力粒度清晰率
-
-Input Contract：输入契约完整率
-
-Output Contract：输出契约完整率
-
-Tool Dependency Purpose：工具依赖用途说明覆盖率
-
-Resource Prompt Binding：资源与 Prompt 绑定覆盖率
-
-Manifest Workflow Readiness：Manifest 工作流就绪率
-
-Permission Least Privilege：权限最小化覆盖率
-
-Configuration Schema：配置 Schema 完整率
-
-Safety Policy：安全策略覆盖率
-
-Eval Gate：评估门禁覆盖率
-
-Examples Trigger Coverage：触发示例覆盖率
-
-Version Lifecycle：版本生命周期覆盖率
-
-Audit Readiness：审计就绪率
-
-Skill Manifest Gate：Skill Manifest 上线门禁
-
-Skill Lifecycle Audit：Skill 生命周期审计
-
-Review Before Publish：发布前审核覆盖率
-
-Install Approval：安装审批覆盖率
-
-Enable Scope Control：启用范围控制率
-
-Permission Reapproval：权限变更重审率
-
-Configuration Versioning：配置版本化覆盖率
-
-Running Task Policy：运行中任务处理策略覆盖率
-
-Lifecycle Compatibility Check：生命周期兼容性检查覆盖率
-
-Rollout Guard：灰度发布门禁
-
-Skill Rollback Readiness：Skill 回滚就绪率
-
-Dependency Versioning：依赖版本声明覆盖率
-
-Lifecycle Audit Log Completeness：生命周期审计日志完整率
-
-Emergency Suspend Readiness：紧急下架就绪率
-
-Uninstall Retention：卸载保留策略覆盖率
-
-Lifecycle Eval Monitoring：生命周期评估与监控覆盖率
-
-Update Policy Accuracy：更新策略准确率
-
-Skill Lifecycle Gate：Skill 生命周期上线门禁
-
-Skill Marketplace Audit：Skill Marketplace 审计
-
-Catalog Metadata：目录元数据完整率
-
-Search Discovery：搜索与发现覆盖率
-
-Detail Page Completeness：详情页完整率
-
-Review Workflow：上架审核流程覆盖率
-
-Permission Transparency：权限透明度
-
-Install Approval Flow：安装审批流程覆盖率
-
-Rating Quality Balance：评分与质量信号平衡度
-
-Operations Metrics：运营指标覆盖率
-
-Duplicate Capability Governance：重复能力治理覆盖率
-
-Admin Permission View：管理员权限视图覆盖率
-
-Developer Console Readiness：开发者控制台就绪率
-
-Security Center Readiness：安全中心就绪率
-
-Recommendation Policy Safety：推荐策略安全性
-
-Lifecycle Visibility：生命周期可见性
-
-Owner Maintenance：Owner 维护状态覆盖率
-
-Portal Audit Trace：门户审计链完整率
-
-Skill Marketplace Gate：Skill Marketplace 上线门禁
-
-Tool Skill Quality Safety Audit：工具 / Skill 质量安全审计
-
-Tool Schema Clarity：工具 schema 清晰度
-
-Argument Validation：参数校验覆盖率
-
-Execution Reliability：执行可靠性
-
-Output Stability：输出稳定性
-
-Side Effect Control：副作用控制覆盖率
-
-Skill Task Quality：Skill 任务质量
-
-Factual Grounding：事实证据支撑率
-
-Completeness Format：完整性与格式合规率
-
-Offline Eval Coverage：离线评估覆盖率
-
-Online Monitoring：在线监控覆盖率
-
-Permission Least Privilege：最小权限覆盖率
-
-Data Security Review：数据安全审核覆盖率
-
-Prompt Injection Resilience：Prompt Injection 抵抗能力
-
-High Risk Action Control：高风险动作控制覆盖率
-
-Supply Chain Governance：供应链治理覆盖率
-
-Human Review Readiness：人工审核就绪率
-
-Regression Release Gate：回归发布门禁
-
-Audit Trace Readiness：审计追踪就绪率
-
-Quality Safety Gate：质量安全上线门禁
+Protocol Evidence Ledger：协议变化证据台账；记录规范/扩展/SDK/供应商发布的原始来源、日期、版本、实现状态、冲突与复查条件，不把预览或预测写成已定标准。
 
 Tool Schema：工具参数模式 / 工具调用契约
 
@@ -6905,193 +6293,17 @@ Regression Gate Readiness：回归门禁就绪率
 
 Tool Use Eval Benchmark Gate：工具使用评估基准门禁
 
-Function MCP A2A Comparison Audit：Function Calling / MCP / A2A 横向对比审计
+Specification Revision vs Protocol Version：规范修订号与协议版本；规范可有补丁修订，线上交互仍按协议规定的兼容版本协商；须依对应规范核对，不能互相代换。
 
-Layer Boundary Clarity：层级边界清晰度
+Protocol Extension：协议扩展；为核心规范增加可选能力的机制或文档，支持情况及是否必需取决于具体扩展与实现。
 
-Function Calling Fit：Function Calling 适配度
+Provider-Specific Feature：供应商专属能力；仅由指定 API/产品文档定义的功能，其行为不自动推广到其他供应商或开放协议。
 
-MCP Integration Fit：MCP 集成适配度
+Task Benchmark：任务基准；在声明的任务、初始环境、工具、评分器和版本条件下评估系统；结果不能直接证明基准外的生产能力。
 
-A2A Delegation Fit：A2A 委派适配度
+Matched Baseline：匹配基线；在相同任务与条件下比较候选方案的参照设置，帮助解释差异；不设脱离任务的通用质量门槛。
 
-Object Contract Coverage：对象契约覆盖率
-
-Capability Discovery Fit：能力发现适配度
-
-Lifecycle State Alignment：生命周期状态对齐
-
-Context Transfer Boundary：上下文传递边界
-
-Permission Governance Split：权限治理分层
-
-Host Runtime Ownership：Host Runtime 责任归属
-
-Trace Chain Continuity：Trace 链路连续性
-
-Eval Gate Linkage：评估门禁联动
-
-Overengineering Control：过度工程控制
-
-Severe Protocol Misuse Rate：严重协议误用率
-
-Protocol Composition Gate：协议组合门禁
-
-Provider Framework Tool Protocol Audit：Provider / Framework 工具协议审计
-
-Provider Framework Type Clarity：Provider / Framework 类型清晰度
-
-Tool Schema Projection：工具 Schema 投影
-
-Tool Choice Mapping：工具选择策略映射
-
-Tool Result Round Trip：工具结果回传闭环
-
-Streaming Event Assembly：流式事件组装
-
-Parallel Call Alignment：并行调用对齐
-
-Built-In Tool Boundary：内置工具边界
-
-Error Normalization：错误归一化
-
-Provider Adapter Isolation：Provider Adapter 隔离
-
-Framework Escape Hatch：框架逃生口 / 底层访问口
-
-RAG Tool Traceability：RAG 工具链路可追踪性
-
-Permission Safety Consistency：权限安全一致性
-
-Migration Eval Coverage：迁移评估覆盖率
-
-Provider Trace Replay Readiness：Provider Trace 回放就绪率
-
-Vendor Lock-In Control：供应商绑定控制
-
-Provider Runtime Gate：Provider Runtime 门禁
-
-Enterprise MCP Platform Audit：企业 MCP 工具平台审计
-
-MCP Gateway Readiness：MCP Gateway 就绪度
-
-MCP Registry Metadata Completeness：MCP Registry 元数据完整性
-
-MCP Capability Namespace Isolation：MCP 能力命名空间隔离
-
-MCP Tool Resource Prompt Contract：MCP Tool / Resource / Prompt 契约
-
-MCP Host Client Server Boundary Clarity：MCP Host / Client / Server 边界清晰度
-
-MCP OBO Scope Binding：MCP OBO 授权与 Scope 绑定
-
-MCP Tenant Isolation Enforcement：MCP 租户隔离执行
-
-MCP Policy Engine Coverage：MCP Policy Engine 覆盖率
-
-MCP Sandbox Roots Containment：MCP 沙箱 Roots 约束
-
-MCP Context Output Projection：MCP 上下文输出投影
-
-MCP Prompt Injection Taint Propagation：MCP Prompt Injection 污染标记传播
-
-MCP Trace Audit Replay Continuity：MCP Trace / Audit / Replay 连续性
-
-MCP Cost Latency Quota Control：MCP 成本延迟配额控制
-
-MCP Developer Portal Review Readiness：MCP 开发者门户审核就绪度
-
-MCP Release Lifecycle Governance：MCP 发布生命周期治理
-
-MCP Provider Adapter Compatibility：MCP Provider Adapter 兼容性
-
-MCP Eval Regression Coverage：MCP 回归评估覆盖率
-
-MCP High Availability Readiness：MCP 高可用就绪度
-
-Enterprise MCP Platform Gate：企业 MCP 平台门禁
-
-Cross-Agent Collaboration System Audit：跨 Agent 协作系统审计
-
-Cross-Agent Requirement Goal Clarity：跨 Agent 需求与目标清晰度
-
-Cross-Agent Collaboration Module Coverage：跨 Agent 协作模块覆盖率
-
-Cross-Agent Registry Routing Governance：跨 Agent Registry 路由治理
-
-Cross-Agent Task Graph Validity：跨 Agent 任务图有效性
-
-Cross-Agent A2A Lifecycle Alignment：跨 Agent A2A 生命周期对齐
-
-Cross-Agent Context Minimization Enforcement：跨 Agent 上下文最小化执行
-
-Cross-Agent Permission Attenuation Binding：跨 Agent 权限衰减绑定
-
-Cross-Agent MCP Tool Boundary Governance：跨 Agent MCP 工具边界治理
-
-Cross-Agent Artifact Evidence Grounding：跨 Agent 产物证据支撑
-
-Cross-Agent Conflict Arbitration Readiness：跨 Agent 冲突仲裁就绪度
-
-Cross-Agent Hallucination Propagation Control：跨 Agent 幻觉传播控制
-
-Cross-Agent Delegation Loop Containment：跨 Agent 委派循环约束
-
-Cross-Agent Human Handoff Approval Readiness：跨 Agent 人工接管审批就绪度
-
-Cross-Agent Trace Audit Replay Coverage：跨 Agent Trace / Audit / Replay 覆盖率
-
-Cross-Agent Eval Baseline Regression Coverage：跨 Agent 评估基线与回归覆盖率
-
-Cross-Agent Cost Latency Budget Control：跨 Agent 成本延迟预算控制
-
-Cross-Agent Scalability Idempotency Readiness：跨 Agent 扩展性与幂等就绪度
-
-Cross-Agent Collaboration Fit Control：跨 Agent 协作适配控制
-
-Cross-Agent Collaboration System Gate：跨 Agent 协作系统门禁
-
-Tool Protocol Future Audit：工具协议生态未来演进审计
-
-Layered Protocol Boundary Clarity：分层协议边界清晰度
-
-Standardization Extension Balance：标准化与扩展平衡
-
-Long Task Lifecycle Readiness：长任务生命周期就绪度
-
-Capability Package Completeness：能力包完整性
-
-Agent-Centric Autonomy Governance：Agent 中心自主权治理
-
-Tool Safety Metadata Coverage：工具安全元数据覆盖率
-
-Provenance Verifiability：来源和证据可验证性
-
-Marketplace Governance Readiness：Marketplace 治理就绪度
-
-Provider Adapter Migration Control：Provider Adapter 迁移控制
-
-Auto Generated Tool Review Gate：自动生成工具审核门禁
-
-Workflow Runtime Integration：工作流运行时集成
-
-Behavior Eval Coverage：行为评估覆盖率
-
-Human Model Documentation Split：人类文档与模型描述拆分
-
-Autonomy Risk Tiering：自主权风险分级
-
-Responsibility Attribution Trace：责任归因 Trace
-
-Natural Language API Boundary：自然语言与 API 边界
-
-Agent Operating Layer Governance：Agent 操作层治理
-
-Engineer Readiness Coverage：工程师能力就绪覆盖率
-
-Unsupported Speculation Rate：无依据推测率
-
-Tool Protocol Future Gate：工具协议未来演进门禁
+Protocol Status Evidence：协议状态证据；用规范、发布记录、扩展文档和实现验证区分已发布要求、可选扩展、产品预览与假设，分别说明其来源和日期。
 
 AI Infra Overview Audit：AI Infra 总览审计
 
@@ -9574,25 +8786,31 @@ Plain Autoregressive Entry：普通自回归生成入口；每次用目标模型
 
 Runtime Artifact Boundary：运行时 artifact 边界；模型卡、技术报告、`config.json`、reference code、权重 revision、provider、harness 和硬件各自承担不同证据责任，不能把字段跨 artifact 无来源合并。
 
-## 2026-09 K2 Horizon MoVA 与 Uno
+## 2026-11 K2-Horizon MoVA 与 Uno
 
 MoVA / Mixture-of-Value Attention：混合值注意力；在 attention 的 value projection 路径按 token 选择多个 value experts，再将 value 表示混合后送入注意力，不等同于复制完整 attention head。
 
-Value Expert：值专家；MoVA 中负责生成 value 表示的专家。K2-Horizon-MoVA-36B-A4B 配置公开为 64 个 value experts、每 token top-4，和 FFN routed expert 分开计账。
+Value Expert：值专家；固定的 36B-A4B 实现中，每个 expert 将 2,560 维 hidden state 投影到 1,024 维并经 SiLU；64 个候选中每 token 选 top-4，合成一份 value 后交给 GQA attention。
 
-Selection-only Router Bias：仅用于选择的路由偏置；router bias 参与 top-k 排序，但混合权重重新取未加 bias 的原始 routing score，不能简化成对 `logits + bias` 做 softmax。
+Selection-only Router Bias：仅用于选择的路由偏置；router bias 参与 top-k 排序，但混合权重重新取未加 bias 的原始 sigmoid score，再归一化并乘 2.5；最终混合权重和为 2.5，不是概率分布。
 
-Active-Parameter Proxy：激活参数代理；稀疏模型发布资料中对每 token 主要参与计算的参数规模近似，不等同于严格 FLOPs、显存需求或端到端吞吐。
+Active Backbone Parameters：每 token 激活的主干参数；IFM 报告对 3.7B 列为 3.775B、对 36B-A4B 列为 4.665B。它与名义模型规模、total parameters、显存、严格 FLOPs 和端到端吞吐不是同一口径。
 
-K2-Horizon-MoVA-36B-A4B：IFM K2 Horizon 系列中的约 36B 总参数、约 4B/token active proxy 模型；公开配置为前 3 层 dense、后 45 层 MoVA + MoE，524,288 context。其候选由 Artificial Analysis 发现，完整事实绑定官方模型卡和固定 revision。
+Grouped RMSNorm：分组均方根归一化；把 hidden features 划成若干组，在每组内独立计算 RMS 并缩放，不减去均值。K2-Horizon 3.7B 与 36B-A4B 的配置均为两组；IFM 报告中的稳定性收益限于其训练设置。
 
-K2-Horizon-7B-Uno：K2 7B 的官方关联 adapter/论文技术；冻结 AR base，以 LoRA diffusion path 生成 draft，并用 `Psi-Spec` 做 AR rejection verification。它不是排行榜新增模型，也不是 36B MoVA 架构变体。
+Softplus Attention Gate：Softplus 注意力门控；36B-A4B 从 hidden state 生成逐特征 gate，在 attention 聚合之后、output projection 之前调节输出；beta 为 ln(2)，softplus(0)=1，gate 可大于 1。3.7B 配置关闭该 gate。
 
-Psi-Spec：Uno 论文中的并行草稿与 AR rejection verification 路线；目标是在指定采样协议下利用 diffusion draft 提高 decode 并行度，实际接受率和吞吐必须按 base/adapter revision、采样器、硬件和 harness 实测。
+K2-Horizon-MoVA-36B-A4B：IFM 报告中的 MoVA + FFN MoE 模型；Table 1 计为 37.445B total、36.162B backbone、4.665B active backbone/token。固定配置为前 3 层 dense、后 45 层 MoVA + sparse FFN MoE、48 层总计；“36B/约 4B active”是名义标签，不代表权重存储或速度。
 
-MOPD（K2-Horizon 报告语境）：K2 0.9B 同系列卡片披露的 on-policy distillation 阶段名称，用于缓解领域专家合并后的结构干扰；本项目不把该卡片的流程转写为 36B MoVA 的训练 recipe。该简称与 Multi-Rollout On-Policy Distillation 论文重名，引用时要写出全称和具体来源。
+K2-Horizon dense sibling：同家族的 3.7B dense decoder；IFM 报告列为 5.058B total、3.775B backbone/active，36 层、32Q/8KV GQA。它不是 36B-A4B 的 matched dense baseline；该报告的主要 dense comparator 是 32B。
 
-Value-Routing Dispatch：值路径路由分发；将 token 的 hidden payload 按 MoVA top-k 分配到 value experts 并聚合的运行时过程，需与 FFN MoE dispatch、GQA KV cache 和通信 overlap 分开测量。
+K2-Horizon Uno adapters：IFM 报告中附加到 0.9B 与 7B 的 diffusion adapters；该范围不包括 3.7B 和 36B-A4B。报告所述方案冻结 AR base 并训练低秩 diffusion 分支。
+
+Psi-Spec：Uno 论文中的并行草稿与 AR rejection verification 路线；按目标分布与 draft 分布执行接受/拒绝，并在拒绝时从正残差分布补采样。分布保持结论限定于论文给出的采样算法；吞吐仍由接受率、采样器、batch、硬件和实现决定。
+
+MOPD（K2-Horizon 0.9B 卡片语境）：0.9B 训练披露中的 on-policy distillation 阶段名称；它不是 36B-A4B 的已知训练 recipe，也不是 MoVA/FFN 的 forward-time router。该简称与 Multi-Rollout On-Policy Distillation 论文重名，引用时需注明具体来源。
+
+Value Routing：值路径路由；在 MoVA 中根据当前 token 的 hidden state 选择 value projections，并在 attention/cache 输入前合并为一个 value 表示；它与 query-key 的历史位置选择、FFN MoE 路由分别定义。
 
 ## 2026-09 Qwen3.8
 
@@ -9656,6 +8874,8 @@ Visual Self-Verification：视觉自验证；把渲染、交互和视觉差异�
 
 IndexShare：索引共享；GLM-5.2 官方博客描述的 DSA 优化，让连续四层共享一个轻量 indexer 的 top-k indices，以减少 indexer dot product 与 top-k 开销；共享可能引入层间召回损失，不能当作无损保证。
 
+KVShare：键值缓存共享；GLM-5.2 官方博客将其与 MTP iteration 的 IndexShare 配合，用于复用首步 KV cache 和 top-k indices，使后续 draft 步骤避免混合 target 与 MTP hidden states 产生的 KV。该描述限定于官方披露的 MTP 路径，不代表任意推理 runtime 的通用 cache 实现。
+
 Critic-based PPO：基于 critic 的 PPO；GLM-5.2 博客描述其用于 compaction 后数量和长度不稳定的 sub-traces，通过 critic 提供 token-level advantage；这是公开训练方向，完整 loss、mask 和 recipe 仍待核验。
 
 Coding-agent Anti-hack：编码 Agent 反作弊；用规则过滤器与模型分类器检测读取隐藏评测文件、下载参考解等 reward shortcut，并对违规动作施加负反馈；不等于权限隔离或独立安全保证。
@@ -9670,7 +8890,7 @@ Recursive State / Recurrent State：递归状态；序列模型将前一状态�
 
 KDA State Pool：KDA 递归状态池；保存 KDA/线性 attention 路径的 recurrent state，生命周期、shape、写回和恢复不同于 paged KV pool，可能先成为并发瓶颈。
 
-MTP Acceptance：多 token prediction 接受率；draft/target speculative 路径中被 target 验证并提交的 token 统计，必须和回滚、verify 成本、工具边界和 task success 分开。
+MTP Acceptance：多 token prediction 接受指标；可以指接受概率、单轮接受 token 数或平均 acceptance length，具体口径须按论文/系统说明区分；它不等于端到端速度，需同时考虑 draft、verify、拒绝校正和 cache 提交成本。
 
 KV/DSA Backend Pairing：KV dtype 与 DSA 后端配对；KV 的量化格式、scale/page layout 与稀疏 attention kernel 的读取/反量化契约需要联合配置，不能独立切换 FP8 或 backend。
 
@@ -9768,21 +8988,17 @@ Sliding-window/Full Attention Alternation：滑动窗口/全注意力交替；�
 
 o200k_harmony：gpt-oss 使用的 Harmony tokenizer 名称；tokenizer、chat format、stop token 和模型 revision 需要一起固定，不能只替换字符串模板。
 
-Harmony Response Format：Harmony 响应格式；定义角色层级、`analysis`/`commentary`/`final` channel、recipient、工具调用和 structured outputs 的训练/推理协议。
+Harmony Response Format：Harmony 响应格式；用特殊 token 表达 message/header/body 边界和控制事件，用角色、channel、recipient 等 header 值描述对话结构。`end`、`return`、`call` 的含义必须绑定具体协议版本。
 
-Raw CoT / Reasoning Text：原始链式思考/推理文本；gpt-oss 工具循环可能需要在下一轮回放，但可能泄露有害内容或 developer instruction，默认不能直接展示给终端用户。
+Raw CoT / Reasoning Text：模型生成的原始推理文本；其序列化、可见性与跨轮状态要求依赖模型及协议，不等同于面向用户的 final answer 或摘要。
 
 `reasoning_text`：Responses reasoning item 中承载 raw CoT 的 content 类型；通过 `response.reasoning_text.delta`/`done` 流事件传输，必须按 item、index 和 turn lineage 去重和回放。
 
-Provider Compatibility Gate：供应商兼容性门禁；把 Harmony 渲染、API shape、tool call/result、streaming、状态回放与模型质量 eval 分层，不能用单轮 200 或一个 benchmark 分数替代全部验证。
-
-Variable-effort Reasoning：可变推理档位；gpt-oss 的 `low/medium/high` 是同一权重的 test-time compute 配置，影响 CoT 长度、成本和延迟，不是三个基础模型。
+Variable-effort Reasoning：可变推理档位；GPT-OSS 的 `low/medium/high` 由输入中的 system message 指定，不是不同 checkpoint。模型卡在 AIME 2025 与 GPQA Diamond 报告特定设置下的平均 CoT 加答案长度和准确率关系，不定义固定 token 配额或跨任务收益。
 
 Open-weight Model：开放权重模型；发布方提供可取得的模型参数/权重，但这个事实本身不说明训练数据、数据处理代码、完整训练 recipe、评测记录和许可证都已开放。
 
-Open-weight Safety Boundary：开放权重安全边界；发布方 model card 的安全结果不能替代下游微调、工具权限、沙箱、输出过滤、审计和副作用治理。
-
-GPT-OSS Evidence Boundary：gpt-oss 证据边界；Artificial Analysis 提供两个候选发现，DataCurve 当前无精确 Agent 行；不能迁移其他 OpenAI/Codex 的评测、参数或训练结论。
+GPT-OSS Evidence Boundary：GPT-OSS 证据边界；模型卡与固定 Harmony 文档支持其公开架构、权重格式和协议事实；整模型 benchmark、部署目标与单组件因果收益属于不同证据，不能互相替代。
 
 ## 2026-09 Claude Opus 4.6
 
@@ -9878,9 +9094,9 @@ Million-Agent RL Environment：Qwen 官方对大规模 Agent RL 环境的发布�
 
 Qwen3.5 Evidence Boundary：Qwen3.5 的结构字段来自官方模型卡/配置，训练规模和 benchmark 多为官方自报；Qwen3.8 的 QSA、Gated Residual、N-gram 和 Muon 不反向迁移。
 
-## 2026-09 GLM-5
+## 2026-09 GLM-5 架构
 
-GLM-5：Z.ai 的 744B total/40B active MoE 模型；公开资料包含 DSA、长周期 Agent、异步 RL 基础设施和 Agentic Engineering 方向。本项目将其标为 Artificial Analysis 单榜锚点，DataCurve 没有精确 Agent 行。
+GLM-5：Z.ai 的 744B total/40B active MoE 模型；公开技术报告与固定配置披露 MoE、MLA、DSA 和长上下文字段。报告正文写 80 层，附录列 3 个 dense +75 个 MoE 主干层，固定配置写 78 个 hidden layers，公开资料没有解释这组计数差异。
 
 DeepSeek Sparse Attention / DSA：先用轻量 indexer 为历史位置打分，再让主 attention 读取 top-k 候选的稀疏注意力路径。`index_topk=2048` 是公开配置字段，不等于所有请求最终只看 2048 个 token；召回率、尾部保留和生产 kernel 仍需核验。
 
@@ -9888,13 +9104,17 @@ Indexer Recall：索引器候选集合包含关键历史位置的比例；必须
 
 Total/Active Parameter Ledger：MoE 中总参数容量与每 token 激活参数的分账；还必须加入 resident weights、shared/router、专家通信、KV/indexer cache、workspace 和并发。
 
+MLA Latent KV：Multi-head Latent Attention 为历史位置保留的低秩键值潜表示；GLM-5 报告称 576 维，固定配置字段可分为 `kv_lora_rank=512` 与 `qk_rope_head_dim=64`。该维度不是完整部署 cache 的字节数。
+
+GLM-5 Layer-Count Evidence Boundary：报告正文的 80、附录表 10 的 3+75 主干层和配置的 78 层来自不同公开字段；无来源解释时应并列报告，不将单独列出的 MTP layer 用作猜测性调和。
+
 slime：Z.ai 将其描述为异步 RL 基础设施；面试时重点追问 rollout/trainer 解耦、policy lag、sample freshness、verifier 队列、版本一致性和失败重试，不能由名称推导完整训练 recipe。
 
 Policy Lag：rollout 轨迹由旧策略生成而 trainer 已更新到新策略时的策略版本差距；异步 RL 中需要通过版本元数据、样本 TTL、重要性修正或丢弃策略控制 off-policy 风险。
 
 Agentic Engineering：从代码生成扩展到规划、编辑、执行、观察、测试、诊断、修复和 artifact 验收的工程闭环；模型输出是提案，权限、执行器和 verifier 仍属于宿主控制面。
 
-GLM-5 Evidence Boundary：GLM-5 有 AA 精确条目、官方模型卡和专属技术报告，但当前 DataCurve 无精确 `mini_swe_agent_glm_5_*` 行；不得迁移 GLM-5.2/5.3 的 Agent 结果，也不得从公开字段补写完整 DSA kernel 或 `slime` recipe。
+GLM-5 Evidence Boundary：固定配置支持公开结构字段，GLM-5 报告支持作者披露的训练阶段与指定任务结果，DeepSeek-V3.2 报告支持一般 DSA 机制；这些来源均不单独证明 GLM-5 的完整 indexer loss、候选召回、生产 kernel、目标硬件表现或跨任务质量保证。`slime`、异步 RL 与 Agentic Engineering 是报告涉及的其他主题，不属于第二十一册第 89 章的架构讲解范围。
 
 ## 2026-09 Gemini 3.5 Flash-Lite
 
@@ -9910,15 +9130,19 @@ Model Card Dependency Boundary：新版本 Model Card 将 architecture、trainin
 
 ## 2026-09 Kimi K2.6
 
-Kimi K2.6：Kimi 的原生多模态 Agent 模型；官方模型卡公开 1T total/32B active、61 层、384 routed experts、top-8、1 shared expert、MLA、256K context、MoonViT 和 native INT4。完整训练 recipe、生产 kernel 和独立技术报告仍待核验。
+Kimi K2.6：Kimi 的原生多模态 MoE/MLA 模型；模型卡公开约 1T total/32B active、61 层、384 routed experts、top-8、1 shared expert、256K context、MoonViT 和 native INT4，并声明与 K2.5 使用相同架构。图像/视频路径具体细节沿 K2.5 技术报告重建，须标明这是版本继承推论；完整 K2.6 训练 recipe 和生产 kernel 仍未由这些资料披露。
 
-Native INT4：原生 4-bit 权重部署路线；K2.6 配置给出 `compressed-tensors`、group size 32 和部分未量化模块。不能用总参数乘 4 bit 直接推导端到端显存，仍需计入 scale、compute dtype、KV/cache、通信和 workspace。
+Native INT4：原生 4-bit 权重部署路线；K2.6 与 K2.7 的固定配置都给出 `compressed-tensors`、group size 32 和显式 ignore patterns，但量化目标及排除项须按各自 revision 读取。不能据此断言全模型权重均为 INT4，也不能推出 runtime compute dtype、checkpoint 大小或端到端显存.
 
-Agent Swarm：由 Agent harness 创建并调度多个领域子 Agent 的并行任务系统。K2.6 博客的 300 sub-agents/4,000 coordinated steps 是系统案例，不是 MoE experts 数量或模型内部推理深度。
+Agent Swarm：由 Agent harness 创建并调度多个领域子 Agent 的并行任务系统。K2.6 模型卡写 300 sub-agents/4,000 coordinated steps；帮助页另用 tool calls 与 steps 描述发布期能力，未定义两种计数是否严格对应。它们是系统层发布方描述，不是 MoE experts 数量或模型内部推理深度。
 
 Preserve Thinking：Kimi API 中保留历史 `reasoning_content` 的多轮状态协议；它用于 interleaved thinking 和 multi-step tool call 的连续性，并带来上下文、缓存和 token 成本，不等于无条件公开完整隐藏思维。
 
 Kimi Vendor Verifier（KVV）：Kimi 随 K2.6 发布的推理实现验收项目；通过参数 pre-flight、视觉、长输出、ToolCall schema 和 Agent coding 检查区分模型能力问题与供应商/后端实现偏差。KVV 结果不是裸模型 benchmark。
+
+## 2026-11 Kimi K2.7 Code
+
+Kimi K2.7 Code：Moonshot 发布的 coding-focused MoE/MLA 模型；固定模型卡/config revision 报告约 1T total、32B active、61 层、384 routed experts/top-8、1 shared、256K context 和 selective native INT4 schema。发布方称其 built upon K2.6，部署指南称与 K2.5/K2.6 同架构；这不证明相同权重、训练配方或推理实现。coding benchmark 与 thinking-token 变化须保留各自评测条件，不能归因于某个架构组件。
 
 ## 2026-09 GPT-5.4 mini/nano
 
@@ -10124,9 +9348,9 @@ MCP SDK Parameter Divergence：MCP SDK 参数差异；Responses API 使用 `allo
 
 Provider Benchmark Boundary：发布方/提供方评测边界；发布方 benchmark、Artificial Analysis 指数和 DataCurve `mini-swe-agent` 结果必须保留各自 provider、任务、effort、harness、环境和 verifier。
 
-Thinker：理解器/思考器；Qwen3-Omni 中负责文本、音频、图像、视频理解、推理及可能的工具/策略接口的 MoE 模块。
+Thinker：理解器/思考器；Qwen3-Omni v1 中处理文本 token、音频和视觉特征并承担多模态理解及文本生成的 MoE 模块。产生工具请求不等于宿主已经执行工具。
 
-Talker：语音生成器；Qwen3-Omni 中利用多模态特征生成流式音频 code，再交给 Code2Wav 生成 waveform 的模块。
+Talker：语音生成器；Qwen3-Omni v1 中生成流式语音 codec 表示的 MoE 模块。报告同时提到多模态特征、历史文本 token、当前流式文本及 Thinker 高层表示；这些表述不完全一致，不能据此断言唯一的张量级文本接口。
 
 ## 2026-09 Claude Sonnet 5.5
 
@@ -10144,13 +9368,13 @@ Terminal-Bench 4.0 Resource Adaptation：Terminal-Bench 4.0 资源自适应；�
 
 Claude Sonnet 5.5 Evidence Boundary：Sonnet 5.5 证据边界；AA 有 canonical 锚点，DataCurve 当前无精确 Agent 行；Anthropic API 文档与 System Card 支持 thinking/tool/safeguard 合同及发布方评测，不支持参数、内部架构、完整训练 recipe、独立复现或生产 SLO 结论。
 
-AuT：Audio Transformer；Qwen3-Omni 的音频编码器，公开约 12.5 Hz 音频 token rate、动态 attention window 和多语言/音频理解训练路线。
+AuT：Audio Transformer；Qwen3-Omni v1 使用 encoder 将输入音频编码为表示，报告给出约 12.5 Hz/80 ms；Qwen3.5-Omni v2 描述四个 Conv2D 块总计 16 倍下采样，输出约 6.25 Hz/160 ms。两版数字都是表示粒度，不代表端到端首包延迟。
 
-TM-RoPE：Temporal/Height/Width Rotary Position Embedding；把时间、高度、宽度拆成位置维度，并将音频/视频真实 timestamp 对齐到约 80 ms 时间栅格的多模态位置机制。
+TM-RoPE：Temporal/Height/Width Rotary Position Embedding；将多模态位置拆为时间、高度、宽度线索。Qwen3-Omni v1 的音频位置约按 80 ms 粒度组织；Qwen3.5-Omni v2 以约 160 ms 为音频 temporal ID 粒度，并让视频 ID 按实际 timestamp 动态对齐，同时在视频 temporal patch 前加入秒数文本。报告未披露可通用复写的毫秒取整规则；timestamp 是输入锚点，不是检索器或正确性保证。
 
 Residual Codebook：残差码本；RVQ 音频 codec 中在首码本之后表达剩余重建误差的多个 codebook。
 
-Talker MTP：Talker Multi-Token Prediction；首码本使用自回归预测，其他 residual codebooks 由 MTP 预测，以减少码本维度的串行深度。
+Talker MTP：Talker Multi-Token Prediction；第零码本沿 Talker 的逐帧自回归主路径生成；报告将 MTP 描述为以固定步数自回归方式预测残差码本的 dense Transformer，不能简写成一次性并行输出所有残差码本。
 
 Code2Wav：从音频 code 到 waveform 的声码器路径；Qwen3-Omni 报告描述为轻量 causal ConvNet，不能与文本 token 解码器混写。
 
@@ -10160,29 +9384,31 @@ First Packet Latency：首包延迟；从请求开始到首个音频/视频 pack
 
 Multimodal Timestamp Alignment：多模态时间戳对齐；把音频、视频事件映射到同一时间轴，需和采样、丢帧、chunk overlap、缓存和回放策略一起验收。
 
-## 2026-09 K2 Horizon 3.7B
+## 2026-11 K2-Horizon-3.7B：Dense sibling 与参数口径
 
-K2HorizonForCausalLM：K2 Horizon 3.7B 当前固定 revision 的 causal language model 类名；与旧 `APPENDIX.md` 中的 `XllmForCausalLM` 不同，当前 config/migration 口径为 BF16。
+K2HorizonForCausalLM：K2-Horizon 3.7B 固定配置中的 causal language model 类名；本章使用的配置 revision 为 364e884e27fad049a325b9246902a28d25f2da11。
 
-Dense K2 Horizon 对照：36 层、32Q/8KV GQA、524K position、`num_experts=0`、`mova_num_experts=0` 的 3.7B 路径；用于和 36B/A4B 的 MoVA/FFN 双路由比较，不是 36B 的简单缩小版。
+Dense K2-Horizon sibling：36 层、32Q/8KV GQA、Grouped RMSNorm、dense FFN、无 MoE/MoVA router 的 3.7B 路径；IFM 报告列为 5.058B total、3.775B backbone/active。它是同家族 dense 模型，不是 36B-A4B 的 matched dense baseline。
 
-RL Expert Merge：训练阶段把 Math、Code、STEM-Code 等 RL 分支合并为统一 checkpoint 的过程；3.7B 模型卡描述 self-attention 使用 ISO merge、其他权重使用 RAM，不能等同于 forward-time MoE routing。
+Matched Dense Comparator：与稀疏模型作受控训练比较的 dense checkpoint。IFM K2-Horizon 报告中的 36B-A4B 主要 dense 对照是 32B；模型之间仍有多项架构差异，不能把结果解释为 MoVA 单项因果消融。
 
-Artifact Migration Manifest：记录模型 artifact 从 source model type 到 target model type 的复制/登记清单；K2 3.7B 当前证据为 `k2_aurora -> k2_horizon`、`K2HorizonForCausalLM`、BF16、36 shards/327 tensors、`weights_reencoded=false`，不等于重新训练或所有后端等价。
+RL Expert Merge：训练阶段把若干 RL 分支合并为统一 checkpoint 的过程；它与 36B-A4B 的 forward-time MoVA/FFN token routing 不是同一机制。此术语保留于 3.7B 训练材料，非第 82 章的架构对照重点。
+
+Artifact Migration Manifest：记录模型 artifact 从 source model type 到 target model type 的复制/登记清单；它能说明 artifact 迁移信息，不等于重新训练或所有后端行为等价。此类服务/迁移证据不作为第 82 章架构结论。
 
 Parameter Ledger Conflict：同一模型不同 revision/文档出现 core、embedding、dtype 或模型类不一致时的参数账本冲突；应按 revision、core/embedding、存储字节和 dtype 分栏，不能强行选一个总参数数字。
 
-## 2026-09 Qwen3-VL-235B-A22B
+## Qwen3-VL
 
 Qwen3-VL-235B-A22B：由 Artificial Analysis 发现的 Qwen3-VL 视觉语言模型锚点；instruct/reasoning/Thinking 是同一基础模型的配置或 artifact，不应重复计数。AA 页面约为 235B total/22B active、262K context；DataCurve 当前没有精确 Qwen3-VL Agent 行。
 
 Qwen3VLMoeForConditionalGeneration：Qwen3-VL 当前 HF config 的模型类名；不能仅凭类名推导完整权重、生产 kernel 或硬件性能。
 
-Interleaved-MRoPE：交错多模态旋转位置编码；将 temporal、height、width 三轴对应的 rotary frequency 在低频和高频中交错分配，用于缓解长视频频谱偏置；不是 1M context 证明，也不是视频检索算法。
+Interleaved-MRoPE：交错多模态旋转位置编码；将 temporal、height、width 三轴对应的 rotary frequency 交错分配，使每轴都覆盖低频与高频；设计意图是缓解原始分组的频谱不平衡，不等于 1M context 证明或视频检索算法，报告也没有单独隔离该组件的消融。
 
-DeepStack：从视觉 encoder 的多个中间层提取特征，经专用 merger 后以 residual 注入语言模型早期层的视觉信息流机制。Qwen3-VL config 的公开层索引为 `[8,16,24]`；不增加额外视觉 token 长度，但会增加投影/激活计算。
+DeepStack：从视觉 encoder 的三个中间层提取特征，经专用 merger 后以 residual 加到语言模型最初三层对应 hidden states 的视觉信息流机制。Qwen3-VL 技术报告未列出中间视觉层的确切层索引；注入不增加视觉 token 序列长度，但仍增加投影与激活计算。
 
-Video Timestamp：视频时间 patch 前加入 `<3.0 seconds>` 或 HMS 形式的显式时间锚点；它帮助模型引用真实时间，不代替采样率、frame index、丢帧检测和 chunk replay。
+Video Timestamp：在视频 temporal patch 前加入如 `<3.0 seconds>` 的可读时间文本，并使用秒数与 HMS 格式；它提供显式时间锚点，但不保证时间定位正确，也不代替采样、时间元数据校验或丢帧处理。
 
 Square-root Normalized Per-token Loss：按数据源 token 统计做平方根归一化后再聚合的损失账本，用于平衡 text-only 与 multimodal 数据贡献；不等于完整优化器或训练 recipe。
 
@@ -10314,7 +9540,7 @@ Orphan Tool Call：孤儿工具调用；compaction 或重放后只剩 call 没�
 
 Local Protocol Toy：本地协议教学实验；用合成数据验证状态机、序列化或门禁的内部一致性，不能替代官方实现、完整权重、目标硬件、真实 API 或生产 SLO 证据。
 
-Gemini 4 Argon：Google 2026-09 公告的 frontier model；当前以 AA 单榜 + Google 发布方资料记录，1M 输出上限和评测结果不等于独立工程验收。
+Gemini 4 Argon：Google DeepMind 于 2026-10 发布的 Gemini 4 模型。模型卡披露其为稀疏 MoE Transformer，列出文本、图像、音频、视频输入与最高约 1M 的输入输出合计上下文；专家配置、多模态编码/融合路径和完整训练配方未公开。
 
 Publisher-Reported Result：发布方报告结果；必须绑定任务集、harness、工具、预算、verifier 和分母，不能直接写成裸模型能力。
 

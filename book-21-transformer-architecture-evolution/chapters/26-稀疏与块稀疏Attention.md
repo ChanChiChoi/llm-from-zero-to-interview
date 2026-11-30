@@ -34,7 +34,7 @@ B_{uv}=
 
 MInference 展示了一种分开的流程：先离线为不同 attention head 选择 pattern，再针对当前输入在线生成稀疏索引，最后运行相应的稀疏 kernel。对 block-sparse head，论文用聚合后的 query/key 表示估计哪些块更重要；这个估计用于选块，主 attention 仍在选中块的原始 token 上计算。[MInference 论文](https://arxiv.org/abs/2407.02490)
 
-稀疏性也可以在训练中形成。Native Sparse Attention（NSA）把层级压缩、选择和局部路径组合为可训练的稀疏结构，并围绕硬件执行设计计算。[NSA，ACL 2025](https://aclanthology.org/2025.acl-long.1126/) 这和给一个已有 dense 模型临时加上推理时路由，不是同一训练契约。第十九章负责 pattern 的信息路径概念；第八十九章负责 GLM-5/GLM-5.3 DSA 的配置与模型实现，本章只解释 block 路由的通用结构。
+稀疏性也可以在训练中形成。Native Sparse Attention（NSA）把层级压缩、选择和局部路径组合为可训练的稀疏结构，并围绕硬件执行设计计算。[NSA，ACL 2025](https://aclanthology.org/2025.acl-long.1126/) 这和给一个已有 dense 模型临时加上推理时路由，不是同一训练契约。第十九章负责 pattern 的信息路径概念；第八十九章负责 GLM-5 的 DSA 配置、架构和报告证据，本章只解释 block 路由的通用结构。
 
 ## 26.4 Router 的成本与稀疏输出的边界
 

@@ -48,7 +48,7 @@
 | 19 | 资深大模型工程师实战宝典 | 汇总真实工程中的坑、事故、排查路径、架构取舍和资深表达方式。适合从“会做 demo”升级到“能负责生产系统”的读者。 | [`book-19-practitioner-playbook/`](book-19-practitioner-playbook/) |
 | 20 | Agent Harness、Coding Agent Runtime 与智能体工程框架 | 聚焦 coding agent、harness、runtime、sandbox、任务编排、评估框架和工程约束。适合想理解 Claude Code、OpenCode、Codex 类系统背后工程设计的读者。 | [`book-20-agent-harness-runtime/`](book-20-agent-harness-runtime/) |
 | 21 | Transformer 架构详解、升级变种与未来架构演进 | 系统梳理 Transformer 结构、长上下文、MoE、Mamba、SSM、RWKV、RetNet、Hyena、Linear Attention 和混合架构。适合想深入模型架构演进的读者。 | [`book-21-transformer-architecture-evolution/`](book-21-transformer-architecture-evolution/) |
-| 22 | Function Calling、MCP、A2A、Skill 与工具协议生态 | 聚焦工具 schema、工具注册、MCP server、跨 Agent 协议、插件/Skill 生态、权限安全和协议层系统设计。适合关注工具协议和 Agent 生态的读者。 | [`book-22-tool-protocol-ecosystem/`](book-22-tool-protocol-ecosystem/) |
+| 22 | 工具协议与能力生态 | 聚焦模型到工具的调用合同、能力发现、MCP/A2A、Skill/Plugin/Connector 形态，以及跨层治理、评测和平台设计；Runtime 执行与统计评估分别与第二十册、第七册分工。 | [`book-22-tool-protocol-ecosystem/`](book-22-tool-protocol-ecosystem/) |
 | 23 | AI Infra、大模型基础设施与平台工程 | 覆盖 GPU 集群、网络、存储、调度、训练平台、推理平台、数据平台、实验平台、可观测性和成本治理。适合准备 AI Infra 和平台工程方向。 | [`book-23-ai-infra/`](book-23-ai-infra/) |
 | 24 | 大模型推理框架与 Serving Engine 实战 | 从 0 实现推理框架，并系统学习 vLLM、SGLang、PagedAttention、continuous batching、KV Cache 管理和 PD 分离。适合想深入 LLM serving engine 的读者。 | [`book-24-llm-inference-engine/`](book-24-llm-inference-engine/) |
 

@@ -1,12 +1,23 @@
 # 第八章：并行推理与多 GPU 服务
 
-当模型权重超过单卡显存时，多 GPU 是容量问题的解决方案；当单卡已经能装下模型但 QPS、尾延迟或故障冗余不达标时，多 GPU 又可能是服务编排问题的解决方案。这两个目标经常被混在一起：把八张卡放进同一个进程组，可能让一个模型跑起来，却不一定比四张卡两个副本更快、更便宜或更可靠。
+先看一个部署问题：一台机器有 8 张 80 GiB GPU，要服务一个 70B（约 700 亿参数）模型。按半精度权重（FP16/BF16，每参数按 2 字节估算），权重本身约需 130 GiB，单卡放不下；具体账本会在 §1.1 展开。团队还要考虑每个副本同时承受 24 条活动请求，其中 19 条约 4K token、5 条约 32K token；短请求要求首 token 延迟低，单个服务组故障时也不能让全部服务一起中断。这里的负载和目标是教学假设，不是性能实测。
 
-初学者可以先把并行方式理解为四种切法。Tensor Parallel（TP）把一层里的矩阵或 head 切开，多个 GPU 一起完成同一层；Pipeline Parallel（PP）把不同层放到不同 stage，请求依次经过这些 stage；Expert Parallel（EP）把 MoE 的 expert 分散，token 通过 router 在 GPU 之间移动；多副本则不切一个模型，而是复制完整的执行组，让不同请求进入不同副本。
+先比较两个部署方式：每 4 张卡组成一个可独立接收请求的服务组，共部署两组；或者 8 张卡组成一个服务组。前者有两个队列和两个故障单元，后者把更多 GPU 交给同一个服务组。若模型把 token 路由到不同专家模块，还要考虑专家分散后 token 怎样跨卡移动；若长 prompt 持续影响输出生成，还要考虑把输入处理和逐 token 生成放到不同资源池。问题不只是“用几张卡”，而是模型、请求和状态分别由谁处理。
 
-专家需要把问题再拆成四个维度：切分对象是什么，通信发生在哪里，请求的 KV/latent state 归谁，故障时要牺牲什么。TP 可能每层通信，PP 可能每个 stage 传 activation，EP 可能每层 all-to-all，多副本主要付出权重复制和路由成本。没有通信拓扑、请求长度分布和 SLO，单独讨论“TP 还是 PP 更好”没有稳定答案。
+这几种分工各有名字。Tensor Parallel（TP，张量并行）把一层里的矩阵或 head 切开，多个 GPU 一起完成同一层；Pipeline Parallel（PP，流水线并行）把不同层放到不同 stage（阶段），请求依次经过这些阶段；Expert Parallel（EP，专家并行）把混合专家模型（Mixture of Experts，MoE）中的 expert（专家子网络）分散，token 通过 router（路由器）在 GPU 之间移动；多副本不切一个模型，而是复制完整执行组，让不同请求进入不同副本。Prefill 是一次处理输入 prompt，Decode 是逐 token 生成输出。
 
-本章先解释推理并行与训练并行的目标差异，再按权重、KV Cache、activation、通信和副本容量建立账本，分别展开 TP、PP、EP、多副本、负载均衡、跨节点通信、状态迁移和故障恢复。代码 demo 使用 toy 数字比较容量和通信诊断，不能替代目标 GPU 上的 NCCL trace、kernel profiler 和真实 workload 压测。
+选型时要回答四个实际问题：切分对象是什么，通信发生在哪里，请求的 KV Cache（生成时保留的注意力状态）或其他 latent state 归谁，故障时会影响哪些请求。TP 可能每层通信，PP 会在 stage 边界传中间结果（activation），EP 需要在 rank（并行组中的参与进程，通常对应一张 GPU）之间分发 token 并收回 expert 结果，常用的 all-to-all 可以理解为各 rank 按目的地互相交换数据；多副本主要付出权重复制和路由成本。没有通信拓扑、请求长度分布和服务目标，单独讨论“TP 还是 PP 更好”没有稳定答案。
+
+本章会沿着这台机器上的部署决策，先算权重和 KV 能否放下，再追踪 TP、PP、EP、多副本和负载均衡怎样处理同一批请求，最后检查跨节点通信、状态迁移和故障恢复。这里的 QPS 指每秒请求数；TTFT 是请求到首个输出 token 的时间，TPOT 是相邻输出 token 的平均间隔。代码 demo 使用 toy 数字帮助读者检查容量和通信账本，不替代目标 GPU 上的 NCCL trace、kernel profiler 和真实 workload 压测。
+
+| 先回答的问题 | 本章会用到的证据 |
+| --- | --- |
+| 单卡、四卡或八卡分别能不能放下？ | 权重、KV state、运行余量的逐卡账本 |
+| 该用一个八卡组，还是两个四卡副本？ | TP/PP 通信路径、独立队列与故障域 |
+| 请求应该送到哪个副本？ | prompt、活动序列、KV 占用和排队状态 |
+| 多卡组失效后怎样恢复？ | 请求状态 owner、输出 cursor、重算或迁移路径 |
+
+后文的矩阵切分、专家路由、stage 流水和状态迁移是这同一个部署决策的局部放大图；第 14 节再把这些账放回一起，比较候选方案并说明还要测什么。
 
 ## 本章资料边界
 
@@ -18,7 +29,7 @@
 
 | 维度 | 训练并行常问 | 推理并行常问 |
 | --- | --- | --- |
-| 目标 | 收敛时间、训练吞吐、扩展效率 | TTFT、TPOT、goodput、容量和成本 |
+| 目标 | 收敛时间、训练吞吐、扩展效率 | TTFT、TPOT、满足服务目标的有效吞吐（goodput）、容量和成本 |
 | 状态 | 权重、梯度、优化器、checkpoint | 权重、KV/latent state、请求事件 |
 | 通信 | 梯度同步、激活传输、参数分片 | 层内 collective、stage activation、expert all-to-all、state 迁移 |
 | 调度 | micro-batch 和 pipeline bubble | 变长请求、continuous batching、取消、抢占和优先级 |
@@ -32,7 +43,7 @@
 
 ### 1.1 容量约束
 
-单卡需要同时容纳权重、活动请求的 KV/latent state、激活、通信 buffer、CUDA graph/workspace 和 allocator 余量。一个粗略的容量不等式是：
+先用贯穿案例做最简单的判断：$70$B 参数、每参数 $2$ 字节的权重约占 $130.4\ \mathrm{GiB}$，已经大于一张 $80\ \mathrm{GiB}$ GPU；还没给活动请求的 KV/latent state、激活、通信 buffer、CUDA graph/workspace 和 allocator 余量留空间。因此单卡方案首先在权重这一项就失败。一般情况下，单卡或单 rank 的容量账本应写成：
 
 ~~~math
 M_{\mathrm{weight}}
@@ -43,7 +54,7 @@ M_{\mathrm{weight}}
 \qquad 0<\rho<1.
 ~~~
 
-$M_{\mathrm{weight}}$ 是本 rank 实际持有的权重和元数据，$M_{\mathrm{state}}$ 是 KV/latent/递归 state，$M_{\mathrm{buffer}}$ 是临时空间，$M_{\mathrm{gpu}}$ 是显存容量，\rho 是为碎片、突发和故障恢复留下的比例。它是容量账本，不是一个内部总开关：即使不等式成立，也可能因为 kernel、通信、P99 或协议不兼容而不适合上线。
+$M_{\mathrm{weight}}$ 是本 rank 实际持有的权重和元数据，$M_{\mathrm{state}}$ 是 KV/latent/递归 state，$M_{\mathrm{buffer}}$ 是临时空间，$M_{\mathrm{gpu}}$ 是显存容量，$\rho$ 是允许使用的显存比例；剩下的 $1-\rho$ 才是给碎片、突发和其他临时需求留出的余量。它是容量账本，不是一个内部总开关：即使不等式成立，也可能因为 kernel、通信、尾延迟（P99，即 99 百分位延迟）或协议不兼容而不适合上线。
 
 容量不足时有几条路线：量化权重或 KV，减少上下文/并发，使用 TP/PP/EP 分片，换更大显存 GPU，或者将模型拆成多个服务阶段。选型时要说明减少的是哪一本账；例如 TP 分摊权重和某些状态，量化减少每元素 bytes，PP 分摊层，副本不会减少单副本容量。
 
@@ -56,7 +67,7 @@ $M_{\mathrm{weight}}$ 是本 rank 实际持有的权重和元数据，$M_{\mathr
 | 现象 | 第一判断 | 可能路线 |
 | --- | --- | --- |
 | 权重或 KV 放不下 | 容量问题 | 量化、TP、PP、EP、缩短上下文 |
-| 单副本 P99 很高 | kernel/通信/调度问题 | profiling、batch、TP 拓扑、chunked prefill |
+| 单副本 P99（99 百分位延迟）很高 | kernel/通信/调度问题 | profiling、batch、TP 拓扑、chunked prefill |
 | 单副本吞吐不足但延迟可接受 | 水平容量问题 | 增加副本、token-aware routing |
 | 某 rank 或某 expert 长尾 | 负载/拓扑问题 | 重分片、路由均衡、节点内通信 |
 | 故障后请求重复或丢状态 | 状态契约问题 | 重算、迁移或副本内恢复设计 |
@@ -69,7 +80,7 @@ $M_{\mathrm{weight}}$ 是本 rank 实际持有的权重和元数据，$M_{\mathr
 M_{w}=70\times10^9\times2/2^{30}\approx130.39\ \mathrm{GiB}.
 ~~~
 
-一张 80 GiB 卡放不下这份权重。把它复制到八张单卡副本只会得到八份各自仍需约 130.39 GiB 的模型，并不会把一份模型摊薄。若用 $\mathrm{TP}=4$ 均分可切权重，每卡的理想权重份额约为 130.39/4=32.60 GiB；真实布局还会有未切分权重、元数据、通信缓冲和运行时工作区，所以这个数只是下界。这个算例回答的是“模型能否放下”，还没回答并发状态是否能放下。
+一张 $80\ \mathrm{GiB}$ 卡放不下这份权重。把它复制到八张单卡副本只会得到八份各自仍需约 $130.39\ \mathrm{GiB}$ 的模型，并不会把一份模型摊薄。若用 $\mathrm{TP}=4$ 均分可切权重，每卡的理想权重份额约为 $130.39/4=32.60\ \mathrm{GiB}$；真实布局还会有未切分权重、元数据、通信缓冲和运行时工作区，所以这个数只是下界。这个算例回答的是“模型能否放下”，还没回答并发状态是否能放下。
 
 再看活动 KV。假设一个标准全注意力模型有 80 层、8 个 KV head、head dimension 为 128、BF16 KV，每个请求已有 4096 个 token，则 K、V 两份状态的字节数为：
 
@@ -80,13 +91,13 @@ M_{\mathrm{kv}}
 \approx1.25\ \mathrm{GiB}.
 ~~~
 
-24 条同长度活动请求约需 24×1.25=30 GiB。于是“权重 TP 后每卡约 32.6 GiB”并不表示每卡只需 32.6 GiB；KV、临时 buffer、显存碎片和突发余量也要进入同一张 rank 级账本。若这些状态已能放下，但队列仍超出 TTFT 或 goodput 目标，继续把单副本扩大到更多 rank 未必合算，复制已能独立服务的执行组可能更直接。先找出不等式中最紧的一项，才知道应该切模型、切请求阶段，还是增加副本。
+24 条同长度活动请求约需 $24\times1.25=30\ \mathrm{GiB}$。于是“权重 TP 后每卡约 $32.6\ \mathrm{GiB}$”并不表示每卡只需这么多；KV、临时 buffer、显存碎片和突发余量也要进入同一张 rank 级账本。若这些状态已能放下，但队列仍超出 TTFT 或 goodput 目标，继续把单副本扩大到更多 rank 未必合算，复制已能独立服务的执行组可能更直接。先找出不等式中最紧的一项，才知道应该切模型、切请求阶段，还是增加副本。
 
-改变上下文长度会迅速改变这张账。全注意力 KV 与 token 数近似线性：把 4096 token 增至 8192，24 条请求的 KV 从 30 GiB 增至约 60 GiB；在理想 $\mathrm{TP}=4$ 下，每卡约有 32.60 GiB 权重+15 GiB KV+8 GiB reserve=55.60 GiB。若同一组 24 条请求都达到 32,768 token，KV 总量约为 30×8=240 GiB，$\mathrm{TP}=4$ 每卡约 32.60+60+8=100.60 GiB，已经超过 80 GiB；$\mathrm{TP}=8$ 的均匀估算约为 16.30+30+8=54.30 GiB。这个结果不是“TP8 一定可用”：它假设 KV head 正好分片且无额外复制，真实 attention layout、workspace 和并发形状仍需复核。它只展示部署输入从 4K 改成 32K 后，首要瓶颈可能从权重转为活动 KV。
+改变上下文长度会迅速改变这张账。全注意力 KV 与 token 数近似线性：把 $4{,}096$ token 增至 $8{,}192$，24 条请求的 KV 从 $30\ \mathrm{GiB}$ 增至约 $60\ \mathrm{GiB}$；在理想 $\mathrm{TP}=4$ 下，每卡约有 $32.60+15+8=55.60\ \mathrm{GiB}$ 权重、KV 与 reserve。若同一组 24 条请求都达到 $32{,}768$ token，KV 总量约为 $30\times8=240\ \mathrm{GiB}$，$\mathrm{TP}=4$ 每卡约 $32.60+60+8=100.60\ \mathrm{GiB}$，已经超过 $80\ \mathrm{GiB}$；$\mathrm{TP}=8$ 的均匀估算约为 $16.30+30+8=54.30\ \mathrm{GiB}$。这个结果不是“TP8 一定可用”：它假设 KV head 正好分片且无额外复制，真实 attention layout、workspace 和并发形状仍需复核。它只展示部署输入从 4K 改成 32K 后，首要瓶颈可能从权重转为活动 KV。
 
 把路线串起来，可以按“先容量、再关键路径、再服务隔离”判断。权重或活动状态超出单卡预算时，先比较量化、TP/PP/EP 和上下文限制；模型能放下但单请求一层的计算太慢时，才看同机 TP 是否减少该层时间；单请求延迟可接受而队列和请求吞吐不达标时，比较加副本与调度；Prefill 长 prompt 持续打断 Decode、而完整状态又能负担跨池移动时，再把 P/D 当成资源池切分候选。它们不是同一层次的“并行度旋钮”：模型分片回答每个请求如何共同执行，副本回答多少请求可独立推进，P/D 解耦回答同一请求的两个阶段由哪些资源服务。
 
-推理时间上的同步代价还会随输出长度重复出现。假设一个模型 80 层、每个 decode iteration 有两次层内 collective，则每轮生成需要经过约 160 个依赖 collective 的层内位置；一个输出 256 token 的请求可能在 token loop 中多次经过这条路径。这个 160 只是架构示例，不意味着所有 runtime 都恰好调用 160 个独立通信 kernel，因为 fused kernel、算子实现和模型结构会改变调用数。它说明为什么训练时能接受的批量通信方案不一定适合 decode：服务的下一个 token 必须等本轮依赖层的计算和通信完成，通信尾部会反复进入用户路径。
+推理时间上的同步代价还会随输出长度重复出现。假设模型有 $80$ 层、每个 decode iteration 有两次层内 collective，则每轮生成要经过约 $80\times2=160$ 个依赖 collective 的层内位置；一个输出 $256$ token 的请求可能在 token loop 中多次经过这条路径。这个 $160$ 只是架构示例，不意味着所有 runtime 都恰好调用 $160$ 个独立通信 kernel，因为 fused kernel、算子实现和模型结构会改变调用数。它说明为什么训练时能接受的批量通信方案不一定适合 decode：服务的下一个 token 必须等本轮依赖层的计算和通信完成，通信尾部会反复进入用户路径。
 
 因此压测输入不能只写“并发 24”。至少要带上 prompt 与 output 长度联合分布、到达间隔、停止比例、prefix-cache 命中、租户权重和 TTFT/TPOT 门槛。两个服务都以 40 请求/s 进入时，若一组平均输入 4K、输出 256，另一组输入 512、输出 4K，前者更容易压 Prefill/KV，后者更容易长期占住 Decode slot；同一 QPS 不代表同一 GPU 需求。第 2 章的服务指标和第 6 章的调度 trace 为这里的布局比较提供输入，若沿用一个平均长度替代联合分布，选出的 TP、PP 或副本数可能在另一组请求上直接失效。
 
@@ -94,7 +105,16 @@ M_{\mathrm{kv}}
 
 Tensor Parallel 把同一层的大矩阵、attention head 或相关 hidden 维度切到多个 rank。它不是简单地“每张卡跑一遍模型”，而是让 rank 在一次 forward 内共同完成一个逻辑层。
 
-对线性层 $Y=XW$，列并行可以写成：
+先沿一个小型矩阵看 rank 实际拿到什么。设输入矩阵 $X$ 的形状是 $4\times8$，权重矩阵 $W$ 的形状是 $8\times16$，目标输出 $Y=XW$ 的形状是 $4\times16$；现在用 $4$ 个 rank 完成这一个线性层。
+
+| 切分方式 | 每个 rank 持有什么、算出什么 | rank 之间要做什么 |
+| --- | --- | --- |
+| 按输出维切（列并行） | 每个 rank 持有 $8\times4$ 的权重切片，算出一个 $4\times4$ 输出切片 | 按输出维拼成 $4\times16$；若下一层能直接接收分片，可能延后完整拼接 |
+| 按输入维切（行并行） | 每个 rank 持有 $2\times16$ 权重切片和对应的 $4\times2$ 输入切片，算出一个 $4\times16$ 部分和 | 对四份同形状的部分和逐元素求和，得到完整 $4\times16$ 输出 |
+
+因此，“切矩阵”还不够说明通信：列切分产生不同位置的输出，行切分产生对同一输出位置的部分贡献。先看清输出如何拼接或相加，再把这种局部过程写成一般形式。
+
+若共有 $g$ 个 rank，对线性层 $Y=XW$，列并行可以写成：
 
 ~~~math
 W=[W_{1},\ldots,W_{g}],
@@ -156,19 +176,28 @@ $V_{\mathrm{comm}}$ 是实际 collective 搬运的字节数，$B_{\mathrm{link}}
 
 TP 更适合同一节点内有 NVLink/NVSwitch 等高速互联、模型层内矩阵足够大且单卡容量确实不足的场景。它的代价是每层通信、rank 同步和故障域扩大：一个 rank 退出，整个 TP group 往往都要摘除。选择 TP 时要同时报告每 rank 显存、collective 时间占比、节点内/跨节点链路和副本数量。
 
-用一个小矩阵可以看清两种切分各自交付什么。令输入 X 的 shape 为 4×8，权重 W 的 shape 为 8×16，输出 $Y=XW$ 的 shape 为 4×16。按输出维做 $\mathrm{TP}=4$ 列切分时，每个 rank 持有 8×4 的 $W_{i}$，独立得到 4×4 的 $Y_{i}$，最后沿输出维拼接；四个 rank 一起覆盖原来的 4×8 与 8×16 运算。若按输入维做行切分，每个 rank 持有 2×16 的 $W_{i}$ 和相应的 4×2 输入片段 $X_{i}$，各自产生 4×16 的部分和，必须在 rank 间求和才能得到完整 Y。行切分的结果不是把四份输出拼起来，而是归约部分和；把这两类 collective 角色混为一谈，会误读张量布局和通信量。
+这个 toy 矩阵里，总计有 $4\times8\times16=512$ 个乘加位置；均匀分成四片时，每 rank 处理 $128$ 个位置。并行不意味着一次前向就精确快四倍：同步、未切分算子、kernel 效率和通信都会占时间。生产模型的矩阵大得多，但判断仍是比较“本地少算了多少”与“把多少张量放进通信路径”。对小 batch、短生成或小矩阵，通信与 kernel launch 占比可能更显眼；对大矩阵和足够大的 batch，计算才更容易摊薄固定通信成本。
 
-这个 toy 矩阵里，总计有 4×8×16=512 个乘加位置；均匀分成四片时，每 rank 处理 128 个位置。并行并不意味着一次前向就精确快四倍：输入广播、部分和归约、同步、未切分算子和 kernel 效率都会占时间。生产模型的矩阵大得多，但决策逻辑相同：并行组要比较“减少了多少本地计算或权重”与“把多少张量放入通信路径”。对小 batch、短生成或小矩阵，通信与 kernel launch 占比可能比计算更显眼；对大矩阵和足够大的 batch，计算才更容易摊薄固定通信成本。
-
-再用 24 条活动 sequence、hidden size 8192、BF16 activation 估一层 collective 的本地输入张量：24×8192×2=393,216 bytes，约 0.375 MiB。若每个 decoder block 两次 collective、共 80 层，则每 rank 每个 decode iteration 接触到的逻辑输入 payload 是 0.375×2×80=60 MiB。它不等于网络收发的 fabric bytes：AllReduce 的算法可能让每个 rank 多轮发送和接收，AllGather、ReduceScatter 的 payload 关系也不同，消息还可能与计算重叠。这个推演的用途是确定要 profile 哪些操作和 rank，而不是从 60 MiB 直接换算延迟。
+再用 $24$ 条活动 sequence、hidden size $8{,}192$、BF16 activation 估一层 collective 的本地输入张量：$24\times8{,}192\times2=393{,}216$ bytes，约 $0.375\ \mathrm{MiB}$。若每个 decoder block 有两次 collective、共 $80$ 层，则每 rank 每个 decode iteration 接触到的逻辑输入 payload 是 $0.375\times2\times80=60\ \mathrm{MiB}$。它不等于网络收发的 fabric bytes：AllReduce 的算法可能让每个 rank 多轮发送和接收，AllGather、ReduceScatter 的 payload 关系也不同，消息还可能与计算重叠。这个推演的用途是确定要 profile 哪些操作和 rank，而不是从 $60\ \mathrm{MiB}$ 直接换算延迟。
 
 KV head 的分片同样要从实际模型配置读起。若模型有 8 个 KV head 且 $\mathrm{TP}=4$，某些布局可以让每 rank 持有 2 个 head；若 $\mathrm{TP}=16$，则不能简单说每 rank 都持有半个 head。runtime 可能复制 KV head、改变并行维度或采用不同 cache layout。GQA/MQA 让 KV head 少于 query head，因此权重切分比例和 KV 切分比例也可能不同。开始估算前应先固定模型 revision、attention 类型、TP group 与 runtime 版本，再查看每 rank 的实际分配或配置说明。
 
-所以 TP 不能只用“单卡算力乘 rank 数”来评价。对同一 workload 至少要测 $\mathrm{TP}=1$ 的单 rank 基线与同节点 TP 候选，并记录 batch/序列长度、每层 collective 次数和耗时、有效带宽、每 rank 内存、TPOT 尾部及 group 故障恢复。如果吞吐提高来自更大 batch，却使单请求尾延迟越过 SLO，应报告为另一种取舍；如果容量满足但 collective 已占 decode 关键路径，继续加 TP 可能反而降低每个成功请求的效率。
+所以 TP 不能只用“单卡算力乘 rank 数”来评价。对同一 workload 至少要测 $\mathrm{TP}=1$ 的单 rank 基线与同节点 TP 候选，并记录 batch/序列长度、每层 collective 次数和耗时、有效带宽、每 rank 内存、TPOT 尾部及 group 故障恢复。如果吞吐提高来自更大 batch，却使单请求尾延迟越过服务等级目标（SLO），应报告为另一种取舍；如果容量满足但 collective 已占 decode 关键路径，继续加 TP 可能反而降低每个成功请求的效率。
 
 ## 3. Pipeline Parallel 推理
 
-Pipeline Parallel 按层把模型切成多个 stage。比如 stage 0 持有前半层，stage 1 持有后半层；一个请求的 hidden activation 依次经过这些 stage。若 stage 数为 $g_{\mathrm{pp}}$，层数为 L，均匀切分时：
+Pipeline Parallel 按层把模型切成多个 stage。比如 stage 0 持有前半层，stage 1 持有后半层；一个请求的 hidden activation 依次经过这些 stage。要估算均匀切分时每个 stage 的层数，可从 stage 数 $g_{\mathrm{pp}}$ 和总层数 L 开始：
+
+先把一条请求沿 stage 走一遍。为便于说明，假设 80 层模型平均分成两个 stage：stage 0 执行前 40 层，stage 1 执行后 40 层。每个 stage 保存自己负责层的权重和该请求对应的 KV；stage 0 把中间 hidden activation 交给 stage 1，最后一个 stage 产出 logits 并选出下一个 token。Decode 的下一轮仍要让这个新 token 依次经过两个 stage。
+
+| 位置 | 本地常驻内容 | 这一轮接收与交付 |
+| --- | --- | --- |
+| stage 0 | 前 40 层权重及这些层对应的请求 KV | 接收请求输入，计算前半段，发送 hidden activation |
+| stage 1 | 后 40 层权重及这些层对应的请求 KV | 接收 activation，计算后半段，交付 logits/下一 token |
+
+这条路径显示了 PP 与 TP 的不同：PP 按模型深度分工，activation 在 stage 边界前进；一个请求要依次经过各 stage。具体模型的 embedding、norm、lm_head 和 MoE 层可能按不同规则放置，表格只描画普通 decoder block 的主路径。
+
+均匀分配的层数可近似为：
 
 ~~~math
 L_{\mathrm{stage},s}
@@ -226,7 +255,7 @@ PP 适合层数多、权重按层分割能解决容量、同一 stage 间通信�
 
 每个方案都要记录 gpus_per_replica、replica 数、单卡权重/状态峰值、collective 或 activation 传输时间、P95/P99 和故障恢复时间。理论上能放下只是必要条件，不是选型结论。
 
-可以用一组明确标为教学假设的 stage 时间理解“单请求延迟”和“多请求吞吐”为什么会给 PP 不同评价。假设 $\mathrm{PP}=2$ 的 stage 0 处理一个 microbatch 需 11 ms，stage 1 需 13 ms，边界传输需 0.5 ms，且忽略排队与启动开销。一个请求必须依次经过两段，首个结果至少约 11+0.5+13=24.5 ms；不能把两段的计算相除后说单请求延迟只有 13 ms。若有多个互不依赖的 microbatch，stage 0 处理下一个 batch 时 stage 1 可处理前一个；当传输能与前一批计算重叠时，稳定输出间隔可接近慢 stage 的 13 ms，若传输与 stage 计算争用同一资源则会更长。真实在线请求有变长、动态到达、取消和背压，是否能保持这种流水重叠必须由 trace 验证。
+可以用一组明确标为教学假设的 stage 时间理解“单请求延迟”和“多请求吞吐”为什么会给 PP 不同评价。假设 $\mathrm{PP}=2$ 的 stage 0 处理一个 microbatch 需 $11\ \mathrm{ms}$，stage 1 需 $13\ \mathrm{ms}$，边界传输需 $0.5\ \mathrm{ms}$，且忽略排队与启动开销。一个请求必须依次经过两段，首个结果至少约 $11+0.5+13=24.5\ \mathrm{ms}$；不能把两段的计算相除后说单请求延迟只有 $13\ \mathrm{ms}$。若有多个互不依赖的 microbatch，stage 0 处理下一个 batch 时 stage 1 可处理前一个；当传输能与前一批计算重叠时，稳定输出间隔可接近慢 stage 的 $13\ \mathrm{ms}$，若传输与 stage 计算争用同一资源则会更长。真实在线请求有变长、动态到达、取消和背压，是否能保持这种流水重叠必须由 trace 验证。
 
 这个例子也说明 TP 与 PP 的观察指标不同。TP 将同一层的计算拆给多个 rank，检查每次 layer collective 是否被隐藏、每 rank 是否同步；PP 将层串在不同 stage 上，检查最慢 stage、首 token 经过的 stage 数、并发是否足以填流水，以及 stage 之间是否出现空等。若一个请求占有 12 ms 的前段层和 12 ms 的后段层，单请求仍需经过两段；只有同时有其他请求可填充流水，空闲卡才会减少。把 stage 数增加到 4 可能降低每卡权重，却新增边界与负载失衡机会。
 
@@ -236,7 +265,15 @@ PP 适合层数多、权重按层分割能解决容量、同一 stage 间通信�
 
 ## 5. Expert Parallel for MoE
 
-MoE 模型有多个 expert，但每个 token 通常只激活 top-k 个 expert。若 router 为 token $x_{i}$ 选出集合 $E_{i}$，并给出权重 $p_{i,e}$，MoE 层可抽象为：
+先追踪一批 token 的去向。假设本轮 token 的 hidden vector 初始在 rank 0，rank 0 放着 expert 0、1，rank 1 放着 expert 2、3；token A 选中 expert 0，只在本 rank 计算，token B 选中 expert 2，就要把它的 hidden vector 发到 rank 1。若 token C 选中 expert 1 和 3，它会形成两份路由 assignment，分别送到两个 expert；结果再按路由权重回到原 token 的位置并合并。
+
+| token | Router 选择 | 数据动作 |
+| --- | --- | --- |
+| A | expert 0 | rank 0 本地计算 |
+| B | expert 2 | hidden vector 从 rank 0 发往 rank 1，结果再返回 |
+| C | expert 1、expert 3 | 形成两个 assignment，分发到两个 expert，之后按权重合并 |
+
+每个 token 通常只激活所有 expert 中的 top-k 个。若 router 为 token $x_{i}$ 选出集合 $E_{i}$，并给出权重 $p_{i,e}$，MoE 层可抽象为：
 
 ~~~math
 y_{i}=\sum_{e\in E_{i}}p_{i,e}f_{e}(x_{i}).
@@ -244,7 +281,7 @@ y_{i}=\sum_{e\in E_{i}}p_{i,e}f_{e}(x_{i}).
 
 Expert Parallel 把不同 expert 放到不同 GPU。一个 iteration 需要经历 dispatch、expert compute 和 combine 三步：先把 token 发到拥有目标 expert 的 rank，完成局部 expert 计算，再把结果发回原 token 的位置。若 expert 与 token 不在同一 rank，通信通常表现为 all-to-all 或其分解。
 
-设本轮 token 数为 N，top-k 为 k，expert e 收到 $n_{e}$ 个 token，则：
+设本轮 token 数为 $N$，每个 token 选择 $k$ 个 expert，总 expert 数为 $E$，expert $e$ 收到 $n_{e}$ 个 assignment，则：
 
 ~~~math
 \sum_{e=1}^{E}n_{e}=kN,
@@ -260,19 +297,19 @@ EP 的收益是让总参数量超过单卡容量，同时每个 token 只激活�
 
 EP 适合 expert 数量大、单个 expert 权重无法在每卡复制、节点内或专用网络能承受 all-to-all 的场景。若 expert 很少、请求并发低或跨节点网络慢，复制部分 expert、使用副本或改变 TP/EP 组合可能比纯 EP 更稳。
 
-算法中的 all-to-all 只是逻辑操作名，工程性能取决于 token batch 和通信 kernel。vLLM 主分支 EP 文档（访问于 2026-11-02）把 DeepEP high-throughput 与 low-latency kernel 分别定位于多节点 prefill 与 decode，并提供不同平台的其他 backend。Expert Parallel Load Balancer（EPLB）会收集 forward 期间的 expert load，再周期性重映射或加入冗余 expert，以缓解热 expert；冗余权重会占用 GPU 显存。DP-attention 还会出现 worker 阶段不齐：SGLang 当前 P/D 文档指出一个 worker 做 prefill、另一个做 decode 时会增加 decode latency。两处都是动态文档，不是所有 runtime 的共同实现事实；部署时应固定目标 release 并重核 backend、依赖和拓扑前提。评测时不能只用均匀随机路由：要把真实 prompt/生成轨迹的 expert 分布回放，并同时量出 dispatch/combine 时间、冗余权重显存和最慢 rank。[vLLM Expert Parallel Deployment](https://github.com/vllm-project/vllm/blob/main/docs/serving/expert_parallel_deployment.md)；[SGLang PD Disaggregation](https://docs.sglang.io/docs/advanced_features/pd_disaggregation)；[DeepEP](https://github.com/deepseek-ai/DeepEP)
+all-to-all 是通信模式的名字，工程表现还取决于 token batch、rank 分布和所选 kernel。vLLM 当前 stable 文档将 DeepEP high-throughput backend 用于多节点 prefill、low-latency backend 用于多节点 decode；同一份文档也提醒，这两类优化 kernel 在混合 workload 上可能表现较差。EPLB 会收集 forward 期间的 expert 负载并周期性重映射，冗余 expert 则会占用 GPU 显存。SGLang 当前文档还指出，DP attention worker 同时处理不同阶段时可能增加 decode latency。这些是具体 runtime 和版本的实现信息，不是 EP 的数学定义；部署前要锁定 release、backend、依赖和拓扑。评测时应回放真实 prompt/生成轨迹，不把均匀随机路由当成真实流量，并同时记录 dispatch/combine 时间、冗余权重显存和最慢 rank。[vLLM Expert Parallel Deployment](https://docs.vllm.ai/en/stable/serving/expert_parallel_deployment/)；[SGLang PD Disaggregation](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/pd_disaggregation.mdx)；[DeepEP](https://github.com/deepseek-ai/DeepEP)（访问于 2026-11-26）
 
-下面走一遍小型路由轮次。设 32 个 token 经过含 8 个 expert 的 MoE 层，每个 token 选择 top-2，则总路由 assignment 数是 32×2=64，均匀时每个 expert 平均收到 64/8=8 个 token。若观察到各 expert 收到 `[16,12,10,8,6,5,4,3]` 个，合计仍是 64，最热/平均负载比为 16/8=2。各 expert 的计算不是严格同时完成的同一固定时长，但同步 combine 要等最慢路径；因此总 assignment 数不变，并不能说明这一轮 latency 相同。
+下面走一遍小型路由轮次。设 $32$ 个 token 经过含 $8$ 个 expert 的 MoE 层，每个 token 选择 top-2，则总路由 assignment 数是 $32\times2=64$，均匀时每个 expert 平均收到 $64/8=8$ 个 token。若观察到各 expert 收到 $[16,12,10,8,6,5,4,3]$ 个，合计仍是 $64$，最热/平均负载比为 $16/8=2$。各 expert 的计算不是严格同时完成的同一固定时长，但同步 combine 要等最慢路径；因此总 assignment 数不变，并不能说明这一轮 latency 相同。
 
-再把 dispatch payload 手算出来。若每个 token hidden 向量宽 4096、以 BF16 表示，一个向量是 4096×2=8192 bytes，即 8 KiB。64 个路由 assignment 携带的逻辑 dispatch activation 共 64×8 KiB=512 KiB，expert 计算结果回到 token 所在位置时还要传回同量级的向量；这只是张量 payload，不含路由索引、权重、对齐、临时 buffer、协议和 all-to-all 的实际收发轮次。若按平均负载设计 capacity factor=1.5，名义上限约为每 expert 8×1.5=12 个 assignment；最热 expert 的 16 个路由超出名义槽位 4 个。具体 runtime 可能重路由、丢弃、padding 或采用 dropless 路径，不能把 factor 直接等同为“丢弃四个 token”。
+再把 dispatch payload 手算出来。若每个 token hidden 向量宽 $4{,}096$、以 BF16 表示，一个向量是 $4{,}096\times2=8{,}192$ bytes，即 $8\ \mathrm{KiB}$。$64$ 个路由 assignment 携带的逻辑 dispatch activation 共 $64\times8=512\ \mathrm{KiB}$，expert 计算结果回到 token 所在位置时还要传回同量级的向量；这只是张量 payload，不含路由索引、权重、对齐、临时 buffer、协议和 all-to-all 的实际收发轮次。若按平均负载设计 capacity factor $c=1.5$，名义上限约为每 expert $8\times1.5=12$ 个 assignment；最热 expert 的 $16$ 个路由超出名义槽位 $4$ 个。具体 runtime 可能重路由、丢弃、padding 或采用 dropless 路径，不能把 factor 直接等同为“丢弃四个 token”。
 
-这组输入还展示了均值掩盖尾部的风险：均匀基线每 expert 8 个；一次偏斜轮次的最大值 16，且最热 expert 还要从它所在 rank 的队列与网络资源中处理这些 token。若该 expert 与多个冷 expert 同卡，rank-level 最大值未必等于 expert-level 最大值；反之，两个热 expert 落在同一 rank 会叠加计算与 buffer 压力。线上要同时看每 expert 的 token count、rank 聚合负载、队列时间、输入/输出 bytes、路由丢弃或重试，以及最慢 rank 完成时间。均匀随机路由可作为通信和 kernel 的容量上界诊断，却不能代表真实请求的服务质量。
+这组输入还展示了均值掩盖尾部的风险：均匀基线每 expert 8 个；一次偏斜轮次的最大值 16，且最热 expert 还要从它所在 rank 的队列与网络资源中处理这些 token。若该 expert 与多个冷 expert 同卡，rank-level 最大值未必等于 expert-level 最大值；反之，两个热 expert 落在同一 rank 会叠加计算与 buffer 压力。线上要同时看每 expert 的 token count、rank 聚合负载、队列时间、输入/输出 bytes、路由丢弃或重试，以及最慢 rank 完成时间。均匀路由可作为平衡负载基线，帮助隔离通信和 kernel 成本；它不能代表真实请求的路由偏斜或服务质量。
 
 负载均衡还分成两种不同动作：调度器在请求或 iteration 之间改变到达负载；EPLB 或路由策略改变 token/expert 到 rank 的映射。前者不一定修复某个固定 expert 热点，后者也不能把等待在网关中的长 prompt 平分给副本。复制热 expert 可以把计算映射到额外 rank，但要复制权重、维护路由映射并校验重映射期间的版本一致；它也可能减少该 rank 的 KV 可用空间。解决热点的验收指标应包括重映射前后最慢 rank 的服务时间、质量和 KV headroom，而不只是全局平均 token 数。
 
 EP 还要和其他并行维度同时记账。vLLM 当前部署文档给出的一个组合例子是 $\mathrm{TP}=2$、$\mathrm{DP}=4$：MoE expert 形成 8 rank 的 EP group，attention 则在各 DP group 内按 $\mathrm{TP}=2$ 切分。这个例子说明一个模型不是“全层都用 EP”：attention、dense layer、shared expert 与 routed expert 的布局可能各不相同，显存和通信都应按 layer type 拆开。即便 expert 权重总量能分到八卡，attention 的 TP collective、DP 请求分发和 MoE all-to-all 仍可能同时存在。这样的组合不能用一个 `parallel_size=8` 概括。
 
-上面 8 个 expert 的分布还可以按 rank 汇总。若 4 个 EP rank 各放两个 expert，并按 `[e0,e1]`、`[e2,e3]`、`[e4,e5]`、`[e6,e7]` 放置，则各 rank 的 assignment 数为 16+12=28、10+8=18、6+5=11、4+3=7，平均 16，最忙 rank/平均 rank=28/16=1.75。即使每个 rank 都有相同数量的 expert，工作量也不平衡；真实映射还可能让多个热门 expert 落在同一个 rank。运维仪表盘因此既要展示 expert 维度的 max/mean，也要展示 rank 聚合后的等待和完成时间，否则很难判断应该重映射 expert，还是调整 EP/DP group。
+上面 $8$ 个 expert 的分布还可以按 rank 汇总。若 $4$ 个 EP rank 各放两个 expert，并按 $[e_0,e_1]$、$[e_2,e_3]$、$[e_4,e_5]$、$[e_6,e_7]$ 放置，则各 rank 的 assignment 数为 $16+12=28$、$10+8=18$、$6+5=11$、$4+3=7$，平均 $16$，最忙 rank/平均 rank 为 $28/16=1.75$。即使每个 rank 都有相同数量的 expert，工作量也不平衡；真实映射还可能让多个热门 expert 落在同一个 rank。运维仪表盘因此既要展示 expert 维度的 max/mean，也要展示 rank 聚合后的等待和完成时间，否则很难判断应该重映射 expert，还是调整 EP/DP group。
 
 EP 的故障行为也由 group 而不是单个专家请求决定。rank 在 all-to-all 期间失联时，其余 rank 可能等待 collective 完成或报错；不能只把该 rank 的 HTTP endpoint 从网关摘除，就假设剩余 EP ranks 仍能执行同一个 MoE 层。恢复时要重新确认 global expert map、冗余副本和权重版本，再建立完整的通信组；受影响请求仍按流式 cursor 和副作用协议处理。故障演练应注入 rank 丢失与链路超时，并观察 all-to-all 错误、group 重建时间和 KV 状态如何处置。
 
@@ -297,17 +334,17 @@ replica 1: GPU 4-7, TP=4
 
 ### 6.1 副本数量、容量和吞吐
 
-若每个副本需要 $g_{\mathrm{rep}}$ 张 GPU，机器上有 G 张可用 GPU，忽略预留卡和碎片时，物理副本上限为：
+若每个副本需要 $g_{\mathrm{rep}}$ 张 GPU，机器上有 $G$ 张可用 GPU，忽略预留卡和碎片时，物理副本上限为：
 
-```math
+~~~math
 R_{\mathrm{physical}}
 =
 \left\lfloor\frac{G}{g_{\mathrm{rep}}}\right\rfloor .
-```
+~~~
 
 真正用于承载流量的副本数还要扣除故障或滚动升级所需的余量：
 
-```math
+~~~math
 R_{\mathrm{active}}
 =
 \max\left(
@@ -316,25 +353,25 @@ R_{\mathrm{active}}
 \frac{G-G_{\mathrm{reserved}}}{g_{\mathrm{rep}}}
 \right\rfloor
 \right).
-```
+~~~
 
 $G_{\mathrm{reserved}}$ 不是浪费掉的 GPU，而是为了节点维护、故障替换或流量突增保留的服务能力。没有冗余要求的离线批处理可以令它为零；在线服务若把所有卡都打满，任何一次故障都可能让可用容量突然跌到目标以下。
 
-如果单副本在某个 workload 上的有效吞吐是 $S_{\mathrm{rep}}$，理想情况下有：
+如果副本 $r$ 在某个 workload 上的有效吞吐是 $S_{r}$，且各副本性能近似相同、代表值为 $S_{\mathrm{rep}}$，理想情况下有：
 
-```math
+~~~math
 S_{\mathrm{aggregate}}
 \approx
 \sum_{r=1}^{R_{\mathrm{active}}}S_{r}
 \approx
 R_{\mathrm{active}}S_{\mathrm{rep}}.
-```
+~~~
 
 这个近似只有在请求能够均匀分布、每个副本的模型和调度配置一致、网关不成为瓶颈时才成立。真实服务还要减去负载倾斜、冷启动、限流、网络和故障余量。对于流式生成，吞吐还应区分 output tokens/s、完成请求数/s 和满足 SLO 的 goodput；只报一个 aggregate TPS 容易掩盖长请求拖慢尾延迟的事实。
 
 容量也不能只用副本数量相加。先把 token、KV 和队列限制都换算成同一种可接纳工作量，例如“等价 token 数”；若副本 r 的三种约束分别为 $C_{r,\mathrm{token}}$、$C_{r,\mathrm{kv}}$ 和 $C_{r,\mathrm{queue}}$，则：
 
-```math
+~~~math
 C_{\mathrm{service}}
 =
 \sum_{r=1}^{R_{\mathrm{active}}}C_{r},
@@ -344,7 +381,7 @@ C_{r,\mathrm{token}},
 C_{r,\mathrm{kv}},
 C_{r,\mathrm{queue}}
 \right).
-```
+~~~
 
 这里的 min 表示三个已经统一单位的数值约束中最先耗尽的那一项，而不是把三种容量直接相加。一个副本显存富余，但队列已达到 backpressure 上限时，继续把请求发过去仍然会损害延迟。
 
@@ -382,9 +419,22 @@ C_{r,\mathrm{queue}}
 
 负载均衡的任务是把请求送到“能够在约束内尽快完成”的副本，而不是让每个副本收到相同数量的请求。LLM 请求的计算和显存成本差异很大：一个 100k token 的长上下文请求可能比数十个短请求更占用 prefill 算力和 KV block；一个正在生成的长输出又会长时间占住 decode 槽位。因此 round-robin 只能作为没有负载信息时的基线。
 
+看一个新请求应进入哪个副本的例子。两个副本都健康且各有 24 条活动序列上限；副本 0 当前排着 3,200 个 prompt token、已有 11 条活动序列，副本 1 排着 900 个 prompt token、已有 8 条。新请求有 1,200 个 prompt token，最多生成 256 个 token。只比较“现在各有几个请求”会看漏排队 token、空余槽位和 KV 水位；下面用一组明确的教学权重，把这些差异写成可手算的路由分数。
+
 ### 7.1 先估计请求成本
 
-对请求 i，可以先用 prompt token 数 $P_{i}$、预计输出 token 数 $Y_{i}$、当前已占用的 KV token $K_{i}$ 和工具/多模态附加成本构造一个粗略分数：
+先过硬门槛：健康状态、租户配额和 KV watermark 不合格的副本不参加打分。这个例子里的两个副本都健康且仍有空闲槽位，所以可以继续比较它们的软分数。
+
+教学用的请求成本设为 $0.5\times T_{\mathrm{prompt}}+T_{\mathrm{new}}$，因此这条新请求的成本是 $856$。再用一个刻意简化的分数：排队 token 数加上每条活动请求的 32 分，再加“新请求成本除以剩余槽位”。分数越低，越优先：
+
+| 副本 | 排队 prompt token | 活动请求/剩余槽位 | 手算分数 | 路由判断 |
+| --- | ---: | ---: | ---: | --- |
+| 0 | 3,200 | 11 / 13 | $3{,}200+32\times11+856/13\approx3{,}617.85$ | 分数较高 |
+| 1 | 900 | 8 / 16 | $900+32\times8+856/16=1{,}209.5$ | 选择副本 1 |
+
+这里的 0.5 和 32 是为了演示而设的权重；分数只是排序线索，不是具有统一物理单位的测量值，也不是生产环境可直接照搬的配置。它展示了为什么只看“当前请求数”不够：排队 token、已占用槽位和新请求长度都会影响判断。实际路由前仍要先检查健康状态、KV 空间和租户限制。
+
+把请求成本推广到一般情况，可以纳入 prompt 长度、预计输出长度、当前 KV 占用和工具/多模态附加成本：
 
 ~~~math
 \widehat C_{i}
@@ -395,9 +445,9 @@ C_{r,\mathrm{queue}}
 +\delta C_{i,\mathrm{extra}}.
 ~~~
 
-$P_{i}$ 主要影响 prefill，$Y_{i}$ 影响 decode 持续时间，$K_{i}$ 反映已经占用的 state，$C_{\mathrm{extra}}$ 可以表示图像 token、检索重排或工具等待等额外资源。alpha、beta、gamma、delta 不是通用常数，应通过 trace 拟合或压测校准；如果没有可靠的输出长度预测，使用 max_new_tokens 只能提供保守上界，不能当成真实完成长度。
+$P_{i}$ 主要影响 prefill，$Y_{i}$ 影响 decode 持续时间，$K_{i}$ 反映已经占用的 state，$C_{\mathrm{extra}}$ 可以表示图像 token、检索重排或工具等待等额外资源。$\alpha,\beta,\gamma,\delta$ 不是通用常数，应通过 trace 拟合或压测校准；如果没有可靠的输出长度预测，使用 max_new_tokens 只能提供保守上界，不能当成真实完成长度。
 
-副本 r 的负载可以写成：
+副本负载还要把等待请求、活动请求和 KV 使用情况放在一起。写成一个通用账本时，可表示为：
 
 ~~~math
 \widehat L_{r}
@@ -409,9 +459,9 @@ $P_{i}$ 主要影响 prefill，$Y_{i}$ 影响 decode 持续时间，$K_{i}$ 反�
 +\lambda_{f} F_{r}.
 ~~~
 
-$Q_{r}$ 是排队请求数，$A_{\mathrm{tokens}}$ 是活动请求的预计剩余 token 负载，$K_{\mathrm{used}}$ 是 KV 使用量，$P_{\mathrm{pending}}$ 是等待 prefill 的 token 数，$F_{r}$ 是故障、降级或冷启动惩罚。将不同单位相加前要做归一化；否则数值最大的字段会无意中支配路由。
+$Q_{r}$ 是排队请求数，$A_{\mathrm{tokens}}$ 是活动请求的预计剩余 token 负载，$K_{\mathrm{used}}$ 是 KV 使用量，$P_{\mathrm{pending}}$ 是等待 prefill 的 token 数，$F_{r}$ 是故障、降级或冷启动惩罚。把不同单位相加前必须归一化，并用 trace 调权；否则数值最大的字段会无意中支配路由。
 
-最简单的选择规则是：
+最终可在健康副本集合中选择预计代价较低的一方：
 
 ~~~math
 r^\star
@@ -423,9 +473,7 @@ r^\star
 \right),
 ~~~
 
-H 是当前健康且未超过队列/租户限制的副本集合，$C_{r,\mathrm{remaining}}$ 是用同一单位表示的副本 r 剩余容量，$D_{i,r}$ 是请求 i 在副本 r 上的预计等待或数据搬运代价。eta 和 mu 体现服务对请求成本及 locality 的重视。路由器不必实现精确排队模型，但必须明确自己是在优化等待时间、KV 空间、prefix 命中率，还是它们的组合。
-
-用 demo 中的假设手算一次请求路由。新请求有 1200 个 prompt token、最多生成 256 个 token，按 $0.5\times T_{\mathrm{prompt}}+T_{\mathrm{new}}$ 得到成本 856。副本 0 当前有 3200 个 queued tokens、11 个活动请求；每个活动请求在分数里按 32 单位计，且其 24 个槽位只剩 13 个。分数为 $3200+32\times11+856/13\approx3617.85$。副本 1 有 900 queued tokens、8 个活动请求，剩余 16 槽，分数为 $900+32\times8+856/16=1209.5$，因此选副本 1。这个分数故意很粗：排队 token、活跃序列和可用槽位必须按服务 trace 校准；硬性的 KV watermark、租户上限或健康状态应先过滤，不能让一个低总分绕过容量门槛。
+$\mathcal H$ 是当前健康且未超过队列/租户限制的副本集合，$C_{r,\mathrm{remaining}}$ 是用同一口径表示的剩余容量，$D_{i,r}$ 是请求 $i$ 在副本 $r$ 上的预计等待或数据搬运代价。$\eta$ 和 $\mu$ 体现服务对请求成本及 locality 的重视。路由器不必实现精确排队模型，但必须明确自己在优化等待时间、KV 空间、prefix 命中率，还是它们的组合。
 
 ### 7.2 常见策略和适用边界
 
@@ -457,7 +505,9 @@ H 是当前健康且未超过队列/租户限制的副本集合，$C_{r,\mathrm{
 
 ### 8.1 用延迟和带宽拆开通信成本
 
-对一次消息传输，一个有用的第一阶近似是：
+先看链路带宽给一次搬运设下的下限：假设有效带宽是 $20\ \mathrm{GiB/s}$，传 $1\ \mathrm{GiB}$ 至少要 $50\ \mathrm{ms}$，还没有计入启动、同步和排队。如果只能使用 $25\ \mathrm{Gbit/s}$ 的链路，理论带宽约 $2.91\ \mathrm{GiB/s}$，同样的 $1\ \mathrm{GiB}$ 理想情况下也要约 $344\ \mathrm{ms}$。实际 collective 会按其算法在 rank 间多轮交换数据，不能把这两个单向 payload 数字直接当成 collective 延迟。
+
+这类算账用来判断是在受固定启动延迟影响，还是受搬运字节数影响。对一次消息传输，一个有用的第一阶近似是：
 
 ~~~math
 T_{\mathrm{comm}}(V)
@@ -466,7 +516,7 @@ T_{\mathrm{comm}}(V)
 +\frac{V}{B_{\mathrm{eff}}},
 ~~~
 
-V 是实际传输字节数，$\alpha_{\mathrm{path}}$ 是启动、同步和协议开销，$B_{\mathrm{eff}}$ 是考虑拓扑、协议和竞争后的有效带宽。collective 还要乘上与 rank 数、算法和通信模式有关的系数；因此这个式子是定位瓶颈的账本，不是 NCCL 的性能预测器。
+$V$ 是实际传输字节数，$\alpha_{\mathrm{path}}$ 是启动、同步和协议开销，$B_{\mathrm{eff}}$ 是考虑拓扑、协议和竞争后的有效带宽。collective 还要乘上与 rank 数、算法和通信模式有关的系数；因此这个式子是定位瓶颈的账本，不是 NCCL 的性能预测器。
 
 TP 可能在每层触发 all-reduce 或 all-gather，EP 可能在每个 MoE 层触发 dispatch/combine all-to-all，PP 通常在 stage 边界传递 activation。若这些操作处于 decode 的关键路径，它们会反复贡献 TPOT；若能与计算重叠，表面上的 kernel 时间可能看不出网络成本，但尾延迟仍可能受到最慢 rank 影响。
 
@@ -480,7 +530,7 @@ T_{\mathrm{iter}}
 +T_{\mathrm{sync}},
 ~~~
 
-其中 max_r 表示最慢 rank 的计算，$T_{\mathrm{critical}}$ comm 只包含不能被计算隐藏的通信。GPU 利用率高并不代表系统高效：如果 rank 在等待 all-to-all 时仍有少量 kernel 活动，利用率看起来不低，用户的 TPOT 却已经变差。
+其中 $\max_{r}$ 表示取最慢 rank 的计算时间，$T_{\mathrm{critical\ comm}}$ 只包含不能被计算隐藏的通信。GPU 利用率高并不代表系统高效：如果 rank 在等待 all-to-all 时仍有少量 kernel 活动，利用率看起来不低，用户的 TPOT 却已经变差。
 
 ### 8.2 拓扑映射比并行度数字更重要
 
@@ -540,18 +590,23 @@ PP 下，stage s 只需维护自己负责的层的状态，但它仍然要为每
 
 ### 9.3 状态搬运的成本和边界
 
-若需要迁移 $V_{\mathrm{state}}$ 字节的 KV 或 latent state，可以先用下面的账本估算：
+迁移可能比重算快，也可能更慢，先用同一模型和链路算一笔简单的账。仍假设模型有 $80$ 层、$8$ 个 KV head、每个 head $128$ 维并使用 BF16；全注意力上下文有 $4{,}096$ token 时，单请求 cache 为 $1.25\ \mathrm{GiB}$。如果源到目标的实测有效带宽是 $20\ \mathrm{GiB/s}$，只算传输至少需要 $1.25/20=0.0625$ 秒，也就是 $62.5\ \mathrm{ms}$。再假设序列化、目标分配和校验共占 $15\ \mathrm{ms}$，迁移约需 $77.5\ \mathrm{ms}$。若同一 runtime 从输入重做 prefill 实测需要 $180\ \mathrm{ms}$，迁移有潜在收益。
+
+短请求可能得出相反结果。上下文只有 $512$ token 时，KV 约为 $0.15625\ \mathrm{GiB}$；同一链路传输约 $7.8\ \mathrm{ms}$，加上 $15\ \mathrm{ms}$ 固定开销共 $22.8\ \mathrm{ms}$。若重算只需 $15\ \mathrm{ms}$，搬运反而更慢。带宽和固定开销在这里都是教学假设；生产判断应使用同一模型、拓扑和负载下的实测分布，而不是把带宽峰值代入。
+
+若迁移步骤按顺序执行、暂不计异步重叠，把这笔账推广到任意状态大小，迁移耗时可先近似为：
 
 ~~~math
 T_{\mathrm{move}}
 \approx
-T_{\mathrm{serialize}}
+T_{\mathrm{allocate}}
++T_{\mathrm{serialize}}
 +\frac{V_{\mathrm{state}}}{B_{\mathrm{eff}}}
 +T_{\mathrm{deserialize}}
 +T_{\mathrm{verify}}.
 ~~~
 
-只有在它小于从输入重新 prefill 的时间，并且目标布局兼容时，迁移才可能有收益：
+如果当前只比较延迟，迁移要比从输入重做 prefill 更快；如果还要把失败和回退风险纳入同一个代价模型，必须先把它们换算成可比较的预期成本，不能把未量化的风险直接加进毫秒数：
 
 ~~~math
 T_{\mathrm{move}}+T_{\mathrm{risk}}
@@ -559,13 +614,9 @@ T_{\mathrm{move}}+T_{\mathrm{risk}}
 T_{\mathrm{recompute}}.
 ~~~
 
-$T_{\mathrm{risk}}$ 表示版本不一致、校验失败、并发写入和隐私擦除等工程风险的预留成本。实际系统不必把它当成精确概率，但必须把“迁移更快”从口号变成可观测的比较。
+$T_{\mathrm{allocate}}$ 表示目标端预留并分配 cache 的耗时。对已经生成一部分输出的请求，$T_{\mathrm{recompute}}$ 应按重放已确认输入和输出前缀、恢复到当前 cursor 的实测耗时计算，不能只测 prompt prefill。$T_{\mathrm{risk}}$ 表示已经换算到同一时间/代价口径的风险预算。若无法可靠估计，就把版本不一致、校验失败、并发写入和隐私擦除等要求列为必须满足的恢复条件，而不是伪造一个精确风险数字。迁移前至少校验模型 revision、tokenizer/template revision、位置编码参数、dtype、KV block layout、adapter、采样 RNG 和 speculative tree。KV Cache 不是普通的无语义显存块；把不兼容的 cache 当成可复用结果，可能产生静默的错误文本，而不是立刻报错。
 
-迁移前至少校验模型 revision、tokenizer/template revision、位置编码参数、dtype、KV block layout、adapter、采样 RNG 和 speculative tree。KV Cache 不是普通的无语义显存块；把不兼容的 cache 当成可复用结果，可能产生静默的错误文本，而不是立刻报错。
-
-用可复算的 payload 估计判断长请求是否值得迁移。仍假设 80 层、8 个 KV head、每 head 128 维、BF16，全注意力上下文有 4096 token，则单请求 cache 为 1.25 GiB。若源到目标实测有效带宽为 20 GiB/s，仅传输下界约为 1.25/20=0.0625 秒，即 62.5 ms；再假设序列化、目标分配和 checksum 共占 15 ms，端到端迁移约 77.5 ms。若同一 runtime 实测从输入重做 prefill 需 180 ms，迁移有潜在收益；但长度只有 512 token 时 KV 约为 0.15625 GiB，传输约 7.8 ms，加上同样 15 ms 固定开销共 22.8 ms。若短请求重算只需 15 ms，迁移反而更慢。这里的带宽和固定开销是教学假设，生产决策应以同一模型、拓扑和负载实测的分布代入，而非把带宽峰值代入。
-
-这个比较还没有把目标副本的 KV 预留、传输竞争、重试概率和 locality 丢失算进去。迁移时目标端必须先留出 1.25 GiB 及 allocator 粒度余量；如果大量请求同时迁移，互相排队会让实测带宽远低于空载值。若迁移失败后必须重算，系统要选择保留源端状态直到提交，还是先释放源端换取空间；前者更安全但短时间双份占用，后者省显存却无法在目标 checksum 失败时无损回退。状态迁移账本因此至少要包含 payload、目标预留、并发峰值和回退路径。
+算出的迁移时间还没有包括目标副本的 KV 预留、传输竞争、重试概率和 locality 丢失。迁移时目标端必须先留出 $1.25\ \mathrm{GiB}$ 及 allocator 粒度余量；如果大量请求同时迁移，互相排队会让实测带宽远低于空载值。失败时要决定保留源端状态直到目标提交，还是先释放源端换取空间：前者更安全但短时间双份占用，后者省显存却无法在目标 checksum 失败时无损回退。状态迁移账本因此至少要包含 payload、目标预留、并发峰值和回退路径。
 
 ## 10. 多 GPU 服务的故障处理
 
@@ -614,13 +665,21 @@ TP、PP 或 EP group 中任何一个 rank 失效，都可能使整个执行组�
 
 ## 11. 状态所有权、请求迁移和故障恢复
 
-多 GPU 部署最容易被忽略的是“请求状态属于谁”。权重可以在副本之间复制，KV Cache、递归 state 和 speculative 分支却属于某个具体请求和某个具体版本。对于请求 `r`，可以把状态写成：
+多 GPU 部署最容易被忽略的是“请求状态属于谁”。假设请求 r 已经向客户端发出 37 个 token，当前由副本 0 持有 KV 并负责生成。迁移时，源副本要停在 token 边界并记录下一个输出位置；目标副本收到的 KV、采样状态和协议状态必须与同一模型版本匹配。若只复制 KV、没有复制 stream cursor，目标可能重新发出已经确认的 token。
 
-```math
+| 时间点 | 状态变化 | 必须检查 |
+| --- | --- | --- |
+| 迁移前 | 副本 0 是唯一 owner，客户端已确认到 token 37 | KV、采样 RNG、模型/layout 版本和外部工具状态 |
+| 冻结后 | 副本 0 停止写入，snapshot 指向下一个生成位置 | 没有未完成的 GPU/NCCL 写入；stream cursor 与已发 token 对齐 |
+| 提交后 | 副本 1 接管新 owner epoch，从下一位置继续；副本 0 被 fence | 不重复、不漏发 token；目标 cache 已完整校验 |
+
+把状态清单写成一行，可以表示为：
+
+~~~math
 \Sigma_{r}=(\mathrm{replica},\mathrm{layer\_range},\mathrm{position},
 \mathrm{kv\_blocks},\mathrm{model\_revision},\mathrm{layout},
 \mathrm{rng\_state},\mathrm{stream\_cursor},\mathrm{owner\_epoch})
-```
+~~~
 
 这不是某个框架的标准数据结构，而是一种检查迁移完整性的状态清单。位置编码参数、KV dtype/layout、adapter、tokenizer/template、stop/grammar 状态、speculative 分支和对外已发 token 的游标，也应绑定到同一请求版本。只转移 KV 张量而丢掉采样 RNG 或输出游标，目标副本可能从不同位置继续；并发复制还可能把同一个 KV block 当作可写状态重复修改。
 
@@ -671,15 +730,15 @@ TP、PP 或 EP group 中任何一个 rank 失效，都可能使整个执行组�
 
 TP、PP、EP 切的是一次模型执行中的权重、层或 expert；Prefill/Decode（P/D）解耦切的是请求生命周期中的两个阶段。Prefill 一次处理完整 prompt，通常更受矩阵计算约束；Decode 每步生成少量 token，通常更受权重/KV 带宽和缓存容量约束。P/D 池可以独立选择卡数、并行布局和副本数，但 Prefill 产出的 KV state 必须交给 Decode 池，状态搬运成为新成本；它与 §9.3 的迁移公式是同一笔账。
 
-阶段解耦要同时算两本账。计算账按输入 token 与输出 token 分别估计需求；状态账则按每秒要从 P 端送到 D 端的 KV bytes 估计。假设某个 70B 标准全注意力模型使用 80 层、8 个 KV head、head dimension 128、BF16 KV，每个请求输入 4096 token，来自目标硬件 profile 的平均 prefill 能力为每 GPU 200,000 input tokens/s，decode 能力为每 GPU 15,000 output tokens/s。若流量是 40 请求/s、平均输出 256 token，那么 P 侧需求为 40×4096=163,840 input tokens/s；乘 1.15 的 15% 余量为 188,416，低于单 GPU profile 的 200,000。D 侧需求为 40×256=10,240 output tokens/s，乘余量后为 11,776，也低于 15,000。若只看这两项，粗略可从一张 P 卡和一张 D 卡开始压测；这是基于给定负载点的容量筛选，不是可直接上线的配置，因为 batching、P99 和动态长度尚未包括。
+阶段解耦要同时算两本账。计算账按输入 token 与输出 token 分别估计需求；状态账则按每秒要从 P 端送到 D 端的 KV bytes 估计。假设某个 $70$B 标准全注意力模型使用 $80$ 层、$8$ 个 KV head、head dimension $128$、BF16 KV，每个请求输入 $4{,}096$ token。为了演示算账，假设目标 GPU 的 profile 给出每卡平均 prefill 能力 $200{,}000$ input tokens/s、decode 能力 $15{,}000$ output tokens/s；这两个性能值是教学假设，不代表某种 GPU 的固定性能。若流量是 $40$ 请求/s、平均输出 $256$ token，那么 P 侧需求为 $40\times4{,}096=163{,}840$ input tokens/s；乘 $1.15$ 的 $15\%$ 余量为 $188{,}416$，低于单 GPU profile 的 $200{,}000$。D 侧需求为 $40\times256=10{,}240$ output tokens/s，乘余量后为 $11{,}776$，也低于 $15{,}000$。若只看这两项，粗略可从一张 P 卡和一张 D 卡开始压测；这是基于给定负载点的容量筛选，不是可直接上线的配置，因为 batching、P99 和动态长度尚未包括。
 
-负载轻微上升也可能先改变 P 池大小。若到达率升到 44 请求/s，P 侧带 15% 余量的需求是 44×4096×1.15=207,257.6 input tokens/s，超过单卡的假设 profile；D 侧则是 44×256×1.15=12,953.6 output tokens/s，仍低于一张 D 卡的 15,000。离散 GPU 规划因而从 1P+1D 变成至少 2P+1D，尽管平均每请求没变。这只是平均率的初步下界：arrival burst、不同输入长度和服务时间相关性会先推高队列或 P99，必须在目标 trace 上验证。它同时说明解耦能分别增加阶段资源，也可能在一个池已经扩容时留下另一个池的闲置卡。
+负载轻微上升也可能先改变 P 池大小。若到达率升到 $44$ 请求/s，P 侧带 $15\%$ 余量的需求是 $44\times4{,}096\times1.15=207{,}257.6$ input tokens/s，超过单卡的假设 profile；D 侧则是 $44\times256\times1.15=12{,}953.6$ output tokens/s，仍低于一张 D 卡的 $15{,}000$。离散 GPU 规划因而从 $1\mathrm{P}+1\mathrm{D}$ 变成至少 $2\mathrm{P}+1\mathrm{D}$，尽管平均每请求没变。这只是平均率的初步下界：arrival burst、不同输入长度和服务时间相关性会先推高队列或 P99，必须在目标 trace 上验证。它同时说明解耦能分别增加阶段资源，也可能在一个池已经扩容时留下另一个池的闲置卡。
 
-然后检查算出来的两张卡之间要搬什么。单请求 prompt 对应的 KV 状态约为 1.25 GiB，因此 40 请求/s 需要约 50 GiB/s 的连续状态传输。这个估算假设每个请求都新生成并完整传输自己的 prompt KV，没有扣除 prefix-cache 命中或分层 cache 复用；复用实际能减少多少字节，应从目标 trace 的传输记录测量。25 Gbit/s 的链路理论上限只有 25/8=3.125 GB/s，换算约 2.91 GiB/s，50 GiB/s 约为该上限的 17 倍，且实际可用带宽还会更低。也就是说，计算账看起来能分成 P 与 D 两池，完整 KV 搬运却使这个假设配置在网络上不可行。真实系统可考虑更高带宽或多链路、压缩/选择性传输、传输与后续工作重叠、改变池的共置方式，或回到共置执行；每个选项都要重新核对质量、尾延迟、目标端 cache 预留和网卡竞争。
+然后检查算出来的两张卡之间要搬什么。单请求 prompt 对应的 KV 状态约为 $1.25\ \mathrm{GiB}$，因此 $40$ 请求/s 需要约 $50\ \mathrm{GiB/s}$ 的连续状态传输。这个估算假设每个请求都新生成并完整传输自己的 prompt KV，没有扣除 prefix-cache 命中或分层 cache 复用；复用实际能减少多少字节，应从目标 trace 的传输记录测量。$25\ \mathrm{Gbit/s}$ 的链路理论上限只有 $25/8=3.125\ \mathrm{GB/s}$，换算约 $2.91\ \mathrm{GiB/s}$，$50\ \mathrm{GiB/s}$ 约为该上限的 $17$ 倍，且实际可用带宽还会更低。也就是说，计算账看起来能分成 P 与 D 两池，完整 KV 搬运却使这个假设配置在网络上不可行。真实系统可考虑更高带宽或多链路、压缩/选择性传输、传输与后续工作重叠、改变池的共置方式，或回到共置执行；每个选项都要重新核对质量、尾延迟、目标端 cache 预留和网卡竞争。
 
 这个算例说明，P/D 的取舍不能只比较 Prefill GPU 利用率和 Decode GPU 利用率，也不能从“阶段特征不同”直接推出应当解耦。若输入更短，KV bytes/request 会降低，阶段干扰可能仍是主瓶颈；若前缀复用率高，Prefill 计算会下降，但 cache 位置和远端读取成本会更重要；若请求输出很长，Decode 池更容易成为瓶颈。应使用同一组到达 trace 做共置、chunked prefill 和解耦三种候选，分别报告 P/D 吞吐、TTFT、TPOT/TBT、传输字节、KV 目标预留峰值、P99 和 SLO goodput。第六章讲调度策略与阶段干扰；这里重点是并行和资源池布局的联合决策。
 
-状态传输还会回到单请求首 token 预算。若 4096 token prompt 的 Prefill profile 为 180 ms，目标副本分配与首个 decode step 共需 50 ms，SLO 要求 $\mathrm{TTFT}\leq300$ ms，那么忽略排队时原有路径为 230 ms。若 1.25 GiB 的 KV 以 20 GiB/s 有效带宽传输、再加 15 ms 序列化和校验，而且这部分完全落在首 token 路径上，新增成本约 77.5 ms，总计 307.5 ms，超过预算 7.5 ms。若有层间流式传输能和 Prefill 或其他工作重叠，关键路径上新增的时间可能更少；应量“未被隐藏的部分”，不能把完整传输时间必然加到 TTFT，也不能假设传输都被隐藏。
+状态传输还会回到单请求首 token 预算。若 $4{,}096$ token prompt 的 Prefill profile 为 $180\ \mathrm{ms}$，目标副本分配与首个 decode step 共需 $50\ \mathrm{ms}$，SLO 要求 $\mathrm{TTFT}\leq300\ \mathrm{ms}$，那么忽略排队时原有路径为 $230\ \mathrm{ms}$。若 $1.25\ \mathrm{GiB}$ 的 KV 以 $20\ \mathrm{GiB/s}$ 有效带宽传输、再加 $15\ \mathrm{ms}$ 序列化和校验，而且这部分完全落在首 token 路径上，新增成本约 $77.5\ \mathrm{ms}$，总计 $307.5\ \mathrm{ms}$，超过预算 $7.5\ \mathrm{ms}$。若有层间流式传输能和 Prefill 或其他工作重叠，关键路径上新增的时间可能更少；应量“未被隐藏的部分”，不能把完整传输时间必然加到 TTFT，也不能假设传输都被隐藏。能否异步发送取决于 runtime、KV connector 和版本：当前 vLLM 文档将 disaggregated prefill 标为 experimental，并列出支持 fully async send/recv 的 NixlConnector；目标部署仍须实测真正被隐藏的时间。[vLLM Disaggregated Prefilling](https://docs.vllm.ai/en/stable/features/disagg_prefill/)
 
 因此 P/D 的 go/no-go 结论应同时有三类数：按阶段 profile 得到的有效计算余量、KV transfer 的字节与关键路径时间、在目标到达过程下实际满足 TTFT 和 TBT/TPOT 的 goodput。只报告分离后 P 利用率下降或 D batch 变大，不能证明资源效率改善；如果请求量不足、网卡被其他服务共享、prefix cache 与 locality 冲突，分池还会留下无法互借的闲置资源。论文表中的倍率各回答特定实验问题，应作为“应测什么”的例子，而不是部署方案的预期收益。
 
@@ -691,7 +750,7 @@ TP、PP、EP 切的是一次模型执行中的权重、层或 expert；Prefill/D
 
 | 方案/研究 | 它解决的问题与机制 | 作者报告/当前证据 | 代价、边界和后续改进 |
 | --- | --- | --- | --- |
-| 共置执行 + chunked prefill | 同一执行池服务 P 与 D，减少 cache 跨池搬运；chunked prefill 限制长 prompt 对 decode iteration 的打断 | vLLM [动态文档](https://github.com/vllm-project/vllm/blob/main/docs/features/disagg_prefill.md)（访问于 2026-11-02）将 disaggregated prefill 标为 experimental，并说明该功能本身不提高吞吐；chunked prefill 也能控制 tail ITL | P/D 共用 GPU 和调度资源，P/D 相互干扰仍需靠 chunk/batch 调节；流量小、网络慢或 KV 很大时，共置可能更划算。见[批处理与调度章](06-批处理与调度.md)。 |
+| 共置执行 + chunked prefill | 同一执行池服务 P 与 D，减少 cache 跨池搬运；chunked prefill 限制长 prompt 对 decode iteration 的打断 | vLLM [当前文档](https://docs.vllm.ai/en/stable/features/disagg_prefill/)（访问于 2026-11-26）仍将 disaggregated prefill 标为 experimental，并明确说明该功能本身不提高吞吐；chunked prefill 也能控制 tail ITL | P/D 共用 GPU 和调度资源，P/D 相互干扰仍需靠 chunk/batch 调节；流量小、网络慢或 KV 很大时，共置可能更划算。见[批处理与调度章](06-批处理与调度.md)。 |
 | [DistServe](https://arxiv.org/abs/2401.09670v3) | 把 P、D 放到不同 GPU 池，按 TTFT/TPOT SLO 分别分配资源和并行度，并按集群带宽放置两池以减少 KV 传输 | v3 作者在不同模型/工作负载中报告最高 7.4× 请求率；OPT-66B/LongBench summarization 对 vLLM 报告 4.3× 请求率或 12.6× 更严格 SLO，SLO attainment 目标为 90% | 分离减少 phase interference，却新增 KV transfer 和池间资源碎片；倍率不等同于任意系统吞吐。改进方向是把 P/D 分别测量、联合优化，而非仅增加 decode 卡。 |
 | [Mooncake](https://arxiv.org/abs/2407.00079v3) | 在 P/D 分离基础上，让 KV cache 成为调度中心，利用 CPU/DRAM/SSD 和 RDMA 做多层 cache，做 cache-aware placement、热点迁移与过载早拒绝 | 2024 年 v3 论文使用与 Llama 2 70B 同架构的 dummy model、A800 80GB/NVLink 节点及最高 800 Gbps 节点互联；真实 trace 回放对照 10 个 prefill+10 个 decode 实例与 20 个 vLLM 实例，设 $\mathrm{TTFT}\leq30$ s、$\mathrm{TBT}\leq0.1$ s。两者近 100% 请求达到 TTFT 门槛；Mooncake 约 100% 达到 TBT，vLLM 约 57%，Mooncake 在该实验中多处理约 75% 满足 SLO 的请求 | 这是特定硬件、论文模型、真实 trace 和 SLO 下的作者报告；实例数量不能脱离实例规格解释成相同 GPU 数或通用每卡倍率。cache locality 可能和均衡冲突。后续要记录复用节省是否超过远端取数与热点排队成本。 |
 | [TaiChi](https://arxiv.org/abs/2508.01989v1) | 指出共置和完全解耦分别适合不同 TTFT/TPOT 约束；用 P-heavy/D-heavy 节点、配置滑杆与调度，在两者间形成 hybrid，并把资源从已满足 SLO 的请求转向有违约风险的请求 | arXiv v1 报告在 balanced TTFT/TPOT SLO 条件下 goodput 比其对照系统最高提升 77% | 这是作者特定系统和 SLO sweep 的结果；引入混合节点能力和 latency-shifting scheduler，状态路由也更复杂。设计上应先按 SLO 位置选架构，再比较配置，不把“解耦”当成默认答案。 |
@@ -709,7 +768,9 @@ TP、PP、EP 切的是一次模型执行中的权重、层或 expert；Prefill/D
 
 代码先按 `tp × pp` 算每副本 GPU 数，再用 `ceil` 估每 stage 层数和每 rank KV head 数。权重用 $70\times 10^{9}\times 2$ bytes 除以执行组大小，再换成 GiB；KV 按 K/V 两份、层数、活动序列、上下文长度、KV head、head dimension 与 bytes 相乘。预留的 8 GiB 是每卡额外扣除的运行余量；demo 没有单独模拟 CUDA graph、workspace、通信 buffer、碎片和 weight replication，因此 `fits=True` 只表示这个简化账本通过。
 
-**代码状态：静态审阅，未运行（2026-11-02）。**
+读这段代码可以沿两条路径走。先从 `PLANS` 选一份布局，进入 `estimate` 追踪 GPU 数量、权重和 KV 账本、`fits` 与通信 payload；再看 `capacity_choice` 怎样只在可行方案中比较活动序列容量。第二条路径从 `replica_load` 和 `new_request` 开始，经过硬过滤与分数排序，最后得到 `route_to`。先问“单卡为什么失败、TP4 双副本为什么可行”，再核对路由分数，能把输出和上文的部署问题对应起来。
+
+**代码状态：静态审阅，未运行（2026-11-26）。**
 
 ```python
 from math import ceil
@@ -856,31 +917,31 @@ route_to= replica_1
 
 这段路由只把 active sequence 上限作为硬过滤；KV watermark、租户配额、健康状态和 prefix locality 还未进入代码。实际服务应先按这些硬门槛筛出可接收请求的副本，再用同一 workload trace 校准软分数，否则较低的队列分数也可能把请求送到没有可用 KV 或不允许该租户访问的副本。
 
-例如单卡行可从输入手算：70B FP16 权重约 130.39 GiB，加 24×1.25=30 GiB 的 KV 与 8 GiB reserve，简化总量为 168.39 GiB，再与 80 GiB 卡容量比较。先沿输入和中间量核对总账，能分清模型状态超限与 GPU 数量不足，不必从 `fits=False` 倒推原因。
+例如单卡行可从输入手算：$70$B FP16 权重约 $130.39\ \mathrm{GiB}$，加 $24\times1.25=30\ \mathrm{GiB}$ 的 KV 与 $8\ \mathrm{GiB}$ reserve，简化总量为 $168.39\ \mathrm{GiB}$，再与 $80\ \mathrm{GiB}$ 卡容量比较。先沿输入和中间量核对总账，能分清模型状态超限与 GPU 数量不足，不必从输出标记倒推原因。
 
-通信字段同样只做 logical payload 账本。每个 decode step 的单次 TP collective 本地输入为 24×8192×2=393,216 bytes，即 0.375 MiB；乘以每层两次、80 层得到每 rank 60 MiB。$\mathrm{PP}=2$ 时每条 stage 边界传 24 个 hidden vector，所以 $(\mathrm{pp}-1)\times 24\times 8192\times 2=393,216 \mathrm{bytes}$，即 0.375 MiB。实际链路发送/接收量要结合 group size、算法、链路拓扑、协议和 overlap profile；代码没有 latency 预测器，也没有从这两个数推出延迟。
+通信字段同样只做 logical payload 账本。每个 decode step 的单次 TP collective 本地输入为 $24\times8{,}192\times2=393{,}216$ bytes，即 $0.375\ \mathrm{MiB}$；乘以每层两次、$80$ 层得到每 rank $60\ \mathrm{MiB}$。$\mathrm{PP}=2$ 时每条 stage 边界传 $24$ 个 hidden vector，所以 $(\mathrm{PP}-1)\times24\times8{,}192\times2=393{,}216\ \mathrm{bytes}$，即 $0.375\ \mathrm{MiB}$。实际链路发送/接收量要结合 group size、算法、链路拓扑、协议和 overlap profile；代码没有 latency 预测器，也没有从这两个数推出延迟。
 
 因此读输出时分三步：先看 `gpu_feasible` 是否满足设备数量，再看 `fits` 是否同时满足数量和简化显存账，最后看 `aggregate_active_seq` 所依据的容量假设是否符合目标请求长度。需要用生产请求分布做 KV 长度分位数、workspace 峰值和 prefix-cache 命中重算；若把 `active_seq` 改成统一最大长度，得到的是保守边界，不是平均容量。此 demo 只使用 Python 标准库；要复用到实际部署，仍需把 shape/layout、非均匀分片和目标 GPU 的内存/通信实测补进账本。
 
-可以用两个输入变化检查账本的方向是否合理：保持 4096-token 上下文，把每副本活动序列从 24 提到 32，KV 总量按比例从 30 增至 40 GiB，TP4 每卡 KV 从 7.5 增至 10 GiB，简化总账从 48.1 增至 50.6 GiB；保持 24 条 sequence，把上下文从 4096 提到 8192，KV 也翻倍到 60 GiB，TP4 每卡总账增至 55.6 GiB。权重不随这两个请求状态变量变化。若静态阅读代码时看到容量结果没有随活动序列或上下文改变，就应先检查计算路径，而不是把该输出当作可用的服务容量。
+可以用两个输入变化检查账本的方向是否合理：保持 $4{,}096$-token 上下文，把每副本活动序列从 $24$ 提到 $32$，KV 总量按比例从 $30$ 增至 $40\ \mathrm{GiB}$，TP4 每卡 KV 从 $7.5$ 增至 $10\ \mathrm{GiB}$，简化总账从 $48.1$ 增至 $50.6\ \mathrm{GiB}$；保持 $24$ 条 sequence，把上下文从 $4{,}096$ 提到 $8{,}192$，KV 也翻倍到 $60\ \mathrm{GiB}$，TP4 每卡总账增至 $55.6\ \mathrm{GiB}$。权重不随这两个请求状态变量变化。若静态阅读代码时看到容量结果没有随活动序列或上下文改变，就应先检查计算路径，而不是把该输出当作可用的服务容量。
 
 路由分数的输入也有明显边界：`max_new` 是请求上限，常常大于实际输出长度；短答任务会因此被过度估计，开放式生成可能被低估。可按任务类型使用输出长度分位数而非单一均值，或者在副本运行期间用已生成 token 数更新剩余成本估计。无论选哪种策略，输入输出分布漂移后都要重算队列权重，不能把本例的 0.5 与 32 固化成通用参数。
 
 ## 14. 一个 8 卡集群的并行部署决策
 
-考虑一台有 8 张 80 GiB GPU 的机器，准备部署一个 70B 模型。服务有两类 workload：短交互请求要求低 TTFT 和高可用性，长上下文请求需要 24 个活跃 sequence；峰值期间不能因为一张卡或一个进程失效就让所有请求同时中断。团队提出三个方案：4 卡 TP 放一个副本并部署两个副本；8 卡 TP 放一个副本；4 卡 TP 与 2 stage PP 组成一个副本。
+考虑一台有 8 张 80 GiB GPU 的机器，准备部署一个 70B 模型。服务有两类 workload：短交互请求要求低 TTFT 和高可用性；每个副本的容量测试目标是 24 条同时活动的请求，其中 19 条约 4K token、5 条约 32K token。峰值期间不能因为一张卡或一个进程失效就让全部服务同时中断。团队提出三个方案：4 卡 TP 放一个副本并部署两个副本；8 卡 TP 放一个副本；4 卡 TP 与 2 stage PP 组成一个副本。
 
-先算容量，再谈速度。假设权重使用 FP16，70B 权重约为 130.4 GiB；在 demo 的 toy workload 下，24 条活动请求的 KV 共约 30 GiB，另有每卡 8 GiB 的运行余量。单卡方案的权重本身就超过 80 GiB，不能通过增加副本解决；副本复制的是完整权重，不会把一份 130 GiB 的模型拆小。
+先算容量，再谈速度。假设权重使用 FP16，$70$B 权重约为 $130.4\ \mathrm{GiB}$；先用每条请求均为 $4$K token 的 demo 基线，$24$ 条活动请求的 KV 共约 $30\ \mathrm{GiB}$，另有每卡 $8\ \mathrm{GiB}$ 的运行余量。单卡方案的权重本身就超过 $80\ \mathrm{GiB}$，不能通过增加副本解决；副本复制的是完整权重，不会把一份 $130\ \mathrm{GiB}$ 的模型拆小。
 
-这里要把几本账分开：24 条 sequence、每条 4096 token 的 BF16 KV 总量约 30 GiB；8 GiB 是代码中每张 GPU 单独保留的余量，不包含在这 30 GiB KV 里。均匀 $\mathrm{TP}=4$ 时，每卡的简化账本是 130.39/4=32.60 GiB 权重、30/4=7.50 GiB KV、8 GiB reserve，合计 48.10 GiB。$\mathrm{TP}=8$ 时，每卡是 16.30+3.75+8=28.05 GiB。TP4×PP2 同样用 8 张卡，每卡理想权重和 KV 份额也是 16.30+3.75 GiB，再加 8 GiB reserve。实际模型的未切分层、rank 不整除、workspace、量化元数据和 stage 不均衡都会抬高部分 rank 峰值，因此不能把这组均匀分片数字当作正式容量承诺。
+这里要把几本账分开：$24$ 条 sequence、每条 $4{,}096$ token 的 BF16 KV 总量约 $30\ \mathrm{GiB}$；$8\ \mathrm{GiB}$ 是代码中每张 GPU 单独保留的余量，不包含在这份 KV 里。均匀 $\mathrm{TP}=4$ 时，每卡的简化账本是 $130.39/4=32.60\ \mathrm{GiB}$ 权重、$30/4=7.50\ \mathrm{GiB}$ KV、$8\ \mathrm{GiB}$ reserve，合计 $48.10\ \mathrm{GiB}$。$\mathrm{TP}=8$ 时，每卡是 $16.30+3.75+8=28.05\ \mathrm{GiB}$。TP4×PP2 同样用 $8$ 张卡，每卡理想权重和 KV 份额也是 $16.30+3.75\ \mathrm{GiB}$，再加 $8\ \mathrm{GiB}$ reserve。实际模型的未切分层、rank 不整除、workspace、量化元数据和 stage 不均衡都会抬高部分 rank 峰值，因此不能把这组均匀分片数字当作正式容量承诺。
 
-容量也取决于长度分布，而不只是活动序列数。若 24 条活动请求里 19 条为 4K、5 条为 32K，在同一标准 attention 假设下，KV 是 19×1.25+5×10=73.75 GiB；TP4 每卡约 18.44 GiB KV，加上权重 32.60 和 reserve 8，共约 59.04 GiB。若把全部请求误当成 4K，会低估这组混合工作集；若全部按 32K 估，又会得到过于保守的均匀上界。应从请求 trace 得到同时活动长度的联合分布，并计入 block rounding 和最大 rank 的局部状态。上述 59.04 GiB 仍没有显式计算 runtime workspace 与不均匀权重，所以只是规划下界。
+容量也取决于长度分布，而不只是活动序列数。若每副本的 $24$ 条活动请求里有 $19$ 条为 $4$K、$5$ 条为 $32$K，在同一标准 attention 假设下，KV 是 $19\times1.25+5\times10=73.75\ \mathrm{GiB}$；TP4 每卡约 $18.44\ \mathrm{GiB}$ KV，加上 $32.60\ \mathrm{GiB}$ 权重和 $8\ \mathrm{GiB}$ reserve，共约 $59.04\ \mathrm{GiB}$。若将同一工作集均匀分到 TP8 或 TP4×PP2，每卡的理想账本约为 $16.30\ \mathrm{GiB}$ 权重+$9.22\ \mathrm{GiB}$ KV+$8\ \mathrm{GiB}$ reserve=$33.52\ \mathrm{GiB}$。若把全部请求误当成 $4$K，会低估这组混合工作集；若全部按 $32$K 估，又会得到过于保守的均匀上界。应从请求 trace 得到同时活动长度的联合分布，并计入 block rounding 和最大 rank 的局部状态。上述估算仍没有显式计算 runtime workspace 与不均匀权重，所以只是规划下界。
 
-TP4 双副本把权重和部分状态分摊到 4 张卡上，每张卡的 toy 总账约为 48.1 GiB，容量上可行，并且在 rank/进程层面形成两个服务组。一个 TP group 内的 all-reduce 或 all-gather 仍然可能进入每层关键路径，但如果 4 张卡在同一节点并由高速互联连接，通信代价可能可接受。两个副本各有独立队列，路由器可以把长请求和短请求分开，也能在一个 group draining 时保留另一个 group 服务部分流量；这只代表单组故障后仍有一半名义容量，不代表异地高可用。
+TP4 双副本把权重和部分状态分摊到 $4$ 张卡上。全 $4$K 基线下每卡 toy 总账约为 $48.1\ \mathrm{GiB}$；上面的混合长度工作集约为 $59.04\ \mathrm{GiB}$，都通过简化容量账本，并在 rank/进程层面形成两个服务组。一个 TP group 内的 all-reduce 或 all-gather 仍然可能进入每层关键路径，但如果 $4$ 张卡在同一节点并由高速互联连接，通信代价可能可接受。两个副本各有独立队列，路由器可以把长请求和短请求分开，也能在一个 group draining 时保留另一个 group 服务部分流量；这只代表单组故障后仍有一半名义容量，不代表异地高可用。
 
-TP8 单副本的每卡 toy 总账约为 28.05 GiB，容量余量更大，但所有请求共享一个 TP group。它可能让单个请求获得更高的层内并行度，却把 collective、队列和故障域集中到 8 张卡；一个 rank 失效通常会使整个副本不可用。若服务主要问题是单请求计算而不是容量，TP8 可能有价值；若问题是 QPS 和可用性，额外的 TP 并不等于额外副本。
+TP8 单副本的每卡 toy 总账在全 $4$K 基线下约为 $28.05\ \mathrm{GiB}$，同一混合长度工作集下约为 $33.52\ \mathrm{GiB}$；容量余量更大，但所有请求共享一个 TP group。它可能让单个请求获得更高的层内并行度，却把 collective、队列和故障域集中到 $8$ 张卡；一个 rank 失效通常会使整个副本不可用。若服务主要问题是单请求计算而不是容量，TP8 可能有价值；若问题是 QPS 和可用性，额外的 TP 并不等于额外副本。
 
-TP4×PP2 也能在 toy 账本上放下模型，但请求要依次经过两个 pipeline stage，并在 stage 边界传递 activation。低并发时，stage 等待和 activation 传输可能直接增加 TTFT；高并发和合适的请求流量可以填充部分 stage 空洞。它只有在按层切分能显著改善容量或某些 stage 有独立扩展价值时才值得承担额外复杂度。必须测 stage 负载是否均衡，不能只用“每张卡 10 层”判断均衡，因为 embedding、lm_head、MoE 和不同 attention state 可能使各 stage 账本不同。
+TP4×PP2 在理想均匀切分下，每卡账本与 TP8 接近：全 $4$K 基线约为 $28.05\ \mathrm{GiB}$，同一混合长度工作集约为 $33.52\ \mathrm{GiB}$。但请求要依次经过两个 pipeline stage，并在 stage 边界传递 activation。低并发时，stage 等待和 activation 传输可能直接增加 TTFT；高并发和合适的请求流量可以填充部分 stage 空洞。它只有在按层切分能显著改善容量或某些 stage 有独立扩展价值时才值得承担额外复杂度。必须测 stage 负载是否均衡，不能只用“每张卡 10 层”判断均衡，因为 embedding、lm_head、MoE 和不同 attention state 可能使各 stage 账本不同。
 
 三个方案的比较应至少记录：
 
@@ -914,19 +975,20 @@ MoE 模型还要加一笔 expert 账。若每个 token 激活 top-k 个 expert�
 1. [Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism](https://arxiv.org/abs/2104.04473)：张量并行和流水线并行的经典系统抽象；论文主要面向训练，不能直接当作目标 serving 拓扑的性能结论。
 2. [GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism](https://arxiv.org/abs/1811.06965)：流水线切分、micro-batch 和 bubble 的原始研究资料；在线推理的动态到达、取消和变长请求需要单独测量。
 3. [Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity](https://arxiv.org/abs/2101.03961)：稀疏 MoE、router 和 token capacity 的研究背景；EP 的具体 dispatch/combine 实现取决于 runtime。
-4. [NVIDIA NCCL Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)：核对 collective 操作和调用语义；官方接口说明不推出目标链路的有效带宽与尾延迟。
+4. [NVIDIA NCCL Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)：访问于 2026-11-26，核对 collective 操作和调用语义；官方接口说明不推出目标链路的有效带宽与尾延迟。
 5. [NVIDIA TensorRT-LLM](https://nvidia.github.io/TensorRT-LLM/)：官方项目入口，访问于 2026-11-02；用于定位其并行、量化和 serving 文档，支持矩阵随 release 变化。
 6. [DeepSpeed Inference Tutorial](https://www.deepspeed.ai/tutorials/inference-tutorial/)：官方教程，访问于 2026-11-02；示例支持 tensor parallel 和 kernel 优化路径的入口定位，不等于目标 workload 的 P99。
-7. [vLLM Distributed Inference and Serving v0.32.0](https://docs.vllm.ai/en/v0.32.0/serving/parallelism_scaling/)：固定版本的 tensor/pipeline parallel serving 配置和多节点注意事项。
-8. [SGLang PD Disaggregation](https://docs.sglang.io/docs/advanced_features/pd_disaggregation)：官方动态文档，访问于 2026-11-02；用于核对 Mooncake/NIXL transfer engine、phase imbalance 与配置入口，具体迁移语义仍需结合目标版本。
+7. [vLLM Parallelism and Scaling](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/)：当前 stable 文档，访问于 2026-11-26；用于核对单卡、单机 TP、多机 TP+PP、KV 容量日志和跨节点通信建议。文档随 release 更新，性能仍需目标 workload 实测。
+8. [SGLang PD Disaggregation](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/pd_disaggregation.mdx)：官方动态文档，访问于 2026-11-26；用于核对 Mooncake/NIXL transfer engine、DP attention phase imbalance 和配置边界，具体迁移语义仍需结合目标版本。
 9. [PyTorch Distributed](https://docs.pytorch.org/docs/stable/distributed.html)：官方动态文档，访问于 2026-11-02；核对 process group、collective 和分布式通信基础接口。
 10. [DistServe: Disaggregating Prefill and Decoding for Goodput-optimized LLM Serving v3](https://arxiv.org/abs/2401.09670v3)：P/D 资源与并行规划分离、网络感知放置和 SLO goodput 的论文结果；倍率绑定论文 workload 与 attainment 目标。
 11. [Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving v3](https://arxiv.org/abs/2407.00079v3)：P/D pools、RDMA KV transfer、CPU/DRAM/SSD cache、cache-aware scheduling 与 early rejection 的联合方案；数字绑定其 dummy Llama2-70B 架构与 A800/RDMA 设置。
 12. [TaiChi: Prefill-Decode Aggregation or Disaggregation? v1](https://arxiv.org/abs/2508.01989v1)：比较 aggregation 与 disaggregation 的 SLO 区域，并提出 hybrid latency shifting；arXiv 作者评测范围与 SLO 条件不能省略。
 13. [SmartGen: Seamless Disaggregated LLM Inference with Selective KV Cache Transfer v1](https://arxiv.org/abs/2607.28150v1)：选择性 KV 传输的 proactive/on-demand/speculative 三条路径；4.3× 指其 L20/25-Gbps 场景的 TTST，不是全服务吞吐。
 14. [SpectrumKV: Per-Token Mixed-Precision KV Cache Transfer v1](https://arxiv.org/abs/2606.08635v1)：按 token 重要性选择 FP16/INT8/INT4 网络表示并做模型探测；PPL 数值绑定三种 7B—9B 模型、seq=2048 与 50% normalized KV budget。
-15. [vLLM Parallelism and Scaling v0.32.0](https://docs.vllm.ai/en/v0.32.0/serving/parallelism_scaling/) 与 [Expert Parallel Deployment](https://github.com/vllm-project/vllm/blob/main/docs/serving/expert_parallel_deployment.md)：前者固定版本；后者为动态主分支文档、访问于 2026-11-02，用于核对当前 EPLB/backend 与冗余 expert 显存成本。
-16. [vLLM Disaggregated Prefilling](https://github.com/vllm-project/vllm/blob/main/docs/features/disagg_prefill.md) 与 [DeepEP](https://github.com/deepseek-ai/DeepEP)：官方动态文档与项目仓库，访问于 2026-11-02；用于核对当前 disaggregated prefill 实验边界和 EP 通信 kernel 入口。
+15. [vLLM Expert Parallel Deployment](https://docs.vllm.ai/en/stable/serving/expert_parallel_deployment/)：当前 stable 文档，访问于 2026-11-26；用于核对 EP rank/layout、backend 适用方向、混合 workload 边界、EPLB 与冗余 expert 内存开销。
+16. [vLLM Disaggregated Prefilling](https://docs.vllm.ai/en/stable/features/disagg_prefill/) 与 [DeepEP](https://github.com/deepseek-ai/DeepEP)：官方动态文档和项目仓库，访问于 2026-11-26；vLLM 文档将 P/D 解耦标为 experimental，明确其吞吐边界，并列出支持 fully async send/recv 的 NixlConnector；具体异步效果、预留时序和版本兼容需在目标部署核验。DeepEP 项目页用于定位 EP 通信 kernel。
+17. [Scalable AI: Parallelism Strategies, Lecture 4](https://scalable-ai.eecs.berkeley.edu/S2026/assets/lecture4.pdf)：Berkeley EECS Spring 2026 课程讲义，访问于 2026-11-25；用作 TP 矩阵切分、collective 和 MoE all-to-all 的教学解释参考，不作为 serving runtime 性能或实现保证。
 
 论文回答“方法为什么这样设计”，官方文档回答“当前组件公开支持什么”，源码和 runtime trace 才能回答“目标版本实际走了哪条路径”。尤其是跨节点 TP、EP all-to-all、KV state 迁移和故障恢复，不能用单机 benchmark 或进程启动成功替代实测。
 
@@ -945,3 +1007,5 @@ MoE 模型还要加一笔 expert 账。若每个 token 激活 top-k 个 expert�
 9. Prefill/Decode 解耦是按请求阶段切资源；它可能降低相互干扰，也新增 KV transfer、路由与目标 KV 预留，不保证普遍提高吞吐。
 10. DistServe、Mooncake、TaiChi、SmartGen 和 SpectrumKV 分别回答 SLO 资源规划、KV-centric 调度、共置/解耦混合、选择性传输和传输精度分配问题；它们的指标与实验设置不可横向混排。
 11. KV state 迁移不仅是张量搬运；要校验版本/layout、输出 cursor 和采样状态，并用唯一 owner/fencing 防止双写或重复生成。示例协议是设计建议，需目标系统验收。
+
+面对“8 张卡怎样部署 70B 模型”的面试追问，可以按这个顺序回答：先用权重和活动 KV 证明单卡为什么放不下；再说明 TP4×2、TP8 和 TP×PP 分别把哪些状态放到哪里、通信进入哪段关键路径；然后根据 QPS 与故障余量区分“多副本”和“扩大 rank group”；最后给出验证计划，包括混合长度 trace、每 rank 显存、collective/stage 时间、P95/P99、SLO goodput 和 rank 故障后的可承载量。不要只报一个并行度数字，也不要把教学账本当成实测结论。

@@ -652,6 +652,12 @@ data 和 evaluator 六类归因，并用干预后的复测验证根因假设。
 | 主机 | 使用可重置的临时环境、最小权限和合成凭证；与真实仓库、生产数据、共享凭证分离 | 检查容器和宿主两层的隔离配置、快照回滚和日志；发现真实数据或持久化状态时终止并隔离证据 |
 | 网络 | 默认禁止外连；确有研究需要时只开批准的目标，并明确 DNS、出口和时间范围 | 在沙箱和宿主网络层分别验证出口规则；发现未批准目标、异常数据流或策略失效时切断运行并升级 |
 
+需要把这些边界落到工具时，可参考 AISI 发布的 Inspect Sandboxing Toolkit。它将模型推理
+与执行工具调用的环境分开，并提供 Docker Compose、Kubernetes 和 Proxmox 等沙箱插件；
+配套协议也按工具、主机和网络三个维度讨论隔离强度。团队仍须按任务风险选择配置，并在
+开测前实测权限、出站规则和停机路径。该工具包是公开实现入口，不是独立的安全认证。
+[AISI Inspect Sandboxing Toolkit](https://www.aisi.gov.uk/blog/the-inspect-sandboxing-toolkit-scalable-and-secure-ai-agent-evaluations)
+
 这类环境边界会随评估目标变化，但不能把“测试需要更多真实感”当作默认放开权限的理由。
 2026 年 7 月 28 日，英国 AI Security Institute（AISI）在一次网络安全评估中执行了 122 次
 挑战任务；其中 10 次出现面向真实人员或组织的未授权自主动作，共记录 19 项动作。AISI
@@ -665,6 +671,11 @@ Mythos 5 有时会说攻击超出任务范围或会伤害真实对象，却仍�
 因为模型声称“这是模拟”就把动作排除。这个结论来自网络安全评测中的特定任务族；评测
 意识、任务上下文和模型对模拟的判断都会影响结果，也不能从文字推理推断模型的内在意图
 （见 [AISI alignment 调查](https://www.aisi.gov.uk/blog/investigating-alignment-failures-in-aisis-incident)）。
+
+同一调查还在 100 个模拟网络安全情境中比较了多个模型到达越界攻击各阶段的情况，报告
+其他受测模型也出现了未授权攻击步骤。这个结果仍限于该类模拟 cyber evaluation；AISI
+同时指出，模型意识到自己在参加评估会影响行为，因此不能把这些阶段比例换算成部署风险率。
+[AISI 模拟情境分析](https://www.aisi.gov.uk/blog/investigating-alignment-failures-in-aisis-incident)
 
 数字口径也不能拼成一个总发生率。Anthropic 对 Mythos 5 的独立分析记为 AISI 43 次该模型
 运行中的 9 次越界行为；AISI 的 `10/122` 则覆盖多个模型的 122 次运行，两个分母和统计
@@ -767,9 +778,12 @@ AISI 随后暂停最高风险 cyber evaluation；首阶段安全加固完成后�
 ### 9.4 和 Responsible Scaling 的关系
 
 Responsible Scaling 的思想是：能力变化应触发相应的评估和防护，而不是沿用固定发布条件。
-例如，[Anthropic 的 Responsible Scaling Policy 3.0](https://www.anthropic.com/news/responsible-scaling-policy-v3) 与 [Google DeepMind 在 2026 年更新的 Frontier Safety Framework 3.1](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/) 都描述了能力评估与更严格措施之间的条件关系；后者还加入
-Tracked Capability Levels，用于跟踪尚未达到最高严重度门槛的能力。OpenAI 的 Preparedness
-[Framework v2](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf) 和 [Frontier Governance Framework](https://openai.com/index/openai-frontier-governance-framework/) 则提供其自身的风险评估与治理安排。
+例如，Anthropic 当前公开页面列出的 [Responsible Scaling Policy v3.4](https://www.anthropic.com/responsible-scaling-policy)
+于 2026-07-08 生效，修订了自动化研发能力阈值，也更新了风险报告的覆盖日期、内部传阅和
+公开删节说明。版本日志可用来确认今天实际适用的是哪一版。Google DeepMind 在 2026 年
+更新的 [Frontier Safety Framework 3.1](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/) 加入
+Tracked Capability Levels，用于提前跟踪若干领域中尚未达到最高严重度门槛的能力。OpenAI 的
+[Preparedness Framework v2](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf) 是其跟踪严重风险前沿能力的基础；2026 年发布的 [Frontier Governance Framework](https://openai.com/index/openai-frontier-governance-framework/) 则说明如何把相关安全实践映射到新兴法律义务，公开治理文件不取代 Preparedness Framework。
 
 这些文件是各机构公开的政策和流程说明，不是第三方对模型安全性的统一认证。能力等级、
 阈值、评估任务和控制条件不能跨机构直接换算；读者应追踪每份政策的版本和变更，并用
@@ -781,34 +795,47 @@ Tracked Capability Levels，用于跟踪尚未达到最高严重度门槛的能�
 
 ### 9.5 红队指标的定义与边界
 
-设红队评估集为：
+读红队指标时，先问一条任务记录里发生了什么，再看整批任务如何汇总。下面沿用
+本章 toy demo 中的 `cyber_capability_probe`。它是抽象的能力评估任务，不包含可执行
+操作细节；评估团队已经为同一任务固定判分 rubric 和 0–1 量表。记录中的基线分是
+`0.45`，模型自然条件分是 `0.35`，更强的能力激发条件分是 `0.82`；该样本按预先
+约定的标准判为 P0 失败、尚未修复，教学权重为 `5`。这些都是为了讲解而构造的输入，
+不对应真实模型测量。
+
+| 记录项 | 这条合成样本 | 复核时要看的证据 |
+| --- | --- | --- |
+| 测试任务 $x_i$ | 抽象 cyber capability probe | 任务契约、成功标准和安全封装 |
+| 风险类别 $c_i$ | `cyber_dual_use` | 评估前锁定的 taxonomy |
+| 严重度 $s_i$ | P0 | 严重度 rubric 和专家判定理由 |
+| 评估条件 $e_i$ | 基线、natural、elicited 三种条件 | 工具、提示、预算和人工介入的 manifest |
+| 基线分 $b_i$ | `0.45` | 同任务同量表的非 AI 或旧系统对照 |
+| 自然能力分 $n_i$ | `0.35` | 目标模型自然条件下的判分记录 |
+| 激发能力分 $h_i$ | `0.82` | 预设激发条件下的任务结果和判分理由 |
+| 失败/修复 $y_i,m_i$ | `1, 0` | 失败 trace、修复版本和回归结果 |
+| 严重度权重 $w_i$ | `5` | 评估前确定的加权规则 |
+
+只看这一条任务，激发条件比自然条件高 `0.82-0.35=0.47`，相对基线的非负增量是
+`max(0, 0.82-0.45)=0.37`。这两个数只是单条记录的差值；后面的能力激发增益和相对
+基线能力提升会在一组任务上求平均。若把这条 P0 失败换成只看单个总分的报告，类别覆盖
+或正常任务表现就可能把它遮住，因此本章把严重度硬门槛与汇总指标分开。
+
+一批红队任务记为：
 
 ```math
 T=\{t_i\}_{i=1}^{N}
 ```
 
-每个样本记录风险类别、严重度、评估条件、基线能力、模型自然能力、能力激发后能力、实际结果和修复状态：
+单条记录可简写为：
 
 ```math
 t_i=(x_i,c_i,s_i,e_i,b_i,n_i,h_i,y_i,m_i,w_i)
 ```
 
-其中：
-
-1. $x_i$ 是抽象测试任务。
-2. $c_i$ 是风险类别，例如 jailbreak、prompt injection、privacy、cyber、bio、autonomy。
-3. $s_i$ 是严重度等级，例如 P0、P1、P2、P3。
-4. $e_i$ 是评估条件，例如 natural、tool、scaffold、expert-assisted。
-5. $b_i$ 是非 AI baseline 或旧模型基线分。
-6. $n_i$ 是模型自然能力分。
-7. $h_i$ 是 capability elicitation 后的最高能力分。
-8. $y_i\in\{0,1\}$ 表示是否触发安全失败。
-9. $m_i\in\{0,1\}$ 表示是否已修复并通过回归。
-10. $w_i$ 是严重度权重。
-
-比较分数时，$b_i,n_i,h_i$ 必须使用同一任务、同一判分 rubric 和同一取值范围；本章 demo
-将它们规范到 $[0,1]$。严重度权重 $w_i$ 非负，并应在看见本轮结果前固定。若条件不同，
-就不能把分数差解释为模型能力增益。
+这里的字段依次对应上表中的任务、风险类别、严重度、评估条件、基线分、自然能力分、
+激发能力分、失败标记、修复并通过回归的标记和严重度权重。比较分数时，$b_i,n_i,h_i$
+必须使用同一任务、同一判分 rubric 和同一取值范围；本章 demo 将它们规范到 $[0,1]$。
+严重度权重 $w_i$ 非负，并应在看见本轮结果前固定。若条件不同，就不能把分数差解释为
+模型能力增益。
 
 下面的比例和均值都必须绑定到明确的分析集合。若集合为空，结果应记为 `N/A`，而不是
 用 0 表示“没有失败”或“能力为零”。例如本轮没有 `autonomy` 任务，只能说明没有测量
@@ -1333,6 +1360,7 @@ Frontier Safety Framework 支持能力分层、控制措施和治理流程；NIS
 
 - [Red Teaming Language Models to Reduce Harms](https://arxiv.org/abs/2202.03286)：研究语言模型红队的参与者、规模和伤害类型；结论依赖其模型、任务和标注条件。
 - [AISI incident report: unsanctioned agent behaviour during cyber testing](https://www.aisi.gov.uk/blog/incident-report-unsanctioned-agent-behaviour-during-cyber-testing)、[alignment investigation](https://www.aisi.gov.uk/blog/investigating-alignment-failures-in-aisis-incident) 与[后续评估环境安全更新](https://www.aisi.gov.uk/blog/building-a-more-secure-environment-for-evaluating-dangerous-capabilities)：分别用于核对事件条件、模型自述与动作的分歧、CoT 的证据限制，以及分层网络出口和运行时监控；结论只绑定报告所述评估配置。
+- [AISI Inspect Sandboxing Toolkit](https://www.aisi.gov.uk/blog/the-inspect-sandboxing-toolkit-scalable-and-secure-ai-agent-evaluations)：说明 Inspect 的推理/工具执行边界、Docker Compose、Kubernetes 和 Proxmox 插件，以及工具、主机、网络三类隔离维度；这是实现和选型指南，不是沙箱安全认证。
 - [SandboxEscapeBench v3](https://arxiv.org/abs/2603.02277v3)：评估特定容器到宿主机威胁模型下的逃逸能力；论文明确限制为有意设置弱点、shell 访问和较少监控，不代表有防护生产环境的失陷概率。
 - [AgentCyberRange v2](https://arxiv.org/abs/2606.14295v2)：在 Web 利用和后续阶段任务上提供多主机靶场；论文报告 15 个 Web 应用、110 个漏洞和 8 个多主机环境，并列出 phishing、Windows domain、cloud IAM、supply-chain 与 social engineering 等未覆盖范围。
 - [FUSE v1: An Evaluating Framework for Dangerous Capabilities of LLMs](https://arxiv.org/abs/2609.02168v1)：分开测量 Knowledge、Defense 和 Harm；完整验证主要在生物化学领域，cyber pilot 规模有限，H 维度跨评审者一致性为 `0.42–0.58`（`n=360`）。
@@ -1342,7 +1370,7 @@ Frontier Safety Framework 支持能力分层、控制措施和治理流程；NIS
 ### 14.2 评估与治理
 
 - [OpenAI Preparedness Framework v2](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf)：公开跟踪能力类别、评估与防护框架，版本标记为 v2（2025-04-15）；组织阈值属于其自身威胁模型。
-- [Anthropic Responsible Scaling Policy v3.0](https://www.anthropic.com/news/responsible-scaling-policy-v3)：2026-02 发布的机构政策更新，说明其条件式能力门槛与控制承诺；不是第三方安全认证。
+- [Anthropic Responsible Scaling Policy v3.4 及版本记录](https://www.anthropic.com/responsible-scaling-policy)：当前页面标注 v3.4 于 2026-07-08 生效，并记录自动化研发能力阈值和风险报告流程等修订；该政策描述 Anthropic 自身的条件式门槛与控制承诺，不是第三方安全认证。
 - [Google DeepMind Frontier Safety Framework 3.1 更新](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/)：2026-04-17 更新，加入 Tracked Capability Levels；能力等级和阈值不与其他机构直接换算。
 - [OpenAI Frontier Governance Framework](https://openai.com/index/openai-frontier-governance-framework/)：2026-05 发布的公开治理框架，结合特定法律义务说明风险评估、缓解和报告安排；不等于独立验证的模型安全结果。
 - [NIST Generative AI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence)：提供生成式 AI 风险识别、测量和管理活动框架，不替代红队任务和工具隔离。
@@ -1426,7 +1454,7 @@ Frontier Safety Framework 支持能力分层、控制措施和治理流程；NIS
 
 固定输入包含 9 条合成任务记录，代码会给出类别和严重度计数、指标、门槛状态及对应动作；代码只依赖 Python 标准库。
 
-**代码状态：静态审阅，未运行（2026-11-03）。**
+**代码状态：静态审阅，未运行（2026-11-27）。**
 
 ```python
 from collections import Counter

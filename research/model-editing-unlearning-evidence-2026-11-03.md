@@ -32,3 +32,18 @@
 ## 分片训练与来源
 
 - **SISA** — Bourtoule et al., “Machine Unlearning,” arXiv:1912.03817v3（2020-12-15；IEEE S&P 2021），[论文页](https://arxiv.org/abs/1912.03817)。摘要介绍通过 Sharded, Isolated, Sliced, Aggregated 训练限制单点数据影响，并在 Purchase、SVHN、ImageNet 分类任务中报告特定重训开销结果。它提供训练前设计删除路径的经典思路，但这些实验不是大语言模型分片训练的直接性能证据。
+
+## 2026-11-27：第九章入门讲解顺序复核
+
+- **研究问题：** 怎样把 token 生成、Transformer MLP 和批量事实编辑的公式放到读者能追踪的对象与请求之后，同时不把论文中的 key/value 假设讲成真实数据库。
+- **检索范围：** 2026-11-27 检索 OpenAI、ACL Anthology、arXiv 与 MEMIT 作者项目页；复核自回归生成、MLP key-value 视角、ROME 因果定位，以及 MEMIT 批量和多层更新的原始方法说明。未运行论文或项目代码。
+- **自回归生成来源：** OpenAI, *GPT-4 Technical Report*，[官方报告](https://cdn.openai.com/papers/gpt-4.pdf)。报告将 GPT-4 描述为基于 Transformer、按文档下一个 token 进行预训练；支持在解释整段概率前先说明逐 token 生成，不提供特定 tokenization 或部署时解码细节。
+- **MLP 机制来源：** Geva et al., *Transformer Feed-Forward Layers Are Key-Value Memories*, EMNLP 2021，[正式论文页](https://aclanthology.org/2021.emnlp-main.446/)；Meng et al., *Locating and Editing Factual Associations in GPT*，[原论文](https://arxiv.org/abs/2202.05262)。研究将某类前馈层描述为输入模式与输出分布的 key-value 记忆视角；ROME 在特定 GPT 类模型上通过因果干预定位中层 MLP 中与事实预测有关的计算。该视角是研究假设和实验模型，不代表事实被保存在单一神经元或数据库字段。
+- **批量编辑来源：** Meng et al., *Mass-Editing Memory in a Transformer*，[原论文](https://arxiv.org/abs/2210.07229)及[作者项目页](https://memit.baulab.info/)。MEMIT 将多条关联作为批次更新，并在作者选定的中介 MLP 层分配目标残差；更改前层会影响后续激活，算法会在层间更新后重新收集相应激活。论文报告在 GPT-J 6B 与 GPT-NeoX 20B 的设定下可处理成千上万条关联。
+- **边界：** MEMIT 的批量矩阵式仅用于解释“同时约束多个输入输出”，不是完整算法；论文多层残差分配、key 构造和模型范围必须单独说明。GPT-4 报告只支持 next-token 预训练主张。教学场景里的产品名称和二维向量为虚构锚点，不是论文样本、实际产品经验或真实模型激活。
+
+## 2026-11-30：SUITE 与 CleanSlate 版本复核
+
+- 复核 [SUITE / JensUn++](https://arxiv.org/abs/2607.09236) 与 [CleanSlate](https://arxiv.org/abs/2608.14855) 的 arXiv 主页面及版本历史；截至本次检查，两篇均仍为 v1，分别于 2026-07-10 和 2026-08-14 提交。章节及上文记录中的“预印本”状态、版本日期与主要结论边界没有需要更正之处。
+- CleanSlate v1 明确限定于歌曲与书籍逐字输出抑制，含 4,616 首 1970—2025 年 Billboard Hot 100 歌曲、50 本书和 7B—32B 参数模型的逐模型提取资料；其结果显示，目标抑制与非目标内容、能力保留之间存在依赖 curator、unlearner 和模型的取舍。该证据不能解释成通用遗忘能力或版权合规判断。
+- SUITE v1 将遗忘测试的改写覆盖与保留集的广泛近邻覆盖作为非对称泛化问题提出，并报告作者在三个 LLM 上的实验结果；仍应作为作者提出的预印本协议和实验结论引用，不提升为已确立的通用标准。

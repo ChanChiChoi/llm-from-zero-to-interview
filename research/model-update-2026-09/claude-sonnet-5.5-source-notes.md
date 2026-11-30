@@ -56,3 +56,14 @@
 - API 文档说明一组接口合同，不保证所有产品 surface、provider、云托管方式或后续版本的路由完全相同。应在实际响应中记录 requested model、served model、refusal category、fallback event、每次 attempt、工具权限与外部副作用。
 - classifier 会有误拒；类别化 fallback 是供应商选择的策略，不是对拒绝内容重新授权。替代模型仍须满足调用方自己的身份、权限、数据范围和 action ledger 约束。
 - 公开材料不支持推断 Sonnet 5.5 的参数规模、完整训练配方或未披露 safeguard 内部实现，也不构成独立验证。
+
+## 2026-11-30：fallback API 与流式响应再核验
+
+本次复核官方 [Refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)、[Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide)、[Fable 5.2 API 行为](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)、[Fable/Mythos 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)和[Opus 5.5 发布页](https://www.anthropic.com/claude-opus-5-5)。这些页面说明的是发布方公开的控制或 API 合同，不是本地 endpoint 实测。
+
+- 截至复核日，server-side fallback 仍标为 beta。默认路由请求需显式传 `fallbacks="default"` 和 `server-side-fallback-2026-07-01` beta header；自选路由允许最多三个模型，但每个目标必须列于请求模型允许的 fallback targets 中。该 server-side 合同适用于 Claude API 与 Google Cloud Anthropic-managed Claude surface；Message Batches 不支持 server-side fallback。其他平台可采用 SDK middleware 或自建重试，但那是另一条调用路径。
+- Sonnet 5.5 的 API 默认路由将 `cyber` 和 `frontier_llm` 类别交给 Sonnet 5；`bio`、`reasoning_extraction` 与 `general_harms` 不走该默认重试。Fable 5.2 的 API 文档列出的 permitted targets 是 Opus 4.8 和 Opus 5。Anthropic 发布页将 Fable 5.2 产品路径的 cyber fallback 描述为 Opus 4.8、生物研究 fallback 描述为 Opus 5；这类产品路径不能与 API 配置合同混为一谈。Mythos 5.2 面向通过验证的组织开放。
+- 该 API fallback 只由安全分类器拒绝触发；请求模型的 429、overload 或 server error 会原样返回。缺少该类别的获准推荐目标时，拒绝保留。调用方的 fallback 模型列表受允许目标约束，不能被理解为对业务权限或已撤销授权的放宽。
+- 响应中的顶层 `model` 表示返回内容的实际模型；`fallback` 内容块记录 `from`、`to` 和触发类别；`usage.iterations` 按尝试记录 `message` 与 `fallback_message`。若 fallback 成功，最终 `stop_reason` 可以是 `end_turn`，不能只用最终 refusal 标志判断此前是否发生过拒绝及路由。
+- Streaming 中途发生 refusal/fallback 时，已经发送的内容不会被 API 作废，部分 text 会继续作为 fallback 的上下文；工具调用 block 尚未结束时发生 streaming refusal 则不启动 server-side fallback，拒绝直接返回。非流式请求会清除未完成输出后再重试。此处应等待最终事件并跟踪 fallback 边界；不完整 tool-use block 不能交给 executor。
+- Opus 5.5 发布页说明常规软件生命周期的 bug 修复可继续，大多数网络安全任务会转到 Opus 4.8；生物研究任务涉及 Life Sciences Verification Program。各版本 System Card / 发布页的评测结果若包含 fallback，报告口径应描述为发布方的路由系统评测，不能直接当作裸模型或企业生产安全率。

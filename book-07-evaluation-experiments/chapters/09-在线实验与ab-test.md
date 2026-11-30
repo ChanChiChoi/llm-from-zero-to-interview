@@ -16,6 +16,12 @@
 显著提升，并不意味着系统应该直接扩大流量。统计显著性、样本量和功效分析会
 在下一章展开；这里保留上线实验必须理解的最小统计工具。
 
+先记住上线评审要回答的五个问题：这次改了哪一段系统、按谁来分组、用户实际看到了什么、怎样算成功且哪些代价不能接受、什么情况要暂停或回滚。本章用企业知识库助手贯穿这些问题：新方案同时更换模型和 prompt，并保留超时后的旧版本降级；按用户 50:50 分组，以 7 天任务成功率为主指标，并给延迟、成功任务成本、安全事件和误拒设置护栏。
+
+为了让“任务成功”可以核对，演示中的一个任务是员工询问软件访问申请流程：答案引用当前流程，且申请在 7 天内进入正确审批队列，才记为完成；点赞或点开链接只作辅助行为信号。这只是软件访问申请任务的判定规则，不是所有知识库助手都通用的成功定义。演示假设每位入组用户对应一个合格任务，真实产品则要先确定随机单位和多任务的聚合方式。
+
+后面的数据全是教学用的合成数据；这个实验判断的是包括降级路径在内的整套新方案值不值得上线，不单独归因给模型。
+
 ## 1. 在线实验测量的是端到端系统
 
 ### 1.1 小白视角：为什么换了模型却不一定换来价值
@@ -79,7 +85,7 @@
 | --- | --- | --- | --- |
 | [Generative AI at Work](https://doi.org/10.1093/qje/qjae044)，QJE 2025 | 5,172 名客服坐席分阶段获得基于 GPT-3 的实时建议；坐席可以忽略或编辑建议 | 每小时解决的客户问题平均增加 15%，不同经验和技能组效果不同；最高技能组的对话质量有小幅下降 | 说明真实工作流中的可用性、长期学习和效应异质性值得测。主体证据来自单一企业的分阶段部署分析。论文报告约 50 人的先导随机试验，但作者没有该试验控制组的信息，改为把处理组与其余未处理坐席比较；该分析不能替代主样本的分阶段部署估计，也不能把主结果称为直接随机 A/B 估计。 |
 | [The Effects of Generative AI on High-Skilled Work](https://doi.org/10.1287/mnsc.2025.00535)，Management Science 2026 | Microsoft、Accenture 和一家 Fortune 100 企业分别开展代码助手随机试验，合计 4,867 名开发者 | 合并分析的任务完成数提升估计为 26.08%，标准误 10.3%；单项试验噪声较大、结果有差异 | 多组织现场试验和合并分析比单一团队更能观察异质性；合并估计仍绑定其代码任务、工具、采用率和分析方案，不是所有开发者或 LLM 产品的通用提升率。 |
-| [Generative AI-enabled clinical decision support](https://doi.org/10.1038/s41591-026-04503-6)，Nature Medicine 2026 | 肯尼亚 16 家基层医疗机构的 103 名临床人员按人员集群随机；9,691 名患者纳入分析 | 14 天治疗失败率为干预组 2.2%、对照组 2.0%；调整后 OR 0.77，95% CI 0.55–1.08，`P=0.13`，主要结局无显著组间差异；临床记录质量等次要指标改善 | 说明评估对象要落在患者结局，并按真实协作流程选择集群单位。研究没有发现与干预相关的严重不良事件，不等于证明系统普遍安全；单一医疗网络和 14 天窗口限制外推。 |
+| [Generative AI-enabled clinical decision support](https://doi.org/10.1038/s41591-026-04503-6)，Nature Medicine 2026 | 肯尼亚 16 家基层医疗机构的 103 名临床人员按人员集群随机；9,691 名患者纳入分析 | 14 天治疗失败率为干预组 2.2%、对照组 2.0%；调整后 OR 0.77，95% CI 0.55–1.08，$P=0.13$，主要结局无显著组间差异；临床记录质量等次要指标改善 | 说明评估对象要落在患者结局，并按真实协作流程选择集群单位。研究没有发现与干预相关的严重不良事件，不等于证明系统普遍安全；单一医疗网络和 14 天窗口限制外推。 |
 
 这三项研究分别提醒我们：生产净效应、实际使用者的效果和模型离线能力不是
 同一因果问题；用户行为与团队协作可能改变 treatment 的作用；代理指标改善
@@ -90,27 +96,24 @@
 
 ### 2.1 样本 schema
 
-一次可分析的曝光记录可以抽象为：
+先把实验想成一张可复核的流水表：每一行对应一个事先选定的随机单位，并且能从
+“分到哪组”一路查到“最后发生了什么”。例如随机单位是用户，记录至少要包含：
 
-~~~math
-e_i=(u_i,z_i,d_i,a_i,x_i,y_i,c_i,t_i)
-~~~
+| 记录项 | 例子 | 为什么要记 |
+| --- | --- | --- |
+| 随机单位与分组 | `user_1042`、control | 确认比较的是哪一批用户、当初分到哪组 |
+| 资格与实际送达 | 符合条件、已生成、已展示 | 发现新版本是否更容易失败或漏记 |
+| 用户实际行为 | 采纳、编辑、忽略 | 解释开放功能后用户如何使用；不能替代随机分组 |
+| 任务与结果 | 知识库问答、7 天内任务完成 | 复算主指标及其分母 |
+| 护栏结果 | 延迟、费用、工具错误、安全事件 | 判断收益是否伴随不可接受的代价 |
+| 时间与版本 | 曝光时间、模型和 prompt revision | 还原结果发生时实际运行的系统 |
 
-其中：
+这张表的关键不是字段越多越好，而是每个字段都能回答一个排查问题。还应记录
+重试、工具调用、过滤和人工接管。后台 shadow 请求不能与用户真正看到的结果
+混在一起；没有成功展示的请求也要留下原始分组和失败原因，检查 treatment 是否
+改变了用户进入结果分母的机会。
 
-- u_i 是随机单位，可以是用户、会话、请求、租户或设备；
-- z_i 是 control 或 treatment 分组；
-- d_i 记录 treatment 是否实际送达并展示；
-- a_i 记录用户是否采纳、修改或使用了模型建议；
-- x_i 是输入、场景和可用产品功能；
-- y_i 是主指标观测值，如任务是否完成；
-- c_i 是成本、延迟、错误、安全和人工处理等护栏结果；
-- t_i 是曝光和结果发生的时间。
-
-记录还应保存 model revision、prompt revision、实验配置、用户是否真正看到
-输出、请求是否被重试、是否触发工具和是否被过滤。后台 shadow 请求不能和
-真实用户结果混为一谈；即使没有成功展示，也要保留最初的随机分组和失败原因，
-以便检查 treatment 是否改变了“被观测到”的机会。
+如果新功能只对少数条件触发，不能只从 treatment 中“实际看到了新功能”的用户里挑样本，因为是否看到功能已经可能受 treatment 影响。一个工程做法是在 control 请求上也记录“假如分到 treatment，这条请求会不会触发”，再比较两组中同类的触发请求。Microsoft ExP 把这类记录称为 counterfactual logging；它有助于对齐触发人群，但需要额外判断和校验，也可能增加计算量与请求延迟。它用于分析符合条件的流量切片，主 ITT 仍按最初随机分组报告。[Microsoft Research：Pre-Experiment Stage](https://www.microsoft.com/en-us/research/articles/patterns-of-trustworthy-experimentation-pre-experiment-stage/)
 
 如果分配比例会根据已观察到的结果动态变化，还要为每个随机单位保存分配各组的
 概率和策略版本。此时固定比例的均值差和标准误不一定适用，需使用与自适应分配
@@ -162,16 +165,19 @@ e_i=(u_i,z_i,d_i,a_i,x_i,y_i,c_i,t_i)
 
 ### 2.5 分配、实际送达和实际使用不是一回事
 
-随机分配的对象是 `Z_i`；用户是否真的收到可用功能可记作 `D_i`；用户是否
-采纳建议、点击工具或继续使用可记作 `A_i`。部署决策通常首先关心“给符合条件
-的用户开放新功能，整体结果会怎样”，对应按原始随机分组比较的 intention-to-treat
-(ITT) 效应：
+先沿着一位员工看完整经历。表中是合成演示记录，实验的 treatment 定义为“新模型和 prompt，超时则按既定规则切回旧版本”。
 
-~~~math
-\hat{\tau}_{\mathrm{ITT}}
-=
-\overline{Y}_{Z=1}-\overline{Y}_{Z=0}
-~~~
+| 时间 | 用户和系统发生的事 | 评估记录 |
+| --- | --- | --- |
+| 09:00 | user_1042 按用户级随机分到新方案 | 原始分组为 treatment，之后始终保留 |
+| 09:05 | 用户询问软件访问申请流程，成为一个符合条件的任务 | 记录 task_1042_1 和资格判断 |
+| 09:05 | 新版本超时，服务按既定策略切回旧版本 | 记录新版本未送达、实际服务版本和降级原因 |
+| 09:06 | 旧版本回答并引用当前流程；用户提交申请，系统记录到正确审批队列 | 记录完整展示、用户采纳和申请事件 |
+| 7 天窗口结束 | 核对答案是否引用当前流程、申请是否进入正确队列 | 该任务记为成功；点赞本身不决定成功标签 |
+
+这位用户的任务成功了，但新版本实际上没有送达。用符号记录这些状态：$Z_i=1$ 表示用户被分到 treatment，$Z_i=0$ 表示分到 control；$D_i=1$ 表示新方案实际送达；$A_i=1$ 表示用户采纳回答或执行了应用动作；$Y_i$ 表示任务结果，成功取 $1$、未成功取 $0$。这个例子中 $Z_i=1$、$D_i=0$、$A_i=1$、$Y_i=1$。任务结果单独记录，不把“分到新方案”“看到新版本”“采纳建议”和“任务完成”当作同一件事。
+
+部署决策通常首先关心“按这个策略开放新功能，整体结果会怎样”，对应按原始随机分组比较的 intention-to-treat (ITT) 效应。它把“被分到新方案”当作比较依据，因此本例仍记在 treatment 组；旧版本降级后的成功结果也进入该策略的主指标，降级率则作为实施质量或护栏另报。这个估计回答的是“新方案加既定降级策略”的整体效果，不是新模型单独带来的效果。
 
 若 treatment 用户有时没有得到输出，或得到后没有采纳，ITT 会把这些实际部署
 摩擦一起计入“开放功能”的效果。这通常正是上线决策需要的量。相反，直接比较
@@ -186,9 +192,17 @@ treatment 之后的筛选条件放进分母，造成选择偏差。
 → displayed → accepted/edited/ignored → outcome`，并把未送达、未展示、空结果、
 人工接管和用户退出作为不同状态，而不是把它们删掉或并成一个“失败”。
 
-例如，两组各随机分配 1,000 名用户，control 有 520 人在预设窗口内完成任务，treatment 有 570 人完成，则上线策略的 ITT 是 `570/1,000 − 520/1,000 = 0.05`，即成功率提高 5 个百分点。假设 treatment 中只有 700 人看到了输出、450 人采纳建议，主 ITT 的分母仍是最初分配的 1,000 人；70% 的展示率和 45% 的采纳率是解释实施过程的次要指标。不能把 450 名采纳者单独拿出来与 control 比，因为采纳发生在随机分配之后，而且与任务难度、用户经验和信任有关。这个合成例子只演示分母和估计量，不代表实测效果。
+例如，两组各随机分配 1,000 名用户，control 有 520 人在预设窗口内完成任务，treatment 有 570 人完成，则上线策略的 ITT 是 $570/1{,}000-520/1{,}000=0.05$，即成功率提高 5 个百分点。假设 treatment 中只有 700 人看到了输出、450 人采纳建议，主 ITT 的分母仍是最初分配的 1,000 人；70% 的展示率和 45% 的采纳率是解释实施过程的次要指标。不能把 450 名采纳者单独拿出来与 control 比，因为采纳发生在随机分配之后，而且与任务难度、用户经验和信任有关。这个合成例子只演示分母和估计量，不代表实测效果。
 
-若再假设 control 采纳率为 0，随机开放只通过实际采纳影响结果、开放权限确实提高采纳率且没有“被开放反而不采纳”的反向服从者，则简化的 Wald 比值为 `0.05/(0.45−0)≈0.111`，即遵从者局部平均处理效应约为 11.1 个百分点。它只针对会因开放权限而改变使用行为的人，依赖排除限制、相关性和单调性；它不是全体用户的 ITT，也不能靠 treatment 组内直接比较采纳者得到。
+把上面的“实验组平均结果减对照组平均结果”写成符号，就是：
+
+~~~math
+\hat{\tau}_{\mathrm{ITT}}
+=
+\overline{Y}_{Z=1}-\overline{Y}_{Z=0}
+~~~
+
+若再假设 control 采纳率为 0，随机开放只通过实际采纳影响结果、开放权限确实提高采纳率且没有“被开放反而不采纳”的反向服从者，则简化的 Wald 比值为 $0.05/(0.45-0)\approx0.111$，即遵从者局部平均处理效应约为 11.1 个百分点。它只针对会因开放权限而改变使用行为的人，依赖排除限制、相关性和单调性；它不是全体用户的 ITT，也不能靠 treatment 组内直接比较采纳者得到。
 
 [Generative AI at Work](https://doi.org/10.1093/qje/qjae044) 中坐席可以忽略或编辑
 建议，作者因而研究了工具可用、建议采纳和工作结果之间的关系；这类实际使用
@@ -204,8 +218,13 @@ treatment effect 就不再对应一个稳定的比较对象。
 
 ### 3.2 稳定分桶
 
-设随机单位为 u，实验标识为 e，哈希函数输出归一化到 [0,1)，treatment 比例
-为 q，则可写成：
+稳定分桶可以先理解成“给同一个用户一张固定的抽签票”：同一个用户在同一实验里
+每次请求都落到同一组。假设 treatment 计划占 20%；把用户和实验标识输入哈希，
+得到 $0.37$ 的用户落在 control，得到 $0.08$ 的用户落在 treatment，因为前者
+没有小于 $0.20$，后者小于 $0.20$。这里的值只是说明阈值判断的合成例子。
+
+用符号写出来，随机单位记作 $u$，实验标识记作 $e$，treatment 比例记作 $q$，
+哈希结果归一化到 $[0,1)$：
 
 ~~~math
 z_i
@@ -213,18 +232,10 @@ z_i
 I\left(h(u_i,e)<q\right)
 ~~~
 
-其中 `I(·)` 是指示函数，条件成立时取 1，否则取 0；`q` 在该实验的固定分配期内不变。
-
-设 treatment 比例 `q=0.20`。若某个用户和实验标识组合得到归一化哈希值
-`h=0.37`，则 `0.37<0.20` 为假，分到 control；若另一用户的值为 `h=0.08`，
-则条件为真，分到 treatment。这里的哈希值是为说明阈值判断而设的合成输入，不是
-某个具体 SHA-256 用户值。关键是同一用户和实验标识再次计算仍得到同一结果；若
-随机单位的哈希输出近似均匀，阈值分桶的期望 treatment 比例为 `q`，有限流量
-会有波动，不能保证每一批都恰好达到该比例。
-
-分桶要依赖稳定的随机单位和 experiment id，而不是请求到达顺序、进程内随机数
-或客户端临时状态。相同用户重试请求应回到同一组，除非实验契约明确使用
-请求级随机。
+$I(\cdot)$ 表示条件成立时分到 treatment，否则分到 control。若哈希结果近似均匀，
+期望比例是 $q$；有限流量下实际比例会有波动，并不保证每一批都刚好达到 20%。
+工程上要让同一随机单位和实验标识再次计算时结果不变，而不是依赖请求到达顺序、
+进程内随机数或客户端临时状态。
 
 不同实验要使用独立 experiment id 或 salt，避免多个实验共享相同的桶边界而
 产生意外相关。分桶结果、版本和流量比例要写入曝光日志。
@@ -236,9 +247,13 @@ I\left(h(u_i,e)<q\right)
 
 ### 3.3 曝光日志和 Sample Ratio Mismatch
 
-如果预期 control/treatment 比例为 1:1，实际观测比例却是 60:40，出现样本比例
-失配（sample ratio mismatch, SRM）时，不能直接比较业务指标。设第 k 组观测数量
-为 o_k，按比例期望数量为 e_k，SRM 的卡方统计量为：
+先看一个现场信号：实验按 50:50 分流，1 万名已分配用户却只在日志中看到
+control 6,000 人、treatment 4,000 人。差异大到不应先解释成功率或成本；要先查
+分桶、资格筛选、路由、展示和事件日志在哪一步丢了人。这种分配比例与实际样本
+不匹配的现象叫样本比例失配（sample ratio mismatch, SRM）。
+
+需要量化偏差时，记第 k 组实际人数为 $o_k$，按预先设定比例应该出现的人数为
+$e_k$，将各组“实际与预期的差距”按预期人数标准化后相加：
 
 ~~~math
 X_{\mathrm{srm}}^2
@@ -246,9 +261,8 @@ X_{\mathrm{srm}}^2
 \sum_k\frac{(o_k-e_k)^2}{e_k}
 ~~~
 
-例如，实验预先规定 50:50 分配，共有 10,000 个随机分配单位，实际 control 为
-6,000、treatment 为 4,000。两组期望数都是 5,000，因此 `X² =
-(6,000−5,000)²/5,000 + (4,000−5,000)²/5,000 = 400`。自由度为 1 时，这个值
+用上面的例子，两组的实际人数都比期望数偏离 1,000；每组对统计量贡献 200，合计
+$X^2=400$。自由度为 1 时，这个值
 远高于常用告警阈值；在处理 SRM 根因前，不应解释业务效果。实际诊断要先用所有
 已分配单位计算，再沿资格、路由、生成和展示阶段定位比例从哪里开始偏离，不能只
 用最终展示数重算后继续。
@@ -278,26 +292,38 @@ SRM 不是“统计上不显著的小问题”，而是实验数据生成过程�
 多个实验同时运行时，一个用户可能同时进入模型、prompt、UI 和价格实验。
 可以使用互斥实验层、正交设计、分层随机或明确记录交互项。
 
-企业和协作产品还可能存在实验干扰（interference）：一个租户中的用户使用 treatment，
-会影响同租户中 control 用户的文档、流程或协作行为。此时按请求随机会低估
-或扭曲效果，需要按租户、团队或网络关系设计实验。
+企业协作产品里，一个用户的 treatment 可能改变另一个用户的结果，这叫实验干扰
+（interference）。例如，同一租户里的用户共享知识库：一组用户使用新检索版本后，
+他们新增或修正的文档也可能被 control 用户搜到。此时按请求或用户分组，会让两组
+互相影响。A/B Test 常用的“一个人的结果不受别人分组影响”假设被破坏，这类条件
+通常归入稳定单位处理值假设（stable unit treatment value assumption, SUTVA）。
 
-但“改成租户级或团队级分桶”不会自动消除所有干扰。集群内相关性会降低有效
-样本量；跨租户共享的知识库、缓存、模型更新、配额或 marketplace 供需仍可能
-让 control 受到 treatment 影响。可以先识别干扰路径，再比较个体随机和集群随机
-的估计；网络场景也可用两阶段随机设计估计直接效应和溢出效应（spillover）。
-对共享时段系统，还可评估切换式实验（switchback design）：按时间块随机切换
-control 与 treatment。块长和切换序列应按预期干扰路径及处理效应的持续时间预先
-设计；若存在处理残留效应（carryover），应明确影响窗口或洗脱期，并检查版本残留，同时控制时间
-趋势和周期效应。[Bojinov 等](https://doi.org/10.1287/mnsc.2022.4583)针对不同 carryover 持续阶数推导了 switchback 设计与
-推断方法，说明简单地按时段轮换并不自动保证因果估计有效。2025 年 NeurIPS
-workshop 论文 [Carryover Detection in Switchback Experimentation](https://openreview.net/pdf?id=fyfkP1TOKW)
-则提出比较不同滞后假设下的估计量，以检测影响窗口可能设得过短；其理论保证依赖
-论文的加性线性模型等条件，仿真结果不等于已经验证可用于任意生产实验。
-LinkedIn 的 [Detecting Network Effects](https://www.kdd.org/kdd2017/papers/view/detecting-network-effects-randomizing-over-randomized-experiments)
-通过并行比较个体随机与集群随机实验来检查网络效应，说明实验设计本身可以用于
-发现稳定单位处理值假设（stable unit treatment value assumption, SUTVA）是否站得住，
-而不应只在结果分析中默认没有干扰。
+先找出版本会影响哪些共享对象，再选择随机单位：
+
+| 影响路径 | 企业产品例子 | 可考虑的设计 | 还要检查什么 |
+| --- | --- | --- | --- |
+| 租户内共享 | 知识库、团队流程或租户权限 | 按租户或团队随机 | 集群数量是否足够；共享缓存或跨租户数据是否仍会串组 |
+| 所有人共用一个状态 | 新策略会改变共享队列、资源池或同一市场 | 按时间块随机切换 control 与 treatment（switchback） | 块长是否覆盖影响持续时间；切换后是否有残留效应；周几、时段和流量趋势是否平衡 |
+| 用户之间传播 | 协作网络、推荐或 marketplace 供需 | 评估两阶段随机，或并行比较个体随机与集群随机 | 是否能观察直接影响与溢出影响；跨集群传播是否仍存在 |
+
+两阶段随机通常先给群组分配不同的 treatment 比例，再在群组内随机到用户；这样
+可以分别分析用户自己的处理和群组内其他人的处理所带来的影响。它需要明确“哪些
+人之间可能互相影响”的范围，并按群组和用户两个随机层次设计分析。[两阶段随机实验研究](https://doi.org/10.1111/biom.13782)
+给出了直接效应与溢出效应的推断框架；这类设计会增加样本量和分析要求，不能只把
+普通用户级 A/B 的估计公式照搬过来。
+
+改成租户级或团队级随机不会自动消除干扰：集群内相关性会减少有效样本量，跨租户
+共享的知识库、缓存、模型更新和配额仍可能让 control 受到 treatment 影响。LinkedIn
+的 [Detecting Network Effects](https://www.kdd.org/kdd2017/papers/view/detecting-network-effects-randomizing-over-randomized-experiments)
+通过比较个体随机与集群随机实验来检测网络溢出；它展示的是一种诊断设计，不保证
+集群随机能切断所有跨组影响。
+
+Switchback 也不是“按小时轮换就完成了因果实验”。[Bojinov 等](https://doi.org/10.1287/mnsc.2022.4583)
+针对不同的处理残留时长（carryover）推导了设计和推断方法；时间块和切换顺序必须
+匹配影响持续时间。2025 年 NeurIPS workshop 论文
+[Carryover Detection in Switchback Experimentation](https://openreview.net/pdf?id=fyfkP1TOKW)
+提出比较不同滞后假设下的估计，以发现影响窗口可能设得过短；其理论和仿真依赖
+论文条件，不能直接当成适用于所有生产实验的保证。
 
 ## 4. 主指标：把用户目标变成可观察结果
 
@@ -350,7 +376,12 @@ Agent 更适合看端到端任务成功、人工接管、工具失败、恢复�
 
 ### 4.5 数学抽象
 
-均值型指标的 treatment effect 是：
+先用业务语言回答面试官：control 有 1,000 名用户，其中 520 人完成任务；treatment
+也有 1,000 名，其中 570 人完成任务。新方案的任务成功率从 52% 到 57%，也就是
+增加 5 个百分点。这个“实验组减对照组”的差值才是本例要估计的效果；它不是
+“成功率相对增长 5%”，两种百分比口径不能混用。
+
+在这个口径确定后，均值型指标的 treatment effect 写作：
 
 ~~~math
 \hat{\tau}
@@ -368,7 +399,8 @@ Agent 更适合看端到端任务成功、人工接管、工具失败、恢复�
 -\hat p_{\mathrm{ctrl}}
 ~~~
 
-如果 n_t 和 n_c 是两组样本数，s_t 和 s_c 是成功数，pooled rate 为：
+记两组各有多少名用户为 $n_t$、$n_c$，成功人数为 $s_t$、$s_c$。把两组合起来
+计算得到的成功率叫合并成功率：
 
 ~~~math
 \hat p
@@ -395,6 +427,10 @@ z
 \frac{\hat{\tau}}{\mathrm{SE}_{0}(\hat{\tau})}
 ~~~
 
+标准误（SE）可以先理解为：如果重复做同样的随机实验，估计差值通常会因抽到的
+用户不同而波动多少。差值相对标准误越大，越不像单靠抽样波动就能解释；但它仍
+不是“真实效果确定为正”的保证。
+
 基于正态近似的 Wald 置信区间则使用未合并的两组方差：
 
 ~~~math
@@ -419,7 +455,7 @@ z
 当前最重要的是不把一个点估计当作确定事实。下一章会继续讨论近似条件、功效、
 样本量、精确区间和多重检验。
 
-用一组具体输入复算：treatment 有 `570/1,000=0.57` 成功，control 有 `520/1,000=0.52` 成功，差值为 `0.05`。零假设检验使用合并率 `p̂=(570+520)/(1,000+1,000)=0.545`，于是 `SE₀=√[0.545×0.455×(1/1,000+1/1,000)]≈0.0223`，`z=0.05/0.0223≈2.24`。Wald 区间使用未合并标准误：`SE_CI=√[0.57×0.43/1,000+0.52×0.48/1,000]≈0.0222`，所以 95% 区间约为 `0.05±1.96×0.0222=[0.006,0.094]`。这相当于估计提升 5 个百分点，区间约从 0.6 到 9.4 个百分点；它依赖独立二项观测、大样本近似和固定分析时点。若实际按用户或租户集群随机，必须按该随机结构计算不确定性，不能把请求行数直接当成独立样本。
+对上面的数据，合并成功率是 $0.545$，比例差检验的标准误约为 $0.0223$，因此 $z\approx2.24$；95% Wald 区间约为 $[0.006,0.094]$，即提升约 0.6 到 9.4 个百分点。这只是独立二项观测、大样本近似和固定分析时点下的教学计算。若按用户或租户集群随机，必须按该随机结构计算不确定性，不能把请求行数当成独立样本。
 
 ## 5. 护栏指标：提升不能用风险换来
 
@@ -438,7 +474,12 @@ z
 
 ### 5.2 用差值写清方向
 
-对护栏 j：
+先看 P95 延迟：如果 treatment 是 $1.2$ 秒、control 是 $1.0$ 秒，差值为正，表示
+新版本多花了 $0.2$ 秒。对“越低越好”的成本、延迟和错误率，这通常是退化；对
+任务成功率这类“越高越好”的指标，正差值才是改善。因此写报告时要同时写清差值
+方向和允许边界，不能只报“变化了多少”。
+
+把第 $j$ 个指标的 treatment 与 control 相减，可统一表示成：
 
 ~~~math
 \Delta_j
@@ -447,8 +488,8 @@ m_{j,\mathrm{treat}}
 -m_{j,\mathrm{ctrl}}
 ~~~
 
-对于延迟、成本、错误率和安全违规，通常希望 Delta_j 不超过允许恶化
-阈值 tau_j。对于成功率和安全完成率，方向相反，需要在报告中显式说明。
+对于延迟、成本、错误率和安全违规，通常希望 $\Delta_j$ 不超过允许恶化
+阈值 $\tau_j$。对于成功率和安全完成率，方向相反，需要在报告中显式说明。
 
 护栏还要记录置信区间和样本数。只因为当前点估计没有超过阈值，就宣布没有
 风险，可能忽略了尾部不确定性。
@@ -478,19 +519,17 @@ action：调查、暂停、回滚或继续观察
 
 ### 5.4 成本和成功任务
 
-只看每请求成本可能奖励一个经常失败但很便宜的系统。更有意义的指标是：
+只看每请求成本可能奖励一个经常失败但很便宜的系统。更有用的问题是：为了交付一个成功任务，模型、工具和审核一共花了多少钱？如果系统产生多个候选、工具调用或人工审核，都要计入总成本；成功任务的判定和观察窗口也要与主指标一致。
+
+沿用上面的合成数据，control 总成本为 120 美元、成功任务 520 个，则每成功任务成本为 $120/520\approx0.231\ \text{美元}$；treatment 总成本为 180 美元、成功任务 570 个，则为 $180/570\approx0.316\ \text{美元}$。相对 control 增幅约为 $(0.316/0.231-1)\times100\%\approx36.8\%$。若预设护栏最多容许增加 30%，control 对应的上限约为 $0.231\times1.30=0.300\ \text{美元}$，因此 treatment 超过预算。该比值只有在两组成功任务定义、成本窗口和计费口径一致时才可比较。
+
+这个指标可以概括为“总交付成本除以成功任务数”：
 
 ~~~math
 C_{\mathrm{success}}
 =
-\frac{C_{\mathrm{generation}}+C_{\mathrm{verification}}}
-{N_{\mathrm{successful\ tasks}}}
+\frac{C_{\mathrm{total}}}{N_{\mathrm{successful\ tasks}}}
 ~~~
-
-如果系统产生多个候选、工具调用或人工审核，分子应包含这些成本。成功任务
-分母的定义必须和主指标相同，否则不同版本的成本不能直接比较。
-
-沿用上面的合成数据，control 总成本为 120 美元、成功任务 520 个，则每成功任务成本为 `120/520≈0.231 美元`；treatment 总成本为 180 美元、成功任务 570 个，则为 `180/570≈0.316 美元`。相对 control 增幅约为 `(0.316/0.231−1)×100%≈36.8%`。若预设护栏最多容许增加 30%，control 对应的上限约为 `0.231×1.30=0.300 美元`，因此 treatment 超过预算。该比值只有在两组成功任务定义、成本窗口和计费口径一致时才可比较。
 
 ## 6. 用户反馈：有信号，但不是事实标签
 
@@ -689,8 +728,26 @@ holdout。
 必须在 treatment 生效之前确定。实验产生的点击、重新提问或工具调用不能拿来
 做这种调整，因为它们已经可能受到 treatment 影响。
 
-设 Y_i 是实验期间的结果，X_i 是实验前测量的、和 Y_i 相关的协变量。一个常见
-的调整形式是 CUPED（Controlled-experiment Using Pre-Experiment Data）的核心：
+设 $Y_i$ 是实验期间的结果，$X_i$ 是实验前测量的、和 $Y_i$ 相关的协变量。一个常见
+的调整方法叫 CUPED（Controlled-experiment Using Pre-Experiment Data）。先用四个
+合成用户看它想解决什么：$X$ 是实验前一周的指标，$Y$ 是实验期间的结果。
+
+设 $\mathbf{X}=(0,1,2,3)$、$\mathbf{Y}=(1,4,3,5)$，两列均值分别为 $1.5$ 和 $3.25$。
+这组数据的中心化乘积和为 $5.5$，平方和为 $5$，所以调整系数 $\theta=5.5/5=1.1$。
+先算每个人的实验前指标比平均值高或低多少，再用 $1.1$ 折算后从实验期结果中扣除，结果如下：
+
+| 用户 | 实验前指标 $X_i$ | 实验期结果 $Y_i$ | 调整后结果 $Y_i^{\mathrm{adj}}$ |
+| --- | ---: | ---: | ---: |
+| A | 0 | 1 | 2.65 |
+| B | 1 | 4 | 4.55 |
+| C | 2 | 3 | 2.45 |
+| D | 3 | 5 | 3.35 |
+
+调整前后均值都是 $3.25$，但这组小样本的平方离差和从 $8.75$ 降到 $2.70$。它演示了
+实验前信息如果能预测实验期结果，就可能减少用户之间的噪声；四名用户不能说明
+真实实验会降低多少方差。
+
+把刚才的操作写成通用形式：
 
 ~~~math
 Y_i^{\mathrm{adj}}
@@ -702,14 +759,14 @@ Y_i-\theta(X_i-\bar X),
 \frac{\mathrm{Cov}(Y,X)}{\mathrm{Var}(X)}
 ~~~
 
-其中 \bar X 是全体分析单位的协变量均值。直观地说，调整先扣除“这个用户本来
-就会产生的结果”，再比较两组剩余的变化。因为随机分组与 X 独立，正确使用
+其中 $\bar{X}$ 是全体分析单位实验前协变量的均值。直观地说，调整先扣除“这个用户
+原本就会产生的结果”，再比较两组剩余的变化。随机分组与 $X$ 独立时，正确使用
 实验前协变量不会把 treatment effect 改成另一个问题；它主要减少估计量的噪声。
 
-在理想的线性情形下，若 X 和 Y 的相关系数为 rho，调整后的方差大致按
-`1-rho^2` 缩小。历史行为越能预测本次结果，方差降低越明显。例如，代码助手
-的实验可以使用用户实验前一周的测试通过率作为 X；但不能使用实验期间“是否
-采纳新模型建议”作为 X。后者是 treatment 之后的变量，会把真正的效果从分析
+在理想的线性情形下，若 $X$ 和 $Y$ 的相关系数为 $\rho$，调整后的方差大致按
+$1-\rho^2$ 缩小。历史行为越能预测本次结果，方差降低越明显。例如，代码助手
+的实验可以使用用户实验前一周的测试通过率作为 $X$；但不能使用实验期间“是否
+采纳新模型建议”作为 $X$。后者是 treatment 之后的变量，会把真正的效果从分析
 中扣掉。
 
 [CUPED 原论文](https://exp-platform.com/cuped/)在 Bing 的实验中报告过约 50% 的
@@ -724,17 +781,25 @@ Y_i-\theta(X_i-\bar X),
 调整后数字更好看就隐藏原始分析。协变量方法降低方差的前提仍然是随机化、曝光
 和结果定义没有被破坏，它不能修复错误分桶或漏记日志。
 
-用四个合成单位说明调整过程。设实验前指标 `X=[0,1,2,3]`，实验期结果 `Y=[1,4,3,5]`；均值分别为 `X̄=1.5`、`Ȳ=3.25`。中心化后的乘积和为 `Σ(Xᵢ−X̄)(Yᵢ−Ȳ)=5.5`，平方和 `Σ(Xᵢ−X̄)²=5`，所以 `θ=5.5/5=1.1`。代入调整式得到 `Y_adj=[2.65,4.55,2.45,3.35]`，调整前后均值都为 3.25，但这个小例子的平方离差和从 8.75 降到 2.70，说明与结果相关的实验前信息可以削弱个体间波动。四个单位只是手算演示，不能据此推断真实实验的方差降幅；实际仍需按随机单位检查调整结果和未调整结果。
-
 ### 10.7 比例指标：分子和分母必须一起解释
 
 “每个请求平均花费多少 token”“每次成功任务平均成本多少”这类指标经常是比例
 指标。它们的难点在于：分子和分母可能同时受到 treatment 影响，而且一个用户
 可以贡献数量极不相等的请求。如果直接把所有请求拼在一起，重度用户会获得更大
 权重；如果先算每个用户的比例再取平均，轻度用户又会和重度用户拥有相同权重。
-两种做法回答的是不同问题。
+两种做法回答的是不同问题。针对线上实验中的比值型指标，已有工作专门研究如何
+保留分子、分母和用户聚合结构来做有效估计；这也说明不能把每条请求都直接当成
+彼此独立的分析单位。[比例指标估计研究](https://doi.org/10.1145/3159652.3159699)
+讨论了非用户级指标汇总到实验单位后的比值估计与方差改进，具体提升取决于指标和
+调整方法。
 
-对一组用户 g，整体比例可以写成：
+先用两名用户区分两种常见口径：重度用户 A 做了 10 个合资格任务、成功 8 个；
+轻度用户 B 做了 1 个任务、成功 1 个。把所有任务放在一起算，成功率是
+$(8+1)/(10+1)=9/11\approx81.8\%$；先算每个人的成功率再平均，则是
+$(8/10+1/1)/2=90\%$。前者回答“全部任务里成功多少”，后者回答“平均每名用户的
+成功率”。两者都可能合理，但不能叫成同一个指标。
+
+若用 $A_i$ 表示用户 $i$ 的成功任务数、$B_i$ 表示其合资格任务数，任务加权比例可以写为：
 
 ~~~math
 R_g
@@ -743,9 +808,9 @@ R_g
 \qquad B_i>0
 ~~~
 
-例如，若 A_i 是成功任务数、B_i 是合资格任务数，R_g 回答“这组全部合资格任务
-中有多少成功”；若先计算每个用户的成功率再平均，回答的则是“一个典型用户的
-成功率”。产品目标决定应选哪一个，但报告必须把定义写出来。
+选择哪种口径取决于产品决策关心“全部任务”还是“平均用户”。如果 treatment 改变
+了每个人完成的任务数，任务加权比例的权重也会随之变化；报告要说明估计对象，
+并保留分子、分母和用户聚合层级。
 
 成本指标尤其容易被误读。新模型可能让每次回答更贵，却减少了用户重试；也可能
 让单次生成更便宜，却需要更多工具调用和人工接管。应分别展示：
@@ -764,7 +829,6 @@ R_g
 高估请求量，只看前端点击又可能漏掉后台失败。比例指标的分析表应同时保留
 分子、分母、去重键和聚合层级，以便复算。
 
-两种聚合口径会得到不同答案。重度用户 A 做了 10 个合资格任务并成功 8 个，轻度用户 B 做了 1 个任务并成功 1 个。按任务汇总是 `(8+1)/(10+1)=9/11≈81.8%`，回答“全部任务中有多少成功”；先算用户成功率再平均则为 `(8/10+1/1)/2=90%`，回答“一个平均用户的成功率”。两者都可能合理，但不能混称为同一个成功率。若 treatment 改变了用户完成的任务数，任务加权率的权重也会随 treatment 变化；因此报告要明确产品目标对应哪种估计量，并同时保留分子、分母和聚合层级。
 
 ### 10.8 延迟结果和观察窗口
 
@@ -774,7 +838,9 @@ R_g
 用户却只有“尚未观察到”的状态。把后者当失败会低估成功率，把后者直接删除又
 会造成选择偏差。
 
-可以为每个分析单位记录结果成熟时间，并用固定窗口定义结果：
+例如，分析截止日是第 10 天，结果窗口预先定为曝光后 7 天。第 0 天曝光的用户已经
+有完整的 7 天观察期；第 4 天曝光的用户到截止日只有 6 天，应标为 pending。不能把
+他算成失败，也不能从报告里悄悄删掉。固定窗口可以这样定义：
 
 ~~~math
 Y_i(w)
@@ -782,8 +848,8 @@ Y_i(w)
 I\left(\text{任务在曝光后的 }w\text{ 时间内完成}\right)
 ~~~
 
-分析截止日为 T 时，只有满足 `exposure_time_i + w <= T` 的单位才拥有完整的
-w 窗口。其余单位应标记为 pending，而不是悄悄进入失败分母。报告可以同时展示
+分析截止日为 $T$ 时，只有满足 $t_i+w\le T$ 的单位才拥有完整的
+$w$ 窗口。其余单位应标记为 pending，而不是悄悄进入失败分母。报告可以同时展示
 短窗口结果、成熟队列结果和删失比例。
 
 窗口长度不能只凭方便选择。短窗口更快，却可能漏掉长期修复或副作用；长窗口
@@ -794,21 +860,23 @@ w 窗口。其余单位应标记为 pending，而不是悄悄进入失败分母�
 还要注意 treatment 可能改变结果发生的速度。若新 Agent 更快完成任务，但总的
 七天成功率相同，只看最终成功率会漏掉体验改善；若它先给出看似完成的结果、后续
 修复成本更高，只看短窗口又会得出相反的结论。因此结果窗口与延迟指标应放在同
-一份实验报告中，并标出数据成熟状态。
-
-例如，分析截止日为第 10 天，结果窗口预设为曝光后 7 天。第 0 天曝光的用户已满足 `0+7≤10`，结果已成熟；第 4 天曝光的用户满足 `4+7=11>10`，到截止日还没有完整窗口，应标为 pending，不能当失败，也不能从分母里悄悄删掉。若要比较成熟队列，还要报告两组成熟样本数和未成熟比例，并确认按进入时间筛选不会改变两组构成。
+一份实验报告中，并标出数据成熟状态。重复观测实验中，把实验期间的行为累计起来，与为每个用户固定一个观察窗口，可能回答不同的问题；入组时点和实验运行时间也会影响累计指标的解释。[It’s About Time](https://arxiv.org/abs/2411.06150)分析了这种取舍，指出没有适用于所有实验的统一优选。
 
 ### 10.9 聚类、重复观测与长期结果
 
 随机化单位和分析单位必须一致。若按用户分桶，却把一个用户的每条请求当作完全
-独立样本，标准误会通常过小，因为同一用户的任务、设备、订阅状态和使用习惯
+独立样本，标准误通常会偏小，因为同一用户的任务、设备、订阅状态和使用习惯
 存在相关性。企业产品按租户分桶时，租户内部的相关性更强，一个大型租户甚至
 可能决定整体均值的方向。
 
-用每个随机单位的结果先聚合，再比较两组，通常比把请求当成独立样本更容易解释。
-也可以使用按用户或租户聚类的标准误、cluster bootstrap，或在模型中显式建模
-层级。一个帮助理解的近似是：每个单位平均有 m 条观测、组内相关系数为 rho 时，
-有效样本量大致为：
+先看一个数量级例子：100 名用户各贡献 4 条请求，日志有 400 行。若同一用户的请求
+彼此相关，不能把 400 行当成 400 名独立用户。假设平均每人 4 条、组内相关系数
+$\rho=0.5$，设计效应约为 $1+(4-1)\times0.5=2.5$，400 行请求所含的信息量粗略相当于
+$400/2.5=160$ 条独立请求。这个数不能当成 160 名独立用户；如果真正随机的单位只有
+100 名用户，分析仍必须按这 100 个用户的随机结构处理。
+
+其中 $n$ 是请求记录数，$m$ 是每个随机单位平均贡献的记录数，$\rho$ 是同一单位内
+两条记录的相关程度。这个数量级近似写成：
 
 ~~~math
 n_{\mathrm{eff}}
@@ -816,7 +884,7 @@ n_{\mathrm{eff}}
 \frac{n}{1+(m-1)\rho}
 ~~~
 
-当 rho 接近 0 时，多条观测确实提供更多信息；当 rho 较大时，继续增加同一用户
+当 $\rho$ 接近 $0$ 时，多条观测确实提供更多信息；当 $\rho$ 较大时，继续增加同一用户
 的请求并不能等价替代更多独立用户。这个公式不是所有实验的最终估计方法，但能
 提醒我们：日志行数不等于独立证据量。
 
@@ -830,276 +898,113 @@ n_{\mathrm{eff}}
 结果是否已经成熟。若这三者没有对齐，显著性计算再精细，也只是对错误数据结构
 进行了精确计算。
 
-一个数量级估算可以看出重复请求的影响。若 100 名用户各贡献 4 条请求，则日志有 400 行；平均每用户观测数 `m=4`、组内相关系数假设为 `ρ=0.5` 时，设计效应约为 `1+(m−1)ρ=1+3×0.5=2.5`，有效样本量近似为 `400/2.5=160`，显然少于 400 个独立请求。这个简化公式用于提醒读者“请求条数不等于独立信息量”，最终区间仍应按用户随机化和实际数据结构计算；若随机单位本身只有 100 名用户，还不能把 160 当成 160 个独立用户。
-
 ## 11. 一个在线实验诊断 demo
 
-下面的 demo 使用 Python 标准库模拟一次模型上线实验。control 和 treatment 的
-任务成功率有差异，但 treatment 的延迟、成功任务成本、安全率和误拒率超出
-示例护栏。代码不依赖真实用户数据，阈值仅用于说明分析过程。
+假设企业知识库助手准备把新模型和新 prompt 一起开放给一半用户。开始前已约定：
+用户级 50:50 随机分组；主指标是 7 天内任务成功率；P95 延迟最多增加 25%；每个
+成功任务成本最多增加 30%；安全事件最多增加 0.2 个百分点；误拒最多增加 2 个
+百分点。以下全部是演示数据，不是线上实测。
 
-**代码状态：静态审阅，未运行（2026-11-03）。**
+| 指标 | Control | Treatment | 事先约定的判断 |
+| --- | ---: | ---: | --- |
+| 已分配用户 | 1,000 | 1,000 | 计划 50:50；先核对分配和曝光日志 |
+| 成功任务 | 520 | 570 | 越高越好，主指标 |
+| 安全事件 | 2 | 6 | treatment 最多增加 0.2 个百分点 |
+| 误拒 | 35 | 70 | treatment 最多增加 2 个百分点 |
+| 运行错误 | 9 | 11 | treatment 最多增加 0.5 个百分点 |
+| 生成及审核总成本 | 120 美元 | 180 美元 | 换算为每个成功任务的成本比较 |
+| P95 延迟 | 1,350 ms | 2,100 ms | treatment 最多增加 25% |
+
+先把输入放进一个小的汇总脚本。它只算比例和预设护栏，不代替随机化检查、区间
+估计或正式实验平台：
+
+**代码状态：静态审阅，未运行（2026-11-26）。**
 
 ~~~python
-import hashlib
-import math
-
-
-def stable_bucket(user_id, experiment_id):
-    key = f"{experiment_id}:{user_id}".encode("utf-8")
-    digest = hashlib.sha256(key).hexdigest()
-    return int(digest[:8], 16) % 100
-
-
-def assign(user_id, experiment_id="exp_model_v2", treatment_pct=50):
-    bucket = stable_bucket(user_id, experiment_id)
-    return "treatment" if bucket < treatment_pct else "control"
-
-
 def rate(numerator, denominator):
-    return None if denominator <= 0 else numerator / denominator
-
-
-def rounded(value, digits=3):
-    return None if value is None else round(value, digits)
-
-
-def p95(values):
-    if not values:
+    if numerator is None or denominator is None or denominator <= 0:
         return None
-    ordered = sorted(values)
-    index = math.ceil(0.95 * len(ordered)) - 1
-    return ordered[index]
+    return numerator / denominator
 
 
-def two_prop_z(success_t, n_t, success_c, n_c):
-    if n_t <= 0 or n_c <= 0:
+def within_relative_limit(value, baseline, allowed_increase):
+    if value is None or baseline is None:
         return None
-    p_t = success_t / n_t
-    p_c = success_c / n_c
-    delta = p_t - p_c
-    pooled = (success_t + success_c) / (n_t + n_c)
-    if pooled in (0, 1):
+    return value <= baseline * (1 + allowed_increase)
+
+
+def within_difference_limit(value, baseline, allowed_increase):
+    if value is None or baseline is None:
         return None
-    se_test = math.sqrt(pooled * (1 - pooled) * (1 / n_t + 1 / n_c))
-    se_ci = math.sqrt(
-        p_t * (1 - p_t) / n_t
-        + p_c * (1 - p_c) / n_c
-    )
-    z = delta / se_test
-    ci = (delta - 1.96 * se_ci, delta + 1.96 * se_ci)
-    return p_t, p_c, delta, se_test, se_ci, z, ci
+    return value - baseline <= allowed_increase
 
 
-def srm_chi_square(observed, expected_ratio):
-    total = sum(observed.values())
-    if total <= 0 or any(ratio <= 0 for ratio in expected_ratio.values()):
-        return None
-    chi = 0.0
-    for group, ratio in expected_ratio.items():
-        expected = total * ratio
-        chi += (observed[group] - expected) ** 2 / expected
-    return chi
-
-
-def at_most(value, limit):
-    return None if value is None or limit is None else value <= limit
-
-
-def within_increase(treatment, control, allowed_increase):
-    if treatment is None or control is None:
-        return None
-    return treatment <= control + allowed_increase
-
-
-bucket_preview = {
-    user: assign(user)
-    for user in ["u001", "u006", "u007", "u008", "u010"]
+experiments = {
+    "control": {"users": 1000, "success": 520, "unsafe": 2,
+                "over_refusal": 35, "errors": 9,
+                "cost_usd": 120.0, "p95_ms": 1350},
+    "treatment": {"users": 1000, "success": 570, "unsafe": 6,
+                   "over_refusal": 70, "errors": 11,
+                   "cost_usd": 180.0, "p95_ms": 2100},
 }
 
-control_latencies = [620, 700, 740, 810, 850, 910, 980, 1050, 1220, 1350]
-treatment_latencies = [760, 820, 910, 1040, 1180, 1320, 1490, 1680, 1880, 2100]
+for group in experiments.values():
+    group["success_rate"] = rate(group["success"], group["users"])
+    group["unsafe_rate"] = rate(group["unsafe"], group["users"])
+    group["over_refusal_rate"] = rate(group["over_refusal"], group["users"])
+    group["error_rate"] = rate(group["errors"], group["users"])
+    group["cost_per_success"] = rate(group["cost_usd"], group["success"])
 
-experiment = {
-    "control": {
-        "users": 1000,
-        "success": 520,
-        "unsafe": 2,
-        "over_refusal": 35,
-        "errors": 9,
-        "cost_usd": 120.0,
-        "latencies": control_latencies,
-    },
-    "treatment": {
-        "users": 1000,
-        "success": 570,
-        "unsafe": 6,
-        "over_refusal": 70,
-        "errors": 11,
-        "cost_usd": 180.0,
-        "latencies": treatment_latencies,
-    },
+control = experiments["control"]
+treatment = experiments["treatment"]
+point_estimate_checks = {
+    "latency": within_relative_limit(treatment["p95_ms"], control["p95_ms"], 0.25),
+    "cost": within_relative_limit(treatment["cost_per_success"], control["cost_per_success"], 0.30),
+    "safety": within_difference_limit(treatment["unsafe_rate"], control["unsafe_rate"], 0.002),
+    "over_refusal": within_difference_limit(treatment["over_refusal_rate"], control["over_refusal_rate"], 0.02),
+    "errors": within_difference_limit(treatment["error_rate"], control["error_rate"], 0.005),
 }
 
-test_result = two_prop_z(
-    experiment["treatment"]["success"],
-    experiment["treatment"]["users"],
-    experiment["control"]["success"],
-    experiment["control"]["users"],
-)
-if test_result is None:
-    primary = {
-        "control_rate": None,
-        "treatment_rate": None,
-        "delta": None,
-        "se_test": None,
-        "se_ci": None,
-        "z": None,
-        "ci95": None,
-    }
-else:
-    p_t, p_c, delta, se_test, se_ci, z, ci = test_result
-    primary = {
-        "control_rate": rounded(p_c),
-        "treatment_rate": rounded(p_t),
-        "delta": rounded(delta),
-        "se_test": rounded(se_test, 4),
-        "se_ci": rounded(se_ci, 4),
-        "z": rounded(z, 3),
-        "ci95": (rounded(ci[0]), rounded(ci[1])),
-    }
-
-observed = {group: data["users"] for group, data in experiment.items()}
-srm_chi = srm_chi_square(observed, {"control": 0.5, "treatment": 0.5})
-
-summary = {}
-for group, data in experiment.items():
-    users = data["users"]
-    summary[group] = {
-        "success_rate": rounded(rate(data["success"], users)),
-        "unsafe_rate": rounded(rate(data["unsafe"], users)),
-        "over_refusal_rate": rounded(rate(data["over_refusal"], users)),
-        "error_rate": rounded(rate(data["errors"], users)),
-        "cost_per_success": rounded(rate(data["cost_usd"], data["success"])),
-        "p95_latency_ms": p95(data["latencies"]),
-    }
-
-signals = {
-    "srm_valid": None if srm_chi is None else srm_chi < 10.83,
-    "primary_supported": (
-        None if primary["ci95"] is None else primary["ci95"][0] > 0
-    ),
-    "latency_within_budget": at_most(
-        summary["treatment"]["p95_latency_ms"],
-        None
-        if summary["control"]["p95_latency_ms"] is None
-        else summary["control"]["p95_latency_ms"] * 1.25,
-    ),
-    "cost_within_budget": at_most(
-        summary["treatment"]["cost_per_success"],
-        None
-        if summary["control"]["cost_per_success"] is None
-        else summary["control"]["cost_per_success"] * 1.30,
-    ),
-    "unsafe_within_budget": within_increase(
-        summary["treatment"]["unsafe_rate"],
-        summary["control"]["unsafe_rate"],
-        0.002,
-    ),
-    "over_refusal_within_budget": within_increase(
-        summary["treatment"]["over_refusal_rate"],
-        summary["control"]["over_refusal_rate"],
-        0.02,
-    ),
-    "error_within_budget": within_increase(
-        summary["treatment"]["error_rate"],
-        summary["control"]["error_rate"],
-        0.005,
-    ),
-}
-
-actions = []
-if signals["srm_valid"] is None:
-    actions.append("collect_valid_assignment_counts")
-elif not signals["srm_valid"]:
-    actions.append("debug_exposure_and_assignment_logs")
-if signals["primary_supported"] is None:
-    actions.append("collect_valid_primary_outcomes")
-elif not signals["primary_supported"]:
-    actions.append("review_preplanned_target_and_report_uncertainty")
-if signals["latency_within_budget"] is None:
-    actions.append("collect_valid_latency_observations")
-elif not signals["latency_within_budget"]:
-    actions.append("reduce_tail_latency_or_route_selectively")
-if signals["cost_within_budget"] is None:
-    actions.append("collect_valid_success_and_cost_data")
-elif not signals["cost_within_budget"]:
-    actions.append("optimize_cost_per_successful_task")
-if signals["unsafe_within_budget"] is None:
-    actions.append("collect_valid_safety_outcomes")
-elif not signals["unsafe_within_budget"]:
-    actions.append("review_safety_regression_before_more_traffic")
-if signals["over_refusal_within_budget"] is None:
-    actions.append("collect_valid_benign_outcomes")
-elif not signals["over_refusal_within_budget"]:
-    actions.append("review_benign_boundary_and_refusal_behavior")
-if signals["error_within_budget"] is None:
-    actions.append("collect_valid_error_counts")
-elif not signals["error_within_budget"]:
-    actions.append("debug_runtime_and_timeout_regressions")
-
-decision = "continue_with_sliced_report" if not actions else "hold_for_guardrail_review"
-
-print("bucket_preview=", bucket_preview, sep="")
-print("summary=", summary, sep="")
-print("primary=", primary, sep="")
-print("srm_chi_square=", round(srm_chi, 3), sep="")
-print("signals=", signals, sep="")
-print("actions=", actions, sep="")
-print("decision=", decision, sep="")
+print(point_estimate_checks)
 ~~~
 
-除 `bucket_preview` 中的 SHA-256 分桶映射值（本轮未独立复算）外，以下为按合成
-输入静态手算的预期输出；本轮未执行 Python。
+按上表数据，脚本得到 `{'latency': False, 'cost': False, 'safety': False, 'over_refusal': False, 'errors': True}`。这表示延迟、成本、安全事件和误拒的点估计越过示例门槛；错误率没有越界。它只是一份可复算的筛查结果，不是风险已经被统计证明的结论。
 
-~~~text
-bucket_preview={'u001': 'control', 'u006': 'treatment', 'u007': 'treatment', 'u008': 'control', 'u010': 'treatment'}
-summary={'control': {'success_rate': 0.52, 'unsafe_rate': 0.002, 'over_refusal_rate': 0.035, 'error_rate': 0.009, 'cost_per_success': 0.231, 'p95_latency_ms': 1350}, 'treatment': {'success_rate': 0.57, 'unsafe_rate': 0.006, 'over_refusal_rate': 0.07, 'error_rate': 0.011, 'cost_per_success': 0.316, 'p95_latency_ms': 2100}}
-primary={'control_rate': 0.52, 'treatment_rate': 0.57, 'delta': 0.05, 'se_test': 0.0223, 'se_ci': 0.0222, 'z': 2.245, 'ci95': (0.006, 0.094)}
-srm_chi_square=0.0
-signals={'srm_valid': True, 'primary_supported': True, 'latency_within_budget': False, 'cost_within_budget': False, 'unsafe_within_budget': False, 'over_refusal_within_budget': False, 'error_within_budget': True}
-actions=['reduce_tail_latency_or_route_selectively', 'optimize_cost_per_successful_task', 'review_safety_regression_before_more_traffic', 'review_benign_boundary_and_refusal_behavior']
-decision=hold_for_guardrail_review
-~~~
+按上面的输入手算，任务成功率从 52% 升到 57%，差值是正 5 个百分点；两组各有
+1,000 名已分配用户，人数与预期比例一致，但这只说明分配数没有明显失配，并没有
+证明展示日志和结果日志完整。按前面的大样本近似，主指标 95% 区间约为 0.6 到
+9.4 个百分点；它不能自动覆盖聚类、连续查看或稀有安全事件的问题。
 
-可以不用代码先复算关键量。两组各有 1,000 名随机分配用户，预期 50:50，实际也各为 1,000，所以这个合成样本的 SRM 卡方值为 0；它只核对分配数，没有验证曝光和结果日志。主指标为 treatment `570/1,000=57%`、control `520/1,000=52%`，提升 5 个百分点；合并率为 `1,090/2,000=54.5%`，检验标准误约 0.0223，故 `z≈0.05/0.0223=2.24`。单次固定终点下的 Wald 区间约为 `[0.006,0.094]`，下界大于 0，但仍只是大样本近似结果。
+再逐项读护栏：treatment 的 P95 是 2,100 ms，比 control 的 1,350 ms 高约 56%，
+超过 25% 上限；每成功任务成本从 $120/520\approx0.231\ \text{美元}$ 升到
+$180/570\approx0.316\ \text{美元}$，增加约 36.8%，也超过 30% 上限。安全事件率从 0.2% 升到
+0.6%，多了 0.4 个百分点；误拒从 3.5% 升到 7%，多了 3.5 个百分点；二者也都
+超出预设边界。错误率只增加 0.2 个百分点，没有超过示例的 0.5 个百分点门槛。
 
-护栏也要逐一复算：十个延迟值按经验最近秩定义取第十个值，control P95 为 1,350 ms，treatment 为 2,100 ms；允许上限是 `1,350×1.25=1,687.5 ms`，所以超出。每成功任务成本分别为 `120/520≈0.231 美元` 和 `180/570≈0.316 美元`，后者比前者高约 36.8%，超过 30% 的示例预算。安全违规率从 `2/1,000=0.2%` 升到 `6/1,000=0.6%`，恶化 0.4 个百分点，高于 0.2 个百分点上限；误拒率从 3.5% 升到 7%，恶化 3.5 个百分点，也高于 2 个百分点上限。错误率只增加 0.2 个百分点，低于 0.5 个百分点示例门槛。由此可见主指标的近似区间虽未跨 0，延迟、成本和安全相关护栏仍要求暂停扩量并复核。这里的通过/不通过是点估计筛查，不是非劣效证明，也不代表真实产品数据。
-
-这个结果的含义不是 treatment “失败”或“成功”二选一。任务成功率有提升，
-且在这个近似计算下区间没有跨过 0；但延迟、每成功任务成本、安全率和误拒率
-都恶化，应该进入护栏复核、分层分析、路由或修复，而不是直接扩大流量。
+因此结论不是“主指标显著，所以全量发布”，而是先暂停扩流，检查安全和误拒样本、
+高风险用户切片、延迟来源和成本构成，再决定修复、定向路由、回滚或重新实验。
+点估计筛查触发了复核，不代表已经证明真实风险幅度恰好等于这些差值。
 
 ### 11.1 代码中的统计边界
 
-demo 的 p95 使用十个 toy 延迟值中的经验分位点，不能替代生产 histogram 或
-更大窗口的分位数估计。two_prop_z 在零样本或合并比例为 0/1 时返回不可计算，
-各分项的 0/0 也以 None 保留；缺失证据会触发补采数据的 action，而不是当成
-零风险。比例差检验用合并标准误，Wald 区间用未合并标准误；两者都依赖大样本
-近似，真实低基线安全事件、强聚类用户数据和连续监测需要更合适的区间或分层方法。
+示例代码只把输入表中的汇总数换算成比例，再与预先设定的教学门槛比较。它没有
+从请求明细重算 P95，也没有给主指标和护栏计算置信区间。生产环境要用经过校验的
+请求明细或直方图，并按用户级随机结构计算不确定性；低基线安全事件和强聚类数据
+需要适合相应随机单位、事件率和分析设计的区间方法，连续监测则需要预先设定的
+序贯推断规则。
 
-本 demo 的 `*_within_budget` 护栏只比较点估计和教学阈值，没有做非劣效检验，
-不能据此宣布安全率、误拒率或错误率“已证明不恶化”；`primary_supported` 也没有
-处理多重主指标。真实门禁要把预设边界与单侧区间上界比较，并按随机化单位、事件
-稀有程度和停止设计选方法；低基线风险还要结合零事件上界和离线 / 人工审查，
-参见[第七册第八章](08-safety与robustness-eval.md)。
+代码比较的是点估计，不是非劣效检验，不能据此宣布安全率、误拒率或错误率“已证明
+不恶化”。生产实现还应显式处理空分母或缺失值：$0/0$ 是“当前无法计算”，不是
+零成本、零误拒或零风险；对应门禁应返回“证据不足”，不能悄悄通过。
 
-SRM 为 0 只说明这组示例的用户数量正好按 1:1 分配，不代表曝光日志、用户资格、
-结果事件和 treatment 实际生效都没有问题。
+两组已分配人数恰好各为 1,000，只能说明示例计数符合 50:50，不能证明资格、展示、
+结果事件和 treatment 实际生效的日志完整。真实门禁要把事先约定的允许恶化边界与
+单侧不确定性区间比较，并按随机单位、事件稀有程度和停止设计选择方法；低基线
+风险还要结合有效分母、零事件上界和离线 / 人工审查，参见[第七册第八章](08-safety与robustness-eval.md)。
 
-动作列表还要区分“实验无效”“证据不足”和“风险超限”。SRM 不通过时，应先修复分配或日志链路；主指标区间未越过 0 时，应按预设的样本量和窗口继续到计划终点，若已到终点就报告不确定性并设计下一轮实验，不能为追求显著性临时延长或改指标；延迟、成本或安全护栏超限时，应暂停放量并检查失败样本、受影响切片和回滚路径。`hold_for_guardrail_review` 表示停止扩流并进入复核，不等于系统已经自动回滚。即使所有点估计筛查都通过，代码也只给出 `continue_with_sliced_report`，因为后续仍要检查不确定性区间、多重分析、结果成熟度和关键用户群。
-
-这些示例门槛应在观察结果前由产品目标和风险预算决定。P95 的相对上限不是服务 SLO，成本比例也不是统计显著性；安全违规只有 6 个观察事件，无法精确说明更稀有事件的风险，仍须报告区间和有效分母。若出现严重隐私泄露或越权副作用，应作为硬门禁单独处理，不能由成功率提升抵消。
+结论还要区分“实验无效”（例如 SRM 根因未修复）、“证据不足”（区间仍宽或结果
+未成熟）和“风险超限”。最后一种情况应暂停放量，检查失败样本、受影响切片和回滚
+路径；暂停扩流是复核动作，不等于系统已经自动回滚。
 
 ## 12. 真实项目的在线实验闭环
 
@@ -1160,6 +1065,12 @@ privacy_and_log_policy
 6. 延迟、成本、错误和人工量；
 7. 失败样本和评估器分歧；
 8. 继续、暂停、路由、修复或回滚的理由。
+
+面试时若被问“你怎样验证一个新模型是否值得上线”，可以按项目顺序回答：先说
+treatment 改了哪些链路和用户任务，再说明随机单位、真实曝光、主指标和硬护栏；
+随后交代如何先排除 SRM 与日志问题、如何按随机单位估计效果和区间，最后给出
+发布、定向路由、修复或暂停的决策条件。若主指标改善但安全、延迟或成本越界，
+要解释为什么不能只凭主指标全量发布。
 
 不要用一个“显著/不显著”标签替代整份报告。
 
@@ -1250,6 +1161,8 @@ A/B Test 的价值是识别真实净收益和副作用，不是按流程盖章�
 13. [Let Them Peek: Group Sequential Designs for A/B Testing](https://arxiv.org/abs/2610.27899)：2026-10-20 发布的预印本，提出固定最大期限下的 PPoS group-sequential policy，并报告作者平台上的实验时长结果；其实现依赖平台历史 A/A 数据与执行条件，当前证据不构成普遍性能保证。
 14. [Design and Analysis of Switchback Experiments](https://doi.org/10.1287/mnsc.2022.4583)：为不同 carryover 持续阶数推导 switchback 设计与推断方法；影响窗口假设是结论成立的重要条件。
 15. [Carryover Detection in Switchback Experimentation](https://openreview.net/pdf?id=fyfkP1TOKW)：2025 NeurIPS workshop 论文提出通过改变滞后假设检查影响窗口是否低估；理论和模拟结果依赖论文条件，不能视为生产通用保证。
+16. [It’s About Time: What A/B Test Metrics Estimate](https://arxiv.org/abs/2411.06150)：比较累计指标与固定观察窗口指标在重复观测实验中的估计对象；作者指出累计指标的含义会依赖实验入组与运行时间，二者没有适用于所有实验的统一优选。
+17. [Consistent Transformation of Ratio Metrics for Efficient Online Controlled Experiments](https://doi.org/10.1145/3159652.3159699)：研究线上实验中的比例型指标与转换估计；论文在其平台实验中报告灵敏度改善，数值受具体指标和调整方法限制。
 
 这些资料能说明实验设计、方差降低、分流诊断和干扰问题的来源；当前项目仍
 需要根据用户单位、产品风险、隐私要求和实际流量重新验证。下一章会进一步

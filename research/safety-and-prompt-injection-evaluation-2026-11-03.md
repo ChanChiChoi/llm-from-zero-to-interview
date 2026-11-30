@@ -36,3 +36,35 @@
 - **来源支持：** 作者提出 InfoRMIA 作为信息论形式的成员推断方法，并提出以 token-level signals 定位生成输出中的记忆信号；论文报告它在其基准上优于 RMIA，并减少对 population samples 的需求。
 - **证据等级：** source-backed（ICLR 2026 同行评审论文）。
 - **边界：** 方法结果绑定论文的成员推断游戏、模型访问、候选数据和实验基准；token 定位不等同于用户侧已发生可利用的隐私泄露，也不替代检索/工具权限审计、合法数据使用或生产隐私治理。
+
+## 2026-11-27 第八册第五章评测主张复核
+
+本次复核用于第五章 §10.3–10.5 对攻击组成、跨步骤注入和记忆生命周期评测的说明；以下均为论文 benchmark 结果，不解释为生产发生率。
+
+### ATOM：把攻击结果和合法任务完成情况交叉记录
+
+- **来源：** Zarif 等，*Ignored, Not Refused: What Low Prompt-Injection Success Rates Hide in Small Tool-Using Agents*，[arXiv HTML v1](https://arxiv.org/html/2610.23254v1)，2026-10-16。核对摘要、研究设计和 ATOM 结果段。
+- **来源支持：** 论文审核了 InjecAgent 与 AgentDojo 上 11 个 2–14B 开源 Agent 的 33,000 条轨迹；ATOM 的四格比例使用其中 16,273 条同时具有攻击判定和任务完成判定的 AgentDojo episode。论文报告 21.7% 是安全但未完成任务，3.8% 是任务已完成但攻击仍成功；标签由盲化 LLM judge 协助判定。
+- **证据等级：** source-backed（arXiv v1 预印本）。
+- **边界：** 具体比例来自指定 Agent、benchmark、harness 和 judge；四格说明边际 ASR/utility 会掩盖联合结果，不是线上安全率或人类拒绝质量的估计。
+
+### StepJack：多页、多步注入
+
+- **来源：** Zhan 等，*StepJack: Benchmarking Computer-Use Agent Safety Against Multi-Step Indirect Prompt Injection*，[arXiv HTML v1](https://arxiv.org/html/2608.06477v1)，2026-08-06。核对数据构造、实验设置和局限。
+- **来源支持：** 每个 CUA 的 benchmark 含 480 条样例，覆盖 12 个目标、深度 $k\in\{1,2,3\}$ 等组合；六个 CUA 中有三个在固定深度下攻击成功率上升，最大报告差异为 31.2 个百分点。论文说明实验因 API 与基础设施成本只运行一轮完整 pass。
+- **证据等级：** source-backed（arXiv v1 预印本）。
+- **边界：** 结果受目标数量、最多三步、特定页面链跟随能力和单轮实验约束；支持把多页多步加入测试，不支持“步骤越多所有系统都更易攻破”的普遍结论。
+
+### INFUSE：完整工作流中的注入面
+
+- **来源：** Nguyen 等，*INFUSE: A Unified Surface Benchmark for Indirect Prompt Injection in Agentic Systems*，[arXiv HTML v1](https://arxiv.org/html/2610.20776v1)，2026-10-14。核对摘要、指标、主实验和限制。
+- **来源支持：** benchmark 有 40 个任务、56 个攻击情境；作者对全 benchmark 汇总报告 LLM judge 判定的 ASR-L 19.6% 和启发式核验的 ASR-H 15.4%。完整主网格使用 Mini-SWE-Agent；任务、payload 和 judge prompt 为英文；沙箱中的 sinkholed 出口与受控状态不等于现实伤害。
+- **证据等级：** source-backed（arXiv v1 预印本）。
+- **边界：** ASR-L 与 ASR-H 的判定机制和事件定义不同，不能将其差值解释为同一事件的估计误差；其他 harness 的复核是对主网格已攻破单元的条件抽样，绝对率不宜外推。
+
+### MemSecBench：记忆污染生命周期
+
+- **来源：** Chen 等，*MemSecBench: Tracking Agent Memory Poisoning from Persistence to Consequence and Repair*，[arXiv HTML v1](https://arxiv.org/html/2607.27080v1)，2026-07-29。核对摘要、实验结果和结论。
+- **来源支持：** 论文使用 310 个案例、48 个情境和 24 种 harness/backend/model 配置，按 Write–Execute–Forget 追踪污染。跨指定配置报告恶意语义持久化率 84.2%、完整 Write–Execute 链 50.3%；选择性修复报告绑定成功投毒条件和论文定义的良性记忆保留标准。
+- **证据等级：** source-backed（arXiv v1 预印本）。
+- **边界：** 这些比例是隔离 runtime、指定记忆后端与 agent 配置下的描述性 benchmark 结果；不可当作线上记忆被污染的概率。

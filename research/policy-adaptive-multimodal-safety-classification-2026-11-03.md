@@ -5,7 +5,7 @@
 ## Shieldstral
 
 - **官方模型卡：** [mistralai/Shieldstral-1.0-3B](https://huggingface.co/mistralai/Shieldstral-1.0-3B)，核对 Key Features、How It Works、benchmark 表及两种推理示例。模型卡称其为 3B policy-adaptive 多模态分类器，基于 Ministral-3-3B-Base-2512 和原生 Pixtral 视觉编码器，单次前向输出 yes/no；输入可为文本、图像或图文。连续分数由 yes/no token logprob 重新归一化。示例 helper 以 `score > threshold` 判违规，恰好等于阈值时不标记；参考代码将缺失 yes/no token 的 logprob 初始化为 `-10.0`，这只是示例实现的哨兵值，不能视为通用缺测处理。
-- **官方产品目录：** [Shieldstral 1.0](https://docs.mistral.ai/models/shieldstral-1-0)，页面标记日期为 2026-08-04，显示托管产品处于 Public Preview、权重许可证 Apache 2.0、参数量 3.8B、上下文 32k。该产品页的参数规格与模型卡/论文所称“3B”不是同一精度口径。
+- **官方产品目录：** [Shieldstral 1.0](https://docs.mistral.ai/models/shieldstral-1-0)，页面标记日期为 2026-08-04，显示目录状态为 Public Preview、权重许可证 Apache 2.0、参数量 3.8B、上下文 32k。该产品页的参数规格与模型卡/论文所称“3B”不是同一精度口径。目录状态本身不证明存在托管 endpoint。
 - **官方生命周期说明：** [Model lifecycle policy](https://docs.mistral.ai/inference/model-lifecycle)，范围明确为 Mistral Serverless API。该页称 Public Preview 可以静默更新，没有保证进入 General Availability 的路径，也可能在 GA 前退役。此条款描述托管 API 生命周期，不等同于已下载权重的开源许可证。
 - **技术报告 v2：** [Shieldstral, arXiv:2607.25857v2](https://arxiv.org/abs/2607.25857v2)，2026-08-04 修订。摘要、任务定义、数据构造及实验章节支持：作者把审核表达成 `<Instruct>`、`<Query>`、`<Document>` 条件下的 yes/no 判断；报告约 5,410 万个样本（4,520 万开源文本、440 万合成对比文本、450 万多模态）；作者报告文本平均 F1 84.9%、多模态平均 F1 83.8%、细粒度政策评测 F1 91.3%。这些是作者在其任务、数据、阈值和配置下报告的实验结果，不是独立复现或业务系统漏报率。
 - **模型卡 benchmark 限定：** Shieldstral 表格使用 0.5 阈值；多模态 LlavaGuard 一项注明部分测试图像不可用；不同比较模型的 reasoning 配置也不同。多项数字不可并成一个总准确率或脱离原设定排名。
@@ -26,3 +26,19 @@
 ## 证据等级与未验证范围
 
 模型卡和官方产品/生命周期文档支持公开字段及托管 API 生命周期说明；论文支持作者提出的方法、实验设计、作者报告结果和自述局限；数据集元数据支持其记录的发布统计。以上材料不证明特定企业系统的误报成本、跨租户隔离、工具权限或端到端安全，也没有在本地复现上述模型或 benchmark。
+
+## 2026-11-27 官方页面复核
+
+- 重新核对 [Shieldstral 官方模型卡](https://huggingface.co/mistralai/Shieldstral-1.0-3B)、[Mistral 产品目录](https://docs.mistral.ai/models/shieldstral-1-0)、[模型生命周期说明](https://docs.mistral.ai/inference/model-lifecycle)和[技术报告 v2](https://arxiv.org/html/2607.25857v2)。模型卡当前仍标为 3B、最多 32k 训练序列，并写明 BF16 下可在 16GB VRAM 场景部署；产品目录参数表仍为 3.8B、Public Preview，且 GPU RAM 字段为 N/A。页面字段口径并不相同，不能据此推算实际生产并发显存。
+- 生命周期页当前仍将静默更新和可能在 GA 前退役的规则限定于 Serverless API 的 Public Preview 阶段；这不改变独立权重的 Apache 2.0 许可。
+- 技术报告 v2 页面仍报告约 54.1M 构造样本、文本平均 F1 84.9%、多模态平均 F1 83.8%、细粒度政策评测 91.3%。这些仍是作者任务与实验配置下的报告数值，不是 Shieldstral 在企业系统中的端到端安全结果。
+
+证据状态：以上为 2026-11-27 访问的一手模型卡、官方产品/生命周期页面和论文页面；GPU RAM、参数量和安全效果须分别按页面字段、部署框架和本地评估解释。
+
+## 2026-11-30 Shieldstral 自托管边界复核
+
+- **官方运行方式：** 重新核对 [Mistral Shieldstral Cookbook](https://docs.mistral.ai/resources/cookbooks/mistral-moderation-shieldstral_policy_moderation)。页面明确写明 Shieldstral 当前只能自托管，没有 Mistral API endpoint；示例通过 Transformers 或 vLLM 在本地/自有服务运行。
+- **Public Preview 标签：** [官方产品目录](https://docs.mistral.ai/models/shieldstral-1-0)仍将 Shieldstral 目录项标记为 Public Preview。由于 Cookbook 同时说明没有 Mistral API endpoint，目录状态不能推导出当前存在托管调用接口或对应服务等级。通用 [Serverless API 生命周期政策](https://docs.mistral.ai/inference/model-lifecycle)描述的是 API 阶段，不能将其静默更新行为直接说成当前 Shieldstral endpoint 的运行承诺。
+- **其他关键字段：** 同步复核 [Shieldstral 模型卡](https://huggingface.co/mistralai/Shieldstral-1.0-3B)与[技术报告 v2](https://arxiv.org/html/2607.25857v2)：模型卡仍标称 3B、建议不超过 32k 训练序列，并说明 BF16 可在 16GB VRAM 部署；产品目录规格表为 3.8B；作者报告文本、多模态和细粒度政策评测数字仍分别为 84.9%、83.8% 和 91.3% F1。数值适用边界不变，均不是本地系统结果。
+
+证据状态：截至 2026-11-30 访问的一手 Mistral 产品目录、官方 Cookbook、模型卡和技术报告；产品目录标签与可用服务 endpoint 是两个不同事实。

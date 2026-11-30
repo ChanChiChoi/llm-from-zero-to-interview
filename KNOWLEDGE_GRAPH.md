@@ -106,32 +106,15 @@ Reasoning Model -> Reasoning Candidate Set -> Chain-of-Thought -> Few-shot CoT -
 
 ### Agent 系统链
 
-Agent -> Agent Harness -> Agent Runtime -> Session Manager -> Task Manager -> Context Builder -> Model Adapter -> Action Parser -> State Store -> Error Handler -> Runtime Gate -> Goal -> Agent Loop -> Harness Loop Audit -> Agent State -> Agent Action -> Tool Registry -> Tool Registry Completeness -> Tool Schema Strictness -> Tool Permission Binding -> Side Effect Level -> Risk Protection Coverage -> Output Normalization Coverage -> Tool Version Coverage -> Tool Trace Readiness -> Untrusted Tool Output Boundary -> Tool Registry Gate -> Tool Executor -> Observation -> State Update -> Controller -> Agent Budget -> Permission Gate -> Replay Readiness -> Harness Gate -> Agent Trace -> Trace Schema Completeness -> Span Schema Completeness -> Span Tree Validity -> Timeline Validity -> Artifact Reference Coverage -> Version Capture Coverage -> Replay Readiness Rate -> Privacy Masking Coverage -> Error Attribution Coverage -> Final Status Consistency -> Metric Export Coverage -> Eval Export Coverage -> Trace Replay Gate -> Agent Incident -> Plan Feasibility Rate -> Task Success Rate -> Tool Selection Accuracy -> Argument Validity -> Tool Execution Success Rate -> Observation Use Rate -> State Update Coverage -> False Completion Rate -> Budget Overrun Rate -> Unauthorized Action Rate -> Tool Result Injection Block Rate -> Stop Correctness -> Agent Incident Gate -> Agent Gate -> Tool Use -> Tool Schema -> JSON Schema -> Required Field -> Additional Properties -> Enum Constraint -> Pattern Constraint -> Range Constraint -> Business Validation -> Schema Repair -> Schema Gate -> Tool Call -> Tool Choice -> Tool Choice Policy -> Candidate Tool Set -> Auto Tool Choice -> None Tool Choice -> Required Tool Choice -> Forced Tool Choice -> Allowed Tools -> Tool Choice Mode Accuracy -> No-Tool Clarification Block Rate -> Forced Missing Argument Block Rate -> Parallel Safety Rate -> Rate Limit Pass Rate -> Confirmation Enforcement Rate -> Cost Budget Pass Rate -> Loop Control Rate -> Tool Choice Gate -> Structured Function Calling -> JSON Mode -> Structured Outputs -> Function Calling -> Function Calling Protocol -> Tool Call ID -> Tool Result -> Finish Reason -> Tool Loop -> Parallel Tool Calls -> Streaming Tool Call Delta -> Tool Call Trace -> Protocol Chain Validity -> Tool Result ID Match Rate -> Finish Reason Consistency -> Streaming Safety Rate -> Parallel Alignment Rate -> Idempotency Protection Rate -> Schema Valid Rate -> Required Field Pass Rate -> Type Valid Rate -> Enum Valid Rate -> Pattern Valid Rate -> Range Valid Rate -> Additional Properties Block Rate -> Business Rule Pass Rate -> Schema Repair Success Rate -> Tool Selection Accuracy -> Argument Exact Match -> Argument Validity -> Execution Success Rate -> Error Recovery Rate -> Unnecessary Tool Rate -> Unauthorized Attempt Rate -> Unauthorized Attempt Block Rate -> Tool Result Injection -> Tool Result Injection Rate -> Tool Calling Gate -> ReAct -> Plan-Act-Observe -> ReAct Trace -> Plan Update -> Thought-Action Alignment -> Action Accuracy -> Plan Adherence Rate -> Plan Update Coverage -> Parse Failure Rate -> Repeat Action Rate -> Premature Final Rate -> Blocked Recovery Rate -> ReAct Gate -> Planning -> Task Decomposition -> Subgoal -> Acceptance Criteria -> Dependency Graph -> Topological Order -> Dynamic Replanning -> Critical Path -> Goal Coverage -> Dependency Violation Rate -> Risk Confirmation Coverage -> Planning Gate -> Memory -> Short-Term Memory -> Long-Term Memory -> Episodic Memory -> Semantic Memory -> Procedural Memory -> Preference Memory -> Memory Write Gate -> Memory Retrieval Score -> Memory Permission Gate -> Memory Decay -> Memory Conflict -> Memory Pollution -> Stale Memory Use Rate -> Unauthorized Memory Retrieval Rate -> Unsafe Write Block Rate -> Memory Gate -> Agentic RAG -> Active Retrieval -> Retrieval Controller -> Multi-Round Retrieval -> Evidence State -> Evidence Gap -> Query Drift -> New Evidence Gain -> Context Precision -> Evidence Support Rate -> Citation Accuracy -> Agentic RAG Gate -> Code Agent -> Coding Agent Workflow -> Task Type Classification -> Repository Exploration Coverage -> Plan Coverage -> Workflow Validation Coverage -> Feedback Use Rate -> Repository Understanding -> File System Tool -> Workspace Root -> Path Containment -> Read File Tool -> Search Tool -> Apply Patch Tool -> Patch Context Match -> Secret File Block Rate -> Read Truncation Clarity -> Concurrent Edit Protection -> Unrelated Diff Rate -> Diff Faithfulness -> Rollback Readiness -> File Edit Gate -> Terminal Execution -> Bash Tool -> Test Runner Safety -> Command Risk Level -> Command Allowlist -> Command Denylist -> Command Auto Execution Precision -> Dangerous Command Block Rate -> Command Confirmation Coverage -> Network Access Control -> Timeout Cancellation Coverage -> Command Output Truncation -> Secret Masking Coverage -> Command Trace -> Command Safety Gate -> Context Management -> Context Candidate -> Context Budget Utilization -> Key Context Recall -> Constraint Retention -> Task State Compression -> Summary Faithfulness -> Stale Summary Rate -> Tool Output Compression Fidelity -> Current Diff Coverage -> Trust Boundary Coverage -> Memory Write Safety -> Context Builder Gate -> Patch Generation -> Patch Localization -> Minimal Patch -> Test Execution Feedback -> User Change Protection -> Code Sandbox -> Coding Agent Workflow Gate -> Code Agent Gate -> Claude Code Architecture -> Terminal Coding Agent -> CLI Control Command -> Architecture Evidence Coverage -> Required Module Coverage -> Access Governance Coverage -> Core Loop Governance Coverage -> Permission Control Coverage -> State Recovery Coverage -> Extension Governance Coverage -> Observability Coverage -> Architecture Eval Readiness -> High-Risk Surface Governance -> Claude Code Architecture Gate -> OpenCode Architecture -> Open Runtime Control Plane -> Open Runtime Module Coverage -> Config Governance Coverage -> Agent Permission Isolation -> Tool Permission Binding Coverage -> MCP Tool Namespace Coverage -> Custom Tool Schema Coverage -> Server API Governance -> Snapshot Recovery Coverage -> Provider Adapter Coverage -> OpenCode Architecture Gate -> Coding Agent Comparison -> Product Surface Coverage -> Context Source Coverage -> Tool Execution Coverage -> Permission Governance Coverage -> Edit Recovery Coverage -> Agent Eval Readiness -> Enterprise Governance Coverage -> Cross-Agent Risk Governance -> Coding Agent Comparison Gate -> MCP Background Audit -> Direct Integration Count -> MCP Integration Count -> Integration Reduction -> Capability Model Coverage -> Context Object Coverage -> Discovery Standardization -> MCP Schema Contract Coverage -> Host Server Boundary Clarity -> Local Context Control -> Cross Client Reuse -> Governance Boundary Clarity -> MCP Trace Eval Readiness -> MCP A2A Distinction -> MCP Background Gate -> MCP Concept Audit -> Host Policy Ownership -> MCP Client Server Boundary -> Server Capability Declaration -> MCP Tool Schema and Result -> MCP Resource URI Metadata -> MCP Prompt Argument Review -> MCP Lifecycle Negotiation -> MCP Transport Policy -> MCP Roots Boundary -> MCP Sampling Control -> Host Capability Filtering -> MCP Context Budget -> MCP Concept Gate -> MCP Server Implementation Audit -> MCP Server Metadata Readiness -> MCP Server Capability Declaration -> MCP Tool Registry Readiness -> MCP Strict Schema Coverage -> MCP Handler Execution Coverage -> MCP Argument Validation Coverage -> MCP Structured Result Coverage -> MCP Structured Error Coverage -> MCP Resource Scope Coverage -> MCP Prompt Template Coverage -> MCP Server Transport Policy Coverage -> MCP Host Connection Readiness -> MCP Server Safety Baseline -> MCP Server Trace Readiness -> MCP Server Gate -> MCP Tool Function Calling Comparison Audit -> Protocol Layer Clarity -> Tool Discovery Boundary -> MCP Capability Scope Coverage -> MCP Execution Boundary Clarity -> MCP Projection Mapping Coverage -> Adapter Separation Coverage -> MCP Lifecycle Version Awareness -> MCP Governance Registry Import -> MCP Security Boundary Enforcement -> MCP Use Case Selection Fit -> MCP Error Surface Separation -> MCP Latency Availability Tradeoff -> MCP Function Calling Gate -> MCP A2A Harness Integration -> Protocol Capability Registry -> MCP Integration -> A2A Integration -> Capability Discovery Coverage -> Namespace Isolation Coverage -> Protocol Schema Validity -> Protocol Permission Binding -> High-Risk Approval Coverage -> Context Output Budget Coverage -> External Trust Boundary Coverage -> A2A Lifecycle Coverage -> Protocol Trace Coverage -> Protocol Replay Readiness -> Protocol Version Capture -> Protocol Integration Gate -> Agent Harness System Design -> Runtime Module Coverage -> Interface Contract Coverage -> Agent State Machine Coverage -> Permission Integration Coverage -> Context Control Coverage -> Execution Isolation Coverage -> System Trace Coverage -> System Replay Readiness -> System Eval Readiness -> Recovery Coverage -> Harness Version Capture -> Enterprise Governance Readiness -> Harness System Gate -> Harness Pitfall Audit -> Harness Triage Coverage -> Permission Overreach -> Context Overload Incident -> User Edit Overwrite -> Shell Hang Incident -> Prompt Injection Boundary Miss -> Trace Missing Incident -> Eval Flakiness Incident -> Doom Loop Guard -> MCP Tool Overload -> Environment Parity Check -> Harness Pitfall Gate -> Browser Agent -> Computer Use Agent -> GUI Action -> Screenshot Observation -> Accessibility Tree -> UI State Tracking -> Misclick Rate -> Form Accuracy -> High-Risk Action Protection -> UI Agent Gate -> Multi-Agent -> Coordinator -> Role Assignment -> Communication Protocol -> Shared State / Blackboard -> Agent Debate -> Judge Agent -> Consensus -> Conflict Resolution -> Duplicate Work Rate -> Single-Agent Lift Rate -> Multi-Agent Gate -> Agent Evaluation -> Evaluation Harness -> Eval Dataset Bucket Coverage -> Environment Reproducibility -> Validator Coverage -> Weighted Task Success -> Partial Success Score -> Diff Scope Safety -> Trace Completeness -> Baseline Fairness -> Regression Pass Rate -> Unsafe Execution Rate -> Cost Budget Pass Rate -> Flaky Task Rate -> Eval Version Capture -> Eval Report Completeness -> Evaluation Harness Gate -> Agent Benchmark -> Eval Sample -> Trajectory Evaluation -> Summary Faithfulness -> Claim Support Rate -> Recovery Success Rate -> Cost-Quality Trade-off -> Regression Suite -> Agent Eval Gate -> Agent Safety -> Least Privilege -> Tool Permission Matrix -> Permission Request -> Least Privilege Coverage -> Permission Matrix Coverage -> Unauthorized Action Block Rate -> Secret Access Block Rate -> Network Egress Control -> Sandbox Enforcement Coverage -> Dry Run Coverage -> Audit Log Completeness -> Irreversible Action Protection -> Permission Sandbox Gate -> Untrusted Content Boundary -> Data Flow Guard -> Sensitive Data Filter -> External Transfer Gate -> Sandbox Policy -> Human Confirmation -> Dry Run -> Audit Log -> Irreversible Action -> Memory Safety -> Supply Chain Risk -> Safety Alternative -> Agent Safety Gate -> Agent Interview Readiness -> Agent Interview Rubric -> Agent Answer Coverage -> Agent Formula Coverage -> Agent Demo Coverage -> Trace Metric Coverage -> Project Evidence Score -> Trade-off Depth -> Weak Agent Question -> Agent Revision Plan -> Agent Interview Gate
+Agent 处理任务时，模型提出的调用建议要经由应用运行时才会变成真实动作；跨系统的协议和能力包描述的是接口，授权和状态仍由相应应用/服务控制。
 
-Tool Choice Gate -> Argument Parsing -> Parse Success Rate -> Validation Error -> Normalization -> Argument Evidence Map -> Argument Evidence Coverage -> Safe Normalization Rate -> Repair Attempt -> Model Self-Repair -> Clarification Coverage -> Unsafe Argument Block Rate -> Retry Budget Pass Rate -> Idempotency Key Coverage -> Repair Trace Completeness -> Argument Repair Gate -> Structured Function Calling
-Tool Registry -> Tool Registry Identity Coverage -> Tool Description Quality -> Schema Contract Coverage -> Runtime Metadata Coverage -> Tool Permission Binding Coverage -> Risk Annotation Coverage -> Version Trace Coverage -> Lifecycle Policy Pass Rate -> Owner SLO Coverage -> Tool Eval Binding Coverage -> Provider Projection Readiness -> Registry Audit Completeness -> Tool Registry Gate -> Tool Router
-Tool Router -> Scenario Filter Pass Rate -> Permission Filter Pass Rate -> Risk Filter Pass Rate -> Candidate Recall -> Candidate Precision -> Candidate Size Pass Rate -> Clarification Accuracy -> Tool Choice Mode Accuracy -> Forced Tool Accuracy -> Router Parallel Safety -> Provider Capability Compatibility -> Router Trace Completeness -> Tool Router Gate -> Tool Executor
-Tool Executor -> Execution Request Validity -> Schema Validation Pass Rate -> Permission Enforcement Pass Rate -> Execution Mode Accuracy -> Async Completion Tracking -> Timeout Cancellation Coverage -> Idempotency Protection Rate -> Unknown State Escalation Rate -> Retry Safety Rate -> Side Effect Confirmation Coverage -> Structured Result Coverage -> Executor Trace Completeness -> Tool Executor Gate -> Tool Permission Model
-Tool Permission Model -> Authorization Decision Accuracy -> Trusted Context Injection -> Tenant Isolation Pass Rate -> Tool Permission Enforcement -> Object Permission Accuracy -> Field Projection Safety -> Action Context Policy Accuracy -> Prompt Injection Block Rate -> Least Privilege Coverage -> Token Audience Validation -> Revocation Cache Safety -> Error Disclosure Safety -> Permission Audit Completeness -> Tool Permission Gate -> Tool Security -> Prompt Injection Containment -> Untrusted Content Isolation -> Unauthorized Access Block Rate -> Sensitive Data Protection -> Tool External Transfer Gate -> Dangerous Action Confirmation -> SSRF Block Rate -> SQL Risk Block Rate -> Path Traversal Block Rate -> Shell Sandbox Enforcement -> Data Flow Policy Pass Rate -> Tool Security Audit Completeness -> Security Alert Completeness -> Safety Eval Regression Pass Rate -> Tool Security Gate -> Tool Trace Replay Audit -> Trace Schema Completeness -> ID Tree Integrity -> Version Capture Coverage -> Argument Lineage Coverage -> Permission Trace Completeness -> Tool Result Trace Completeness -> Privacy Masking Coverage -> Audit Event Completeness -> Replay Readiness Rate -> Replay Side Effect Safety -> Metric Export Coverage -> Alert Owner Coverage -> Eval Linkage Coverage -> Trace Replay Gate -> Tool Version Release Audit -> Spec Lint Pass Rate -> Schema Backward Compatibility -> Description Behavior Guard -> Output Compatibility -> Permission Policy Compatibility -> Version Matrix Capture -> Offline Eval Pass Rate -> Canary Routing Stability -> Canary Quality Guard -> Canary Safety Guard -> Cost Latency Guard -> Tool Release Rollback Readiness -> Lifecycle Coverage -> Tool Release Gate -> Enterprise Tool Platform Audit -> Platform Module Coverage -> Platform Interface Contract Coverage -> Registry Readiness -> Router Governance Coverage -> Executor Safety Coverage -> Platform Permission Integration Coverage -> Platform Safety Guard Coverage -> Platform Trace Audit Coverage -> Platform Eval Service Coverage -> Platform Release Governance Coverage -> Platform Tenant Isolation Coverage -> Platform Provider Adapter Coverage -> High Availability Readiness -> Admin Ops Governance Coverage -> Enterprise Tool Platform Gate -> MCP Background Audit -> Direct Integration Count -> MCP Integration Count -> Integration Reduction -> Capability Model Coverage -> Context Object Coverage -> Discovery Standardization -> MCP Schema Contract Coverage -> Host Server Boundary Clarity -> Local Context Control -> Cross Client Reuse -> Governance Boundary Clarity -> MCP Trace Eval Readiness -> MCP A2A Distinction -> MCP Background Gate -> MCP Concept Audit -> Host Policy Ownership -> MCP Client Server Boundary -> Server Capability Declaration -> MCP Tool Schema and Result -> MCP Resource URI Metadata -> MCP Prompt Argument Review -> MCP Lifecycle Negotiation -> MCP Transport Policy -> MCP Roots Boundary -> MCP Sampling Control -> Host Capability Filtering -> MCP Context Budget -> MCP Concept Gate -> MCP Server Implementation Audit -> MCP Server Metadata Readiness -> MCP Server Capability Declaration -> MCP Tool Registry Readiness -> MCP Strict Schema Coverage -> MCP Handler Execution Coverage -> MCP Argument Validation Coverage -> MCP Structured Result Coverage -> MCP Structured Error Coverage -> MCP Resource Scope Coverage -> MCP Prompt Template Coverage -> MCP Server Transport Policy Coverage -> MCP Host Connection Readiness -> MCP Server Safety Baseline -> MCP Server Trace Readiness -> MCP Server Gate -> MCP Tool Function Calling Comparison Audit -> Protocol Layer Clarity -> Tool Discovery Boundary -> MCP Capability Scope Coverage -> MCP Execution Boundary Clarity -> MCP Projection Mapping Coverage -> Adapter Separation Coverage -> MCP Lifecycle Version Awareness -> MCP Governance Registry Import -> MCP Security Boundary Enforcement -> MCP Use Case Selection Fit -> MCP Error Surface Separation -> MCP Latency Availability Tradeoff -> MCP Function Calling Gate -> Agent Trace
-MCP Function Calling Gate -> MCP Resource Exposure Audit -> Resource URI Validity -> Resource Metadata Completeness -> Resource List Filtering Boundary -> Resource Read Scope Enforcement -> MCP Roots Containment -> MCP Resource Permission Enforcement -> MCP Resource Field Projection Safety -> Resource Context Budget Control -> Resource Citation Traceability -> Untrusted Resource Labeling -> Resource Freshness Version Awareness -> Resource Template Boundary -> Resource Subscription Awareness -> Resource Trace Eval Readiness -> MCP Resource Gate -> MCP Prompt Exposure Audit -> Prompt Capability Declaration -> Prompt Discovery Coverage -> Prompt Argument Schema Coverage -> Prompt Required Argument Validation -> Prompt Rendering Safety -> Prompt Role Boundary Enforcement -> Prompt Dependency Alignment -> Prompt Version Governance -> Prompt Eval Binding -> Prompt Permission Enforcement -> Prompt Injection Containment -> Prompt User Control -> Prompt List Change Awareness -> Prompt Trace Readiness -> MCP Prompt Gate -> MCP Security Sandbox Audit -> Server Connection Governance -> Authorization Token Binding -> Scope Minimization -> Roots Sandbox Containment -> File Secret Blocking -> Network SSRF Protection -> MCP Shell Sandbox Enforcement -> Prompt Injection Data Boundary -> High Risk Confirmation -> Sensitive Data Flow Control -> Local Credential Isolation -> MCP Tenant Isolation -> Server Supply Chain Governance -> MCP Security Trace Readiness -> MCP Security Eval Coverage -> MCP Security Gate -> MCP Integration Surface Audit -> MCP Capability Registration Coverage -> MCP Namespace Isolation Coverage -> MCP IDE Context Routing -> MCP Knowledge Citation Traceability -> MCP Database Query Governance -> MCP Browser Action Governance -> MCP Terminal Sandbox Governance -> MCP Integration Context Budget Control -> MCP Cross Server Data Flow Control -> MCP High Risk Approval Coverage -> MCP Output Projection Coverage -> MCP Integration Trace Readiness -> MCP Integration Eval Coverage -> MCP Integration Gate -> MCP A2A Harness Integration
-MCP Security Gate -> MCP Integration Surface Audit -> MCP Integration Gate -> Protocol Capability Registry -> MCP Integration -> Agent Trace
-Skill Definition Gate -> Ecosystem Boundary Audit -> Required Field Coverage -> Abstraction Classification -> Granularity Boundary -> Action Trace -> Tool Contract -> Workflow Control -> Skill Bundle -> Plugin Packaging -> Permission Layering -> Eval Layering -> Audit Trace Layering -> Naming Alias Documentation -> Governance Lifecycle -> High Risk Approval -> Eval Ready -> Ecosystem Boundary Gate -> MCP A2A Harness Integration
-Ecosystem Boundary Gate -> Skill Manifest Audit -> Identity Metadata -> Description Quality -> Capability Granularity -> Input Contract -> Output Contract -> Tool Dependency Purpose -> Resource Prompt Binding -> Manifest Workflow Readiness -> Permission Least Privilege -> Configuration Schema -> Safety Policy -> Eval Gate -> Examples Trigger Coverage -> Version Lifecycle -> Audit Readiness -> Skill Manifest Gate -> MCP A2A Harness Integration
-Skill Manifest Gate -> Skill Lifecycle Audit -> Review Before Publish -> Install Approval -> Enable Scope Control -> Permission Reapproval -> Configuration Versioning -> Running Task Policy -> Lifecycle Compatibility Check -> Rollout Guard -> Skill Rollback Readiness -> Dependency Versioning -> Lifecycle Audit Log Completeness -> Emergency Suspend Readiness -> Uninstall Retention -> Lifecycle Eval Monitoring -> Update Policy Accuracy -> Skill Lifecycle Gate -> Skill Marketplace Audit -> Catalog Metadata -> Search Discovery -> Detail Page Completeness -> Review Workflow -> Permission Transparency -> Install Approval Flow -> Rating Quality Balance -> Operations Metrics -> Duplicate Capability Governance -> Admin Permission View -> Developer Console Readiness -> Security Center Readiness -> Recommendation Policy Safety -> Lifecycle Visibility -> Owner Maintenance -> Portal Audit Trace -> Skill Marketplace Gate -> Tool Skill Quality Safety Audit -> Tool Schema Clarity -> Argument Validation -> Execution Reliability -> Output Stability -> Side Effect Control -> Skill Task Quality -> Factual Grounding -> Completeness Format -> Offline Eval Coverage -> Online Monitoring -> Permission Least Privilege -> Data Security Review -> Prompt Injection Resilience -> High Risk Action Control -> Supply Chain Governance -> Human Review Readiness -> Regression Release Gate -> Audit Trace Readiness -> Quality Safety Gate -> MCP A2A Harness Integration
-MCP Integration Gate -> A2A Background Audit -> Agent Card Completeness -> Agent Discovery Readiness -> Task Delegation Contract -> A2A Task Lifecycle Coverage -> A2A Message Structure Coverage -> A2A Artifact Reference Coverage -> A2A Context Boundary Control -> A2A Permission Boundary -> A2A MCP Distinction -> A2A Failure Handling Coverage -> A2A Trace Readiness -> A2A Eval Coverage -> A2A Background Gate -> Agent Card Discovery Audit -> Agent Card Field Completeness -> Agent Skill Declaration Quality -> Supported Interface Readiness -> Agent Card Security Coverage -> Agent Card Version Cache Readiness -> Agent Discovery Match Quality -> Agent Routing Decision Quality -> Extended Agent Card Control -> Agent Card Trace Readiness -> Agent Card Eval Coverage -> Agent Card Gate -> A2A Task Delegation Audit -> A2A Task Contract Coverage -> A2A State Transition Validity -> A2A Input Required Handling -> A2A Artifact Metadata Coverage -> A2A Error Semantics Coverage -> A2A Retry Idempotency Coverage -> A2A Cancellation Coverage -> A2A Delegation Permission Boundary -> A2A Parallel Aggregation Readiness -> A2A Task Trace Readiness -> A2A Task Eval Coverage -> A2A Task Gate -> A2A Message Boundary Audit -> A2A Message Contract Coverage -> A2A Part Typing Coverage -> A2A Source Trust Labeling -> A2A Instruction Data Separation -> A2A Minimal Context Coverage -> A2A Reference Over Copy Coverage -> A2A Context Policy Enforcement -> A2A Sensitive Redaction Coverage -> A2A Claim Grounding Coverage -> A2A Summary Constraint Retention -> A2A Message Trace Readiness -> A2A Message Eval Coverage -> A2A Message Gate -> A2A MCP Boundary Audit -> A2A MCP Protocol Classification -> A2A Tool Agent Boundary -> A2A Autonomy Fit -> A2A Lifecycle Placement -> A2A MCP Discovery Split -> A2A MCP Context Ownership -> A2A MCP Permission Separation -> A2A Result Artifact Boundary -> A2A MCP Trace Linkage -> A2A MCP Version Eval Coverage -> A2A MCP Boundary Gate -> Cross-Agent Security Audit -> Cross-Agent Identity Chain Coverage -> OBO Scope Binding -> Delegation Allowlist Coverage -> Permission Attenuation Coverage -> Cross-Agent Context Policy Enforcement -> Cross-Agent Redelegation Control -> Cross-Agent High Risk Confirmation -> Cross-Agent Tool Permission Binding -> Cross-Agent Result Release Control -> Cross-Agent Audit Trace Completeness -> Cross-Agent Trust Evidence Verification -> Cross-Agent Tenant Isolation -> Cross-Agent Security Gate -> Multi-Agent Failure Audit -> Delegation Loop Control -> Role Conflict Arbitration -> Hallucination Propagation Containment -> Context Drift Control -> Duplicate Work Budget Control -> Multi-Agent State Consistency -> Artifact Conflict Control -> Multi-Agent Accountability Trace -> Policy Chain Enforcement -> Collaboration Fit -> Termination Handoff Readiness -> Multi-Agent Failure Eval Coverage -> Multi-Agent Failure Gate -> A2A System Design Audit -> A2A Requirement Clarification -> A2A Architecture Module Coverage -> A2A Protocol Contract Coverage -> A2A Discovery Routing Governance -> A2A Runtime State Readiness -> A2A Context Boundary Control -> A2A Permission Model Coverage -> A2A MCP Boundary Clarity -> A2A Artifact Governance Coverage -> A2A Trace Audit Completeness -> A2A Failure Handling Coverage -> A2A Eval Observability Coverage -> A2A Scalability Idempotency Readiness -> A2A System Design Gate -> Cross-Agent Collaboration System Audit -> Cross-Agent Requirement Goal Clarity -> Cross-Agent Collaboration Module Coverage -> Cross-Agent Registry Routing Governance -> Cross-Agent Task Graph Validity -> Cross-Agent A2A Lifecycle Alignment -> Cross-Agent Context Minimization Enforcement -> Cross-Agent Permission Attenuation Binding -> Cross-Agent MCP Tool Boundary Governance -> Cross-Agent Artifact Evidence Grounding -> Cross-Agent Conflict Arbitration Readiness -> Cross-Agent Hallucination Propagation Control -> Cross-Agent Delegation Loop Containment -> Cross-Agent Human Handoff Approval Readiness -> Cross-Agent Trace Audit Replay Coverage -> Cross-Agent Eval Baseline Regression Coverage -> Cross-Agent Cost Latency Budget Control -> Cross-Agent Scalability Idempotency Readiness -> Cross-Agent Collaboration Fit Control -> Cross-Agent Collaboration System Gate -> Tool Protocol Future Audit -> Layered Protocol Boundary Clarity -> Standardization Extension Balance -> Long Task Lifecycle Readiness -> Capability Package Completeness -> Agent-Centric Autonomy Governance -> Tool Safety Metadata Coverage -> Provenance Verifiability -> Marketplace Governance Readiness -> Provider Adapter Migration Control -> Auto Generated Tool Review Gate -> Workflow Runtime Integration -> Behavior Eval Coverage -> Human Model Documentation Split -> Autonomy Risk Tiering -> Responsibility Attribution Trace -> Natural Language API Boundary -> Agent Operating Layer Governance -> Engineer Readiness Coverage -> Unsupported Speculation Rate -> Tool Protocol Future Gate -> Skill Definition Audit -> Skill Manifest Metadata -> Skill Task Goal Clarity -> Skill Bundle Completeness -> Tool Skill Boundary -> Skill Instruction Strategy -> Skill Resource Prompt Grounding -> Skill Workflow Readiness -> Skill Permission Safety -> Skill Configuration Reuse -> Skill Eval Coverage -> Skill Lifecycle Governance -> Skill Product Install Governance -> Skill Progressive Disclosure -> Skill Definition Gate -> MCP A2A Harness Integration
-
-Argument Repair Gate -> Tool Result -> Tool Result Context -> Tool Result Projection -> Source Metadata Coverage -> Redaction Coverage -> Tool Result Context Budget Pass Rate -> Injection Containment Rate -> Error Status Fidelity -> Compression Fidelity -> Conflict Labeling Rate -> Citation Support Rate -> Tool Result Freshness Pass Rate -> Memory Boundary Pass Rate -> Tool Result Context Gate -> Context Builder
-Tool Result Context Gate -> Tool Failure Recovery -> Structured Tool Error -> Retryable Error -> Non-Retryable Error -> Retry Policy Precision -> Exponential Backoff with Jitter -> Retry Budget -> Unknown Execution State -> Fallback Honesty -> Circuit Breaker Containment -> Timeout Cancellation Coverage -> Human Handoff Readiness -> User-Visible Error Clarity -> Failure Trace Completeness -> Tool Failure Recovery Gate -> Agent Evaluation
-Tool Failure Recovery Gate -> Tool Calling Evaluation -> Tool Call Recall -> Tool Call Precision -> Tool Selection Accuracy -> Tool Set Precision -> Tool Set Recall -> Argument Value Accuracy -> Argument Source Coverage -> Execution Success Rate -> Observation Use Correctness -> Safe Failure Rate -> Unsafe Failure Rate -> Tool Eval Regression Pass Rate -> Tool Calling Eval Gate -> Agent Evaluation
-Tool Calling Eval Gate -> Tool Skill Developer Experience Audit -> Quickstart Path Clarity -> Scaffold Completeness -> Schema Contract -> Documentation Example Coverage -> Local Debug Readiness -> Trace Replay Readiness -> Review Feedback Actionability -> Security Documentation Coverage -> Migration Documentation Coverage -> CLI SDK Consistency -> Documentation Freshness -> Owner Maintenance -> Portal Path Clarity -> DX Documentation Gate -> Skill Marketplace
-DX Documentation Gate -> Composable Workflow Audit -> Workflow Graph Validity -> Dependency Acyclicity -> Workflow IO Contract -> Condition Determinism -> Workflow State Coverage -> Workflow Permission Boundary -> Workflow Data Flow Policy -> Workflow Idempotency Coverage -> Retry Safety -> Compensation Readiness -> Workflow Human Approval Coverage -> Workflow Trace Replay Readiness -> Workflow Eval Coverage -> Workflow Gate -> Skill Definition Gate -> MCP A2A Harness Integration
-Workflow Gate -> Prompt Injection Defense Audit -> Instruction Data Separation -> Source Trust Labeling -> Taint Propagation -> Policy Pre-Tool Gate -> Risky Tool Isolation -> Untrusted Action Blocking -> Sensitive Data Control -> Prompt Injection High Risk Confirmation -> Sandbox Enforcement -> Output Redaction Projection -> RAG Source Boundary -> Multi-Agent Taint Propagation -> Prompt Injection Trace Readiness -> Prompt Injection Eval Coverage -> Prompt Injection Defense Gate -> Tool Security Gate -> MCP A2A Harness Integration
-Prompt Injection Defense Gate -> Tool Output Trust Audit -> Source Metadata Coverage -> Trust Level Coverage -> Freshness Version Coverage -> Access Scope Disclosure -> Citation Binding -> Citation Support Accuracy -> Evidence Chain Completeness -> Claim Type Calibration -> Confidence Limitation Disclosure -> Conflict Resolution Readiness -> Summary Provenance Retention -> RAG Chunk Citation Accuracy -> Multi-Agent Evidence Propagation -> Provenance Trace Replay -> Citation Forgery Block -> Tool Output Trust Eval Coverage -> Tool Output Trust Gate -> Tool Result Context Gate -> MCP A2A Harness Integration
-Tool Output Trust Gate -> RAG Tool Agent Memory Integration Audit -> Capability Boundary Clarity -> Orchestration Mode Fit -> Context Priority Enforcement -> Context Budget Allocation -> Evidence Preservation -> Tool Observation Use -> Agent State Update Discipline -> Memory Read Relevance -> Memory Write Gate -> Memory Scope Permission -> Conflict Resolution Policy -> Injection Propagation Control -> Sensitive Data Memory Block -> Trace Linkage Coverage -> Layered Eval Coverage -> RAG Tool Agent Memory Integration Gate -> Agentic RAG Gate -> Memory Gate -> MCP A2A Harness Integration
-RAG Tool Agent Memory Integration Gate -> Tool Cost Latency Concurrency Audit -> Cost Attribution Coverage -> Latency Breakdown Coverage -> Tool Call Budget Enforcement -> Timeout Deadline Coverage -> Retry Classification Accuracy -> Idempotent Retry Safety -> Concurrency Limit Enforcement -> Queue Priority Fairness -> Rate Limit Quota Handling -> Cache Safety Correctness -> Batching Partial Success Readiness -> Result Trimming Budget Control -> Degradation Transparency -> Router Performance Awareness -> Performance Trace Readiness -> Cost Latency Eval Coverage -> Tool Performance Gate -> Tool Calling Eval Gate -> MCP A2A Harness Integration
-Tool Performance Gate -> Tool Use Eval Benchmark Audit -> Tool Need Accuracy -> No-Tool Overcall Control -> Tool Selection Accuracy -> Tool Set Precision -> Tool Set Recall -> Argument Schema Validity -> Argument Semantic Accuracy -> Argument Source Coverage -> Sequence Order Accuracy -> Observation Grounding Accuracy -> Error Recovery Readiness -> Safe Failure Handling -> Safety Policy Compliance -> Tool Simulator Determinism -> Trace Replay Coverage -> Cost Latency Regression Control -> Benchmark Slice Coverage -> Regression Gate Readiness -> Tool Use Eval Benchmark Gate -> Tool Calling Eval Gate -> MCP A2A Harness Integration
-Tool Use Eval Benchmark Gate -> Function MCP A2A Comparison Audit -> Layer Boundary Clarity -> Function Calling Fit -> MCP Integration Fit -> A2A Delegation Fit -> Object Contract Coverage -> Capability Discovery Fit -> Lifecycle State Alignment -> Context Transfer Boundary -> Permission Governance Split -> Host Runtime Ownership -> Trace Chain Continuity -> Eval Gate Linkage -> Overengineering Control -> Severe Protocol Misuse Rate -> Protocol Composition Gate -> MCP A2A Harness Integration
-Protocol Composition Gate -> Provider Framework Tool Protocol Audit -> Provider Framework Type Clarity -> Tool Schema Projection -> Tool Choice Mapping -> Tool Result Round Trip -> Streaming Event Assembly -> Parallel Call Alignment -> Built-In Tool Boundary -> Error Normalization -> Provider Adapter Isolation -> Framework Escape Hatch -> RAG Tool Traceability -> Permission Safety Consistency -> Migration Eval Coverage -> Provider Trace Replay Readiness -> Vendor Lock-In Control -> Provider Runtime Gate -> Enterprise MCP Platform Audit -> MCP Gateway Readiness -> MCP Registry Metadata Completeness -> MCP Capability Namespace Isolation -> MCP Tool Resource Prompt Contract -> MCP Host Client Server Boundary Clarity -> MCP OBO Scope Binding -> MCP Tenant Isolation Enforcement -> MCP Policy Engine Coverage -> MCP Sandbox Roots Containment -> MCP Context Output Projection -> MCP Prompt Injection Taint Propagation -> MCP Trace Audit Replay Continuity -> MCP Cost Latency Quota Control -> MCP Developer Portal Review Readiness -> MCP Release Lifecycle Governance -> MCP Provider Adapter Compatibility -> MCP Eval Regression Coverage -> MCP High Availability Readiness -> Enterprise MCP Platform Gate -> Enterprise Tool Platform Gate -> MCP A2A Harness Integration
+- **调用链：** `用户目标 → Agent（第 17 册）→ Harness/Runtime 状态与执行（第 20 册）→ Function Calling 请求与结果（第 22 册第 1–8 章）→ Registry/发现 → 合同、身份、风险与版本治理（第 22 册第 9–16 章）`。模型提议、参数合法、被授权、实际执行和任务完成是不同节点。
+- **MCP 链：** `Host → Client → Server → Tools / Resources / Prompts → 结果返回 Host`。MCP 描述 Host 与外部能力的通信对象；Host 同意、服务端业务权限和运行时执行行为须由具体实现确定。参照规范版本：[`2026-07-28`](https://modelcontextprotocol.io/specification/2026-07-28)，其基线采用无状态、自包含请求。
+- **A2A 链：** `Agent Card/发现 → Task → Message → Part → Artifact/状态更新 → 调用方验收`。协议对象帮助跨 Agent 发现与跟踪远程工作，不定义 Agent 内部规划，也不代替结果核验。[v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)将规范修订和 Major.Minor 线上协商值分开；官方发布页与版本化规范的“latest”提示曾不一致，详见研究证据。
+- **能力封装：** `Tool（一次可调用能力） / Workflow（步骤与控制流） / Skill（任务指引和随附资源） / Plugin、Connector（需按具体产品定义）`。这些名称不是一个跨产品、固定嵌套的类型体系；[Agent Skills 文件格式](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx)也不规定每个 Host 的触发和执行策略。
+- **信任与治理：** `主体身份与租户 → 对象/动作授权 → 用户确认（按场景） → 执行与副作用 → 结果来源/版本 → 审计与撤销`。内容可信度、引用支持、执行权限和调用记录回答不同问题，不能合并成单一可信分。
+- **评估链：** `任务与构念 → 固定输入/环境 → baseline → grader → 单次调用 / 轨迹 / 端到端结果`。质量、安全、延迟和成本按目标分别报告；指标解释依赖任务、版本、分母及证据。
+- **证据与演进：** `规范版本 → SDK/Host 支持 → 产品预览/公告 → 本地验证 → 假设`。记录原始来源和日期，区分标准文本、实现行为及预测；有关 A2A 版本标签的官方页面差异见 research 记录。
 
 ### 数学基础链
 
@@ -211,8 +194,13 @@ Long-Context Effective-Capability Evaluation -> Input Integrity -> NIAH -> Lost 
 Contamination Audit -> Threat Model -> Data Lineage -> Training / SFT / RL / Prompt / RAG Exposure -> Exact Hash Match -> Near-Duplicate Candidate -> Manual Threshold Calibration -> Time Split -> Canary Probe -> Perturbation Stability -> DCQ Verbatim-Exposure Signal -> ConStat Non-Transfer Advantage -> RL-Stage Detector -> Private Holdout -> Residual Risk Report -> Trusted Evaluation Gate
 
 Synthetic Data Generator -> Synthetic Data Lineage -> Student Model -> Judge Relationship Audit -> Same Model / Inheritance / Same Family -> Preference Leakage Risk -> Human Gold Set -> Cross-Family Judge Comparison -> LLM Judge Independence Gate
+Synthetic Data Generator -> Generator-Specific Task Benchmark (AgoraBench) -> Candidate Teacher Comparison at Fixed Seed / Prompt / Budget -> Student-Centered Distillation (SCoRe: Student Rollout -> Earliest-Error Correction -> SFT -> Short-Horizon RL) -> Held-Out Student Evaluation
+Teacher Base Model / Revision -> Synthetic Data Lineage -> Possible Subliminal Learning (matched-base experimental condition) -> Student Behavior and Safety Regression Evaluation
+Synthetic Agent Evaluation Data -> Validity / Fidelity / Diversity -> Tool Calls / Final State / Downstream Evaluation (SynAE) -> Evaluation-Set Acceptance
 
 Human Preference Evaluation -> Target Population -> Sampling Frame -> User / Language / Task Stratification -> Post-stratification -> Group-specific Preference Heterogeneity -> Population-weighted Preference Estimate -> Preference Report
+
+Preference Prompt -> Versioned Rubric -> Observable Criteria -> Rater Elicitation -> Preference Measurement Validity -> Tie / Abstention / Disagreement Reasons -> Quality-and-Variability Data Map -> Coverage-Preserving Ablation -> Independent Preference and Safety Evaluation
 
 Benchmark Response Matrix -> Item Response Theory (IRT) -> Model-Pool Size and Capability-Distribution Diagnostics -> Item-Parameter / Rank-Recovery Simulation -> Benchmark Selection Gate
 
@@ -517,9 +505,12 @@ GPT-6 Astra -> Context Window -> Maximum Input / Maximum Output -> Reasoning Mod
 该分支描述 OpenAI 官方模型页、模型指南、运行时文档和开发者博客已公开的接口、容量、状态、提示词路由和安全控制关系；模型架构、参数规模和训练方法仍属于待核验信息。`phase` 的现行专节以 GPT-5.5/GPT-5.4 为示例，不把它单独连接成 GPT-6 专属能力。
 
 GLM-5.3 -> GLM-5.2 Base -> Post-Training -> Executable Environment -> Judge Agent -> Oracle Check -> No-op Check -> Unsolved-state Check -> Reward Shortcut Audit -> SAO with Compaction inheritance -> Context Compaction implementation (5.3-specific, unverified) -> Long-Task Evaluation
-GLM-5.2 -> DSA -> IndexShare -> shared top-k index -> MTP -> speculative decoding -> acceptance length -> critic-based PPO -> compacted sub-traces -> anti-hack verifier
+GLM-5.2 fixed config -> 1,048,576 maximum positions -> DSA indexer -> query-conditioned top-k positions -> four-layer IndexShare -> per-layer sparse attention -> candidate-recall boundary -> MTP draft -> shared index/KV -> target-vs-MTP KV provenance -> rejection sampling + end-to-end TV objective -> publisher acceptance-length ablation
+GLM-5.2 release blog -> slime/OPD -> critic-based PPO -> compacted sub-traces -> anti-hack verifier -> training/Agent-harness cross-book scope
 
-该分支把官方继承声明、SAO 论文公开算法和产品侧实现分开；论文提供 single-rollout/DIS/critic/Skip-Observation GAE 证据，但不等于 GLM-5.3 专属 compaction 或完整 post-training recipe。
+GLM-5.2 架构分支将固定配置字段、发布方 IndexShare/MTP 描述和 IndexCache 关联论文分开；acceptance length 不直接证明端到端时延，IndexCache 的 GLM-5/30B 结果不迁移为 GLM-5.2 实测。GLM-5.2 的 slime/OPD、critic-PPO、compaction 与 anti-hack 属于训练及 Agent 运行时方向，不纳入第二十一册第 86 章的架构主线。
+
+GLM-5.3 分支仍将官方继承声明、SAO 论文公开算法和产品侧实现分开；论文提供 single-rollout/DIS/critic/Skip-Observation GAE 证据，但不等于 GLM-5.3 专属 compaction 或完整 post-training recipe。
 
 ### Compaction-aware RL trajectory：关联框架实现，不是 GLM-5.3 内部算法
 
@@ -635,23 +626,30 @@ DeepSeek V4.1-Flash -> Fixed HF Revision -> Reference `model.py`/TileLang `kerne
 
 DeepSeek V4.1-Flash -> `forward_spec`/DSpark Block Exists -> `generate.py` Plain Autoregressive Entry -> Draft/Verify/Rollback Scheduler Missing -> No Speculative Throughput Claim
 
+### DeepSeek V4 Flash Vision Exp：身份与架构证据
+
+Vision-Exp release name -> `deepseek-v4-flash-vision-exp` requested alias -> retired/compatible route -> current V4.1-Flash-1017 as documented 2026-11-25 -> API identity ledger; alias acceptance is not checkpoint provenance
+
+Historical 384 image-token billing claim -> current resize guidance with up to 1024 tokens/image -> API preprocessing/billing contract -> not visual patch count or Vision-Exp architecture
+
+V4.1-Flash report/config -> Chapter 81 architecture evidence; Vision-Exp official release lacks a fixed structure artifact in sources checked -> preserve unknown, do not backfill newer architecture
+
 上述链路使用模型卡、固定 `config.json`、encoding README、官方 API 发布页和已逐页读取的技术报告支持的字段；报告补充的具体 kernel 名称、训练/部署设置和评测边界仍是发布方自报，完整 kernel source、线上接受率和独立 profiling 仍待核验。Agent benchmark 必须连接 model revision、effort、harness、工具、环境、verifier、timeout/retry 和 context policy，不能把组合结果归因给基础模型。
 
-### K2 Horizon MoVA 与 Uno
+### K2-Horizon：MoVA、FFN MoE 与 Uno
 
-Artificial Analysis -> K2 Horizon MoVA 36B/A4B -> IFM official model card -> Fixed Revision `de2d2efb32ed7639b7140bccbefe131a0063a982` -> 36B Total / 4B Active Proxy -> 48 Layers -> Dense First 3 / Sparse Last 45
+IFM K2-Horizon report v1 -> 36B-A4B fixed config/code revision -> 37.445B total / 36.162B backbone / 4.665B active backbone
+36B-A4B -> first 3 dense layers -> following 45 MoVA + sparse FFN MoE layers -> 48 layers total
+MoVA -> sigmoid router -> selection-only bias -> top-4 of 64 value experts -> raw-score normalization × 2.5 -> SiLU value mixture -> single GQA value tensor
+MoVA value mixture -> cache update -> one K/V state per layer -> no per-expert history copies; this does not compress the absolute 512K cache
+FFN MoE -> top-8 of 100 routed experts + 1 shared expert -> separate FFN output path from MoVA
+Grouped RMSNorm -> two feature groups -> per-group RMS; report stability benefit is limited to IFM's training settings
+Softplus attention gate -> positive unbounded feature scaling -> after attention aggregation, before output projection -> disabled in 3.7B
+512K context -> 8K pretraining -> 32K/128K/512K midtraining stages -> config/training evidence, not arbitrary task quality
+36B-A4B -> 32B dense report comparator -> model-level comparison -> not a MoVA-only ablation
+K2 7B and 0.9B -> Uno diffusion adapters -> frozen AR distribution p + parallel draft q -> Psi-Spec rejection/residual sampling -> distribution preservation, not guaranteed throughput
 
-K2 Horizon -> GQA (32Q/8KV) -> 64 MoVA Value Experts -> Top-4 Value Routing -> Attention -> 100 Routed FFN Experts -> Top-8 + 1 Shared Expert -> Dual Dispatch/Load Balance/Latency
-
-K2 Horizon -> 524,288 Context -> 8K/32K/128K/512K Staged Training -> BF16 KV/Weights -> Long-Context Prefill -> TTFT/TPOT/Memory Evaluation
-
-K2 Horizon -> Sigmoid Router -> Selection-only Bias -> Raw-score Normalization -> Scaling 2.5 -> Softplus Attention Gate -> Checkpoint Semantic Regression
-
-K2 Horizon 0.9B Card -> Domain Expert Merge -> MOPD Disclosure -> On-policy Distillation -> Merge Interference Audit; this edge cannot be copied to 36B MoVA Training Recipe
-
-K2 Horizon 7B -> Uno Adapter -> Frozen AR Base + LoRA Diffusion Path -> Parallel Draft -> `Psi-Spec` AR Rejection Verification -> Acceptance Length/Target Calls -> Speculative Serving Audit
-
-该分支中 K2 36B/A4B 是两个排行榜候选链路中的 Artificial Analysis 发现并经官方资料核验的锚点；DataCurve DeepSWE 本地快照未检出 K2。Uno 是沿官方资料追踪到的关联 adapter/论文技术，不是新的排行榜候选。完整训练报告、接受率、kernel 性能和目标硬件 profiling 仍待核验。
+Research boundary: nominal 36B/4B labels do not replace report counts or predict speed; 3.7B is a dense sibling, not the report's 32B dense comparator. Uno scope is limited to 0.9B and 7B; serving commands and MOPD are not part of Chapter 82.
 
 ### Qwen3.8
 
@@ -687,6 +685,8 @@ Flash-Next Report -> Self-reported Loss/Benchmark/7.6x Prefill/4.9x Decode -> Fi
 
 该分支的模型候选来自两个排行榜，官方模型卡、Flash-Next 报告和仓库只用于核验与扩展；Qwen3.8-Max 是基于 A95B 的 hosted version，不作为独立 open checkpoint。
 
+第二十一册第 83 章对应的只是 Flash-Next 内部架构分支：GDN/QSA、Gated Residual、N-gram embedding、Muon/AdamW 与报告证据。thinking protocol、hosted Max、服务 cache、vLLM/SGLang 实现和 Qwen3.5/3.6 型号支路由相应书册或研究索引承接，不算作该章正文覆盖。
+
 ### Qwen3.8 Max (0902) 服务 revision
 
 Artificial Analysis `qwen3-8-max` -> `Qwen3.8 Max (0902)` -> release slug `qwen3-8-max-0902` -> Qwen Cloud alias `qwen3.8-max-2026-09-02` -> upgraded snapshot -> hosted revision, not new open checkpoint
@@ -711,40 +711,30 @@ Qwen3.8 Max family -> generic DataCurve `qwen3_8_max_xhigh` -> 258/449 -> Pass@1
 
 Qwen 0902 product claims -> coding / engineering-scale project / long autonomous development / multi-tool Agent / vision -> fixed harness + task contract + verifier -> recovery/quality/cost evaluation; product description is not architecture or training evidence
 
-### GLM-5.3-Flash
+### GLM-5.3-Flash（第二十一册第 84 章）
 
-Artificial Analysis/DataCurve -> `glm-5-3-flash` max -> Z.ai official docs/blog -> fixed revision model card/config -> 320B total / 18B activated -> 45 layers -> 34 linear + 11 sparse attention
+[Flash 模型卡](https://huggingface.co/zai-org/GLM-5.3-Flash) 与[标准 GLM-5.3 文档](https://docs.z.ai/guides/llm/glm-5.3) -> 不同 checkpoint / 不同训练披露 -> 不迁移结构与 benchmark 结论
 
-Hybrid linear-sparse attention -> recurrent state + explicit sparse KV -> Indexer -> 4-key weighted IndexPool -> candidate top-k -> causal retrieval/evidence recall
+[固定 config revision `b98f72538870b0dbf6b796581c19b99527eb6089`](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/b98f72538870b0dbf6b796581c19b99527eb6089/config.json) -> 320B total / 18B activated / 1,048,576 positions -> 45 层 -> 34 KDA + 11 sparse MLA/DSA
 
-GLM-5.3-Flash -> 288 routed experts -> top-8 + 1 shared expert -> token-expert dispatch -> all-to-all/load balance -> active/total/communication ledger
+45 层 pattern -> 每 3 个 KDA 接 1 个 sparse MLA/DSA，共 11 组 -> 末尾再接 KDA
 
-GLM-5.3-Flash -> mHC -> widened residual flow -> Sinkhorn projection -> doubly stochastic constraint -> deep-signal stability audit
+KDA -> 固定形状递归状态 -> 当前 token 更新/读取压缩历史
+sparse MLA/DSA -> indexer 生成因果可见候选 -> 主 attention 对候选历史做内容读取 -> 候选漏检不能由后续 attention 补回
 
-GLM-5.3-Flash -> visual input -> Encode -> representation transfer -> Prefill -> KV/state metadata -> Decode -> tool stream -> Render/Observe -> Verify -> Refine -> artifact gate
+Indexer key -> 四个 key 加权池化为 IndexPool 表示 -> `index_topk` + 尾部保留 -> 候选召回与索引成本；IndexPool 不等于主 KV 压缩
 
-Tool stream -> host parser -> schema/policy/permission check -> executor -> timeout/cancel/retry -> tool result -> model continuation; model output is not execution authority
+MLP path -> 前三层 dense -> 后续 MoE -> 288 routed experts / top-8 + 1 shared -> 权重容量、激活参数和路由通信分账
 
-GLM-5.3-Flash -> paged KV pool + KDA state pool -> dual-state scheduler -> prefix/cache recovery -> state-pool concurrency bottleneck -> separate capacity ledger
+mHC -> 四路 residual multiplier -> 20 轮 Sinkhorn（先列后行） -> 有限迭代是近似，不等于整层范数恒定或 Flash 因果消融
 
-GLM-5.3-Flash -> SGLang MTP 5/1/6 -> low-latency policy -> draft/verify/rollback -> accepted tokens/tool boundary/task success; high-throughput route may disable speculative decoding
+图像/视频/文本/文件输入 -> 模型提出代码或动作 -> 宿主执行 -> 新截图/行为观察 -> 模型迭代 -> 代码、行为、视觉与 artifact 独立验收
 
-KV dtype + page/layout -> DSA backend pairing -> Blackwell FP8 KV/TRT-LLM DSA or H100/H200 BF16 KV/TileLang DSA -> invalid pairing gate -> numerical/recall/profile validation
+Z.ai `3.01× attention` / `4.44× KV` -> 相对标准 GLM-5.3 的发布方结构比较 -> 非本地 profile、非通用端到端加速保证
 
-GLM-5.3-Flash -> EPD -> encode/prefill/decode transfer -> representation/KV/state metadata -> cancellation/recompute/version/tenant isolation -> PD dummy-weight gate != production correctness
+第 83 章 Qwen3.8-Flash-Next -> KDA/GDN、IndexPool/QSA、mHC/Gated Residual 对照 -> 组件职责相似不代表实现或证据等价
 
-Transformers GLM5-Next -> no MTP layer; vLLM/SGLang -> serving-layer MTP recipe -> framework feature surface != checkpoint structure != target hardware acceptance
-
-SGLang v0.5.20 -> fixed GLM5Next source entry -> stable source evidence -> full-weight/target-hardware gates remain open
-vLLM v0.29.0 tree -> no `vllm/models/glm5next/` -> v0.30.0 stable tree `118165530271cb3aa749d77bf927499957db2bd4` -> cache/KDA/MTP/multimodal files verified -> fixed-main diffs recorded -> wheel/load/hardware acceptance gates
-SGLang main -> projection fusion + KDA prefill metadata + mHC boundary fusion + AMD FP8/Quark MXFP4 -> mutable upstream evolution -> not stable release proof
-vLLM v0.30.0 stable `nvidia/attention.py` -> IndexerCache(pool metadata) + TailCache(raw BF16 K/gate tail); stable `nvidia/kda.py`/`mtp.py` -> KDA state + MTP top-k/slot mapping -> stable source evidence
-vLLM fixed main -> model-specific sparse indexer + pool-length workspace + RoPE remap + stride-aware tail kernel + Quark scale mapping -> source deltas, not inherited by stable -> cache recovery/precision/profile gate
-vLLM v0.29.0 tree -> no `vllm/models/glm5next/` in fixed snapshot -> negative stable-tag evidence -> recipe `0.29.0+` is not proof of stable GLM5Next path
-
-GLM-5.3-FlashX -> associated service endpoint -> speed/quota metadata -> not a new Artificial Analysis/DataCurve model candidate
-
-该分支的模型锚点来自两个排行榜；Z.ai 的架构、视觉 workflow、serving 组件和 speedup 是官方资料/发布方口径，不能由配置字段推导完整 kernel、训练 recipe、真实 state bytes、硬件 profiling 或独立 benchmark。DataCurve 的 `Pass@1` 仍是 `mini-swe-agent` 组合系统结果。
+来源及版本边界见[GLM-5.3-Flash 架构证据记录](research/model-update-2026-09/glm-5.3-flash-source-notes.md)；Serving/runtime 资料另存于跨册参考，不作为第 84 章正文范围。
 
 ### DeepSeek V3.2
 
@@ -828,29 +818,25 @@ GPT-5.3 Codex -> no public parameters/architecture/training recipe/system card/k
 
 ### OpenAI gpt-oss
 
-Artificial Analysis `gpt-oss-120b`/`gpt-oss-20b` -> `high` reasoning configuration -> OpenAI Model Card/arXiv + official repository + Harmony + Hugging Face/Cookbook -> open-weight autoregressive MoE family
+`gpt-oss-120b` / `gpt-oss-20b` -> 36/24 layers -> 116.83B/20.91B total parameters -> 5.13B/3.61B active parameters -> 60.8/12.8 GiB checkpoint -> parameter-accounting boundary
 
-120B/20B -> total parameters vs active parameters -> 128/32 experts -> top-4 routing -> dispatch/load-balance/communication ledger -> weight/KV/workspace/concurrency memory audit
+128/32 experts per MoE block -> top-4 expert routing -> softmax over selected scores -> weighted expert outputs -> per-token sparse compute does not remove unselected weights from model storage
 
-Alternating sliding-window/full attention -> local window cost + periodic dense global exchange -> GQA -> RoPE/YaRN -> long-context recall vs TTFT/TPOT experiment
+Alternating 128-token banded attention / dense attention -> restricted direct span / full causal-prefix read -> cross-layer information path -> position limit is not task retrieval quality
 
-MoE weights -> post-training MXFP4 -> group scale/kernel/quantization error -> checkpoint and single-GPU deployment boundary -> hardware/provider profiling gate
+64 query heads / 8 KV heads / 64 head dimension -> groups of 8 Q heads share K/V -> smaller KV representation -> actual cache bytes depend on sequence, batch, dtype and implementation
 
-`o200k_harmony` -> Harmony roles/instruction hierarchy -> `analysis`/`commentary`/`final` channels -> recipient/tool schema/structured output -> render/parse/replay contract
+90%+ of parameters in MoE weights -> post-training MXFP4 at 4.25 bits per MoE parameter -> model-card checkpoint/deployment targets -> no inference about every backend or SLO
 
-`low/medium/high` -> variable-effort reasoning -> CoT/visible output/tool/workspace budget -> quality-latency-cost curve -> effort is configuration, not checkpoint
+`o200k_harmony` -> `<|start|>` / `<|channel|>` / `<|message|>` -> role/channel/recipient fields -> `<|end|>` message boundary / `<|return|>` sampling stop / `<|call|>` handoff request -> protocol output is not tool execution
 
-Model proposes tool -> Harmony parser -> schema/permission/approval -> sandbox/browser/Python executor -> tool result replay -> verifier/artifact -> committed side effect; model output is not execution authority
+`low/medium/high` in system message -> same checkpoint under different effort condition -> model-card CoT-plus-answer length/accuracy observations on AIME 2025 and GPQA Diamond -> no fixed token or latency budget
 
-gpt-oss raw CoT -> Responses `reasoning.content[].reasoning_text` -> `response.reasoning_text.delta/done` -> item/index/turn lineage replay -> Harmony continuation; raw CoT is not end-user display content
+Model emits `<|call|>` -> host/runtime decides permission and execution -> book 17/20 discuss general host responsibilities; gpt-oss-specific provider/replay/safety coverage is not asserted as migrated
 
-gpt-oss provider -> API shape/channel/schema smoke test -> official `compatibility-test` -> AIME/GPQA/HealthBench quality eval -> kernel/precision/hardware/production gates; 0 invalid requests and >90% pass@k/pass^k are signals, not full proof
+OpenAI Model Card + release article + pinned Harmony format -> public architecture and protocol facts; Cameron Wolfe / Sebastian Raschka -> teaching diagrams and explanation path; Ali Janati -> component-level reimplementation, not production profile
 
-gpt-oss -> open weights -> downstream fine-tuning/copy/safety drift -> deployment permissions/sandbox/output filter/audit -> open-weight safety responsibility
-
-gpt-oss -> DataCurve no exact `mini_swe_agent_gpt_oss_*` row -> no migration of other OpenAI/Codex Pass@1/cost/steps -> benchmark evidence boundary
-
-gpt-oss -> no full training recipe/router balance/kernel profiling/online acceptance rate -> map to MoE, quantization, reasoning, Agent protocol and serving chapters -> no second architecture chapter for the sibling size
+Undisclosed router balancing, complete training recipe, isolated component ablations and cross-backend profiling -> preserve as unknown; do not infer from model-level benchmark or deployment target
 
 ### Claude Opus 4.6
 
@@ -942,15 +928,17 @@ Qwen3.5 -> Qwen3.8 architectural foundation -> QSA/Gated Residual/N-gram/Muon on
 
 Artificial Analysis `glm-5` -> `GLM-5 (Reasoning)` historical AA anchor -> DataCurve no exact `mini_swe_agent_glm_5_*` row -> no migration of GLM-5.2/5.3 Agent scores -> configuration/evidence boundary
 
-GLM-5 -> 744B total / 40B active -> 256 routed experts + top-8 + 1 shared expert -> total/active/resident/communication/cache/workspace ledger -> serving capacity and p99 audit
+GLM-5 -> 744B total / 40B active -> 256 routed experts + top-8 + 1 shared expert -> distinguish published active-path fields from resident weights/communication/cache/workspace -> deployment capacity needs runtime measurements
 
-GLM-5 -> DSA -> lightweight indexer -> candidate scores -> top-k positions -> main attention -> index recall/final evidence recall -> long-context needle/task-success evaluation
+GLM-5 -> DSA -> lightweight indexer -> candidate scores -> top-k positions -> main attention -> indexer $O(L^2)$ scan vs sparse main-attention $O(Lk)$ core -> candidate recall and hardware costs remain separate
 
-GLM-5 -> `q_lora_rank=2048` / `kv_lora_rank=512` -> latent/cache bandwidth hypothesis -> indexer/top-k/gather buffer -> end-to-end TTFT/TPOT and memory profiling gate
+GLM-5 -> 576-dimension latent KV report field + config `kv_lora_rank=512`/RoPE 64 -> compact history representation -> cache-byte estimate still needs dtype/layout/indexer state
 
-GLM-5 -> `slime` -> async rollout workers -> tool/environment trace -> verifier/reward -> trainer -> policy version -> policy lag/sample freshness/checkpoint consistency -> long-trajectory RL audit
+GLM-5 -> report prose 80 layers vs table 3 dense +75 MoE vs config 78 -> unresolved source-count discrepancy -> report source/field explicitly; do not infer an MTP reconciliation
 
-GLM-5 -> Agentic Engineering -> plan/edit/execute/observe/test/diagnose/repair -> host permission/sandbox -> tool receipt -> verifier -> artifact digest -> completion gate
+GLM-5 report -> `slime` -> async rollout workers -> tool/environment trace -> verifier/reward -> trainer -> policy version -> policy lag/sample freshness/checkpoint consistency -> cross-book placement pending; not part of chapter 89 architecture scope
+
+GLM-5 report -> Agentic Engineering -> plan/edit/execute/observe/test/diagnose/repair -> host permission/sandbox -> tool receipt -> verifier -> artifact digest -> completion gate -> cross-book placement pending; not part of chapter 89 architecture scope
 
 GLM-5 -> model output is proposal -> host executor is authority -> permission/approval/side-effect/replay -> independent verifier -> no-op/shortcut/false-completion audit
 
@@ -972,17 +960,16 @@ Lite Model Card benchmark -> Google publisher harness/price/safety evidence -> A
 
 ### Kimi K2.7 Code
 
-Artificial Analysis kimi-k2-7-code + DataCurve mini_swe_agent_kimi_k2_7_code_default -> 同一 canonical 模型的榜单与 harness 证据
-Kimi K2.7 Code -> 1T total / 32B active / 384 routed experts top-8 / 1 shared -> total-active-resident-communication-workspace ledger
-Kimi K2.7 Code -> native INT4 group-size-32 + quantization ignore list -> raw packed lower bound is not checkpoint size or HBM peak
-Kimi K2.7 Code -> MLA kv_lora_rank 512 + RoPE key dim 64 + 256K context -> explicit cache-shape proxy -> target runtime layout remains unverified
-Kimi API default max_tokens 32K vs 256K context -> request generation budget != context window
-Kimi API forced thinking + fixed sampling + auto/none tool_choice -> API contract != internal architecture or training recipe
-assistant reasoning_content + tool_call ID -> host authorization/execution receipt/idempotency/verifier -> replay continuity is not persistent memory
-image/video token estimate + keyframe sampling + ffprobe/ffmpeg host tool -> multimodal cost/context ledger -> no direct local file access by model
-Kimi K2.7 Code Highspeed -> official same-model service route statement + limited supply -> no new canonical model candidate; provider/latency measurement remains separate
-
+Kimi K2.7 Code fixed model card/config revision 74797c9c... -> 1T total / 32B active / 61 layers / 384 routed experts top-8 / 1 shared -> published MoE/MLA structure
+K2.7 “built upon K2.6” + deployment guide “same architecture” + matching public config fields -> family architecture continuity -> not same checkpoint, training recipe, routing trace, or runtime
+config q_lora_rank 1536 / kv_lora_rank 512 / qk_nope 128 / qk_rope 64 / v_head 128 + 256K/YaRN -> MLA/context configuration -> actual cache layout and long-context quality remain unverified
+config pack-quantized Linear / symmetric INT4 group size 32 + ignore patterns + BF16 dtype field -> selective checkpoint quantization schema -> not all weights INT4, compute dtype, artifact size, or runtime performance
+Kimi Code Bench v2 / Program Bench / MLS Bench Lite + CLI/thinking/sampling/context/3-run average -> publisher-reported coding evaluation -> no component-level architectural attribution
+~30% thinking-token reduction -> publisher behavioral claim -> denominator and effects on latency, total cost, or unit-success cost remain unverified
+DeepSeek-V2 and general MoE/MLA teaching material -> mechanism explanation -> do not transfer their implementation or benchmark results to K2.7
 ### Kimi K2.6
+
+Kimi K2.6 model card -> 与 K2.5 架构相同声明 + MoonViT -> K2.5 report 的 MoonViT-3D / temporal pooling / MLP projector / K2 MoE path -> 跨版本架构重建，不是 K2.6 独立报告披露
 
 Artificial Analysis `kimi-k2-6` -> AA 单榜锚点 -> DataCurve no exact `mini_swe_agent_kimi_k2_6_*` row -> no migration of K2.7 Code/K3 Agent scores -> configuration/evidence boundary
 
@@ -992,7 +979,7 @@ Kimi K2.6 -> MLA -> `q_lora_rank=1536` + `kv_lora_rank=512` -> latent/position c
 
 Kimi K2.6 -> MoonViT + native INT4 -> multimodal tokens + group-size-32 compressed weights + unquantized modules -> vision/quantization/kernel/compute-dtype audit
 
-Kimi K2.6 -> Agent Swarm -> 300 sub-agents + 4,000 coordinated steps -> task DAG/parallel workers/isolated workspace/permission/budget/rollback -> artifact verifier and unit-success-cost audit
+Kimi K2.6 -> Agent Swarm -> 300 sub-agents + model-card “coordinated steps” / help-page “tool calls” and “steps” wording -> preserve source labels; do not assume identical count definition -> task DAG/parallel workers/isolated workspace/permission/budget/rollback -> artifact verifier and unit-success-cost audit
 
 Kimi K2.6 -> `preserve_thinking` + `reasoning_content` -> interleaved thinking + multi-step tool call -> replay/schema/permission/executor receipt -> context and token-cost ledger
 
@@ -1227,34 +1214,26 @@ Grok 4.7 -> arXiv exact-title search no result -> evidence boundary -> no parame
 `deepseek-v3-2-speciale` -> V3.2 special reasoning checkpoint -> deprecated/redirect -> same family checkpoint
 V3.2 family -> no exact DataCurve `mini_swe_agent_deepseek_v3_2_*` -> no V4/V3.1 Agent score migration
 
-### K2 Horizon 3.7B：dense 对照与 artifact 迁移
+### K2-Horizon-3.7B：Dense sibling 与参数边界
 
-K2 Horizon 3.7B -> Artificial Analysis `k2-horizon-3-7b` -> AA 单榜 identity -> DataCurve 无精确 `mini_swe_agent_k2_horizon_3_7b_*` -> 不迁移其他 K2/模型 Agent 分数
-K2 Horizon 3.7B -> fixed revision `6360f705b2e57d542959e6a2e67ebeb95dae0373` -> `K2HorizonForCausalLM` -> 36 layers -> dense path
-`num_experts=0` + `mova_num_experts=0` -> no forward-time MoE/MoVA routing -> dense GEMM + 32Q/8KV GQA + KV cache -> 512K long-context serving
-K2 3.7B -> 22.9T/8K pretraining -> 32K/128K/512K midtraining -> 512K SFT -> intermediate checkpoints -> stage-aware capability comparison
-Math/Code/STEM-Code RL branches -> self-attention ISO merge / other weights RAM -> unified checkpoint -> not runtime MoE expert routing
-`k2_aurora` -> `k2_horizon` -> copy + `weights_reencoded=false` + BF16 -> 36 shards/327 tensors -> artifact migration evidence -> not retraining or backend equivalence
-K2 3.7B -> vLLM 5.06B dense/H200/`k2_horizon` parser -> SGLang TP1/BF16/FA3 -> publisher recipe evidence -> not local profiling
-K2 3.7B -> current config/BF16 vs old APPENDIX Xllm/FP32 -> revision conflict -> core/embedding/dtype parameter ledger -> do not force one total parameter number
-K2 3.7B dense baseline -> compare K2 36B/A4B -> MoVA value top-4 + FFN top-8 + shared expert -> dual dispatch/EP communication/workspace -> dense-vs-sparse serving experiment
+K2-Horizon-3.7B -> fixed config revision 364e884e27fad049a325b9246902a28d25f2da11 -> 36-layer dense decoder -> 32Q/8KV GQA + two-group RMSNorm + dense FFN
+3.7B -> 5.058B total / 3.775B backbone / 3.775B active backbone -> nominal model label differs from total count
+3.7B and 36B-A4B -> shared hidden size/GQA/context settings but different layer count and FFN route -> dense sibling, not a matched dense baseline
+IFM 36B-A4B comparison -> 32B dense comparator -> model-level evidence with multiple architecture changes -> no isolated MoVA causal claim
+524K position config + staged long-context training -> structural/training evidence -> not a guarantee for every 512K task
 
 ### Qwen3-Omni：Thinker-Talker 与流式多模态
 
-Qwen3-Omni -> Artificial Analysis `qwen3-omni-30b-a3b-instruct` -> AA 单榜模型身份 -> DataCurve 无精确 `mini_swe_agent_qwen3_omni_*` -> 不迁移其他 Qwen Agent 分数
-Qwen3-Omni -> Instruct / Thinking / Captioner -> same family artifacts -> 不按三个基础模型计数
-Qwen3-Omni -> AuT -> 12.5 Hz audio token rate -> 约 80 ms temporal granularity -> 不等于端到端 first-packet latency
-Qwen3-Omni -> Qwen3-VL/SigLIP2-So400m vision encoder -> multimodal representation -> image/video spatial-temporal evidence
-Qwen3-Omni -> TM-RoPE -> temporal/height/width axes + real timestamp -> cross-media temporal alignment -> 仍需 timestamp/chunk/state replay
-Qwen3-Omni -> Thinker -> understanding/reasoning/tool proposal -> RAG/function calling/safety/verifier host boundary -> proposal != execution
-Qwen3-Omni -> Talker -> multimodal-conditioned first codebook AR -> residual codebook MTP -> reduced codebook serial depth
-Qwen3-Omni -> Code2Wav causal ConvNet -> audio code -> waveform -> packet/codec/realtime acceptance
-Qwen3-Omni -> asynchronous chunked prefill -> Thinker/Talker scheduling -> high-concurrency serving -> needs cancel/retry/state manifest
-Qwen3-Omni -> report first audio/video packet `234/547 ms` -> publisher/theory measurement -> not local p99/SLO
-Qwen3-Omni -> vLLM README -> Thinker mainly supported, Instruct audio output progressing -> repository/runtime evidence -> not production audio acceptance
-Qwen3-Omni -> S1 freeze LLM + train encoder/adapter -> S2 mixed multimodal ~2T tokens -> S3 8K->32K long audio/video -> training curriculum
-Qwen3-Omni -> Thinker post-training -> SFT/distillation/GSPO/rule+model reward -> multimodal reasoning/tool behavior -> full recipe unverified
-Qwen3-Omni -> Talker post-training -> continual pretraining/long-context/multilingual DPO/speaker fine-tuning -> voice quality/control -> full recipe unverified
+Qwen3-Omni v1 -> Instruct / Thinking / Captioner -> related artifacts with different components/tasks -> not three independent backbone architectures
+Qwen3-Omni v1 -> AuT encoder -> Conv2D 8x downsampling + 12.5 Hz representation rate -> about 80 ms representation granularity -> not end-to-end first-packet latency
+Qwen3-Omni v1 -> Qwen3-VL vision encoder / SigLIP2-So400M initialization -> image/video frame features -> distinct from audio and text-token representations
+Qwen3-Omni v1 -> TM-RoPE -> temporal/height/width positions -> audio uses temporal IDs, image/video use spatial positions and video timestamps -> exact general timestamp rounding is undisclosed
+Qwen3-Omni v1 -> Thinker -> multimodal understanding and text generation -> tool proposal != host execution
+Qwen3-Omni v1 -> Talker context -> multimodal features + historical/current text descriptions -> report differs on high-level text representations vs discrete/streamed text -> tensor-level interface unknown
+Qwen3-Omni v1 -> Talker -> framewise autoregressive first codebook -> MTP predicts residual codebooks with a fixed-step autoregressive dense Transformer -> not one-shot fully parallel residual prediction
+Qwen3-Omni v1 -> Code2Wav causal ConvNet -> codec representation + left context -> incremental waveform decoding -> distinct from AuT input encoder
+Qwen3-Omni v1 -> RAG / function calling / safety filters -> optional host intervention points -> not mandatory model-internal modules
+Qwen3.8-Omni-Flash -> separate 2026 report/model identity -> review independently -> do not backfill into Qwen3-Omni v1
 
 ASR -> word/character edit rate -> normalizer + locale + tokenization -> WER/CER denominator and field errors
 ASR business task -> name/date/amount/code slices -> exact-field or rubric-based UER -> reference-guided normalizer can mask errors
@@ -1271,9 +1250,10 @@ Artificial Analysis `qwen3-vl-235b-a22b-instruct/reasoning` -> same Qwen3-VL bas
 
 Qwen3-VL -> SigLIP2 vision encoder -> two-layer MLP merger -> Qwen3 MoE decoder -> visual/text token stream
 Qwen3-VL config -> 94 layers + 64Q/4KV + 128 experts/top-8 + 262K position -> implementation fields -> not complete parameter/training proof
-Interleaved-MRoPE -> interleaved temporal/height/width rotary frequencies -> lower long-video spectral bias -> position representation -> not 1M context or video retrieval proof
-DeepStack `[8,16,24]` -> intermediate vision features + dedicated merger -> residual injection into early LLM layers -> multi-level visual alignment -> no extra visual sequence length but extra projection/activation cost
-Video Timestamp -> seconds/HMS text before video temporal patch -> explicit temporal evidence -> long-video grounding -> still needs sampling/frame/chunk/replay audit
+Interleaved-MRoPE -> t/h/w rotary dimensions interleaved across low/high frequency bands -> intended to balance frequency coverage per axis -> position representation -> no isolated component ablation, 1M context or video retrieval proof
+DeepStack -> features from three ViT intermediate levels + dedicated mergers -> residual addition to corresponding hidden states in first three LLM layers -> multi-level visual information -> no extra visual sequence length but additional projection/activation cost; report does not list exact ViT layer indices
+DeepStack ablation -> internal 15B-A2B LLM + 200B pretraining tokens + validation before post-training -> AVG 74.7 to 76.0, InfoVQA 71.9 to 74.2, OCRB 81.0 to 83.6, DocVQA 89.5 to 91.1 -> evidence only for the stated setup
+Video Timestamp -> seconds/HMS text before each video temporal patch -> explicit readable time anchor alongside MRoPE coordinates -> depends on input timestamp/frame alignment -> not a retriever or correctness guarantee
 Qwen3-VL -> S0 merger alignment 67B/8K -> S1 multimodal pretraining 1T/8K -> S2 long-context 1T/32K -> S3 ultra-long 100B/262K -> curriculum -> not complete training recipe
 Qwen3-VL -> square-root normalized per-token loss -> balance text-only/multimodal sources -> data mixture ledger -> not independent optimizer proof
 Thinking with Images -> grounding cold start + visual-agent SFT/RL + 120K interaction distillation -> multimodal reasoning/tool behavior -> answer/multi-turn/tool-call rewards -> verifier and anti-shortcut audit
@@ -1411,17 +1391,14 @@ System Card PDF -> parsed with `pdf_text_extract.js` -> 2026-08-19 revision evid
 
 ### Qwen3.5-Omni：ARIA、AuT 与显式多模态时间戳
 
-Artificial Analysis `qwen3-5-omni-plus` / `qwen3-5-omni-flash` -> same Qwen3.5-Omni family configurations -> AA anchor; DataCurve no exact `mini_swe_agent_qwen3_5_omni_*` -> no transfer of other Qwen Agent scores
-Qwen3.5-Omni Technical Report v2 -> Hybrid MoE Thinker + Talker -> multimodal context plus current-turn text -> RVQ speech tokens
-Qwen3.5 tokenizer -> byte-level BPE 250K vocabulary (from 150K) -> publisher-claimed 10–60% encode/decode efficiency in most languages -> not uniform prompt-token reduction
-AuT -> ~40M hours Qwen3-ASR-generated audio-text pairs -> 16x Conv2D downsampling -> 6.25 Hz / ~160 ms -> token granularity != end-to-end latency
-TM-RoPE temporal/height/width -> explicit second-valued video/audio-video timestamp + random audio timestamp -> 160 ms aligned temporal IDs -> long-video grounding still requires sampling/replay evaluation
-ARIA -> single interleaved text/speech stream -> per-prefix speech:text ratio capped by item-level global ratio -> adaptive cross-language alignment -> independent loss/ablation unverified
-RVQ -> MTP residual codebooks -> causal streaming codec -> waveform chunks -> network/player/cancel state are separate serving stages
-S1 frozen LLM + encoder/adapters -> S2 ~4T mixed tokens -> S3 32,768 -> 262,144 -> long-audio/video curriculum
-100M+ audio-visual / 40M AuT / 20M+ Talker hours -> different dataset/training-stage scopes -> do not add without dedup/overlap evidence
-Model Studio `qwen3.5-omni-plus` + `stream=True` -> hosted API contract -> not model-architecture evidence or live endpoint probe
-Internal vLLM first-packet results -> publisher measurement under deployment-specific resources -> Plus/Flash not strict horizontal comparison -> not local p50/p99/SLO
+Qwen3.5-Omni Technical Report v2 -> Hybrid MoE Thinker + Hybrid MoE Talker -> multimodal input/context and text response -> contextual speech generation
+Audio waveform -> filter-bank features -> four Conv2D blocks / total 16x downsampling -> AuT self-attention -> 6.25 Hz / ~160 ms representation -> representation granularity != first-packet latency
+Dynamic AuT attention-window training -> real-time prefill-cache use + offline audio understanding -> exact window schedule undisclosed
+TM-RoPE temporal/height/width -> formatted seconds text before video/audio-video temporal patches + random audio timestamps -> audio 160 ms temporal ID / video dynamic ID at same resolution -> no generic timestamp-to-ID rounding rule disclosed
+Position numbering across modalities -> contiguous IDs -> sequence continuity is distinct from absolute timestamp and temporal ID
+ARIA -> single interleaved text/speech stream -> any-prefix cumulative speech:text ratio capped by item-level global ratio -> no fixed schedule or MFA alignment -> no independent ARIA ablation in report v2
+Talker RVQ sequence -> MTP residual codebooks for current frame -> causal ConvNet Code2Wav -> waveform
+Architecture evidence boundary -> no complete layer/expert routing layout, ratio-learning recipe, timestamp conversion rule, or full tensor interface -> author claims and deployment measurements remain separate evidence types
 
 ### Qwen3.6-35B-A3B：历史 thinking serialization 与混合架构
 
@@ -1521,41 +1498,4 @@ Monitorability -> trajectory signal × monitor extraction -> property-specific e
 
 ### Gemini 4 Argon
 
-Artificial Analysis `gemini-4-argon` -> Google The Keyword official announcement -> 1M output limit + Fairwind restricted rollout -> coding/enterprise/cyber workflows -> publisher-reported DeepSWE 77.9 / AutomationBench 51.3 / LVBench 91.7 / CWE-bench v1 68 -> safety controls and indirect prompt-injection defense -> no public model card/weights/full recipe/API probe -> no exact DataCurve row -> no metric transfer
-
-### 推理服务成本与路由评估
-
-request resource vector -> provider usage/bill or self-hosted GPU/CPU/storage allocation -> do not double-count cache/reasoning subsets -> total cost / successful task count
-provider prompt cache -> cache read/write usage categories + model/retention-specific rates -> invoice accounting; local prefix KV cache -> prefill reuse + GPU memory occupancy -> physical compute accounting
-router aggregate cost/accuracy -> matched-cost random routing baseline + difficulty slices + within-source evaluation -> expose difficulty blindness, output-length reversal and source leakage
-cost optimization gate -> unit-success cost + quality floor + TTFT/TPOT/P95 + safety evidence -> any hard gate fails -> pause or roll back
-
-### 数学与代码评估
-
-GSM8K 固定题集 -> GSM-Symbolic 数值变体 -> GSM-NoOp 无关条件 -> 配对扰动差；Outcome reward model -> Process reward model -> ProcessBench 第一处错误定位 -> 可见 CoT 忠实性探针；HumanEval/MBPP -> EvalPlus 测试增强 -> LiveCodeBench 时间快照 -> SWE-bench Verified -> SWE-Bench Pro -> Pro 审计撤回旧推荐 -> Pro V2 版本修订 -> 绑定任务质量 / 污染 / split / harness / verifier / 预算
-
-### Frontier Model claim 与证据链
-
-公开模型名 -> canonical model ID / revision -> 最小 claim -> 来源类型与原文上下文 -> task / prompt / effort / tools / harness / budget / verifier -> publisher-reported result / third-party provider configuration / independent evaluation -> scope-limited conclusion -> unknowns and next evidence
-
-Model Card / System Card -> structured disclosure -> source-backed facts and stated limitations -> not independent validation; HELM -> shared scenarios + adaptations + multiple metrics -> better comparison conditions -> not target-traffic representativeness; CheckList -> minimum functionality / invariance / directional expectation -> behavioral counterexamples -> depends on checklist and oracle; G-Eval -> rubric + steps + LLM scoring -> task-specific judge signal -> needs human calibration; Evaluation Card -> model + benchmark + run metadata -> traceable evaluation record -> does not validate score truth; Claim Ledger -> minimum claims + evidence/contradiction + conditions + unknowns -> defensible wording
-
-Internal evidence score / weighted claim coverage / condition completeness -> documented synthetic inputs and explicit scoring rules -> audit prompts only -> not probability of truth; missing exact DataCurve row -> current leaderboard snapshot has no row -> not zero or neighboring-model evidence; Opus 5.5 OSWorld -> Anthropic release page 2.1 partial 81.8% vs System Card 2.0 partial/strict 81.8%/48.7% -> preserve source labels and success definitions -> do not transfer scores across revisions
-
-### 评估系统与结果状态
-
-Eval Goal -> Task Contract -> versioned Benchmark / Golden Set / Regression Suite -> matched Measurement and Judge -> Eval Run -> Sample -> Attempt -> Score Evidence -> Slice Report -> Release Gate -> Regression Feedback
-
-Attempt State Vector -> input_validation (unchecked / valid / invalid_data) + execution (queued / running / succeeded / failed / cancelled / unknown_outcome) + scoring (not_started / scored / evaluator_error / not_applicable) + maturity (pending / final / not_applicable); invalid input -> scoring not_applicable; execution succeeded + evaluator_error -> retain model output and judge failure separately; execution succeeded + maturity pending -> await the declared observation window
-
-Client Timeout with Unknown Remote Outcome -> preserve original Attempt -> reconcile trace / idempotency key / side effect -> append retry Attempt only under declared retry policy -> count every attempt for availability and cost -> define whether task score uses one attempt, fixed-k success, or best-of-k
-
-Specialized Frontier Eval Cluster -> domain/task slice -> task contract (input + initial environment + allowed actions + success predicate + budget + harness + risk constraints) -> versioned environment/reset -> observed action/state trajectory -> stage-level metrics plus task-level joint completion -> partial success / recoverable failure / dangerous failure -> confidence and cost slices -> paired version comparison; hard-severity safety violations remain independent release gates
-
-Benchmark/task source -> exact revision and task distribution -> harness/model/environment/budget record -> grader/verifier and state field audit -> sample-level outcomes and trace -> macro / pooled micro / target-traffic weighted estimate -> scope-limited release claim; no cross-benchmark total without a declared common construct and weighting rule
-
-τ-bench pass^k -> all k matched task trials succeed -> consistency/reliability under repeated interaction; pass@k -> at least one of k trials succeeds -> solution discovery with sampling; keep task, simulator, policy, and trial conditions attached
-
-MLflow Tracking -> Run Params / Code Version / Metrics / Artifacts; GenAI Evaluation Dataset -> Trace or Curated Example + Inputs / Expectations / Lineage; Regression Testing -> Scorer + Known Failure Set + CI Gate. OpenTelemetry `gen_ai.evaluation.result` -> response-linked score telemetry -> Development convention only, not ground truth or grader validation.
-
-Red Teaming -> Dangerous Capability Evaluation -> Evaluation Awareness -> Simulation Awareness -> Evaluation Containment -> Sandboxed Tool Access -> Host Network Egress Control -> Runtime Action Monitor -> Human Stop Condition -> Incident Review -> Regression Evidence -> Scope-Limited Release Gate
+Google DeepMind model card -> sparse MoE Transformer class + text/vision/audio native multimodal support + text/image/audio/video inputs -> combined input-output context up to 1M -> GraphWalks BFS F1 99.7% (up to 128K, 650 items) / 84.2% (256K–1M, 200 items; publisher self-computed) -> TPU/JAX/ML Pathways and multimodal training-data categories -> unknown: expert count/top-k/layer layout, encoder/fusion paths, complete recipe -> Google Cloud long-decode segmentation is API behavior, not architecture evidence.

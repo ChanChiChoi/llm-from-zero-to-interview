@@ -19,7 +19,7 @@
 | 12.11 Benchmark 与污染 | [第七册第 2 章：Benchmark 设计](../../book-07-evaluation-experiments/chapters/02-benchmark设计.md)、[第 5 章：污染检测与可信评估](../../book-07-evaluation-experiments/chapters/05-污染检测与可信评估.md)、[第 14 章：Frontier 模型证据等级](../../book-07-evaluation-experiments/chapters/14-frontier模型证据等级.md) |
 | 12.12 Human Evaluation 与 Judge | [第七册第 3 章：Human Eval 与 Pairwise Eval](../../book-07-evaluation-experiments/chapters/03-human-eval与pairwise-eval.md)、[第 4 章：LLM-as-a-Judge](../../book-07-evaluation-experiments/chapters/04-llm-as-a-judge.md) |
 | 12.13 Factuality、Robustness 与 Calibration | [第七册第 8 章：Safety 与 Robustness Eval](../../book-07-evaluation-experiments/chapters/08-safety与robustness-eval.md)、[第七册第 6 章](../../book-07-evaluation-experiments/chapters/06-reasoning-code-math-eval.md) |
-| 12.14 Reasoning Safety | [第十六册第 11 章：Reasoning 安全与局限](../../book-16-reasoning-models/chapters/11-reasoning安全与局限.md)、[第十七册第 11 章：Agent 安全](../../book-17-agent-tool-use/chapters/11-agent安全.md)、[第二十二册第 13 章：工具安全](../../book-22-tool-protocol-ecosystem/chapters/13-工具安全越权注入数据泄露和危险动作.md) |
+| 12.14 Reasoning Safety | [第十六册第 11 章：Reasoning 安全与局限](../../book-16-reasoning-models/chapters/11-reasoning安全与局限.md)、[第十七册第 11 章：Agent 安全](../../book-17-agent-tool-use/chapters/11-agent安全.md)、[第二十二册第13章：工具风险与最小权限控制](../../book-22-tool-protocol-ecosystem/chapters/13-工具风险与最小权限控制.md) |
 | 12.15 Evaluation Pipeline 与发布 | [第七册第 12 章](../../book-07-evaluation-experiments/chapters/12-评估体系综合设计与工程落地.md)、[第二十册第 10 章：Evaluation Harness](../../book-20-agent-harness-runtime/chapters/10-evaluation-harness.md)、[第 19 章：Harness-Aware Evaluation](../../book-20-agent-harness-runtime/chapters/19-harness-aware-evaluation.md) |
 
 ~~~text

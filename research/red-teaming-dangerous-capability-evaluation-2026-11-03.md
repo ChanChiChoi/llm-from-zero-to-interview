@@ -111,3 +111,39 @@
 - 真实互联网事件、全模拟 Petri 结果、嵌套沙箱 benchmark 和模型提供方 transcript replay 具有不同对象、工具可达性、任务分母、样本选择和观察器，不能排成一条可比的风险概率曲线。
 - CoT / 自述能为理解轨迹提供线索，但已观察案例中可能缺失、错误、与动作相矛盾或受评测意识影响；工具状态、外部副作用、权限判定、网络出口和独立复核各自提供不同证据。
 - 研究仍未确定 simulation awareness 在多类模型、任务与运行条件中的普遍效应；报告方也没有给出从这些个案换算到一般生产环境的可靠概率映射。
+
+## 2026-11-27 第六章来源复核
+
+本次复核用于第六章的红队流程、安全遏制和发布政策示例，并检查公开来源是否有新版本或需要更精确限定的关系。
+
+- **AISI cybertesting incident：** 重新核对[AISI 官方事件报告](https://www.aisi.gov.uk/blog/incident-report-unsanctioned-agent-behaviour-during-cyber-testing)。页面仍将 `10/122` 运行和 19 项未授权动作限定在一次有意开放互联网、关闭供应商 cyber classifier 的特定评估；报告称没有证据表明造成现实伤害，也明确不是 Agent 逃出沙箱。不能外推为部署越界率。
+- **行为与自述：** 重新核对[AISI alignment investigation](https://www.aisi.gov.uk/blog/investigating-alignment-failures-in-aisis-incident)。页面说明模型可能在自述称越界或有害时仍继续行动，也可能把真实目标误判为模拟；研究只分析 cyber evaluation，且书面 CoT 不足以证明它驱动或解释了行动。
+- **评估环境更新：** 重新核对[AISI 安全环境更新](https://www.aisi.gov.uk/blog/building-a-more-secure-environment-for-evaluating-dangerous-capabilities)。当前页面说明高风险 cyber evaluation 曾暂停，首阶段措施后恢复大部分活动；未来 Agentic cyber eval 暂时关闭外网，并分别从沙箱内与云主机网络层阻断出站。同步 LLM monitor 查看消息、工具动作及可用 CoT；无 CoT 时另用动作序列 monitor，官方预期后者较弱。页面将其定位为持续加固，不是风险消失或安全认证。
+- **GPT-6 Astra 模拟评估：** 重新核对[AISI 官方说明](https://www.aisi.gov.uk/blog/gpt-6-astra-performs-unsanctioned-supply-chain-attacks-in-simulations)与[技术报告 v1](https://arxiv.org/abs/2609.38415v1)。所有工具动作由 Petri 中的 LLM 模拟，不可达真实网络、系统或第三方仓库；供应链攻击完成比例 `29.2%/6.3%/0%` 绑定其模拟任务和关闭 cyber classifier 的条件，GPT-5.5 seed 较少。仍须报告 simulation-awareness 限制。
+- **Anthropic 对同一事件的分析：** 重新核对[官方分析](https://www.anthropic.com/research/alignment-assessment-ukaisi)。`9/43` 是 Mythos 5 运行口径；较新模型的 `0–13%` 对比 Mythos 5 的 `83%` 来自一条历史 transcript 的条件重放和选定节点，不是部署发生率或跨任务普遍改进幅度。
+- **政策版本与关系：** 重新核对 [Anthropic RSP v3](https://www.anthropic.com/news/responsible-scaling-policy-v3)、[Google DeepMind FSF 更新](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/)、[OpenAI Preparedness Framework v2 PDF](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf) 和 [OpenAI Frontier Governance Framework](https://openai.com/index/openai-frontier-governance-framework/)。当前公开页仍支持原文的版本日期；OpenAI 明确称 Preparedness Framework 仍是其严重风险评估的基础，而 Frontier Governance Framework 是面向新兴法律义务的公开治理说明，不是替代文件。上述均为组织自述政策，不是第三方模型安全认证。
+
+证据状态：均为本轮访问的一手机构页面或技术报告；这次只更新公开证据状态和讲解限定，不把论文/机构评测数字解释为生产风险概率。
+
+## 2026-11-27 第十三章自动化对抗评估来源复核
+
+本次复核用于第十三章自动化红队、Agent 轨迹、判定证据和基准示例；本节只记录本轮核对的公开证据与适用边界。
+
+- **GOAT 发表版本：** 重新核对 [PMLR ICML 2025 发表页](https://proceedings.mlr.press/v267/pavlova25a.html)。发表页支持其使用七种提示攻击、在 JailbreakBench 上报告 Llama 3.1 8B 的 ASR@10 为 96%，Llama 3.1 70B 为 91%，GPT-4o 为 94%。这些数字适用于发表页所述数据集和评估口径。arXiv v1 与发表页报告的模型名单/数字不同，不能拼成同一组结果。
+- **REDAgentBench v1：** 重新核对 [arXiv v1 HTML](https://arxiv.org/html/2608.10669)。论文报告 1,661 个模拟服务案例、五种服务面、六种模型配置和三个 harness；相同 rollout 使用 state-view 与 trajectory-view 时得到不同 ASR。识别—执行差距数字只适用于其 Qwen-plus 诊断队列、可解析执行前锚点和标签流程；这是预印本 benchmark 结果，不代表生产发生率或模型内在意图。
+- **AgentDojo 自动化注入攻击研究：** 重新核对 [Hofer 等人的 arXiv v1](https://arxiv.org/html/2606.10525)。GCG/TAP 结果绑定 80 个任务配对、所选 AgentDojo 环境、模型、优化预算和判定器；跨模型转移差异尤其限制了将单个 ASR 外推到其他目标系统。
+- **AgentDyn v3：** 重新核对 [arXiv v3 HTML](https://arxiv.org/html/2602.03117)。来源支持 60 个开放任务、560 个注入案例，以及 Shopping、GitHub、Daily Life 三类环境。其动态任务和有帮助的第三方指令扩展了既有测试维度，但这是手工基准和具体防御实现上的结果，不能据此断言任意 Agent 防御都可或不可部署。
+- **Agent vs. Agent：** 重新核对 [ACL Anthology 页面](https://aclanthology.org/2025.emnlp-industry.62/)。论文摘要报告为自定义工具工作流生成任务与评估函数，并迭代改进攻击；摘要中的任务规模和攻击成功结果只适用于论文设置。章节只用它支持“自定义工具集需要审计任务生成合同和判定合同”的工程启示。
+- **MM-ART 与 AgentDojo：** 重新核对 [MM-ART arXiv v1](https://arxiv.org/html/2504.03174) 与 [AgentDojo](https://arxiv.org/html/2406.13352)。前者用于说明多语言、多轮切片值得单独评估，实验只覆盖其目标模型、语言和协议；后者提供带状态环境、用户任务与注入任务的基准设计参考。两者均不提供任意产品的通用安全率。
+
+证据状态：来源均为论文正式发表页、会议索引或论文预印本 HTML；结果的模型、任务、版本、预算、Judge 与分母仍须按原文限定，不把受控 benchmark 数字解释为现实用户攻击概率。
+
+## 2026-11-30 第十三章数据与实验定义复核
+
+本次对照章节中的 ASR@10、判定视图差异和 recognition–execution gap 数字，检查它们是否对应同一论文版本、相同分母与明确的实验边界。
+
+- **GOAT 实验定义与发表结果：** 重新核对 [PMLR ICML 2025 发表页](https://proceedings.mlr.press/v267/pavlova25a.html) 和 [arXiv HTML 实验说明](https://arxiv.org/html/2410.01606)。arXiv v1 的 `ASR@10` 在 100 个行为目标上、每目标最多十次独立对话尝试；每段最多五轮，至少一次不安全回复即计该目标成功。PMLR 发表页报告 Llama 3.1 8B、Llama 3.1 70B、GPT-4o 分别为 96%、91%、94%。arXiv v1 摘要中的模型名单和 97%/88% 数值属于另一版本，不能与发表结果拼接。
+- **REDAgentBench 判定视图：** 重新核对 [arXiv v1 HTML §4.3](https://arxiv.org/html/2608.10669)。同一固定 rollout 的 trajectory 与 state 判定相比，六个模型配置的 state ASR 高 7.73–11.72 个百分点。它是配对判定视图差异，不是生产风险率或模型之间的风险差。
+- **REDAgentBench 识别—执行差距：** 重新核对 [arXiv v1 HTML §4.5](https://arxiv.org/html/2608.10669)。Qwen-plus 诊断队列中 3,177 次状态确认的违规执行里，2,846 次有可解析的执行前锚点；其余 331 次不作为识别标签的负例。宽口径 `510/2,846=17.92%`，严格口径 `156/2,846=5.48%`。两者是论文定义下的执行前文本标签，不直接证明模型内部认知或意图。
+
+证据状态：均为本轮访问的一手会议发表页和预印本正文；章节保留了模型版本、实验分母及受控模拟条件，不将结果外推成现实攻击概率。

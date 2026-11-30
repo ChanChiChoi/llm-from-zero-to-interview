@@ -66,3 +66,15 @@
 - **来源：** Hadad, Katz & Bassan, *Formal Mechanistic Interpretability: Automated Circuit Discovery with Provable Guarantees*, ICLR 2026，[正式论文](https://proceedings.iclr.cc/paper_files/paper/2026/hash/b5afe13494c825089b1e3944fdaba212-Abstract-Conference.html)。阅读摘要、实验说明与 §7 limitations。
 - **证据支持：** 论文研究输入域连续扰动下的 circuit robustness、连续 patching perturbation 下的 robust patching，以及多种 minimality 保证；实验用 α–β-CROWN verifier 在视觉模型上比较 sampling-based circuit discovery。
 - **边界：** 论文明确依赖神经网络 verification queries，当前 verifier 对 state-of-the-art 模型仍有扩展性限制；实验不是对前沿语言模型或部署级安全性的保证。
+
+## 2026-11-27 第七章机制证据复核
+
+本次复核服务于第七章 §8.9 的指标讲解与 §9 的安全用途边界；主要结果和版本再次对照正式论文页或作者原始论文页，没有将其改写为新的普遍效果主张。
+
+- **LLM Forensics：** 重新核对 [ACL Anthology Findings of EMNLP 2026 发表页](https://aclanthology.org/2026.findings-emnlp.2418/)。论文摘要明确把触发器检测与行为控制分开：无害语言切换中，SAE 特征可检测触发输入，但不少 attention/MLP 特征干预不能抑制或诱发切换，部分 residual-stream feature 才有此类作用。实验证据限于指定的英译法/德任务及 1B、8B 模型；不能外推为恶意后门或线上安全控制能力。
+- **DAME / Rethinking SAE Evaluation：** 重新核对 [arXiv v2](https://arxiv.org/abs/2610.30474v2)，页面标示 2026-10-23 修订并接收 NeurIPS 2026。作者将 DAME 等定位为 SAE 原子可解释单元框架下的 proxy，并报告高计算贡献 feature 可能更不易解释且冗余；该主张仍受 LLM judge、主要 70M–2.7B 模型范围和论文 benchmark 限制。
+- **相似负例评估 feature explanation：** 重新核对 [NeurIPS 2025 正式发表页](https://proceedings.neurips.cc/paper_files/paper/2025/hash/5b6ce2529a79862a2d8ac57ac0e01d90-Abstract-Conference.html)。论文以相似负例证伪过宽的自动 feature 解释，并提出结构化、树状迭代解释；自动命名依旧是待验证解释，不是机制真值。
+- **Formal Mechanistic Interpretability：** 重新核对 [ICLR 2026 正式论文页](https://proceedings.iclr.cc/paper_files/paper/2026/hash/b5afe13494c825089b1e3944fdaba212-Abstract-Conference.html)。保证对象包括连续输入域鲁棒性、连续 patch 扰动下的 robust patching 与 circuit minimality；摘要所述实验在视觉模型上，不能移作前沿语言模型的安全证明。
+- **SAEBench 版本：** 重新核对 [arXiv v4](https://arxiv.org/abs/2503.09532)，页面标示最后修订于 2025-06-04、接收 ICML 2025，基准包含 8 类指标和 200 多个 SAE。它支持并列报告 proxy 与实际任务指标，不支持用稀疏度或重构保真度单独排名安全或机制质量。
+
+本轮结论仅用于校准章内案例的证据作用域；未新增可推广到生产的效果量或性能比较。

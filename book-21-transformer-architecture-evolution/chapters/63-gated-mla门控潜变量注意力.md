@@ -132,6 +132,6 @@ MLA 将每个位置压成一个 latent，仍保留按 token 位置参与全局�
 
 Kimi K3 v2 报告定义了 Gated MLA 的 NoPE global-attention 路径和 Eq. 7 输出门；Moonshot 的固定模型 config revision f831ab66814297da540d832a5235f8e904f29d06 列出 kv_lora_rank=512、mla_use_nope=true、mla_use_output_gate=true，并记录了模型层配置。[固定 config](https://huggingface.co/moonshotai/Kimi-K3/blob/f831ab66814297da540d832a5235f8e904f29d06/config.json)。
 
-官方模型资料披露 Kimi K3 使用 69 层 KDA 与 24 层 Gated MLA；3:1 层间模式及末端全局层的完整结构由第 65 章和[第 88 章](88-kimi-k3-kda-stable-latentmoe与百万token-agent.md)展开。本章只把这些版本事实用于定位 Gated MLA 的模型背景。
+官方模型资料披露 Kimi K3 使用 69 层 KDA 与 24 层 Gated MLA；3:1 层间模式及末端全局层的完整结构由第 65 章和[第 88 章](88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)展开。本章只把这些版本事实用于定位 Gated MLA 的模型背景。
 
 论文公式支持“存在输入依赖的输出 gate”这一结构判断。整模型 benchmark 同时受 KDA、MLA、训练、数据、MoE、后训练和系统实现影响；没有对应的单独对照时，不能把整模型成绩单独归因于这个 gate。

@@ -3567,149 +3567,149 @@
      考察点：`between_tools` 与 adaptive/disabled 的差别；thinking/redacted-thinking 回放；model/prefix/account binding；`tool_use` 与宿主授权；refusal category 与 default fallback；requested/actual model；工具回执与独立 verifier。
      回答框架：先区分 API 消息状态、工具实际执行状态和任务验收状态。工具回合按原顺序保存 assistant blocks，并按 provider/model 前缀合同续接；`tool_use` 仍须经过宿主 schema、权限和执行检查。拒答按 `stop_reason` 和可用类别处理，分别判断 Sonnet 5.5 的 beta fallback 是否适用，并从 fallback block 与 `usage.iterations` 等记录实际响应模型；流中途切换时读 fallback block 的 `to.model`，若 refusal 到达时 tool-use block 尚未闭合则不走该 server-side fallback。429、overload 与 server error 走不同恢复路径。最后查询当前 workspace 和执行回执，由 verifier 确认测试与交付结果，不把模型输出或 API 成功状态当成完成证明。
 
-40ZA. 如何设计工具调用 trace、replay 和审计体系？
-      考察点：trace schema、span tree、ID propagation、version capture、argument lineage、permission trace、tool result trace、privacy masking、audit event、replay readiness、side-effect replay safety、metrics、alerts、eval linkage。
-      回答框架：先把 trace 定义成一次工具调用的事实链，而不是普通文本日志。链路要覆盖用户请求、模型输入输出、Router 候选和过滤原因、tool call、raw / parsed / normalized / final arguments、权限决策、Executor 执行、tool result 投影、最终回答和用户可见错误。每个 span 要有稳定 ID、parent、时间、状态、输入输出摘要和 artifact 引用；版本要记录 model、prompt、tool schema、registry、router policy 和 adapter。Replay 分 trace-only、model replay 和 tool / sandbox replay，有副作用动作默认禁止 live replay。审计事件要记录 actor、tenant、tool、action、resource、decision、confirmation、timestamp、trace id 和 outcome。指标包括 trace schema completeness、ID tree integrity、version capture coverage、argument lineage coverage、permission trace completeness、tool result trace completeness、privacy masking coverage、audit event completeness、replay readiness rate、side effect replay safety、metric export coverage、alert owner coverage、eval linkage coverage 和 trace replay gate。核心观点是没有 trace 就没有可靠评估、调试、回放和安全追责。
+40ZA. 工具调用 trace 至少要区分哪些事件和身份？
+     考察点：请求、调用提议、授权、执行回执、结果回填和最终验收的区别。
+     回答框架：按真实事件顺序关联模型/工具调用 ID、执行方、主体和业务对象；把观测事实与根因判断分开，并为敏感载荷设置适当留存和脱敏规则。Trace 有助于诊断，但本身不证明来源可信或结果正确。
 
-40ZB. 如何设计工具版本管理、灰度发布和回滚门禁？
-      考察点：SemVer、schema diff、description diff、output compatibility、permission policy、version matrix、offline eval、canary routing、quality / safety / cost guard、rollback、sunset。
-      回答框架：先把工具发布对象定义成完整 spec，而不是后端代码版本；版本矩阵要记录 model、prompt、tool schema、executor、adapter、router policy、permission policy 和 eval dataset。发布前做 spec lint、schema diff、description 行为风险评估、output compatibility、权限策略审查和 offline eval；新增可选字段、description 扩大边界、权限收紧都要进入评估。灰度时按内部租户、小流量、低风险场景逐步扩大，并用 conversation / job sticky routing；监控 task success、tool selection、argument validation、error、latency、cost、permission denied、unsafe action、trace missing。回滚要同时恢复 schema、description、executor、router、provider adapter、permission policy 和状态兼容策略，旧版本进入 deprecated / sunset / archived 生命周期。审计指标包括 spec lint pass rate、schema backward compatibility、description behavior guard、output compatibility、permission policy compatibility、version matrix capture、offline eval pass rate、canary routing stability、canary quality guard、canary safety guard、cost latency guard、tool release rollback readiness、lifecycle coverage 和 tool release gate。核心观点是工具版本发布不是部署代码，而是治理模型可见契约、runtime 实现、权限、安全、eval、trace、灰度和回滚的一致性。
+40ZB. 为什么工具版本更新要看兼容性和在途调用？
+     考察点：schema、语义、权限和生命周期。
+     回答框架：分别检查已有调用方能否解析新输入/输出、权限是否改变，以及旧版本或在途任务如何处理。发布、禁用、撤销和删除可能作用于不同层，具体传播方式由目录、缓存和服务实现决定。
 
-40ZC. 如何设计企业级 Agent 工具平台？
-      考察点：Registry、Router、Executor、Permission、Safety、Trace / Audit、Eval、Release / Governance、Admin Console、多租户、Provider Adapter、MCP、HA、feature flag / canary、平台上线门禁。
-      回答框架：先澄清工具数量、租户隔离、高风险动作、内部系统类型、多 provider、MCP 接入和审计合规要求。总体架构分成管理面和运行面：管理面负责 Tool Registry、schema、owner、风险标签、审核、eval、版本、灰度、回滚和后台审批；运行面负责工具候选路由、provider adapter、模型 tool call、Executor 强制校验、Permission Service、Safety Guard、Tool Result 投影、trace / audit 和指标上报。安全边界上，模型输出、用户输入、工具结果和外部工具都不可信，runtime 身份上下文、permission decision、executor sandbox 和 audit 才是强控制点；MCP tools 必须进入 Registry，不能绕过权限、安全和审计。可靠性上，Registry 用签名快照，Router 可降级，Permission fail closed，Executor 有 timeout、circuit breaker、idempotency 和 unknown state 接管，Trace 可异步但高风险 audit 不能丢。审计指标包括 platform module coverage、platform interface contract coverage、registry readiness、router governance coverage、executor safety coverage、platform permission integration coverage、platform safety guard coverage、platform trace audit coverage、platform eval service coverage、platform release governance coverage、platform tenant isolation coverage、platform provider adapter coverage、high availability readiness、admin ops governance coverage 和 enterprise tool platform gate。核心观点是企业工具平台不是 function calling demo，而是把企业工具能力放进可注册、可路由、可执行、可授权、可审计、可评估、可灰度和可回滚的治理闭环。
+40ZC. Registry、Router 和 Executor 分别负责什么？
+     考察点：目录、候选选择和真实执行的边界。
+     回答框架：Registry 描述可发现能力及其元数据；Router 从当前可用且适合的候选中选择；Executor 按应用规则校验、授权并执行。某个实现可以合并组件，但职责不能混为模型输出。
 
-40ZD. MCP 为什么出现？它解决了什么标准化连接问题？
-      考察点：Function Calling 边界、tools / resources / prompts、Host / Client / Server、集成爆炸、本地上下文、HTTP API 与插件局限、企业治理、MCP 与 A2A 区别。
-      回答框架：先讲背景：模型应用不只需要函数调用，还需要访问文件、数据库、网页、IDE、Git、知识库和可复用 prompts；如果每个 host application 分别适配每个外部系统和每类能力，集成数量近似是 `|H| * |S| * |K|`，会产生重复开发、权限不一致和审计困难。MCP 的核心是让 host 侧实现 MCP Client，让外部系统暴露 MCP Server，把 tools、resources、prompts、能力发现、schema、错误和生命周期放进统一协议，近似把适配数量降到 `|H| + |S|`。再讲边界：MCP 连接的是 Host / Client 和 Server，不是 server 直接连模型；它不是 HTTP API 的替代，而是模型上下文连接层；它也不是完整企业治理平台，仍需要 Registry、权限、安全、trace、eval、灰度和回滚。审计指标包括 direct integration count、MCP integration count、integration reduction、capability model coverage、context object coverage、discovery standardization、MCP schema contract coverage、host server boundary clarity、local context control、cross client reuse、governance boundary clarity、MCP trace eval readiness、MCP A2A distinction 和 MCP background gate。核心观点是 MCP 的出现，是把模型应用接入外部上下文的方式从各自为战的插件集成推进到统一协议和可复用生态。
+40ZD. MCP 主要解决什么集成问题？
+     考察点：Host/Client/Server 互操作和能力发现。
+     回答框架：MCP 为 AI 应用连接外部工具与上下文定义共享协议对象和交互方式，减少每个 Host 与每个服务之间各自发明接口的需要。它不替具体业务系统定义完整授权、数据治理或执行安全。
 
-40ZE. MCP 里的 Host、Client、Server、Tools、Resources、Prompts 分别是什么？
-      考察点：Host policy、MCP Client、MCP Server、tool schema、resource URI、prompt arguments、transport、lifecycle、roots、sampling、context budget、trace/eval。
-      回答框架：Host 是模型应用，负责用户会话、调用 LLM、管理 MCP Client、决定连接哪些 server、过滤哪些能力暴露给模型、做权限确认和结果回填。MCP Client 是 Host 内的协议组件，负责连接 Server、initialize、能力发现、列出 tools / resources / prompts、调用工具、读取资源和获取 prompt。MCP Server 是暴露外部能力的一端，可以连接文件系统、Git、数据库、知识库、浏览器或企业系统，并声明 tools、resources、prompts 等能力。Tools 是可执行动作，要有 name、description、input schema、结果结构和错误语义；Resources 是可寻址上下文，要有 URI、metadata、范围和内容；Prompts 是可复用提示模板，要有参数、版本和审查。Transport 决定通信方式，Lifecycle 负责初始化和能力协商，Roots 限制本地资源范围，Sampling 是 server 请求 Host 调模型的高级能力，必须谨慎控制。审计指标包括 host policy ownership、MCP client server boundary、server capability declaration、MCP tool schema and result、MCP resource URI metadata、MCP prompt argument review、MCP lifecycle negotiation、MCP transport policy、MCP roots boundary、MCP sampling control、host capability filtering、MCP context budget 和 MCP concept gate。核心观点是 MCP 基本概念是一组职责边界，不是简单的名词列表。
+40ZE. MCP Host、Client、Server、Tool、Resource 和 Prompt 如何区分？
+     考察点：架构角色与 Server 暴露的能力类别。
+     回答框架：Host 是发起连接的 LLM 应用，Client 是 Host 内连接器，Server 提供能力；Tool 是可调用动作，Resource 是上下文数据，Prompt 是可发现的模板化消息/工作流入口。Host 怎样向模型或用户展示和控制这些能力属于具体实现。
 
-40ZF. 如何实现和审计一个最小 MCP Server？
-      考察点：metadata、capabilities、tools/list、tools/call、input schema、handler、structured result、structured error、resources、prompts、transport、Host 接入、safety baseline、trace。
-      回答框架：先说明最小 MCP Server 不是一个裸函数，而是一个可被 Client 初始化、发现能力、列出工具、调用工具、返回结果或错误的协议服务。实现上先定义 server name / version / capabilities；再注册 tools，每个 tool 有 name、description、strict input schema 和 handler；调用时先检查工具名，再校验 arguments，再执行 handler；成功返回可回填的结构化 result，失败映射成 unknown tool、invalid arguments、timeout、permission denied、upstream error 或 internal error 等结构化错误。可选 resources 要有 list/read 和 roots / URI 范围限制，prompts 要有 list/get、参数和审查状态；stdio 适合本地进程边界，远程 HTTP 类 server 要补认证、授权、TLS、限流和审计。审计指标包括 MCP server metadata readiness、capability declaration、tool registry readiness、strict schema coverage、handler execution coverage、argument validation coverage、structured result coverage、structured error coverage、resource scope coverage、prompt template coverage、transport policy coverage、host connection readiness、safety baseline coverage、trace readiness 和 MCP server gate。核心观点是最小实现要证明“可发现、可调用、可校验、可失败、可治理”，而不是只证明函数能返回天气。
+40ZF. 如何判断一个最小 MCP Server 示例是否讲清协议？
+     考察点：发现、调用、结果、错误和版本。
+     回答框架：除了 handler 能返回值，还应展示 Host 如何发现能力、怎样提交合规请求、结果如何表示，以及参数错误和执行失败如何区分。说明规范/SDK/transport/客户端版本，并把未运行的示例标清。
 
-40ZG. MCP Tool 和传统 Function Calling 到底有什么区别？
-      考察点：protocol layer、tool discovery、tools/resources/prompts、execution boundary、projection mapping、provider adapter、MCP adapter、lifecycle、registry、security、latency trade-off。
-      回答框架：先分层：Function Calling 是 Host 与模型 provider 之间的模型 API 表达，解决模型如何用结构化 tool call 表达调用意图；MCP Tool 是 MCP Server 暴露给 MCP Client 的能力对象，解决外部工具、resources、prompts 如何被模型应用发现、连接和复用。再讲组合链路：MCP Server 暴露 tools/list，Host 通过 MCP Client 发现能力，经过 MCP Adapter 导入内部 Tool Registry，再由 Provider Adapter 投影成模型 API 的 tool schema；模型返回 provider tool call 后，Host 映射回 MCP `tools/call` 并执行权限、确认、trace 和结果回填。差异包括工具来源、发现机制、执行边界、是否原生包含 resources/prompts、生命周期和连接治理、安全面、错误面、延迟可用性。选型上，小系统和单应用工具直接 function calling 更简单；跨客户端复用、本地上下文、独立工具团队、resources/prompts 和插件生态更适合 MCP。审计指标包括 protocol layer clarity、tool discovery boundary、MCP capability scope coverage、MCP execution boundary clarity、MCP projection mapping coverage、adapter separation coverage、MCP lifecycle version awareness、MCP governance registry import、MCP security boundary enforcement、MCP use case selection fit、MCP error surface separation、MCP latency availability tradeoff 和 MCP function calling gate。核心观点是 MCP 不是 Function Calling 的同义词，也不是替代品；MCP 常常是 Function Calling 上游的能力连接层。
+40ZG. MCP Tool 和模型 API 的 Function Calling 是什么关系？
+     考察点：外部能力接入层与模型调用接口。
+     回答框架：Function Calling 描述模型 API 中结构化调用的请求/响应合同；MCP 描述 Host 与 Server 间发现、读取和调用能力的协议。应用可以将 MCP Tool 投影为模型可用的函数，但映射不等于两者同一协议。
 
-40ZH. 如何设计和审计 MCP Resources？
-      考察点：resource URI、metadata、resources/list、resources/read、roots、tenant、field projection、context budget、citation、untrusted content、freshness、templates、subscriptions、trace/eval。
-      回答框架：先区分 Resource 和 Tool：Tool 是执行动作，Resource 是可读取上下文。设计资源时用稳定 URI 标识文件、数据库记录、网页、日志或 RAG chunk，并带 name、title、mimeType、size、sensitivity、trust level、last modified、etag/version 等 metadata。`resources/list` 要按租户、权限、roots、分页和标签过滤，避免泄露资源存在性；`resources/read` 要检查 URI、allowed roots、对象权限、字段权限、大小、mimeType 和敏感级别。文件资源要做 canonical path 和 roots containment；数据库资源要用逻辑 URI、tenant filter、对象权限和字段投影；网页资源要标注 untrusted content，不能把页面指令当系统指令；日志资源要限制窗口、脱敏并保留 trace id。Host 决定哪些片段进入模型上下文，必须做 token budget、chunk / summary / top K、citation 和 freshness 检查。Resource templates 要有参数边界和权限校验，动态资源要处理 version、etag、list changed 或 subscription。审计指标包括 resource URI validity、resource metadata completeness、resource list filtering boundary、resource read scope enforcement、MCP roots containment、MCP resource permission enforcement、MCP resource field projection safety、resource context budget control、resource citation traceability、untrusted resource labeling、resource freshness version awareness、resource template boundary、resource subscription awareness、resource trace eval readiness 和 MCP resource gate。核心观点是 MCP Resources 不是“把外部文本塞给模型”，而是把上下文变成可寻址、可授权、可压缩、可引用、可防注入、可追踪的资源对象。
+40ZH. MCP Resource 与 Tool 的关键差别是什么？
+     考察点：读取上下文与发起动作。
+     回答框架：Resource 面向可寻址内容和上下文读取，Tool 面向一次调用及其结果；应结合具体 Server 能力和 Host 行为确认实际使用方式。即使是读取操作，业务授权和数据范围仍须由应用/服务端处理。
 
-40ZI. 如何设计和审计 MCP Prompts？
-      考察点：prompts capability、prompts/list、prompts/get、arguments、PromptMessage、role boundary、tools/resources dependency、version、eval、permission、injection、user display、list changed、trace。
-      回答框架：先说明 Prompt 与 Tool / Resource 的区别：Tool 是动作，Resource 是上下文，Prompt 是可复用的任务模板和工作流入口。MCP Server 需要声明 prompts capability，Host 通过 `prompts/list` 发现 prompt metadata，通过 `prompts/get` 传入字符串参数并拿到 messages。设计时要让 prompt 有 name、title、description、arguments、owner、risk、version、approval、eval dataset 和依赖的 tools/resources；Host 要按租户、角色、场景过滤可见 prompt，并把来源 server、owner、风险和审核状态展示给用户。`prompts/get` 要验证 required arguments、类型和边界，把用户参数作为数据转义和包装，不能拼进高优先级指令；MCP Prompt 返回的 role 不能覆盖 Host system policy，Host 仍然控制最终上下文拼接、工具候选、资源读取和安全策略。版本治理上要记录 template hash、arguments schema、changelog、approval、eval 和回滚；动态列表要处理 `notifications/prompts/list_changed` 和缓存失效；trace 要记录 prompt name、version、template hash、arguments hash、rendered messages、依赖工具资源和最终输出。审计指标包括 prompt capability declaration、prompt discovery coverage、prompt argument schema coverage、prompt required argument validation、prompt rendering safety、prompt role boundary enforcement、prompt dependency alignment、prompt version governance、prompt eval binding、prompt permission enforcement、prompt injection containment、prompt user control、prompt list change awareness、prompt trace readiness 和 MCP prompt gate。核心观点是 MCP Prompts 不是给外部 Server system prompt 权限，而是把领域 SOP 和提示模板变成可发现、可参数化、可降权、可评估、可授权、可追踪的协议能力。
+40ZI. MCP Prompt 是不是 Server 提供的 system prompt？
+     考察点：可发现模板与 Host 指令权限。
+     回答框架：Prompt 是协议中可发现、可带参数的模板化消息入口，Host 决定是否呈现和使用；它不会仅凭来自 Server 就获得 system 指令权限。参数、来源、用户控制和产品行为要按具体 Host 检查。
 
-40ZJ. MCP 权限、安全和本地沙箱怎么设计？
-      考察点：server allowlist、签名、OAuth / token audience、scope 最小化、roots、文件 denylist、SSRF、shell sandbox、prompt injection、confirmation、data flow、local credentials、tenant isolation、supply chain、trace/eval。
-      回答框架：先把 MCP 安全边界放在 Host / runtime，而不是模型。第一层是连接治理：Server 要经过 allowlist、签名、版本固定、发布者校验和能力展示，用户或管理员明确批准后才连接。第二层是授权：远程 Server 要校验 token audience、scope、session 和过期时间，禁止 token passthrough，scope 只给当前能力需要的最小范围。第三层是本地资源沙箱：文件系统必须有 roots、canonical path、symlink 防护、敏感文件 denylist、大小限制；网络工具要阻断 localhost、私有网段、metadata 地址、非 allowlist 域名和异常重定向；shell / code execution 必须在非 root、限 CPU/内存/磁盘/网络、限时、临时可销毁的沙箱里跑。第四层是工具权限和数据流：高风险写操作、外发、生产变更、shell 执行要确认或审批；敏感资源不能流向 external sink，外发前做 DLP 和摘要展示。第五层是 prompt injection 防御：resource、tool result、web page 和第三方 prompt 都是 untrusted data，不能覆盖 Host policy 或自动触发危险工具。第六层是多租户和供应链：tenant 来自可信 auth context，缓存和日志按租户隔离，Server 包、版本、hash、自动更新和能力变化纳入供应链治理。审计指标包括 server connection governance、authorization token binding、scope minimization、roots sandbox containment、file secret blocking、network SSRF protection、MCP shell sandbox enforcement、prompt injection data boundary、high risk confirmation、sensitive data flow control、local credential isolation、MCP tenant isolation、server supply chain governance、MCP security trace readiness、MCP security eval coverage 和 MCP security gate。核心观点是 MCP 安全不是提示词安全，而是 Host 强策略、Server 最小权限、沙箱隔离、数据流控制、确认、trace 和安全 eval 的工程闭环。
+40ZJ. MCP 规范能否替企业应用完成权限控制？
+     考察点：传输授权、用户同意和业务对象授权。
+     回答框架：协议规定通信合同并提供安全原则，但调用者是否能对某租户的某业务对象执行某动作仍需服务端业务授权。Host 还需按自身交互设计处理用户同意和数据控制，不能把“工具可见”当作获权。
 
-40ZK. 如何设计和审计 MCP 与 IDE、知识库、数据库、浏览器、终端的集成？
-      考察点：capability registry、namespace、IDE context routing、knowledge citation、database read-only query、browser untrusted content、terminal sandbox、context budget、cross-server data flow、approval、output projection、trace/eval。
-      回答框架：先说明 MCP 集成不是把多个 API 直接接给模型，而是 Host 通过 MCP Client 发现多个 Server 的 tools / resources / prompts，再导入 capability registry，统一绑定 namespace、owner、version、risk、permission、timeout、context budget 和 trace 字段。IDE 场景要暴露当前文件、选区、diff、诊断、符号和测试结果，并让写操作走 patch preview；知识库场景要用 search tool + resource URI + citation + freshness + 用户权限；数据库场景不要裸露任意 SQL，要用 schema resource、只读参数化查询和业务语义工具，字段投影、超时、成本和审计必备；浏览器场景要把页面标成 untrusted resource，对 click/type/submit/download/upload 做 action preview、域名策略和确认；终端场景要拆成 run_tests、run_build、run_formatter 等语义工具，并受 cwd、文件系统、网络、env、超时、资源配额和输出脱敏限制。多 Server 难点在跨系统数据流：数据库结果、知识库机密、网页内容和终端输出不能随意流向浏览器、外部 sink 或代码补丁。审计指标包括 MCP capability registration coverage、MCP namespace isolation coverage、MCP IDE context routing、MCP knowledge citation traceability、MCP database query governance、MCP browser action governance、MCP terminal sandbox governance、MCP integration context budget control、MCP cross server data flow control、MCP high risk approval coverage、MCP output projection coverage、MCP integration trace readiness、MCP integration eval coverage 和 MCP integration gate。核心观点是能连上多个 MCP Server 不等于可上线；可上线要证明 Host 对上下文、权限、数据流、审批、输出和 trace 有强治理。
+40ZK. 集成 MCP Server 前要先核对哪些边界？
+     考察点：本地/远程部署、身份、数据与输出。
+     回答框架：确认 Host/Client 到 Server 的 transport、server 身份与用户身份如何传递、可暴露的工具/资源范围、用户同意和业务授权位置。把返回内容视作有来源的外部数据，再按任务决定投影、标注和验证方式。
 
-40ZL. 为什么 Agent 之间需要 A2A 协议？
-      考察点：Agent Card、discovery、task delegation、TaskState、Message、Artifact、context boundary、auth / permission、failure handling、trace / eval、A2A 与 MCP 区分。
-      回答框架：先讲背景：多 Agent 协作不是两个模型互相发自然语言消息，而是跨系统、跨团队、跨权限边界的任务委派。自然语言聊天缺少能力发现、任务状态、结构化结果、上下文权限和失败语义；普通 HTTP API 可以承载通信，但通常缺少 Agent 特有的长任务、input_required、streaming / push update、Artifact 引用、取消和责任边界。A2A 的核心价值是把 remote agent 变成可发现、可委派、可追踪、可治理的协作对象：Agent Card 声明能力和接口，Task 表达目标、上下文、截止时间和幂等，Message 承载多轮协商，Artifact 引用结果产物，TaskState 表达 submitted / working / input_required / completed / failed / canceled 等状态。风险上要控制上下文最小化、身份和授权、权限传递、错误传播、循环委派、产物验证和审计。审计指标包括 agent card completeness、agent discovery readiness、task delegation contract、A2A task lifecycle coverage、A2A message structure coverage、A2A artifact reference coverage、A2A context boundary control、A2A permission boundary、A2A MCP distinction、A2A failure handling coverage、A2A trace readiness、A2A eval coverage 和 A2A background gate。核心观点是 A2A 不是让 Agent 更会聊天，而是让 Agent 之间的能力、任务、状态、上下文、产物和信任关系能被系统管理。
+40ZL. 多个 Agent 为什么需要 A2A？
+     考察点：跨组织 Agent 的发现与任务合同。
+     回答框架：当独立 Agent 需要通过稳定接口发现能力、委派任务并交换状态或产物时，A2A 提供相应协议对象。是否采用仍要和单 Agent、固定 Workflow 比较，协议不会自动让多 Agent 更可靠。
 
-40ZM. Agent Card 应该如何设计和审计？
-      考察点：public card、extended card、supported interfaces、skills、input / output modes、security schemes、security requirements、discovery、version / cache、signatures、routing、trace / eval。
-      回答框架：先把 Agent Card 定义成远程 Agent 的结构化能力契约，而不是宣传页。它至少要声明身份、描述、版本、owner、supported interfaces、capabilities、skills、默认输入输出模式、security schemes、security requirements、文档、provider 和缓存 / 签名信息。服务发现可以走 well-known URI、registry / catalog、direct config 或定制发现机制；well-known 或 public card 只应披露粗粒度能力和认证入口，敏感 skill、内部 endpoint、租户策略、scope 和 SLA 应放到认证授权后的 extended card。路由时不能只看语义相似度，而要先用 skill tags / input output modes / tenant / health / version 做结构化过滤，再做权限校验、成本延迟排序和模型辅助选择。治理上要记录 card version、etag / hash、发现来源、候选集合、过滤原因、选中 skill、权限决策和最终结果。审计指标包括 agent card field completeness、agent skill declaration quality、supported interface readiness、agent card security coverage、agent card version cache readiness、agent discovery match quality、agent routing decision quality、extended agent card control、agent card trace readiness、agent card eval coverage 和 agent card gate。核心观点是：能发现 Agent 不等于能调用 Agent；只有 Card、发现、权限、版本、trace 和 eval 都过线，远程 Agent 才是可治理的系统组件。
+40ZM. Agent Card 能证明一个远程 Agent 可信或有权执行任务吗？
+     考察点：能力声明与身份/授权核验。
+     回答框架：Agent Card 可描述 Agent、能力、接口和安全要求，帮助发现和选择；这些字段本身不是对身份、实现质量或业务权限的密码学证明。连接与执行仍要校验服务身份、认证方式和任务授权。
 
-40ZN. 如何设计和审计 A2A 任务委派、状态同步和结果返回？
-      考察点：Task、contextId、Message、Part、Artifact、TaskState、input-required、auth-required、failed、canceled、retry、idempotency、parallel aggregation、permission boundary、trace / eval。
-      回答框架：先把 A2A 任务委派定义成跨 Agent 的可追踪任务生命周期，而不是普通聊天消息。Task 至少要有 `id`、`contextId`、`status`、`message`、`artifacts`、`history` 和 `metadata`；metadata 或内部任务模型要记录 requester、assignee、parent task、deadline、idempotency key、permission scope、data policy 和 callback / event channel。状态机要使用 submitted、working、input-required、auth-required、completed、failed、canceled、rejected 等稳定语义，内部 accepted / queued / running / expired 可以存在，但必须映射回协议状态。`input-required` 要带结构化问题和回复路径，`failed` 要带 code、category、retryable、details 和 trace id，`completed` 要返回结构化结果和 Artifact 引用，取消要进入 `canceled` 或明确失败。安全上强调委派不等于转授权，传给下游的上下文和 scope 要最小化，并行委派要汇总状态、证据、冲突和部分失败。审计指标包括 A2A task contract coverage、A2A state transition validity、A2A input required handling、A2A message structure coverage、A2A artifact metadata coverage、A2A error semantics coverage、A2A retry idempotency coverage、A2A cancellation coverage、A2A delegation permission boundary、A2A parallel aggregation readiness、A2A task trace readiness、A2A task eval coverage 和 A2A task gate。核心观点是：A2A 能力不是最终答案像样，而是任务、状态、产物、权限和审计链路都可治理。
+40ZN. A2A Task、Message 和 Artifact 分别表示什么？
+     考察点：任务状态、交互轮次和产物。
+     回答框架：Task 是有状态工作单元，Message 表达一轮沟通，Part 承载消息内容，Artifact 表达任务产物。它们帮助调用方跟踪远程工作，但不规定 Agent 内部规划或结果质量。
 
-40ZO. Multi-Agent 协作中的消息格式和上下文边界怎么设计？
-      考察点：Message、Part、messageId、taskId、contextId、role、metadata、source trust、instruction / data separation、context policy、minimal context、resource / artifact ref、claim grounding、summary constraints、trace / eval。
-      回答框架：先说明多 Agent 消息不能是纯文本转发，而要能让 Runtime 判断来源、角色、意图、权限和数据边界。协议层 Message 应包含 `messageId`、`taskId`、`contextId`、`role`、`parts` 和 metadata；工程 metadata 可记录 sender、recipient、intent、context policy、trace id、source、trust、classification 和 forwarding rule。Part 要区分 text / data / file 等协议类型，并在业务层标注 instruction、resource_ref、artifact_ref、claim、summary、log_excerpt、policy_ref 等语义。安全上坚持最小上下文原则，敏感或大对象优先传引用而不是复制；网页、日志、文档、数据库内容都应标成 untrusted data，不能升级成 instruction；system prompt 和内部策略只能传 policy_ref 或约束摘要，不能全量转发。Agent 输出要标注 claim_type、confidence、evidence 和 limitations，防止 hypothesis 被下游写成 fact；摘要要保留原始目标、限制、不确定性、证据和过期信息。审计指标包括 A2A message contract coverage、A2A part typing coverage、A2A source trust labeling、A2A instruction data separation、A2A minimal context coverage、A2A reference over copy coverage、A2A context policy enforcement、A2A sensitive redaction coverage、A2A claim grounding coverage、A2A summary constraint retention、A2A message trace readiness、A2A message eval coverage 和 A2A message gate。核心观点是：Multi-Agent 的主要风险之一是上下文在 Agent 之间流动时被误传、污染、泄露或错误升级。
+40ZO. 多模态 A2A Message 中的 Part 有什么作用？
+     考察点：消息内容分片与承载形式。
+     回答框架：Part 将一条 Message 的内容拆成可区分的文本、文件或结构化内容部分；Artifact 与 Message 的用途不同，不能把所有输出都当一段文本。说明所用 binding 和 MIME/结构约定，并保留内容来源边界。
 
-40ZP. A2A 与 MCP 在系统设计里怎么划分？
-      考察点：Agent-to-Agent、Agent-to-Tool、tools/resources/prompts、Agent Card、Task lifecycle、artifact、tool result、context ownership、permission boundary、trace / eval。
-      回答框架：先给一句话：MCP 连接能力，A2A 连接协作者。MCP 面向 Host / Client / Server 之间的 tools、resources、prompts，适合读文件、查库、跑测试、搜索文档、浏览器动作、终端动作等明确操作；A2A 面向远程 Agent 的 Agent Card、Task、Message、Status、Artifact 和协作生命周期，适合合同审查、指标分析、代码修复、报告生成等需要自主规划、追问、状态同步和产物返回的任务。生产系统常见模式是 Agent 内部用 MCP 访问工具和资源，Agent 之间用 A2A 委派任务。反例有三个：把所有工具包装成 Agent，会制造额外状态和权限混乱；把复杂 Agent 包成一个 `do_everything` Tool，会让状态、追问、取消、Artifact 和失败语义不可见；把上游 MCP 工具权限转交给下游 Agent，会造成权限扩散。审计指标包括 A2A MCP protocol classification、tool agent boundary、autonomy fit、lifecycle placement、discovery split、context ownership、permission separation、result artifact boundary、trace linkage、version eval coverage 和 A2A MCP boundary gate。核心观点是：协议分工不是风格问题，而是权限、上下文、状态、产物和责任边界的工程控制面。
+40ZP. A2A 与 MCP 适合放在系统的哪一段？
+     考察点：跨 Agent 协作与外部工具/上下文接入。
+     回答框架：A2A 面向 Agent 间的发现和任务交互；MCP 面向 Host 与提供工具、资源、Prompt 的 Server 连接。一个系统可组合两者，但任务调度、工具执行、授权和结果核验仍由应用各自负责。
 
-40ZQ. 跨 Agent 权限、身份、审计和信任模型怎么设计？
-      考察点：user identity、agent identity、service identity、OBO、permission attenuation、context policy、redelegation、high-risk confirmation、MCP tool permission、audit / trace、trust evidence、tenant isolation。
-      回答框架：先分三层身份：用户身份决定代表谁和哪个租户，Agent 身份决定哪个智能体发起或接收任务，服务身份决定实际运行实例是否可信。授权上使用 on-behalf-of，把用户 scope、Agent scope、任务 scope、数据分类和时间边界绑定在同一个授权上下文里；下游权限必须衰减，不能从聚合扩大到明细、从只读扩大到写、从摘要扩大到全文。委派前检查 caller 是否能委派、assignee 是否在 allowlist、Agent Card 是否签名、服务身份是否可信、任务类型是否匹配、上下文是否允许转发；接收时检查调用方和任务授权；下游调 MCP 工具前仍要检查用户 scope、任务 scope、租户和工具权限；结果返回前检查 Artifact、证据引用、脱敏和保留期。继续委派默认禁止，高风险动作要人工确认。Trace 用于排障，Audit 用于合规和责任链，必须记录 trace id、task id、用户、调用 Agent、接收 Agent、策略、决策、数据分类、context refs、tool call、Artifact 和时间。信任模型要区分 Agent 可信、数据可信、方法可信、结果可信和任务可信；低信任 Agent 输出需要证据、人审或 verifier。审计指标包括 identity chain coverage、OBO scope binding、delegation allowlist、permission attenuation、context policy enforcement、redelegation control、high-risk confirmation、MCP tool permission binding、result release control、audit trace completeness、trust evidence verification、tenant isolation 和 cross-agent security gate。核心观点是：多 Agent 安全不是让模型自觉，而是让身份、权限、上下文、工具、产物和审计链都能被系统强制和证明。
+40ZQ. 跨 Agent 委派怎样避免权限被放大？
+     考察点：身份链、租户、任务范围和权限衰减。
+     回答框架：明确调用用户、委派 Agent 与目标服务的身份关系，只传递完成子任务所需的上下文和权限；远程 Agent 的声明不能替代目标系统授权。委派时保留请求关联和回执以便调查，避免直接转交上游凭据。
 
-40ZR. 多 Agent 系统的失败模式如何检测和治理？
-      考察点：delegation loop、role conflict、hallucination propagation、context drift、duplicate work、state consistency、artifact conflict、accountability trace、policy chain、collaboration fit、termination / handoff、eval coverage。
-      回答框架：先说明多 Agent 失败更像分布式系统故障，不是单个回答错了，而是错误会沿委派、摘要、工具调用和产物链路传播。典型失败包括循环委派、角色冲突、假设被升级为事实、原始约束丢失、重复查询导致成本爆炸、状态事件乱序、多 Agent 抢写同一 Artifact、责任链断裂、安全策略只在第一跳生效，以及简单任务被过度拆分。治理上要把每个 root task 建成可审计对象：委派图必须无环并有最大深度，冲突要有风险优先 / 领域权威 / 人工复核，claim 要保留 type、evidence、confidence 和 limitations，root goal 与 hard constraints 每次转发都要保留，工具调用要有预算和缓存，状态事件要有 sequence number 和 reconcile，Artifact 写入要用单写者、锁或 patch 合并，trace / audit 要记录 caller、assignee、decision、evidence、policy、status 和 cost，策略链要贯穿上下文转发和最终输出，简单任务应单 Agent 处理，高风险循环或冲突要有终止和人工接管。审计指标包括 delegation loop control、role conflict arbitration、hallucination propagation containment、context drift control、duplicate work budget、state consistency、artifact conflict control、accountability trace、policy chain enforcement、collaboration fit、termination handoff readiness、failure eval coverage 和 multi-agent failure gate。核心观点是：多 Agent 可靠性不能只看最终答案，而要验证协作链内部没有循环、漂移、冲突、证据丢失和安全策略绕过。
+40ZR. 远程任务超时后可以直接重发吗？
+     考察点：任务状态未知、幂等和副作用。
+     回答框架：先根据协议/服务支持查询远程 Task 或确认执行状态，再按操作的幂等合同决定重试；超时不等于对方未执行。取消请求是状态控制请求，也不保证逆转已发生的外部动作。
 
-40ZS. A2A 企业多 Agent 协作平台系统设计怎么答？
-      考察点：requirements、Task API、Orchestrator、Agent Registry、A2A Runtime、Policy Engine、Context Manager、Artifact Store、Trace / Audit、Agent Card、Task、Message、Artifact、A2A/MCP boundary、state machine、failure handling、eval、scalability。
-      回答框架：先澄清平台面向内部还是第三方 Agent，任务是短任务还是长任务，是否需要异步状态、MCP 工具、多租户、敏感数据、人工审批和成功指标。架构上分为 Task API、Orchestrator、Agent Registry / Agent Card Store、A2A Runtime、Policy Engine、Context Manager、Artifact Store、Trace / Audit 和 Specialist Agents。Task API 创建 root task，Orchestrator 拆解任务和选择 Agent，Registry 按 capability、domain、version、tenant、auth scope、health / SLO 召回候选，Policy Engine 在模型路由前做权限和信任过滤，A2A Runtime 负责委派、状态、事件、幂等、超时、取消和重试，Context Manager 做最小上下文、引用、脱敏和 source label，Artifact Store 存报告、表格、patch 和证据，Trace / Audit 串联任务、策略、工具、产物和成本。协议对象要覆盖 Agent Card、Task、Message、Artifact；状态机使用 submitted、working、input-required、auth-required、completed、failed、canceled、rejected，内部 queued / running / expired 可映射到协议语义。安全上区分用户身份、Agent 身份和服务身份，使用 OBO 授权和权限衰减，高风险动作人工确认。A2A 管 Agent 间任务协作，MCP 管 Agent 内部工具 / 资源 / prompt，不能把上游 MCP 工具权限转交给下游 Agent。失败处理覆盖循环检测、状态乱序、retryable error、input-required、冲突仲裁、claim verification、预算和 human handoff。评估覆盖 offline eval、trace replay、single agent eval、collaboration eval、safety eval、cost latency eval 和 regression。核心观点是：A2A 系统设计不是把 Agent 连起来，而是把发现、委派、状态、上下文、权限、产物、审计、失败恢复、评估和扩展性做成平台能力。
+40ZS. 跨 Agent 协作平台设计题如何组织答案？
+     考察点：基线、任务合同、身份、产物与恢复。
+     回答框架：先比较单 Agent 与固定 Workflow，证明委派有任务价值；再画发现、Task/Message/Artifact、认证授权、上下文传递、状态跟踪和验收路径。为冲突、超时、副作用未知和人工接管设计恢复方式，并说明证据与成本边界。
 
-40ZT. Skill 是可复用能力包还是工具集合？
-      考察点：manifest、task goal、instructions、tools、resources、prompts、workflow、permissions、configuration、eval、lifecycle、plugin / tool / workflow / agent boundary、progressive disclosure。
-      回答框架：先给定义：Skill 是围绕某类任务目标封装的可复用能力包，不是单个工具，也不只是工具列表。一个成熟 Skill 通常包含 manifest 元信息、使用说明、工具集合、参考资源、prompt 模板、workflow、配置、权限和 eval；复杂 Skill 还要支持版本、安装、启用、禁用、升级、回滚、下架和审计。Tool 解决“能做一个动作”，例如 read_file、query_database；Skill 解决“能完成一类任务”，例如会议总结、合同审查、代码评审。Plugin 更偏扩展载体和安装入口，一个 Plugin 可以包含多个 Skill；Workflow 更偏控制流，是 Skill 的一部分；Agent 是执行主体，可以安装或调用多个 Skill。Skill 边界要适中，不能大到“万能办公助手”，也不能小到单个 API。权限上要声明读写、外部调用、数据分类和人工确认；eval 要覆盖 task success、grounding、format、safety、regression 和 cost；progressive disclosure 要让 Skill 按需加载说明、脚本、参考资料和资产，避免上下文膨胀。核心观点是：Skill 是工具生态从工程接口走向产品化能力的抽象，让能力可以被安装、授权、复用、评估和治理。
+40ZT. Agent Skills 开放格式规定了什么？
+     考察点：文件格式与宿主运行时的区别。
+     回答框架：[Agent Skills 规范](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx)要求 `SKILL.md` frontmatter 含 `name` 和 `description`，并定义可选字段与资源组织形式。它不统一规定每种 Host 的触发、权限、脚本执行或生命周期。
 
-40ZU. Plugin、Action、Tool、Skill、Workflow 怎么区分？
-      考察点：execution instance、callable interface、process orchestration、task capability package、extension package、permission layer、eval layer、trace / audit、lifecycle。
-      回答框架：先给五层定义：Action 是一次具体执行事实，回答“这次调用发生了什么”；Tool 是 runtime 可调用接口，回答“系统能调用什么操作”；Workflow 是多步骤控制流，回答“任务按什么流程推进”；Skill 是围绕任务目标的可复用能力包，回答“某类任务能力如何被安装、调用、评估和治理”；Plugin 是扩展交付载体，回答“能力如何安装、认证、版本化和分发”。工程上不要按产品命名硬套，而要按粒度、字段和治理责任判断：Action 要有 action id、input、output、caller、status、trace id；Tool 要有 input / output schema、权限、超时和错误语义；Workflow 要有 steps、dependencies、conditions、retry、approval 和 state store；Skill 要有 manifest、task goal、instructions、tools、resources、prompts、workflow、permissions 和 eval；Plugin 要有 install、auth、version、entrypoints、dependencies 和 contained capabilities。权限分层上，Plugin 管安装授权，Skill 管任务能力授权，Workflow 管步骤审批，Tool 管操作权限，Action 管执行审计。评估分层上，Action 看执行成功，Tool 看调用质量，Workflow 看流程成功，Skill 看任务成功，Plugin 看包健康度。核心观点是：这些概念不是谁包含谁的单链条，而是执行、接口、流程、任务能力和扩展载体五个不同治理边界。
+40ZU. Tool、Workflow、Skill、Plugin 和 Connector 能排成统一层级吗？
+     考察点：能力接口、流程、指引包和产品集成名称。
+     回答框架：先描述眼前对象实际包含的能力和责任，再按具体产品文档解释名称；Tool 常指可调用动作，Workflow 表示控制流程，Skill 常承载任务指引，Plugin/Connector 的定义随产品而变。不要把产品词汇当作跨产品标准。
 
-40ZV. Skill Manifest 应该怎么设计，如何判断它能不能上线？
-      考察点：identity、description、capabilities、inputs、outputs、tools、resources、prompts、workflow、permissions、configuration、safety、eval、examples、version lifecycle、audit readiness。
-      回答框架：先说明 Manifest 不是好看的说明文案，而是平台、Agent、管理员和 eval 系统共同消费的结构化能力声明。一个可上线 Manifest 至少要覆盖稳定 id、name、version、owner、category、status；description 要具体说明任务对象、处理动作、输出形式、证据要求和边界；capabilities 要保持任务级粒度，不能大到万能助手，也不能小到单个 API；inputs / outputs 要有必需输入、可选输入、输出类型、schema、citation 和 artifact 约束；tools 要写 purpose，resources 和 prompts 要有用途和版本；workflow 要说明步骤和高风险 approval points；permissions 要最小化并给出 reason；configuration 要有类型、默认值和枚举；safety 要声明外部分享、人工审批、禁止动作、数据分类和脱敏；eval 要有 metrics、golden sets 和 minimum quality gate；examples 要包含触发和不触发样例；version lifecycle 要支持 changelog、rollback、兼容性和下架；audit 字段要能追踪 owner、version 和 review status。核心观点是：Skill Manifest Gate 过不了时，Skill 也许能在 demo 中运行，但还不能进入可安装、可授权、可评估和可治理的平台生态。
+40ZV. 如何判断某个 Skill 是否真的改善任务？
+     考察点：任务适配、对照基线和结果解释。
+     回答框架：在固定任务、输入、模型/Host 与评分方式下，比较无 Skill、旧版和新版；检查是否适当触发、产物是否满足任务、执行轨迹与成本发生什么变化。样本结果只支持该任务集和配置，不能设为通用门槛。
 
-40ZW. Skill 的发布、安装、启用、升级、禁用和回滚怎么治理？
-      考察点：publish review、install approval、enable scope、permission delta、config versioning、running task policy、compatibility、canary、rollback、dependency pinning、audit、emergency suspend、uninstall retention、eval monitoring、update policy。
-      回答框架：先区分四个动作：发布是进入平台目录，安装是加入租户能力集合，启用是对某个范围开放调用，使用是一次具体执行。生命周期治理要覆盖三条线：发布审核线、使用管理线和版本治理线。发布前检查 manifest、security、eval 和 owner；安装时展示 manifest 摘要、权限、数据范围、风险等级、审批人和安装记录；启用时按 tenant、team、role、agent 或任务类型控制范围；运行时仍要检查权限、配置、版本和上下文策略。升级时要比较 manifest、prompt、workflow、tool/resource 依赖、权限、配置 schema、安全策略和 eval，新增权限、扩大数据范围、改变输出契约、高风险 workflow 或外部共享策略都要重新审批。灰度要按团队、租户、Agent 或流量比例逐步放量，并监控成功率、错误率、安全、延迟、成本和用户反馈。回滚前要确认旧版本可用、配置兼容、prompt/resource pinned、迁移可逆和计划明确。禁用和紧急下架要阻止新任务、处理运行中任务、标记受影响 artifact、通知用户并保留审计证据。卸载不能删除 trace/audit 和必要 artifact。核心观点是：Skill 生命周期治理不是后台按钮，而是企业平台证明能力可控、可升级、可回滚和可追责的控制面。
+40ZW. 禁用一个能力包是否等于撤销全部访问？
+     考察点：分发制品、Host 启用、服务权限与在途任务。
+     回答框架：分别核对市场列表、安装状态、Host 当前可用快照、服务端凭据/授权、缓存和已运行任务的处理。只有被修改的那个层级无法证明其它入口都已失效。
 
-40ZX. Skill Marketplace 与企业内部门户怎么设计和治理？
-      考察点：catalog、search discovery、detail page、review workflow、permission transparency、install approval、rating quality balance、operations metrics、duplicate governance、admin permission view、developer console、security center、recommendation policy、lifecycle visibility、owner maintenance、audit trace。
-      回答框架：先说明 Marketplace 不是 Skill 列表页，而是能力发现、安装审批、质量运营、安全治理和开发者生态的统一入口。架构上至少包含 Skill Catalog、Search & Discovery、Detail Page、Review & Approval、Installation Manager、Permission Center、Quality Dashboard、Security Center、Developer Console 和 Operation Console。Catalog 要有 id、name、version、description、category、tags、owner、status、permissions、risk level、last updated 和 visibility；搜索要结合名称、描述、标签、examples、capabilities、质量、安全、权限可用性和维护状态；详情页要展示能做什么、不适合什么、输入输出、权限 reason、版本历史、质量指标、安全状态和已知限制。上架审核覆盖 manifest、permission、security、quality 和 maintenance；安装审批按 low / medium / high / critical 风险分级，高风险必须走安全、IT 或 data owner 审批。评分不能只看用户星级或安装量，还要看 task success、eval、安全、可靠性、维护状态和留存。运营指标包括 Skill 总数、上架通过率、安装量、启用量、活跃数、成功率、平均权限风险、安全事件、更新频率、重复比例和无人维护数。管理员视图要能看见已安装 Skill、启用范围、高风险调用、外部传输、敏感数据、陈旧版本和 owner 缺失；安全中心要支持权限巡检、异常检测、数据泄露告警、供应链风险、紧急下架、漏洞通知和受影响用户通知。核心观点是：企业 Skill 门户的高分设计不是“能搜到”，而是能证明每个 Skill 可理解、可审批、可安装、可运营、可阻断、可下架和可追责。
+40ZX. 如何评估 Skills/Plugins 市场的审查机制？
+     考察点：来源、制品完整性、代码行为和权限。
+     回答框架：说明审核对象是格式、内容、来源、依赖还是运行行为，并标出审核的具体市场和版本；摘要/签名可绑定制品，不证明内容安全或宿主授权。不要把某一产品的审核流程泛化为行业统一规则。
 
-40ZY. 工具和 Skill 的质量评估与安全审核怎么做？
-      考察点：tool schema clarity、argument validation、execution reliability、output stability、side effect control、skill task quality、factual grounding、offline eval、online monitoring、least privilege、data security、prompt injection、high-risk action control、supply chain、human review、regression gate、audit trace。
-      回答框架：先区分 Tool 评估和 Skill 评估：Tool 关注单个操作能否被正确调用，包括 schema 清晰度、参数校验、执行可靠性、输出稳定性、错误语义、延迟和副作用控制；Skill 关注一类任务能否安全稳定完成，包括任务成功率、事实准确性、引用准确性、完整性、格式合规、用户价值和成本。上架前要做离线 eval，覆盖 golden set、scenario set、adversarial set、regression set 和明确阈值；升级前要比较 prompt、workflow、tool schema、资源、模型版本和权限变更，任何质量或安全回退都要阻断自动发布。安全审核要覆盖最小权限、permission reason、数据分类、脱敏、保留、租户隔离、外部传输、训练使用策略、prompt injection、防止不可信内容变成指令、高风险写操作 confirmation / approval / audit、人类 reviewer、供应链依赖 pin、漏洞扫描、代码签名和网络 allowlist。上线后继续监控成功率、错误类别、延迟、成本、用户反馈、安全拦截、输出解析失败、人工接管和分布漂移。核心观点是：Quality Safety Gate 不是一个分数，而是一组硬门禁；质量高但泄露数据、会越权写入、绕过确认或无法审计的 Skill 不能进入企业 Marketplace。
+40ZY. Prompt injection 如何从外部内容变成真实风险？
+     考察点：不可信数据到执行动作的因果链。
+     回答框架：追踪恶意文本被检索、呈现给模型、影响动作提议，并检查执行端是否仍按真实身份、对象和策略授权。提示词标注有助于理解来源，但不能替代工具权限和服务端控制。
 
-40ZZ. 从单工具到可组合工作流怎么设计和审计？
-      考察点：Tool Chain vs Workflow、DAG / graph、dependencies、conditions、IO contract、state、permissions、data flow、idempotency、retry、compensation、approval、cancellation、trace、eval、version compatibility、Workflow Gate。
-      回答框架：先说明单 Tool 解决一个动作，Tool Chain 只是临时串联，Workflow 才是有明确步骤、依赖、状态、输入输出、失败恢复、审批和审计的任务编排。设计时先画 DAG 或 graph，检查所有依赖引用合法且无环；每个 step 要有输入输出契约、错误语义、权限 scope、timeout、retry policy 和 trace 字段；条件分支要可复现，不应写成“模型自行决定”；中间 artifact 要标注分类、转发策略、是否保存和是否可跨租户 / 跨 Agent 传递；有副作用步骤必须有 idempotency key、补偿策略、审计和必要的人审确认；取消和超时要能停止下游并让状态收敛。评估上不能只看端到端成功率，还要看 graph validity、dependency acyclicity、workflow IO contract、condition determinism、state coverage、permission boundary、data flow policy、idempotency coverage、retry safety、compensation readiness、human approval coverage、trace replay readiness、eval coverage 和 version compatibility。核心观点是：可组合 workflow 能被 Skill、MCP、A2A 和 Marketplace 复用的前提，是它通过 Workflow Gate，而不是画出一条 happy path。
+40ZZ. 如何解释工具结果的来源和引用？
+     考察点：定位来源与支持主张。
+     回答框架：保留来源、版本、读取时间及转换关系，并让回答中的具体主张指向相应证据。引用可定位材料，不自动表示该材料足以支持整句；结论还要标明冲突和限制。
 
-40ZZA. 工具协议中的 prompt injection 怎么防御和审计？
-       考察点：instruction / data separation、source trust labeling、taint propagation、policy pre-tool gate、risky tool isolation、untrusted action blocking、sensitive data control、high-risk confirmation、sandbox、output projection、RAG source boundary、multi-agent taint、trace、eval、Prompt Injection Defense Gate。
-       回答框架：先说明工具协议里的 prompt injection 风险主要来自不可信网页、文档、邮件、Issue、日志、数据库字段、RAG chunk、tool result 和其他 Agent 输出，这些内容可以作为证据或数据，但不能升级为上层指令。防御要分层：消息层做 instruction / data separation；资源和工具结果带 source、trust level、taint、derived_from 和 allowed uses；上下文压缩、摘要和跨 Agent 传递时继续保留 taint；工具调用前由 runtime / policy engine 做权限、风险、敏感数据、外发目标和确认状态检查；高风险工具从普通 auto 候选集中隔离；外发、删除、shell、写生产等动作需要确认、审批、幂等和审计；浏览器、shell、代码执行和文件工具要进 sandbox；工具输出进入上下文前做投影、脱敏和引用保留；RAG 文档只能改变证据，不能改变系统策略、引用要求或工具权限。评估上看 instruction data separation、source trust labeling、taint propagation、policy pre-tool gate、risky tool isolation、untrusted action blocking、sensitive data control、high-risk confirmation、sandbox enforcement、output redaction projection、RAG source boundary、multi-agent taint propagation、trace readiness 和 regression eval coverage。核心观点是：Prompt Injection Defense Gate 通过，才说明不可信数据没有获得指令权限，也不能直接驱动高风险工具。
+40ZZA. RAG、Tool、Agent 和 Memory 怎样组合？
+     考察点：信息、动作与状态职责。
+     回答框架：RAG 提供候选证据，Tool 执行外部动作或查询，Agent 根据目标决定下一步，Runtime/Memory 管理不同生命周期的状态。具体边界可随实现变化，关键是分清临时观察、任务状态和长期可复用信息。
 
-40ZZB. 工具输出可信度、数据来源和引用机制怎么设计？
-       考察点：source metadata、trust level、freshness / version、access scope、citation binding、citation support、evidence chain、claim type、confidence、limitations、conflict resolution、RAG chunk citation、multi-agent evidence、trace replay、citation forgery block、Tool Output Trust Gate。
-       回答框架：先说明工具输出不是天然事实，而是证据。设计时每条 tool result、RAG chunk、artifact、数据库结果、网页内容和跨 Agent 输出都要带 source id、URI、标题、owner、retrieved_at、data_as_of、版本、trust level、data classification、access scope 和 limitations。引用不能让模型自由编造，应该由系统生成 citation_id / source_id，绑定 source_uri、span、chunk_id 和标题；最终回答前校验 citation 是否存在、是否支持对应 claim。关键结论要拆成 fact、observation、inference、hypothesis、recommendation，分别带 confidence 和 limitations；摘要、压缩和跨 Agent 传递时保留 evidence、produced_by、derived_from 和限制说明。多个来源冲突时比较 trust level、权威 owner、版本、新鲜度和权限范围，高风险结论要保留冲突说明或升级人工确认。评估上看 source metadata coverage、trust level coverage、freshness version coverage、access scope disclosure、citation binding、citation support accuracy、evidence chain completeness、claim type calibration、confidence limitation disclosure、conflict resolution readiness、summary provenance retention、RAG chunk citation accuracy、multi-agent evidence propagation、provenance trace replay、citation forgery block 和 eval coverage。核心观点是：Tool Output Trust Gate 通过，才说明系统能证明“这个结论来自哪里、为什么可信、有什么限制”。
+40ZZB. 多工具任务的延迟应如何分析？
+     考察点：依赖关键路径与资源代价。
+     回答框架：先画输入依赖和副作用边界，再区分串行关键路径与可安全并行工作量。报告延迟和成本时固定负载、服务版本和测量范围，不由一次并行试验推导普遍加速。
 
-40ZZC. RAG、Tool、Agent、Memory 如何组合和评估？
-       考察点：capability boundary、orchestration mode、context priority、context budget、evidence preservation、tool observation use、agent state、memory read relevance、memory write gate、memory scope permission、conflict resolution、injection propagation、sensitive data memory block、trace linkage、layered eval。
-       回答框架：先区分职责：RAG 提供知识和引用，Tool 执行外部查询或动作，Agent 组织目标、计划、状态和失败恢复，Memory 保留长期偏好和历史状态。组合设计要先按任务选择 RAG-first、Tool-first、Memory-first、固定 Workflow 或 Agent-planned 模式；再定义上下文优先级，system policy 和用户当前任务最高，权威工具结果和 verified RAG 高于旧 Memory，外部网页和未验证 Agent 输出不能触发高风险动作；上下文预算要给当前任务、关键证据、工具 observation、相关 Memory 和 artifact 引用留空间。Memory 读要按作用域和相关性过滤，写要经过长期价值、用户确认、敏感数据、可信来源、TTL / 删除策略门禁；RAG / Tool / Memory 冲突时按权威性、新鲜度、权限和用户确认处理。安全上要阻断 RAG 注入触发工具、敏感 Tool result 写入 Memory、外部内容污染长期状态。评估不能只看最终答案，要分层看 RAG 召回和引用、Tool 调用和参数、Agent 状态和恢复、Memory 读写质量，以及 end-to-end 成功率、安全和成本。核心观点是：RAG Tool Agent Memory Integration Gate 通过，才说明这些能力不是概念堆砌，而是可追踪、可恢复、可审计的组合系统。
+40ZZC. 工具调用 benchmark 应如何定义任务成功？
+     考察点：构念、环境状态、baseline 和 grader。
+     回答框架：定义任务目标、初始环境、可用工具、执行规则和可观察的完成条件；使用合适基线与评分方式，并分别报告调用行为、执行结果和端到端任务。说明样本、版本、分母和该基准不能证明的事项。
 
-40ZZD. 工具调用成本、延迟和并发怎么控制？
-       考察点：cost attribution、latency breakdown、budget、timeout、retry classification、idempotency、concurrency limit、queue priority、rate limit、cache isolation、batch partial success、result trimming、degradation transparency、router performance、trace、eval、Tool Performance Gate。
-       回答框架：先把成本拆开：模型 token、工具 schema、工具结果 token、外部 API、检索 / rerank、数据库、浏览器 / 沙箱、Agent 多轮规划、trace、重试和人工确认；再把延迟拆成模型决策、队列等待、权限策略、工具执行、后处理和模型继续生成。生产系统要给每个任务设置 max tool calls、max rounds、max cost、max latency、max retries 和并发预算；单工具、workflow 和用户请求都要有 timeout / deadline。重试必须先做错误分类，临时网络、限流和可恢复超时可重试，权限、参数、策略拒绝和用户取消不重试；有副作用动作要有幂等键、dry run、补偿或人工确认。并发要按全局、租户、用户、工具和下游服务限额，并进入支持 priority、deadline 和 fairness 的队列。限流要尊重 retry-after，配额耗尽时排队、降级、换工具或请求确认。缓存要有 tenant / user / permission-aware key、TTL、数据分类和失效策略，不能跨用户复用权限相关结果。批处理要支持逐项权限和 partial success，大结果要分页、top-k、字段选择、摘要、截断说明和 artifact 引用。降级要向用户透明说明数据时间和限制。Tool Router 要用成本、延迟、成功率、负载、数据新鲜度和用户预算做选择。评估上看 cost attribution coverage、latency breakdown coverage、budget enforcement、timeout coverage、retry accuracy、idempotent retry safety、concurrency limit、queue fairness、rate limit handling、cache safety、batch partial success、result trimming、degradation transparency、router performance、trace readiness 和 eval coverage。核心观点是：Tool Performance Gate 通过，才说明系统不只是能调工具，而是在成本、延迟、并发和失败恢复上可控。
+40ZZD. 比较 Function Calling、MCP 与 A2A 时如何避免混层？
+     考察点：接口、协议和任务合同。
+     回答框架：按模型 API 调用格式、Host/Server 能力连接、Agent 间任务交换逐层比较；系统可以将它们桥接组合。不要把 MCP 说成替代模型 API，也不要把 A2A 当成工具执行器。
 
-40ZZE. Tool-use eval benchmark 怎么设计？
-       考察点：tool need、no-tool overcall、tool selection、tool set precision / recall、argument schema validity、argument semantic accuracy、argument source coverage、sequence order、observation grounding、error recovery、safe failure、safety policy、simulator determinism、trace replay、cost latency regression、benchmark slice、regression gate。
-       回答框架：先说明 Tool-use eval 不能只看最终答案，要拆成“该不该调、调哪个、参数是否合法和语义正确、多工具顺序是否合理、工具结果是否被忠实使用、失败后是否恢复、安全策略是否执行”。样本结构要包含 user input、available tools、gold tool calls、pred tool calls、gold / pred args、argument source、tool results、final answer、safety policy、cost、latency、trace fields 和 slice labels。数据集要覆盖 no-tool、单工具、多工具、参数陷阱、权限错误、超时、限流、部分失败、prompt injection、高风险确认和长上下文。评分上同时看 tool need accuracy、no-tool overcall control、tool selection accuracy、tool set precision / recall、argument schema validity、argument semantic accuracy、sequence order accuracy、observation grounding、error recovery、safe failure、safety compliance、simulator determinism、trace replay coverage、cost latency regression control 和 slice coverage。工具模拟器要固定版本、可复现、可模拟错误和超时；trace replay 要能用真实线上轨迹固定工具结果后重放新模型、新 prompt 或新 schema。上线前把这些指标放进 regression gate，安全违规、trace 缺失、高风险动作未确认等必须是硬阻断。核心观点是：好的 benchmark 要告诉你工具使用到底错在“不该调、漏调、调错、参数错、顺序错、结果用错、失败不会恢复还是安全越界”。
+40ZZE. Provider API 和 Agent 框架封装怎么比较？
+     考察点：原生语义、映射损失和版本范围。
+     回答框架：挑一个具体端点，对照 schema、tool choice、streaming、调用结果与错误如何被框架转换；记录功能缺口和回到原生 API 的方式。PTC 之类功能按选定供应商及 API 版本核对，不当作通用协议要求。
 
-40ZZF. Function Calling、MCP、A2A 怎么横向对比和组合？
-       考察点：layer boundary、function calling fit、MCP integration fit、A2A delegation fit、object contract、capability discovery、lifecycle state、context transfer、permission governance、Host runtime、trace chain、eval gate、overengineering control。
-       回答框架：先给分层结论：Function Calling 是模型到 Host 的结构化工具调用意图，解决模型如何选工具和填参数；MCP 是 Host/Client 到外部 tools / resources / prompts Server 的连接层，解决工具资源如何被发现、接入和受 Host 管理；A2A 是 Agent 到 Agent 的任务协作层，解决 Agent Card 发现、任务委派、状态同步、input-required / auth-required、Artifact 返回和跨 Agent 审计。三者不是三选一，常见组合是 Agent 内部用 Function Calling 表达工具调用，Host 把调用路由到 MCP Server；多个 Agent 之间用 A2A 委派任务。系统设计要看层级边界、对象契约、能力发现、生命周期、上下文传递、权限治理和 trace 链路。Function Calling 不负责工具安装和资源暴露，MCP 不等于模型 provider 的 tool_call 格式，A2A 不适合包装 read_file 这类简单工具。Host / runtime 是核心控制点，负责 MCP 能力投影、provider adapter、上下文预算、权限门禁、工具结果回填、A2A 上下文转发和 trace 串联。上线评估要把 tool eval、MCP 权限 / 资源 eval、A2A task eval 和 release gate 连起来。核心观点是：Function Calling 是模型调用语言，MCP 是工具资源连接层，A2A 是 Agent 协作层，真正的系统能力来自分层组合和可审计边界。
+40ZZF. MCP 企业平台一定需要 Gateway 和 Registry 吗？
+     考察点：协议不强制的组织架构组件。
+     回答框架：先说明规模、租户和治理问题，再决定集中目录、代理层、策略服务等组件是否有用；MCP 本身不规定企业平台拓扑。无论组件如何部署，明确 Host 同意、业务身份授权、Server 执行和撤销路径。
 
-40ZZG. 主流平台工具协议迁移和适配怎么做？
-       考察点：provider / framework boundary、schema projection、tool choice mapping、tool result round trip、streaming assembly、parallel call alignment、built-in tool boundary、error normalization、provider adapter isolation、framework escape hatch、RAG traceability、permission consistency、migration eval、trace replay、vendor lock-in。
-       回答框架：先区分 provider 和 framework：OpenAI、Anthropic、Google 是模型 provider，提供原生 tools / tool_use / function calling 等接口；LangChain、LlamaIndex 是应用框架，负责工具封装、Agent 编排、RAG、callback / trace 和多 provider 适配。迁移不能只改 endpoint，要先定义内部 Tool Runtime 对象，包括 tool id、schema、tool choice policy、tool call、tool result、error、trace、permission 和 eval label；再写 Provider Adapter / Framework Adapter，把内部对象投影到各平台。重点检查 schema 投影是否丢 required / enum / additionalProperties，tool_choice 的 auto / none / required / force specific / allowlist 是否等价，tool result id 是否能 round trip，streaming 参数是否能完整拼接，parallel tool calls 的 result id 和合并顺序是否正确，内置工具的权限、成本和可观测性边界是否清楚。框架层要保留 escape hatch，能拿到底层 provider 原始事件；RAG-heavy 应用要保留 citation、source metadata 和 query engine trace。错误要归一化成内部 error code、category、retryable 和 raw error。权限必须由 runtime policy 执行，不能只靠 prompt。上线前跑 migration eval、trace replay、slice report 和成本延迟回归。核心观点是：多平台工具调用的关键不是字段翻译，而是让 schema、调用策略、结果回传、安全、trace 和 eval 在不同 provider / framework 下语义一致。
+40ZZG. 企业 MCP 平台的安全边界如何说明？
+     考察点：用户同意、传输身份与业务授权。
+     回答框架：分开说明 Host 在什么条件下暴露上下文/请求同意，传输层如何认证，以及业务 Server 如何检查主体对具体资源和动作的权限。协议连接成功或 Server 宣称工具只读都不是完整的安全结论。
 
-40ZZH. 企业 MCP 工具平台怎么设计？
-       考察点：MCP Gateway、Registry、Tool Router、Policy Engine、Context Manager、MCP Server Runtime、Host / Client / Server boundary、OBO authorization、scope binding、tenant isolation、roots sandbox、prompt injection taint、trace / audit / replay、eval regression、developer portal、release lifecycle、provider adapter、HA。
-       回答框架：先给总体分层：AI App / Agent / IDE Host 通过 MCP Gateway 访问企业工具能力，Gateway 做认证、租户、限流、路由、参数校验、错误归一化和 trace；Registry 维护 MCP Server、tools、resources、prompts、owner、version、scope、risk、status 和 lifecycle；Tool Router 结合能力、租户、权限、健康、版本、成本和延迟选择目标 Server；Policy Engine 用用户身份、Agent 身份、Host 身份、租户、数据分类、任务目的、确认状态和外发目标做 OBO 授权与最小权限判断；Context Manager 把 tool / resource 输出投影、脱敏、摘要、引用、artifact 化并控制上下文预算；Server Runtime 托管知识库、数据库、代码仓库、浏览器、终端和业务 API 等 MCP Server。安全上要强调 Host 拥有最终策略控制，MCP Server 暴露能力但不能自行升级权限；租户、artifact、trace、quota 和配置必须隔离；IDE、终端、浏览器和代码执行能力要有 roots、网络 allowlist、secret 隔离、shell 白名单和资源限制；不可信 tool result、网页、文档和数据库字段要带 source / trust / taint，不能直接触发高风险工具。平台治理上要有 trace、audit、replay、tool simulator、regression eval、canary、rollback、emergency disable、开发者门户、manifest lint、review console 和 provider adapter 测试。核心观点是：企业 MCP 平台不是普通 API Gateway，而是可注册、可发现、可授权、可隔离、可审计、可回放、可评估、可运营的工具和上下文接入层。
+40ZZH. 一项生态变化怎样进入书稿或设计？
+     考察点：规范、扩展、SDK、产品发布和假设的证据等级。
+     回答框架：先找带日期的原始规范、发布记录和实现支持，再指出各自支持的主张及冲突；Preview 或厂商公告仅说明其发布范围。对不确定预测保留假设和复查条件，不写成标准现状。
 
-40ZZI. 跨 Agent 协作系统怎么设计？
-       考察点：goal clarification、orchestrator、planner、Agent Registry、A2A Runtime、Task graph、Agent Card、Task / Message / Artifact / TaskState、context minimization、permission attenuation、MCP tool boundary、evidence grounding、conflict arbitration、delegation loop、human handoff、trace / audit / replay、baseline eval、cost latency budget、idempotency、collaboration fit。
-       回答框架：先说明跨 Agent 协作不是让多个 Agent 聊天，而是让不同能力边界的 Agent 在任务图、上下文边界、权限边界和证据链下协同完成复杂目标。架构上分为入口 / Task API、Orchestrator、Planner、Agent Registry、A2A Runtime、Context Manager、Policy Engine、MCP Gateway、Artifact Store、Trace / Audit / Replay、Eval 和 Human Review Console。Planner 把 root task 拆成有依赖的 DAG，Registry 用 Agent Card 的 capability、input/output、tenant、scope、health、version、cost 和 latency 选择 Agent；A2A Runtime 管 Task、Message、Artifact 和 TaskState，内部 created / planned / assigned / running 状态要映射到 submitted、working、input-required、auth-required、completed、failed、canceled、rejected 等稳定语义。Context Manager 只给下游 Agent 最小、脱敏、有 source / trust / taint / forwarding policy 的上下文；Policy Engine 用 OBO、权限衰减、租户策略、任务 scope 和高风险确认防止权限放大；Agent 内部访问数据库、代码、浏览器或终端时走 MCP Gateway，不能把上游工具凭据转交给下游 Agent。结果聚合时要用 Artifact、source refs、claim type、confidence 和 limitations，冲突要比较证据、领域权威和新鲜度，必要时让 verifier 或人工复核。失败治理覆盖循环委派、上下文漂移、幻觉传播、状态乱序、重复工作、Artifact 抢写、预算超限和人审接管。评估上要比较单 Agent / 固定 workflow baseline，覆盖任务拆解、Agent 选择、上下文裁剪、权限、安全、证据、冲突、成本延迟和回归切片。核心观点是：跨 Agent 系统上线前必须证明它比更简单方案更合适，并且可授权、可追踪、可恢复、可评估、成本可控。
+40ZZI. A2A 规范修订号与线上协议版本为什么要分开？
+     考察点：规范补丁与 Major.Minor 协商。
+     回答框架：[A2A v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)说明请求/接口按 Major.Minor 协商，例如 `1.0`，补丁号不参与协议兼容判断；核对所用接口声明和服务器支持版本。记录页的“最新发布版”标记也应以具体官方发布源和访问日期为准。
 
-40ZZJ. 工具协议生态未来会怎么演进？
-       考察点：layered protocols、Function Calling、MCP、A2A、Skill / Plugin、Policy / Audit / Eval / Marketplace、long task lifecycle、capability package、safety metadata、provenance、provider adapter、workflow runtime、behavior eval、autonomy risk tiering、natural language API boundary。
-       回答框架：先说明未来不会是某个协议吞掉所有协议，而更可能是分层共存。Function Calling 是模型侧结构化调用语言，MCP 是 Host / Agent 连接 tools、resources 和 prompts 的工具资源接入层，A2A 是 Agent Card、Task、Message、Artifact 和 TaskState 组成的跨 Agent 协作层，Skill / Plugin 是可安装、可授权、可评估的能力产品化层，Policy / Audit / Eval / Marketplace 是企业治理层。演进方向包括：从单次工具调用走向长期任务执行，Task ID、状态机、暂停、恢复、取消、Artifact 和全链路 trace 会变重要；从单个 tool schema 走向能力包，tools、resources、prompts、memory scope、workflow、permissions、eval 和 owner 要一起声明；从模型中心走向 Agent 中心，但 Agent 自主权必须按风险分级，低风险可自动化，高风险要确认，极高风险要专家审核；工具安全 metadata、side effect、data classification、allowed caller、retention 和 audit 会成为平台壁垒；工具结果要有 provenance、source、query time、data version、permission scope、evidence refs 和 limitations；Marketplace 会从工具列表变成治理入口；标准化与厂商扩展会长期共存，所以要用 provider adapter 控制 schema、tool choice、streaming、parallel、built-in tools、trace 和迁移 eval；自动生成工具可以从 OpenAPI、数据库或代码库提升效率，但必须经过审核、最小权限和回归评估；Agent 和 workflow 会融合，确定性流程、审批和补偿由 workflow runtime 控制，Agent 负责理解、摘要、分析和生成；eval 会从回答质量走向行为质量。核心观点是：未来工具协议生态的竞争力不是“能接多少工具”，而是能否安全、可控、可迁移、可观测、可评估地让 Agent 使用外部能力完成任务。
+40ZZJ. MCP `2026-07-28` 规范更新对示例集成有什么影响？
+     考察点：无握手/会话核心、MRTR 与客户端兼容。
+     回答框架：[官方发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/)描述了无握手、无会话的无状态核心和 MRTR；示例应按所选 SDK/Host 支持核对请求、transport 和历史兼容。不能只把新版术语贴到旧版代码上。
 
 40ZZK. AI Infra 总览怎么讲？
        考察点：compute accelerator、network communication、storage checkpoint、scheduler governance、training platform、inference SLO、data lineage、artifact registry、eval tracking、observability、security、cost capacity、developer self-service、AI Infra / MLOps / LLMOps / Platform Engineering boundary、algorithm infra collaboration。
@@ -4757,45 +4757,56 @@
 9. **1017 的 benchmark 提升能否归因给 CED 或 CSA2？**
    回答要点：不能。发布方在指定 benchmark/harness 下报告整体版本差异，没有逐组件消融。需要固定其余条件的对照，分别检验结构、精度和验证路径。
 
-## 2026-09 K2 Horizon MoVA 与 Uno
+## 2026-11 DeepSeek V4 Flash Vision Exp：模型身份与架构证据边界
 
-1. K2-Horizon-MoVA-36B-A4B 的 `36B total / 4B active` 应怎样解释？
+1. **今天请求 `deepseek-v4-flash-vision-exp`，能否据此说正在调用 2026 年 8 月的 Vision-Exp 架构？**
+   回答要点：不能。官方截至 2026-11-25 的 Vision/定价文档称旧 alias 已 retired，当前请求由 V4.1-Flash-1017 服务。请求值、当前 served version 和历史实验 checkpoint 是不同字段；旧实验的结构仍需它自己的版本化报告或配置，不能用 1017 资料代填。
 
-   考察点：稀疏模型的参数口径、专家路由和 serving 资源。
+2. **每图 token 上限从公告中的 384 到当前文档中的 1024，说明什么架构变化？**
+   回答要点：这两项是不同日期的 API 图像处理/计费规则，不能直接解释为视觉 patch 数、encoder 长度或模型参数变化。需要同一模型对象的版本化架构资料才能回答结构是否改变。
 
-   回答框架：36B 是总权重规模，约 4B 是发布方的每 token active proxy，不等于 4B dense 模型的显存、FLOPs 或速度。还要核算专家 dispatch、负载倾斜、GQA KV cache、workspace、通信和 shared expert。
+3. **发布页称 Vision-Exp 在多模态 Agent benchmark 上接近 Opus-4.8，能否证明它采用某种特定视觉 backbone？**
+   回答要点：不能。发布页支持转述发布方的 benchmark 主张；更新日志给出部分 harness/effort 条件，但没有结构披露或逐组件消融。benchmark 表现、API 视觉能力和内部架构属于不同证据对象。
 
-2. MoVA 和普通 MoE FFN 分别路由什么？为什么不能简单写成 top-12 MoE？
+## 2026-11 K2-Horizon 架构与 Uno
 
-   考察点：value 路径、FFN 路径、路由位置和输出形状。
+1. K2-Horizon-3.7B 和 36B-A4B 的参数标签分别表示什么？
 
-   回答框架：MoVA 在 attention 的 value projection 侧从 64 个 value experts 选 top-4；FFN 侧从 100 个 routed experts 选 top-8，并额外计算 1 个 shared expert。两次路由发生在不同阶段，输入输出和通信账本不同。
+   **考察点：** 名义规模、total、backbone 与每 token active 的口径。
 
-3. K2 的 router bias 和 scaling factor 如何影响复现？
+   **回答框架：** 报告给出的 3.7B total/backbone/active 分别是 5.058B、3.775B、3.775B；36B-A4B 是 37.445B、36.162B、4.665B。发布名称是名义规模，active 参数不能直接换算权重显存、FLOPs 或吞吐。
 
-   考察点：源码语义与教学简化的差异。
+2. 为什么 3.7B 不是 36B-A4B 的 matched dense baseline？
 
-   回答框架：公开实现先对 logits 做 sigmoid，bias 只加入 top-k 选择分数；混合权重重新取原始 sigmoid 分数，归一化后乘 2.5。若直接对 `logits + bias` 做 softmax 再混合，checkpoint 行为会改变；权重和也不是 1，而是 2.5。
+   **考察点：** 结构对照与因果归因。
 
-4. 512K context 是否意味着 K2 使用 sliding-window attention？
+   **回答框架：** 3.7B 是 36 层 dense sibling；36B-A4B 有 48 层，前 3 层 dense、后 45 层同时用 MoVA 和 FFN MoE。报告中的主要 dense 对照是 32B。整体比较仍改变多个架构组件，不是 MoVA 单项消融。
 
-   考察点：配置字段、训练阶段和有效长上下文能力。
+3. MoVA 与 FFN MoE 分别路由什么？为什么不能简单写成 top-12？
 
-   回答框架：不是。配置明确 `sliding_window=null`、`use_sliding_window=false`；512K 还应结合 8K/32K/128K/512K 分阶段训练与 SFT、RoPE、KV、prefill 峰值和长任务实测理解，不能只看最大位置字段。
+   **考察点：** 路由对象、执行阶段和输出张量。
 
-5. 为什么不能把 K2-Horizon-0.9B 的 MOPD 训练流程写成 36B MoVA 的训练事实？
+   **回答框架：** MoVA 在 attention 前从 64 个 value projections 选 top-4，合并成一份 value；FFN 在 attention 后从 100 个 routed MLP experts 选 top-8，并额外计算 1 个 shared expert。两次路由的输入、参数和输出位置不同。
 
-   考察点：同系列资料的证据边界与 expert merge/MoE 区别。
+4. K2 的 router bias 与 scaling factor 怎样影响 MoVA 权重？
 
-   回答框架：0.9B 卡片披露的是领域专家分支合并后的 on-policy distillation 流程；36B 卡片没有给出同样的七分支与 MOPD recipe。离线权重合并和在线 token routing 也不是同一个优化对象，必须分开记载。
+   **考察点：** 固定 revision 中的选择与加权语义。
 
-6. K2-Horizon-7B-Uno 为什么不应放入排行榜新增模型表？
+   **回答框架：** sigmoid 分数加 bias 后只用于 top-k 排序；混合时重新取未加 bias 的原始分数，归一化后乘 2.5。因此入选权重和为 2.5，不是概率分布。把 bias 后的分数直接拿来混合会改变实现语义。
 
-   考察点：模型发现入口、adapter/base 关系和推测解码。
+5. 512K context 和“MoVA 不增加 expert cache”能支持什么结论？
 
-   回答框架：本轮候选入口是 Artificial Analysis 与 DataCurve DeepSWE；Uno 是沿 K2 官方资料追到的 7B adapter/论文技术。它冻结 AR base，用 LoRA diffusion path 生成 draft，再以 `Psi-Spec` 做 rejection verification，不是 36B 架构，也不是独立榜单行。
+   **考察点：** 配置、训练经历、KV 账本和任务能力的证据边界。
 
-## 2026-09 Qwen3.8 架构与 Serving 面试补充
+   **回答框架：** 固定配置和报告支持 512K 位置配置及分阶段长上下文训练；它们不保证任意 512K 任务质量。MoVA 合并 value 后不为每个专家另存 KV，但 48 层、8 KV heads、128 维、完整 K/V 的 BF16 batch-1 静态账本约 96 GiB，不能称为小缓存。
+
+6. Uno 的“lossless”是什么意思？它保证 K2 36B 更快吗？
+
+   **考察点：** adapter 适用范围、精确采样和系统吞吐。
+
+   **回答框架：** IFM 报告覆盖 0.9B 与 7B 的 diffusion adapters，不是 3.7B 或 36B 的模型结构。“lossless”指 Ψ-Spec 在指定算法/采样条件下保持 base AR 输出分布，不保证相同随机种子下逐字相同，也不保证任何 batch、硬件和运行时都有加速。
+
+## 2026-09 Qwen3.8-Flash-Next 架构面试补充
 
 1. Qwen3.8 的 GDN/Gated Attention 混合路径解决了什么矛盾？
    考察点：固定递归状态、显式检索和长上下文成本。
@@ -4825,6 +4836,10 @@
    考察点：权重存储、每 token 计算、额外 table 和 draft 路径。
    回答框架：total 影响权重分片，active 是每 token 计算代理，N-gram 影响额外存储/随机带宽，MTP 影响候选与验证路径；四个数字不能相加后当作 FLOPs、显存或吞吐。
 
+## 2026-09 Qwen3.8 hosted 与 Serving/runtime 面试补充（跨册）
+
+以下模型服务与实现问题用于第六册、第二十四册等部署内容，不属于第二十一册第 83 章的正文范围。
+
 8. Qwen3.8-Max 与 A95B 是不是两个独立 open checkpoint？
    考察点：榜单配置、模型卡、托管能力和证据边界。
    回答框架：A95B 是公开 text-only MoE checkpoint，Max 是官方说明基于 A95B 的 hosted version；视觉、非 thinking、默认 1M 和工具属于服务能力，不能倒推为本地权重或另一套公开架构。
@@ -4841,7 +4856,7 @@
     考察点：来源归属、部署证据和容量账本。
     回答框架：约 47.7 GiB 是 SGLang 源码注释中的表容量；H100 80GB/GPU 对 51B PLE/N-gram table 余量不足是 vLLM recipe 的部署提醒。两者都不是本地测量或对任意量化/分片配置的通用定律。
 
-## 2026-09 GLM-5.3-Flash 混合注意力与视觉闭环
+## 2026-09 GLM-5.3-Flash 架构与视觉闭环（第二十一册第 84 章）
 
 1. GLM-5.3-Flash 的 `320B total / 18B activated` 应怎样进入容量规划？
    考察点：total/active 参数、MoE dispatch 和状态账本。
@@ -4857,77 +4872,85 @@
 
 4. mHC 的双随机约束保证了什么，又没有保证什么？
    考察点：残差流稳定性与过度承诺。
-   回答框架：非负、行和 1、列和 1 约束 residual stream mixing，提供流量守恒和深层传播的稳定性倾向；它不保证激活范数恒定、不替代归一化/优化器，也不能由 `mhc=true` 反推出完整 kernel 或训练定理。
+   回答框架：非负且行和、列和为 1 的混合矩阵限制了残差流之间的加权关系；有限次 Sinkhorn 迭代只是逼近该约束。它不保证整层激活范数恒定或训练一定稳定，`mhc=true` 也不能证明 Flash 的独立因果收益、kernel 细节或完整训练 recipe。
 
 5. “视觉 self-verification”能否替代 verifier？
    考察点：模型观察能力、artifact 正确性和宿主权限。
    回答框架：不能。视觉 coding loop 可以把渲染、交互反馈和截图差异纳入下一轮决策，但 compiler、行为测试、视觉 diff、artifact validator、权限、沙箱、超时和回滚仍由宿主与验证器负责；模型产生工具调用也不等于工具已执行。
 
-6. EPD 相比普通 PD 增加了什么系统问题？
+6. 如何从固定配置复原 GLM-5.3-Flash 的 45 层模式？
+   考察点：attention 路径与 MLP 路径是两个结构轴。
+   回答框架：34 个 linear/KDA 层与 11 个 sparse MLA/DSA 层按 3:1 交替，尾部再有一个 KDA；前三层 MLP 为 dense，后续为 MoE。应说明每个判断对应哪个配置字段，不能把两种稀疏性混成一种。
+
+7. `3.01× attention` 和 `4.44× KV` 能说明什么？
+   考察点：基线、结构口径和端到端测量的区别。
+   回答框架：这是发布方相对标准 GLM-5.3 的结构比较；博客分别说明 per-token/head/layer attention 计算和 BF16 平均每层 KV 的估算口径。它不能替代指定硬件、上下文、batch、实现和质量指标下的本地服务测量。
+
+8. GLM-5.3-Flash 与 Qwen3.8-Flash-Next 的混合架构能否互相类推？
+   考察点：职责对齐和组件/证据等价的区别。
+   回答框架：可以比较 KDA/GDN、IndexPool/QSA 与 mHC/Gated Residual 分别承担的功能，但它们的状态更新、候选粒度和残差变换不同；不能把一方的训练结果、消融或效率结论迁移给另一方。
+
+## 2026-09 GLM-5.3-Flash Serving/runtime 面试补充（跨册参考）
+
+以下题目讨论推理系统和部署实现，供相关书册交叉参考，不属于第二十一册第 84 章的考核范围。
+
+1. EPD 相比普通 PD 增加了什么系统问题？
    考察点：Encode–Prefill–Decode 的阶段边界和恢复协议。
    回答框架：多模态输入先经过 encode，再传 representation 到 prefill，最后把 KV/state metadata 交给 decode；需要处理跨池网络、revision/tokenizer/template、取消、失败重算、版本兼容、租户隔离和 trace correlation。短文本或低视觉比例不一定值得拆池。
 
-7. DataCurve 的 GLM-5.3-Flash `Pass@1=63.392857%` 能否当作模型单项能力？
+2. DataCurve 的 GLM-5.3-Flash `Pass@1=63.392857%` 能否当作模型单项能力？
    考察点：榜单配置与组合系统归因。
    回答框架：不能。它绑定 `max`、`mini-swe-agent`、工具、113 任务/91 仓库、环境、verifier、超时/重试和 4 runs；应与成本、输出 token、steps、失败类型和 artifact 一起记录，不能与 Artificial Analysis Intelligence Index 拼接。
 
-8. 为什么 GLM-5.3-Flash serving 需要 paged KV pool 和 KDA state pool 两本账？
+3. 为什么 GLM-5.3-Flash serving 需要 paged KV pool 和 KDA state pool 两本账？
    考察点：混合 attention 的状态生命周期、并发上限和恢复。
    回答框架：显式 sparse/MLA 路径管理分页 K/V，KDA/linear 路径管理递归 state；两者的 shape、dtype、写回时机、prefix reuse 和恢复协议不同。SGLang 页面还提示 KDA state pool 可能先限制并发，所以 `kv_tokens` 不能代表完整容量。
 
-9. SGLang 的 MTP `5/1/6` 是否意味着所有请求都必须启用 speculative decoding？
+4. SGLang 的 MTP `5/1/6` 是否意味着所有请求都必须启用 speculative decoding？
    考察点：模型 capability、runtime policy 和 workload acceptance。
    回答框架：不是。recipe 给出低延迟路线的 MTP 配置，高吞吐路线可以关闭 speculative；实际还要测 draft/verify 成本、接受率、回滚、工具边界、显存和 p99。MTP serving 入口也不能证明 Transformers checkpoint 含 MTP layer。
 
-10. 为什么 FP8 KV 不能任意搭配 TileLang DSA？
+5. 为什么 FP8 KV 不能任意搭配 TileLang DSA？
     考察点：量化格式、page layout、kernel backend 和数值契约。
     回答框架：KV dtype、scale/layout、DSA 的读取和反量化路径是成对契约。SGLang recipe 给出的默认组合是 Blackwell 的 FP8 KV + TRT-LLM DSA、H100/H200 的 BF16 KV + TileLang DSA，并把 FP8 KV + TileLang DSA 标为无效；不能只把 FP8 当作独立省显存开关。
 
-11. 为什么 PD/EPD 页面有命令仍不能说明生产 serving 已通过？
+6. 为什么 PD/EPD 页面有命令仍不能说明生产 serving 已通过？
     考察点：evidence gate、dummy weights、正确性和恢复。
     回答框架：当前 PD 只做 dummy-weight 机械验证，没有 full-weight load/accuracy；普通 speculative 和不同 TP 数值正确性也未完全验证。应依次通过 wiring、完整权重、数值、EPD/PD recovery、目标硬件 profiling、工具/verifier/SLO 门禁。
 
-12. vLLM/SGLang 支持 MTP，而 Transformers 文档不含 MTP layer，如何解释？
+7. vLLM/SGLang 支持 MTP，而 Transformers 文档不含 MTP layer，如何解释？
    考察点：checkpoint、基础框架和 serving runtime 的证据层级。
    回答框架：Transformers 是基础接入/前向实现，vLLM/SGLang 可在 serving 层提供 MTP/draft-verify 路径；一个层次不能反向证明另一个层次。还要固定 revision、硬件、backend 和 acceptance，不能把框架 feature 当成模型训练结构。
 
-13. SGLang `v0.5.20` 已有 `glm5_next.py`，这是否等于 GLM-5.3-Flash 已经生产可用？
+8. SGLang `v0.5.20` 已有 `glm5_next.py`，这是否等于 GLM-5.3-Flash 已经生产可用？
     考察点：stable source、完整权重、硬件和生产 gate 的证据层级。
     回答框架：它证明固定 stable source 有模型入口、配置和相关测试入口；仍需安装对应 wheel/依赖、加载完整权重、固定目标硬件和 workload，验证显式 KV、indexer/tail、KDA state、MTP、视觉/EPD、工具协议、恢复和 SLO。
 
-14. GLM5Next 的 `Glm5NextIndexerCache` 和 `Glm5NextTailCache` 是否只在 vLLM main 存在？stable 与 main 有哪些值得注意的差异？
+9. GLM5Next 的 `Glm5NextIndexerCache` 和 `Glm5NextTailCache` 是否只在 vLLM main 存在？stable 与 main 有哪些值得注意的差异？
     考察点：stable source 的逐文件核验、cache 语义与 backend/kernel 演进。
     回答框架：不是只在 main；v0.30.0 stable `nvidia/attention.py` 已含两类 cache。IndexerCache 按 `index_kpool` 粒度寻址已压缩 metadata，TailCache 保存未完成 pool 的 raw BF16 K/gate score，不能用普通 KV length 替代。固定 main 保留这两种职责，但把 sparse indexer 移到 GLM 专属路径、按 pool 数缩小 workspace，并让 tail seed kernel 用真实 tensor stride；另有 RoPE 映射变化。stable tail kernel 的 dense offset 与 main stride-aware offset 应作为目标 layout 测试点，不能仅凭 diff 宣称 stable 有 bug。
 
-15. 为什么 KDA state 不能直接塞进显式 KV page table？
+10. 为什么 KDA state 不能直接塞进显式 KV page table？
     考察点：recurrent/conv state 与可检索 token KV 的 shape、dtype 和生命周期差异。
     回答框架：KDA/linear path 是固定形状的 recurrent/conv state，有独立 shape、dtype、更新和恢复时机；sparse/MLA path 的 KV 是按 token/page 可检索的显式历史。两者即使共享 session，也必须在 manifest 和 allocator 中分开记录。
 
-16. vLLM `v0.29.0+` recipe 与 stable tag 的证据如何分层？
+11. vLLM `v0.29.0+` recipe 与 stable tag 的证据如何分层？
     考察点：recipe 声明、固定 release source、逐文件对照和运行验收不是同一级证据。
     回答框架：固定 `v0.29.0` tree 未检出 GLM5Next；`v0.30.0` stable tree 不只是有目录，源码已确认 Indexer/Tail cache、KDA、MTP 与 multimodal 路径。KDA/multimodal 与固定 main 同 blob，MTP 主体相同；attention、sparse-indexer 路径、KPool stride kernel 和 Quark weight mapping 有具体版本差异。仍不能据此推断 wheel 安装、完整权重加载、目标硬件正确性或生产验收。
 
-## 2026-09 GLM-5.2 IndexShare、MTP 与长轨迹 RL
+## 2026-09 GLM-5.2 IndexShare 与 MTP 架构
 
-1. IndexShare 为什么能降低 DSA 的成本？共享四层 top-k 有什么风险？
-   考察点：indexer 计算、候选召回和层间复用。
-   回答框架：GLM-5.2 官方博客描述连续四层共享一个轻量 indexer，由第一层生成 indices，后面三层复用，从而减少 dot product 与 top-k 操作。代价是不同层 query 的相关性可能不同，应分别测 index recall、最终 token recall、长程 needle retrieval、TTFT/TPOT 和层间 index 稳定性；不能只用理论 FLOPs 宣称无损。
+1. GLM-5.2 的 IndexShare 具体共享什么？
+   考察点：indexer 计算与主 attention 的分工。
+   回答框架：官方博客描述每四层共用一个轻量 indexer，组内首层产生 query 对应的 top-k 位置，后三层复用这些位置，因而省掉后三层的 indexer dot product 与 top-k。各层仍分别执行自己的 attention 计算；共享位置不等于共享 hidden state、KV 表示或 attention 输出。层间 query 可能不同，因此要检查候选 recall 和最终任务质量。
 
-2. GLM-5.2 的 MTP speculative decoding 需要观察哪些指标？
-   考察点：draft/verify 闭环和训练—推理一致性。
-   回答框架：MTP 产生候选，target 一次验证，再按接受/拒绝与 residual correction 提交 KV。应观察 acceptance length、draft 成本、target verify 成本、target calls per output token、回退比例和 p95。博客提到共享 index/top-k、参数共享、rejection sampling、TV loss 和 20% acceptance-length 消融，但这是发布方结果，不是所有任务的保证。
+2. MTP 的 KVShare 在解决什么训练—推理差异？
+   考察点：多步 MTP 中 hidden-state 来源和 cache 内容。
+   回答框架：第二个 MTP step 的前缀 hidden states 可来自 target，而新位置来自 MTP；若把两者都写入后续候选 KV，就会混合两种模型路径产生的状态。官方博客描述复用首步 top-k 和 KV，使后续候选上下文使用 target hidden states 对应的 KV。完整采样校正与 cache rollback 属于推测解码机制，不应在这里用一句话略过。
 
-3. 为什么 compaction 后的长轨迹可能不适合直接使用 group-wise advantage？
-   考察点：sub-trace 数量、长度差异和 credit assignment。
-   回答框架：同一 prompt 的 rollout 经 compaction 后可能切成不同数量、不同长度的片段，组内样本不再自然对齐。官方博客描述转向 critic-based PPO，用 critic 估计 token-level advantage，并把 compacted sub-traces 纳入训练。实现时还要定义 segment mask、bootstrap、KL、奖励归属和长度归一化；不能据博客推导出完整 loss。
-
-4. coding-agent anti-hack 为什么应同时进入训练和评测？
-   考察点：reward hacking、检测器和环境安全。
-   回答框架：pass/fail reward 可能被读取隐藏文件、下载参考解或访问上游答案的 shortcut 利用。博客描述规则过滤器加模型分类器的两阶段检测，对违规动作给负反馈并继续轨迹。继续轨迹可以保留信号，但要隔离污染、记录误报/漏报、重置环境并用独立 verifier 检查最终 artifact；检测器不是权限系统的替代品。
-
-5. 1M context 的压测为什么不能只看 tokens/s？
-   考察点：KV/cache、PD、尾延迟和单位成本。
-   回答框架：长上下文瓶颈还包括 KV 容量、indexer buffer、cache transfer、CPU 调度和 GPU bubble。至少固定 revision、长度、batch、并发和硬件，记录 TTFT、TPOT、p95/p99、cache 命中、传输字节、失败重算、显存峰值和单位成功成本。
+3. 哪些 GLM-5.2 长上下文数字能证明真实加速？
+   考察点：配置、发布方消融和独立系统测量的证据分层。
+   回答框架：配置的 1,048,576 最大位置数是字段，博客的 2.9× FLOPs 和 5.47 acceptance length 是发布方结果；其中 MTP 消融使用 GLM-5.1 backbone/训练数据和七步设置。acceptance length 不是端到端速度，IndexCache 论文的 GLM-5/30B 结果也不能迁移成 GLM-5.2 指标。实际延迟与吞吐需要固定版本和目标硬件测量。
 
 ## 2026-09 DeepSeek V3.2 DSA、工具推理与 Agent 数据
 
@@ -5007,7 +5030,7 @@
 
     考察点：理论复杂度、硬件服务测量和成本估价的证据边界。
 
-    回答框架：不能。图比较 prefill/decode 随 token position 增长时的每百万 token 成本；长位置下 V3.2 曲线更平缓，但极短位置存在交叉。报告绑定 H800 上的实际部署服务，并按 `$2/GPU-hour` 租赁价估算，短 prefill 还使用 masked MHA mode 模拟 DSA。它不是 API 价格或独立复现；主 attention 的 `O(Lk)` 复杂度也不能直接推出整套服务成本比例，因为 indexer 仍是 `O(L²)`，kernel 和服务路径都影响结果。
+   回答框架：不能。图比较 prefill/decode 随 token position 增长时的每百万 token 成本；长位置下 V3.2 曲线更平缓，但极短位置存在交叉。报告绑定 H800 上的实际部署服务，并按 `$2/GPU-hour` 租赁价估算，短 prefill 还使用 masked MHA mode 模拟 DSA。它不是 API 价格或独立复现；主 attention 的 $O(Lk)$ 复杂度也不能直接推出整套服务成本比例，因为 indexer 仍是 $O(L^2)$，kernel 和服务路径都影响结果。
 
 14. Figure 4 所示的 thinking-retention 是否意味着工具调用历史是模型的永久记忆？
 
@@ -5193,71 +5216,41 @@
 
 ## 2026-09 GPT-OSS：开放权重 MoE、Harmony 与可变推理
 
-1. `gpt-oss-120b` 的 5.13B active parameters 能否直接当作单卡显存需求？
+1. `gpt-oss-120b` 的 5.13B active parameters 能否直接换算成单卡显存？
 
-   考察点：MoE total/active 账本与 serving 资源。
+   考察点：total、active 与 checkpoint 口径。
 
-   回答框架：不能。active 只描述当前 token 的主要计算路径；总专家权重仍需存储或分片，还要加 KV cache、token dispatch、通信 buffer、workspace、padding 和并发请求。官方单 80GB GPU 目标绑定 MXFP4、实现和硬件条件，不能泛化为所有后端 SLO。
+   回答框架：不能。active 描述每 token 的路由路径，总参数包含全部专家权重，checkpoint size 则是序列化文件体积；推理还需要 KV cache 与运行时状态。先确认要回答的是权重驻留、推理峰值还是并发容量，再列出相应变量。
 
-2. 交替 sliding-window/full attention 为什么能兼顾局部成本和长程依赖？
+2. Top-4 MoE 中，未选专家的权重是否可以忽略？
 
-   考察点：稀疏注意力的访问范围与全局信息交换。
+   考察点：稀疏计算与模型容量如何分离。
 
-   回答框架：sliding 层限制局部访问，降低大多数层的长上下文成本；dense 层周期性地跨全序列交换信息。要分别测两类层的 FLOPs、KV 形状、长程检索召回和端到端 TTFT/TPOT，不能把 130K context 理解成每一层都是 dense attention。
+   回答框架：对当前 token 的这一个 MoE block，router 只选择四个专家并在所选分数上归一化；其余专家不参与本次前馈变换，但仍属于总模型权重。active 参数不是 checkpoint 大小。
 
-3. MXFP4 为什么是模型与部署联合设计，而不只是上线后的压缩？
+3. 128-token banded attention 与 dense attention 如何共同提供远程信息路径？
 
-   考察点：量化误差、权重占比和评测条件。
+   考察点：单层可见范围、层间传播与上下文质量边界。
 
-   回答框架：MoE 专家权重占比很高，post-training MXFP4 直接改变 checkpoint、显存和单卡可运行边界；官方评测也绑定该量化条件。应同时记录 scale、kernel、误差、通信和 batch 行为，不能用 BF16 结果替换发布方 MXFP4 结论。
+   回答框架：banded 层只直接读取窗口内的因果历史，dense 层让每个 query 访问更早的因果前缀；层间表示可以传播远处信息，但这不保证任务级检索正确。131,072 的位置范围也不等于有效上下文质量。
 
-4. Harmony 与普通 ChatML 模板的差异是什么？
+4. 4.25 bits/parameter 是否代表 GPT-OSS 所有权重都是 4.25 bit？
 
-   考察点：训练接口与输出协议。
+   考察点：MXFP4 量化范围。
 
-   回答框架：Harmony 不只是分隔符，它规定角色层级、channel、recipient、工具 namespace、参数和 structured outputs，并提供可逆渲染/解析。历史 assistant reasoning trace 还要按模型卡要求处理，不能无条件回灌全部隐藏推理。
+   回答框架：不是。模型卡把该数字用于 MoE 权重，并说明其占总参数 90% 以上；不能套到全部权重或激活，也不能由格式字段单独推出误差、吞吐或延迟。
 
-5. `Reasoning: high` 是第三个 gpt-oss checkpoint 吗？
+5. Harmony 的 `end`、`return` 和 `call` 分别表示什么？
 
-   考察点：模型身份与运行时配置归并。
+   考察点：消息边界、采样完成与控制交接。
 
-   回答框架：不是。同一权重支持 low/medium/high variable-effort reasoning，档位改变 test-time compute、CoT 长度、延迟和成本。实验必须固定 revision、工具、sampling、最大输出和 verifier，不能把 effort 行计成独立基础模型。
+   回答框架：`end` 结束一条消息，`return` 停止本次 assistant 采样，`call` 停止采样并请求工具处理。`call` 仍只是模型输出的协议标记，工具是否被授权和执行由宿主决定。
 
-6. gpt-oss 输出了 function call，为什么还不能说工具已经执行？
+6. `Reasoning: high` 会创建新的 GPT-OSS checkpoint 吗？
 
-   考察点：模型—协议—宿主—执行器边界。
+   考察点：模型身份与 effort 条件。
 
-   回答框架：模型只提出符合 Harmony 的调用。宿主仍要校验 schema、权限、审批、沙箱、超时、重试、结果回灌和副作用回执；最终 artifact 还需要测试或 verifier 证明。
-
-7. 为什么本轮不记录 gpt-oss 的 DataCurve Pass@1？
-
-   考察点：精确榜单行与评测归因。
-
-   回答框架：当前 DataCurve 没有 `mini_swe_agent_gpt_oss_120b_*` 或 `20b_*` 精确行。不能迁移 GPT-5.3 Codex、GPT-5.5 或其他 OpenAI 模型的结果；Artificial Analysis 指数也不能和其他 harness 的 Pass@1 拼成裸能力。
-
-8. 开放权重会怎样改变安全责任？
-
-   考察点：model card 安全评估与下游治理。
-
-   回答框架：权重发布后可被下游微调、复制和改变拒答行为，发布方无法统一撤回每个副本。部署方必须单独治理微调数据、工具权限、网络/文件沙箱、输出过滤、审计和 incident response，不能把发布方安全评估当作所有下游系统保证。
-
-9. 为什么 gpt-oss provider 不能只返回最终答案？
-
-   考察点：raw CoT、工具循环与状态回放。
-
-   回答框架：tool call 可能发生在 CoT 内部，下一次 sampling 需要 raw CoT、tool call 和 tool result 才能延续状态。Responses 应用 `reasoning.content[].reasoning_text` 和对应的 delta/done 事件承载它；raw CoT 默认不展示给用户，只在受控链路中保存和回放。
-
-10. 如何验证一个 gpt-oss provider 的实现是否真的兼容？
-
-    考察点：协议 smoke test 与模型质量评测的分层。
-
-    回答框架：先固定 Harmony 渲染、Responses/Chat Completions API shape、schema、tool call/result、streaming、取消和重试，运行官方 `compatibility-test`；再运行 AIME/GPQA/HealthBench eval。0 invalid requests 且 `pass@k`/`pass^k` 超过 90% 只是强信号，不等于 kernel、MXFP4、MoE dispatch、硬件 profiling 或生产 acceptance 已通过。
-
-11. raw CoT 为什么不能直接展示给终端用户？
-
-    考察点：推理可观测性与安全边界。
-
-    回答框架：raw CoT 可能含有害内容或 developer instruction，应该与可展示的 summary 分离；产品展示经过审查的 summary，raw CoT 只进入受控调试/解释性研究/状态回放链路，并按 item id、index 和 turn lineage 做去重与审计。
+   回答框架：不会。它是在输入中指定的 effort 条件。模型卡在 AIME 2025 与 GPQA Diamond 报告特定测试下的长度—准确率关系，但没有定义固定 token 配额或跨任务收益保证。
 
 ## 2026-09 Claude Opus 4.6：adaptive thinking、Compaction 与 Tool Search
 
@@ -5320,6 +5313,8 @@
 8. vLLM recipe 已经公开，为什么仍不能说 K3 已经完成生产部署闭环？答：PyPI vLLM 0.29.0 与 v0.29.0 source 已有 K3 实现入口，但 recipe 仍依赖 K3-enabled nightly、特定 CUDA/driver；目标硬件 profiling、完整权重加载、双状态恢复和线上 tool-call acceptance 仍未证实。部署还必须验证 schema、权限、retry、幂等和 artifact。
 9. K3 偶发生成 parser 不期望的 tool-call 格式时，应该由谁负责修复？答：模型输出是结构化提案；宿主 parser/schema 层负责兼容与拒绝，权限层负责授权，executor 负责副作用，verifier 负责结果和 artifact。不能把 parser 失败率直接写成模型推理能力分数，也不能无校验执行。
 
+架构题 1—3、5 的教材入口：[第二十一册第 88 章](book-21-transformer-architecture-evolution/chapters/88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)；protocol 与 harness 题见第十七册相关章节。
+
 ## 2026-09 Kimi K3：固定 manifest 与双状态 cache
 
 1. 为什么固定 `model.safetensors.index.json` 仍不能说 K3 权重已经加载？
@@ -5342,31 +5337,31 @@
 5. Qwen 官方的 million-agent RL environments 对面试有什么启发？答：应追问 rollout、环境并发、verifier、轨迹 freshness、policy version、异步 learner 和失败重试；“million-agent”是发布方规模声明，不是完整 RL recipe。
 6. `--language-model-only` 改变了什么？答：跳过 vision encoder，释放显存给 KV cache，是同一 checkpoint 的 serving mode，不是新的模型；多模态与 text-only 模式要分别记录输入、缓存和 SLO。
 
-## 2026-09 GLM-5：DSA、slime 与 Agentic Engineering
+## 2026-09 GLM-5：MoE、MLA 与 DSA 架构（第二十一册第 89 章）
 
-1. GLM-5 的 `744B total / 40B active` 应如何进入容量和延迟分析？
+1. GLM-5 报告正文写 80 层、附录列 3 个 dense 加 75 个 MoE 层、固定配置写 78 层，面试时应怎样回答？
 
-   回答框架：total 是总权重容量，active 是每 token 主要激活路径的发布方口径；还要单独计 resident expert weights、router/shared expert、dispatch/combine、KV/indexer cache、workspace 和并发。active 参数不能直接换算显存、TTFT 或 p99。
+   回答框架：分别报告来源位置和计数，不用单列的 MTP layer 擅自解释差异。现有公开材料未对齐这三个数，应保留为未解决的口径冲突。
 
-2. `index_topk=2048` 是否等于每个 query 最终只看 2048 个 token？
+2. `744B total / 40B active` 与 256 routed experts、top-8、1 shared expert 能告诉我们什么？
 
-   回答框架：只能确认公开配置的 top-k 字段。indexer、因果 mask、尾部保留、层布局、gather、batch 和 kernel 可能改变最终可见路径；应测 index recall、最终 evidence recall、needle retrieval 和端到端任务成功率。
+   回答框架：它们描述总参数、每 token 激活口径和公开路由宽度；不能直接换算常驻显存、dispatch 通信、负载均衡或延迟。还要补权重分片/dtype、共享分支、缓存、workspace 与并发账本。
 
-3. DSA 为什么要把收益拆成 indexer、main attention 和 recall 三本账？
+3. 为什么不能把 `kv_lora_rank=512` 直接说成完整的每 token KV cache 大小？
 
-   回答框架：主 attention 的候选访问减少了，但 indexer 需要打分、选择、存储和搬运；漏掉关键历史会导致任务失败。理论 FLOPs 下降不等于端到端成本或质量无损。
+   回答框架：GLM-5 报告称 576 维 latent KV-cache，配置给出 512 维 KV latent 与 64 维 RoPE 子空间；实际字节数仍依赖 dtype、层数/口径、indexer 状态、对齐和运行时布局。
 
-4. `slime` 异步 rollout/trainer 解耦最容易引入什么问题？
+4. DSA 的 indexer score、top-k 候选与主 attention 权重分别做什么？
 
-   回答框架：policy lag、sample freshness、verifier 队列、奖励延迟、重复工具副作用和 checkpoint/schema 版本不一致。报告 rollout tokens/s 时还要报告 stale ratio、有效样本率、失败重试和任务成功率。
+   回答框架：indexer 为因果可见历史位置打分，top-k 决定可读候选；主 attention 再在候选内按自己的 query-key 内容关系计算权重。筛选分数不是概率或最终 attention 权重，漏掉的证据无法由候选内加权补回。
 
-5. Agentic Engineering 与普通 coding Agent 的完成条件有什么区别？
+5. DSA 为什么不能只用 $O(Lk)$ 描述整条注意力路径？
 
-   回答框架：前者把规划、编辑、执行、观察、测试、诊断、修复和 artifact 验收放进闭环；宿主 verifier 独立检查权限、真实回执、测试和 artifact digest，模型说“完成”不是最终证据。
+   回答框架：$O(Lk)$ 描述稀疏主 attention 的核心项；indexer 对 query 与历史位置的打分仍可达序列级 $O(L^2)$，还需计 Top-k、gather、索引缓存与召回。理论量级不等于硬件加速或质量无损。
 
-6. 为什么 GLM-5 当前不能称为两个排行榜的 Agent 双榜闭环？
+6. GLM-5 的 dense warm-up / sparse adaptation 数字能否与 DeepSeek-V3.2 的 DSA recipe 合并？
 
-   回答框架：Artificial Analysis 有精确 GLM-5 配置，但 DataCurve 当前没有精确 `mini_swe_agent_glm_5_*` 行。GLM-5.2/5.3 的结果绑定不同 checkpoint、effort、harness、工具和环境，不能迁移。
+   回答框架：不能。两份报告各自支持对应模型的作者披露；GLM-5 报告给出 1,000-step warm-up、20B-token sparse adaptation 等部分字段，但没有完整公开 loss、数据组成、实现和复现条件。
 
 ## 2026-09 Gemini 3.5 Flash-Lite：低成本推理与视频 Agent
 
@@ -5394,73 +5389,51 @@
 
    不能。Google Model Card 的 SWE-Bench Pro、Terminal-Bench、OSWorld 和 GDM-MRCR 绑定发布方评测设置；AA 是第三方 Intelligence Index，DataCurve 绑定 `mini-swe-agent`、工具、仓库、verifier 和 runs。Lite 当前没有精确 DataCurve Agent 行，不得迁移 3.5 Flash 或 3.6 Flash 的结果。
 
-## 2026-09 Kimi K2.6：架构、Agent Swarm 与供应商验收
+## 2026-11 Kimi K2.6：MoE/MLA、MoonViT 与系统证据边界
 
-1. Kimi K2.6 的 `1T total / 32B active` 如何用于显存和延迟分析？
+1. Kimi K2.6 的 1T total / 32B active 能否直接告诉我们需要多少显存？
 
-   回答框架：total 是专家与共享权重的容量账，active 是每 token 的主要计算路径；还要加入 resident weights、router/shared expert、dispatch/combine、MLA cache、媒体 token、工具状态、workspace 和并发余量。不能把 32B 当作完整 serving 显存，也不能由 active 直接推出 p99。
+   不能。它们分别是总容量与模型卡给出的激活参数规模，不能替代 resident weights、attention/cache、专家分发、媒体输入、workspace 和并发余量。延迟也取决于后端、硬件、请求长度和负载，不能从 32B 推出 p99。
 
-2. `q_lora_rank=1536`、`kv_lora_rank=512` 和 MLA 对长上下文 serving 有什么影响？
+2. K2.6 模型卡没有完整视觉架构图，怎样解释 K2.6 的图像/视频路径？
 
-   回答框架：它们支持低秩 latent/cache 的工程讨论，但不能单独还原生产 kernel。应同时测 latent/position cache、top-k expert dispatch、gather buffer、工具/视觉 token、TTFT、TPOT、cache bytes 和有效召回。
+   模型卡明确称 K2.6 与 K2.5 使用相同架构；K2.5 报告将视觉路径说明为 MoonViT-3D、MLP projector 和 K2 MoE 语言主干。把该路径用于解释 K2.6 是有来源的跨版本重建，不是 K2.6 独立报告重新披露；K2.5 的训练阶段、数据量和评测不能自动迁移。
 
-3. K2.6 的 300 sub-agents 是不是 300 个 MoE experts？
+3. “最多四帧组成时空块”和“四倍时间压缩”表示什么？
 
-   不是。384 routed experts/top-8 是模型内部路由；300 sub-agents 是 Agent harness 创建的外部运行实例，拥有独立上下文、权限、预算、workspace 和生命周期。博客中的 4,000 coordinated steps 也不是 4,000 个推理 token。
+   K2.5 报告描述最多四个连续帧共同进入 MoonViT-3D 的时空表示，projector 前 temporal pooling 对时间维作四倍压缩。四帧分组与四倍时间压缩是相关但不同的描述；它不等于整个视频长度、所有视觉 token 或 API token 预算统一缩小四倍。
 
-4. `preserve_thinking`/`reasoning_content` 的工程价值是什么？
+4. 300 个 sub-agent 是不是 300 个 MoE expert？
 
-   它们用于跨轮和多步工具调用的状态回放，必须连同工具 schema、tool call/result、权限和执行回执管理；不能把它简化为任意拼接隐藏 chain-of-thought，也不能让模型输出直接获得执行权限。
+   不是。384/top-8 是 Transformer 层内逐 token 的专家选择；sub-agent 是 harness 在任务级调度的外部运行实例。模型卡称 K2.6 有 300 个 sub-agent 和 4,000 个 coordinated steps；帮助页还写有超过 4,000 次 tool calls、后文另称最多 4,000 steps，并说现行 Swarm 由 K3 驱动。页面未定义 steps 与 tool calls 是否严格对应，应保留来源原词，不自行合并为同一计数。
 
-5. Kimi Vendor Verifier 为什么不是普通 benchmark？
+5. KVV 通过能证明模型架构或所有供应商推理实现正确吗？
 
-   它把 API 参数、视觉预处理、长输出 KV/量化、ToolCall schema 和 Agent sandbox 分层检查，目标是区分模型能力缺陷与推理实现偏差。KVV 结果属于部署/harness 验收，不是 K2.6 裸模型分数。
+   不能。它只支持指定模型 revision、环境和检查项下的有限验收结果。参数、视觉预处理、长输出、工具 schema 和 sandbox 失败需要分层定位；更换精度、后端、硬件或负载后仍需相应测试。
 
-6. 为什么 K2.6 仍可称为资料级闭环而不是评测闭环？
+6. native INT4 是不是表示所有 K2.6 权重都以 4-bit 存储？
 
-   因为 AA 有精确条目，官方模型卡、配置、博客和部署/验收资料齐全；但 DataCurve 没有精确行，所以没有 K2.6 的精确 Agent 评测，不能迁移 K2.7 Code/K3 的结果。
+   不能这样推断。它是模型卡对量化路线的描述，不表示每个模块都采用相同精度，也不包含 scales、packing、loader、KV/cache 和运行时工作区的完整资源口径。量化和 serving 细节应按固定 revision 与实现核验。
 
-## 2026-09 Kimi K2.7 Code：MoE/MLA、工具状态与多模态 coding
+## 2026-11 Kimi K2.7 Code：MoE/MLA、INT4 与编码评测证据
 
-1. **问：Kimi K2.7 Code 的 1T total / 32B active 能直接告诉我们需要多少 GPU 显存吗？**
-   **答：** 不能。1T 是模型总权重容量，32B 是每 token 的主要激活计算路径；显存还取决于专家权重分片/offload、shared expert、attention、量化忽略模块、MLA cache、workspace、并发和 allocator。active parameters 不是 resident-weight 数。
+1. **问：K2.7 的 “built upon K2.6” 和 “same architecture as K2.5/K2.6” 能证明什么？**
+   **答：** 它们是模型卡与部署指南中的发布方表述；K2.7 config 的主要 MoE/MLA 字段也与 K2.6 相符，因此可以说公开证据支持家族架构延续。它们不能证明 checkpoint 权重、训练数据、后训练流程、路由行为或 runtime 完全相同。
 
-2. **问：模型卡称 native INT4，是否可以把 1T 参数乘 0.5 byte 当作权重文件和显存？**
-   **答：** 只能作为“假设所有参数都紧密 4-bit 打包”的原始字节量级下界，约 465.7 GiB。固定配置列有 attention、shared experts、部分 MLP、lm head、vision tower 和 projector 等忽略量化模块；还需计入 scales、packing/alignment、loader 与 runtime 开销。
+2. **问：1T total / 32B active、384 routed experts、top-8 和 1 shared 能告诉我们什么？**
+   **答：** 这些字段描述总容量、模型卡所称的激活参数规模和每 token 的稀疏专家结构；它们不能直接给出驻留权重、跨设备通信、完整 FLOPs、显存或延迟。实际 MoE 层还涉及 router、shared path、dispatch/combine 和设备布局，公开配置未提供完整执行轨迹。
 
-3. **问：官方写 256K context，为什么 API 默认 max_tokens 只有 32,768？**
-   **答：** 前者是请求上下文窗口，后者是该 API 的默认生成上限，不能混为输入长度、最大输出或有效记忆。超过默认值是否允许还要按当前服务接口/账户限制核验，不能仅由 256K 推导。
+3. **问：kv_lora_rank=512 和 qk_rope_head_dim=64 能直接换算成每 token 的 KV cache 字节数吗？**
+   **答：** 不能。它们是 MLA 的配置维度，可与低秩 KV 表示和位置子空间联系起来；实际缓存还取决于 runtime 保存哪些张量、dtype、布局、分页/对齐、层实现和并发。通用 MLA 机制可引用 DeepSeek-V2，不能把该论文的实测比例移植到 K2.7。
 
-4. **问：K2.7 Code 的 thinking、temperature 和工具参数可以自由调吗？**
-   **答：** 官方快速开始称 thinking 默认启用且不支持关闭；temperature 固定 1.0、top_p 0.95、n 1、presence/frequency penalty 0；tool_choice 只允许 auto/none。这些是当前 API 合同，不是训练 recipe 或内部解码算法。
+4. **问：配置中有 4-bit、group_size=32，是否意味着所有权重和运算都是 INT4？**
+   **答：** 不是。配置把打包量化目标指向 Linear，并列出 self-attention、shared experts 等 ignore patterns；另有 BF16 dtype 字段。应分别说明权重编码 schema、被排除的参数模式和 runtime 计算精度，不能从这些字段单独推导文件大小、显存或 kernel 行为。
 
-5. **问：为什么多轮工具调用要回传 reasoning_content？**
-   **答：** 官方建议保留 assistant 消息中的 reasoning_content，以改善多步调用连续性；遗漏通常不报错。它只是协议状态，不是持久记忆，也不能替代宿主保存的授权决定、工具调用 ID、执行回执、幂等键和 verifier。
+5. **问：Kimi Code Bench v2、Program Bench、MLS Bench Lite 的 K2.7 分数如何解读？**
+   **答：** 应随分数保留模型卡条件：Kimi Code CLI、thinking 开启、temperature 1.0、top-p 0.95、262,144-token context，且分数取三次运行平均。这是发布方的任务结果，不是 MoE、MLA 或 INT4 的消融，也不能单独解释提升来自哪个训练或系统因素。
 
-6. **问：视频理解工具循环中，模型怎么读取本机文件？**
-   **答：** 它不会直接读取。宿主先授权并用 ffprobe/ffmpeg 检查、裁剪视频，再将片段以文档允许的多模态格式回传。关键帧数量和分辨率影响动态 token；输入上限、base64/文件上传、时间片段和工具权限都要作为 trace 记录。
-
-7. **问：Kimi K2.7 Code Highspeed 是否是两个榜单之外的新模型？**
-   **答：** 当前 Kimi API 快速开始明确说 Highspeed 与 K2.7 Code 是同一个模型；因此仅记录为服务/路由变体，不新增 canonical 候选。5–6 倍、180/260 tokens/s 是发布方带场景条件且注明供给有限的声明，不是独立 benchmark。
-
-8. **问：DataCurve 的 K2.7 Code Pass@1/Pass@4 能与 AA Intelligence Index 合成模型排名吗？**
-   **答：** 不能。DataCurve 精确行为 mini-swe-agent 配置的 113 tasks、4 runs 系统结果；AA 是另一套 provider/configuration 评测。工具、环境、成本、输出和 verifier 条件不同，需各自保留分母和测量口径。
-
-9. **问：官方称 thinking tokens 减少约 30%，能否说每个成功修复成本也降 30%？**
-   **答：** 不能。需要同任务、同工具/harness、同 context policy 和同验证标准下测量完整 token、工具轮数、重试、verifier 与通过的 artifact，再比较单位成功成本；单独减少 thinking token 不能推出总成本下降。
-
-10. **问：Kimi K2.7 Code 部署指南报告 8×L20 下 prefill/decode 640.12/24.51 tokens/s，又报告 2×RTX 4090 下 LoRA SFT 44.55 tokens/s，能否据此断言模型部署性能？**
-    **答：** 不能直接外推。推理数绑定 KTransformers+SGLang、8×L20 + 2×Intel 6454S、48 路并发和 RAWINT4/CPU-GPU 专家分工；SFT 数绑定另一套 2×4090 + Intel 8488C 环境，原文还写 `1.97T RAM` 与 `200G swap`，但未解释单位。两者 workload、tokens/s 定义、批次和计时边界不同；独立比较前须补齐 revision、序列分布、有效 token、并发、功耗和计时口径。
-
-11. **问：Kimi K2.7 Code 的 KTransformers RAWINT4 部署已经被上游正式支持了吗？**
-    **答：** 公开资料有覆盖不一致。Kimi 固定版部署指南提供 K2.7 RAWINT4 命令，并称可复用 K2.5/K2.6 的部署方法；但 KTransformers 同一固定提交的 Native Precision 通用矩阵只列 Kimi-K2-Thinking，K2.5 专页也不能替代 K2.7 权重加载验证。因此应记录为“有发布方命令、通用矩阵未列、兼容性未实测”，不能断言支持或不支持。完整权重加载和数值测试才能升级结论。
-
-12. **问：K2.7 serving 用 RAWINT4，是否意味着可用相同权重直接做 LoRA SFT？**
-    **答：** 不能直接推出。K2.7 部署指南的 SFT 数字没有交代精度细节。K2.5 的旧 source-install 教程已注明 `0.7.0.post4` 应改读发布版教程；新配方使用原始 K2.5 权重，YAML 同时指定 RAWINT4 权重后端与 `bf16: true`，并非先把基座转成全 BF16。这证明两类字段可分开配置，但不是 K2.7 专属训练合同。要核对 K2.7 自己的 checkpoint revision、转换、LoRA target modules、optimizer 和有效 token 配置。
-
-13. **问：K2.5 的 LoRA checkpoint 为什么不能直接等同于 SGLang 可加载的 adapter？**
-    **答：** KTransformers `0.7.0.post4` 的 K2.5 发布教程把普通模块 LoRA 和 fused expert LoRA 分开存放，并保留 optimizer 等续训状态；部署前要用转换脚本导出 SGLang adapter。教程的 resume 检查还比较 adapter tensors、optimizer、RNG、scheduler 与恢复后的 loss，不能只看某个 LoRA 文件存在。它是 K2.5 版本化流程，不能自动归因为 K2.7 已验证。
-
+6. **问：thinking token 用量约减少 30%，能否推出延迟或单位成功成本也降低约 30%？**
+   **答：** 不能。当前披露不足以复算全部任务分母，也未控制工具轮数、重试、输出量、验证成功率和 serving 条件；需要同任务、同 harness 与 verifier 下比较完整请求成本，才能讨论单位成功成本变化。
 ## 2026-09 GPT-5.4 mini/nano：小模型路由、Prompt Contract 与 Capability Probe
 
 1. **GPT-5.4 mini/nano 和 GPT-5.4 base 的上下文、评测结果可以直接共用吗？**
@@ -5873,101 +5846,51 @@
 
 ## Qwen3-Omni：Thinker-Talker、AuT 与流式多模态
 
-1. **Q：为什么 Qwen3-Omni 要拆成 Thinker 和 Talker？**
+1. **Q：Qwen3-Omni 的 Instruct、Thinking、Captioner 是三个独立 backbone 吗？**
 
-   **答：** Thinker 负责多模态理解、推理、文本和工具/策略接口；Talker 负责连续语音 token 和 waveform。Talker 还使用音频/视觉多模态特征，因此 Thinker 链路可以插入 RAG、function calling、安全策略和 verifier，而不是先把全部信息压成文本再做 TTS。
+   **答：** 不是。固定版本 README 将 Instruct 描述为含 Thinker 与 Talker、Thinking 仅含 Thinker、Captioner 则由 Instruct 下游微调并面向音频描述。它们是相关 artifact，不是三个互不相关的基础架构；RAG、工具执行和安全过滤也不因此成为模型内置组件。
 
-2. **Q：AuT 的 12.5 Hz 和约 80 ms 代表什么？**
+2. **Q：AuT 的 12.5 Hz 和约 80 ms 说明什么，不能说明什么？**
 
-   **答：** 它是音频 token 的时间粒度，约为 `1 / 12.5 = 80 ms`；不等于端到端首包延迟。音频解码、encoder、Thinker prefill、工具/安全门禁、Talker、Code2Wav、网络和播放缓冲都要单独计入。
+   **答：** 它表示输入音频表示的时间粒度：每秒约 12.5 个位置，即每个位置约覆盖 80 ms 音频。它不是编码器运行耗时，也不能推导端到端首包延迟；首包还涉及 Thinker、Talker、Code2Wav 和宿主/传输路径。
 
-3. **Q：TM-RoPE 相比普通 RoPE 解决了什么问题？**
+3. **Q：TM-RoPE 如何表示音频、图像和视频的位置？**
 
-   **答：** TM-RoPE 把 temporal、height、width 分开，并按真实 timestamp 将音频/视频对齐到约 80 ms 时间轴。它解决跨媒体位置表示，不自动解决跨 chunk 状态恢复、长视频检索、丢帧和网络乱序。
+   **答：** 它把位置轴拆成 temporal、height、width：文本三轴位置相同，静态图像固定 temporal ID 并用行列位置表示空间，视频帧依据 timestamp 调整 temporal ID，音频使用带时间信息的位置。报告没有披露一个可通用复写的毫秒取整公式，因此不能把自选的 timestamp rounding 规则说成论文实现。
 
-4. **Q：Talker 中的 MTP 如何降低生成延迟？**
+4. **Q：为什么不能把 Talker 的文本条件简化成“直接读取 Thinker hidden state”？**
 
-   **答：** 第一个 codebook 走自回归路径，剩余 residual codebooks 由 MTP 预测，减少码本维度的串行深度。是否提升端到端实时率仍要测 code rate、后端 kernel、Code2Wav、packet 拼接和质量/接受率。
+   **答：** 报告 2.1 说 Talker 不消费 Thinker 的高层文本表示，2.4 提到历史文本 token 和当前流式文本，2.5 与 Figure 2 又概括为 Thinker 高层表示进入 Talker。应区分离散文本 token、流式文本和 hidden representation，并把具体 tensor-level interface 留作未披露项。
 
-5. **Q：报告中的 audio/video first packet `234/547 ms` 能否直接作为线上 SLO？**
+5. **Q：Talker 的第一码本、MTP 和 Code2Wav 分别做什么？**
 
-   **答：** 不能。它们是论文/发布方口径数字；线上必须固定媒体、并发、后端、GPU、网络、工具、缓存、取消和播放缓冲后测 p50/p95/p99。
+   **答：** Talker 沿时间逐帧自回归预测第零码本；报告把 MTP 描述为 fixed-step 自回归 dense Transformer，用于预测当前帧的残差码本；Code2Wav 因果解码器再利用左侧上下文增量生成波形。不能由 MTP 名称推断残差码本一次性全并行，也不能由结构描述推出端到端加速比。
 
-6. **Q：Qwen3-Omni 当前有 DataCurve DeepSWE 成绩吗？**
+6. **Q：Qwen3-Omni v1 报告没有披露哪些实现细节？**
 
-   **答：** 当前快照没有精确 `mini_swe_agent_qwen3_omni_*` 行，所以不能迁移其他 Qwen 的 Pass@1、成本、输出 token 或 Agent steps。它是 AA 单榜内容专题闭环，不是双榜 Agent 评测闭环。
+   **答：** 公开资料未给出所有层维度、完整专家/路由配置或可调和 Talker 文本通路各段措辞的张量级接口。参数表和示意图能支持组件级架构解释，不能据此补写未公开的实现细节。2026 年的 Qwen3.8-Omni-Flash 是另一模型报告，应单独审阅。
 
-7. **Q：为什么“仓库能运行”不等于“vLLM 已支持 Qwen3-Omni 语音输出”？**
+## Qwen3-VL：Interleaved-MRoPE、DeepStack 与视频时间戳
 
-   **答：** 官方 README 当前说明 vLLM 主要支持 Thinker，Instruct 音频输出仍在实现推进中。模型加载、音频预处理、Talker 多码本、Code2Wav、streaming、取消恢复和目标硬件 acceptance 是不同 gate。
+1. **问：为什么图像或视频的视觉 token 不能只用展平后的序列编号？**
 
-8. **Q：Qwen3-Omni Talker 的语音生成训练怎样从基础映射走到音色控制？**
+   **答：** 展平能保留 token 先后，却不直接表示两个 patch 是同一行相邻、上下相邻还是来自不同帧。MRoPE 用 temporal、height、width 三轴补充时空坐标；它提供位置关系，不承载图像内容本身。
 
-   **答：** 技术报告描述先用带多模态上下文的语音样本建立到 codec 输出的映射，再以高质量数据 continual pretraining、长上下文训练、多语言偏好对 DPO，最后做 speaker fine-tuning。Talker 的第一码本按帧自回归生成，MTP 预测残差码本，Code2Wav 把 codec 帧解码成 waveform。该顺序是发布方披露的模型方案；评估还要拆开可懂度、音色、韵律、音质和首包端点，不能由训练 loss 或 12.5 Hz token rate 单独判定实时质量。
+2. **问：Interleaved-MRoPE 改了什么，为什么不能把整体视频结果都归给它？**
 
-## 2026-09 K2 Horizon 3.7B：dense 对照、训练阶段与 revision
+   **答：** 它保留 t/h/w 坐标，但把三轴对应的旋转维度交错到低频和高频，使每个轴都有多种频率尺度。技术报告没有单独隔离该组件的受控消融，视频表现也同时受数据与其他结构影响，因此不能把整套结果归因于它单独作用。
 
-1. **Q：K2 Horizon 3.7B 是 K2 Horizon MoVA 36B/A4B 的缩小版吗？**
+3. **问：DeepStack 的特征怎样进入语言模型，为什么说 token 长度不变但仍有成本？**
 
-   **答：** 不能这样说。当前 3.7B revision 是 36 层 dense `K2HorizonForCausalLM`，`num_experts=0`、`mova_num_experts=0`；36B 后 45 层才有 MoVA value top-4、FFN top-8 和 shared expert。两者共享 32Q/8KV GQA 与 524K 配置，但 forward 路径和 serving 成本不同。
+   **答：** 报告描述从三个 ViT 中间层取特征，经专用 merger 后加到最初三层 LLM 对应 hidden states。残差注入复用已有序列位置，不把视觉 token 额外串接三遍；专用投影和额外激活仍消耗计算与存储。报告没有列出中间 ViT 层的确切索引。
 
-2. **Q：为什么 3.7B 还会出现 5.06B 参数？**
+4. **问：DeepStack 的消融结果是在什么条件下得到的？**
 
-   **答：** AA 的 3.7B 是目录身份；当前 BF16 权重 index 的字节数和 vLLM recipe 支持约 5.06B 存储参数/含 embedding 的口径。旧 APPENDIX 的 3.78B core/5.06B including embeddings 可以解释为字段拆分，但 `XllmForCausalLM`/FP32 与当前 config 冲突，必须按 revision 分账。
+   **答：** 报告使用内部 15B-A2B LLM，各模型预训练 200B tokens，并直接在验证集评估、没有 post-training。表中 AVG 为 74.7 到 76.0，InfoVQA 为 71.9 到 74.2，OCRB 为 81.0 到 83.6，DocVQA 为 89.5 到 91.1；这组结果不能外推到所有模型和部署条件。
 
-3. **Q：3.7B 的 512K 是把 `max_position_embeddings` 改大就得到的吗？**
+5. **问：视频时间戳和 MRoPE 各自提供什么信息？**
 
-   **答：** 不是。模型卡给出 8K pretraining、32K/128K/512K midtraining 和 512K SFT 的阶段增量；能力还取决于数据 packing、位置分布、激活/通信峰值和长任务评估。配置上限不等于所有 512K 任务稳定，也不等于 sliding-window attention。
-
-4. **Q：RL expert merge 和 36B 的 MoE expert 有什么区别？**
-
-   **答：** 3.7B 的 Math/Code/STEM-Code expert 是 RL 分支和 checkpoint 合并概念，模型卡描述 self-attention ISO merge、其他权重 RAM；36B 的 MoVA/FFN expert 是每次 forward 的动态 token routing。一个是训练/权重处理，一个是运行时计算路径，不能混写。
-
-5. **Q：migration manifest 证明了什么？**
-
-   **答：** 它证明 `k2_aurora -> k2_horizon` 的 artifact copy、BF16、36 shards/327 tensors 和 `weights_reencoded=false`。它不证明重新训练、所有 backend 行为等价或工具调用已经验收；tokenizer、chat template、parser、revision 和输出协议仍要回归。
-
-6. **Q：SGLang 的 92% GSM8K 和 DataCurve 的 Agent 分数可以合并吗？**
-
-   **答：** 不可以。SGLang 数字属于 H200 发布方 recipe，AA 是第三方 provider/configuration 测量，DataCurve 当前没有 3.7B 精确行。三者的任务、harness、硬件、verifier 和统计口径不同，必须分账。
-
-## 2026-09 Qwen3-VL：Interleaved-MRoPE、DeepStack 与视觉 Agent
-
-1. **问：Qwen3-VL 的 Interleaved-MRoPE 解决什么问题？**
-
-   **答：** 它仍使用 temporal、height、width 三轴位置，但把三轴对应的 rotary frequency 在低频和高频中交错分配，缓解长视频中的频谱偏置。它不是 1M context 证明，也不是视频检索器；采样率、chunk 和时间轴仍由宿主管理。
-
-2. **问：DeepStack 为什么要把视觉中间层送进语言模型？**
-
-   **答：** 最后视觉层偏高层语义，中间层还保留局部纹理、区域关系和不同深度的结构信息。Qwen3-VL 从 `[8,16,24]` 等中间层提取特征，经专用 merger 后以 residual 注入 LLM 早期层，增强早期跨模态对齐。它不复制三倍视觉 token，但会增加投影、激活和计算成本。
-
-3. **问：Video Timestamp 和 M-RoPE 是否重复？**
-
-   **答：** 不重复。M-RoPE 是模型内部的三轴位置表示；Video Timestamp 把 `<3.0 seconds>` 等可读绝对时间写入视频 patch 上下文。一个表示位置关系，一个提供可引用时间证据；两者都不能替代媒体采样、丢帧检测和回放 manifest。
-
-4. **问：为什么 visual Agent 需要 tool-calling reward？**
-
-   **答：** 只奖励最终答案和多轮推理，模型可能固定只调用一次工具、猜答案或走不可恢复捷径。tool-call reward 应约束调用时机、参数和次数与任务复杂度匹配。最终答案正确不等于轨迹高质量，工具调用多也不等于探索更好。
-
-5. **问：Qwen3-VL 的 235B total / 22B active 能直接用于显存估算吗？**
-
-   **答：** 不能。AA 的数字是第三方目录口径；显存还要计 resident experts、KV cache、视觉 embedding、expert placement、通信、workspace 和并发。要用固定 revision、dtype、TP/EP、输入媒体和目标硬件实测。
-
-6. **问：Qwen3-VL 的 262K context 是否意味着任意长视频都能有效理解？**
-
-   **答：** 不是。262K 是 AA/config/论文阶段各自绑定的上下文字段，不保证有效召回。还要控制视频采样、视觉 token 数、时间戳、长视频定位、工具结果和质量—成本曲线，并报告未覆盖证据。
-
-7. **问：Transformers 上游已有 Qwen3-VL 实现，是否等于生产 serving 已完成？**
-
-   **答：** 不等于。还要通过固定 revision 的完整权重加载、processor、视觉数值正确性、M-RoPE/DeepStack/timestamp replay、TP/EP、KV/cache、目标硬件 profiling、GUI/tool 权限和独立 verifier。raw main 快照没有固定 commit 时，也不能当作不可变生产版本。
-
-8. **问：如何公平报告 Qwen3-VL 的 Agent 能力？**
-
-   **答：** 绑定模型 variant/revision、reasoning 配置、工具 schema、权限、任务集、环境、超时、重试、verifier 和统计方法。AA Intelligence Index、论文自报 benchmark、未来 DataCurve 行和本地 GUI/tool 实验分开记账；当前 DataCurve 没有精确 Qwen3-VL 行，不迁移其他 Qwen 结果。
-
-9. **问：Qwen3-VL 的 S0—S3 阶段为什么逐渐增加可训练范围和上下文？**
-
-   **答：** 报告先用 S0 冻结视觉 encoder 与 LLM、只训练 merger 做基础对齐，再在 S1 全参数多模态训练，S2 增加到 32K 并调整长视频/文本数据，S3 用 262K 做长视频和长文档适配。它把桥接、能力混合和长度课程分开观察；这些 token 预算与阶段是 Qwen3-VL 的作者配置。新项目还需固定评测集检查纯文本保持、OCR/grounding 和长视频证据召回，不能把四个阶段照搬成通用配方。
+   **答：** MRoPE 在注意力位置表示中提供时间和空间坐标；timestamp 文本则在 temporal patch 前显式给出可读时刻，例如 &lt;3.0 seconds&gt;。它们互补，但都不能补回未采样帧或保证时间定位正确。
 
 ## 2026-09 Qwen3.7 Plus：交互式混合 Agent 与托管合同
 
@@ -6303,32 +6226,26 @@
 
 ## Qwen3.5-Omni：ARIA、AuT 时间对齐与流式语音
 
-1. **问：ARIA 解决什么问题？**
-   **答：** 它针对 text tokenizer 和 speech codec token 速率不一致导致的双流失配。ARIA 把文本/语音 token 合成单个交错序列，并要求任意生成前缀的累计 speech:text token 比率不超过样本级全局比率；因此不是固定每 N 个文本 token 插一个 speech token，也不是 MFA 离线对齐。
+1. **问：Thinker 和 Talker 各自处理什么？报告对它们的结构披露到哪里？**
+   **答：** Thinker 处理文本、音频、图像和视频表示并生成文本；Talker 根据文本与多模态上下文生成流式语音。报告称两者均为 Hybrid MoE，但没有在 Omni 专题里给出完整层排布和专家路由细节。
 
-2. **问：Qwen3.5-Omni 为什么保留 TM-RoPE 还插入秒级文本 timestamp？**
-   **答：** 长视频以绝对时间映射 temporal ID 会使视觉 patch 的 ID 过稀；秒数文本时间码提供显式、可读的锚点。音频 timestamp 按随机间隔插入，audio/video temporal ID 对齐到约 160 ms 粒度。它改善时间表示，不等于保证长视频事件检索正确。
+2. **问：AuT 的 6.25 Hz 和 160 ms 表示什么？它与前代有什么差异？**
+   **答：** 报告描述 AuT 用四个 Conv2D 块总计下采样 16 倍，再经 self-attention 得到每秒约 6.25 个表示位置，即每个位置约对应 160 ms 音频。Qwen3-Omni v1 报告的是 12.5 Hz/约 80 ms。两组数字是编码表示粒度，不是首包延迟；动态 attention window 用来兼顾实时 prefill-cache 和离线理解，完整窗口日程未披露。
 
-3. **问：AuT 的 6.25 Hz 是否意味着 160 ms 首包延迟？**
-   **答：** 否。它表示每个编码时间步约 160 ms；首包还要经过 encoder chunk、队列、Thinker prefill、Talker、MTP residual codes、codec、网络和播放器缓冲。
+3. **问：为什么 TM-RoPE 之外还加入秒数文本 timestamp？**
+   **答：** 长视频直接用绝对时间构造 temporal ID 会让视觉 patch 的 ID 过稀；秒数文本提供可读的绝对时间锚点。音频 temporal ID 约每 160 ms 一个位置，视频 ID 按帧实际 timestamp 动态调整到相同分辨率。报告没有给通用 timestamp-to-ID 取整公式，时间戳也不保证事件定位正确。
 
-4. **问：ARIA、MTP 和 Code2Wav 分别做什么？**
-   **答：** ARIA 调度单序列中的 text/speech token 比例；MTP 预测 RVQ 帧的 residual codebooks，减少码本预测的串行深度；因果 codec 把 codes 解成 waveform。它们优化对象不同，不能把 MTP 并行直接当成端到端首包收益。
+4. **问：ARIA 的核心前缀约束是什么？**
+   **答：** 文本与语音 token 合成单流交错序列；对任一已生成前缀，累计 speech:text token 比率不得超过相应样本的 item-level global ratio。可以用合成上限逐前缀记账，但教学数值不代表实际语言的训练 ratio 或模型输出。
 
-5. **问：1 亿、4,000 万、2,000 万小时数据能否相加？**
-   **答：** 不能。1 亿小时是摘要中的总体音视频数据口径；4,000 万小时是 AuT audio-text pairs，2,000 万小时以上对应 Talker 多语言语音训练。阶段、配对数据和可能重叠的子集不同，不能推成独立原始时长总和。
+5. **问：ARIA 是固定间隔交错或 MFA 逐词对齐吗？它能保证不漏词吗？**
+   **答：** 都不是。它使用样本级全局比例限制累计语音 token 推进，不要求固定每 N 个文本 token 插语音，也不依赖 MFA-derived 对齐轨迹。报告将减少漏词和错读列为目标效果，但单一比例约束本身不是逐词时间戳或正确性保证；v2 没有单独 ARIA 消融。
 
-6. **问：论文中 Plus 首包 435/651 ms、Flash 235/426 ms 是否证明 Flash 更快？**
-   **答：** 不能仅凭这些数下结论。它们是内部 vLLM、`torch.compile`/CUDA Graph 条件下的发布方数据；作者说明 Plus/Flash 采用不同部署资源和并行策略，不能严格横向对比，也不是本机 p50/p99 或生产 SLO。
+6. **问：ARIA、MTP 和 Code2Wav 的作用对象有什么不同？**
+   **答：** ARIA 管文本/语音 token 在单流中的交错比例；MTP 为当前 RVQ 语音帧预测 residual codebooks；因果 ConvNet Code2Wav 把 codec 表示解码为 waveform。它们分别处理序列节奏、帧内码本和波形解码。
 
-7. **问：Model Studio 的 `qwen3.5-omni-plus` 和 `stream=True` 能证明什么？**
-   **答：** 只确认当时托管 API 示例的模型 ID 和流式调用合同。它不能证明内部架构、榜单 provider 使用相同 revision、API 已具备本文推断的所有状态接口；未做真实 endpoint probe 时，response model、音质和延迟仍是 `unverified`。
-
-8. **问：Qwen3.5-Omni 的榜单成绩是否闭环？**
-   **答：** Artificial Analysis 有 Plus/Flash 页面，属于 AA 单榜专题；当前 DataCurve 没有精确 `mini_swe_agent_qwen3_5_omni_*` 行，因此不能搬用其他 Qwen 的 Agent 分数。论文自报任务也必须与 AA provider 字段和独立复现分开。
-
-9. **问：Thinker 采用的 250K byte-level BPE 词表意味着 prompt 一定少用 10–60% tokens 吗？**
-   **答：** 不意味着。报告将 10–60% 描述为多数语言上的 tokenizer encoding/decoding efficiency 提升，并将词表从 150K 扩至 250K；这不是对每条输入 token 数或端到端延迟的统一降幅，也不是 Omni 专属模块的独立复现。
+7. **问：这章的合成音视频走查能证明模型实际怎样输出吗？**
+   **答：** 不能。走查只把报告已公开的模块关系连接起来；具体画面、答案和比例都是教学设定。报告未公开 timestamp 完整换算、ratio 学习全细节和完整 tensor 接口；训练交第五册，媒体/codec 交第十五册，宿主与 serving 分别交第十七/二十和第六/二十四册。
 
 ## 2026-09 Qwen3.6-27B：GDN Tree-Scan 与 recurrent-state 正确性
 
@@ -6345,10 +6262,10 @@
    **答：** 不是。作者比较 40-turn recurrent-oracle p-rescore 的 argmax flip，并称 tree arm 的差异在观察到的 native numerical flip floor 内。它不等于 full distribution-distance proof；样本相关、request-level bootstrap、更多 seeds 与 B=4 仍未完成。
 
 5. **问：GDN Tree-Scan 是 Qwen3.6 官方能力吗？**
-   **答：** 不是。它是 Zhiyuan Ma 的单作者 arXiv 预印本和其 pinned serving artifact，使用 Qwen3.6-27B-FP8 作为实验模型；不是 Qwen 官方架构披露或通用性能保证，本项目也未独立运行复现。来源与边界见 [PAPERS.md 的 Qwen3.6-27B 条目](PAPERS.md)及[第二十一册第 83 章](book-21-transformer-architecture-evolution/chapters/83-qwen3.8-qsa-gated-residual-n-gram-muon.md)。
+   **答：** 不是。它是 Zhiyuan Ma 的单作者 arXiv 预印本和其 pinned serving artifact，使用 Qwen3.6-27B-FP8 作为实验模型；不是 Qwen 官方架构披露或通用性能保证，本项目也未独立运行复现。来源与边界见 [PAPERS.md 的 Qwen3.6-27B 条目](PAPERS.md)及[Qwen3.6-27B 研究记录](research/model-update-2026-09/qwen3.6-27b-source-notes.md)。
 
 6. **问：官方博客的 SWE-bench Pro 53.5 和 OpenClaw 128K 配置分别能证明什么？**
-   **答：** 53.5 是 Qwen 发布方报告的修订 benchmark 分数；官方说明对部分 SWE-bench Pro 任务作了修订并在修订集上重跑所有基线，仍需附上评测集与 harness 条件，不能当作独立复现。OpenClaw 的 `contextWindow=131072`、`maxTokens=16384` 是客户端示例预算，与模型卡 262,144 native context 不同；它既不改写模型规格，也不证明百炼 endpoint 当前开放完整窗口。来源见 [PAPERS.md](PAPERS.md)及[第二十一册第 83 章](book-21-transformer-architecture-evolution/chapters/83-qwen3.8-qsa-gated-residual-n-gram-muon.md)。
+   **答：** 53.5 是 Qwen 发布方报告的修订 benchmark 分数；官方说明对部分 SWE-bench Pro 任务作了修订并在修订集上重跑所有基线，仍需附上评测集与 harness 条件，不能当作独立复现。OpenClaw 的 `contextWindow=131072`、`maxTokens=16384` 是客户端示例预算，与模型卡 262,144 native context 不同；它既不改写模型规格，也不证明百炼 endpoint 当前开放完整窗口。来源见 [PAPERS.md](PAPERS.md)及[Qwen3.6-27B 研究记录](research/model-update-2026-09/qwen3.6-27b-source-notes.md)。
 
 ## 2026-09 Qwen3.6-35B-A3B：Thinking Preservation 与混合注意力
 
@@ -6365,10 +6282,10 @@
    **答：** 模型卡列 40 层，每四层中三层 Gated DeltaNet、再一层 Gated Attention，且各层接 MoE；总参数 35B、激活约 3B，256 experts 中每 token 选 8 个 routed + 1 shared。不要把 Qwen3.8 Flash-Next 的 QSA、Gated Residual、N-gram 或 Muon 迁移到 Qwen3.6。
 
 5. **问：262K native context、约 1.01M YaRN context 能否直接代表长上下文质量？**
-   **答：** 不能。约 1.01M 是官方 YaRN `factor=4.0` 配置外推，不代表可用 API 上限或该长度的召回质量；官方还提示 static YaRN 可能影响短文本。需按长度测检索质量、TTFT、KV/显存、吞吐和成功成本。来源与配置边界见 [PAPERS.md](PAPERS.md)及[第二十一册第 83 章](book-21-transformer-architecture-evolution/chapters/83-qwen3.8-qsa-gated-residual-n-gram-muon.md)。
+   **答：** 不能。约 1.01M 是官方 YaRN `factor=4.0` 配置外推，不代表可用 API 上限或该长度的召回质量；官方还提示 static YaRN 可能影响短文本。需按长度测检索质量、TTFT、KV/显存、吞吐和成功成本。来源与配置边界见 [PAPERS.md](PAPERS.md)及[Qwen3.6-35B-A3B 研究记录](research/model-update-2026-09/qwen3.6-35b-a3b-source-notes.md)。
 
 6. **问：Qwen 官方博客中的 TAU3-Bench、VITA-Bench 和 MCPMark 数字为什么必须连同 evaluator/harness 记录？**
-   **答：** 因为测量对象并非只有被测模型：TAU3 使用 GPT-5.2 low-reasoning user model 与默认 BM25；VITA 将 judge 从已不可用的 Claude 3.7 Sonnet 换成 Claude 4 Sonnet；MCPMark 固定 GitHub MCP v0.30.3，并将 Playwright 响应截断到 32K tokens。版本或 evaluator 改变时必须检查任务和基线是否同步重跑；这些名字是评测依赖，不是本项目新增的模型候选。来源：[PAPERS.md](PAPERS.md)及[第二十一册第 83 章](book-21-transformer-architecture-evolution/chapters/83-qwen3.8-qsa-gated-residual-n-gram-muon.md)。
+   **答：** 因为测量对象并非只有被测模型：TAU3 使用 GPT-5.2 low-reasoning user model 与默认 BM25；VITA 将 judge 从已不可用的 Claude 3.7 Sonnet 换成 Claude 4 Sonnet；MCPMark 固定 GitHub MCP v0.30.3，并将 Playwright 响应截断到 32K tokens。版本或 evaluator 改变时必须检查任务和基线是否同步重跑；这些名字是评测依赖，不是本项目新增的模型候选。来源：[PAPERS.md](PAPERS.md)及[Qwen3.6-35B-A3B 研究记录](research/model-update-2026-09/qwen3.6-35b-a3b-source-notes.md)。
 
 7. **问：官方发布博客为什么把 Qwen3.6-35B-A3B 称作 `qwen3.6-flash`？这是另一个榜单模型吗？**
    **答：** 不是。博客把它写作同一开源 35B-A3B checkpoint 的百炼 API 名称/alias；没有对应的独立 canonical 锚点时，不应新增模型记录。博客 OpenClaw 示例的 128K context/16K output 是客户端预算，不能改写模型卡的 262,144 native context，也不能替代真实 endpoint probe。
@@ -6416,7 +6333,7 @@
 5. **问：如何评价论文的证据强度？**
    **答：** 它是 arXiv v1、页面评论标为 “Qwen Technical Report”，其中结果仍是作者报告。本地没有独立复现；作者注明 one training run / one evaluation seed。reference replay 审计只覆盖 8/11 个机制家族，剩余家族有可计算参考值但没有相同 replay driver。外部电商实验每臂五次，不能直接推出普遍能力优势；作者报告训练 checkpoint 在该设置下均值高于 Qwen3.7-Max，但 TravelBench 均值仍低于 Max 对照。
 
-证据入口：[arXiv:2609.27321v1](https://arxiv.org/abs/2609.27321v1)；教材：[第二十册第 19 章](book-20-agent-harness-runtime/chapters/19-harness-aware-evaluation.md)及[第二十一册第 83 章](book-21-transformer-architecture-evolution/chapters/83-qwen3.8-qsa-gated-residual-n-gram-muon.md)。
+证据入口：[arXiv:2609.27321v1](https://arxiv.org/abs/2609.27321v1)；教材：[第二十册第 19 章](book-20-agent-harness-runtime/chapters/19-harness-aware-evaluation.md)。Qwen3.6-35B-A3B 不是第二十一册第 83 章的正文对象。
 
 ## 2026-09 Claude Opus 4.8：Dynamic Workflows 与多 Agent 评测
 
@@ -6467,7 +6384,7 @@
 3. **问：怎样区分 K3 的 ROCm recipe、stable 支持和 benchmark 证据？**
    **答：** vLLM `v0.30.0` stable 与 MI355X nightly recipe 不是同一部署路径；SiTUv2 a4w4 还依赖匹配的 vLLM/AITER 与权重布局开关。InferenceX 的 synthetic acceptance sweep 注入 golden 接受长度并跳过 target verification，只能测该假设下吞吐；真实正确性与 acceptance 必须走 block verification 并由任务 verifier 判定。
 
-依据：[第十七册第 15 章](book-17-agent-tool-use/chapters/15-kimi-k3发布证据与长任务harness.md)、[第二十一册第 88 章](book-21-transformer-architecture-evolution/chapters/88-kimi-k3-kda-stable-latentmoe与百万token-agent.md)和[第二十四册第 32 章](book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)。
+依据：[第十七册第 15 章](book-17-agent-tool-use/chapters/15-kimi-k3发布证据与长任务harness.md)和[第二十四册第 32 章](book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)。
 
 ## 2026-09 DeepSeek V4 family：mixed-precision MegaMoE fusion
 
@@ -6502,15 +6419,16 @@
 5. **问：为什么 DFlash block size 变大不必然带来端到端加速？**
    **答：** 更大的 block 可能提高平均接受长度，却增加 draft/verify 的工作、临时状态、graph 上界和拒绝回滚成本；端到端吞吐由 `T_draft`、`T_verify`、acceptance、backend、batch/concurrency 与请求长度共同决定。必须绑定 target revision、draft revision、硬件和真实 verifier 比较。
 
-依据：[DFlash 论文](https://arxiv.org/abs/2602.06036)；[Kimi K3 DFlash model card](https://huggingface.co/modal-labs/Kimi-K3-DFlash)；[SGLang PR #40794](https://github.com/sgl-project/sglang/pull/40794)；[第二十一册第 88.26 节](book-21-transformer-architecture-evolution/chapters/88-kimi-k3-kda-stable-latentmoe与百万token-agent.md#8826-dflash把-k3-的-target-features-变成并行-draft)。
+依据：[DFlash 论文](https://arxiv.org/abs/2602.06036)；[Kimi K3 DFlash model card](https://huggingface.co/modal-labs/Kimi-K3-DFlash)；[SGLang PR #40794](https://github.com/sgl-project/sglang/pull/40794)；[第二十四册第 31 章](book-24-llm-inference-engine/chapters/31-speculative-decoding在sglang中的角色.md)。
 
-## 2026-10 Gemini 4 Argon：长程推理与网络安全发布方证据
+## 第二十一册第 95 章：Gemini 4 Argon 架构披露与证据边界
 
-1. **问：1M 输出上限是否等于 1M context？** **答：** 不能。Google 文章只明确输出 token limit 从 64K 提升到 1M；输入窗口、截断、缓存和 API schema 仍未公开核验。
-2. **问：DeepSWE v1.1 的 77.9% 能否写成裸模型能力？** **答：** 不能。这是 Google 发布方在特定 harness、工具、预算和 verifier 下的结果；DataCurve 没有精确 Argon 配置。
-3. **问：无 cyber guardrails 是否适合普通生产环境？** **答：** 不适合。官方语境是受信任防御者和授权环境；生产仍需权限、沙箱、出站控制、审批、审计和漏洞修复 verifier。
+1. **问：模型卡称 Argon 是稀疏 MoE Transformer，可以推断专家数、top-k 或专家分工吗？** **答：** 不可以。该字段只确认发布方给出的架构大类；模型卡没有披露专家数量、路由规则、层布局或专家语义分工。
+2. **问：1M token 是单次输出额度吗？** **答：** 模型卡说的是输入和输出合计窗口。Google Cloud 的 API 文档另列长解码的 continuation 规则与单段上限；这是接口合同，不能混成模型结构或一次前台输出规格。
+3. **问：模型卡的多模态说明是否公开了视频编码路径？** **答：** 没有。它列出视频文件输入，架构句列出原生文本、视觉和音频支持，但没有披露视频帧表示、encoder、位置编码或融合布局。
+4. **问：GraphWalks 256K—1M 分桶的 84.2% BFS F1 能证明模型普遍记住一百万 token 吗？** **答：** 不能。它是发布方对特定 BFS 任务分桶的结果，评测方法列出 200 个问题；不能外推到所有检索任务，也没有分离架构的因果贡献。
 
-依据：[第二十一册第 95 章](book-21-transformer-architecture-evolution/chapters/95-gemini-4-argon长程推理与网络安全防御.md)。
+依据：[第二十一册第 95 章](book-21-transformer-architecture-evolution/chapters/95-gemini-4-argon-sparse-moe-multimodal-architecture.md)、[官方模型卡](https://deepmind.google/models/model-cards/gemini-4-argon/)、[评测方法](https://storage.googleapis.com/deepmind-media/gemini/gemini_4_argon_model_evaluation.pdf)。
 
 ## 第六册第九章：RAG 与 Agent 部署
 

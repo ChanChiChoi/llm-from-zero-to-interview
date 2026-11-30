@@ -54,3 +54,27 @@
 - **来源支持的事实：** 使用修改版 Nim 验证框架，研究 Mafia、Debate、Backdoor Code、Wargames 四类监督博弈，并对 nested scalable oversight 进行理论分析。论文摘要中的 Elo 差 400 时成功率（Mafia 13.5%、Debate 51.7%、Backdoor Code 10.0%、Wargames 9.4%）来自这些游戏与作者模型化配置；作者报告监督更强系统时成功率进一步下降。
 - **证据等级：** verified，NeurIPS 2025 正式会议论文。
 - **适用边界：** 这些是模拟博弈、Elo 映射和理论建模结果，不是生产系统的 oversight 成功率，也不能用来为开放任务预测概率。
+
+## 2026-11-27 本轮精修复核
+
+- **分区式人类监督：** 重新核对 [ICLR 2026 正式会议页](https://proceedings.iclr.cc/paper_files/paper/2026/hash/b6f03ce953cf7f07dafa20891d2539e3-Abstract-Conference.html)。摘要仍将互补标签界定为专家能够指出某候选不正确、却未必能给出正确答案的弱信号，并说明论文由互补标签估计 top-1 accuracy。正文保留“这是特定多选协议和抽样假设下的估计，不等于开放文本监督”的边界。
+- **Debate 与监督者：** 重新核对 [arXiv v1 正文页](https://arxiv.org/abs/2610.28539)（2026-10-20 提交）及其摘要。来源报告该论文协议下人类通过辩论相对先验判断提升，而较弱语言模型结果混合、在多数设置下没有相当增益且有时下降；此证据不支持把模型间 debate 当作稳定的自动监督器。
+- **LLM judge 共识：** 重新核对 [Findings of EMNLP 2026 正式会议页](https://aclanthology.org/2026.findings-emnlp.1696/)。摘要报告两个社区构建的 Indic benchmark、四领域、八种语言、42 个 judge；主观 rubric 下 judge 彼此一致程度可接近人类，但仅达到人类一致程度的 58%—66%，可验证 rubric 上差距大多缩小。结论限定在论文数据、rubric 与 judge roster，不外推到企业评测整体。
+
+## 2026-11-30 工程实践来源补充
+
+### Agent 评测的 grader 与维护流程
+
+- **来源与日期：** Anthropic Engineering, [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)，发布于 2026-01-09，复核于 2026-11-30。
+- **来源支持的实践：** 文章将任务、trial、grader、transcript、outcome、evaluation harness 与 agent harness 分开定义；强调同时检查最终结果和完整轨迹。文章转述 Descript 将人工评分逐步扩展为由产品团队定义标准的 LLM grader，并定期人工校准、分别运行质量基准与回归套件；还介绍读取轨迹以区分 Agent 的真实错误和 grader/任务配置问题。
+- **证据等级：** 一手行业工程说明及作者对合作团队实践的转述。
+- **边界：** 内容是 Anthropic 对自有经验与外部团队案例的公开总结，不是随机对照或独立审计，不能证明这套流程对所有团队最优，也不提供可通用外推的收益数字。
+
+### 安全评测中校准 grader 的实践建议
+
+- **来源与访问日期：** Anthropic, [Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations)，访问日期 2026-11-30。
+- **来源支持的建议：** 先定义要测的行为；对 grader 采用简单、可拆分的 rubric；让人类在不知道 grader 判断的情况下标注一批样本，并与人类相互一致性对照；对不确定样本升级复核；grader 出错时显式告警；预先写明指标、切片、阈值并报告不确定性和测试配置。
+- **证据等级：** 发布方根据自有安全评测经验提出的工程建议和案例。
+- **边界：** 该页面是发布方实践说明，不是经过独立同行评审的跨组织因果研究；具体抽样量、阈值和 rubric 仍须按任务与风险校准。
+
+本章 §4.6 的覆盖、错误、风险审计和成本指标是教学用的操作化示例，不是上述论文提出或验证的统一指标标准；其中 `medical_summary` 等数据为合成教学值。

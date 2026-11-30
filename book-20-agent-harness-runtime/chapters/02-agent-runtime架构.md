@@ -308,7 +308,7 @@ Runtime 中的任务验收器（task verifier）检查当前任务证据，例�
 
 以上是 OpenAI 文档在 2026-11-17 的公开产品比较，不是所有 provider 都有同名接口，也不说明三种模式保存同一类状态。OpenAI 文档还特别指出，Agents API session、SDK session、Responses conversation 和 sandbox 是不同资源。选择接口时，应把“谁管理 loop、谁保存历史、谁执行工具、谁拥有文件、谁恢复外部副作用”分别写入设计，而不是只在配置中记录一个 model id。[OpenAI Agents：Runtime options](https://developers.openai.com/api/docs/guides/agents)，[Agents API overview](https://developers.openai.com/api/docs/guides/agents-api/overview)
 
-跨 provider 的 API 兼容、地域/scope 和能力差异会在后续专题核验。例如，Qwen3.7 Plus 的[官方能力表](https://www.alibabacloud.com/help/en/model-studio/qwen3-7-plus)按 region 与 deployment scope 列功能支持：页面列出的 Virginia Global 与 US scope 在 Structured Outputs 和 Web Search 支持上不同。这个 2026-11-17 核验的供应商合同会在[第二十二册第 47 章《主流平台工具协议对比》](../../book-22-tool-protocol-ecosystem/chapters/47-主流平台工具协议对比-openai-anthropic-google-langchain-llamaindex.md)复核，不能把单一 provider 的能力写成 Runtime 通则。
+跨 provider 的 API 兼容、地域/scope 和能力差异会在后续专题核验。例如，Qwen3.7 Plus 的[官方能力表](https://www.alibabacloud.com/help/en/model-studio/qwen3-7-plus)按 region 与 deployment scope 列功能支持：页面列出的 Virginia Global 与 US scope 在 Structured Outputs 和 Web Search 支持上不同。这个 2026-11-17 核验的供应商合同会在[第二十二册第48章：供应商 API 与编排框架的比较](../../book-22-tool-protocol-ecosystem/chapters/48-供应商API与编排框架的比较.md)复核，不能把单一 provider 的能力写成 Runtime 通则。
 
 ## 2.17 面试题：Agent Runtime 怎样设计
 

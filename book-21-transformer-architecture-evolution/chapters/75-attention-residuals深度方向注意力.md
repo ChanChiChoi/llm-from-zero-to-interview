@@ -246,7 +246,7 @@ Kimi K3 把 Block AttnRes 用在一个更大的模型中，为“此机制在什
 
 K3 报告同时介绍 KDA、Gated MLA、Stable LatentMoE、量化、预训练和后训练等组件；固定配置只能确认公开字段，不能替代同一 K3 架构上关闭 AttnRes 的对照。K3 的 benchmark、Agent 表现或总体吞吐只能作为完整模型结果，不能拆成 AttnRes 的独立贡献。
 
-若要估计 AttnRes 本身的因果影响，需要在其他条件相同的前提下只改变残差机制，并对齐模型、训练 token、数据、硬件、评测 harness 与预算。这也是为什么本章引用原论文中受控对照结果，却不把 K3 发布成绩写成 AttnRes 的单因素证明。K3 全模型架构由[第 88 章](88-kimi-k3-kda-stable-latentmoe与百万token-agent.md)统筹。
+若要估计 AttnRes 本身的因果影响，需要在其他条件相同的前提下只改变残差机制，并对齐模型、训练 token、数据、硬件、评测 harness 与预算。这也是为什么本章引用原论文中受控对照结果，却不把 K3 发布成绩写成 AttnRes 的单因素证明。K3 全模型架构由[第 88 章](88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)统筹。
 
 ### 75.7.3 推理 kernel 的具体优化回链实现证据
 

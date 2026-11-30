@@ -1,8 +1,14 @@
 # 第十六章：低精度 KV Cache：FP8 工程基线与 FP4 前沿
 
-在大模型推理中，权重通常在服务启动时加载一次，而 KV Cache 会随着每个活跃请求
-的上下文和输出不断增长。短请求时，权重显存可能是主要开销；到了长上下文、高
-并发、RAG、多轮对话或 Agent 工具历史场景，KV Cache 往往变成更快增长的动态账本。
+假设你接手一条长上下文服务：128K 请求常因 KV Cache 占满显存而排队。把 KV 改成
+FP8 后，同一块 GPU 能接纳更多活动请求；但长文档引用变差，每生成一个后续 token
+所需的时间几乎没动。
+这三个现象并不矛盾：位宽影响缓存容量，K/V 的舍入影响 attention，转换与 kernel
+决定算得是否更快。下面把它作为教学用排查场景，沿着“容量—数值—执行—上线”逐步找原因。
+
+权重通常在服务启动时加载一次；KV Cache 则随着每个活跃请求的上下文和输出不断
+增长。短请求时，权重显存可能是主要开销；到了长上下文、高并发、RAG、多轮对话或
+Agent 工具历史场景，KV Cache 往往变成增长更快的动态账本。
 
 FP8 KV Cache 的目标是把 K/V 历史从更高精度 payload 换成 8 bit 浮点表示，从而
 减少每 token 的缓存字节数，为更多请求、更多上下文或更少的 GPU 留出空间。但它
@@ -72,23 +78,11 @@ FP8 KV 可能带来：
 
 ### 2.1 基本公式
 
-设模型有 `L` 层，`B` 个活跃序列，每个序列平均保存 `T` 个 token，有 `H_kv` 个
-KV head，每个 head 维度为 `D_h`，每元素占用 `b` 字节，则标准 MHA/GQA/MQA 路径
-可以先用下面的下界估算：
-
-~~~math
-M_{\mathrm{KV}}
-\approx
-2LBTH_{\mathrm{kv}}D_{h}b
-~~~
-
-前面的 `2` 对应 K 和 V。MHA 的 `H_kv` 通常等于 query head 数，GQA 的 KV head
-更少，MQA 可以进一步接近一个 KV head。$b=2$ 对应 BF16/FP16 的理想 payload，
-$b=1$ 对应 8 bit payload 的理想情况。
-
-把这个式子先换成“每个已保存 token 的字节数”，更容易看出模型结构和请求长度各自
-怎样影响容量。取 $L=64$、$H_{\mathrm{kv}}=8$、$D_{h}=128$、BF16 的 $b=2$，单条序列每多存
-一个 token，就要在 64 层中保存两份各 8×128 个数值：
+先从一条正在生成的请求算起。假设模型有 64 层、8 个 KV head、每个 head 维度
+为 128，缓存用 BF16 保存。每个 token 在每层写入一份 K 和一份 V，因此每增加
+一个 token，就新增 $2\times8\times128\times2=4,096$ 字节/层；乘 64 层后是
+262,144 字节，也就是 256 KiB。若请求积累到 32,768 个 token，逻辑 payload
+约为 8 GiB。这个数还没有加 page 尾槽、scale、对齐和运行时预留。
 
 ~~~math
 m_{\mathrm{token}}
@@ -97,13 +91,24 @@ m_{\mathrm{token}}
 =256\ \mathrm{KiB}
 ~~~
 
-因此同一结构下，32,768 个 token 的 payload 是 $256 \mathrm{KiB} \times  32,768 = 8 \mathrm{GiB}$。
-这让容量问题能沿三个轴拆开：模型的 KV head 和 head dimension 决定每 token
-成本；请求长度和并发数决定要保存多少 token；精度与 scale 决定每个值和每组额外
-占多少字节。改变其中一个轴，不能把其它轴当成也一起改变。
+把这个现场账扩展到更多请求时，只需把层数、活动请求、每条请求保存的 token、
+KV head 数、head dimension 和每个值的字节数乘起来。标准 MHA/GQA/MQA 路径可先
+用下面的下界估算：
+
+~~~math
+M_{\mathrm{KV}}
+\approx
+2LBTH_{\mathrm{kv}}D_{h}b
+~~~
+
+这里 $L$ 是层数，$B$ 是同时活动的序列数，$T$ 是每条序列保存的 token 数，
+$H_{\mathrm{kv}}$ 是 KV head 数，$D_h$ 是每个 head 的维度，$b$ 是每个值的字节数；
+前面的 2 对应 K 和 V。$b=2$ 对应 BF16/FP16 的理想 payload，$b=1$ 对应 8 bit
+payload 的理想情况。公式把所有序列长度近似为同一个 $T$；有长短请求混跑时，
+应把实际 token 总数相加，而不是用请求条数乘短请求的平均长度。
 
 例如 query head 固定为 32，MHA 使用 32 个 KV head，而 GQA 模型使用 8 个 KV
-head，其他维度不变时，公式中的 `H_kv` 让后者每 token payload 是前者的四分之一。
+head，其他维度不变时，公式中的 $H_{\mathrm{kv}}$ 让后者每 token payload 是前者的四分之一。
 这个差异来自模型的注意力结构，不能在部署时把普通 MHA checkpoint 仅靠一个
 serving 开关改成 GQA；必须使用按该结构训练或转换、并经过质量验证的权重。关于
 分页和池容量怎样把这些逻辑字节映射到显存，见[第 3 章](03-kv-cache与内存管理.md)。
@@ -113,22 +118,31 @@ serving 开关改成 GQA；必须使用按该结构训练或转换、并经过�
 
 ### 2.2 一个 1M 上下文的计算
 
-假设 $L=64$、$B=1$、$T=131072$、$H_{\mathrm{kv}}=8$、$D_{h}=128$，使用 BF16：
+沿用上节模型结构，每 token 的 BF16 KV payload 是 256 KiB。一条 128K 上下文请求
+约占 32 GiB；同一请求扩展到 1M token，则约占 256 GiB。改用理想 FP8 payload
+后，数字约减半为 128 GiB，但还要加 scale 和 metadata。这些数帮助判断容量级别，
+不能当成某张卡能承载该请求的承诺。
+
+~~~math
+256\ \mathrm{KiB}\times 131072=32\ \mathrm{GiB},
+\qquad
+256\ \mathrm{KiB}\times 1048576=256\ \mathrm{GiB}
+~~~
+
+用通用公式核对同一个 128K 例子，取 $L=64$、$B=1$、$T=131072$、
+$H_{\mathrm{kv}}=8$、$D_h=128$、$b=2$：
 
 ~~~math
 M_{\mathrm{BF16}}
 \approx
-2\times64\times1\times131072\times8\times128\times2
+2LBTH_{\mathrm{kv}}D_hb
 =32\ \mathrm{GiB}
 ~~~
 
-把长度增加到 $T=1,048,576$，其他条件不变，BF16 KV 约为 256 GiB。FP8 payload 的
-理想值约为 128 GiB，实际还要加 scale 和 metadata。
-
-长度翻八倍时，状态字节也翻八倍；并发 `B` 从 1 增到 4 时，同样会再乘四。也就是
+长度翻八倍时，状态字节也翻八倍；并发 $B$ 从 1 增到 4 时，同样会再乘四。也就是
 四条各 128K token 的请求，在这个示例模型下仅 BF16 payload 就约占 128 GiB。对
-在线服务而言，“模型最长支持 1M context”因此不是一个只由模型配置决定的承诺：
-还要说明同时有多少条长请求、其中多少层保存完整历史，以及显存中为权重、activation、
+在线服务而言，“模型最长支持 1M context”因此不是一个只由模型配置决定的承诺：还
+要说明同时有多少条长请求、其中多少层保存完整历史，以及显存中为权重、activation、
 CUDA graph、通信和碎片留了多少空间。调低 KV 精度能缩小这项账，但不能消除其它
 内存占用，也不能保证调度器一定把释放出的空间分配给目标请求。
 
@@ -146,18 +160,23 @@ payload 为 $149,504/4,096=36.5 \mathrm{GiB}$；若错误地拿短请求的 2,04
 
 ### 2.3 加上 scale 和 page metadata
 
-若每个 block 有 `n` 个 K/V 元素，payload 每元素占 `b_q` 字节，每个 block 需要
-`b_s` 字节 scale 和 `b_m` 字节 metadata，则平均 bytes/element 近似为：
+先看一个只用于理解比例的简化 block：里面有 128 个 FP8 payload 值，共 128 字节；
+若这组值另存 4 字节 scale 和 4 字节 metadata，总计 136 字节，平均每个数是
+1.0625 字节，比理想的 1 字节多 6.25%。真实实现的 scale 数量、元数据格式和对齐
+方式各不相同，这个例子只说明 payload 位宽不等于设备上的最终平均字节数。
+
+一般来说，若每个 block 有 $n$ 个 K/V 元素，payload 每元素占 $b_q$ 字节，每个
+block 需要 $b_s$ 字节 scale 和 $b_m$ 字节 metadata，则平均 bytes/element 可以这样算：
 
 ~~~math
 b_{\mathrm{avg}}
 =
-b_{q}+\frac{b_{s}+b_{m}}{n}
+b_q+\frac{b_s+b_m}{n}
 ~~~
 
-`n` 越小，scale 开销占比越大；`n` 越大，局部动态范围越难覆盖。对于 K 和 V
-使用不同 scale 或不同 block 组织的系统，应分别建立账本，不能只把总 payload 除以
-二就宣布“节省一半”。
+$n$ 越小，每个 block 分摊到单个数值上的 scale 开销越大；$n$ 越大，scale 开销
+越低，但一个 scale 要覆盖更大的局部动态范围。K 和 V 若使用不同 scale 或不同
+block 组织，应分别建立账本，不能只把总 payload 除以二就宣布“节省一半”。
 
 还要区分“逻辑 cache payload”与“设备上 KV 池的预留容量”：前者由已保存的张量
 元素数计算，后者还受 page 尾槽、共享块、缓存池预留和运行时工作区影响。若在
@@ -170,46 +189,45 @@ payload 公式里已经按 block 加入 scale，随后又把同一份 scale meta
 
 ### 3.1 FP8 不是一个唯一精度
 
-OCP 的 FP8 二进制格式包括 E4M3 和 E5M2。两者都是 1 个符号位，但指数位和尾数位
-分配不同：
+先看一次具体转换。某组 K/V 中最大的绝对值是 500，准备存入最大有限值为 448 的
+E4M3。为了不让最大值超出范围，scale 取 $500/448\approx1.1161$：500 除以它后
+落在 448；组内另一个值 1 除以它后约为 0.896，E4M3 最近的可表示值是 0.875，
+再乘回 scale 得到约 0.9766。它的绝对误差约 0.0234。这个算例让我们看到：写进
+cache 的 8 bit 码值本身不保存原始数，读取时还要用同一 scale 解释它。
+
+FP8 不是一种唯一的数值范围。OCP 常见的两种编码都占 8 bit，但指数位和尾数位分配
+不同：
 
 | 格式 | 指数字段/尾数字段 | 最大有限绝对值 | 最小 normal | 最小 subnormal | 特殊值与取舍 |
 | --- | --- | ---: | ---: | ---: | --- |
 | E4M3 | 4 / 3 bit | 448 | `2^-6` | `2^-9` | 没有 Inf 编码，只保留 NaN 编码；精度较细、范围较窄 |
 | E5M2 | 5 / 2 bit | 57,344 | `2^-14` | `2^-16` | 有 Inf 和 NaN；范围更大、相邻数间隔更粗 |
 
-这些编码数值来自[OCP OFP8 v1.0](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-0-2023-06-20-pdf)；
-[FP8 Formats for Deep Learning](https://arxiv.org/abs/2209.05433) 解释了 E4M3/E5M2
-为何按范围与精度分工。所以“FP8”本身不能回答溢出后饱和还是变成 NaN、scale 怎么算、数据写 cache 时
-用什么 rounding，也不能证明 attention kernel 原生支持这种格式。OCP v1.0 规定
-了编码和宽格式到 FP8 的舍入/饱和转换，却明确不规定 scale 的选择、表示和维护。
-还要区分 OCP 编码与 FNUZ 变体：例如 ROCm 类型表分别列出 OCP 与 FNUZ，后者的
-特殊值编码规则不同；PyTorch 也分别提供 `fn` 和 `fnuz` dtype。部署时要记录具体
-variant、转换模式和 runtime/backend，而不是只写 `float8`。[ROCm 类型表](https://rocm.docs.amd.com/en/docs-7.2.3/reference/precision-support.html)
+以上编码值来自[OCP OFP8 v1.0](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-0-2023-06-20-pdf)；
+[FP8 Formats for Deep Learning](https://arxiv.org/abs/2209.05433)介绍了两种格式为何
+按范围和精度分工。OCP 规范定义编码和转换规则，却不替 runtime 决定 scale 怎样
+计算、怎样保存，也不保证 attention kernel 能直接读取这种格式。还要区分 OCP 编码
+与 FNUZ 变体：ROCm 和 PyTorch 分别列出这些 dtype，特殊值编码规则并不完全相同。
+部署记录至少要写明具体 variant、转换方式和 runtime/backend，而不能只写 float8。
+[ROCm 类型表](https://rocm.docs.amd.com/en/docs-7.2.3/reference/precision-support.html)
 与 [PyTorch dtype 说明](https://docs.pytorch.org/docs/main/tensor_attributes.html)
-可用于确认相应平台的类型名称和支持边界。
+可用于确认对应平台的类型名称和边界。
 
-对一个 K/V block `G`，可以用抽象量化模型表示：
+把刚才的过程写成通用账本：每个原始值 $x_i$ 先除以它所在组的 scale，映射到 FP8
+码表；读取时再把 FP8 码值解码并乘回同一个 scale：
 
 ~~~math
-q_{i}=Q\left(\frac{x_{i}}{s_{G}}\right),
+q_i=Q\left(\frac{x_i}{s_G}\right),
 \qquad
-\hat{x}_{i}=s_{G}D(q_{i}),
+\hat{x}_i=s_GD(q_i),
 \quad i\in G
 ~~~
 
-`x_i` 是原始 K 或 V，`s_G` 是该组 scale，`q_i` 是 FP8 payload，`D` 是对应
-FP8 码表的反量化函数。这里把 `s_G` 定义为反量化时相乘的 scale；有些 API 保存
-其倒数，字段名不能代替公式。真实系统还要说明 scale 是否是静态、动态、per-tensor、
-per-head、per-channel 或 per-block，以及是否在转换时饱和。
-
-对于反量化 scale `s`，E4M3 的最大有限重构幅值约为 `448s`，最小 subnormal 为
-`2^-9 s`；低于它的输入可能变成零，超过范围的输入则取决于饱和模式。以 E4M3
-的最大有限值 448 为例，若某组最大绝对值为 500，采用 absmax scale 时
-$s=500/448\approx 1.1161$，该最大值归一化后恰为 448。组内一个 $x=1$ 的值会先变成
-$1/s\approx 0.896$；E4M3 在这个区间最近的码值是 0.875，反量化得到约 `0.875×1.1161
-≈0.9766`。这个算例展示 scale 与尾数格点如何共同决定重构误差；真实框架可能用
-校准数据、不同 group 或预计算 scale，并不一定按每组实时 absmax 处理。
+这里 $s_G$ 是反量化时相乘的 scale；有些 API 保存的是它的倒数，所以不能只看字段名。
+真实系统还要说明 scale 是静态、动态、per-tensor、per-head、per-channel 还是
+per-block，以及溢出时是否饱和。对于 E4M3，若反量化 scale 为 $s$，最大有限重构
+幅值约为 $448s$，最小 subnormal 约为 $2^{-9}s$；低于它的输入可能变成零，超出
+范围的结果则取决于转换路径。
 
 ### 3.2 scale 粒度的取舍
 
@@ -217,10 +235,17 @@ $1/s\approx 0.896$；E4M3 在这个区间最近的码值是 0.875，反量化得
 普通值只占很小的有效范围。
 
 **Per-layer/head scale** 能适应层和 head 之间的分布差异，元数据仍相对可控；但
-page 和 kernel 要知道每个 layer/head 的索引。vLLM v0.32.0 的量化 KV 文档区分
-per-tensor 与 per-attention-head；其中 head scale 需要 `llm-compressor` 校准路径，
-且只对 FlashAttention backend 开放。这里的 per-head scale 不是 KIVI 的
-K-per-channel，也不能推断其他 runtime 具有相同配置。
+page 和 kernel 要知道每个 layer/head 的索引。vLLM v0.32.0 与当前文档都区分
+per-tensor 和 per-attention-head scale；当前文档仍将 per-head 限定在 FlashAttention
+backend，并要求 `llm-compressor` 校准路径。当前文档还提供按层号或 attention
+layer 类型跳过量化的选项，便于把敏感层留在原生精度。这里的 per-head scale 不是
+KIVI 的 K-per-channel，也不能推断其他 runtime 具有相同配置。
+[vLLM Quantized KV Cache](https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/)
+
+还要注意格式名与具体实现值可能对不上：SGLang 当前文档的 FP8 表把 E4M3 最大
+绝对值列为 240，而 OCP OFP8 v1.0 对 E4M3 的最大有限值是 448。部署时不要仅凭
+`e4m3` 名称推断两条路径使用同一 variant；应核实实际 dtype、scale 方向、饱和
+行为和 attention kernel。SGLang 文档会随 main 分支变化，目标版本应锁定 commit。
 
 一个小例子可以看出粒度为什么影响数值分辨率。假设两个 KV head 的最大绝对值分别
 为 448 和 0.448，使用 E4M3、反量化相乘 scale，并在第二个 head 中关注 $x=0.001$。
@@ -255,7 +280,7 @@ metadata 和实现成本。校准集若只有短英文文本，不能证明长�
 | 离线校准后冻结 | 用代表性样本估计，再固定在模型/runtime 配置中 | 不在每个 token 上求 amax，读写稳定；可以按 attention head 区分 | 请求长度、领域、RoPE、模态或模型版本变化会造成校准漂移 |
 | 当前数据动态 amax | 在每个 tensor/组写入时统计当前最大值并求 scale | 可适应当前输入范围 | reduction 与额外内存流量有成本；如果旧值和新值共享被更新的 scale，必须重编码旧 payload |
 
-NVIDIA Transformer Engine 2.20.2 的 FP8 Current Scaling 文档给出一般 tensor 量化
+NVIDIA Transformer Engine 2.21.0 的 FP8 Current Scaling 文档给出一般 tensor 量化
 机制：计算 amax、把数据缩放到 FP8 范围、按 round-to-nearest-even 转换；该 recipe
 需两次读 tensor（一次求 amax、一次转换）。这是理解动态 scale 代价的例子，不等于
 Transformer Engine 提供同一套 KV-cache runtime。
@@ -264,71 +289,68 @@ Transformer Engine 提供同一套 KV-cache runtime。
 新增 token 导致 scale 改变时，旧 payload 也必须重编码，否则旧字节会按新 scale
 反量化。另一种做法是固定 scale、把未完成的小组暂存在高精度，或按 token/更细的
 单元各存 scale；它们分别付出饱和风险、临时内存或 metadata/kernel 成本。vLLM
-v0.32.0 文档公开了数据集校准和 per-head 路径；文档中的未校准默认 scale 为 1.0，
-并另列敏感层跳过选项。具体版本的计算、保存与加载细节仍须按部署 release 核实。
+v0.32.0 文档公开了数据集校准和 per-head 路径，未校准时默认 scale 为 1.0；当前
+文档另提供敏感层跳过选项。具体 scale 的计算、保存、加载与跳层行为仍须按部署
+release 核实，不能只凭最新文档推断旧版本。
 
 ## 4. K 和 V 为什么不能默认使用同一种策略
 
 ### 4.1 K 影响 attention 分数和权重分配
 
-Key 进入 query-key 相似度：
+生成一个新 token 时，模型会用它的 query 与历史位置的 key 计算匹配分数；softmax
+把这些分数变成总和为 1 的注意力权重，再用这些权重混合历史 value。可以先把 key
+理解成“这个历史位置与当前 query 有多匹配”的表示，把 value 理解成后续要取回的
+内容表示。KV Cache 保存了历史 key/value，后续 token 才不必重新计算整段历史。
+
+先看两个历史位置。当前 query 对它们算出的 logits 是 $[1,0]$，softmax 后注意力
+权重约为 $[0.731,0.269]$。如果量化 K 让第一个 logit 从 1 变成 0.7，权重会变成
+约 $[0.668,0.332]$。排序没有变，但模型分给第一处历史信息的权重少了约 0.063。
+这个变化会影响后面取出的内容，因此检索位置、引用证据和长文档问答值得单独检查。
+
+用一个小算式复核：$e^1\approx2.718$，所以第一处权重为
+$2.718/(2.718+1)\approx0.731$；扰动后 $e^{0.7}\approx2.014$，权重为
+$2.014/(2.014+1)\approx0.668$。一般情况下，Key 进入 query-key 相似度：
 
 ~~~math
-S_{t,j}=\frac{q_{t} k_{j}^{\mathsf{T}}}{\sqrt{D_{h}}}
+S_{t,j}=\frac{q_t k_j^{\mathsf T}}{\sqrt{D_h}}
 ~~~
 
-量化 K 会扰动 query-key score；即使两个位置的排序没有互换，score 差值变化也会
-改变 softmax 权重。少数高注意力 token、位置边界、数字和检索证据可能对这种变化
-很敏感。
-
-因此 K 的误差可能让模型把概率质量从一个证据位置挪到另一个位置，最终出现“看似
-流畅，但引用选错位置”的失败。长上下文评估要记录 exact retrieval、evidence recall
-和 citation support，不能只看生成文本的表面相似度。
+因此 K 量化误差先改变 logits，再影响 softmax 如何在历史位置之间分配权重。所有
+位置的 logit 同时加上同一个常数时，softmax 不变；真正需要关注的是相对误差。
 
 ### 4.2 V 影响聚合内容
 
-Value 进入加权和：
+现在固定上面的注意力权重 $[0.731,0.269]$，令两个位置的 value 是 $[1,0]$，
+输出就是 0.731。如果 K 没有变化、只把第一个 V 值从 1 量化成 1.1，输出会增加
+$0.731\times0.1=0.0731$。也就是说，V 误差不一定改变模型“看哪里”，却会直接
+改变从所看位置聚合出的内容；数字、代码符号、工具参数和引用片段都可能因此受损。
+
+一般的加权聚合可写成：
 
 ~~~math
-z_{t}=\sum_{j} a_{t,j}v_{j}
+z_t=\sum_j a_{t,j}v_j
 ~~~
 
-量化 V 会直接改变聚合后的表示。它未必改变 attention 的位置选择，却可能损失
-数字、代码符号、工具参数或引用片段中的细节。K/V 的动态范围和敏感层可能不同，
-因此相同 scale、相同 block 或相同质量阈值不是自然成立的选择。
+所以 K 误差和 V 误差要分开诊断：K-only 试验看 attention 分布、证据位置和排序；
+V-only 试验看数值或字段是否进入聚合表示后发生变化。两个位置的例子只是解释误差
+怎样传播，不是模型准确率预测；真实网络还包含多头聚合、层间传播和非线性。
 
-把机制缩成一个两位置的标量例子：假设 query-key logits 是 `[1, 0]`，softmax
-权重约为 `[0.731, 0.269]`。若 K 的量化误差把第一个 logit 从 1 改成 0.7，权重
-变成约 `[0.668, 0.332]`；排序没变，但第一处证据的权重少了约 0.063。若
-$V=[1, 0]$，聚合输出也从 0.731 降到 0.668。反过来，若 K 不变而第一个 V 值
-有 $+0.1$ 误差，输出增加约 $0.731\times 0.1=0.0731$。这是单头两位置的机制推演，
-不是模型准确率预测；它说明 K 误差先改变选择权重，V 误差则按现有权重进入内容。
-
-把 softmax 的中间值写出来可复核这个例子：$e^{1}\approx 2.718$，所以首位置权重为
-$2.718/(2.718+1)\approx 0.731$；扰动后 $e^{0.7}\approx 2.014$，权重变为
-$2.014/(2.014+1)\approx 0.668$。对小扰动，logit 变化 `\delta S_j` 引起的权重变化
-近似为：
+对小扰动，可以用下面的近似把变化拆开：注意力权重的变化取决于各位置 logit 的
+相对变化；最终输出同时受权重变化和 V 本身变化影响。
 
 ~~~math
-\delta a_{j}
+\delta a_j
 \approx
-a_{j}\left(\delta S_{j}-\sum_{k} a_{k}\delta S_{k}\right)
+a_j\left(\delta S_j-\sum_k a_k\delta S_k\right)
 ~~~
-
-这说明所有位置的 logit 同时加上相同常数时，softmax 不变；真正改变位置选择的是
-相对误差。输出端的一阶变化则可拆成“权重改变了哪些内容”和“内容本身被量化成
-什么”：
 
 ~~~math
 \delta z
 \approx
-\sum_{j} \delta a_{j} v_{j}+\sum_{j} a_{j}\delta v_{j}
+\sum_j \delta a_jv_j+\sum_j a_j\delta v_j
 ~~~
 
-因此定位质量退化时，K-only/V-only 消融不只是方便的实验表格，而是在区分两条
-不同的误差传播链。首项应关注排序、证据位置和 attention 分布；第二项应关注数字、
-代码或工具字段进入聚合表示后的变化。实际网络还存在层间传播、非线性和多头聚合，
-这个一阶分解用于提出诊断假设，不是对最终任务分数的预测公式。
+这些近似式用于提出消融和排查假设，不是最终任务分数的预测公式。
 
 ### 4.3 代表方案各自解决什么问题
 
@@ -424,38 +446,29 @@ draft model 可能产生临时 token 和对应 K/V。验证通过时，部分状
 
 ### 5.5 用一条合成 page 轨迹核对量化状态
 
-把上面的规则放在一起看：假设请求 A 已写出一段完整前缀，产生只读的 FP8 pages；
-请求 B 因为模板、位置编码、模型版本、dtype 和 scale revision 都匹配而复用这些
-pages。此时共享的是“payload 加解释它的 metadata”，而不是一组可以由任一请求
-随意改写的字节。物理 page 的引用计数和分配仍由 cache manager 负责，量化写入路径
-负责编码及 scale，调度器负责请求何时追加、取消或回退；具体软件可以把这些职责放在
-不同组件中，但交界处必须有可检查的状态契约。
+把 A 已写出的前缀和 B 对它的复用放进同一条轨迹。表中的 page 内容、scale 和
+token 范围必须一起追踪；具体 runtime 可以把分配、量化和调度职责放在不同组件，
+但组件交接时要遵守同一份状态契约。
 
-再假设 A 的最后一个 scale group 尚未闭合。新 token 到来后如果要为整个 group 更新
-amax，就不能让 B 同时读取一半按旧 scale、另一半按新 scale 的 page。假设旧值 4
-曾用 $s=4/448$ 编码为最大码 448；新值 8 到来后若 scale 改成 $8/448$，旧码 448
-会被解读为 8，而原值是 4。实现必须选择一种一致策略：暂存未闭合组、让该组保持
-固定 scale，或在独占状态下重新编码整组。若 page 已被多个请求共享，先做 copy-on-write
-再改写，或者把新增状态放进独立 page；不能只更新 scale 指针。
+| 事件 | 状态变化 | 必须守住的规则 |
+| --- | --- | --- |
+| A 写完前缀 | 生成只读的 FP8 page，保存 payload、scale、格式和 token 范围 | page 的数值由 payload 与 scale 一起解释 |
+| B 命中前缀 | B 复用 A 的 page，并增加引用计数 | 模型、模板、位置方案、dtype、scale revision 和租户权限都要匹配 |
+| A 继续追加 | 末尾 scale group 尚未闭合，新 token 可能改变该组 scale | 固定 scale、重编码整组或另开 group；若 page 已共享，改写前先 copy-on-write |
+| B 取消 | B 释放自己的引用 | A 仍在使用时不能回收 page 或 scale |
+| A 被抢占并恢复 | page 在 GPU 与其他存储间迁移 | 同时传 payload、scale 轴/形状、格式、token 范围和 schema；不兼容时显式转换或重算 |
+| speculative token 被拒绝 | draft 产生的临时 page 被撤销 | 临时 payload 与 scale 一起撤销，不能留下孤立的 scale group |
 
-当 B 被取消时，服务释放的是 B 对共享 page 的引用；只要 A 仍在使用，payload 和
-scale metadata 都不能回收。当 A 被抢占并 swap 出去，传输单元要连同 page 内容、
-scale 轴/形状、量化格式、token 范围和 cache schema 一起保存。恢复端若发现 schema
-或模型 revision 不匹配，安全路径是证明转换兼容后显式反量化/重编码，或重算对应
-前缀；把旧 payload 直接挂到新 scale 上会产生静默数值错误。
+为什么不能只改 scale？假设旧值 4 用 $s=4/448$ 编码成最大码 448；新 token 的值是
+8，若把整组 scale 改为 $8/448$，旧码 448 也会被解读为 8，原值就被悄悄翻倍。
+所以要么固定旧 scale，要么重编码整组；page 已共享时，先 copy-on-write 再改写。
 
-最后，若 B 来自 speculative decoding，draft 阶段写下的临时 token 和临时 page 必须
-与它的 scale 一起提交或撤销。拒绝一个 token 不能只减少逻辑长度、却留下未引用的
-scale group；接受一个 token 也不能把尚未确认的后续值一起并入 target cache。排障时
-可以为每个 page 记录创建、追加、封存、共享、迁移、恢复和释放事件，并用
-`page_id + cache_schema_version + scale_revision + logical_token_range` 串成轨迹。
-这条轨迹能把“数值格式误差”与“状态串错或生命周期错误”分开，正是本章和第 3 章
-分工的交界：第 3 章讲如何管理页与容量，本章追踪量化状态在页生命周期中的含义。
-
-迁移校验可以分两步：先对 payload 与 metadata 一起算 hash，检查传输前后是否完整；
-再用固定的反量化 probe 输入、相同 scale 和 decode kernel 比较迁移前后的数值或 logits。
-hash 相同只能证明字节未变，不能证明接收端把这些字节按正确格式解释；因此两类检查
-要一起做，发生差异时再根据是传输损坏还是解释路径不同分派排查。
+排障时可用 `page_id + cache_schema_version + scale_revision + logical_token_range`
+串起创建、追加、共享、迁移、恢复和释放事件。迁移校验分两步：先对 payload 与
+metadata 一起算 hash，检查传输字节是否完整；再用固定反量化 probe 和相同 decode
+kernel 比较数值或 logits。hash 相同只能证明字节没变，不能证明接收端用正确格式解释；
+两类检查一起做，才容易区分传输损坏与解释路径不一致。分页与池容量由第 3 章主讲，
+这里关注量化状态在页生命周期中的含义。
 
 ## 6. FP8 KV 与分页 allocator 的协作
 
@@ -508,11 +521,11 @@ scale 文件做 hash 放进 manifest，以便跨 worker 对照；hash 只能识�
 
 ### 6.3 线上症状如何定位
 
-如果显存下降但 TPOT 没改善，检查 dequant、scale load、attention kernel 和通信；
+如果显存下降但逐 token 延迟（TPOT）没改善，检查 dequant、scale load、attention kernel 和通信；
 如果单请求通过而高并发失败，检查 page 分配、batch reorder、抢占恢复和引用计数；
 如果只有 cache hit 请求出错，检查 prefix key、dtype、scale revision 和 position；
 如果长上下文质量下降，做只量化 K/V 的消融并按层/head定位，同时确认 attention
-backend 的累加精度、softmax rescaling 和长 contraction 维度；precision bug 不能
+backend 的累加精度、softmax rescaling 和长上下文的累加误差；precision bug 不能
 只用“FP8 误差”归因。
 
 实际定位时应先把观察条件固定下来：同一模型 revision、输入 token、position scheme、
@@ -549,15 +562,18 @@ FP8 payload 加 8% 后每条 4.32 GiB，最多容纳 $\left\lfloor 40/4.32 \righ
 
 ### 7.2 按任务路由，而不是全流量切换
 
-一个实用策略可以按长度、风险和任务类型选择：
+可以先提出一组按长度、风险和任务类型分流的候选规则，再用自己的回放确认：
 
-| 任务 | 默认 KV | 原因 |
+| 任务 | 起始候选 | 检查理由 |
 | --- | --- | --- |
 | 短聊天 | FP8 | 状态短，容量和并发收益明显 |
 | 普通 RAG | FP8/混合 | 需要用引用回归集确认 |
 | 数字审计 | BF16 或高精度 K | 排序和数字细节敏感 |
 | 工具 Agent | 混合 | 工具历史和状态字段需要保护 |
 | 超长文档 | FP8 试验池 | 需要长位置分桶和回退 |
+
+这张表是实验起点，不是跨模型的推荐配置；实际默认值应由质量门限、runtime 支持和
+目标请求分布决定。
 
 路由条件要进入 trace。否则同一个模型 id 下，质量和延迟差异来自 dtype、任务、
 回退还是缓存命中就无法解释。
@@ -570,8 +586,15 @@ FP8 payload 加 8% 后每条 4.32 GiB，最多容纳 $\left\lfloor 40/4.32 \righ
 
 ### 7.3 单成功任务成本
 
-若一次尝试的服务成本和验证成本分别为 `C_serve`、`C_verify`，一次尝试成功的
-概率为 `p`，并且失败后按同一策略独立重试，最简单的期望成本可以先写成：
+拿两条候选路径作一个简化账本。假设 BF16 每次尝试的服务加验证成本是 0.20 个
+成本单位，成功率为 0.96；FP8 因显存压力下降，每次尝试成本降到 0.18，但质量
+门禁使成功率只有 0.80。若失败后按同一策略独立重试，BF16 的单成功任务成本约为
+$0.20/0.96=0.208$，FP8 约为 $0.18/0.80=0.225$。虽然 FP8 单次便宜，完成一项
+成功任务反而更贵。这些数是教学假设，用来提醒读者把质量结果放进容量账。
+
+一般地，若一次尝试的服务成本和验证成本分别为 $C_{\mathrm{serve}}$、
+$C_{\mathrm{verify}}$，一次尝试成功概率为 $p$，且失败后按相同策略独立重试，
+期望成本可写成：
 
 ~~~math
 C_{\mathrm{success}}
@@ -579,12 +602,10 @@ C_{\mathrm{success}}
 \frac{C_{\mathrm{serve}}+C_{\mathrm{verify}}}{p}
 ~~~
 
-这里的 `p` 是在明确的任务切片、重试上限和停止条件下估计的成功概率；如果重试
-会改用更大模型、人工复核或产生额外的固定费用，就应把这些费用写成独立的期望项，
-例如 `C_fallback` 或 `C_human`，而不是把已经按期望计算的 `C_retry` 再除一次。这个
-式子提醒我们：一次 FP8 请求节省的显存，如果被质量失败、重试、人工复核或回读
-成本抵消，就没有真正降低单位成功任务成本。生产账本应记录尝试次数分布、成功率、
-fallback 和人工处置，并以实际成功任务数校准这个近似。
+这里的 $p$ 必须来自明确的任务切片、重试上限和停止条件。若失败后会改用更大模型、
+人工复核，或产生额外固定费用，应单独把这些分支的成本和概率计入，不能把额外项
+忽略，也不能把已经按期望计算的重试费用再除一次。生产账本应保留尝试次数分布、
+成功率、fallback 和人工处置，并用实际成功任务数校准这个近似。
 
 ## 8. 长上下文和 FP8 KV 的评估
 
@@ -596,8 +617,8 @@ fallback 和人工处置，并以实际成功任务数校准这个近似。
 
 长上下文任务应测：
 
-- 远距离 evidence recall；
-- citation support 和 unsupported claim；
+- 远距离证据召回：模型是否找回靠近上下文远端的关键信息；
+- 引用是否支持结论，以及是否出现缺少证据支撑的主张；
 - 多轮工具历史是否完整；
 - 代码和数字 token 是否保真；
 - logits 漂移、格式合法率和拒答；
@@ -607,7 +628,7 @@ fallback 和人工处置，并以实际成功任务数校准这个近似。
 
 最终文本可能看起来流畅，却引用了错误的段落。可以在固定请求上保存 BF16 baseline
 和 FP8 候选路径的中间诊断：K/V 反量化误差、attention score 差异、关键位置
-的 top attention、最终 logits 差异和任务结果。中间诊断用于定位，最终任务指标
+的 top attention、最终 logits（输出层给各 token 的原始分数）差异和任务结果。中间诊断用于定位，最终任务指标
 用于决定是否采用，二者不能互相代替。
 
 回放时应尽量使用配对样本：同一请求、模板、模型 revision、生成参数和随机种子先跑
@@ -644,9 +665,14 @@ scale=1.0，因此它不是“只改变 KV 存储、其它计算完全不变”�
 已校准 scale 的质量保证。所有数值都绑定报告里的模型、backend、硬件和对应版本。
 [报告](https://vllm-project.github.io/2026/04/22/fp8-kvcache.html)
 
+报告使用的逐 token 间隔（ITL）是相邻两个输出 token 之间的时间。它把 ITL 拟合成
+“固定开销 + 上下文长度 × 斜率”：斜率表示每多一个历史 token，decode 延迟大约
+增加多少；固定开销则包括与上下文长度无关的部分。不同 runtime 的 TPOT 口径可能
+不同，比较前要核对定义；ITL 拟合也不等于整条请求的端到端延迟。
+
 | 报告中的问题 | 固定条件与观测 | 它说明什么 |
 | --- | --- | --- |
-| 128k 检索准确率骤降 | Llama-3.1-8B、H100、FlashAttention 3 的 Needle-in-a-Haystack case：BF16 91%，原 FP8 路径 13%；团队追到长 contraction 维度上的累加精度问题。加入 two-level accumulation，把部分和写入真正的 FP32 register 后恢复到 89% | FP8 出错不一定是 E4M3/KV 失真；QK/PV 累加、softmax 和长归约都属于数值路径。two-level accumulation 有额外寄存器成本，不能只看精度修复 |
+| 128K 检索准确率骤降 | Llama-3.1-8B、H100、FlashAttention 3 的 Needle-in-a-Haystack case：BF16 91%，原 FP8 路径 13%；团队追到长上下文的 value 加权求和中累加精度不足。加入 two-level accumulation，把部分和写入真正的 FP32 register 后恢复到 89% | FP8 出错不一定是 E4M3/KV 失真；QK/PV 累加、softmax 和长归约都属于数值路径。two-level accumulation 有额外寄存器成本，不能只看精度修复 |
 | 单请求 decode 何时变快 | Llama-3.1-8B、H100、单请求：ITL 随输入长度的拟合斜率由 $4.37\times 10^-5$ 降到 $2.37\times 10^-5 \mathrm{ms}/\mathrm{token}$，intercept 从 6.44 ms 变为 6.58 ms，拟合 break-even 约 7,010 tokens | 降低每个历史 token 的读/算成本不代表短上下文立刻更快；固定转换开销会形成长度门槛 |
 | 混合 attention 的滑窗层是否都量化 | gpt-oss-20b、H100：旧 v0.10.2 FP8 ITL slope 为 BF16 的 96%、break-even 741,565 tokens；修复后的 v0.19.1 全 FP8 为 80%、跳过 128-token sliding-window 层后为 71%，对应 break-even 22,109 与 7,659 tokens | bounded window 的字节收益会饱和，量化/反量化成本却仍在；按层跳过有时比全模型统一 dtype 更合理 |
 | decode 快是否代表整条请求都快 | Gemma-4-E2B、H100、`head_dim=256`：FP8 ITL slope 为 BF16 的 68%，但长输入 TTFT 拟合二次项约增至 1.6×，与 two-level accumulation 的寄存器压力相关 | prefill 与 decode 的瓶颈不同；必须分别测 TTFT 与 ITL，不能拿 decode 斜率代替端到端 latency |
@@ -687,35 +713,47 @@ T_{\mathrm{break-even}}
 
 ### 8.5 FP4 KV：有实现和新论文，仍属实验路线
 
-截至 2026-11-18，SGLang 当前文档把 FP4 KV 明确标为 experimental，并列出两种
-E2M1 recipe：`nvfp4` 使用 16 值 block、E4M3 block scale 和 per-tensor global scale；
-`fp4_mx_block16` 是 block size 为 16 的兼容路径。后者不是 OCP 标准 MXFP4 的
-block size 32。它们不是可以互换的名称；切换时还要看量化布局、attention backend、
-硬件、page size 和是否能与当前缓存管理功能组合。SGLang 文档特别注明，当前某些
-FP4 native 路径不支持 PD disaggregation、层级 KV cache 和 LMCache。([SGLang
-Quantized KV Cache](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/quantized_kv_cache.mdx)，访问于 2026-11-18)
+截至 2026-11-26，SGLang 文档仍将 FP4 KV 标为实验功能。当前公开的两种 E2M1
+recipe 是：`nvfp4` 用 16 个值组成 block，保存 E4M3 block scale 和 per-tensor
+global scale；`fp4_mx_block16` 是 block size 为 16 的兼容 recipe，不等于 OCP
+MXFP4 的 block size 32。格式名字相似，scale 布局和 kernel 路径仍要分别核对。
+[SGLang Quantized KV Cache](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/quantized_kv_cache.mdx)
+（访问于 2026-11-26）
 
-低位宽的容量收益很直接，质量损失却可能集中在难题上。SGLang 文档收录的初步
-结果中，GPT-OSS-120B 在 GSM8K 上 BF16/FP8/FP4 分数分别为 0.9161/0.9163/0.9152，
-但 AIME25 为 0.7533/0.7667/0.3533，GPQA Diamond 为 0.5081/0.5434/0.3202。较大的
-Qwen3-235B-A22B 在部分数据集上退化较小，例如 GSM8K 接近，但 AIME25 的 FP4 仍从
-0.7733 降到 0.6000。分数绑定 SGLang 文档所引用的 PR、模型、数据集和实现配置；
-它们不是跨模型结论。它们足以提醒我们：只测常规问答或简单数学，可能看不出 FP4
-在复杂推理上的质量代价。
+工程师可以先问三个很具体的问题：目标 GPU 走哪条 attention backend？反量化是否与
+attention 融合？当前 page size、head dimension 和缓存迁移功能能否与这条路径组合？
+SGLang 当前文档说明，SM100 native NVFP4 prefill 要求 page size 可被 4 整除、
+head dimension 可被 64 整除；该 native 路径不支持 PD disaggregation、hierarchical
+KV cache 和 LMCache。SM120 XQA 则有独立的线性 scale layout，并使用 BF16 query/
+output 路径。若量化数据必须先解包，再由不支持 FP4 的 attention kernel 读取，吞吐
+可能明显变差；“服务能启动”不能替代对实际 kernel dispatch 的确认。
 
-近期论文继续探索把量化与 attention kernel 一起设计。2026-11-13 提交的
-NVFP4-MLA 预印本报告其 DeepSeek-R1 和 Kimi-K3 MLA 设定下，九项 benchmark 的平均
-准确率接近 BF16，并报告 KV 压缩和 Rubin GPU 上的 kernel/服务收益；2026-11-06
-提交的 BitDecoding-FP4 预印本则在 B300 与 Qwen3-4B/Qwen3-30B-A3B 设定下报告准确率
-接近 BF16、峰值吞吐提升。这些是作者报告的结果，受论文版本、专用 kernel、模型、
-数据和硬件限制，不能直接推导为当前通用 serving runtime 的生产承诺。([NVFP4-MLA
-预印本](https://arxiv.org/abs/2611.18972)，[BitDecoding-FP4 预印本](https://arxiv.org/abs/2611.09825))
+文档还指出，SGLang 当前 FP8 KV 仅公开 per-tensor scale；scale 可来自 checkpoint
+或 JSON，缺失时默认 1.0，可能影响准确率。它与 vLLM 当前文档的 per-head 路径不是
+同一组接口能力，不能从一种 runtime 的选项推断另一种 runtime 也支持。vLLM 当前
+文档允许跳过指定层或某类 attention layer 的 KV 量化；per-attention-head scale
+则仍限于 FlashAttention backend，并要求 llm-compressor 校准路径。
+[vLLM Quantized KV Cache](https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/)
 
-因此，当前实践仍以目标硬件上经过校准的 FP8 路径为默认比较基线；评估 FP4 时，
-先验证“能启动”和 backend 融合，再比较容量、prefill/ITL、端到端延迟、长上下文
-检索与高难度任务质量、崩溃/回退，以及单位成功任务成本。只有目标 runtime 明确
-支持该格式和所需组合、且同一验收集通过质量门槛，才把 FP4 纳入灰度；若实现仍是
-实验接口或仅有论文数据，就把它留在候选实验清单中。
+SGLang 页面收录的初步结果也说明平均分可能遮住高难度任务回退：GPT-OSS-120B 在
+GSM8K 上 BF16/FP8/FP4 分别为 0.9161/0.9163/0.9152，但 AIME25 为
+0.7533/0.7667/0.3533，GPQA Diamond 为 0.5081/0.5434/0.3202。较大的
+Qwen3-235B-A22B 在部分数据集上退化较小，例如 GSM8K 接近，但 AIME25 的 FP4
+仍从 0.7733 降到 0.6000。分数绑定文档引用的 PR、模型、数据集和实现配置，不能
+外推成跨模型结论；它们提示我们至少要把高难度推理与常规问答分开验收。
+
+近期论文展示了更紧密的格式与 attention 联合设计，但目前仍应视为候选实验。NVFP4-MLA
+研究 MLA 场景下的 FP4 cache 与 attention；BitDecoding-FP4 研究 native FP4 KV
+decode；AscMLA 则探索 K/V 非对称 scale 和 scale 传输流水。三者报告的质量、缓存
+占用和速度收益分别绑定论文实现、模型、硬件及测试负载，不代表通用 serving runtime
+已经具备相同能力。[NVFP4-MLA](https://arxiv.org/abs/2611.18972)（2026-11-13，
+arXiv v1），[BitDecoding-FP4](https://arxiv.org/abs/2611.09825)（2026-11-06，
+arXiv v1），[AscMLA](https://arxiv.org/abs/2611.26106)（2026-11-19，arXiv v1）。
+
+因此，FP4 试验要先验证目标硬件、格式、page 形状和融合 kernel 的组合，再比较容量、
+prefill/ITL、端到端延迟、长上下文检索、高难度任务质量、崩溃/回退和单位成功任务
+成本。目标 runtime 明确支持所需组合且同一验收集通过质量门槛后，再考虑灰度；只在
+论文里出现的 kernel 或仍受功能限制的实验接口，先放进候选清单。
 
 ## 9. 量化 cache 的 manifest、灰度和回滚
 
@@ -820,74 +858,23 @@ page 和请求状态已经安全收敛。
 trace，所以结果只说明决策顺序；线上控制器还需由 manifest identity 和观测数据填入
 这些输入，并把动作写回发布 trace。
 
-## 10. 一个可运行的 FP8 KV 容量与质量诊断示例
+## 10. 一个 FP8 KV 容量与质量诊断示例
 
-下面的 demo 使用标准库比较 BF16 和 FP8 payload 的教学容量，并模拟普通聊天和
-数字审计两类任务的质量底线。它不会实现真实 FP8 编码或 GPU kernel；代码中的
-`scale_overhead=0.08`、任务分数和质量门限都是教学假设，不是来源报告或生产数据；
-这个参数把 scale、metadata 和对齐作为显式账本项，方便读者检查容量与质量门禁的
-分离。代码只验证这本账和路由条件，不模拟实际 FP8 编码或 GPU kernel。
+这个 demo 只展示上线判断中的两笔账：按模型维度估算 KV payload，再逐个任务比较
+候选质量分和最低门限。若数字审计未过线，就让这类请求继续使用 BF16。代码不实现
+真实 FP8 编码或 GPU kernel；`8%` scale/metadata/对齐开销、任务分数和门限都是教学
+假设，不是来源报告或生产数据。代码不需要额外 Python 依赖、模型权重或 CUDA。
 
-输入是层数、batch、token 数、KV head 数、head dimension、每值字节数，以及任务
-质量分和门限；输出是 BF16/FP8 的 GiB 估算、节省比例、未通过任务、路由动作和
-决策字符串。代码只依赖 Python 标准库；可保存为 `.py` 后用 `python3 文件名.py`
-查看教学账本。它不需要模型权重、CUDA 或外部数据集。
+输入是层数、活动序列数、token 数、KV head 数、head dimension 和每元素字节数；输出
+是 BF16/FP8 GiB 估算、显存减少比例、未过线的任务、回退动作和决策。这里的 `batch=1`
+表示先算一条 128K 请求的逻辑状态，不代表服务池的实际并发。
 
-**代码状态：静态审阅，未运行（2026-11-02）。**
+**代码状态：静态审阅，未运行（2026-11-26）。**
 
 ~~~python
-import math
-from pprint import pprint
-
-
-def kv_payload_gib(layers, batch, tokens, kv_heads, head_dim, bytes_per_value):
-    dimensions = (layers, batch, tokens, kv_heads, head_dim)
-    if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0
-           for value in dimensions):
-        raise ValueError("dimensions must be positive integers")
-    if (isinstance(bytes_per_value, bool)
-            or not isinstance(bytes_per_value, (int, float))
-            or not math.isfinite(bytes_per_value)
-            or bytes_per_value <= 0):
-        raise ValueError("bytes_per_value must be finite and positive")
-    total = 2 * layers * batch * tokens * kv_heads * head_dim * bytes_per_value
-    return total / (1024 ** 3)
-
-
-def quantized_kv_gib(
-    layers,
-    batch,
-    tokens,
-    kv_heads,
-    head_dim,
-    payload_bytes,
-    scale_overhead,
-):
-    if (isinstance(scale_overhead, bool)
-            or not isinstance(scale_overhead, (int, float))
-            or not math.isfinite(scale_overhead)
-            or scale_overhead < 0):
-        raise ValueError("scale_overhead must be finite and non-negative")
-    payload = kv_payload_gib(
-        layers, batch, tokens, kv_heads, head_dim, payload_bytes
-    )
-    return payload * (1 + scale_overhead)
-
-
-def validate_task_scores(tasks):
-    if not tasks:
-        raise ValueError("tasks must not be empty")
-    for name, row in tasks.items():
-        if not name or "quality" not in row or "floor" not in row:
-            raise ValueError("each task needs a name, quality, and floor")
-        quality = row["quality"]
-        floor = row["floor"]
-        scores = (quality, floor)
-        if any(isinstance(value, bool) or not isinstance(value, (int, float))
-               for value in scores):
-            raise ValueError("quality and floor must be numeric")
-        if not all(math.isfinite(value) and 0 <= value <= 1 for value in scores):
-            raise ValueError("quality and floor must be finite values in [0, 1]")
+def kv_gib(layers, batch, tokens, kv_heads, head_dim, bytes_per_value):
+    values = 2 * layers * batch * tokens * kv_heads * head_dim
+    return values * bytes_per_value / (1024 ** 3)
 
 
 layers = 64
@@ -896,46 +883,30 @@ tokens = 131072
 kv_heads = 8
 head_dim = 128
 
-bf16_gib = kv_payload_gib(layers, batch, tokens, kv_heads, head_dim, 2)
-fp8_gib = quantized_kv_gib(
-    layers, batch, tokens, kv_heads, head_dim, payload_bytes=1, scale_overhead=0.08
-)
+bf16_gib = kv_gib(layers, batch, tokens, kv_heads, head_dim, 2)
+fp8_gib = kv_gib(layers, batch, tokens, kv_heads, head_dim, 1) * 1.08
 
 tasks = {
     # Synthetic values demonstrate a release gate; they are not benchmark results.
-    "chat": {"quality": 0.975, "floor": 0.970},
-    "audit": {"quality": 0.890, "floor": 0.950},
+    "chat": (0.975, 0.970),
+    "audit": (0.890, 0.950),
 }
-validate_task_scores(tasks)
 quality_failures = [
-    name for name, row in tasks.items() if row["quality"] < row["floor"]
+    name for name, (score, floor) in tasks.items() if score < floor
 ]
-
-signals = {
-    "memory_reduced": fp8_gib < bf16_gib,
-    "chat_quality_floor": tasks["chat"]["quality"] >= tasks["chat"]["floor"],
-    "audit_quality_floor": tasks["audit"]["quality"] >= tasks["audit"]["floor"],
-    "quality_failures_are_visible": bool(quality_failures),
-}
-actions = []
-if not signals["chat_quality_floor"]:
-    actions.append("keep_bf16_for:chat")
-if not signals["audit_quality_floor"]:
-    actions.append("keep_bf16_for:audit")
-if not signals["memory_reduced"]:
+actions = [f"keep_bf16_for:{name}" for name in quality_failures]
+if fp8_gib >= bf16_gib:
     actions.append("inspect_scale_and_kernel")
-
 decision = "selective_enablement" if actions else "expand_fp8_cohort"
 report = {
     "bf16_gib": round(bf16_gib, 2),
     "fp8_gib_with_overhead": round(fp8_gib, 2),
     "memory_saving_rate": round(1 - fp8_gib / bf16_gib, 3),
     "quality_failures": quality_failures,
-    "signals": signals,
     "actions": actions,
     "decision": decision,
 }
-pprint(report, sort_dicts=False)
+print(report)
 ~~~
 
 按下列合成输入手算，预期输出如下（未执行）：
@@ -945,10 +916,6 @@ pprint(report, sort_dicts=False)
  'fp8_gib_with_overhead': 17.28,
  'memory_saving_rate': 0.46,
  'quality_failures': ['audit'],
- 'signals': {'memory_reduced': True,
-             'chat_quality_floor': True,
-             'audit_quality_floor': False,
-             'quality_failures_are_visible': True},
  'actions': ['keep_bf16_for:audit'],
  'decision': 'selective_enablement'}
 ~~~
@@ -958,17 +925,12 @@ pprint(report, sort_dicts=False)
 17.28 GiB。节省率是 $(32-17.28)/32=0.46$。再逐项对质量分：chat 的
 $0.975\geq 0.970$，通过；audit 的 $0.890\lt 0.950$，未通过。因此 `quality_failures`
 只含 audit，`actions` 只保留 audit 的 BF16 回退，最终是 `selective_enablement`。
-注意，代码没有从模型生成这两个分数，也不会根据 token 长度预测质量；这是把容量
-账和质量门禁并列检查的控制流演示。修改 scale overhead 只影响容量账，修改 quality
-或 floor 才影响路由结果，两者必须由各自的目标 workload 证据确定。
+代码先把 K 与 V 两份状态、所有层、活动请求、token 和维度相乘，再分别代入 BF16
+的 2 bytes 与 FP8 的 1 byte；`1.08` 把教学用的额外开销加回去。随后列表推导式逐项
+比较任务分数和门限，未通过的任务被放进 `quality_failures`，并各自生成 BF16 回退动作。
+这样容量收益不会抵消某个高风险任务的失败。
 
-输入检查也有明确作用：维度必须是正整数，`bool` 被显式排除以免它作为整数悄悄进入
-账本；payload bytes 必须为有限正数，overhead 必须为有限非负数；质量分和门限必须
-落在 `[0,1]`。这些检查只保证教学输入的基本类型和值域，不验证模型、scale 文件或
-GPU allocator。换成真实 serving 的峰值显存、校准质量、延迟和并发数据时，仍要另外
-建立与目标 runtime 一致的测量管线。
-
-尤其是 `scale_overhead` 只是乘在 FP8 payload 上的合成比例，并没有从某种 page size
+尤其是 `1.08` 只是乘在 FP8 payload 上的合成比例，并没有从某种 page size
 或 scale layout 推导出来。真实账本应从目标 runtime 读出 K、V、scale、page padding
 与池预留的实际 bytes，再按相同的分母计算；质量分也必须来自固定模型和任务的回放，
 不能沿用例子中的 0.975 与 0.890。参数换成真实值之前，这段程序只能说明门禁如何
@@ -984,30 +946,30 @@ fallback 比例和真实 GPU kernel；教学程序只负责把“容量信号”
 
 payload 理论上从 2 字节降到 1 字节，但 scale、metadata、page、对齐、workspace、
 通信和 allocator 仍然存在。应比较实际 `kv_bytes_per_token`、峰值显存和并发，而
-不是只做位宽除法。公式和差异账本见 §2.3，容量例见 §7.1。
+不是只做位宽除法。scale 与 metadata 的差异账见第 2.3 节，容量例见第 7.1 节。
 
 ### 11.2 误区：K 和 V 使用同一个 scale 最简单
 
 简单不代表合适。K 误差会改动 query-key logits 和 softmax 权重，V 误差进入加权
 内容聚合；不同层/head 的动态范围
-也可能不同。至少做 K-only、V-only 和 K/V 一起量化的消融；机制与最小消融见 §§4.2–4.4。
+也可能不同。至少做 K-only、V-only 和 K/V 一起量化的消融；机制与最小消融见第 4.1—4.4 节。
 
-### 11.3 误区：离线 perplexity 没变，所以线上安全
+### 11.3 误区：离线困惑度没变，所以线上安全
 
-perplexity 不会告诉你引用是否支持、工具参数是否正确、page 是否错位、取消后
+离线语言模型困惑度（perplexity）不会告诉你引用是否支持、工具参数是否正确、page 是否错位、取消后
 是否释放、prefix 是否跨租户复用。长上下文和高风险任务要有独立质量和安全样本，
-评测切片见 §§8.1–8.3。
+评测切片见第 8.1—8.3 节。
 
 ### 11.4 误区：FP8 一定比 BF16 更快
 
 如果转换、scale load、通信或 fallback 成本更大，TPOT 可能不变甚至变差。必须
-记录实际 kernel 和慢路径比例，ITL slope 与端到端请求的差别见 §8.4。
+记录实际 kernel 和慢路径比例；ITL slope 与端到端请求的差别见第 8.4 节。
 
 ### 11.5 误区：旧 KV 可以直接迁移到新量化版本
 
 dtype、scale、layout、position、模型 revision 或 page schema 任一变化，都可能使
 旧 cache 不再兼容。无法证明兼容时，排空并重算通常比静默复用更可靠；状态不变量
-和回滚策略见 §§5.1、5.5、6.2 与 9.3。
+和回滚策略见第 5.1、5.5、6.2 与 9.3 节。
 
 ### 11.6 排查顺序
 
@@ -1032,9 +994,11 @@ dtype、scale、layout、position、模型 revision 或 page schema 任一变化
    和 [PyTorch dtype 表](https://docs.pytorch.org/docs/main/tensor_attributes.html)
    则显示 OCP/FNUZ 变体及对应 dtype 名称；实际兼容性仍需按设备和 kernel 核实。
 2. [vLLM v0.32.0 Quantized KV Cache](https://docs.vllm.ai/en/v0.32.0/features/quantization/quantized_kvcache/)
-   和访问日期为 2026-11-02 的 [LLM Compressor calibration recipe](https://docs.vllm.ai/projects/llm-compressor/en/latest/examples/quantization_kv_cache/)
-   支持所述 scale/calibration/backend 用法；[TensorRT-LLM FP8 guide](https://nvidia.github.io/TensorRT-LLM/performance/performance-tuning-guide/fp8-quantization.html)
-   显示其 KV dtype 与模型量化分别配置。部署时仍须锁定实际 release、backend 和硬件。
+   与访问于 2026-11-26 的 [vLLM 当前 Quantized KV Cache 文档](https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/)
+   支持正文所述的 per-tensor/per-head、校准和跳层接口边界；动态文档必须对应到部署版本复核。
+   访问于 2026-11-26 的 [LLM Compressor calibration recipe](https://docs.vllm.ai/projects/llm-compressor/en/latest/examples/quantization_kv_cache/)
+   展示校准路径；[TensorRT-LLM FP8 guide](https://nvidia.github.io/TensorRT-LLM/performance/performance-tuning-guide/fp8-quantization.html)
+   则将 KV dtype 与模型量化分别配置。实际使用仍须锁定 release、backend 和硬件。
 3. [vLLM 2026 FP8 KV/attention 验证报告](https://vllm-project.github.io/2026/04/22/fp8-kvcache.html)
    提供 H100/B200、FlashAttention/FlashInfer 上的故障归因和 workload 数据；其结果包含
    FP8 attention 计算，不能视作只换 KV payload 的纯对照。
@@ -1042,46 +1006,46 @@ dtype、scale、layout、position、模型 revision 或 page schema 任一变化
    用来比较 K/V 非对称分组、低比特码本、outlier 与流式写入；[PagedAttention](https://arxiv.org/abs/2309.06180)
    讨论分页管理，[KV Cache serving survey](https://arxiv.org/abs/2607.08057) 帮助
    区分压缩、迁移、调度与淘汰。它们的论文结果各自绑定模型、task 和实现。
-5. [Transformer Engine 2.20.2 FP8 Current Scaling](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/fp8_current_scaling/fp8_current_scaling.html)
+5. [Transformer Engine 2.21.0 FP8 Current Scaling](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/fp8_current_scaling/fp8_current_scaling.html)
    用来解释一般 tensor amax/scale/cast 与转换成本，不代表该训练库提供了本章所述的
    serving KV manager。[Hugging Face KV Cache 文档](https://huggingface.co/docs/transformers/en/kv_cache)
    是通用状态接口参考，不约束其他 runtime 的 page/scale layout。
 6. 本章 Python demo 只计算教学账本与合成质量门禁，不实现 OCP FP8 cast、attention
    dequant kernel 或 GPU page allocator；其结果不代表 benchmark。
-7. [SGLang Quantized KV Cache](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/quantized_kv_cache.mdx)（访问于 2026-11-18）：核对 FP8/FP4 recipe、FP4 experimental 状态、backend 与功能兼容边界，以及其公开的初步质量表；文档会随 main 分支变化，需锁定部署 commit。
+7. [SGLang Quantized KV Cache](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/quantized_kv_cache.mdx)（访问于 2026-11-26）：核对 FP8 scale、FP4 recipe、实验状态和 backend 边界；当前文档给出 SM100 native NVFP4 的 page/head-dimension 条件、部分功能不兼容项及 SM120 XQA 的不同路径。其 FP8 E4M3 数值表与 OCP OFP8 v1.0 的最大有限值不同，正文保留差异并要求核实运行时 dtype。文档随 main 分支变化，部署时须锁定 commit。
 8. [NVFP4-MLA](https://arxiv.org/abs/2611.18972)（arXiv v1，提交于 2026-11-13）：作者报告 MLA 的 FP4 KV 与 attention 联合设计及模型/硬件绑定的质量、压缩和速度结果；目前是预印本。
 9. [BitDecoding-FP4](https://arxiv.org/abs/2611.09825)（arXiv v1，提交于 2026-11-06）：作者报告 native FP4 KV decoding 的算法与系统协同设计；吞吐和精度数字绑定 B300、Qwen3 变体和论文实现，不能当作一般 runtime 基线。
+10. [AscMLA](https://arxiv.org/abs/2611.26106)（arXiv v1，提交于 2026-11-19）：作者研究 MLA 的 K/V 非对称 scale 与 scale 传输流水，并报告其特定模型、对照系统和负载下的缓存及吞吐结果；属于预印本实验，不代表通用 serving runtime 的能力。
 
 延伸阅读：
 
 1. [OCP OFP8 v1.0](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-0-2023-06-20-pdf)：FP8 二进制格式和转换规则。
 2. [FP8 Formats for Deep Learning](https://arxiv.org/abs/2209.05433)：格式设计动机及不同数值格式的训练/推理研究。
-3. [vLLM v0.32.0 Quantized KV Cache](https://docs.vllm.ai/en/v0.32.0/features/quantization/quantized_kvcache/) 与 [LLM Compressor KV calibration](https://docs.vllm.ai/projects/llm-compressor/en/latest/examples/quantization_kv_cache/)：公开 scale 和校准接口；后者为动态文档，使用时需固定实际 release。
+3. [vLLM v0.32.0 Quantized KV Cache](https://docs.vllm.ai/en/v0.32.0/features/quantization/quantized_kvcache/)、[当前 Quantized KV Cache 文档](https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/) 与 [LLM Compressor KV calibration](https://docs.vllm.ai/projects/llm-compressor/en/latest/examples/quantization_kv_cache/)：核对版本化接口、当前跳层/per-head 限制和校准路径；动态文档使用时需固定实际 release。
 4. [The State of FP8 KV-Cache and Attention Quantization in vLLM](https://vllm-project.github.io/2026/04/22/fp8-kvcache.html)：H100/FA3、B200/FlashInfer 的质量和速度验证及修复经过。
 5. [TensorRT-LLM FP8 quantization](https://nvidia.github.io/TensorRT-LLM/performance/performance-tuning-guide/fp8-quantization.html)：模型量化与 KV-cache dtype 的独立配置入口。
-6. [Transformer Engine 2.20.2 FP8 Current Scaling](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/fp8_current_scaling/fp8_current_scaling.html)：FP8 amax、scale 和 cast 流程示例。
+6. [Transformer Engine 2.21.0 FP8 Current Scaling](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/fp8_current_scaling/fp8_current_scaling.html)：FP8 amax、scale 和 cast 流程示例。
 7. [KIVI](https://arxiv.org/abs/2402.02750) 与 [KVQuant](https://arxiv.org/abs/2401.18079)：K/V 分组、通道 outlier 与超低 bit KV 量化对照。
 8. [PagedAttention](https://arxiv.org/abs/2309.06180) 与 [System-Aware KV Cache Optimization survey](https://arxiv.org/abs/2607.08057)：分页、表示压缩、迁移、调度和淘汰的系统边界。
 9. [Hugging Face KV Cache](https://huggingface.co/docs/transformers/en/kv_cache)：通用 KV cache 生命周期与接口参考。
 10. [SmoothQuant](https://arxiv.org/abs/2211.10438)：相邻的 activation outlier 处理方法；不是 FP8 KV 的直接效果证据。
 11. [SGLang Quantized KV Cache](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/quantized_kv_cache.mdx)：当前 runtime 对低精度 KV 格式、backend 和精度注意事项的文档入口；FP4 仍标注为实验功能。
-12. [NVFP4-MLA](https://arxiv.org/abs/2611.18972) 与 [BitDecoding-FP4](https://arxiv.org/abs/2611.09825)：FP4 KV 与 attention/kernel 协同设计的近期预印本，阅读时要保留作者报告与生产验证之间的证据边界。
+12. [NVFP4-MLA](https://arxiv.org/abs/2611.18972)、[BitDecoding-FP4](https://arxiv.org/abs/2611.09825) 与 [AscMLA](https://arxiv.org/abs/2611.26106)：FP4 KV 与 MLA/attention 协同设计的近期预印本，阅读时要保留作者报告与生产验证之间的证据边界。
 
 ## 13. 本章小结
 
 本章的工程基线是 FP8 KV：用更小的历史状态 payload 换取显存和调度空间，并可能降低
 decode 读取流量；代价是数值误差、转换成本和状态生命周期进入 serving 主路径。
 
-1. 先用 `2LBTH_kvD_hb` 估算 KV 数量级，再把 scale、page、workspace、对齐和余量
-   加入实际账本。
+1. 先按“2 × 层数 × 活跃序列数 × 单条序列 token 数 × KV head 数 × head dimension × 每元素字节数”估算 KV 数量级；长短请求混跑时改用实际 token 总数，再把 scale、page、workspace、对齐和余量加入账本。
 2. E4M3/E5M2 的指数/尾数和特殊值不同；OCP 格式不定义 scale 规则，实际精度由
    payload、scale 粒度、转换模式、attention compute 和 accumulation 一起决定。
 3. K 误差会先改变 attention logits/权重，V 误差进入加权输出；KIVI、KVQuant 与
    serving runtime 展示了不同量化轴、bit 数、校准和 kernel 约束。
 4. 共享 page 的 payload 必须和 scale revision 配对；prefix sharing、抢占、swap、迁移、
    speculative rollback 和取消回收都要保留 dtype、scale、position、page 和 model revision。
-5. 短文本或 perplexity 通过不代表长上下文引用、数字、代码和工具任务没有退化；长
-   contraction 还可能暴露 kernel 累加精度问题。
+5. 短文本或困惑度通过不代表长上下文引用、数字、代码和工具任务没有退化；长
+   上下文 attention 的累加路径也可能暴露 kernel 数值精度问题。
 6. 报告容量、TTFT、ITL slope、break-even context、并发吞吐和任务质量；payload 减半
    不等于 TPOT 或单位成功成本减半。
 7. 量化发布应支持按任务/层路由、敏感 KV 保留高精度和可观察 fallback，依据实测逐步
@@ -1092,3 +1056,8 @@ decode 读取流量；代价是数值误差、转换成本和状态生命周期�
 当一个系统能说明“哪些请求使用 FP8、哪些请求保留 BF16、为什么这样分、发生异常
 如何回退、旧 page 如何处理、质量和成本怎样证明”，FP8 KV 才真正从一个 dtype
 选项变成可解释的工程设计。
+
+面试时可以这样概括方案：先按真实模型结构和请求长度算出 KV 容量账，再核对 runtime
+实际写入的格式、scale 和 attention kernel；用固定 workload 对比 BF16、K-only、
+V-only 和 FP8，并分别看显存、长上下文质量、TTFT、ITL 与成功任务成本；最后只把
+通过质量门槛的请求或层放入灰度池，同时保留可观测的 BF16 回退和旧 page 处理规则。

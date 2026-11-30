@@ -29,7 +29,7 @@
 19. `book-19-practitioner-playbook/`：第十九册，资深大模型工程师实战宝典。
 20. `book-20-agent-harness-runtime/`：第二十册，Agent Harness、Coding Agent Runtime 与智能体工程框架。
 21. `book-21-transformer-architecture-evolution/`：第二十一册，Transformer 架构详解、升级变种、替代路线与未来架构演进，重点覆盖 Mamba、SSM、RWKV、RetNet、Hyena、Linear Attention、MoE 和混合架构。
-22. `book-22-tool-protocol-ecosystem/`：第二十二册，Function Calling、MCP、A2A、Skill 与工具协议生态，重点覆盖工具 schema、工具注册、MCP server、跨 Agent 协议、插件/Skill 生态、权限安全和协议层系统设计。
+22. `book-22-tool-protocol-ecosystem/`：第二十二册，工具协议与能力生态，覆盖模型到工具的调用合同、能力注册与发现、MCP、A2A、Skill/Plugin/Connector 形态及跨层治理、评测和平台设计；Runtime 执行与统计评估分别与第二十册、第七册分工。
 23. `book-23-ai-infra/`：第二十三册，AI Infra、大模型基础设施与平台工程，重点覆盖 GPU 集群、网络、存储、调度、训练平台、推理平台、数据与实验平台、可观测性、成本治理、安全治理和系统设计面试。
 24. `book-24-llm-inference-engine/`：第二十四册，大模型推理框架与 Serving Engine 实战，重点覆盖从 0 实现推理框架、vLLM、SGLang、PagedAttention、continuous batching、KV Cache 管理、PD 分离和教学项目源码升级；当前现有 60 章已完成阶段性公式、demo、资料校准和纵向文件同步。
 
@@ -43,9 +43,7 @@
 6. `EXERCISES.md`：练习与阶段验收体系。
 7. `GLOSSARY_EN_ZH.md`：中英文术语表。
 8. `ENGLISH_INTERVIEW_TEMPLATES.md`：英文面试表达模板。
-9. `progress.md`：第一次计划，即从零开始的全书编写、首轮建设、逐章记录和首轮 QA。
-10. `progress_v2.md`：常态化全书精修，包括逐章复读、公式/代码修订、章节扩展和全书审计。
-11. `progress_v3.md`：以排行榜新进模型为锚点，基于权威资料更新新模型、新知识点及周边技术的执行记录。
+9. [`progress/`](progress/)：书册架构审视、逐章精修、配套修改、验收状态、遗留问题和交接记录；联网新知识与来源证据保存在 `research/`。
 
 第二十册第 24 章以 Claude Sonnet 5.5 Messages API 为例，说明工具回合中的 typed-block 回放、model/prefix/account 绑定、强制 tool choice 限制、拒答分类与实际 fallback 模型追踪。动态接口事实按官方文档查阅日期标注；System Card 和 benchmark 结论仅代表发布方的特定评估，不推断参数、内部架构、完整训练 recipe 或生产 SLO。详见 [Sonnet 5.5 研究记录](research/model-update-2026-09/claude-sonnet-5.5-source-notes.md)。
 
@@ -92,11 +90,11 @@ Gemini Interactions 的跨轮状态专题落点为第二十册第 23 章：以 G
 
 Claude Opus 5.5 的 compaction 增补接入第二十册第 7.25 节：对照 on-demand 与 threshold 两种 beta 状态机、平台兼容差异、threshold thinking 丢弃规则，以及 preserved-thinking 的 model/prefix/account binding。当前 Platform 指南与官方 Cookbook 对 prefix mismatch 默认值的描述粒度不同；正文不将账号创建日期推广为通用阈值，并保留各目标平台查阅当前合同的要求。它们是 Anthropic 文档合同，不是本项目对 Messages API 的实测，也不构成参数、架构或训练 recipe 证据。
 
-Kimi K2.7 Code 接入第二十一册第 94 章：从 1T/32B active MoE、MLA 与 native INT4 拆解权重/缓存账本，再沿强制 thinking、reasoning_content 回传和多模态工具循环分析长周期 coding Agent。第六册承接量化权重、KV cache、视觉 prefill 与单位成功成本；第十七册和第二十册承接工具授权、执行回执、幂等、状态回放与 verifier；第七册区分 Artificial Analysis、DataCurve mini-swe-agent 和 Kimi 发布方 benchmark。官方称同模型的 Highspeed 服务变体仅作为路由/供给条件，不新增模型候选；训练 recipe、完整权重、硬件 profile 和生产 acceptance 仍未确认。详见 [Kimi K2.7 Code 研究笔记](research/model-update-2026-09/kimi-k2.7-code-source-notes.md)。
+Kimi K2.7 Code 接入第二十一册第 94 章：依据固定 revision 的模型卡和配置，拆解 1T/32B active、61 层、384 routed experts/top-8/1 shared、MLA、256K context 与按组 pack-quantized INT4 schema。模型卡称其 built upon K2.6，部署指南称 K2.7 与 K2.5/K2.6 同架构；这支持家族结构延续，不证明权重、训练配方或运行实现相同。编码 benchmark 和约 30% thinking-token 下降保留为带 CLI、thinking、采样、context 与三次运行平均条件的发布方结果，不归因于单个架构组件。API 与 Agent/harness 机制分别由第十七、二十册承接，serving 与资源实测由第六、二十四册承接。证据见 [Kimi K2.7 Code 架构与量化记录](research/model-update-2026-09/kimi-k2.7-code-architecture-evidence-2026-11-26.md)。
 
-第六册新增 GPT-6 Astra 长上下文、reasoning effort、工具宿主、阈值计费、异步工具、WebSocket steering、canonical compaction 和技能/`AGENTS.md` 上下文治理章节；第十六册新增 GLM-5.3 长任务环境、验证器、奖励捷径和协议迁移章节；第十七册第 15 章串联 Kimi K3 与 K3.1 Pro 的架构版本、API 消息合同和 Harness 评测证据；第二十一册新增 Mistral Small 4、Step 3.5 Flash、DeepSeek V4.1-Flash、K2 Horizon、Qwen3.8、GLM-5.3-Flash 与 DeepSeek V4 Flash Vision 架构/多模态专题。相关章节均以官方模型页、发布文档、模型卡和论文为事实边界，并将参数规模、训练架构、完整配置、alias 路由与未公开缩写保留为待核验或带日期字段。
+第六册新增 GPT-6 Astra 长上下文、reasoning effort、工具宿主、阈值计费、异步工具、WebSocket steering、canonical compaction 和技能/`AGENTS.md` 上下文治理章节；第十六册新增 GLM-5.3 长任务环境、验证器、奖励捷径和协议迁移章节；第十七册第 15 章串联 Kimi K3 与 K3.1 Pro 的架构版本、API 消息合同和 Harness 评测证据；第二十一册新增 Mistral Small 4、Step 3.5 Flash、DeepSeek V4.1-Flash、K2 Horizon、Qwen3.8、GLM-5.3-Flash、GLM-5.2 IndexShare/MTP 架构，以及 DeepSeek V4 Flash Vision Exp 模型身份与架构证据案例。相关章节均以官方模型页、发布文档、模型卡和论文为事实边界，并将参数规模、训练架构、完整配置、alias 路由与未公开缩写保留为待核验或带日期字段。
 
-第二十一册第 88.26–88.27 节补入 Kimi K3 的 DFLASH 周边：公开 draft-only checkpoint、target hidden feature 的逐层 K/V 注入、block diffusion 训练对齐、SGLang capture hook 的 layer-output 索引语义，以及公开 checkpoint 与 PR 未公开 production benchmark 的证据边界。该内容属于 K3 serving/runtime 专题，不把 DFlash 另列为榜单模型。
+第二十一册第 88 章负责 Kimi K3 的混合注意力、Block AttnRes、Stable LatentMoE 与原生视觉架构；第十七册承接发布证据、协议与长任务 harness，第二十四册承接推测解码和 serving runtime。
 
 Anthropic 官方模型目录核验新增 Claude Opus 5：第四册记录 1M context、adaptive thinking、平台和宿主边界；第六册、第七册、第十七册和第二十册分别承接长上下文成本、固定 effort 评测、Agent 工具和状态审计。参数规模、内部架构和训练方法不从模型目录字段反推。
 
@@ -113,21 +111,21 @@ vLLM v0.30.0 registry/PyPI 与 SGLang release/PR 均作为固定版本的系统�
 
 SGLang DeepSeek-V4 AMD/HIP 的 DSpark graph replay、unified-KV/SWA ring、FP4 indexer PR 和 MegaMoE shared-expert fusion 仍绑定各自固定版本、实现与负载；其中吞吐实验对象是 DeepSeek-V4-Flash-0731，不迁移为 V4.1-Flash-1017 的架构或性能证据，详见 PAPERS.md 跨册 runtime 来源栏。
 
-K2 Horizon MoVA 36B/A4B 接入第二十一册第 82 章：先学习 36B total/4B active proxy 与 dense/sparse layer 排布，再学习 MoVA value routing、FFN MoE、GQA KV cache、512K 分阶段训练和 TP/EP serving。第五册承接 0.9B 卡片披露的 MOPD 边界，第六册承接双重 dispatch、KV、workspace 和通信账本；第二十一册同章介绍 K2 7B Uno 的 LoRA diffusion draft 与 `Psi-Spec` rejection verification。Uno 是官方关联 adapter/论文技术，不是排行榜新增模型；完整训练 recipe、接受率和生产 profiling 仍待核验。
+K2-Horizon 接入第二十一册第 82 章：先区分 3.7B dense sibling 与 36B-A4B 的双路稀疏结构，理解 total/backbone/active 参数口径、MoVA value routing、FFN MoE、Grouped RMSNorm、softplus attention gate 和 512K KV 账本。报告中的主要 dense 对照是 32B，不能将 3.7B 当成 matched baseline。Uno 部分限定于 IFM 报告覆盖的 0.9B/7B adapters，说明 diffusion draft 与 Ψ-Spec 拒绝采样的分布保证；不将其写成 3.7B 或 36B 的结构，也不外推普遍吞吐。
 
-Qwen3.8 接入第二十一册第 83 章：先从 27B/A95B 的 GDN + Gated Attention 层布局进入，再学习 Flash-Next 的 QSA micro-block indexer、两阶段稀疏训练、四分支 Gated Residual、N-gram host-memory prefetch 和 Muon/AdamW 参数分工。第四册承接术语与模型家族边界，第五册承接优化器/训练消融，第六册承接长上下文 cache、带宽和参数账本，第七册承接报告自报数字与独立评测，第十六册/第十七册承接 thinking protocol、工具和长任务 harness。Qwen3.8-Max 只作为基于 A95B 的 hosted version 记录；完整 kernel、线上接受率、目标硬件 profiling 和独立 benchmark 仍待核验。
+第二十一册第 83 章聚焦 Qwen3.8-Flash-Next 的内部架构：GDN/QSA 混合 token mixing、QSA micro-block indexer 与两阶段稀疏训练、四分支 Gated Residual、N-gram 条件查表、Muon/AdamW 参数分工及相应实验边界。Qwen3.5 只作 GDN + Gated Attention 的短背景；27B/A95B、Max 托管能力、thinking/tool 协议和 serving runtime 不由本章展开。第四册承接术语，第五册承接优化器与训练，第六册承接状态/带宽/成本账本，第七册承接报告数字的独立评测边界；工具和 harness 仍由第十六/十七/二十册分工。
 
-Qwen3.6-27B 同章新增官方发布博客补证：将 SWE-bench/Terminal-Bench/SkillsBench 分数与任务修订、harness 和运行预算绑定，不把发布方结果当独立复现；`preserve_thinking` 归为 transcript 接口，OpenClaw 的 128K context/16K output 归为客户端预算。第二十四册第 61 章补充 recurrent-hybrid MTP 的 accepted-state 提交与模型原生窗口/客户端预算分账。官方博客未披露新的内部架构或完整训练 recipe，百炼可用性也未由真实 endpoint 验证。
+Qwen3.6-27B 官方发布博客的 SWE-bench/Terminal-Bench/SkillsBench 分数与任务修订、harness 和运行预算绑定，不作为独立复现；`preserve_thinking` 是 transcript 接口，OpenClaw 的 128K context/16K output 是客户端预算。此类模型发布与运行接口材料不属于第二十一册第 83 章的 Flash-Next 架构正文；第二十四册第 61 章承接 recurrent-hybrid MTP 的 accepted-state 提交与模型原生窗口/客户端预算分账。官方博客未披露新的内部架构或完整训练 recipe，百炼可用性也未由真实 endpoint 验证。
 
-Qwen3.6-35B-A3B 的官方博客补证并入第二十一册第 83 章 83.15.3–83.15.4：对比同一 Qwen3.5-35B-A3B 基线的发布方分数，同时把 SWE-Pro 任务修订、Terminal-Bench 资源与 run 数、SkillsBench 子集、TAU3/VITA 模拟器或 judge、MCP 工具版本与截断列为指标条件。第十七/二十册承接 Agent runtime 和状态协议，第二十四册第 61 章承接 `qwen3.6-flash` hosted alias 与客户端/模型窗口分层。所有 GPT/Claude/Gemini 只作为 Qwen 评测设置依赖，不作为本项目新增锚点；没有从这些发布材料推导新的内部架构或训练 recipe。
+Qwen3.6-35B-A3B 的官方博客报告与评测条件保留在对应研究记录、面试题和练习索引中；SWE-Pro 任务修订、Terminal-Bench 资源与 run 数、SkillsBench 子集、TAU3/VITA 模拟器或 judge、MCP 工具版本与截断均须随分数说明。它们不属于第二十一册第 83 章的 Flash-Next 架构正文。第十七/二十册承接 Agent runtime 和状态协议，第二十四册第 61 章承接 `qwen3.6-flash` hosted alias 与客户端/模型窗口分层。所有 GPT/Claude/Gemini 只作为 Qwen 评测设置依赖，不作为本项目新增锚点；没有从这些发布材料推导新的内部架构或训练 recipe。
 
-Kimi K2.6 接入第二十一册第 90 章：先学习 1T/32B MoE、MLA/YaRN、MoonViT 和 native INT4 的模型—serving 账本，再用第十七册理解 300 sub-agents/4,000 coordinated steps 的 Agent Swarm 任务图、权限和 artifact gate，用第二十四册理解 `preserve_thinking`、工具解析、KV/cache 和 Kimi Vendor Verifier 的部署验收。K2.5 架构复用只表示公开路线复用，不把 K3 的 KDA/AttnRes 或 K2.7 Code 的专属协议回写给 K2.6；DataCurve 没有精确 K2.6 行，不迁移其他 Kimi 版本的 Agent 结果。
+Kimi K2.6 接入第二十一册第 90 章：主线是 MoE/MLA 文本主干与 MoonViT-3D 图像、视频路径，并把 K2.5 报告迁移到 K2.6 的部分标作官方架构继承声明下的重建。第十五册负责通用视觉编码器、VLM 与媒体 token 预算；第十七册负责 Agent Swarm 任务图、权限和 artifact gate；第二十四册负责 `preserve_thinking`、工具解析、KV/cache 和 Kimi Vendor Verifier 的部署验收。本章保留模型卡的 coordinated steps 与帮助页的 tool calls/steps 原词，不假定计数定义相同，并区分 K2.5 首发、K2.6 升级和当前 K3-powered 产品状态；不展开通用 Agent/serving 教程，也不把 K3 的 KDA/AttnRes 或 第 94 章的 coding benchmark/INT4 证据回写给 K2.6。
 
-Qwen3-Omni 接入第二十一册第 91 章：先理解 Thinker/Talker 的职责拆分，再学习 AuT 的 12.5 Hz 音频时间粒度、Qwen3-VL/SigLIP2-So400m 视觉 encoder、TM-RoPE 的 temporal/height/width 对齐、Talker 首码本 AR + residual-codebook MTP 和 Code2Wav。随后用第十五册补齐跨媒体输入与语音输出，用第十六册和第十七册审计 Thinker 后训练、RAG/function calling/safety/verifier 介入和多码本状态，用第六册/第二十四册复算异步 chunked prefill、音频 packet、取消恢复、显存和首包延迟。Instruct、Thinking、Captioner 是同家族 artifact；DataCurve 没有精确 Qwen3-Omni 行，不迁移其他 Qwen 的 Agent 分数。报告的 `234/547 ms` 首包数字和 README 的 vLLM Thinker 支持均按来源/实现边界记录，不写成生产 SLO。
+Qwen3-Omni（2025-09 技术报告 v1）接入第二十一册第 91 章：区分 Instruct、Thinking、Captioner artifact，追踪 AuT 与视觉 encoder 怎样将媒体表示送入 Thinker，再说明 TM-RoPE 的三轴位置、Talker 的逐帧多码本生成、MTP 残差预测和 Code2Wav。章节明确 12.5 Hz/约 80 ms 是表示时间粒度，不是首包延迟；技术报告对高层文本表示、文本 token 与当前流式文本的连接描述不完全一致，正文保留这一证据边界。第十五册主讲通用媒体和 RVQ/codec，第九十二章主讲 Qwen3-VL 视觉细节，第九十三章主讲 Qwen3.5-Omni；第十七、二十册主讲宿主 Agent/运行时，第二十四册主讲异步调度与 serving。2026 年 Qwen3.8-Omni-Flash 是独立模型报告，不回填成 Qwen3-Omni v1。
 
-K2 Horizon 3.7B 接入第二十一册第 82 章的 dense 对照小节：先固定 `K2HorizonForCausalLM`、36 层、32Q/8KV GQA、524K position 和 `num_experts=0`，再与 36B/A4B 的 MoVA value top-4、FFN top-8、shared expert 和 TP/EP dispatch 对照。第五册承接 22.9T pretraining、32K/128K/512K 分阶段训练、Math/Code/STEM-Code RL 分支与 ISO/RAM merge，第六册承接 dense GEMM、KV、parser/revision、migration 和 H200 serving 账本，第七册区分 AA、发布方 recipe benchmark 与本机实测。旧 `APPENDIX.md` 的 Xllm/FP32 字段标为 revision 冲突；K2 3.7B 是 AA 单榜资料级闭环，DataCurve 无精确 Agent 行。
+K2-Horizon-3.7B 接入第二十一册第 82 章，作为同家族 dense decoder 案例：36 层、32Q/8KV GQA、Grouped RMSNorm、dense FFN 与 524K 位置配置。它不是 36B-A4B 的 matched dense baseline；IFM 报告中的主要 dense 对照是 32B。第 82 章将 3.7B/36B 的参数口径、层排布和 KV 结构推算分开说明；Uno 仅按 0.9B/7B adapter 范围讨论，不把历史 serving/migration 材料并入架构结论。
 
-Qwen3-VL-235B-A22B 接入第二十一册第 92 章：先学习 SigLIP2 vision encoder、两层 MLP merger、Qwen3 MoE decoder 的三模块数据流，再理解 Interleaved-MRoPE 如何交错 temporal/height/width 频率、DeepStack 如何把 `[8,16,24]` 中间视觉特征作为 residual 注入早期语言层，以及 Video Timestamp 如何把秒数写进视频 patch 上下文。用第五册理解 S0-S3 的 67B/1T/1T/100B curriculum、square-root normalized loss、SAPO 和 General RL；用第十五册补视觉 token、视频时间轴和多模态预算；用第十六/十七/二十册审计 Thinking with Images、tool-call reward、GUI executor、权限、回放和 verifier；用第六册/第二十四册拆开 MoE dispatch、visual prefill、KV/cache、TP/EP、目标硬件和端到端 serving gate。Instruct、Thinking、Reasoning 是同一基础模型的配置或 artifact，DataCurve 无精确 Qwen3-VL 行，不迁移其他 Qwen Agent 分数。
+Qwen3-VL 技术报告 v2 接入第二十一册第 92 章：沿 SigLIP2 视觉编码器、两层 MLP 2×2 merger 和 Qwen3 decoder 说明图像/视频帧怎样形成视觉 token；再讲 MRoPE 的 t/h/w 三轴、Interleaved-MRoPE 的频率分配、DeepStack 从三个视觉中间层经专用 merger 注入 LLM 最初三层，以及加在 temporal patch 前的显式时间字符串。只引用 15B-A2B、预训练 200B tokens 且未做 post-training 的 DeepStack 消融，不将视频整体结果归给单个组件，也不从报告未披露的层索引补写实现细节。第十五册承接通用媒体输入和 token 预算，第九十三章承接 Qwen3.5-Omni；训练、Agent/宿主与 serving 分别转第五、十七/二十、第六/二十四册。
 
 Qwen3.7 Plus 暂不新增第二十一册 Transformer 架构章节：Artificial Analysis 有精确榜单条目，但 DataCurve 没有精确 Agent 行，Alibaba Cloud 公开的是托管模型合同而非参数/架构/训练报告。第十五册补充图像/视频和 GUI evidence budget；第十七册补充 action proposal、权限、执行器、观察回灌、幂等和 verifier；第二十册补充 region/scope capability manifest、alias/snapshot 和状态回放；第二十四册补充 prefix/cache、长输入分档、视觉 prefill 和 tool serving gate。完整证据见 [`qwen3.7-plus-source-notes.md`](research/model-update-2026-09/qwen3.7-plus-source-notes.md)。
 
@@ -135,7 +133,7 @@ Qwen3.7 Max 也不新增第二十一册 Transformer 架构章节：官方博客�
 
 Qwen3.6-35B-A3B 的新 arXiv “Qwen Technical Report”《Verifiable Hidden Dynamics Play》纳入第二十册第 19.41 节：重点是“先求解机制、再生成 stateful tools”的环境构造顺序、由 solver 固定 optimum/default 的归一化终局 reward、admission replay，以及 Qwen3.6-35B-A3B 的 34-step GRPO 实验。第二十一册第 83 章仍承接模型架构；论文不是 Qwen3.7-Max 的内部 recipe，Max 只作为对照。作者报告的单 run、8/11 family replay coverage 与未独立复现边界写入面试题、练习和图谱，详见 [`qwen3.6-35b-a3b-source-notes.md`](research/model-update-2026-09/qwen3.6-35b-a3b-source-notes.md)。
 
-Qwen3.5-Omni Plus/Flash 接入第二十一册第 93 章，重点学习 ARIA 如何以样本级 speech:text token ratio 管理单流交错生成、AuT 的 6.25 Hz/160 ms 时间粒度、TM-RoPE 与秒级显式 timestamp 的组合，以及 Hybrid MoE Thinker-Talker、MTP/codec 和多阶段音视频训练。第五册承接 encoder alignment、约 4T 混合 token 与长上下文 curriculum；第十五册承接时间对齐和 speech generation；第六册/第二十四册承接流式首包、MTP、codec、packet 与 serving measurement；第七册严格分开作者报告、Artificial Analysis provider 数据和独立复现。Plus/Flash 是同家族榜单配置，DataCurve 无精确 Agent 行，不能迁移其他 Qwen 分数；完整参数、训练细节和生产实测仍待核验，详见 [`qwen3.5-omni-source-notes.md`](research/model-update-2026-09/qwen3.5-omni-source-notes.md)。
+Qwen3.5-Omni 技术报告 v2 接入第二十一册第 93 章：沿 Hybrid MoE Thinker/Talker 的信息交接、AuT 的四个 Conv2D 块与 16 倍下采样、6.25 Hz/约 160 ms 音频表示、TM-RoPE 与秒数文本 timestamp、ARIA 前缀 speech:text 比例约束，以及 RVQ/MTP/Code2Wav 的输出路径走查一段合成音视频。章节把时间表示粒度与端到端延迟分开，不补造 timestamp-to-ID 取整公式，也不把合成序列当成实际模型输出。第五册承接训练课程，第十五册承接通用媒体与 RVQ/codec，第十七/二十册承接 Agent 宿主，第六/二十四册承接 serving 和计时。主报告未披露的层/路由细节、ratio 学习完整定义及 ARIA 独立消融保留为未知；来源与证据边界见 [Qwen3.5-Omni 架构来源记录](research/model-update-2026-09/qwen3.5-omni-source-notes.md)。
 
 Claude Opus 5.5 接入既有 Anthropic/Agent 路线：第十六册承接 always-on adaptive thinking、effort、thinking block binding、token efficiency 与质量-成本曲线，第七册区分 AA `max with fallback`、Anthropic 发布方 benchmark 与 DataCurve 精确行缺失，第八册第 11 章审计 System Card 的 snapshot、safeguards、fallback、成功定义/分母与 derived latency，第八册第 16 章承接 Cyber/Life Sciences/Distillation safeguard 与透明 fallback，第十七册和第二十册承接长任务 coding、工具/computer-use migration、compaction、inline tools、权限、实际执行模型和 artifact verifier，第二十四册承接 cache、fast mode、工具轮次、成本、`usage.speed` 和 serving trace。由于参数、架构、训练 recipe 和独立 DataCurve Agent 行未确认，不新增第二十一册 Transformer 架构章节。完整证据见 [`claude-opus-5.5-source-notes.md`](research/model-update-2026-09/claude-opus-5.5-source-notes.md)。
 
@@ -146,4 +144,4 @@ OpenAI GPT-6 Luna 接入同一 GPT-6/Agent 路线，但保留独立模型合同�
 GPT-6 Sol/Luna 的新增数据驻留知识点并入第二十四册第 32.55.3 节：区分 `Standard processing` 与 `reasoning.mode=standard`，并把 regional storage/processing、endpoint、region、retention controls、system data、Remote MCP 和地域溢价拆成可审计 capability tuple；该服务合同不构成模型架构或合规证明。
 
 围绕 Claude Opus 4.8 历史锚点补入 Anthropic 的 Dynamic Workflows 产品资料与 System Card 多 Agent 评测，接入第十七册第九章既有 Multi-Agent 专题：学习对话外动态编排、subagent 独立复核/反驳、长任务 checkpoint-resume、预算与审批门禁，并按 total tokens、score、任务难度及 latency 定义解读 BrowseComp/ProgramBench 曲线；System Card harness 与产品 Dynamic Workflows 分开记账，且 Dynamic Workflows 并非 Opus 4.8 独有能力。其历史榜单条目已 deprecated，不新增 Opus 4.8 架构专章；完整快照、评测口径和勘误见 [`claude-opus-4.8-source-notes.md`](research/model-update-2026-09/claude-opus-4.8-source-notes.md)。
-Gemini 4 Argon 已接入第二十一册第 95 章：围绕 Google 官方发布的 1M 输出预算、长程 coding/enterprise/cyber 工作流、Fairwind 受限 rollout、发布方评测与安全措施建立证据账本；公开模型卡、完整训练/架构、权重、独立复现和生产验收仍待核验。DataCurve 无精确 Argon 行，不迁移其他 Gemini Agent 结果。当前排行榜资料级闭环已完成。
+Gemini 4 Argon 已作为第二十一册第 95 章的模型卡架构案例收录：Google DeepMind 模型卡将其描述为大规模稀疏 MoE Transformer，列出文本、图像、音频、视频输入及最高约 1M 的输入输出合计窗口。章节按稀疏 MoE、媒体输入、上下文规格、评测与训练元数据分层读取证据；专家配置、多模态编码/融合路径和完整训练 recipe 未披露。Google Cloud 的分段长解码属于 API 合同，不能当作架构说明。记录见[研究证据](research/model-update-2026-09/gemini-4-argon-architecture-evidence-2026-11-26.md)。

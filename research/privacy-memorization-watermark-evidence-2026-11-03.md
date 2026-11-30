@@ -71,3 +71,31 @@
 - 支持的事实：2.5 版本增加更多资产格式与 live media 支持，加入 provenance 能力，并澄清 validation、cryptographic 和 content binding 要求。C2PA 验证针对签名声明、manifest、内容绑定和信任链状态。
 - 证据状态：规范正文和版本历史（official specification）。
 - 边界：有效签名链支持“某身份对来源/编辑作出可验证声明”的结论；不证明声明内容真实，也不自动证明文本作者身份或模型参与程度。
+
+## 2026-11-27：第十章 DP 与水印检测入口复核
+
+### 差分隐私的邻接单位与 DP-SGD 执行步骤
+
+- **研究问题：** 如何向初学者说明 DP 的比较对象，避免把“保护一个样本”误写成“保护一个人”，以及 DP-SGD 的裁剪、噪声和采样在训练流程中的位置。
+- **检索范围：** 2026-11-27 检索并阅读 NIST SP 800-226、Abadi et al. 原始论文和 Opacus 官方文档相关章节；只用来核对定义和机制，未运行训练代码。
+- **来源一：** NIST, *Guidelines for Evaluating Differential Privacy Guarantees*, SP 800-226，[官方 PDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-226.pdf)，2025-03。
+- **证据支持：** NIST 将相邻数据集定义与隐私单位联系起来，并区分 event-level 与 user-level；同一用户多条记录在两种邻接定义下代表不同保护范围。其解释说明 $\epsilon$、$\delta$ 只有和邻接单位一起阅读，才能解释现实保护对象。
+- **来源二：** Abadi et al., *Deep Learning with Differential Privacy*, CCS 2016，[arXiv 原文](https://arxiv.org/abs/1607.00133)。
+- **证据支持：** 论文提出 DP-SGD 的逐样本梯度计算、范数裁剪、加噪、采样与隐私会计路线，并测量隐私预算与模型效用/效率代价。
+- **来源三：** Meta, [Opacus DP-SGD tutorial](https://opacus.ai/tutorials/intro_to_advanced_features)。
+- **证据支持：** 官方实现教程把 per-sample gradients、clipping/noise 和采样机制拆成可辨认的执行步骤，并说明会计器如何跟踪累计预算；适合核对工程数据流，但不代替目标模型上的实际配置验证。
+- **边界：** NIST 的示例和解释是规范性指南；Abadi 的实验不是现代大语言模型的质量保证；Opacus 文档描述该实现的接口，不能外推到未检查的版本或其他训练框架。教材示例中的客服工单和记录数是合成场景。
+
+### 文本水印 z-score 的可观察量
+
+- **来源：** Kirchenbauer et al., *A Watermark for Large Language Models*, ICML 2023, PMLR 202，[正式论文页](https://proceedings.mlr.press/v202/kirchenbauer23a.html)。
+- **阅读范围：** 正式论文页与论文 PDF 中 green-list 生成机制、检测假设及 one-proportion z-test。
+- **证据支持：** 在无水印假设下，green token 数量可按基线期望 $\gamma T$ 和方差 $T\gamma(1-\gamma)$ 构造检验统计；$\gamma=0.5$ 时化为论文展示的简单表达。公式的教学用途是把“计数超出基线多少”标准化，不会直接给出作者或真实性结论。
+- **边界：** 推断依赖指定的 green-list 规则、密钥/检测器配置和无水印假设；token 依赖、文本长度、改写和分布变化都影响误报/漏报。原论文的模型与评测条件不能证明所有生成系统可被统一识别。
+
+## 2026-11-30：关键来源版本复核
+
+- [Extractable Memorization From First Principles](https://arxiv.org/abs/2607.12649) 当前为 v2，最后修订于 2026-09-25；章节引用的匹配非成员校准、OLMo 2 32B 的短后缀对照结果和查询预算边界与当前摘要一致。
+- [AI Watermark Evidence Fails Forensic Readiness](https://arxiv.org/abs/2607.16010) 当前仍为 v1，提交于 2026-07-17。当前摘要确认论文中三类特定配置的改写后漏检、误报结果；同时列出 SynthID 配置的 paradox rate 与 uncertainty deadband。章节只引用其中部分数据，并保持“配置级预印本结果”的范围，没有将其推广到所有水印。
+- [C2PA Technical Specification 2.5](https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html) 官方规范页继续提供 2.5 版；内容凭证、manifest 与签名声明的描述仍按具体规范版本理解。
+- Anthropic 的[Claude 文本水印说明](https://www.anthropic.com/news/claude-text-watermark) 页面于 2026-09-01 更新检测 API 访问说明。正文将预览状态明确绑定为厂商公开说明，不作为独立性能证据。

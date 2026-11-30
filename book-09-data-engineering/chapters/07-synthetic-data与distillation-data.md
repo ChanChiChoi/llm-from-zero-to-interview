@@ -84,93 +84,110 @@ Distillation data 强调 teacher-student 关系：teacher 为 student 提供回�
 
 ### 3.1 关键公式与审计指标
 
-训练数据可以按生成来源与 teacher 关系分别打标签：
+先看后文审计 demo 里的六条记录。它们都来自同一个候选批次；表格先说明哪些证据能决定去留，后面再把同一批记录写成可统计的公式。
 
-~~~math
-o_{i} \in \{\mathrm{natural},\mathrm{generated}\},\quad d_{i} \in \{0,1\}
-~~~
+| 样本 | 来源与当前证据 | 处理结果 | 判断依据 |
+| --- | --- | --- | --- |
+| `distill_tool_trace` | 合成来源；`distilled=true`；teacher 为 `owned_teacher`；质量分 `0.91`；已验证且有授权 | 保留 | 样本通过任务校验，teacher 输出可用于当前用途 |
+| `syn_code_tests` | 合成来源；`distilled=false`；质量分 `0.87`；已验证且有授权 | 保留 | 这是合成数据，但没有 teacher-student 蒸馏关系 |
+| `syn_math_wrong` | 合成来源；质量分 `0.83`，但独立校验未通过 | 拒绝 | 高于候选质量阈值，不代表答案或过程正确 |
+| `distill_unauthorized` | 合成来源；`distilled=true`；质量分 `0.90`、已验证，但 teacher 使用未授权 | 拒绝 | 使用授权是单独门禁，质量分不能覆盖它 |
+| `syn_benchmark_leak` | 合成来源；质量分 `0.84`、已验证，但命中评测集污染 | 隔离 | 样本正确也不能用于会污染当前评测的训练批次 |
+| `real_user_private` | 自然来源；质量分 `0.78`；含 PII | 拒绝 | 来源自然、答案可用也不能越过隐私门禁 |
 
-`o_i` 表示原始来源类别，`d_i=1` 表示样本携带 teacher 到 student 的蒸馏关系；合成集与蒸馏集可以重叠，不能默认互斥。
+从这几条记录可以先得出三条操作规则：`origin` 说明样本怎样产生，`distilled` 说明它是否携带 teacher 到 student 的监督关系，两种标签可以同时成立；质量分只帮助排序，不能代替授权、正确性、隐私或污染检查；每种任务需要不同的验证证据。第 0 节的流程图负责展示整条生成链，这张记录表则让读者沿单条样本看决策。接下来用公式压缩这些已经看见的关系，方便做批次审计。
 
-一条合成或蒸馏样本可以表示为：
+一条记录应保存样本内容和它的生成血缘。下面是用于讨论的概念表示；§18.1 的小 demo 为了聚焦门禁，只保留其中一部分审计字段：
 
 ~~~math
 s_{i} = (x_{i}, y_{i}, a_{i}, t_{i}, p_{i}, q_{i}, r_{i}, z_{i})
 ~~~
 
-其中 `x_i` 是指令或上下文，`y_i` 是生成答案或轨迹，`a_i` 是目标能力标签，`t_i` 是 teacher / generator 标识，`p_i` 是 prompt 和采样参数版本，`q_i` 是质量分，`r_i` 是风险分，`z_i` 是授权、验证、去重、污染和版本元数据。
+$x_i$ 是指令或上下文，$y_i$ 是生成答案或轨迹，$a_i$ 是目标能力标签，$t_i$ 是 generator/teacher 标识，$p_i$ 是 prompt、模型版本和采样参数版本，$q_i$ 是质量信号，$r_i$ 是风险信号，$z_i$ 保存授权、验证、去重、污染和数据版本等元数据。真实数据平台还应保存原始输入、处理事件和样本血缘，不能只留一个总分。
 
-如果是普通 SFT 合成样本，目标仍是条件语言建模：
+来源与 teacher 关系要分开记：
+
+~~~math
+o_{i} \in \{\mathrm{natural},\mathrm{synthetic}\},\quad d_{i} \in \{0,1\}
+~~~
+
+`o_i` 表示自然来源或合成来源；`d_i=1` 表示样本含有 teacher 给 student 的监督关系。因此 `distill_tool_trace` 同时是 synthetic 和 distilled，`syn_code_tests` 是 synthetic、但不是 distilled。若把它们压进互斥标签，统计合成与蒸馏占比时就会丢掉重叠关系。
+
+同一条轨迹可以用不同训练目标学习。若 teacher 给出一份最终答案或工具轨迹，SFT 把它当作 hard target，训练 student 在相同上下文中生成目标 token。若 teacher 还能提供每个位置对多个候选 token 的概率，蒸馏可以进一步让 student 学这些 soft distribution。先看 SFT 的目标：
 
 ~~~math
 L_{\mathrm{sft}} = -\frac{1}{N_{\mathrm{tok}}}\sum_{i=1}^{m} w_{i} \sum_{j=1}^{L_{i}}\log p_{\theta}(y_{i,j} \mid x_{i}, y_{i,1:j-1})
 ~~~
 
-其中 `m` 是样本数，`L_i` 是第 `i` 个目标回答实际参与 loss 的 token 数，`w_i≥0` 是样本权重；`N_tok=Σ_i(w_iL_i)` 是加权目标 token 分母，必须大于零。若使用不同的 loss mask，应按实际参与 loss 的 token 重算 `L_i` 和分母。`w_i` 不应只由 teacher 分数决定，还要考虑任务覆盖、独立验证、重复和风险。这里使用自然对数。比如 `w=1`、3 个目标 token 的条件概率分别为 `0.5、0.25、0.8`，则 `L_sft=-(ln 0.5+ln 0.25+ln 0.8)/3≈0.768`。这是一个 token 级教学计算，不代表生成样本质量。
+$m$ 是样本数；$L_i$ 只数实际参与 loss 的目标 token；$w_i\ge 0$ 是样本权重；$N_{\mathrm{tok}}=\sum_i(w_iL_i)$ 是加权后的有效 token 分母，必须大于零。采用 loss mask 时，必须按实际参与 loss 的 token 重算 $L_i$ 和分母。权重不能只看 teacher 分数，还要结合任务覆盖、独立验证、重复和风险。
 
-如果 teacher 提供 soft distribution，蒸馏损失常写成 KL 形式：
+例如，一个回答只训练三个目标 token，而 student 对正确 token 的条件概率依次为 `0.5、0.25、0.8`，取 $w=1$ 时，平均负对数似然是 $-(\ln 0.5+\ln 0.25+\ln 0.8)/3\approx0.768$。这个数字只说明该教学例中的 token loss 怎样计算，不代表这条生成答案质量为 `0.768`。
+
+当 teacher 提供 soft distribution 时，问题从“student 是否复现 teacher 给出的一个答案”变成“student 在同一上下文下是否接近 teacher 的候选概率分布”。温度控制分布平滑程度；KL 比较两个分布的相对差异：
 
 ~~~math
-L_{\mathrm{kd}} = \frac{\tau^2}{N_{\mathrm{ctx}}}\sum_{i=1}^{N_{\mathrm{ctx}}} D_{\mathrm{KL}}\left(p_{T,\tau}(\cdot \mid c_{i})\parallel p_{S,\tau}(\cdot \mid c_{i})\right)
+L_{\mathrm{kd}} = \frac{\tau^{2}}{N_{\mathrm{ctx}}}\sum_{i=1}^{N_{\mathrm{ctx}}} D_{\mathrm{KL}}\left(p_{T,\tau}(\cdot \mid c_{i})\parallel p_{S,\tau}(\cdot \mid c_{i})\right)
 ~~~
 
-其中 `p_T_tau` 和 `p_S_tau` 是温度 `tau` 下 teacher、student 对词表的概率分布，`c_i` 是上下文，`N_ctx` 是有效蒸馏上下文数；实现也可能按 token 或 batch 采用其他 reduction，比较前要核对分母。如果只有 teacher 的 hard answer，则使用交叉熵监督，不再计算完整软分布 KL。以一个上下文、`tau=2` 为例，若温度后的分布分别为 `p_T=(0.8,0.2)`、`p_S=(0.6,0.4)`，则 `KL=0.8 ln(0.8/0.6)+0.2 ln(0.2/0.4)≈0.0915`，温度缩放后 `L_kd=4×0.0915≈0.366`。
+$p_{T,\tau}$ 和 $p_{S,\tau}$ 分别是温度 $\tau$ 下 teacher 和 student 的概率分布，$c_i$ 是上下文，$N_{\mathrm{ctx}}$ 是有效蒸馏上下文数。实现也可能按 token 或 batch 归约，比较 loss 前要核对分母。若 teacher 只提供 hard answer，就没有完整 soft distribution 可算 KL，应使用 hard-label 的交叉熵监督。
 
-合成样本质量分可以写成可审计的加权形式：
+用一个上下文手算：取 $\tau=2$，teacher 分布 $p_T=(0.8,0.2)$，student 分布 $p_S=(0.6,0.4)$，则 $D_{\mathrm{KL}}=0.8\ln(0.8/0.6)+0.2\ln(0.2/0.4)\approx0.0915$；乘 $\tau^2=4$ 后，$L_{\mathrm{kd}}\approx0.366$。这个演算只展示分布差异，不表示两个模型的整体能力差距。
+
+质量分回答“在当前目标下样本怎样排序”，不是“这条样本能否直接进入训练”。如果希望质量分便于复核，可将不同来源的证据映射到固定区间后再组合：
 
 ~~~math
 q_{i} = w_{v} V_{i} + w_{e} E_{i} + w_{d} D_{i} + w_{s} S_{i} - \lambda_{h} H_{i} - \lambda_{u} U_{i} - \lambda_{c} C_{i}
 ~~~
 
-其中各特征先按固定规则或标注映射到 `[0,1]`，权重与惩罚系数非负，并在同一任务和数据版本内固定；`V_i` 是正确性证据，`E_i` 是引用、测试或执行支持，`D_i` 是覆盖/多样性贡献，`S_i` 是内容安全质量，`H_i` 是幻觉风险，`U_i` 是近重复或模板化风险，`C_i` 是评测污染风险。`q_i` 是可审计代理分，不是概率；授权、PII、污染等硬门禁必须单独执行，不能用高分抵消。比如设权重为 `0.35、0.20、0.20、0.25`，惩罚系数 `lambda_h=0.20、lambda_u=0.20、lambda_c=0.30`，样本特征 `V=0.95、E=0.90、D=0.70、S=1、H=0.05、U=0.10、C=0`，则 `q=0.35×0.95+0.20×0.90+0.20×0.70+0.25×1−0.20×0.05−0.20×0.10−0.30×0=0.8725≈0.873`。这个手算只说明代理分怎样得到，不是准入或授权结论。
+$V_i$ 是正确性证据，$E_i$ 是引用、测试或执行证据，$D_i$ 是覆盖或多样性贡献，$S_i$ 是内容安全质量，$H_i$ 是幻觉风险，$U_i$ 是近重复或模板化风险，$C_i$ 是评测污染风险。特征先按固定规则映射到 $[0,1]$，权重与惩罚系数非负，并在同一任务和数据版本内固定。因为有惩罚项，$q_i$ 可能小于 $0$；它是可审计代理分，不是概率或跨任务通用等级。授权、PII、严重安全问题与评测污染仍需独立门禁。
 
-合成数据样本的状态不宜压缩成一个准入开关，可以保留并列的检查量：
+例如，若一个样本的正确性、外部证据、多样性和安全分分别为 `0.95、0.90、0.70、1`，幻觉、重复和污染风险分别为 `0.05、0.10、0`，教学权重为 `0.35、0.20、0.20、0.25`，惩罚系数为 `0.20、0.20、0.30`，则 $q=0.35\times0.95+0.20\times0.90+0.20\times0.70+0.25\times1-0.20\times0.05-0.20\times0.10-0.30\times0=0.8725\approx0.873$。这是排序代理的手算，不是准入或授权结论。
+
+因此审计系统应并列存储硬门禁，而不是把所有决策混成一个分数：
 
 ~~~math
 \mathrm{checks}_{i} = (\mathrm{quality\_ok}_{i}, \mathrm{authorized}_{i}, \mathrm{verified}_{i}, \mathrm{dedup\_ok}_{i}, \mathrm{safe}_{i}, \mathrm{contamination\_clear}_{i}, \mathrm{privacy\_clear}_{i})
 ~~~
 
-这里 `authorized_i` 表示 teacher 输出或生成规则的使用授权成立；`verified_i` 表示答案、代码、引用、安全边界或工具参数通过验证；`contamination_clear_i` 表示没有命中评测污染。不同失败原因对应隔离、重生成、人工复核、脱敏或删除等不同动作。
+`quality_ok` 按任务阈值判定；其余字段分别记录授权、答案/过程/引用验证、去重、安全、评测污染和隐私检查。比如 `distill_unauthorized` 的质量分达到 `0.90`，仍因 `authorized=false` 被拒；`real_user_private` 也不能因为来自自然数据就越过 PII 门禁。失败后可隔离、重生成、脱敏、人工复核或删除，动作需与失败原因对应。
 
-合成和蒸馏样本合并后、在保留训练集合中的 token 占比为：
+当批次通过这些门禁后，再看报告中的比例。按 §18.1 固定输入手算：12 条候选共 `8,350` token，保留 6 条、共 `4,560` token，token 保留率约 `0.546`；synthetic 与 distilled 的并集为 `2,940` token，占保留集约 `0.645`；带 `distilled` 标签的 token 为 `780`，占比约 `0.171`。此外，保留样本覆盖 $10/10=1.0$ 个目标标签，原始样本中有 $1/12\approx0.083$ 条重复标记，保留样本的残余风险标记率为 $0/6=0$。这些量分别回答数据留存、来源结构、目标覆盖、重复和剩余风险问题，不能合成一个“数据质量总分”。
+
+synthetic 与 distilled 的 token 并集占比定义为：
 
 ~~~math
 R_{\mathrm{gen}} = \frac{\sum_{i \in G}(\mathrm{keep}_{i} T_{i})}{\sum_{i}(\mathrm{keep}_{i} T_{i})},\quad G = D_{\mathrm{syn}} \cup D_{\mathrm{distill}}
 ~~~
 
-其中 `T_i` 是 token 数，`keep_i` 只能取 0 或 1，表示样本是否保留；`G` 是合成与蒸馏样本的并集，因此重叠记录只计一次。`R_gen` 高时应审计质量、重复、覆盖与风险，不能单独推断会发生 model collapse。
+$T_i$ 是 token 数，`keep_i` 只能取 0 或 1；$G$ 是合成与蒸馏记录的并集，因此两种标签同时成立的记录只计一次。此指标的分母是保留集 token 总数；若保留集为空，指标应记为 `undefined`，不能写成 `0`。
 
-这些比例的定义域必须写清楚：只有保留集合中的 token 总数大于零时，`R_gen` 才有定义；只有目标标签集合非空且存在保留样本时，`C_cover` 才有定义；pairwise `R_dup` 至少需要两条可比较样本，上游逐条重复标记率则至少需要一条审计样本。没有保留样本时应记录为 `undefined`，而不是把“没有可测分母”写成占比或覆盖率 `0`。如果原始数据存在但经过过滤后一个样本也没有，token 保留率可以是 `0`，同时应触发补充或恢复数据的动作。
-
-能力覆盖可以按标签集合计算：
+目标能力覆盖率为：
 
 ~~~math
 C_{\mathrm{cover}} = \frac{|A_{\mathrm{target}} \cap A_{\mathrm{kept}}|}{|A_{\mathrm{target}}|}
 ~~~
 
-若按固定顺序逐条与前序样本比较，同质化或近重复率可以写成：
+只有目标标签集合非空、且保留集有样本时覆盖率才有解释。重复度可按固定顺序比较每条样本与此前样本：
 
 ~~~math
-R_{\mathrm{dup}} = \frac{1}{n-1}\sum_{i=2}^{n} I\left(\max_{1 \leq j < i}(\mathrm{sim}(s_{i},s_{j})) > \tau_{\mathrm{sim}}\right), \quad n>1
+R_{\mathrm{dup}} = \frac{1}{n-1}\sum_{i=2}^{n} I\left(\max_{1 \le j < i}(\mathrm{sim}(s_{i},s_{j})) > \tau_{\mathrm{sim}}\right), \quad n>1
 ~~~
 
-这里的 `n` 是本次审计纳入比较的样本数；`I(条件)` 在条件成立时取 1，否则取 0。按固定顺序比较每个样本与此前样本，第一条没有前序比较对象，所以分母是 `n-1`。相似度方法、阈值 `tau_sim` 和候选复核策略都要记录。若上游只提供逐条 `duplicate` 标记，可另报标记率。对本章 demo 的 12 条原始样本，1 条命中标记，因此上游标记率是 `1/12≈0.083`；demo 只执行该标记门禁，不自行计算语义相似度，也不把标记率伪装成 pairwise 相似度估计。
+这里的 $n$ 是参与比较的样本数；第一条没有前序样本，所以分母为 $n-1$。相似度方法、阈值和候选复核规则都要记录。§18.1 的 demo 只读取上游 `duplicate` 标记，没有计算 pairwise 相似度，因此报告的 $1/12\approx0.083$ 是逐条标记率，不能冒充上面的 pairwise 重复率。
 
-保留样本上的残余风险标记率可以写成：
+残余风险标记率统计通过硬门禁后仍需复核的保留样本：
 
 ~~~math
 R_{\mathrm{risk}} = \frac{1}{|S_{\mathrm{kept}}|}\sum_{i\in S_{\mathrm{kept}}} I(r_{i}=1)
 ~~~
 
-其中 `r_i∈{0,1}` 表示样本是否带有硬门禁后仍需人工判断或补充证据的残余风险标记。它不是风险概率，也不表示风险面面俱到；没有保留样本时该指标未定义。demo 为六条保留记录提供该字段，手算为 `0/6=0`。
-
-最终训练前可以保留一个配比和风险向量：
+$r_i\in\{0,1\}$ 是是否存在待补证据或人工判断的残余风险标记，不是风险概率，也不覆盖所有未知风险；没有保留样本时指标未定义。最后可以并列报告合成占比、覆盖、重复和残余风险：
 
 ~~~math
 C_{\mathrm{syn}} = (R_{\mathrm{gen}}, C_{\mathrm{cover}}, R_{\mathrm{dup}}, R_{\mathrm{risk}})
 ~~~
 
-它分别描述合成/蒸馏 token 的并集占比、目标标签覆盖、pairwise 重复率和保留样本残余风险标记率。将 demo 的六条保留样本代入可复核：原始 token 为 `8,350`，保留 `4,560`，token 保留率 `4,560/8,350≈0.546`；其中 2,160 token 来自非蒸馏合成样本，另有 780 token 来自同时标为 synthetic 与 distilled 的教师样本，因此并集为 `2,160+780=2,940`，`R_gen=2,940/4,560≈0.645`；蒸馏标签另计 `780/4,560≈0.171`，不与合成来源互斥。保留样本覆盖 10 个目标标签中的 10 个，`C_cover=10/10=1.0`；残余风险标记率为 `0/6=0`。上游重复标记率另算为 `1/12≈0.083`，因为示例没有执行 pairwise 相似度计算。这些都是 toy 输入的审计结果，不是推荐比例。合成数据是主动编辑训练分布；需连同 teacher、prompt、sampling、验证、过滤、配比和训练结果记录。
+这组量用来判断“哪类样本留下、目标是否覆盖、重复和残余风险是否可接受”，而不是单独证明 student 能力提升。token 统计为零、样本为空和测量值为零代表不同状态；例如没有保留样本时 `R_gen` 未定义，但有候选且全部被拒绝时 token 保留率是 `0`。后面的完整 demo 会把这些指标与每条拒绝原因、生成器版本和下一步动作一起输出。
 
 ---
 
@@ -302,6 +319,10 @@ student 通过监督微调或偏好训练学习这些数据。
 
 teacher 参数更大或通用 benchmark 更高，并不保证它在目标语言和目标任务上生成的训练样本更好。2026 年 arXiv v3 预印本提出 Polyglot Score，将生成数据的内在指标与 student 下游表现结合；实验覆盖 10 个 teacher、6 种语言、超过 140 万条 SFT 样本和 240 个 student。作者报告，在其回归设置中，参数规模及多语言 benchmark 均未显著预测 PG-Score；其内在质量指标的前四个主成分解释了 93.3% 的指标方差，使用这些主成分预测 student 表现的线性模型在留出数据上的 $R^2=0.664$。这说明在该多语言 SFT 设置中，prompt 多样性、回答长度和流畅度等数据特征能提供有用的 teacher 筛选信号；它不证明这些特征普遍优于模型规模，也不保证迁移到其他语言、生成方法或评测集。[Polyglot Teachers（v3）](https://arxiv.org/abs/2604.11290v3)
 
+落到项目里，不要直接按通用 benchmark 排名选 teacher。先固定同一批 seed、任务说明、输出格式和生成预算，让候选模型各生成一小批，再用目标任务的 verifier、人审抽样和覆盖切片比较“每条通过验证的样本成本”。如果目标是训练 student，还要固定 student、训练 token 和评测集，做小规模对照。ACL 2025 的 AgoraBench 在数学、指令跟随和代码生成设置中比较了 6 个模型、训练了 99 个 student；作者报告，不同模型在生成新题和改写现有题上有不同强项，生成能力也不必与直接解题能力同步。这支持为目标生成任务单独做小型 teacher 评估，不支持照搬其模型排名或质量特征。[AgoraBench](https://aclanthology.org/2025.acl-long.320/)
+
+对多步工具任务，蒸馏数据也不一定要照抄 teacher 的完整轨迹。ICML 2026 的 SCoRe 让 student 先自己尝试，再由 teacher 纠正最早出错的一步；先用修正轨迹做 SFT，再从已经验证的前缀附近进行短程 RL。它把训练信号对准 student 当前的薄弱环节，代价是需要可靠的首错定位、验证前缀和额外训练阶段。论文报告的 7B student 与 72B teacher 的差距缩小，绑定其 12 个 agent benchmark 与具体训练配置，不构成所有任务都应加入 RL 的配方。[SCoRe（ICML 2026）](https://proceedings.mlr.press/v306/lyu26j.html)
+
 ---
 
 ## 9. Distillation data 不等于复制能力
@@ -318,6 +339,8 @@ teacher 参数更大或通用 benchmark 更高，并不保证它在目标语言�
 4. 用 teacher 辅助标注、评分和质量过滤。
 
 不合理的做法包括无授权大规模复制专有模型输出、绕过限制获取数据或生成违反安全边界的内容。本书不讨论这类做法。
+
+还要注意，teacher 信号不一定只存在于样本表面意思中。2026 年 *Nature* 一项研究报告：在其特定实验里，teacher 生成的数字序列、数学推理或代码样本，即使去掉了对某种行为特征的直接语义提及，也能让使用相同或行为匹配基座的 student 学到该特征；不匹配模型家族和 in-context 对照没有复现同样传递。这个结果不表示任意合成文本都携带隐藏行为，也不表示内容过滤没有作用；它提醒工程师保留 teacher 与 student 的基座/版本血缘，并在更换 teacher 后重新做目标行为和安全回归，不能只靠清洗可见文本判断迁移风险。[Language models transmit behavioural traits through hidden signals in data](https://doi.org/10.1038/s41586-026-10319-8)
 
 ---
 
@@ -338,6 +361,8 @@ teacher 参数更大或通用 benchmark 更高，并不保证它在目标语言�
 11. 版本化：记录 teacher、prompt、参数、过滤器和数据版本。
 
 这条链路的核心不是“生成很多”，而是“生成、过滤、验证、评估、迭代”。
+
+企业 agent 的一个实际例子能看出这条链如何落地。ServiceNow 团队报告的 AutoSynthData 先用目标模型在环境中的失败和较强 teacher 的成功提炼能力规格卡，再据此生成新的任务状态、用户请求、可执行轨迹和 verifier；原评测任务用于定位能力缺口，但不直接交给生成器复用。每条候选都要检查任务能否执行、参考轨迹是否成功、verifier 是否能拒绝错误状态；通过的核心样本才用于扩写变体，批次层面再检查覆盖和重复。student 更新后重新评测，下一轮转向仍未解决的能力。团队在 EnterpriseOps Gym Hybrid 的一次实验中报告约 18 小时生成 2,000 条样本，SFT 后 mean Pass@1 增加 7.2 个百分点；这是其指定模型和环境中的作者报告，不是生成吞吐或收益保证。[AutoSynthData（ServiceNow CoreAI，2026）](https://huggingface.co/blog/ServiceNow-AI/autosynthdata)
 
 ---
 
@@ -360,6 +385,8 @@ teacher 参数更大或通用 benchmark 更高，并不保证它在目标语言�
 例如，一批教学假设的 40 道整数算术题分别经过答案检查和过程抽检：独立计算器确认 34 道答案正确；在这 34 道中，逐步复核只有 29 道推导有效。答案正确率是 34/40=0.85，有效过程占全部候选的 29/40=0.725；另外 5 道虽碰巧得到正确答案，却不能作为过程监督正例，6 道答案错误则隔离或重生成。若训练目标只要求最终答案，可另行评估答案标签；若要教模型生成可靠步骤，必须把过程通过率单独作为门槛。这里的计数是假设值，用来展示不同验证器回答不同问题。
 
 工具使用数据的研究提供了直接的训练对照：EMNLP 2024 的 Quality Matters 用人工定义的正确性条件和模型辅助评估检查两个工具 benchmark，并报告经过验证的数据即使数量较少，也优于未验证数据训练出的模型。这个结果支持“先验证再计量”的流程，但指标和收益绑定该论文的 benchmark、teacher 和训练配置。[Quality Matters](https://aclanthology.org/2024.emnlp-main.285/)
+
+如果合成数据是用来做评估集，还要验证“这批题是否像目标任务”，而不只是检查单题有没有标准答案。工具调用评估至少要看任务请求与中间响应、工具调用是否合法、最终状态/输出是否正确，以及换到下游评测时是否能区分系统表现。2026 年 SynAE 预印本把这些对象分成四类，并报告单一指标不足以描述合成评估数据的有效性、保真度和多样性；这是一种多轴审计思路，不是通用训练集评分器，也不能单凭合成题相似度证明其代表生产用户分布。[SynAE（2026 预印本）](https://arxiv.org/abs/2605.22564)
 
 ---
 
@@ -911,6 +938,11 @@ teacher 也会 hallucinate，也有偏差。生成数据必须验证。
 10. [On the Diversity of Synthetic Data and its Impact on Training Large Language Models](https://arxiv.org/abs/2410.15226)：预印本研究 topic/prompt 多样性、每个主题的生成次数和合成比例；结果绑定其 350M/1.4B 模型及语料。
 11. [Polyglot Teachers（arXiv v3）](https://arxiv.org/abs/2604.11290v3)：2026 年多语言 teacher 选择预印本，比较生成数据内在指标与 student 结果；六种语言、生成方法和评估设置限制其结论。
 12. [Rewriting Scaling Laws for Synthetic Data with Compute and Data Constraints（arXiv v1）](https://arxiv.org/abs/2610.31867v1)：将重写生成计算纳入 pretraining scaling-law 估计；最优比例依赖 seed、rewriter、预算和目标，且未计入 rewriter 预训练成本。
+13. [Evaluating Language Models as Synthetic Data Generators / AgoraBench](https://aclanthology.org/2025.acl-long.320/)：比较生成新题、生成回答和增强已有样本等任务；不同生成器的强项不同，不能只凭通用解题 benchmark 选择 teacher。
+14. [Student-Centered Distillation Narrows the Agentic Gap Between Small and Large LLMs / SCoRe](https://proceedings.mlr.press/v306/lyu26j.html)：用 student 轨迹和 teacher 首错纠正构造能力匹配数据；结果限于论文 agent 任务、模型和训练配置。
+15. [Language models transmit behavioural traits through hidden signals in data](https://doi.org/10.1038/s41586-026-10319-8)：研究特定 teacher/student 基座关系下的隐性行为特征传递；不表示所有模型家族、特征或生成样本都会传递。
+16. [AutoSynthData: Generating Training Data for Enterprise Agents](https://huggingface.co/blog/ServiceNow-AI/autosynthdata)：ServiceNow CoreAI 的工程报告，展示能力缺口规格、环境验证、批次检查和 student 迭代闭环；性能与耗时为 EnterpriseOps Gym 指定实验结果。
+17. [SynAE: A Framework for Measuring the Quality of Synthetic Data for Tool-Calling Agent Evaluations](https://arxiv.org/abs/2605.22564)：合成工具调用评估集的有效性、保真度和多样性多轴度量；2026 年预印本摘要不支持通用训练数据质量结论。
 
 这些论文支持合成指令、复杂解释、工具数据筛选、预训练 mixture 与 teacher-student 蒸馏的特定实验事实；它们不能替代授权文件、隐私审计、领域专家验证、污染检查或目标系统评估。本文的质量函数、检查向量和 demo 是教学抽象，不能被误读为某个模型的公开训练配方。
 

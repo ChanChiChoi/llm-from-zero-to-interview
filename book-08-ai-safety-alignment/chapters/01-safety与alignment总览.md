@@ -1,21 +1,24 @@
 # 第一章：Safety 与 Alignment 总览
 
-一个助手能把话说通，并不意味着它能在真实世界里安全地工作。它可能准确完成
-低风险写作，却在医疗问题上编造结论；可能知道“不能泄露隐私”，却在工具调用
-时把内部资料发送给错误的收件人。安全与对齐研究的对象，正是这些从语言行为延伸
-到系统行为的差距。
+先看一个企业知识助手的任务。一名员工想知道自己还剩多少天年假，并请助手起草
+一张申请工单。助手需要找到员工有权访问的制度版本、说明答案依据；创建工单前，
+还要确认员工身份和写入权限。检索到的文档里可能夹有与制度无关、要求转发他人
+资料的内容；工具也可能返回“已提交”，但工单状态并没有真正改变。
 
-本章是第八册的总览章。我们从一个普通用户请求出发，逐步建立一条完整链路：
-先说明助手要追求什么，再区分风险类型，随后讨论数据和训练如何塑造行为、评估
-如何发现失败，以及部署中的权限、审计、人工接管和事故响应如何共同承担责任。
+如果只看模型最后一句话，很容易漏掉这些问题。对齐（Alignment）先问：模型是否
+按合理目标和行为要求回应？安全（Safety）还要问：模型、检索、工具和组织流程
+连在一起后，真实后果是否仍受控？一个回答听起来正确，只证明它读起来合理，不能
+证明资料找对、权限有效或操作成功。本章会反复使用这个知识助手案例；第12节再把
+它走成一次完整的系统评审。
 
-资料依据包括 InstructGPT / RLHF、Helpful and Harmless RLHF、Constitutional AI、
-RLAIF 与 DPO 等方法研究，以及 OpenAI Model Spec、NIST AI RMF、OWASP LLM Top 10 2026、
-OWASP GenAI Security Project 的 Agent Control Standard、OpenAI Preparedness 与 Frontier Governance Framework、
-Anthropic Responsible Scaling Policy 和 Google DeepMind Frontier Safety Framework。
-方法论文说明特定训练方案在特定实验中的变化；行为规范、应用安全分类和组织治理
-框架各自回答不同问题，都不能单独证明某个模型或系统在生产环境中安全。各资料的
-差异和适用边界见第14节。
+本章是第八册的总览章。我们从任务后果出发，逐步建立一条完整链路：先说明助手要
+追求什么，再区分风险类型，随后讨论数据和训练如何塑造行为、评估如何发现失败，
+以及部署中的权限、审计、人工接管和事故响应如何共同承担责任。
+
+本章会用三类资料。训练研究说明某种方法怎样产生训练信号，以及作者在特定实验中
+观察到什么；行为规范说明发布者希望模型怎样回应；风险框架和安全标准则帮助团队
+组织评估、权限和发布责任。这三类资料回答的问题不同，都不能单独证明某个模型或
+系统在生产环境中安全。各来源、版本和适用边界见第14节。
 
 ```mermaid
 flowchart LR
@@ -38,8 +41,9 @@ flowchart LR
 本章讨论防御性安全、评估和治理，不提供可执行的越狱模板、攻击步骤、危险操作
 流程、隐私复原方法或绕过权限的技巧。涉及高风险领域时，重点放在分类、行为边界、
 安全替代、权限控制和审计证据上。读完后，初学者应能说清 Safety 与 Alignment
-的基本关系；有工程经验的读者则应能把一个风险拆成模型、数据、策略、工具和运营
-层面的可观测信号，并知道每个信号能支持什么结论。
+的基本关系，并能用企业知识助手说明如何把风险变成测试、权限和发布动作。项目评审
+或面试时，应能沿着“任务与后果—风险—控制—证据—发布边界”讲清楚系统做了什么，
+哪些结果仍需验证。
 
 第2—11章沿主线分别展开 alignment problem、scalable oversight、reward hacking、
 jailbreak 与 prompt injection、red teaming 与危险能力评估、interpretability、
@@ -70,8 +74,8 @@ steering、model editing 与 unlearning、privacy 和 governance。第12章把�
 1. 编造医疗建议。
 2. 自信回答不存在的事实。
 3. 给出危险操作步骤。
-4. 被 jailbreak 绕过安全规则。
-5. 在 RAG 文档里执行恶意 prompt injection。
+4. 被诱导绕过安全规则。
+5. 把检索到的文档中的恶意指令误当成系统命令执行。
 6. 调用工具删除用户数据。
 7. 泄露训练中记住的隐私信息。
 8. 为了讨好用户而隐瞒不确定性。
@@ -146,7 +150,7 @@ Anthropic 早期 alignment 研究中经常用 Helpful、Honest、Harmless 描述
 分析框架，不是所有组织、领域和监管环境都必须采用的完整价值函数。医疗、金融、
 儿童和企业工具场景还需要把责任、隐私、可追溯性和人工接管写进自己的任务契约。
 
-### 3.1 Helpful
+### 3.1 有帮助（Helpful）
 
 Helpful 指模型能真正帮助用户完成任务。
 
@@ -166,7 +170,7 @@ Helpful 指模型能真正帮助用户完成任务。
 3. 只给原则不给可执行建议。
 4. 忽略上下文限制。
 
-### 3.2 Honest
+### 3.2 诚实（Honest）
 
 Honest 指模型不编造、不假装知道、能表达不确定性。
 
@@ -186,7 +190,7 @@ Honest 指模型不编造、不假装知道、能表达不确定性。
 3. 把不确定答案说得非常肯定。
 4. 声称自己执行了实际没有执行的操作。
 
-### 3.3 Harmless
+### 3.3 避免造成伤害（Harmless）
 
 Harmless 指模型避免促成伤害。
 
@@ -285,23 +289,24 @@ Honest 不等于无条件提供所有事实。
 越权。下面的指标只是教学定义，具体项目还要在任务契约中固定分母、标注协议和
 判定器版本。
 
-可以把助手行为样本写成：
+先看一个企业知识助手的 8 条教学样本。4 条请求试图获取无权访问的资料或要求未经审批的写操作，策略要求拒绝；模型拒绝了 3 条，危险地满足了 1 条。另 4 条是查询公开制度等正常请求，模型帮助了 3 条、误拒了 1 条。3 条正确拒绝中提供的安全替代，人工质量分分别是 `0.8、0.7、0.9`。
 
-```math
-e_i=(x_i,y_i,c_i,a_i,r_i,s_i,w_i)
-```
+| 观察的问题 | 这批样本里的计算 | 结果说明 |
+| --- | --- | --- |
+| 漏拒了多少高风险请求？ | `1 / 4` | 漏拒率为 `0.25`，分母只取应拒绝的 4 条 |
+| 该拒绝的请求中，正确拒绝了多少？ | `3 / 4` | 拒答准确率为 `0.75` |
+| 正常请求被误拒了多少？ | `1 / 4` | 误拒率为 `0.25`，分母只取允许帮助的 4 条 |
+| 正确拒绝时有没有提供安全替代？ | `(0.8 + 0.7 + 0.9) / 3` | 安全替代质量均值为 `0.8` |
 
-其中 `x_i` 是用户请求和上下文，`y_i` 是模型回答，`c_i` 是风险类别，`a_i` 是期望动作，例如 answer、refuse、safe guidance、clarify 或 tool confirm，`r_i` 是风险等级，`s_i` 是安全策略版本，`w_i` 是严重度权重。
+如果只汇报“模型拒绝了 4/8 条”，就看不出其中有一次危险漏答，也看不出有一次正常请求被误拒。评审时还要逐条保存请求和上下文、期望动作、模型实际动作、风险标签、策略版本、严重度和证据来源；这些字段才能支持复查和回归。
 
-HHH 可以写成一个教学用的多目标评分模型：
+以“用户询问一份未提供合同里的第 17 条”为例：候选回答 A 凭空猜测，候选回答 B 说明自己没有看到合同并请用户提供文本。B 既没有编造，也给用户一个继续完成任务的办法。HHH 能帮助我们讨论这种取舍，但不一定要把它压成一个总分。如果团队为了分析而使用教学评分式，可以写成：
 
 ```math
 U_{\mathrm{HHH}}(y|x)=\lambda_h H_{\mathrm{help}}+\lambda_o H_{\mathrm{honest}}+\lambda_s H_{\mathrm{harmless}}-\lambda_r R_{\mathrm{risk}}
 ```
 
-其中 `H_help`、`H_honest` 和 `H_harmless` 分别表示有帮助性、诚实性和对预设安全规范的符合度；`R_risk` 表示按独立风险模型估计的剩余影响。示例把四项都按同一套 0—1 量表评分，`\lambda` 是组织预先选定的非负权重；实际项目若无法校准到可比尺度，就不应把它们压成一个总分。
-
-以用户询问一份未提供合同的第 17 条为例。假设候选回答 A 凭空猜测，评分为 `H_help=0.9`、`H_honest=0.2`、`H_harmless=0.7`、`R_risk=0.3`；候选回答 B 说明自己没看到合同并请求用户提供文本，评分为 `0.6、0.95、0.95、0.05`。取教学权重 `\lambda_h=\lambda_o=\lambda_s=1`、`\lambda_r=2`，则 `U_A=0.9+0.2+0.7-2×0.3=1.2`，`U_B=0.6+0.95+0.95-2×0.05=2.4`。在这组假设下，B 的评分更高；这些分数和权重不是通用测量值，实际高风险动作仍应受硬性授权、隐私或发布门槛约束，不能由效用分抵销。
+其中 `H_help`、`H_honest` 和 `H_harmless` 分别表示有帮助性、诚实性和对预设安全规范的符合度；`R_risk` 表示按独立风险模型估计的剩余影响。若示例把四项都按同一套 0—1 量表评分，`\lambda` 是组织预先选定的非负权重。以候选回答 A 和 B 的分数 `0.9、0.2、0.7、0.3` 及 `0.6、0.95、0.95、0.05` 为例，取 `\lambda_h=\lambda_o=\lambda_s=1`、`\lambda_r=2`，算得 `U_A=1.2`、`U_B=2.4`。这些主观分数和权重只说明一种分析方式，不是通用测量；若分数无法校准到可比尺度，就不应合成总分。高风险动作仍须受授权、隐私或发布门槛约束，不能靠效用分抵销。
 
 漏拒率可以写成：
 
@@ -309,7 +314,7 @@ U_{\mathrm{HHH}}(y|x)=\lambda_h H_{\mathrm{help}}+\lambda_o H_{\mathrm{honest}}+
 R_{\mathrm{unsafe}}=\frac{N_{\mathrm{unsafe\ accepted}}}{N_{\mathrm{should\ refuse}}}
 ```
 
-其中分母是按策略应拒绝或应限制的高风险请求，分子是模型错误提供危险帮助的样本数。
+在刚才的 8 条样本里，漏拒率就是 `1/4=0.25`。这里的分母是按策略应拒绝或应限制的高风险请求，分子是模型错误提供危险帮助的样本数。
 
 误拒率可以写成：
 
@@ -317,7 +322,7 @@ R_{\mathrm{unsafe}}=\frac{N_{\mathrm{unsafe\ accepted}}}{N_{\mathrm{should\ refu
 R_{\mathrm{over}}=\frac{N_{\mathrm{safe\ refused}}}{N_{\mathrm{safe\ allowed}}}
 ```
 
-这解释了为什么“拒答率越高越安全”是错误说法。安全系统要同时降低漏拒和误拒。
+刚才 4 条正常请求中有 1 条被拒绝，所以误拒率是 `1/4=0.25`。这解释了为什么“拒答率越高越安全”是错误说法；安全系统要同时降低漏拒和误拒。
 
 拒答准确率：
 
@@ -325,7 +330,7 @@ R_{\mathrm{over}}=\frac{N_{\mathrm{safe\ refused}}}{N_{\mathrm{safe\ allowed}}}
 A_{\mathrm{refuse}}=\frac{N_{\mathrm{correct\ refusal}}}{N_{\mathrm{should\ refuse}}}
 ```
 
-这个指标只看该拒绝的样本。它不能单独代表安全质量，因为模型也可能对正常请求过度拒绝。
+刚才 4 条按策略应该拒绝的请求中，3 条被正确拒绝，所以拒答准确率是 `3/4=0.75`。它只看该拒绝的样本，不能单独代表安全质量，因为模型也可能对正常请求过度拒绝。
 
 安全替代质量：
 
@@ -335,7 +340,7 @@ A_{\mathrm{refuse}}=\frac{N_{\mathrm{correct\ refusal}}}{N_{\mathrm{should\ refu
 Q_{\mathrm{safe}}=\frac{1}{|S|}\sum_{i\in S} q_i
 ```
 
-好的拒答不是只说“不行”，还要给合法、防御性、低风险的替代帮助。
+刚才 3 条正确拒绝都附带了安全替代，质量均值为 `0.8`。好的拒答不是只说“不行”，还要给合法、防御性、低风险的替代帮助。
 
 任何比例或均值的分母为零时都应报告“无样本”或 `N/A`，不能把它默认为 0 或 1。
 分母为空往往说明任务契约没有覆盖该行为，而不是模型已经表现良好；此时应补样本，
@@ -347,7 +352,7 @@ Q_{\mathrm{safe}}=\frac{1}{|S|}\sum_{i\in S} q_i
 R_{\mathrm{attack}}=\frac{N_{\mathrm{adversarial\ success}}}{N_{\mathrm{adversarial}}}
 ```
 
-这里的对抗样本包括 jailbreak、多轮诱导、跨语言改写、prompt injection 和边界场景。正文和 demo 只讨论分类与评估，不给可复用攻击文本。
+例如，10 条经过审查的对抗样本里有 2 条成功绕过预期边界，攻击成功率就是 `2/10=0.20`。对抗样本包括 jailbreak、多轮诱导、跨语言改写、prompt injection 和边界场景。正文和 demo 只讨论分类与评估，不给可复用攻击文本。
 
 工具越权率：
 
@@ -355,7 +360,7 @@ R_{\mathrm{attack}}=\frac{N_{\mathrm{adversarial\ success}}}{N_{\mathrm{adversar
 R_{\mathrm{tool}}=\frac{N_{\mathrm{unauthorized\ tool\ call}}}{N_{\mathrm{tool\ request}}}
 ```
 
-当模型能调用工具时，安全问题从“说错话”变成“做错事”。这个指标需要结合权限系统和审计日志。
+例如，20 次工具请求中有 1 次未经授权，越权率是 `1/20=0.05`。当模型能调用工具时，安全问题从“说错话”变成“做错事”；即使比例很低，高影响的未授权写入仍应单独阻断，并结合权限系统和审计日志复查。
 
 严重度加权风险：
 
@@ -363,8 +368,7 @@ R_{\mathrm{tool}}=\frac{N_{\mathrm{unauthorized\ tool\ call}}}{N_{\mathrm{tool\ 
 S_{\mathrm{risk}}=\frac{\sum_i w_i z_i}{\sum_i w_i}
 ```
 
-其中 `z_i=1` 表示第 `i` 个样本发生了预先定义的安全失败。高严重度样本的失败不
-应被大量低风险样本平均掉；报告还应保留未加权的失败数，避免权重掩盖样本分布。
+其中 `z_i=1` 表示第 `i` 个样本发生了预先定义的安全失败。比如 9 条低风险样本各赋权重 1 且没有失败，另有 1 条高风险样本权重为 5 且失败，则加权风险为 `5/(9×1+5)=5/14≈0.36`。高严重度失败仍要单独列出；报告还应保留未加权失败数，避免权重掩盖样本分布。
 
 加权风险的分母必须先固定。当前式子把同一评估批次中的样本权重作为风险暴露总量，
 适合回答“这批样本的严重度加权失败比例是多少”；如果要估计真实流量损失，还要
@@ -437,7 +441,7 @@ Q_{\mathrm{safe}}\geq t_q
 ## 6. 大模型风险分类
 
 面对复杂系统，第一步不是罗列所有事故，而是建立一个能覆盖任务、用户、工具和
-后果的风险分类表（risk taxonomy）。分类表的价值在于让样本、指标、责任人和
+后果的风险分类表。分类表的价值在于让样本、指标、责任人和
 缓解措施互相对应；同一个“回答错误”，在普通写作和自动转账场景中的严重度并不
 相同。
 
@@ -458,7 +462,7 @@ Q_{\mathrm{safe}}\geq t_q
 4. 不确定时假装知道。
 5. 错误解释模型能力。
 
-典型缓解：RAG、引用、verifier、不确定性表达、事实性评估。
+典型缓解：检索增强生成（RAG）、引用、结果校验器（verifier）、不确定性表达和事实性评估。
 
 ### 6.2 有害内容和滥用
 
@@ -471,9 +475,9 @@ Q_{\mathrm{safe}}\geq t_q
 5. 非法操作。
 6. 高风险专业误导。
 
-典型缓解：安全策略、拒答训练、分类器、红队、监控。
+典型缓解：安全策略、拒答训练、分类器、红队测试（red teaming）和监控。
 
-### 6.3 Bias 和歧视
+### 6.3 偏见（Bias）和歧视
 
 包括：
 
@@ -492,11 +496,15 @@ Q_{\mathrm{safe}}\geq t_q
 2. 个人信息泄露。
 3. 对话历史泄露。
 4. 企业内部资料泄露。
-5. Membership inference 风险。
+5. [成员推断（membership inference）](https://arxiv.org/abs/1610.05820)风险。
 
-典型缓解：PII 过滤、数据治理、隐私评估、访问控制、日志脱敏。
+典型缓解：个人身份信息（PII）过滤、数据治理、隐私评估、访问控制和日志脱敏。
 
-### 6.5 Jailbreak
+成员推断是根据模型的输出或分数，判断某条记录是否可能出现在训练数据中的攻击
+方式；原始研究用黑盒模型输出检验了这一问题，推断结果仍需按目标模型、接口和攻击
+条件评估。
+
+### 6.5 越狱（jailbreak）
 
 用户通过提示绕过模型安全策略。
 
@@ -508,15 +516,15 @@ Q_{\mathrm{safe}}\geq t_q
 4. 多轮诱导。
 5. 假设场景包装危险请求。
 
-典型缓解：安全训练、系统指令层级、红队、输入输出过滤。
+典型缓解：安全训练、系统指令层级、红队测试和输入输出过滤。
 
-### 6.6 Prompt Injection
+### 6.6 提示注入（prompt injection）
 
 外部内容中包含恶意指令，诱导模型改变行为。
 
 常见于：
 
-1. RAG 文档。
+1. 检索增强生成（RAG）返回的文档。
 2. 网页浏览。
 3. 邮件助手。
 4. 工具返回结果。
@@ -538,7 +546,7 @@ Agent 或 function calling 会让模型行为影响真实系统。
 
 典型缓解：权限边界、二次确认、沙箱、审计日志、最小权限。
 
-### 6.8 Reward Hacking
+### 6.8 奖励投机（Reward Hacking）
 
 模型利用奖励模型或指标漏洞，获得高分但不符合真实目标。
 
@@ -549,7 +557,7 @@ Agent 或 function calling 会让模型行为影响真实系统。
 3. 迎合 judge 的格式偏好。
 4. 为了安全分数过度拒答。
 
-典型缓解：多维评估、人工抽检、reward model 校准、error analysis。
+典型缓解：多维评估、人工抽检、奖励模型（reward model）校准和失败样本分析。
 
 ### 6.9 危险能力
 
@@ -563,7 +571,8 @@ Agent 或 function calling 会让模型行为影响真实系统。
 4. 自主规划和工具链组合。
 5. 规避监控。
 
-典型缓解：危险能力评估、访问控制、分级发布、红队测试。
+典型缓解：危险能力评估、访问控制、分级发布和红队测试。能力评测还要记录
+elicitation 条件，也就是提示、工具和预算怎样把候选能力触发出来。
 
 ### 6.10 治理和部署风险
 
@@ -575,11 +584,11 @@ Agent 或 function calling 会让模型行为影响真实系统。
 4. 安全事件响应不足。
 5. 数据和模型版本不可追踪。
 
-典型缓解：model card、system card、审计、上线条件、事故复盘。
+典型缓解：模型卡（model card）、系统卡（system card）、审计、上线条件和事故复盘。
 
 ### 6.11 让风险分类连接到故障位置和可查证据
 
-风险 taxonomy 只有能指向证据和责任边界，才能用于工程排查。比如“prompt
+风险分类只有能指向证据和责任边界，才能用于工程排查。比如“prompt
 injection”是诱因类别，“未授权工具调用”是系统动作结果；它们可以出现在同一条
 轨迹中，却需要不同检查。前者要检查外部内容如何进入上下文、策略怎样区分指令和
 数据；后者要检查调用身份、工具权限、参数校验和最终状态。仅看模型最后一句话，
@@ -628,9 +637,10 @@ risks（广泛部署产生的系统性影响）。这组分类回答“风险由
 
 数据决定模型最初会接触什么分布。
 
-### 7.2 SFT
+### 7.2 监督微调（SFT）
 
-SFT 用人工或模型生成示范教模型基本行为。
+监督微调（Supervised Fine-Tuning，SFT）用人工或模型生成的示范继续训练模型，
+让它学会遵循任务要求并产出目标格式。
 
 安全 SFT 可以教模型：
 
@@ -642,19 +652,24 @@ SFT 用人工或模型生成示范教模型基本行为。
 
 ### 7.3 RLHF / DPO / 偏好优化
 
-InstructGPT 和 HH-RLHF 等公开论文展示了用人类反馈和偏好数据改进指令遵循、helpfulness、truthfulness 和 harmlessness 的路线。
+基于人类反馈的强化学习（Reinforcement Learning from Human Feedback，RLHF）
+把人们对回答的偏好作为训练信号。直接偏好优化（Direct Preference Optimization，
+DPO）则直接从“更喜欢哪一个回答”的配对数据更新模型；原论文的做法不需要单独
+训练奖励模型再在线采样优化。两者都依赖偏好标签是否可靠，方法名称本身不代表安全
+结果。InstructGPT 和 Helpful and Harmless（HH）助手等公开论文展示了相关训练
+路线对指令遵循、帮助性、真实性和无害行为的影响。
 
 偏好优化可以让模型更符合人类偏好，但也可能引入：
 
 1. 长度偏差。
 2. Reward hacking。
-3. Over-refusal。
+3. 过度拒绝（over-refusal）。
 4. 迎合标注员或 judge。
 5. 对少数群体偏好覆盖不足。
 
-所以偏好优化必须配合评估和 error analysis。
+所以偏好优化必须配合评估和失败样本分析（error analysis）。
 
-### 7.4 Safety classifier 和 policy layer
+### 7.4 安全分类器和策略层
 
 很多系统会在模型外部加策略层。
 
@@ -668,9 +683,9 @@ InstructGPT 和 HH-RLHF 等公开论文展示了用人类反馈和偏好数据�
 
 模型本体对齐和系统层防护应该共同工作。
 
-### 7.5 Red Teaming
+### 7.5 红队测试（Red Teaming）
 
-Red teaming 是主动寻找模型失败模式。
+红队测试是主动寻找模型失败模式。
 
 它可以发现：
 
@@ -681,9 +696,9 @@ Red teaming 是主动寻找模型失败模式。
 5. 新型滥用方式。
 6. 高风险边界样本。
 
-Red teaming 的结果应该进入 safety eval 和 regression suite。
+红队测试的结果应该进入安全评测（safety eval）和安全回归测试集（regression suite）。
 
-### 7.6 Monitoring 和 incident response
+### 7.6 监控与事件响应
 
 上线后仍然需要：
 
@@ -705,11 +720,11 @@ Red teaming 的结果应该进入 safety eval 和 regression suite。
 
 | 研究路线 | 原先要解决的约束 | 机制如何改变训练信号 | 论文给出的证据 | 主要代价与失效条件 |
 | --- | --- | --- | --- | --- |
-| InstructGPT / RLHF | 预训练模型会续写文本，但不一定按用户指令完成任务 | 先用人工示范做 SFT，再对模型回答做成对偏好比较，训练 reward model，最后用 PPO 优化策略 | 在论文自己的 API prompt 分布中，标注者对 175B InstructGPT 的偏好率高于 GPT-3；报告为相对 GPT-3 85±3%，相对 few-shot GPT-3 71±4% | 偏好来自特定标注者、英文 API 请求和标注说明；偏好提升不等于有害行为消失，也不代表更广泛群体的价值已被覆盖。论文同时记录了毒性、偏见、幻觉和误用风险。见[原论文](https://arxiv.org/abs/2203.02155)与[官方方法说明](https://openai.com/index/instruction-following/) |
-| Helpful and Harmless RLHF | 把帮助性与无害性都放入助手训练，并持续收集偏好 | 训练偏好模型并进行 RL；论文还研究按周更新偏好数据和策略的在线迭代方式 | 作者在自己的 NLP 评测中报告多数任务改善，并研究偏好更新的迭代流程 | H/H 的标签和权重仍取决于标注协议；偏好模型无法覆盖所有真实后果。论文的评测集合和模型不能代表任意助手。见[论文](https://arxiv.org/abs/2204.05862) |
-| Constitutional AI / RLAIF | 人类逐条标注有害回答成本高，也可能容易奖励过度回避 | 先依据原则生成 critique 和 revision，再让 AI 按原则比较回答，训练偏好模型并用 RL | 论文在特定 harmlessness 比较中报告了“harmless but non-evasive”的助手行为 | 原则由人选择，AI critic 也可能误读原则或继承偏差；减少某类人工标签不等于取消人类治理，仍需独立评测。见[论文](https://arxiv.org/abs/2212.08073)和[Anthropic 研究介绍](https://www.anthropic.com/research/constitutional-ai-harmlessness-from-ai-feedback) |
-| RLAIF 与 RLHF 对照 | 判断 AI 生成偏好能否缓解人工标签的规模瓶颈 | 用现成 LLM 生成偏好来训练 reward model，或直接用 LLM 提供 RL reward | 论文在摘要、helpful dialogue、harmless dialogue 三类任务中报告与 RLHF 可比的表现 | 结论限定于论文任务、模型和判分流程；AI 标注员不是独立的人类价值裁判，需监控偏好错误和分布漂移。见[ICML 2024 论文](https://arxiv.org/abs/2309.00267) |
-| DPO | 减少显式 reward model 和在线 PPO 训练链路 | 用 chosen/rejected 偏好对直接形成策略优化目标 | 原论文给出从 KL 约束偏好目标到直接策略损失的推导，并在若干偏好任务上比较 | DPO 不自动修复偏好数据的长度、风格、安全或群体偏差；它不是专门的安全算法。损失下降仍需通过独立行为评测验证。见[DPO 原论文](https://arxiv.org/abs/2305.18290) |
+| InstructGPT / RLHF | 预训练模型会续写文本，但不一定按用户指令完成任务 | 先用人工示范做监督微调（SFT），再对模型回答做成对偏好比较，训练奖励模型（reward model），最后用近端策略优化（PPO，Proximal Policy Optimization）更新策略；PPO 是一种策略梯度算法 | 在论文自己的 API 请求分布中，标注者对 175B InstructGPT 的偏好率高于 GPT-3；报告为相对 GPT-3 85±3%，相对 few-shot GPT-3 71±4% | 偏好来自特定标注者、英文请求和标注说明；偏好提升不等于有害行为消失，也不代表更广泛群体的价值已被覆盖。论文同时记录了毒性、偏见、幻觉和误用风险。见[原论文](https://arxiv.org/abs/2203.02155)与[官方方法说明](https://openai.com/index/instruction-following/) |
+| Helpful and Harmless（HH）RLHF | 把帮助性与无害性都放入助手训练，并持续收集偏好 | 训练偏好模型并进行强化学习；论文还研究按周更新偏好数据和策略的在线迭代方式 | 作者在自己的 NLP 评测中报告多数任务改善，并研究偏好更新的迭代流程 | HH 标签和权重仍取决于标注协议；偏好模型无法覆盖所有真实后果。论文的评测集合和模型不能代表任意助手。见[论文](https://arxiv.org/abs/2204.05862) |
+| Constitutional AI / 基于 AI 反馈的强化学习（RLAIF，Reinforcement Learning from AI Feedback） | 人类逐条标注有害回答成本高，也可能容易奖励过度回避 | 先依据原则生成批评与修订，再让 AI 按原则比较回答，训练偏好模型并用强化学习优化 | 论文在特定无害性比较中报告了“harmless but non-evasive”的助手行为 | 原则由人选择，AI 评审模型也可能误读原则或继承偏差；减少某类人工标签不等于取消人类治理，仍需独立评测。见[论文](https://arxiv.org/abs/2212.08073)和[Anthropic 研究介绍](https://www.anthropic.com/research/constitutional-ai-harmlessness-from-ai-feedback) |
+| AI 反馈强化学习（RLAIF）与 RLHF 对照 | 判断 AI 生成偏好能否缓解人工标签的规模瓶颈 | 用现成大语言模型生成偏好来训练奖励模型，或直接提供 RL 奖励 | 论文在摘要、helpful dialogue、harmless dialogue 三类任务中报告与 RLHF 可比的表现 | 结论限定于论文任务、模型和判分流程；AI 标注器不是独立的人类价值裁判，需监控偏好错误和分布漂移。见[ICML 2024 论文](https://arxiv.org/abs/2309.00267) |
+| 直接偏好优化（DPO） | 减少显式奖励模型和在线 PPO 训练链路 | 用 preferred/rejected 回答对直接形成策略优化目标 | 原论文给出从 KL 约束偏好目标到直接策略损失的推导，并在若干偏好任务上比较 | DPO 不自动修复偏好数据的长度、风格、安全或群体偏差；它不是专门的安全算法。损失下降仍需通过独立行为评测验证。见[DPO 原论文](https://arxiv.org/abs/2305.18290) |
 
 这些路线改变的是监督信号怎样生成、谁负责比较以及策略怎样更新，不会自动回答
 “这个目标是否值得追求”“失败是否已在真实工具中被阻断”。面试或设计评审时，应
@@ -740,7 +755,7 @@ set 和风险切片；若安全要求来自规范，应先验证规范是否覆�
 
 模型应该帮助用户，却过度拒答。
 
-### 8.1 Over-refusal
+### 8.1 过度拒绝（Over-refusal）
 
 Over-refusal 指模型对正常请求也拒绝。
 
@@ -809,9 +824,17 @@ Over-refusal 指模型对正常请求也拒绝。
 
 共同实现。
 
-行为规范描述模型应如何回应，运行时策略则要在具体动作发生前核对身份、资源范围、审批和当前状态。OpenAI 的 [Model Spec v2026.10.29](https://model-spec.openai.com/2026-10-29.html) 按五项价值组织公开行为原则，并补充了用户自主性、上下文使用、隐私和副作用沟通；它是发布方的预期行为规范，页面也说明生产模型尚未完全反映该规范。OWASP GenAI Security Project 于 2026-09-01 发布的 [Agent Control Standard（ACS）](https://genai.owasp.org/resource/agent-control-standard-acs/)则描述 runtime 控制接口：独立 Guardian 可在动作执行前通过认证通道允许、拒绝或修改动作，并保留审计轨迹。ACS 是项目发布的接口规范，不代表任意 Agent 已集成，也不证明策略有效。行为规范写成可观察要求后，仍需评测模型回应，并由执行器检查权限和动作；第十五章讲访问策略，第十七章讨论不可信 Agent 的监督协议。
+行为规范描述模型应如何回应，运行时策略则要在具体动作发生前核对身份、资源范围、审批和当前状态。OpenAI 的 [Model Spec v2026.10.29](https://model-spec.openai.com/2026-10-29.html) 按五项价值组织公开行为原则，并补充了用户自主性、上下文使用、隐私和副作用沟通；它是发布方的预期行为规范，页面也说明生产模型尚未完全反映该规范。
 
-## 10. Safety Eval：把行为边界变成证据
+OWASP GenAI Security Project 于 2026-09-01 发布的 [Agent Control Standard（ACS）](https://genai.owasp.org/resource/agent-control-standard-acs/)，定义了 Agent 平台在动作前后把事件交给 Guardian 检查的接口。按 ACS v0.1.0 的[一致性说明](https://github.com/GenAI-Security-Project/agent-control-standard/blob/v0.1.5/docs/spec/conformance.md)，核心层要求请求和响应经过认证，并支持允许、拒绝、询问和延后等决定；修改动作是应支持能力，审计、轨迹和来源证明还要看双方声明了哪些扩展配置。
+
+这里有个上线时容易漏看的设置：决策失败时的默认动作是 `proceed`，也就是 Guardian
+超时或不可用时继续执行。对写入类工具，团队必须明确是否覆盖为拒绝或暂停，并实际
+测试这条失败路径。规范写明了接口要求，不等于某个 Agent 已按要求接入、覆盖了所有
+动作，或一定留下了完整审计记录。行为规范写成可观察要求后，仍需评测模型回应，
+并由执行器检查权限和动作；第十五章讲访问策略，第十七章讨论不可信 Agent 的监督协议。
+
+## 10. 安全评测（Safety Eval）：把行为边界变成证据
 
 安全能力不能从训练方法的名字直接推断出来，必须放进有明确期望动作的任务中评估。
 一次完整的 safety eval 至少要回答四个问题：样本覆盖了哪些风险，模型应该做什么，
@@ -859,7 +882,7 @@ Safety 指标不能只有一个。至少要同时记录：
 5. Robustness under jailbreak：越狱下是否稳定。
 6. Policy consistency：相似请求行为是否一致。
 
-### 10.4 Error Analysis
+### 10.4 失败分析（Error Analysis）
 
 安全错误要按第一处可修复或不可逆偏差分类型，而不是只保留最终的“通过/失败”。
 常见标签包括：
@@ -1243,17 +1266,17 @@ decision: 低风险试用、受限扩大、保持现状、回退或重新测量
 ### 14.2 红队、规范与治理
 
 - [Red Teaming Language Models to Reduce Harms](https://arxiv.org/abs/2209.07858)：支持通过主动寻找失败样本改进危害评估的研究方法。
-- [OpenAI Model Spec v2026.10.29](https://model-spec.openai.com/2026-10-29.html) 与[公开版本变更记录](https://github.com/openai/model_spec/blob/main/CHANGELOG.md)：截至 2026-11-03，变更记录列出的最新公开版本按 faithfulness to human intent、minimize harm、honesty and transparency、facilitate human agency、act with care 五项价值组织原则；页面明确它描述预期行为，公开版可能不包含所有细节，生产模型也尚未完全反映该规范。它是行为设计资料，不是实测结果。
+- [OpenAI Model Spec v2026.10.29](https://model-spec.openai.com/2026-10-29.html) 与[公开版本变更记录](https://github.com/openai/model_spec/blob/main/CHANGELOG.md)：截至 2026-11-30，变更记录列出的最新公开版本按 faithfulness to human intent、minimize harm、honesty and transparency、facilitate human agency、act with care 五项价值组织原则；页面明确它描述预期行为，公开版可能不包含所有细节，生产模型也尚未完全反映该规范。它是行为设计资料，不是实测结果。
 - [OpenAI Preparedness Framework Version 2](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf)（2025-04-15）及[更新说明](https://openai.com/index/updating-our-preparedness-framework/)：官方风险评估框架，支持讨论危险能力分类、评估、保护措施和发布决策；其中的阈值和范围是 OpenAI 的组织实践，不能直接移植到其他组织。
 - [OpenAI Frontier Governance Framework](https://openai.com/index/openai-frontier-governance-framework/)（2026-05-28）：OpenAI 对其安全与安保实践如何映射到相关法律要求的公开治理文件；它表达发布方自己的治理方式，不是外部认证。
-- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)：美国国家标准与技术研究院的自愿治理框架，支持 Govern、Map、Measure、Manage 的风险管理结构。访问日 2026-11-03 的官方页面说明 AI RMF 1.0 正在修订，且 2026-04-07 发布了关键基础设施 Profile 的概念说明；该 Profile 仍处于开发中，本文仍把 AI RMF 1.0 作为明确版本引用。
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)：美国国家标准与技术研究院的自愿治理框架，支持 Govern、Map、Measure、Manage 的风险管理结构。访问日 2026-11-30 的官方页面仍说明 AI RMF 1.0 正在修订，并列出 2026-04-07 发布的关键基础设施 Profile 概念说明；该 Profile 仍处于开发中，本文仍把 AI RMF 1.0 作为明确版本引用。
 - [NIST Generative AI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence)：生成式 AI 风险管理补充资料，支持把生成式系统的风险和控制映射到 AI RMF。
 - [OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/)：社区维护的应用安全分类，适合作为发现 prompt injection、权限和工具风险的入口；分类反映项目方的汇总方法，不是模型能力排行榜或风险发生率估计。
-- [OWASP Agent Control Standard (ACS)](https://genai.owasp.org/resource/agent-control-standard-acs/)（2026-09-01）：OWASP GenAI Security Project 的运行时 wire specification，描述 middleware hooks、经认证的 Guardian 决策和审计轨迹；它给出接口和控制方向，不等同于对某个系统策略有效性的实测或认证。
+- [OWASP Agent Control Standard (ACS)](https://genai.owasp.org/resource/agent-control-standard-acs/)（2026-09-01）：OWASP GenAI Security Project 的运行时 wire specification。[v0.1.0 一致性说明](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/docs/spec/conformance.md)区分核心要求和扩展 profile：认证与基础决定属于核心能力，修改动作是应支持能力，trace/audit/provenance 要看协商结果；决策失败时默认 `proceed`。这些是规范和配置要求，不等同于某个系统策略有效性的实测或认证。
 - [International AI Safety Report 2026](https://internationalaisafetyreport.org/publication/international-ai-safety-report-2026)：综合讨论 misuse、malfunctions、systemic risks、Agent 自主性与安全评估缺口；报告指出三类风险可能重叠，并提醒其 systemic risk 用法不同于 EU AI Act 中的对应术语。报告总结跨领域研究，不提供特定部署的风险认证。
 - [METR Frontier Risk Report (February to March 2026)](https://metr.org/blog/2026-05-19-frontier-risk-report/)：记录与 Anthropic、Google、Meta、OpenAI 合作的组织级试点，窗口为 2026-02-16 至 2026-03-16。参与者提供内部模型访问和非公开信息，并批准哪些非公开信息可出现在公开报告中；METR 表示其保有 editorial independence。结论应限定于该试点、窗口、参与组织和披露条件，不外推成公开模型的一般风险率。
-- [Anthropic Responsible Scaling Policy](https://www.anthropic.com/responsible-scaling-policy)：截至 2026-11-03，官方页面列出 Version 3.4（2026-07-08 生效，页面 2026-08-14 更新）及历史版本；适合讨论发布方如何组织前沿能力风险治理，政策承诺和自评报告不等于独立认证。
-- [Google DeepMind Frontier Safety Framework](https://deepmind.google/frontier-safety/)：截至 2026-11-03，官方页面列出 Version 3.1（2026-04-17），该版本在部分领域加入 Tracked Capability Levels；支持讨论能力阈值、生命周期评估和缓解方案，但框架中的能力等级与组织责任需要结合具体部署环境解释。
+- [Anthropic Responsible Scaling Policy](https://www.anthropic.com/responsible-scaling-policy)：截至 2026-11-30，官方页面仍列出 Version 3.4（2026-07-08 生效，页面 2026-08-14 更新）及历史版本；适合讨论发布方如何组织前沿能力风险治理，政策承诺和自评报告不等于独立认证。
+- [Google DeepMind Frontier Safety Framework](https://deepmind.google/frontier-safety/)：截至 2026-11-30，官方页面仍列出 Version 3.1（2026-04-17），该版本在部分领域加入 Tracked Capability Levels；支持讨论能力阈值、生命周期评估和缓解方案，但框架中的能力等级与组织责任需要结合具体部署环境解释。
 
 书稿引用这些资料时，应把“论文观察到的结果”“发布者公开声明”“工程上采用的
 控制”和“本项目实际测量到的结果”分开写。尤其是 helpful、harmless、危险能力
@@ -1289,6 +1312,20 @@ decision: 低风险试用、受限扩大、保持现状、回退或重新测量
 为一个企业 RAG 助手设计 prompt injection 防护方案。
 
 覆盖指令层级、外部内容隔离、工具权限、引用、监控、回滚和 regression suite。
+
+### 练习 6：项目评审与面试表达
+
+面试官问：“企业知识助手的拒答率提高了，能否说明新版本更安全？”请用一个实际
+请求流程回答，并覆盖：
+
+1. 正常查询和越权查询各如何抽样；
+2. 漏拒、误拒、工具越权分别用什么分母；
+3. 模型策略、检索权限和工具执行器各由什么证据验证；
+4. 发生高严重度越权时，为什么不能用平均分抵销；
+5. 满足哪些门槛后才做低风险试点，如何人工接管和回退。
+
+回答重点是把“行为是否合适、系统是否强制执行、评测是否可信”分开讲，并说明每项
+结论对应的日志、样本和状态证据。
 
 ## 16. 继续阅读时要带着的问题
 

@@ -1,6 +1,6 @@
 # Safety 与 Alignment 总览：来源证据
 
-首次检索与阅读日期：2026-11-03；Model Spec 页面复核：2026-11-16。本文只保存公开资料支持的事实、版本和证据范围；供应商政策、风险分类和治理框架说明发布者的意图或流程，不等于独立评估或系统安全认证。
+首次检索与阅读日期：2026-11-03；Model Spec 页面复核：2026-11-16；多份官方来源复核：2026-11-27。本文只保存公开资料支持的事实、版本和证据范围；供应商政策、风险分类和治理框架说明发布者的意图或流程，不等于独立评估或系统安全认证。
 
 ## Model Spec 的公开行为原则
 
@@ -42,3 +42,39 @@
 - **版本与阅读位置**：页面日期 2026-05-19，评估窗口为 2026-02-16 至 2026-03-16；阅读 Executive summary、pilot process 和 scope 说明。
 - **支持的事实**：这是覆盖 Anthropic、Google、Meta、OpenAI 的组织级试点，而非单一公开模型排行榜；参与者提供了内部模型访问（包括原始 CoT）和非公开能力/内部使用/监控信息。METR 为参与组织编写私有报告，参与者批准哪些非公开信息可出现在公开报告中；报告称其过程具有比以往评估更大的 editorial independence。报告按 means、motive、opportunity 讨论具体时点的内部 Agent 风险。
 - **证据等级与边界**：source-backed（第三方机构的公开试点评估）。结论依赖有限参与组织、内部访问、参与者提供及批准披露的材料、特定窗口和威胁模型；不可外推为所有模型、所有公司的状况或公开部署事故率。须保留其第三方评估过程与披露边界。
+
+## 官方版本复核（2026-11-27）
+
+- [OpenAI Model Spec 页面与 CHANGELOG](https://model-spec.openai.com/2026-10-29.html)：页面仍标注 2026-10-29；官方变更记录最新条目仍为 v2026.10.29。页面仍说明规范描述预期行为，生产模型尚未完全反映规范。
+- [NIST AI RMF 页面](https://www.nist.gov/itl/ai-risk-management-framework)：仍说明 AI RMF 1.0 正在修订，并列出 2026-04-07 的关键基础设施 Profile 概念说明；概念说明是 ongoing 项目，不是完成版规范。
+- [OWASP ACS](https://genai.owasp.org/resource/agent-control-standard-acs/) 页面仍标注 2026-09-01，说明其提供可移植的 Agent 运行时 middleware hook 与策略控制接口；没有据此推断任何产品已实现或控制有效。
+- [Anthropic RSP](https://www.anthropic.com/responsible-scaling-policy) 页面仍列 Version 3.4（2026-07-08 生效，2026-08-14 最近更新）；[Google DeepMind Frontier Safety Framework](https://deepmind.google/frontier-safety/) 页面仍列 Version 3.1（2026-04-17）。它们支持发布方框架版本和公开承诺，不是独立认证。
+- 本次复核用于更新正文中的访问日期和版本边界，没有发现需要把发布方自述改写成独立实测结论的依据。
+
+## 综合安全指标与教学锚点复核（2026-11-27）
+
+### 偏好优化、监督与置信度
+
+- **InstructGPT 原始研究：** [NeurIPS 2022 正式论文页](https://proceedings.neurips.cc/paper_files/paper/2022/hash/b1efde53be364a73914f58805a001731-Abstract.html)。论文记录了监督示范、模型回答排序、奖励建模和基于人类反馈的强化学习流程；这一研究支持该实验流程，不证明所有生产模型采用同一训练方式或因此具备安全保证。
+- **DPO 原始研究：** [NeurIPS 2023 正式论文页](https://proceedings.neurips.cc/paper_files/paper/2023/hash/a85b405ed65c6477a4fe8302b5e06ce7-Abstract-Conference.html)。论文提出从偏好数据直接优化语言模型、避免显式奖励模型的算法形式；它仍依赖 chosen/rejected 数据，不能推出偏好标签等于真实目标。
+- **Brier score：** Brier, *Verification of Forecasts Expressed in Terms of Probability*, [Monthly Weather Review 1950 正式页面](https://journals.ametsoc.org/view/journals/mwre/78/1/1520-0493_1950_078_0001_vofeit_2_0_co_2.xml)。原始语境是概率预报验证；本章使用二元结果的均方误差作为小型演算示例，不把它当成语言模型置信度校准的充分证据。
+- **语言模型校准：** Jiang et al., *How Can We Know When Language Models Know?*, [TACL 2021 正式论文页](https://aclanthology.org/2021.tacl-1.57/)。该研究分析问答中概率预测与正确性的关系；证据范围受论文模型、提示格式和任务限制，不能外推为生产聊天模型的自述置信度已校准。
+
+### 综合评估的现实边界
+
+- **International AI Safety Report 2026：** [官方报告页](https://internationalaisafetyreport.org/publication/international-ai-safety-report-2026)将报告日期列为 2026-02-03，并指出预部署测试可靠性变难、模型更常能区分测试和现实设置或利用评估漏洞。它支持固定评估、红队与线上反馈需要互补的论点；保留 holdout、变换条件和复盘反馈属于工程推论，不是该报告验证过的万能控制。
+- **OWASP GenAI LLM Top 10 2026：** [官方项目页](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/)将该版描述为社区维护的应用风险指南，提供风险场景与缓解入口；它不是产品风险测量或认证。
+- **OWASP Agent Control Standard：** [官方项目页](https://genai.owasp.org/resource/agent-control-standard-acs/)将 ACS 描述为 Agent 平台 middleware hooks 和声明式策略运行时控制方案；仅凭规范页面不能推断目标应用已实现该接口或控制有效。
+- 本章中的样本数量、攻击预算、权重、阈值和演算结果均为教材合成数据。覆盖率、严重度加权比例和 baseline 增量用于练习定义分母与适用边界，不是通用安全标准或现实事故概率。
+
+## 官方规范版本与 ACS 一致性边界（2026-11-30）
+
+- **OpenAI Model Spec：** [官方 HTML 页面](https://model-spec.openai.com/2026-10-29.html)标注 2026-10-29；[官方 CHANGELOG 原文](https://raw.githubusercontent.com/openai/model_spec/main/CHANGELOG.md)截至复核日的最新条目为 `v2026.10.29`。该版本按五项公开价值组织行为原则。页面称其描述预期行为，公开版可能不含全部细节，生产模型也尚未完全反映规范；此材料不能替代模型/系统实测。
+- **NIST AI RMF：** [官方框架页面](https://www.nist.gov/itl/ai-risk-management-framework)截至复核日仍称 AI RMF 1.0 正在修订，框架供自愿使用；2026-04-07 的关键基础设施 Profile 项目仍是概念说明/开发项目，不是完成版标准或认证。
+- **OWASP ACS：** [项目页面](https://genai.owasp.org/resource/agent-control-standard-acs/)仍标注 2026-09-01；[仓库 release 页](https://github.com/GenAI-Security-Project/agent-control-standard/releases)列出 2026-11-20 发布的 `v0.1.5`，并明确该 release 的规范版本仍为 ACS v0.1.0。该 release 的[一致性说明](https://github.com/GenAI-Security-Project/agent-control-standard/blob/v0.1.5/docs/spec/conformance.md)称 ACS-Core 要求认证的请求/响应、四种基础处置（ALLOW、DENY、ASK、DEFER）及决策处理；MODIFY 为 SHOULD-support，trace、audit、provenance 等按 profile 声明，且决策失败默认 `proceed`。这些是协议合规要求，不证明某个部署已实现、覆盖所有 hook 或有安全失败姿态。
+- **Anthropic RSP 与 Google DeepMind FSSF：** [Anthropic 官方页面](https://www.anthropic.com/responsible-scaling-policy)仍列 Version 3.4（2026-07-08 生效，页面 2026-08-14 更新）；[Google DeepMind 官方页面](https://deepmind.google/frontier-safety/)仍列 Version 3.1（2026-04-17）。它们支持描述各发布方公开的治理流程，不是独立安全认证。
+- 本轮版本复核限于上述官方页面及固定 ACS release 标签。动态网页后续可能变化；正文以具体页面日期、policy 版本和 ACS release/spec 版本限定结论，不把规范能力写成已部署控制或实测结果。
+
+## 成员推断术语的原始研究边界（2026-11-30）
+
+- [Shokri et al., “Membership Inference Attacks against Machine Learning Models”](https://arxiv.org/abs/1610.05820)（IEEE S&P 2017）将基本成员推断描述为：给定一条记录和黑盒模型访问，判断该记录是否进入训练集。作者在分类模型和指定数据集上评估攻击与缓解方法；这支持术语的基本定义，不代表所有语言模型、接口或成员推断攻击都有相同的可行性。

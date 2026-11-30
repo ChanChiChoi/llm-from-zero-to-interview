@@ -62,4 +62,8 @@
 
 ## 交接
 
-下一步从[第二十二章 OpenAI-Compatible API 边界](../../book-20-agent-harness-runtime/chapters/22-openai-compatible-api边界.md)开始，检查兼容语义的章级职责和官方文档版本。随后第 23—24 章分别复核 Gemini 与 Claude 的 provider-specific 状态合同。第二十一册第 83 章的 Qwen3.6 source-note 缺失链接需在该册逐章审阅时解决。全套书精修 goal 保持 active；不更新 PDF 或 plan.md。
+下一步从[第二十二章 OpenAI-Compatible API 边界](../../book-20-agent-harness-runtime/chapters/22-openai-compatible-api边界.md)开始，检查兼容语义的章级职责和官方文档版本。随后第 23—24 章分别复核 Gemini 与 Claude 的 provider-specific 状态合同。原先指向第二十一册第 83 章的 Qwen3.6 交接已于 2026-11-25 修订，详见下节；全套书精修 goal 保持 active，不更新 PDF 或 plan.md。
+
+## 后续交接修订（2026-11-25）
+
+上表和原交接关于“第二十一册第 83 章 §83.15 主讲 Qwen3.6 历史 thinking 序列化”的记录反映当时的候选去向，现已失效。第 83 章已收窄为 Qwen3.8-Flash-Next 内部架构，移除了 Qwen3.6 与其 source-note 引用；新建的 Qwen3.8 研究记录不覆盖 Qwen3.6 thinking-state。该主题尚无新主讲位置，留待相关 model-interface/runtime 章节审阅时再按读者结果分配。

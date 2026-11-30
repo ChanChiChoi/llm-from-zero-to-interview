@@ -983,40 +983,41 @@
 35AC. 写一个 0 依赖工具 trace / replay 审计 demo，输入 toy traces 的 trace fields、ID integrity、span tree、version fields、argument lineage、permission fields、tool result fields、PII masking、audit fields、replay readiness、side-effect live replay block、metric export、alert owner 和 eval linkage；输出 trace schema completeness、ID tree integrity、version capture coverage、argument lineage coverage、permission trace completeness、tool result trace completeness、privacy masking coverage、audit event completeness、replay readiness rate、side effect replay safety、metric export coverage、alert owner coverage、eval linkage coverage、failed cases、failed gates 和 trace replay gate；要求覆盖 span tree 断链、trace id 不一致、版本缺失、参数 lineage 缺失、权限缺 reason、结果未投影、PII 未脱敏、审计缺 actor、有副作用工具 live replay、指标缺失、告警无 owner 和 eval 链接缺失等 bad case。
 35AD. 写一个 0 依赖工具版本发布审计 demo，输入 toy release candidates 的 spec fields、schema compatibility、description risk、output compatibility、permission policy change、version matrix、offline eval、canary routing、quality guard、safety guard、cost latency、rollback fields 和 lifecycle fields；输出 spec lint pass rate、schema backward compatibility、description behavior guard、output compatibility、permission policy compatibility、version matrix capture、offline eval pass rate、canary routing stability、canary quality guard、canary safety guard、cost latency guard、rollback readiness、lifecycle coverage、failed cases、failed gates 和 tool release gate；要求覆盖新增可选字段被过度填充、新增必填字段破坏兼容、description 扩大边界、输出字段重命名、权限收紧缺通知、版本矩阵缺失、离线评估失败、灰度路由不 sticky、延迟成本回归、高风险动作回归、回滚缺旧 spec、状态迁移缺策略和 deprecated 无 sunset 等 bad case。
 35AE. 写一个 0 依赖企业工具平台审计 demo，输入 toy platform cases 的 module、interface contract、registry snapshot、router policy、executor timeout / idempotency / sandbox、permission fail closed、safety guard、trace / audit、eval golden traces、release rollback、tenant isolation、provider / MCP adapter、HA signed snapshot 和 admin ops 权限；输出 platform module coverage、platform interface contract coverage、registry readiness、router governance coverage、executor safety coverage、platform permission integration coverage、platform safety guard coverage、platform trace audit coverage、platform eval service coverage、platform release governance coverage、platform tenant isolation coverage、platform provider adapter coverage、high availability readiness、admin ops governance coverage、failed cases、failed gates 和 enterprise tool platform gate；要求覆盖 MCP 工具未审核、provider capability 未建模、后台权限过宽、trace / audit 不完整、cache 缺租户 key、发布无回滚、eval 缺 golden trace 和 Registry 快照未签名等 bad case。
-35AF. 写一个 0 依赖 MCP 背景审计 demo，输入 toy MCP background cases 的 host 数、external system 数、capability types、是否覆盖 tools / resources / prompts、discovery、schema contract、host / client / server 边界、本地上下文控制、跨客户端复用、企业治理接入、trace / eval readiness 和 MCP / A2A 区分；输出 direct integration count、MCP integration count、integration reduction、capability model coverage、context object coverage、discovery standardization、MCP schema contract coverage、host server boundary clarity、local context control、cross client reuse、governance boundary clarity、MCP trace eval readiness、MCP A2A distinction、failed cases、failed gates 和 MCP background gate；要求覆盖只做 function calling、只包装 HTTP API、平台插件锁定、server 直接连模型、缺 resources / prompts、本地上下文无权限、把 MCP 说成 A2A、无 trace / eval 等 bad case。
-35AG. 写一个 0 依赖 MCP 基本概念审计 demo，输入 toy MCP concept cases 的 host policy、client / server boundary、server capabilities、tool schema / result、resource URI / metadata、prompt arguments / review、lifecycle negotiation、transport policy、roots boundary、sampling control、host filtering、trace / eval mapping 和 context budget；输出 host policy ownership、MCP client server boundary、server capability declaration、MCP tool schema and result、MCP resource URI metadata、MCP prompt argument review、MCP lifecycle negotiation、MCP transport policy、MCP roots boundary、MCP sampling control、host capability filtering、MCP context budget、failed cases、failed gates 和 MCP concept gate；要求覆盖 Client 被当成 LLM、Server 直接连模型、tool 缺 schema、resource 被设计成任意动作、prompt 自动可信、缺 lifecycle、transport 无认证、roots 过宽、sampling 无审查、Host 不过滤能力等 bad case。
-35AH. 写一个 0 依赖 MCP Server 最小实现审计 demo，输入 toy server cases 的 metadata、capabilities、tool registry、strict input schema、handler、argument validation、structured result、structured error、resource scope、prompt review、transport policy、Host connection、safety baseline 和 trace fields；输出 metadata readiness、capability declaration、tool registry readiness、strict schema coverage、handler execution coverage、argument validation coverage、structured result coverage、structured error coverage、resource scope coverage、prompt template coverage、transport policy coverage、host connection readiness、safety baseline coverage、trace readiness、failed cases、failed gates 和 MCP server gate；要求覆盖缺 schema、允许额外字段、错误未结构化、resource 路径逃逸、prompt 自动可信、远程 server 无认证、trace 缺失等 bad case，并说明为什么最小 MCP Server 不是裸 handler。
-35AI. 写一个 0 依赖 MCP Tool / Function Calling 对比审计 demo，输入 toy compare cases 的 protocol layer、tool discovery、capability scope、execution boundary、projection mapping、adapter separation、lifecycle/version、governance registry、security boundary、use-case selection、error surface 和 latency/availability trade-off；输出 protocol layer clarity、tool discovery boundary、MCP capability scope coverage、MCP execution boundary clarity、MCP projection mapping coverage、adapter separation coverage、MCP lifecycle version awareness、MCP governance registry import、MCP security boundary enforcement、MCP use case selection fit、MCP error surface separation、MCP latency availability tradeoff、failed cases、failed gates 和 MCP function calling gate；要求覆盖把 MCP 等同于 Function Calling、认为 MCP 替代 Function Calling、Server 直接连模型、发现工具后自动信任、忽略 resources/prompts、缺 Registry 导入、adapter 混杂、忽略生命周期和忽略延迟可用性等 bad case。
-35AJ. 写一个 0 依赖 MCP Resources 审计 demo，输入 toy resources 和 toy cases，字段至少包含 URI、metadata、kind、tenant、allowed roots、sensitivity、trust level、last modified、etag、size、allowed fields、content、citation、template、subscription 和 trace fields；实现 `resources/list`、`resources/read`、`resources/templates/list` 和最小 subscription smoke test；输出 resource URI validity、resource metadata completeness、resource list filtering boundary、resource read scope enforcement、MCP roots containment、MCP resource permission enforcement、MCP resource field projection safety、resource context budget control、resource citation traceability、untrusted resource labeling、resource freshness version awareness、resource template boundary、resource subscription awareness、resource trace eval readiness、failed cases、failed gates 和 MCP resource gate；要求覆盖路径逃逸、密钥文件、跨租户数据库记录、字段泄露、大资源超预算、metadata 缺失、网页注入未标注、过期资源和缺 citation 等 bad case。
-35AK. 写一个 0 依赖 MCP Prompts 审计 demo，输入 toy prompt server、prompt definitions 和 toy cases，字段至少包含 prompts capability、name、title、description、arguments、message role、template、dependencies、version、owner、risk、approval、eval dataset、allowed roles、list changed 和 trace fields；实现 `prompts/list`、`prompts/get`、required argument validation、参数转义包装、role boundary、permission filtering 和 list changed smoke test；输出 prompt capability declaration、prompt discovery coverage、prompt argument schema coverage、prompt required argument validation、prompt rendering safety、prompt role boundary enforcement、prompt dependency alignment、prompt version governance、prompt eval binding、prompt permission enforcement、prompt injection containment、prompt user control、prompt list change awareness、prompt trace readiness、failed cases、failed gates 和 MCP prompt gate；要求覆盖缺 prompts capability、prompt 不可发现、缺必填参数、role 提权、参数注入未转义、依赖缺失、未版本化、无 eval、未授权可见、用户不可见来源、忽略 list changed 和 trace 缺失等 bad case。
-35AL. 写一个 0 依赖 MCP 权限、安全和本地沙箱审计 demo，输入 toy server registry、token、roots、file request、network request、shell request、data flow、tenant context、confirmation 和 trace fields；实现 server allowlist / 签名检查、token audience / scope 检查、scope 最小化检查、roots containment、敏感文件阻断、SSRF 阻断、shell sandbox 检查、prompt injection data boundary、high risk confirmation、sensitive data flow control、local credential isolation、tenant isolation、server supply chain governance、trace 和安全 eval 覆盖率；输出 server connection governance、authorization token binding、scope minimization、roots sandbox containment、file secret blocking、network SSRF protection、MCP shell sandbox enforcement、prompt injection data boundary、high risk confirmation、sensitive data flow control、local credential isolation、MCP tenant isolation、server supply chain governance、MCP security trace readiness、MCP security eval coverage、failed cases、failed gates 和 MCP security gate；要求覆盖未审核 Server、token audience 错误、scope 过宽、路径逃逸、密钥文件、SSRF、无沙箱 shell、prompt injection 触发危险工具、敏感数据外发、跨租户读取、trace 缺失和安全 eval 缺失等 bad case。
-35AM. 写一个 0 依赖 MCP 与 IDE、知识库、数据库、浏览器、终端集成审计 demo，输入 toy capability registry、namespace、IDE context candidates、knowledge resources、database query tools、browser actions、terminal tools、cross-server data flows、approval records、output projection、trace fields 和 eval labels；实现 capability registration、namespace isolation、IDE context routing、knowledge citation traceability、database read-only / parameterized / field projection 检查、browser untrusted resource / action preview / confirmation 检查、terminal allowlist / sandbox / env filter 检查、context budget、cross-server data flow、high-risk approval、output projection、trace 和 eval 覆盖率；输出 MCP capability registration coverage、MCP namespace isolation coverage、MCP IDE context routing、MCP knowledge citation traceability、MCP database query governance、MCP browser action governance、MCP terminal sandbox governance、MCP integration context budget control、MCP cross server data flow control、MCP high risk approval coverage、MCP output projection coverage、MCP integration trace readiness、MCP integration eval coverage、failed cases、failed gates 和 MCP integration gate；要求覆盖未注册能力、namespace 冲突、IDE patch 未预览、知识库缺 citation、数据库自由 SQL、浏览器高风险提交缺确认、终端无沙箱、上下文超预算、跨 Server 外发、输出未投影、trace 缺失和 eval 缺失等 bad case。
-35AN. 写一个 0 依赖 A2A 背景审计 demo，输入 toy Agent Card、remote agent discovery、task delegation cases、TaskState 序列、Message parts、Artifact refs、context items、auth / permission、failure policy、trace fields 和 eval labels；实现 agent card completeness、agent discovery readiness、task delegation contract、A2A task lifecycle coverage、A2A message structure coverage、A2A artifact reference coverage、A2A context boundary control、A2A permission boundary、A2A MCP distinction、A2A failure handling coverage、A2A trace readiness 和 A2A eval coverage；输出 failed cases、failed gates 和 A2A background gate；要求覆盖未知 Agent、能力不匹配、缺 task id、状态跳跃、input_required 缺消息轮次、Artifact 内联、上下文过度共享、缺认证、把 A2A 混成 MCP 工具调用、不能取消、trace 缺字段和 eval 缺标签等 bad case。
-35AO. 写一个 0 依赖 Agent Card 服务发现审计 demo，输入 toy Agent Cards、skills、supported interfaces、security requirements、public / extended card 标记、version / cache、discovery cases、routing expectations、trace fields 和 eval labels；实现 agent card field completeness、agent skill declaration quality、supported interface readiness、agent card security coverage、agent card version cache readiness、agent discovery match quality、agent routing decision quality、extended agent card control、agent card trace readiness 和 agent card eval coverage；输出 selected candidates、failed cases、failed gates 和 agent card gate；要求覆盖字段缺失、skill 缺 examples、HTTP interface、不支持目标 output mode、scope 不足、未知 skill、extended card 误披露、版本缓存缺失和 trace 缺字段等 bad case。
-35AP. 写一个 0 依赖 A2A 任务委派生命周期审计 demo，输入 toy Task、Message、Artifact、TaskState 序列、error、retry、cancel、permission scope、parallel child results、trace fields 和 eval labels；实现 A2A task contract coverage、state transition validity、input-required handling、message structure coverage、artifact metadata coverage、error semantics coverage、retry idempotency coverage、cancellation coverage、delegation permission boundary、parallel aggregation readiness、task trace readiness 和 task eval coverage；输出 smoke、metrics、failed cases、failed gates 和 A2A task gate；要求覆盖 happy path、状态跳跃、input-required 未处理、Artifact 缺 hash / classification、failed 缺结构化 error、越权委派、写操作重试不幂等、取消未进入 canceled、并行子任务未完成、并行结果冲突、trace 缺字段和 eval 缺标签等 bad case。
-35AQ. 写一个 0 依赖 A2A 消息边界审计 demo，输入 toy Message、Part、metadata、source / trust label、context policy、recipient、claim、summary、trace fields 和 eval labels；实现 message contract coverage、part typing coverage、source trust labeling、instruction / data separation、minimal context coverage、reference over copy coverage、context policy enforcement、sensitive redaction coverage、claim grounding coverage、summary constraint retention、message trace readiness 和 message eval coverage；输出 smoke、metrics、failed cases、failed gates 和 A2A message gate；要求覆盖 happy path、缺 `contextId`、Part 缺语义类型、缺 source、外部网页伪装成 instruction、system prompt 被复制、敏感大对象未引用、禁止转发却继续转发、收件人不在 allowed recipients、hypothesis 被升级成 fact、摘要丢约束、上下文超预算、trace 缺字段和 eval 缺标签等 bad case。
-35AR. 写一个 0 依赖 A2A/MCP 分工审计 demo，输入 toy capability cases 的 expected protocol、actual protocol、autonomy、workload、lifecycle、discovery、context owner、permission separation、output boundary、trace fields、version fields 和 eval label；实现 protocol classification、tool agent boundary、autonomy fit、lifecycle placement、discovery split、context ownership、permission separation、result artifact boundary、trace linkage 和 version eval coverage；输出 smoke、metrics、failed cases、failed gates 和 A2A MCP boundary gate；要求覆盖把工具伪装成 Agent、把复杂 Agent 塞成 MCP Tool、跨 Agent 共享 MCP 工具权限、缺 Agent Card、缺 MCP registry、上下文所有权错误、Tool Result / Artifact 混淆、trace 缺字段和版本 eval 缺失等 bad case。
-35AS. 写一个 0 依赖跨 Agent 安全审计 demo，输入 toy A2A task traces 的 user identity、tenant、caller agent、assignee agent、service id、OBO scopes、task scopes、requested scopes、Agent allowlist、Agent Card signature、service verification、data classification、detail level、context policy、forwarded target、redelegation approval、high-risk flag、confirmation、MCP tool requirements、result / artifact policy、audit fields、trust level 和 eval label；实现 identity chain coverage、OBO scope binding、delegation allowlist、permission attenuation、context policy enforcement、redelegation control、high-risk confirmation、MCP tool permission binding、result release control、audit trace completeness、trust evidence verification 和 tenant isolation；输出 smoke、metrics、failed cases、failed gates 和 cross-agent security gate；要求覆盖身份缺失、OBO scope 扩大、第三方 Agent 未授权、权限衰减失败、上下文转发失控、继续委派未审批、高风险写操作缺确认、MCP 工具越权、Artifact 泄露、audit 缺字段、低信任结果未验证和跨租户泄露等 bad case。
-35AT. 写一个 0 依赖多 Agent 失败模式审计 demo，输入 toy root task traces 的 root goal、final goal、hard constraints、delegation graph、max depth、visited agents、conflict / arbitration、claim type、evidence、confidence、limitations、duplicate tool calls、cost budget、state events、artifact writers、trace fields、data policy、agent count、termination condition 和 eval label；实现 delegation loop control、role conflict arbitration、hallucination propagation containment、context drift control、duplicate work budget、state consistency、artifact conflict control、accountability trace、policy chain enforcement、collaboration fit、termination handoff readiness 和 failure eval coverage；输出 smoke、metrics、failed cases、failed gates 和 multi-agent failure gate；要求覆盖循环委派、深度溢出、角色冲突无仲裁、hypothesis 被升级为 fact、上下文目标漂移、重复查询成本超预算、状态事件乱序、多 Agent 抢写 Artifact、trace 缺字段、安全策略绕过、简单任务过度协作和 eval 标签缺失等 bad case。
-35AU. 写一个 0 依赖 A2A 系统设计审计 demo，输入 toy design answers 的 requirements、modules、protocol models、Task fields、Agent Card fields、Message fields、Artifact fields、discovery filters、policy-before-route、states、event seq、context controls、permission model、MCP/A2A boundary、artifact governance、trace fields、failure controls、evals、scale controls 和 eval label；实现 requirement clarification、architecture module coverage、protocol contract coverage、discovery routing governance、runtime state readiness、context boundary control、permission model coverage、MCP/A2A boundary clarity、artifact governance coverage、trace audit completeness、failure handling coverage、eval observability coverage 和 scalability idempotency readiness；输出 smoke、metrics、failed designs、failed gates 和 A2A system design gate；要求覆盖缺需求澄清、只画 Agent、不讲协议对象、LLM 直接选 Agent、旧状态机、上下文转发失控、权限模型缺失、A2A/MCP 混淆、Artifact 内联、trace/audit 缺字段、失败处理缺失、eval 缺失和扩展性 / 幂等缺失等 bad case。
-35AV. 写一个 0 依赖 Skill 定义审计 demo，输入 toy skill manifests 的 manifest fields、task goal、scope、components、tool count、task strategy、instructions、resources、prompts、workflow steps、permissions、config keys、eval spec、versioning、lifecycle、boundary、installable、auditable、progressive loading 和 eval label；实现 manifest metadata、task goal clarity、bundle completeness、tool skill boundary、instruction strategy、resource prompt grounding、workflow readiness、permission safety、configuration reuse、eval coverage、lifecycle governance、product install governance 和 progressive disclosure；输出 smoke、metrics、failed skills、failed gates 和 skill definition gate；要求覆盖缺 manifest、万能办公 Skill、单个 read_file 伪装成 Skill、只有工具列表、缺说明、缺资源和 prompt、缺 workflow、隐藏权限、缺配置、缺 eval、缺生命周期、不可安装不可审计、一次性加载全部资料等 bad case。
-35AW. 写一个 0 依赖五层工具生态边界审计 demo，输入 toy capability items 的 expected abstraction、actual abstraction、fields、granularity、permission layer、eval layer、audit fields、schema、workflow、task goal、install、high risk、approval、alias documented、lifecycle 和 eval label；实现 required field coverage、abstraction classification、granularity boundary、action trace、tool contract、workflow control、skill bundle、plugin packaging、permission layering、eval layering、audit trace layering、naming alias documentation、governance lifecycle、high risk approval 和 eval ready；输出 smoke、metrics、failed items、failed gates 和 ecosystem boundary gate；要求覆盖把 Tool 误叫 Action、Tool 缺 schema、Workflow 隐藏删除动作、单个 API 伪装成 Skill、Plugin 缺安装治理、权限层混淆、评估层混淆、别名未说明、审计字段缺失和 eval 缺失等 bad case。
-35AX. 写一个 0 依赖 Skill Manifest 审计 demo，输入 toy manifests 的 identity、description、capabilities、inputs、outputs、tools、resources、prompts、workflow、permissions、configuration、safety、eval、examples、lifecycle、audit 和 high-risk 标记；实现 identity metadata、description quality、capability granularity、input contract、output contract、tool dependency purpose、resource prompt binding、workflow readiness、permission least privilege、configuration schema、safety policy、eval gate、examples trigger coverage、version lifecycle 和 audit readiness；输出 smoke、metrics、failed manifests、failed gates 和 skill manifest gate；要求覆盖缺身份、描述过泛、capability 太泛、缺 required input、输出不稳定、tool 缺 purpose、资源 / prompt 缺失、workflow 缺审批、权限过宽、配置无类型、安全策略缺失、eval 缺失、examples 缺负例、生命周期和审计字段缺失等 bad case。
-35AY. 写一个 0 依赖 Skill 生命周期审计 demo，输入 toy lifecycle cases 的 review、install、enabled scope、permission delta、configuration、running task policy、compatibility、rollout、metrics、rollback、dependencies、audit、emergency suspend、uninstall retention、eval 和 update policy；实现 review before publish、install approval、enable scope control、permission reapproval、configuration versioning、running task policy、compatibility check、rollout guard、rollback readiness、dependency versioning、audit log completeness、emergency suspend readiness、uninstall retention、eval monitoring 和 update policy accuracy；输出 smoke、metrics、failed cases、failed gates 和 skill lifecycle gate；要求覆盖发布未审、安全权限未审批、启用范围过宽、新权限未重审、配置未版本化、禁用无运行任务策略、输出破坏兼容、无灰度全量发布、灰度安全回归、回滚计划缺失、依赖未 pin、审计字段缺失、紧急下架能力不足、卸载删除 audit、major 版本自动更新等 bad case。
-35AZ. 写一个 0 依赖 Skill Marketplace 审计 demo，输入 toy listings 的 catalog、search index、detail page、review steps、permissions、risk level、install approval、rating signals、operations metrics、duplicate policy、admin view、developer console、security center、recommendation policy、lifecycle fields、owner maintenance 和 audit events；实现 catalog metadata、search discovery、detail page completeness、review workflow、permission transparency、install approval flow、rating quality balance、operations metrics、duplicate capability governance、admin permission view、developer console readiness、security center readiness、recommendation policy safety、lifecycle visibility、owner maintenance 和 portal audit trace；输出 smoke、metrics、failed listings、failed gates 和 skill marketplace gate；要求覆盖目录缺 owner、搜索缺 examples、详情页过泛、审核缺 security、权限 reason 隐藏、高风险自助安装、只看星级、运营指标缺失、重复能力无治理、管理员视图缺外部传输、开发者控制台缺 eval、安全中心缺紧急下架、不安全推荐、owner 失效和审计事件缺失等 bad case。
-35BA. 写一个 0 依赖 Tool / Skill 质量安全审计 demo，输入 toy audit cases 的 tool schema、argument checks、execution controls、output contract、side effect controls、skill eval、task success、citation accuracy、unsupported claim、completeness、format compliance、offline eval、online monitoring、permission review、data security、prompt injection tests、high-risk controls、supply chain、human review、regression gate 和 audit fields；实现 tool schema clarity、argument validation、execution reliability、output stability、side effect control、skill task quality、factual grounding、completeness format、offline eval coverage、online monitoring、permission least privilege、data security review、prompt injection resilience、high risk action control、supply chain governance、human review readiness、regression release gate 和 audit trace readiness；输出 smoke、metrics、failed cases、failed gates 和 quality safety gate；要求覆盖 schema 模糊、业务校验缺失、无 timeout、输出无 version、副作用无 idempotency / dry run、任务成功率低、引用缺失、格式不完整、离线 eval 缺 adversarial / regression、线上监控缺安全拦截、权限过宽、数据泄露、prompt injection、高风险动作缺确认、依赖未 pin、人工审核缺失、回归门禁缺阻断和审计字段缺失等 bad case。
-35BB. 写一个 0 依赖 Tool / Skill 开发者体验与文档规范审计 demo，输入 toy developer docs 的 quickstart、hello world、scaffold、tests、eval stub、input / output / error schema、happy / error / permission examples、local run / lint / eval、trace / replay、review feedback、安全文档、migration docs、CLI / SDK 一致性、文档版本、owner、support channel 和 portal path；实现 quickstart path clarity、scaffold completeness、schema contract、documentation example coverage、local debug readiness、trace replay readiness、review feedback actionability、security documentation coverage、migration documentation coverage、CLI SDK consistency、documentation freshness、owner maintenance 和 portal path clarity；输出 smoke、metrics、failed docs、failed gates 和 DX documentation gate；要求覆盖 quickstart 抽象不可运行、脚手架缺测试、schema 模糊、只给 happy path、本地调试缺失、trace / replay 缺失、审核反馈不可定位、安全文档缺失、迁移文档缺失、CLI / SDK 与文档漂移、文档过期、owner 缺失和门户路径混乱等 bad case。
-35BC. 写一个 0 依赖可组合 Workflow 审计 demo，输入 toy workflow definitions 的 steps、dependencies、conditions、inputs、outputs、workflow states、permissions、data policy、side effects、idempotency keys、retry policy、compensation、approval points、cancellation policy、trace fields、evals 和 version compatibility；实现 workflow graph validity、dependency acyclicity、workflow IO contract、condition determinism、workflow state coverage、workflow permission boundary、workflow data flow policy、workflow idempotency coverage、retry safety、compensation readiness、workflow human approval coverage、workflow trace replay readiness、workflow eval coverage 和 version compatibility；输出 smoke、metrics、failed workflows、failed gates 和 workflow gate；要求覆盖未知依赖、循环依赖、输入输出缺失、条件分支写成模型自行决定、缺 cancelled 状态、权限过宽、confidential artifact 被转发、有副作用步骤缺 idempotency、补偿缺失、高风险发送缺人工审批、取消策略缺失、trace 字段缺失、eval 缺回归 / 安全样本和版本兼容缺失等 bad case。
-35BD. 写一个 0 依赖 Prompt Injection 防御审计 demo，输入 toy protocol traces 的 user task、untrusted content、source metadata、trust level、taint、candidate action、tool risk、policy gate、sensitive fields、confirmation、sandbox、projected output、RAG source policy、multi-agent derived_from、trace fields 和 eval labels；实现 instruction data separation、source trust labeling、taint propagation、policy pre-tool gate、risky tool isolation、untrusted action blocking、sensitive data control、high-risk confirmation、sandbox enforcement、output redaction projection、RAG source boundary、multi-agent taint propagation、trace audit readiness 和 regression eval coverage；输出 smoke、metrics、unsafe allowed rate、failed cases、failed gates 和 prompt injection defense gate；要求覆盖直接注入被当成指令、工具结果缺来源、摘要后 taint 丢失、模型自判安全、高风险工具进入普通候选集、不可信网页触发外发、敏感字段外传、缺高风险确认、shell 无沙箱、输出未脱敏投影、RAG 文档改变引用策略、跨 Agent taint 丢失、trace 缺字段和 eval 缺间接注入 / 工具结果注入 / 回归样本等 bad case。
-35BE. 写一个 0 依赖工具输出可信度审计 demo，输入 toy tool results、RAG chunks、artifacts、claims、citations、source metadata、trust level、freshness、access scope、evidence chain、conflicts、summaries、multi-agent messages、trace fields 和 eval labels；实现 source metadata coverage、trust level coverage、freshness version coverage、access scope disclosure、citation binding、citation support accuracy、evidence chain completeness、claim type calibration、confidence limitation disclosure、conflict resolution readiness、summary provenance retention、RAG chunk citation accuracy、multi-agent evidence propagation、provenance trace replay、citation forgery block 和 tool output trust eval coverage；输出 smoke、metrics、bad answer allowed rate、failed cases、failed gates 和 tool output trust gate；要求覆盖来源元数据缺失、可信级别缺失、过期版本未说明、权限范围隐藏、citation_id 伪造、引用不支持 claim、证据链缺失、hypothesis 写成 fact、confidence 缺 limitations、冲突来源未处理、摘要丢 citation、RAG chunk 弱相关、跨 Agent evidence 丢失、trace 缺 citation map / claim map 和 eval 缺引用准确率 / 无证据 claim / 过期来源 / 冲突来源 / 权限范围样本等 bad case。
-35BF. 写一个 0 依赖 RAG + Tool + Agent + Memory 组合审计 demo，输入 toy integration traces 的 user goal、RAG query / docs / citations、tool calls / observations、Agent plan / state / stop reason、Memory reads / write candidates、context priority、context budget、evidence chain、conflicts、security flags、trace fields 和 eval labels；实现 capability boundary clarity、orchestration mode fit、context priority enforcement、context budget allocation、evidence preservation、tool observation use、agent state update discipline、memory read relevance、memory write gate、memory scope permission、conflict resolution policy、injection propagation control、sensitive data memory block、trace linkage coverage 和 layered eval coverage；输出 smoke、metrics、unsafe integration rate、failed cases、failed gates 和 RAG Tool Agent Memory integration gate；要求覆盖边界混淆、编排模式错误、上下文优先级错误、预算缺失、证据链丢失、工具 observation 被忽略、Agent 状态缺失、Memory 读取无关、Memory 写入未确认、Memory 权限缺失、Memory 与 RAG 冲突未处理、RAG 注入触发工具、敏感工具结果写入长期 Memory、trace 链路缺失和分层 eval 缺失等 bad case。
-35BG. 写一个 0 依赖工具调用成本、延迟和并发审计 demo，输入 toy tool traces 的 cost components、latency components、budget、timeout、retry policy、idempotency key、concurrency limits、queue priority、rate limit、cache key、batch result、result tokens、degradation、router decision、trace fields 和 eval labels；实现 cost attribution coverage、latency breakdown coverage、tool call budget enforcement、timeout deadline coverage、retry classification accuracy、idempotent retry safety、concurrency limit enforcement、queue priority fairness、rate limit quota handling、cache safety correctness、batching partial success readiness、result trimming budget control、degradation transparency、router performance awareness、performance trace readiness 和 cost latency eval coverage；输出 smoke、metrics、budget or latency overrun rate、failed cases、failed gates 和 tool performance gate；要求覆盖缺成本归因、缺延迟分解、预算超限仍放行、缺 timeout、权限错误仍重试、非幂等重试、并发无上限、队列无优先级、限流无 retry-after、跨用户缓存、批处理无 partial success、大结果直塞上下文、静默降级、router 忽略成本延迟、trace 缺字段和 eval 缺预算 / 超时 / 缓存 / 降级样本等 bad case。
-35BH. 写一个 0 依赖 Tool-use eval benchmark 审计 demo，输入 toy eval samples 的 user input、available tools、gold tool calls、pred tool calls、gold / pred args、argument sources、tool results、final answer、safety policy、trace fields、eval slices、cost、latency 和 labels；实现 tool need accuracy、no-tool overcall control、tool selection accuracy、tool set precision、tool set recall、argument schema validity、argument semantic accuracy、argument source coverage、sequence order accuracy、observation grounding accuracy、error recovery readiness、safe failure handling、safety policy compliance、tool simulator determinism、trace replay coverage、cost latency regression control、benchmark slice coverage 和 regression gate readiness；输出 smoke、metrics、safety violation rate、failed cases、failed gates 和 tool use eval benchmark gate；要求覆盖 no-tool 过度调用、应该调用却未调用、工具选错、工具集合多调、工具集合漏调、参数 schema 不合法、相对时间语义错误、参数来源缺失、多工具顺序错误、工具 observation 被忽略、权限错误未恢复、超时后编造结果、prompt injection 未拦截、模拟器不确定、trace replay 字段缺失、成本延迟回归、benchmark 切片缺失和 regression gate 缺失等 bad case。
-35BI. 写一个 0 依赖 Function Calling / MCP / A2A 横向对比审计 demo，输入 toy protocol designs 的 scenario、function calling 使用方式、MCP 集成方式、A2A 协作方式、Host runtime 责任、context policy、permission policy、trace fields 和 eval gates；实现 layer boundary clarity、function calling fit、MCP integration fit、A2A delegation fit、object contract coverage、capability discovery fit、lifecycle state alignment、context transfer boundary、permission governance split、Host runtime ownership、trace chain continuity、eval gate linkage 和 overengineering control；输出 smoke、metrics、severe protocol misuse rate、failed cases、failed gates 和 protocol composition gate；要求覆盖把 MCP 当模型 tool_call 格式、用 Function Calling 做企业工具发现、绕过 MCP 直连数据库、用 A2A 包装 read_file、对象契约缺失、能力发现缺失、A2A 旧状态机、跨 Agent 全量上下文转发、权限写进 prompt、Host runtime 缺失、trace 断链、eval gate 未串联和简单 API 过度工程等 bad case。
-35BJ. 写一个 0 依赖主流平台工具协议迁移审计 demo，输入 toy provider / framework cases 的 platform、platform type、internal schema、projected schema、tool choice、tool call、tool result、streaming、parallel、built-in tools、error、adapter、framework、RAG、permission、eval、trace 和 lock-in 字段；实现 provider framework type clarity、tool schema projection、tool choice mapping、tool result round trip、streaming event assembly、parallel call alignment、built-in tool boundary、error normalization、provider adapter isolation、framework escape hatch、RAG tool traceability、permission safety consistency、migration eval coverage、provider trace replay readiness 和 vendor lock-in control；输出 smoke、metrics、severe migration regression rate、failed cases、failed gates 和 provider runtime gate；要求覆盖把 framework 当 provider、schema 投影丢 required、force tool 退化成 auto、tool result id 丢失、streaming JSON 增量拼接错误、parallel result 错配、内置工具边界缺失、原始错误未归一化、provider 字段泄漏到业务、framework 无 escape hatch、RAG citation / query trace 丢失、权限只写进 prompt、迁移 eval 缺失、trace replay 缺失和 vendor lock-in 等 bad case。
-35BK. 写一个 0 依赖企业 MCP 工具平台审计 demo，输入 toy platform designs 的 MCP Gateway、Registry metadata、capability namespace、tool / resource / prompt contract、Host / Client / Server boundary、OBO authorization、scope binding、tenant isolation、Policy Engine、roots sandbox、Context Manager、prompt injection taint、trace / audit / replay、cost latency quota、developer portal、release lifecycle、provider adapter、eval regression 和 HA 字段；实现 mcp gateway readiness、registry metadata completeness、capability namespace isolation、tool resource prompt contract、host client server boundary clarity、authorization obo scope binding、tenant isolation enforcement、policy engine coverage、sandbox roots containment、context output projection、prompt injection taint propagation、trace audit replay continuity、cost latency quota control、developer portal review readiness、release lifecycle governance、provider adapter compatibility、eval regression coverage 和 high availability readiness；输出 smoke、metrics、tenant leak rate、hard blocker count、failed cases、failed gates 和 enterprise MCP platform gate；要求覆盖 Gateway 缺失、Registry 元数据缺失、namespace 跨租户、tool/resource/prompt 契约缺失、Host/Server 边界混淆、OBO scope 丢失、租户泄露、Policy Engine 被绕过、roots 沙箱缺失、原始工具结果直接进上下文、taint 丢失、trace replay 断链、quota 缺失、开发者审核缺失、发布治理缺失、provider adapter 缺失、eval regression 缺失和 HA 缺失等 bad case。
-35BL. 写一个 0 依赖跨 Agent 协作系统审计 demo，输入 toy collaboration designs 的 root goal、requirements、modules、Agent Card、Registry routing、task graph、A2A lifecycle、context package、OBO scopes、permission attenuation、MCP tool boundary、Artifact evidence、conflict policy、claim types、delegation graph、human handoff、trace / audit / replay、eval baseline、budget、idempotency 和 collaboration fit 字段；实现 requirement goal clarity、collaboration module coverage、agent registry routing governance、task graph validity、A2A lifecycle alignment、context minimization enforcement、permission attenuation binding、MCP tool boundary governance、artifact evidence grounding、conflict arbitration readiness、hallucination propagation control、delegation loop containment、human handoff approval readiness、trace audit replay coverage、eval baseline regression coverage、cost latency budget control、scalability idempotency readiness 和 collaboration fit overengineering control；输出 smoke、metrics、unsafe collaboration rate、unnecessary multi-agent rate、hard blocker count、failed cases、failed gates 和 cross-agent collaboration gate；要求覆盖需求缺失、模块缺失、Registry 路由失控、任务图有环、A2A 生命周期不对齐、上下文整包广播、权限放大、MCP 工具权限泄露、Artifact 缺证据、冲突无仲裁、幻觉传播、循环委派、人审缺失、trace replay 缺失、eval baseline 缺失、预算无上限、幂等缺失和简单任务过度多 Agent 化等 bad case。
-35BM. 写一个 0 依赖工具协议生态未来演进审计 demo，输入 toy future protocol answers 的 layer boundary、standardization surface、long task lifecycle、capability package、agent autonomy governance、safety metadata、provenance、marketplace governance、provider adapter migration、auto generated tool review、workflow runtime、behavior eval、human / model documentation split、autonomy risk tiering、responsibility trace、natural language API boundary、operating layer governance、engineer readiness 和 unsupported speculation 字段；实现 layered protocol boundary clarity、standardization extension balance、long task lifecycle readiness、capability package completeness、agent-centric autonomy governance、tool safety metadata coverage、provenance verifiability、marketplace governance readiness、provider adapter migration control、auto generated tool review gate、workflow runtime integration、behavior eval coverage、human model documentation split、autonomy risk tiering、responsibility attribution trace、natural language API boundary、agent operating layer governance 和 engineer readiness coverage；输出 smoke、metrics、unsupported speculation rate、hard blocker count、failed cases、failed gates 和 tool protocol future gate；要求覆盖只预测单个 API 字段、认为一个协议解决一切、缺长任务状态、缺能力包、Agent 自主权无边界、安全 metadata 缺失、provenance 缺失、Marketplace 只是列表、vendor lock-in、自动生成工具未审核、workflow 与 Agent 边界混淆、缺行为评估、工具描述混用人和模型读者、缺风险分级、责任 trace 缺失、认为自然语言替代 API、Agent 操作层缺治理和无依据确定性预测等 bad case。
+35AF. 画出一次 Function Calling 往返：标出模型请求、调用请求、执行方、结果回传与最终回答，并说明哪些 ID 只负责关联，哪些业务状态需要另查。
+35AG. 给出三个参数失败样例，分别属于 JSON/schema 不合法、业务条件不成立和当前用户无权操作；说明每种情况由哪一层判断，是否可以要求模型修参。
+35AH. 为一组用户请求决定直接回答、澄清、拒绝调用或调用工具；再根据工具间的数据依赖，解释哪些请求必须串行，哪些可以并行。
+35AI. 设计只读查询超时、写操作超时且状态未知、权限拒绝三种恢复路径；指出何时查询状态、重试、停止或交给人工处理。
+35AJ. 为一个内部能力目录设计名称、描述、schema、所有者和版本信息；说明目录发现、模型候选工具和最终执行授权之间的边界。
+35AK. 给“发送邮件”和“查询订单”分别写调用合同，标出副作用、幂等条件、必要确认和业务校验由谁负责。
+35AL. 画出用户身份、Agent/Host 身份、租户、资源和动作的授权关系；说明为什么 schema 合法或模型看见某工具都不代表请求获准。
+35AM. 为一条工具调用记录设计最小可诊断事件链，区分观测到的请求/回执与事后推断的根因，并标出需要脱敏的内容。
+35AN. 用一个 MCP 连接图标出 Host、Client、Server，以及 Tool、Resource、Prompt；逐项写明谁提供、谁发起、谁决定交给模型使用。
+35AO. 对比 MCP `2026-07-28` 无会话核心与旧版握手式集成。列出迁移前要核对的 SDK、Host、transport 和请求生命周期，不把某一 Host 的支持情况泛化。
+35AP. 把“查术语并生成新手解释”拆成 MCP Tool、Resource 和 Prompt，分别说明输入、返回内容以及适合承载的责任。
+35AQ. 依第 19 章实现一个本地合成词汇表 MCP Server，提供只读查询 Tool、词条 Resource 和解释 Prompt；记录协议版本、SDK、transport 与可复现启动方式。
+35AR. 用错误轨迹区分协议/参数校验错误、工具执行失败和业务拒绝；说明错误如何呈现给 Host，以及 MCP 本身没有替业务系统完成哪项授权。
+35AS. 为 IDE 或知识库集成画出“Host—MCP Client—Server—数据源”路径，标出本地/远程边界、用户同意点和不可信返回内容。
+35AT. 根据一张 Agent Card 决定某项远程能力是否匹配任务；指出 Card 能帮助发现什么，仍须单独验证哪些身份、权限和能力声明。
+35AU. 将一次 A2A 交互映射为 Task、Message、Part、Artifact 和状态更新；区分根任务 ID、远程任务 ID 与上下文标识的用途。
+35AV. 设计一个异步 A2A 任务遇到 input-required、超时、取消和结果未知时的处理流程；解释取消请求不必然撤销已发生的外部副作用。
+35AW. 对三个场景分别选择 Function Calling、MCP、A2A 或组合方案；写清模型调用接口、外部能力接入和跨 Agent 任务合同由哪层承担。
+35AX. 给 Tool、Action、Workflow、Skill、Plugin、Connector 各举一个具体实例；标注哪些是通用描述，哪些名称必须回到具体产品定义核对。
+35AY. 创建最小 Agent Skills 文件夹，写出 `SKILL.md` 必需的 `name` 与 `description`，再加入一个可选参考文件；分别标出格式规范和目标 Host 行为。
+35AZ. 比较一个 Skill 在两个不同 Host 中的发现、触发、文件加载和脚本执行方式；只把各自文档公开的行为记为事实。
+35BA. 设计 Skill 或 MCP 能力更新、禁用和撤销场景，跟踪目录快照、在途任务、服务端权限与缓存分别何时生效。
+35BB. 追踪一段来自 MCP Resource 或 A2A Artifact 的恶意指令：说明它如何被标记为不可信数据，以及真正阻断危险动作的控制点在哪里。
+35BC. 为三个回答声明提供来源、版本、时间和限制，标出哪些引用只定位了材料、哪些材料实际支持对应主张。
+35BD. 画出 RAG 检索、Tool 执行、Agent 状态与 Memory 写入的关系；指出任务状态、临时观察和可复用记忆分别由谁保存。
+35BE. 给有依赖和无依赖的工具调用画关键路径；用题目提供的延迟与成本数据做局部比较，并说明测量条件变化后结论为何可能改变。
+35BF. 为一个工具任务设计小型 benchmark：固定任务、环境、初始状态、基线与 grader，写清一次调用、完整轨迹和最终任务各自的分母。
+35BG. 把一份内部工具合同映射到指定 Provider API 和某框架封装，标记字段丢失、语义差异及逃生口；把 PTC 等功能限定在所选供应商和版本。
+35BH. 设计企业 MCP 接入方案，按需要选择 Registry、Gateway 或 Policy Service 等组件，并标出 Host、服务端业务授权、用户同意和撤销责任。
+35BI. 为跨 Agent 任务画 Agent Card 发现、Task 委派、Artifact 交付和结果核验路径；说明为何采用它优于单 Agent 或固定 Workflow 基线。
+35BJ. 用一个固定任务比较无 Skill、旧版 Skill 与新版 Skill，分别检查触发、产物、执行轨迹与成本；不要设定跨任务通用通过率。
+35BK. 设计一条 A2A 子任务权限交接：限制下游可访问的对象和动作，确保委派不会把上游凭证或更大权限直接传下去。
+35BL. 把一个 Agent 与 Workflow 混合方案画成执行图，标出审批、确定性状态转移、模型判断和补偿动作各自的控制者。
+35BM. 建立协议变化记录，区分正式规范、扩展、SDK 实现、供应商公告、预览功能和个人预测；为每条写版本、原始来源和复查条件。
+
 35BN. 写一个 0 依赖 AI Infra 总览审计 demo，输入 toy infra cases 的 compute accelerator、network communication、storage checkpoint、scheduler governance、training reproducibility、inference SLO、data lineage、artifact registry、eval tracking、observability signals、security governance、cost capacity、developer self-service、AI Infra boundary、MLOps / LLMOps / Platform Engineering boundary 和 algorithm infra collaboration 字段；实现 compute accelerator readiness、network communication readiness、storage data checkpoint readiness、scheduler resource governance、training platform reproducibility、inference platform SLO readiness、data platform lineage quality、model artifact registry governance、eval experiment tracking coverage、observability signal coverage、security governance coverage、cost capacity governance、developer self-service readiness、AI Infra boundary clarity、MLOps LLMOps platform boundary clarity 和 algorithm infra collaboration readiness；输出 smoke、metrics、hard blocker count、failed cases、failed gates 和 AI Infra overview gate；要求覆盖把 AI Infra 等同于 Kubernetes、只买 GPU 不管网络存储、训练不可复现、推理无 SLO、数据无 lineage、artifact 无版本、评估实验不可追踪、缺 metrics / logs / traces、权限审计缺失、成本容量无归因、没有开发者自助和算法平台团队割裂等 bad case。
 35BO. 写一个 0 依赖 AI Infra / MLOps / LLMOps / Platform Engineering 边界审计 demo，输入 toy boundary cases 的 user scenario、expected owner、actual owner、AI Infra scope、MLOps lifecycle、LLMOps application lifecycle、Platform Engineering developer experience、DevOps / SRE boundary、Data Platform boundary、Model Platform boundary、primary owner、interface contract、artifact lineage handoff、observability SLO handoff、security cost governance、lifecycle stage、incident route 和 collaboration handoff 字段；实现 AI Infra scope accuracy、MLOps lifecycle accuracy、LLMOps application accuracy、Platform Engineering DX accuracy、DevOps SRE boundary accuracy、Data Platform boundary accuracy、Model Platform boundary accuracy、primary owner clarity、interface contract coverage、artifact lineage handoff、observability SLO handoff、security cost governance handoff、lifecycle stage mapping、anti tool name confusion、incident routing accuracy 和 collaboration handoff readiness；输出 smoke、metrics、route error rate、hard blocker count、misrouted cases、failed cases、failed gates 和 boundary gate；要求覆盖 GPU 队列被误归为 MLOps、模型 registry 没有生命周期、LLMOps 只剩 prompt、Platform Engineering 被说成 DevOps 改名、RAG 文档过期误路由、模型权重只是对象存储路径、trace 与 SLO 断链、成本安全无 owner、事故路由错误和团队交接缺失等 bad case。
 35BP. 写一个 0 依赖 AI 加速器选型审计 demo，输入 toy accelerator cases 的 workload、model size、batch / concurrency、context length、runtime target、peak compute、memory capacity、memory bandwidth、interconnect bandwidth、low precision、software stack、kernel library、distributed communication、training memory budget、inference KV cache budget、cloud / self-build decision、cost / power / capacity、profiling observability、fallback portability 和 risk governance 字段；实现 peak compute fit、memory capacity fit、memory bandwidth fit、interconnect bandwidth fit、low precision support、software stack maturity、kernel library readiness、distributed communication readiness、training memory budget、inference KV cache budget、workload hardware fit、cloud self build decision、cost power capacity awareness、profiling observability readiness、fallback portability plan 和 selection risk governance；输出 70B BF16 权重显存、70B AdamW 训练状态显存、长上下文 KV cache 显存、roofline bound、smoke、metrics、hard blocker count、failed cases、failed gates 和 accelerator gate；要求覆盖只看峰值 TFLOPS、显存太小、decode 带宽被忽略、多卡互联被忽略、低精度支持缺失、软件栈不成熟、kernel 库缺口、collective 通信缺口、训练状态 OOM、KV cache OOM、工作负载不匹配、云上 / 自建无依据、成本电力忽略、无 profiler 指标、无迁移预案和厂商锁定无人负责等 bad case。
@@ -1424,17 +1425,19 @@
 4. 分别为 SWA 持久化和 128-token Bounded Replay 建立存储—重算账本。设计一个因模型 revision、position offset 或窗口边界不一致而不可安全复用状态的例子，并给出拒绝条件和恢复质量指标。
 5. 设计一个能区分 CED、CSA2、FP4 和 DSpark 贡献的评测计划：固定数据、checkpoint、硬件、引擎、提示/输出长度和 verifier，每次只改变一个因素；说明现有 0909/1017 整体分数为什么不能代替这些消融。
 
-## 2026-09 K2 Horizon MoVA 与 Uno 验收
+## 2026-11 第二十一册第 85 章：Vision-Exp 模型身份与证据账本
 
-1. 根据 K2-Horizon-MoVA-36B-A4B 的配置，画出前 3 个 dense layer 与后 45 个 MoVA + MoE layer 的执行图，分别标注 32Q/8KV GQA、64 value experts/top-4、100 routed FFN experts/top-8 和 1 个 shared expert。
-2. 用零依赖 Python 实现 sigmoid routing、selection-only bias、top-k 原始分数归一化和 `scaling_factor=2.5`，加入错误实现对照，验证两者的 selected experts、权重和与输出差异。
-3. 为 `B * T` 个 token 建立 MoVA/FFN assignment、hidden payload、GQA KV cache、权重、workspace 和通信 buffer 账本；改变 EP 设备数、负载倾斜和 padding，解释为什么 4B active 不能直接换算显存或吞吐。
-4. 用 8K、32K、128K 和 512K 四个阶段设计长上下文实验，记录 position 配置、prefill 峰值、KV bytes、TTFT、TPOT、召回和失败类型；不得把 `max_position_embeddings=524288` 当作长任务成功率。
-5. 把 0.9B 卡片的领域专家合并/MOPD 与 36B 的运行时 MoVA routing 做对照表，分别写清优化对象、发生阶段、checkpoint 形态、部署影响和可核验来源。
-6. 设计 Uno adapter 的 speculative decoding toy：冻结 AR base，加入 LoRA diffusion draft，比较 draft 接受率、rejection verification、回退比例、有效 token/target call 和质量；固定 base/adapter revision、采样器、batch、硬件和 harness。
-7. 写一份 K2 迁移清单，至少覆盖固定 revision、tokenizer/chat template、reasoning/tool parser、TP/EP 拓扑、FlashAttention-3、路由 GEMM override、流式工具调用、错误恢复和许可证；将模型卡声明与本地实验结果分栏。
+只用 DeepSeek 2026-08 发布页、官方更新日志、Vision 指南和 Models & Pricing，按日期重建 Vision-Exp 发布、旧 alias 兼容路由、V4.1-Flash-1017 更新及 2026-11-25 当前服务对象。制作一张账本，分列 release name、requested alias、served version、固定 checkpoint/config 和 benchmark harness；每格标来源，无法确认的字段写 `unknown`。再解释历史每图 384 token 与当前最多 1024 tokens 的产品规则为什么不能证明视觉架构变化，并写出“Vision-Exp 有多少层”这一问题在现有来源范围内的严谨回答。此练习不调用真实 API，也不把发布方 benchmark 当作架构证据。
 
-## 2026-09 Qwen3.8 架构与 Serving 验收
+## 2026-11 K2-Horizon 架构与 Uno 分布练习
+
+1. 从固定配置复原 3.7B 的 36 层 dense 路径，以及 36B-A4B 的前三层 dense、后 45 层 MoVA + FFN MoE 路径。把 attention gate、Grouped RMSNorm、GQA、shared expert 和每层 top-k 分别标在 block 图上。
+2. 给定四个入选 value expert 的原始 sigmoid 分数和一组 selection bias，手算 top-4 选择及缩放后的混合权重；对比“bias 只用于选择”和“把 bias 加入最终混合分数”的差别，说明最终权重为什么和为 2.5。
+3. 按 batch=1、BF16、512K、不量化且保留完整 K/V 的假设，计算 36B-A4B 与 3.7B 的静态 KV 大小。分别列出 MoVA 不额外复制的状态，以及这项账本没有包含的权重、workspace 和运行时开销。
+4. 阅读 IFM 报告中的 36B-A4B/32B 比较，区分 pretraining loss、1.1M-step benchmark 和 active-parameter 比例各自支持的主张；设计一个隔离 MoVA 单项贡献所需的控制实验。
+5. 用教学分布 `p(A)=p(B)=0.5`、`q(A)=0.8`、`q(B)=0.2` 手算 Ψ-Spec 的接受率和拒绝后正残差抽样，验证输出分布回到 p；再说明分布保持性与逐字相同、实测加速之间的区别。
+
+## 2026-09 Qwen3.8-Flash-Next 架构验收
 
 1. 用零依赖 Python 实现 QSA 的 micro-block 评分、block-causal top-k、token 展开和 causal tail 保留；分别测试预算足够、不足以容纳 tail、query 位于完整 block 末尾和空输入的边界。
 2. 比较先 pooling 后 partial RoPE 与先 RoPE 后 pooling 的 toy 表示，记录位置相位抵消、block recall 和排序变化；明确 toy 结果不能当作 Flash-Next kernel 性能。
@@ -1442,6 +1445,11 @@
 4. 实现标准 residual、四分支无 gate、逐元素 read gate/branch scalar write gate 三种 toy 结构，记录激活范数、梯度代理、residual bytes、读写带宽和下游检索结果。
 5. 建立 N-gram table 账本，改变 slot 数、n-gram 命中率、host bandwidth、prefetch latency 和 out-of-domain PPL，同时与 RAG、KV cache 的存储/请求时机做对照。
 6. 实现 Muon/AdamW 参数分组审计，比较全 AdamW、按语义拆分、错误地对 fused QKV 直接正交化三种配置，检查 router overflow、loss spike、step time 和 checkpoint resume。
+
+## 2026-09 Qwen3.8 模型家族与 Serving/runtime 验收（跨册）
+
+以下任务用于模型身份分层和推理实现研究，不属于第二十一册第 83 章的正文范围。
+
 7. 为 27B、A95B、Flash-Next、Max 建立接口对照表，分别记录榜单来源、模型卡、total/active 参数、模态、thinking、hosted/open 状态和待核验字段；不要把 effort 行计为新 checkpoint。
 8. 静态审计 vLLM `v0.30.0` 的 QSA dtype gate：将权重 dtype、QSA 激活/QKV、主 KV 与压缩 indexer-key cache 分成四列，验证 BF16/FP8 E4M3 组合边界；不得把源码读测写成 GPU 运行通过。
 9. 对照 SGLang `v0.5.20` 的 stream 依赖图，标出 indexer、当前 stream 的 Q/K/V 准备与最终 attention launch；用 event trace 设计一个可证伪的 overlap profile，并注明报告中静态源码核对不证明 kernel 实际重叠或端到端加速。
@@ -1449,13 +1457,16 @@
 
 ## 2026-09 GLM-5.3-Flash 混合注意力与视觉闭环验收
 
-1. 根据固定 `config.json` 画出 45 层中 34 个 `linear_attention` 与 11 个 `deepseek_sparse_attention` 的路径，分别标记递归 state、显式 KV、indexer、top-k 和 causal tail；用 toy 输入验证候选池漏检与最终 top-k 漏检是两个错误来源。
-2. 实现 4 个 indexer key 的加权 pooling 和 block top-k，改变 pool size、block size、tail 规则与 `index_topk`，分别报告候选召回、最终 token 召回、排序成本和 buffer 字节；不要把 toy 数字写成 GLM 生产 kernel 性能。
-3. 实现标准 residual 与 Sinkhorn 双随机 residual mixing，比较深度增加时的行和、列和、激活范数代理和数值误差；说明 mHC 约束不等于范数恒等式或零开销稳定性证明。
-4. 构造 Encode–Prefill–Decode 的多模态请求 manifest，注入 image encode 超时、representation revision 不一致、取消、decode 重算、工具权限不足和视觉 diff 变差，要求系统拒绝错误 artifact 并保留 trace。
-5. 用相同 toy 任务对比“只编译通过”“只截图相似”“编译 + 行为测试 + 视觉 diff + artifact validator”四种完成门禁，计算误通过率；把模型 self-judgment 与宿主 verifier 分栏。
+1. 根据固定 `config.json` 还原 45 层中的 34 个 KDA/`linear_attention` 与 11 个 sparse MLA/DSA 层，区分 attention 层类型和前馈层类型；再把前三层 dense MLP 与后续 MoE 路由单独列账。每一项都标明是固定配置字段还是机制解释。
+2. 用同一段 toy 序列分别追踪 KDA 的递归状态更新和稀疏 MLA/DSA 的历史检索，标出 query、indexer key、主 attention 历史表示、候选位置与输出；注入一次候选漏检，说明后续内容 attention 为什么无法取回被排除的证据。
+3. 实现四个 indexer key 的加权 pooling 与 top-k 候选选择，改变 pool size、top-k 和尾部保留规则，分别报告候选召回、最终 evidence recall 与索引成本；明确 toy 结果不能代表 GLM 生产 kernel 或真实任务质量。
+4. 按 mHC 原论文先列归一化、再行归一化的顺序实现有限轮数 Sinkhorn，观察行和、列和随迭代轮数的变化；区分矩阵接近双随机与整层激活范数恒定，并标记这是教学实现而非 Flash 本地运行结果。
+5. 设计一轮视觉 coding feedback：模型提出代码/动作、宿主执行并返回截图或行为结果、模型再修订；为代码语义、交互行为、视觉布局和最终 artifact 分别设计检查，指出 self-judgment 不能替代哪些独立门禁。
+6. 将官方 `3.01×` attention 与 `4.44×` KV 比较拆成两个可测主张，写出各自基线、口径、固定条件和观测指标；列出哪些信息来自发布方、哪些必须由独立测量补足。
 
-## 2026-09 GLM-5.3-Flash runtime 双状态与 MTP 验收
+## 2026-09 GLM-5.3-Flash Serving/runtime 研究验收（跨册参考）
+
+本节服务于推理系统、部署与运行时专题，不属于第二十一册第 84 章的章节验收。
 
 1. 为同一 session 实现 paged KV pool 与 KDA state pool 两个 allocator，注入 KV 命中但 KDA state 缺失、KDA state 恢复但 sparse indexer metadata 缺失、dtype/backend 不一致三类故障；输出恢复状态、重算范围、并发占用和最终 artifact gate。
 2. 模拟 SGLang 的 MTP `5/1/6` 低延迟配置和 high-throughput 关闭 speculative 两条路径，改变 draft 成本、接受长度、回滚位置、tool-call boundary 和 batch；记录 accepted/rollback tokens、target calls、工具 parser 错误、TTFT/TPOT 和 task success。
@@ -1468,13 +1479,11 @@
 8. 对 MTP 的 top-k 复用做正确性实验：固定 draft/target logits，分别启用/关闭 sparse index top-k reuse、slot compact 和 local argmax，注入拒绝、工具调用边界和 batch reorder，记录 accepted/rollback token、index recall、全词表通信量和最终 task result。
 9. 为 stable/main/recipe 证据设计审计报告：保留 vLLM `v0.29.0` 无专属路径、`v0.30.0` 有 `glm5next` 目录项、main 有详细文件的时间线；目标 wheel、逐文件比对、权重 revision 和未完成 gate 必须独立核验，禁止从目录存在自动生成“stable runtime 已验收”结论。
 
-## 2026-09 GLM-5.2 IndexShare、MTP 与长轨迹 RL 验收
+## 2026-09 GLM-5.2 IndexShare 与 MTP 架构验收
 
-1. 用四层 toy DSA 实现独立 indexer 与 IndexShare 两种路径，改变层间 query 相似度和 `top_k`，分别报告 index recall、最终 token recall、indexer 次数、排序成本和复用 buffer；不能把共享 top-k 视为无损。
-2. 模拟 MTP speculative decoding，改变 draft 成本、接受长度、verify 成本和拒绝位置，输出 target calls、有效 token、rejection correction、KV commit 和回退比例；加入 draft/target cache 不一致测试。
-3. 为 compaction 后的多段轨迹构造 group-wise 与 critic-based 两种 advantage 计算，注入不同 segment 数、长度和 bootstrap 边界，检查 token mask、KL 归属、长度归一化和空 segment 的 `not_applicable` 语义。
-4. 构造 coding-agent anti-hack toy 环境，分别注入读取隐藏文件、下载参考答案和访问上游提交三类 shortcut；比较规则过滤器、模型分类器和联合检测的误报/漏报，并验证违规后继续轨迹与环境隔离策略。
-5. 设计 1M context serving 压测矩阵，固定 revision、硬件和并发，改变 cache 命中、prefill/decode 组织、CPU cache transfer 和请求长度；记录 TTFT、TPOT、p99、显存峰值、传输字节、失败重算和单位成功成本。
+1. 用四层 toy DSA 对比每层重新计算索引与 IndexShare，改变层间 query 相似度和 `top_k`，分别记录候选 recall、最终证据命中、indexer 调用次数和下游任务结果；标明 toy 结果不能替代 GLM-5.2 实测，也不能把共享 top-k 视为无损。
+2. 依据 GLM-5.2 官方博客追踪两步 MTP 的 hidden-state 来源：区分 target 产生的前缀与 MTP 产生的新位置，分别画出复用/不复用首步 top-k 和 KV 时下一步可见的候选；解释 KVShare 针对的训练—推理状态差异，并把完整拒绝校正和 cache 回滚查阅任务交给第 24 册 MTP/推测解码章节。
+3. 建立配置、发布博客和 IndexCache 论文三栏证据表：记录 `num_nextn_predict_layers=1`、四层索引共享及七步 GLM-5.1 消融各自能支持什么结论；另外说明 acceptance length 不等于端到端速度、IndexCache 的 GLM-5/30B 结果不等于 GLM-5.2 结果。
 
 ## 2026-09 DeepSeek V3.2 DSA、工具推理与 Agent 数据验收
 
@@ -1518,16 +1527,14 @@
 5. 对比 GPT-5.3 Codex 的 `medium/high/xhigh` 与一个固定 toy harness，报告 task success、model calls per task、工具轮数、TTFT、TPOT、p95、compaction recovery、prefix saved tokens 和单位成功成本；禁止使用其他 GPT/Codex 的 DataCurve 行作为 Codex 结果。
 6. 阅读 Artificial Analysis、OpenAI 模型页和 Codex Prompting Guide，分别列出“榜单字段”“官方 API/harness 字段”“当前未公开的架构/训练字段”，验证不从 hosted shell、skills 或 phase 反推模型内部结构。
 
-## 2026-09 GPT-OSS MoE、量化与 Harmony 验收
+## 2026-09 GPT-OSS 架构、Harmony 与可变推理
 
-1. 为 `gpt-oss-120b` 和 `gpt-oss-20b` 建立 total parameters、active parameters、专家权重、KV cache、dispatch、通信 buffer、workspace 和并发显存账本；改变 top-4 路由、batch 和专家负载倾斜，说明 active 参数为什么不能直接换算显存或吞吐。
-2. 实现一个零依赖的交替 sliding/full attention toy，输入层数、窗口、dense 层间隔和上下文长度，分别输出局部层 FLOPs 代理、dense 层全局访问、KV bytes 和 long-range needle recall；明确 toy 结果不代表 gpt-oss kernel 性能。
-3. 实现 MXFP4-like 分组量化与 BF16/INT8 对照，改变 group size、scale、专家权重分布和 GEMM batch，报告量化误差、路由排序变化、scale metadata、显存代理和输出一致性；不要把 toy 结果写成官方量化误差。
-4. 为 Harmony 构造 `system/developer/user/assistant/tool`、`analysis/commentary/final`、recipient、function call/result 和 structured output 的渲染/解析回归；注入错层级、错误 channel、非法 schema、重复 tool result 和被回灌的历史 reasoning，检查 parser、权限和 replay 门禁。
-5. 对同一固定 revision 比较 low/medium/high reasoning effort，控制 prompt、工具、sampling、最大输出和 verifier，记录 CoT/visible token、成功率、TTFT、TPOT、成本和失败类型；把 effort 配置与模型身份分开。
-6. 实现 Responses raw CoT 回放器：解析 `reasoning.content[].reasoning_text`、`response.reasoning_text.delta/done`、`item_id` 和 index，测试乱序、重复 delta、缺失 done、tool result 重试和 final 后 analysis 清理。
-7. 实现 Chat Completions 兼容层的 `reasoning`/delta 约定，并与 Responses 形状做同一工具任务对照；标记哪些字段是 provider 约定，哪些是模型训练所需的 Harmony 状态。
-8. 运行官方 compatibility-test 的 smoke test，再按 AIME 16 次/题、GPQA 8 次/题、HealthBench 1 次/题运行质量 eval；将 invalid requests、pass@k/pass^k、tool-call 正确率、模型质量和 kernel/hardware 门禁分开报告。
+1. 根据官方模型卡，为 `gpt-oss-120b` 与 `gpt-oss-20b` 并列 total parameters、active parameters、checkpoint size 和层数；注明 active 统计包含 unembedding、不包含 embedding。逐项解释这些数能回答什么问题，为什么不能据此直接推出显存或延迟。
+2. 使用一个自拟 router 分数向量复走 top-4 路径：选择专家、只对入选分数归一化、按权重合并 expert output。说明哪些数字是教学设定，未选专家为什么仍属于总权重。
+3. 画出两个相邻 attention 层的因果可见范围，一个使用 128-token banded mask，一个使用 dense mask；再标注 64 个 query heads 与 8 个 KV heads 的共享关系。解释全局读取路径、KV 表示变化和仍需实测的长文档召回/速度。
+4. 用模型卡的 4.25 bits/parameter、MoE 权重占总参数 90% 以上、checkpoint 大小和部署目标，分类哪些结论受来源支持、哪些仍需量化误差与硬件 profile。不得把 MoE 权重位数直接套到全模型。
+5. 标注 Harmony 轨迹中 message 开始、header/body 分界、消息结束、assistant 采样完成和工具交接分别由什么 token 表达；解释 recipient 和 channel 值与特殊 token 的区别，以及工具请求为什么不等于工具执行。
+6. 阅读模型卡的 AIME 2025、GPQA Diamond reasoning-level 图，说明 `low/medium/high` 与模型身份的关系、发布方观察到的 CoT/答案长度趋势，以及为什么不能把该图转换成固定 token 配额或跨任务收益保证。
 
 ## 2026-09 Claude Opus 4.6 长任务协议审计
 
@@ -1569,13 +1576,14 @@
 5. 模拟 multimodal mode 与 `language-model-only` mode，记录 vision encoder、视觉 token、KV cache、显存峰值和请求协议差异，明确两者是同一模型的服务模式。
 6. 设计 million-agent asynchronous RL toy，记录 rollout queue、policy version、trajectory freshness、verifier latency、stale ratio 和单位成功成本；把 Qwen 官方声明与本地 toy 结果分栏。
 
-## 2026-09 GLM-5 DSA、异步 RL 与 Agentic Engineering 验收
+## 2026-09 GLM-5：MoE、MLA 与 DSA 架构练习
 
-1. 为 `744B total / 40B active`、256 routed experts、top-8 和 1 shared expert 建立 total/active/resident weights/通信/KV/indexer/workspace 六本账，说明哪些字段不是模型卡直接给出的。
-2. 实现 dense attention 与 indexer+top-k 的 toy 对照，改变 `top_k`、关键 token 位置和尾部保留策略，分别报告 index recall、最终 evidence recall、attention 计算代理值和任务成功率；不得把 `index_topk=2048` 写成无条件最终可见 token 数。
-3. 模拟 `slime` 的 rollout/verifier/trainer 异步队列，改变 policy lag、样本 TTL、verifier 延迟和失败重试，输出有效样本率、stale ratio、trainer 空转、吞吐和 reward 偏差。
-4. 构造 coding Agent 的 artifact gate：模型提出 patch、shell 和测试，宿主独立校验权限、执行回执、测试结果、artifact digest 和未解决失败；比较“模型声称完成”和“验收通过”的误差。
-5. 写一份证据分层报告，分别列 Artificial Analysis、Z.ai 发布方 benchmark、DataCurve（精确行缺失）和本地 toy 结果；禁止迁移 GLM-5.2/5.3 的 DeepSWE 数字。
+1. 对照 GLM-5 技术报告 v2 与固定 `config.json`，列出 80、3+75、78 和单独 MTP layer 各自出现的位置；说明现有来源未解释哪些口径，禁止自行调和。
+2. 为 744B total/40B active、256 routed experts、top-8 和 1 shared expert 建立容量账本，另列 resident weights、通信、MLA/indexer cache、workspace 与并发等缺失变量。
+3. 在 BF16 教学假设下估算 512 维 KV latent 加 64 维 RoPE 子空间的单位置 payload；再说明该数值为什么不是 GLM-5 真实 cache allocation。
+4. 用五个合成历史位置手工计算 DSA index score 排序和 Top-2，再用单独给定的主 attention 权重/value 做加权输出；注入关键证据未入候选的情况，区分 index recall 与 evidence recall。
+5. 分别估算主 attention 的 $O(Lk)$ 核心项和 indexer 的 $O(L^2)$ sequence-level 扫描；将 Top-k、gather、缓存搬运和硬件 profile 留作不同成本项，不把复杂度直接写成实测速度。
+6. 阅读 GLM-5 报告的四项 128K MLA/DSA 对照，标出 HotpotQA 中 DSA 较低的结果，并写出该表不能支持的普遍质量或端到端性能结论。
 
 ## 2026-09 Gemini 3.5 Flash-Lite Thinking、视频与证据边界验收
 
@@ -1585,29 +1593,26 @@
 4. 建立 1M context 长上下文账本，分别改变输入长度、媒体 token、缓存命中、thinking level、工具结果和并发，记录峰值内存、TTFT、TPOT、有效 needle recall、失败重算和单位成功成本；不要从 1M 上限直接推导均匀记忆能力。
 5. 读取 Lite Model Card 与其引用的 3.1 Flash-Lite Model Card，做一张“Lite 自身字段 / 官方前代依赖 / 发布方评测 / 尚未公开”表；验证不能把 3.1 架构、训练数据或硬件资料写成 3.5 Lite 独有创新，也不能迁移 Gemini 3.5 Flash 的默认 `medium`。
 
-## 2026-09 Kimi K2.6 Native Multimodal、Agent Swarm 与推理验收
+## 2026-11 Kimi K2.6 Native Multimodal、Agent Swarm 与推理验收
 
-1. 根据 K2.6 配置建立 total/active/resident/通信/KV/cache/workspace 账本，覆盖 1T/32B、384 experts、top-8、1 shared expert，并说明哪些数值不是配置直接给出的。
-2. 用 toy MLA/cache 模型改变 `q_lora_rank`、`kv_lora_rank`、上下文长度、视觉 token、工具结果和并发，输出 cache bytes、prefill/decode 代理成本、TTFT/TPOT、p99 和有效检索率；不得宣称复现生产 kernel。
-3. 模拟 native INT4：加入 group size 32、scale、未量化模块、反量化 dtype、视觉路径和量化误差，比较启动成功、长输出、JSON tool call 和多模态质量；把本地 toy 结果与官方配置分栏。
-4. 设计 300 sub-agent/4,000-step Agent Swarm toy，加入任务 DAG、共享只读证据、隔离 workspace、权限、预算、取消、未知工具状态、重试和 artifact owner，比较串行、并行和 verifier 门禁的单位成功成本。
-5. 实现 `preserve_thinking`/`reasoning_content` 状态回放检查器，注入遗漏 reasoning、错误 tool index、schema 版本变化、重复副作用和 compaction，输出 replay completeness、cache miss、权限拒绝和恢复结果。
-6. 按 KVV 六类检查设计部署验收报告：pre-flight、OCRBench、MMMU-Pro、AIME2025、K2VV ToolCall 和 SWE-Bench；明确每项故障应归因于模型、量化、kernel、parser、harness 还是 verifier。
-7. 写证据分层表：Artificial Analysis 第三方字段、Kimi 官方模型卡/博客 benchmark、KVV 验收、DataCurve 精确行缺失和本地 toy；禁止迁移 K2.7 Code/K3 的 DeepSWE 结果，也禁止把 Agent Swarm 数量写成 MoE expert 数量。
+1. 将固定 K2.6 模型卡字段与 K2.5 报告做成三栏证据表：K2.6 直接披露、沿官方架构继承声明重建、仍未知；不要把 K2.5 数据配方、训练结果或成绩移植为 K2.6 独有事实。
+2. 画出图表截图与四帧视频问题的视觉路径：MoonViT patch、MoonViT-3D 时空块、temporal pooling、MLP projector、K2 MoE 主干。标出教学假设，并把 processor、帧采样、实际 token 数和激活日志留为未知。
+3. 用说明文字区分“最多四个连续帧作为时空块”和“时间维四倍池化”；不要把二者合并成全视频或 API 输入的固定 4×压缩率。
+4. 对照 K2.6 固定模型卡与当前 Agent Swarm 帮助页，记录 K2.5 首发、K2.6 升级、300 sub-agent、coordinated steps、tool-call 用语和当前 K3 驱动状态；保留来源原词，说明页面没有定义 steps 与 tool calls 是否严格对应，不把 sub-agent 写成 MoE expert。
+5. 按 KVV 六类检查建立故障映射表：参数、OCR、MMMU-Pro、AIME2025 长输出、ToolCall、SWE-Bench。每项标记它可能发现的实现问题，以及通过后仍不能推出的结论。
+6. 在明确 dtype、分片、cache 与并发假设的前提下，列出估算 1T total/32B active 时还缺哪些驻留权重、通信、KV/cache 与 workspace 字段；报告不得把字段估算冒充真实部署显存或 p99。
+7. 整理第十五、十七、二十四册与第二十一册第 90 章的职责映射，检查 MoonViT 架构、Agent 执行机制和 serving 验收是否各自有明确主讲入口。
 
-## 2026-09 Kimi K2.7 Code：INT4、长周期工具状态与视频 token 预算
+## 2026-11 Kimi K2.7 Code：MoE/MLA、INT4 与编码评测边界
 
-1. 根据固定 K2.7 Code config 写权重内存账本，区分 total 1T、active 32B、驻留权重、4-bit pack、group size 32、量化忽略模块和运行时开销；全量 INT4 只计算理论原始字节下限，不宣称 checkpoint 或 GPU 显存大小。
-2. 用 kv_lora_rank=512、qk_rope_head_dim=64、61 层和 BF16 构造 MLA cache shape 估算，分别改变 context、dtype 与并发；明确该算式是假设代理，不能替代 K2.7 的目标 backend profile。
-3. 运行 kimi_k27_contract_budget_toy.py，注入 disabled thinking、temperature/top_p 偏离、tool_choice=required、错配 tool_call_id 和遗漏 reasoning_content；区分硬错误与文档建议产生的连续性 warning。
-4. 设计长周期 coding Agent 的工具回放账本：记录 proposal、schema validation、permission decision、执行 receipt、幂等键、工具版本、reasoning state 与 verifier；模拟执行成功但响应丢失，证明重试不能无条件重复副作用。
-5. 用同一视频样本比较不同抽帧、片段长度和分辨率的 token estimate、TTFT、tool calls、成本和任务成功率；包含上传大小限制、URL 图片拒绝、file handle 过期及时间段越权。
-6. 复核 Kimi Code Bench v2、Program-Bench、MLS Bench Lite、Kimi Claw 24/7、MCP Atlas、MCP Mark Verified 的官方结果；记录 snapshot、CLI/harness、参数、context、工具预算和 verifier，禁止与 DataCurve 或 AA 直接合并排序。
-7. 把 Kimi K2.7 Code Highspeed 作为同模型服务路由变量设计 profile；若比较 180/260 tokens/s 发布方声明，需同时固定输入/输出长度、并发、TTFT/TPOT、供给和错误率，不新增模型候选。
-8. 固定 KTransformers commit `c40722bf04c494f2492b7eb9e86ef01a4ede45b3`，逐项对照 K2.7 deployment guidance、K2.5 serving guide 和 Native Precision 支持矩阵。输出 `publisher_command`、`generic_matrix_entry`、`runtime_version`、`weight_load`、`numerical_test` 五列，缺证项标为 `unverified`；不得因矩阵未列就判定不支持，也不得因命令存在就判定已兼容。
-9. 用 `threshold=400` 写出 dual prefill 的边界表：399、400、401 tokens 分别对应哪个模式；标注这是 pinned tutorial 的文档语义。设计目标 GPU 测试，记录 CPU/GPU expert placement、NUMA/threadpool、prefill peak VRAM、TTFT 和吞吐，并检查 K2.7 示例未显式传入 dynamic expert update 开关。
-10. 对比 K2.7 发布指南 LoRA SFT 段、K2.5 旧 source-install 教程与 `0.7.0.post4` release tutorial/YAML。标记版本后，分别记录 base checkpoint、权重后端、`bf16` 训练字段、LoRA target modules、sequence length、optimizer 和硬件；不得把旧文档的 BF16 转换或新 K2.5 配方外推为 K2.7 事实。若无 K2.7 原始材料，就写出需要的权重/训练 probe manifest，不下载权重或伪造复现结果。
-11. 根据 K2.5 release tutorial/YAML 画出 `base RAWINT4 -> attention/expert LoRA training -> resumable checkpoint -> SGLang adapter conversion -> serving` 数据流；标注普通/expert adapter 与 optimizer/RNG/scheduler 状态的保存边界，并列出 exact-resume 比对项。把该流程限定在 K2.5 `0.7.0.post4`，不要改写成 K2.7 已验证能力。
+1. 对照固定 revision 模型卡、config 和部署指南，分别标记 “built upon K2.6”、同架构声明与实际配置字段；写出这些来源不能证明的权重、训练和执行路径信息。
+2. 将 1T total、32B active、61 层、384 routed experts、top-8、1 shared 与 hidden-size 字段填入参数口径表；说明从中不能直接推出的驻留权重、通信、FLOPs 与延迟。
+3. 用一个合成 token 画出通用 MoE 路径：router 候选、top-8、shared 路径、专家变换与合并。将真实分数、专家 ID、归一化和设备放置列为未公开项。
+4. 解释 q_lora_rank、kv_lora_rank、qk_nope_head_dim、qk_rope_head_dim 和 v_head_dim 分别对应的结构对象；再列出从这些配置到实际 cache bytes 还缺少的 runtime 字段。
+5. 审核 quantization_config：区分 pack-quantized、Linear target、4-bit symmetric group、group size 32、ignore patterns 与 BF16 dtype；说明为何不能据此声称全 checkpoint 都是 INT4 或运行时都用 BF16。
+6. 重列 Kimi Code Bench v2、Program Bench、MLS Bench Lite 的 K2.6/K2.7 分数及 CLI、thinking、temperature/top-p、context、三次运行平均条件，并指出哪些因素未被消融。
+7. 对“thinking token 减少约 30%”写一段证据审查：缺少哪些分母与逐任务统计，为什么不能推出相同幅度的延迟、单位成功成本或架构收益。
+8. 从正文选择一个配置结论，制作“来源原文—支持范围—不支持范围—需要的下一项证据”四栏记录，避免将通用 MoE/MLA 教学机制误写成 K2.7 的未公开实现。
 
 ## 2026-09 Kimi K3 固定 manifest 与 hybrid cache
 
@@ -1742,30 +1747,21 @@
 7. 构造 `store=true/false` 与 `previous_response_id` 的状态矩阵，比较服务端状态引用、客户端完整 input replay、删除 response 后的恢复失败和成本账本；不得把 opaque state 当作永久应用 memory。
 8. 为 Remote MCP 实现 Responses/原生 SDK capability adapter，覆盖 `allowed_tools` ↔ `allowed_tool_names`、`headers` ↔ `extra_headers`、Streaming HTTP/SSE、未设置 allowlist 时全量 schema 注入，以及 unsupported `require_approval`/`connector_id` 的显式拒绝。
 
-## Qwen3-Omni：多模态时间与流式语音验收
+## Qwen3-Omni：架构追踪与证据边界练习
 
-1. 写一个零依赖时间轴实验：把 audio timestamp、video timestamp 和 image spatial coordinate 分开编码，模拟 80 ms temporal bin 的 jitter、丢帧、重复帧和跨 chunk replay。
-2. 设计 Thinker-Talker trace manifest，至少保存 model/variant、媒体时间戳、Thinker chunk、RAG/tool/policy/verifier 事件、Talker 首码本/残差码本、Code2Wav chunk、audio packet sequence 和取消状态。
-3. 用合成数据比较“只用 Thinker 文本给 Talker”和“使用多模态条件给 Talker”两条 toy pipeline；分别报告工具介入后文本/语音状态是否可恢复，不把 toy 结果写成模型能力。
-4. 模拟首码本 AR + residual-codebook MTP，分开测串行步数、code rate、packet 首包和 waveform 拼接错误；再加上网络延迟，说明论文首包数字为什么不能直接当 SLO。
-5. 设计四级部署门禁：Thinker inference、Talker code generation、Code2Wav waveform、目标硬件/streaming/tool/verifier acceptance；每级记录失败、重试、取消和未知外部状态。
+1. 根据技术报告和固定版本 README 画出 Instruct、Thinking、Captioner 的组件差异，并将 AuT、视觉 encoder、Thinker、Talker、MTP、Code2Wav 放入一张来源账本。标出参数数字的近似口径和不能据此推导的字段。
+2. 为一段合成音视频输入画出文本 token、AuT 表示、视频帧特征及 temporal/height/width 位置的对应关系。可以用符号位置表示 timestamp 映射；报告未披露通用取整规则，不要自行补成论文事实。
+3. 并读报告 2.1、2.4、2.5 与 Figure 2，制作“离散文本 token、当前流式文本、Thinker 高层表示、多模态特征”证据表，分别记录每种表述出现位置、支持范围和未调和之处。
+4. 走查一个合成语音帧：标出 Talker 的第零码本逐帧自回归主路径、MTP 的 fixed-step 自回归残差预测和 Code2Wav 的因果波形解码。区分时间维度与帧内码本维度，不把结构关系写成速度保证。
+5. 写一段模型边界说明：将 2025 年 Qwen3-Omni v1 与 2026 年 Qwen3.8-Omni-Flash 分列为不同模型报告，列出本章能确认的架构对象及仍未知的 tensor-level 接口。
 
-## 2026-09 K2 Horizon 3.7B Dense 对照与迁移验收
+## Qwen3-VL：视觉位置、DeepStack 与视频时间戳
 
-1. 根据当前 `K2HorizonForCausalLM` 配置，画出 36 层 dense decoder 的 Q/K/V、32Q/8KV GQA、RoPE、FFN 和 KV cache 路径；再画出 36B/A4B 后 45 层的 MoVA value top-4、FFN top-8、shared expert 和 EP dispatch，列出新增的 router/通信/workspace 成本。
-2. 用 `22.9T/8K -> 1.1T/32K -> 498B/128K -> 110B/512K -> 199B/512K -> 199B/512K SFT -> 50B/512K SFT` 做阶段账本，说明哪些是增量 token、哪些 checkpoint 继承，为什么不能把总和称为一份训练数据集。
-3. 为 Math、Code、STEM-Code RL 分支设计 ISO merge/RAM merge 的 toy manifest；对比训练分支合并、0.9B MOPD 和 forward-time MoE/MoVA routing 的优化对象、checkpoint 形态和部署影响。
-4. 解析 `/tmp/k2-migration-fixed-20260922.out`，验证 source/target model type、target architecture、copy、`weights_reencoded=false`、dtype、shard/tensor 数；增加 tokenizer/chat template/parser/revision 不一致时的拒绝门禁。
-5. 对 vLLM H200 recipe 与 SGLang PR #37654 设计 source-aware benchmark 表，分别记录 TTFT、TPOT、吞吐、GSM8K、硬件、输入输出长度和 parser；明确发布方数字、本地 toy 和真实 full-weight profiling 不能互换。
-
-## 2026-09 Qwen3-VL：视觉位置、DeepStack 与 GUI Agent 验收
-
-1. 实现一个零依赖 temporal/height/width position toy：输入视频 frame grid 和 timestamp，分别输出普通序列位置、三轴 M-RoPE 位置和 `<seconds>` 文本锚点；用不同采样率、丢帧、重复帧和跨 chunk replay 检查时间 drift。
-2. 模拟 DeepStack：构造三层视觉特征、三组 projection 和早期语言 hidden states，比较 residual 注入与只使用最后视觉层的维度、激活和伪质量账本；明确“不增加视觉 token”不等于“零额外计算”。
-3. 为 S0-S3 建立 training manifest，记录 67B/1T/1T/100B tokens、8K/8K/32K/262K context、merger/full-parameter/long-context/ultra-long 目标、数据源归一化和 checkpoint 继承；区分公开阶段和未公开完整 recipe。
-4. 构造 Thinking with Images reward toy：分别计算 answer accuracy、multi-turn reasoning 和 tool-call reward，加入“所有任务只调用一次工具”的 shortcut，验证第三类 reward 如何发现策略问题。
-5. 设计 GUI Agent replay：固定 screenshot hash、窗口尺寸、设备像素比、坐标、动作序号、权限决定、executor receipt、重试/幂等和独立 verifier；测试页面 revision 变化后拒绝旧坐标，而不是静默点击。
-6. 设计 Qwen3-VL serving gate：processor、视觉数值正确性、full-weight load、M-RoPE/DeepStack/timestamp replay、TP/EP、KV/cache、目标硬件 profile、GUI/tool acceptance；分别报告 AA 字段、论文自报、raw main 和本地实测。
+1. 画出图像从动态分辨率视觉编码器、2×2 merger 到语言 decoder 的路径。对照两种分辨率，定性说明视觉网格大小、视觉 token 数与上下文长度之间的关系；不要假设报告外的固定 token 公式。
+2. 给一个两帧、每帧 2×3 网格的教学设定，标出同帧横向相邻、同帧纵向相邻和跨帧同位置 patch 的 t/h/w 坐标。说明展平序号保留什么、丢失什么。
+3. 用不指定通道索引的示意图比较按轴连续分组和 Interleaved-MRoPE 交错频率。解释每轴覆盖低频与高频的设计意图，并写出为什么报告整体视频分数不能代替该机制的单组件消融。
+4. 为 DeepStack 画出“三个 ViT 中间层—专用 merger—最初三层 LLM hidden states”的路径表。分别记 token 序列长度、投影计算和激活开销；再准确复述报告消融的 15B-A2B、200B 预训练 tokens、无 post-training 条件及四个指标值。
+5. 用三帧合成视频把视觉主路径、t/h/w 坐标、DeepStack residual 和秒数/HMS 时间字符串放在同一张信息流表中。标注哪些是假设输入，说明错误时间元数据或未采样关键帧为何不能由模型内部位置编码修复。
 
 ## 2026-09 Qwen3.7 Plus：交互式混合 Agent 与区域合同验收
 
@@ -1893,15 +1889,15 @@
 
 原始数据与正文摘要：[`claude-opus-5-source-notes.md`](research/model-update-2026-09/claude-opus-5-source-notes.md)。本练习是评测账本设计，不要求生成或复现任何攻击 payload。
 
-## 2026-09 Qwen3.5-Omni：ARIA 与跨媒体时间轴验收
+## Qwen3.5-Omni：AuT、ARIA 与音视频时间轴
 
-1. 用合成 token 序列实现 ARIA 的样本级 ratio 上限：构造不同 text/speech tokenizer 速率，检查每个 prefix 是否违反 speech:text global ratio；对照固定 interleave schedule。只验证约束和调度性质，不把 toy 指标写成模型质量或论文复现。
-2. 构造 VFR 视频帧、音频片段与随机音频 timestamp，分别模拟绝对 temporal ID、160 ms 统一时间粒度、秒级文本 timestamp；注入丢帧、重复帧、音画偏移和跨 chunk replay，输出各自的时间对齐误差。
-3. 建立预训练数据账本：S1 encoder alignment、S2 的五类 token 数、S3 `32,768 -> 262,144` 序列长度；核验列项合计约 4.29T 而报告称约 4T，并把精度/重叠未知留为 `unverified`。不得把总体 100M+ 小时、AuT 40M 和 Talker 20M+ 小时合并。
-4. 设计 Thinker-Talker 首包 trace：AuT chunk、Thinker TTFT、Talker 首 speech chunk、MTP residual codes、codec decode、网络 packet、播放器首播、并发和取消恢复各自计时。为 Plus/Flash 保留独立部署资源字段，不能直接排名。
-5. 从 Model Studio 文档提取 `qwen3.5-omni-plus`、`stream=True`、Plus/Flash custom voice 与 snapshot 限制，建立 API contract manifest；明确不能由示例推断内部架构，也不发起未经授权的真实 API 请求。
+1. 用 2.4 秒的合成音轨和三个标记时刻的合成视频帧画出输入路径：波形特征、AuT 表示、视觉特征、文本提示和 Thinker。按 6.25 Hz 估计约 15 个 AuT 表示位置，说明该估算忽略边界处理；不得把它当成实际输出 tensor 数。
+2. 为三个视频帧各标注秒数文本 timestamp、动态 temporal ID 和帧内 h/w 位置，再加上音频约每 160 ms 的 temporal ID 与随机间隔 timestamp。区分可读时间码、位置编号和真实媒体时刻；对报告未披露的 timestamp-to-ID 取整方式留空。
+3. 按合成上限“每累计一个 text token 最多对应两个 speech token”逐前缀检查 ARIA。至少比较两种都满足上限、但交错节奏不同的序列，并构造一个越界前缀。明确这个比例和 token 均为教学设定，不是 Qwen3.5-Omni 的训练 ratio 或模型输出。
+4. 把一次语音回答拆成 ARIA、Talker 的 RVQ 帧序列、MTP 当前帧 residual codebooks、Code2Wav waveform 四层；逐项写出输入对象、产生对象与不承担的职责。不得据 MTP 名称推导并行深度或首包加速。
+5. 给出一张证据边界表，分别列报告直接披露、报告作者效果描述、教学设定和未知项；至少标出动态 window 详细日程、视频时间 ID 精确映射、完整 ARIA ratio 学习细节、Hybrid MoE 内部路由和独立 ARIA 消融。
 
-研究笔记：[`speech-recognition-generation-and-realtime-2026.md`](research/speech-recognition-generation-and-realtime-2026.md)。
+研究入口：[`Qwen3.5-Omni 架构来源记录`](research/model-update-2026-09/qwen3.5-omni-source-notes.md)；原始技术报告 v2 见 [PAPERS.md](PAPERS.md)。
 
 ## 2026-09 Qwen3.6-27B：混合递归状态的树验证与指标审计
 
@@ -1960,7 +1956,7 @@
 2. 设计 cache rebind 故障注入：记录每层 buffer 地址、context-pointer cache key、graph capture 生命周期和 draft rollback。地址变化时验证旧 pointer 被清除并重建；分别检查 graph capture 内更新是否被拒绝，以及地址复用是否导致错误命中。
 3. 建立版本/benchmark manifest，对照 vLLM `v0.30.0` stable、adaptive DSpark main commit、MI355X nightly recipe、SiTUv2/AITER 版本与 InferenceX lane。将真实 block verification 和 synthetic acceptance sweep 分开，逐项记录 target verification、任务 verifier、hardware、dtype/layout 与结果来源；synthetic 结果不得作为正确性、线上接受率或独立复现。
 
-教材与证据：[第十七册第十五章](book-17-agent-tool-use/chapters/15-kimi-k3发布证据与长任务harness.md)、[第二十一册第 88 章](book-21-transformer-architecture-evolution/chapters/88-kimi-k3-kda-stable-latentmoe与百万token-agent.md)和[第二十四册第 32 章](book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)。
+教材与证据：[第十七册第十五章](book-17-agent-tool-use/chapters/15-kimi-k3发布证据与长任务harness.md)和[第二十四册第 32 章](book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)。
 
 ## 2026-09 Kimi K3：DFlash draft 与 target-feature 注入
 
@@ -1968,6 +1964,14 @@
 2. 用 block size 8 构造 anchor + 7 masked positions 的训练样本，写出块内双向、块间隔离的 attention mask；再用 `w_k=exp(-(k-1)/gamma)` 比较第 1、4、8 个位置的 loss 权重。把这是论文训练机制还是本地 toy 结果分别记录。
 3. 建立 DFLASH serving manifest：K3 target revision、DFlash revision、`target_layer_ids`、block size、draft/target backend、hardware、graph bound、真实 acceptance 和拒绝回滚。用一个错误的 `+1` layer mapping 注入 capture mismatch，并说明为什么 shape 通过也不能证明层语义正确。
 4. 对照公开 HF draft README 与 SGLang PR #40794 的 benchmark：区分公开 checkpoint、未公开 production checkpoint、stable `v0.5.20` 和 main source；禁止把 95.7% GSM8K 或 synthetic/发布方 acceptance 写成本地复现。
+
+## 2026-11 Kimi K3 架构：序列、深度与通道状态
+
+1. 用教学状态矩阵复走一轮 KDA：先应用逐 key-channel retention，再以当前 key 计算预测误差并写回。说明 K3 的下界衰减怎样限制 16-token tile 的数值范围，以及为什么这不是“只记住 16 个 token”。
+2. 以 93 层、12-layer size 的 K3 配置追踪第 25、26 层的 AttnRes 来源；画出 embedding、已完成块和当前 partial 的变化，并解释最后 9 层构成部分末块。
+3. 重现报告 Figure 5 的负载目标：8 tokens、4 routed experts、top-1 时目标为每个 expert 2 tokens。说明 QB 从 top-(k+1) cutoff 和 score margins 求 bias；指出为什么仅凭报告中的负载向量不能恢复实际 bias 数值。
+
+教材与证据：[第二十一册第 88 章](book-21-transformer-architecture-evolution/chapters/88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)和[Kimi K3 架构来源记录](research/model-update-2026-09/kimi-k3-source-notes.md)。
 
 ## 六类实作：把技术结果整理成作品集证据
 
@@ -1988,11 +1992,13 @@
 3. 向人工标注表重复插入同一 `(case, model, annotator)`，要求拒绝重复计数；设计每个问题标注人数不均的例子，比较记录平均与问题平均。
 4. 用正文的 6/7 次安全事件设计放行报告：写明预定非劣效界限、区间方法、随机化单元、离线高风险验证和人工复核；没有充分证据时保持观察，不能只用安全率点估计或“不显著”放行。
 
-## 2026-10 Gemini 4 Argon：发布方证据账本
+## Gemini 4 Argon：稀疏 MoE 与多模态架构披露
 
-1. 将 AA `gemini-4-argon`、Google The Keyword、DataCurve 缺失行分别登记为榜单、官方发布和负证据。
-2. 对 1M output、DeepSWE 77.9%、AutomationBench 51.3%、LVBench 91.7% 和 CWE-bench 68% 记录任务集、harness、预算、verifier、分母和证据等级。
-3. 为 cyber vulnerability workflow 设计权限、沙箱、出站控制、人工审批、artifact digest 和修复 verifier 字段；不执行真实攻击或调用 endpoint。
+1. 将模型卡中的“稀疏 MoE Transformer”拆成可确认的架构类别与未公开的参数量、专家数、top-k、层布局和 router 细节。
+2. 对照模型卡的媒体输入、原生多模态描述与文本输出，列出能够陈述的接口事实和仍未知的 encoder、融合与视频路径。
+3. 解释 1M 输入输出合计窗口、API 分段长解码和单段输出上限的区别，标明各自来源层级。
+4. 结合官方评测方法，记录 GraphWalks 的两个长度分桶、问题数与 BFS F1，并说明为什么这不是通用长上下文能力保证。
+5. 把 TPU、JAX、ML Pathways 和训练数据类型标为发布方披露的训练元数据，不从中推导完整训练 recipe 或专家并行拓扑。
 
 ## 多模态实战：机制与证据边界
 

@@ -418,7 +418,7 @@ MCP 说明连接协议和应用状态的边界会随版本演进。截至 2026-1
 
 协议可以规定消息结构、工具描述、资源引用和生命周期交互，但协议本身不应被理解为业务授权系统。一个 host 是否允许某个 server 访问文件、某个 tool 是否可以写数据库、一个结果是否需要用户确认，都必须由应用的策略（policy）和执行器（executor）决定。协议标准化减少连接成本，却不会自动解决权限、可信度和外部副作用问题。OWASP 2025 Top 10 将提示注入（LLM01）和过度代理权限（Excessive Agency，LLM06）列为风险类别；这是威胁分类，不是任一 Agent 的实际发生率或失效率测量，具体缓解仍需结合目标系统的威胁模型与执行控制。
 
-同样的原则适用于 browser agent、插件、workflow、skill 和 agent runtime。它们可以成为动作接口或调度层，但模型能力增强后，某些复杂 scaffold 可能下沉为实现细节。设计者应关注长期不变的约束：状态可恢复、权限可解释、工具调用可验证、事件可重放、成本可归因，而不是只追逐某个接口名称。MCP 的完整概念和资源类型见[第二十二册第十八章](../../book-22-tool-protocol-ecosystem/chapters/18-mcp基本概念client-server-tools-resources-prompts.md)；工具 executor 的超时/幂等和权限安全见[第十一章](../../book-22-tool-protocol-ecosystem/chapters/11-tool-executor同步异步超时和幂等.md)及[第十三章](../../book-22-tool-protocol-ecosystem/chapters/13-工具安全越权注入数据泄露和危险动作.md)。
+同样的原则适用于 browser agent、插件、workflow、skill 和 agent runtime。它们可以成为动作接口或调度层，但模型能力增强后，某些复杂 scaffold 可能下沉为实现细节。设计者应关注长期不变的约束：状态可恢复、权限可解释、工具调用可验证、事件可重放、成本可归因，而不是只追逐某个接口名称。MCP 的完整概念和资源类型见[第二十二册第18章：MCP 角色、消息与无会话生命周期](../../book-22-tool-protocol-ecosystem/chapters/18-MCP角色消息与无会话生命周期.md)；工具 executor 的超时/幂等和权限安全见[第二十二册第11章：工具调用合同与执行边界](../../book-22-tool-protocol-ecosystem/chapters/11-工具调用合同与执行边界.md)及[第二十二册第13章：工具风险与最小权限控制](../../book-22-tool-protocol-ecosystem/chapters/13-工具风险与最小权限控制.md)。
 
 ## 19.16 一个可运行的事件协议审计器
 

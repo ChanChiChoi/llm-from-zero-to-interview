@@ -1,214 +1,192 @@
 # 第 91 章 Qwen3-Omni：Thinker-Talker、AuT 与流式多模态
 
-> 核验日期：2026-09-22。模型发现入口是 [Artificial Analysis 的 Qwen3 Omni 30B A3B 条目](https://artificialanalysis.ai/models/qwen3-omni-30b-a3b-instruct)。DataCurve 当前没有精确的 `mini_swe_agent_qwen3_omni_*` 行，因此本章不写其他 Qwen 配置的 DeepSWE 成绩。
+本章讨论 Qwen Team 于 2025 年 9 月公开的 Qwen3-Omni 架构，以[技术报告 v1](https://arxiv.org/html/2509.17765v1)为技术依据，并用[固定版本的官方仓库说明](https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/README.md)辨认不同模型 artifact。读者已理解 Transformer、MoE 和基本多模态输入；本章要回答的是：不同媒体怎样进入 Thinker，时间坐标怎样对齐，语音如何从模型表示变成波形。
 
-## 91.1 先拆开模型家族和运行配置
+我们会沿一个音视频问题跟踪输入表示、Thinker、Talker、MTP 和 Code2Wav。音频表示的时间粒度、语音帧率和系统首包延迟是不同概念；本章只解释公开的模型结构和信息关系，不把异步调度、服务并发或完整部署验收混进模型内部架构。研究来源、版本和未披露边界见[第 91 章来源记录](../../research/model-update-2026-09/qwen3-omni-source-notes.md)。
 
-Qwen3-Omni 最容易被误解成“一个支持语音的普通多模态 LLM”。公开资料显示，它把理解、推理和语音生成组织成 Thinker-Talker 协作结构，并且存在 Instruct、Thinking、Captioner 等不同 artifact：
+## 91.1 先识别模型对象：三个 artifact 与一个组合架构
 
-| 变体 | 主要职责 | 本章的处理 |
+“Qwen3-Omni”既指一组相关模型 artifact，也指报告提出的 Thinker-Talker 结构。先确认谈论的是哪一个 artifact，再把各组件放进同一张架构账本，才不会把下游任务模型、基础组件和整套模型参数混为一谈。
+
+### 91.1.1 Instruct、Thinking 与 Captioner 的组件差异
+
+固定版本的官方 README 将公开的模型分为三类：
+
+| Artifact | 组件与任务 | 输出边界 |
 |---|---|---|
-| `Qwen3-Omni-30B-A3B-Instruct` | Thinker + Talker；多模态输入与文本/语音输出 | 主要研究对象 |
-| `Qwen3-Omni-30B-A3B-Thinking` | Thinker-only，文本输出 | 同家族变体，不新增基础模型 |
-| `Qwen3-Omni-30B-A3B-Captioner` | 音频 caption 下游微调 | 下游 artifact，不新增基础模型 |
+| Qwen3-Omni-30B-A3B-Instruct | 包含 Thinker 和 Talker；面向文本、音频、图像、视频输入 | 可生成文本和音频 |
+| Qwen3-Omni-30B-A3B-Thinking | 包含 Thinker；侧重多模态理解与推理 | 生成文本 |
+| Qwen3-Omni-30B-A3B-Captioner | 从 Instruct 下游微调，包含 Thinker，重点处理音频描述 | 音频输入、文本描述 |
 
-Artificial Analysis instruct 页面还给出约 `35.3B` total、`3B` active、`66K` context、约 `94.59 tokens/s` 等字段。这些是第三方页面/provider 配置字段，不能直接替代官方参数统计、端到端吞吐或线上 SLO。
+因此，不能因为三个 artifact 有各自的模型文件，就称它们为三个互不相关的基础架构；也不能把 Talker 当成所有变体都包含的部件。这里以同时包含两条主路径的 Instruct 架构为主要讲解对象，其他两个 artifact 用来标记组件边界。[官方 README](https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/README.md)
 
-## 91.2 为什么是 Thinker-Talker，而不是文本 TTS 串联
+### 91.1.2 Thinker、Talker、编码器与解码器的部件账本
 
-最小系统图如下：
+报告给出的组件表如下。参数量是发布资料的近似口径，不是可直接相加的计算预算。
 
-```text
-text / image / audio / video
-          |
-          v
-   Thinker: understand, reason, call tools
-          |
-   RAG / function calling / safety / verifier
-          |
-          v
-   Talker: multimodal-conditioned audio codes
-          |
-          v
-   Code2Wav: causal waveform synthesis
-          |
-          v
-       audio packets
-```
+| 组件 | 报告中的结构 | 约略参数量 | 主要职责 |
+|---|---|---:|---|
+| AuT | 音频 encoder | $650\,\mathrm{M}$（正文概称 $0.6\,\mathrm{B}$） | 将音频变为通用音频表示 |
+| Vision Encoder | SigLIP2-So400M | $540\,\mathrm{M}$（正文另写约 $543\,\mathrm{M}$） | 编码图像和视频帧 |
+| Thinker | MoE Transformer，30B-A3B | 总量约 $30\,\mathrm{B}$，每 token 激活约 $3\,\mathrm{B}$ | 多模态理解和文本生成 |
+| Talker | MoE Transformer，3B-A0.3B | 总量约 $3\,\mathrm{B}$，每 token 激活约 $0.3\,\mathrm{B}$ | 流式语音 codec 生成 |
+| MTP | Dense Transformer | $80\,\mathrm{M}$ | 预测当前帧的残差码本 |
+| Code2Wav | causal ConvNet | $200\,\mathrm{M}$ | 将 codec 表示增量解码为波形 |
 
-Thinker 负责把不同媒体转成可推理的语义和行动计划；Talker 负责低延迟、连续的语音 token 生成。关键点是 Talker 不只消费 Thinker 的高层文本表示，还使用音频/视觉多模态特征。这种设计给宿主系统留下介入位置：RAG 可以补充证据，function calling 可以执行外部动作，安全过滤器可以阻止或改写行动，然后 Talker 再按允许的上下文流式生成声音。
+30B-A3B 与 3B-A0.3B 分别描述两个 MoE 模块的总参数和每 token 激活参数口径，不能相加后就当作整个多模态模型的统一“激活规模”。报告没有在这张组件表中披露足够信息来还原每个模块的专家数、路由 top-k 或所有层维度；参数统计也不能单独推出某个硬件上的延迟或吞吐。[技术报告，表 1](https://arxiv.org/html/2509.17765v1)
 
-这带来一个面试上的区分：
+### 91.1.3 从输入媒体到输出声音：架构总览
 
-```text
-模型输出了“要调用工具” != 工具已经执行
-Thinker 生成了文本       != Talker 已经完成音频包
-音频 code 已生成         != waveform 已通过播放/质量验收
-```
+先按数据的去向读这套模型，而不是按组件名称背清单：
 
-模型、协议、执行器、声码器和 verifier 都要单独记录。
+1. **输入编码：** 文本转成 token；音频经过 AuT 得到音频特征；图像和视频帧经过视觉编码器得到视觉特征。
+2. **位置组织：** TM-RoPE 为序列中的文本、媒体时间和帧内空间位置分配位置 ID。
+3. **理解与文本：** Thinker 在同一多模态上下文中处理这些表示，并承担文本生成。
+4. **语音帧：** 需要语音输出时，Talker 结合可用的文本和多模态上下文，按帧生成 codec 表示；MTP 预测同一帧的残差码本。
+5. **波形：** Code2Wav 把生成的 codec 表示逐步解码成音频波形。
 
-## 91.3 AuT：用音频时间轴进入语言模型
+AuT 与视觉编码器解决的是“媒体怎样变成模型表示”；Thinker 与 Talker 是两个模型模块；MTP 与 Code2Wav 则属于语音生成路径。后面各节会细化这些边界。精确的文本表示如何连接 Thinker 和 Talker，报告的不同段落并不完全一致，不能只凭这张概览图推定张量接口。
 
-AuT 是 Qwen3-Omni 的音频编码器。报告公开的主线包括：约 2,000 万小时监督音频、8 倍 Conv2D 下采样、12.5 Hz 音频 token rate、动态约 1-8 秒 attention window，以及约 0.6B 参数规模。数据构成还区分中英文伪标注 ASR、其他语言 ASR 和音频理解数据。
+## 91.2 输入侧：AuT 与视觉编码怎样进入 Thinker
 
-12.5 Hz 可以换算为：
+多模态输入进入 Thinker 前并不是同一种向量。Qwen3-Omni 给音频安排了专门训练的 AuT encoder，视觉侧采用 Qwen3-VL 视觉 encoder，文本则以 tokenizer token 表示；Thinker 要在这些不同来源的表示上做联合建模。通用音频特征和视觉编码背景可见[第十五册第 9 章](../../book-15-multimodal-generative-models/chapters/09-语音与音频生成.md)及[第十五册第 14 章](../../book-15-multimodal-generative-models/chapters/14-native-multimodal-token-budget.md)。
 
-```text
-每个音频时间步 ~= 1 / 12.5 s = 80 ms
-```
+### 91.2.1 AuT 编码器：训练目标、下采样与表示节奏
 
-这不是端到端首包延迟。真实首包路径至少包括音频读取/解码、AuT 编码、Thinker chunked prefill、工具或安全门禁、Talker 首码本、Code2Wav、网络和播放器缓冲。任何“80 ms 所以 80 ms 出声”的回答都把 token 粒度误当成系统延迟。
+AuT（Audio Transformer）是一个 attention encoder-decoder 模型，报告称它从头训练，并在大规模监督音频上同时使用语音识别与音频理解目标。Qwen3-Omni 推理时使用其中的 encoder 作为音频编码器，并非把完整 encoder-decoder 当作音频生成器。
 
-## 91.4 TM-RoPE：统一时间和空间坐标
+报告披露，AuT 训练前的 filter-bank 特征经过 Conv2D 模块做八倍下采样，最终产生每秒 $12.5$ 个音频表示位置；音频注意力的 query window 动态覆盖 $1$–$8\,\mathrm{s}$。报告称训练数据约 $20$ 百万小时，其中中英文伪标注 ASR、其他语言 ASR、音频理解分别约占 $80\%$、$10\%$、$10\%$。这些数字用于描述作者报告的 AuT 训练设置，不代表可复现的完整数据配方或独立证明的性能因果。[技术报告 2.2 节](https://arxiv.org/html/2509.17765v1)
 
-Qwen3-Omni 使用 temporal/height/width 三个位置维度的 TM-RoPE。报告给出的公开细节包括：rotary angle 分配 `24/20/20`，音频 temporal ID 以 80 ms 为粒度，视频按真实 timestamp 对齐到 80 ms。
+### 91.2.2 音频、视觉与文本采用不同的输入表示
 
-它解决的是多媒体位置表示问题：
+报告描述，输入音频及从视频中抽取的音频先重采样为 $16\,\mathrm{kHz}$，再构造成 $128$ 通道 mel 特征，窗口长度为 $25\,\mathrm{ms}$、步长为 $10\,\mathrm{ms}$，之后进入 AuT。经过编码的音频特征中，每个表示位置大约覆盖原始音频的 $80\,\mathrm{ms}$。
 
-```text
-audio timestamp  ----\
-video timestamp  ----- > temporal axis (80 ms grid)
-image height/width ---/       + spatial axes
-```
+图像和视频帧走视觉路径：模型使用 Qwen3-VL 的视觉 encoder，该 encoder 以 SigLIP2-So400M 初始化；视频按动态帧率取帧，以保留更多视觉信息并与音频表示的时间节奏相配。文本则经 Qwen tokenizer 转成文本 token。三类输入表示最后汇入 Thinker，但媒体特征不因此变成普通文本 token。[技术报告 2.3 节](https://arxiv.org/html/2509.17765v1)
 
-和固定 2 秒切块相比，真实 timestamp 让模型可以表达任意时长流式输入中的跨 chunk 时间关系。但 serving 仍需保存媒体时间戳、采样/丢帧策略、chunk 边界、token offset 和 cache handle。TM-RoPE 不能自动解决长视频检索、跨 chunk 状态恢复或网络乱序。
+### 91.2.3 表示时间粒度不等于首包延迟
 
-## 91.5 Talker：首码本、MTP 和 Code2Wav
+读报告时容易把两个“快慢”概念混起来。AuT 的 $12.5\,\mathrm{Hz}$ 表示率意味着每个音频表示位置大约覆盖 $80\,\mathrm{ms}$ 原始音频；Talker 的音频帧率也处在相近粒度。它们告诉我们模型表示和生成的时间步有多密。
 
-语音 codec 使用多码本 residual vector quantization。Talker 的生成路径可以抽象为：
+首包延迟回答的却是另一件事：从完整请求开始到用户收到第一段音频，编码、Thinker 处理、Talker 预测和 codec 解码各自用了多久。表示步长不是这些计算时间的总和，也不能给出总和的上界。报告另有特定执行设置下的首包数字；第十五册和第二十四册负责讨论其测量条件和服务端点，本章不把它们当作架构参数。
 
-1. 自回归路径预测第一个 codebook，承担主要序列决策。
-2. MTP 预测剩余 residual codebooks，减少完全串行生成的深度。
-3. 以 12.5 Hz 的音频 code rate 继续流式输出。
-4. 轻量 causal ConvNet 的 Code2Wav 将 code 转成 waveform。
+## 91.3 TM-RoPE：用同一时间轴放置音视频 token
 
-因此 Talker 的优化目标至少有三层：首码本的语义/韵律质量、残差码本的重建质量，以及 Code2Wav 的实时率和跨 packet 连续性。MTP 只说明码本预测的并行化方向，不能直接推出所有 GPU、batch、音频长度上的 acceptance rate 或实时率。
+音频和视频都有时间顺序，图像还包含帧内空间坐标。若只把媒体表示排成一个 token 列表，模型需要从序号本身推断它们各自在原媒体中的位置。TM-RoPE 为位置编码显式拆出时间、高度和宽度三个维度，使序列位置能表达音视频时间及视觉空间坐标。
 
-## 91.6 多阶段预训练与后训练
+### 91.3.1 temporal、height、width 三轴及角度分配
 
-报告描述的预训练可以简化为：
+TM-RoPE 将 RoPE 的位置因素拆成 temporal、height、width 三轴。视频帧上的 patch 既处于某个时间，也处于帧内的行、列位置；音频表示带有时间位置；纯文本则主要依赖序列顺序。
 
-```text
-S1: freeze LLM, train encoder/adapter
-  -> S2: ~2T mixed text/audio/image/video/video-audio tokens
-  -> S3: 8K -> 32K context, more long audio/video
-```
+报告称三个轴的 rotary angles 以交错方式分配：时间、高度、宽度分别对应 $24$、$20$、$20$ 个角度。这里的“角度分配”是报告给出的 RoPE 频率/维度安排，不是视频帧数，也不意味着每种模态各自拥有一个完全独立的注意力网络。更细的 Qwen3-VL 位置编码对照见[第 92 章](92-qwen3-vl-interleaved-mrope-deepstack与视频时间戳.md)。
 
-Thinker 后训练包含 lightweight SFT、strong-to-weak distillation、off-policy/on-policy KL、GSPO 和多模态 rule-based/model-based reward。Talker 后训练包含多模态语音 continual pretraining、long-context、多语言 DPO 和 speaker fine-tuning。
+### 91.3.2 文本、音频、图像与视频的位置 ID
 
-这里的关键不是背流程名，而是知道每步修复什么问题：S1 先对齐 encoder/adapter，S2 建立跨媒体理解，S3 让上下文分布覆盖长媒体；Thinker 后训练主要塑造指令/推理/工具行为，Talker 后训练还要处理声音质量、多语言和说话人控制。论文没有公开完整 reward 权重、teacher 数量或所有训练 kernel，因此不能把流程名扩写成完整 recipe。
+报告给出的模态约定可以按“时间轴是否变化、空间轴是否变化”来理解：
 
-## 91.7 异步 chunked prefill 与高并发
+| 输入 | 时间位置 | 空间位置 |
+|---|---|---|
+| 文本 | 三个轴使用相同的位置 ID，效果等价于一维 RoPE | 不适用 |
+| 音频 | 在序列位置基础上加入绝对时间 ID，每个 ID 约对应 $80\,\mathrm{ms}$ | 不适用 |
+| 静态图像 | 所有视觉 token 使用相同 temporal ID | 不同行、列位置使用不同 height、width ID |
+| 视频 | 每帧根据实际时间戳调整 temporal ID | 帧内 patch 使用行、列位置 |
 
-Thinker 和 Talker 的生成节奏不同：Thinker 需要处理多模态理解、推理与可能的工具回合，Talker 需要连续发出音频 code 和 waveform packet。官方资料描述异步 chunked prefill，目的在于把长输入分块并减少高并发下的整体阻塞。
+报告还说明，不同模态的 position numbering 连续衔接：后续模态从前一模态的最大位置 ID 后继续编号。这处理的是模型序列中的位置冲突，不是媒体传输协议或视频采样策略。[技术报告 2.3 节](https://arxiv.org/html/2509.17765v1)
 
-一个服务调度器至少要区分：
+### 91.3.3 80 ms 时间格与真实时间戳的边界
 
-| 状态 | 需要记录的字段 |
-|---|---|
-| 多模态输入 | media revision、timestamp、采样策略、视觉布局 |
-| Thinker | chunk offset、attention mask、工具/策略事件、文本输出 |
-| Talker | codebook index、residual state、packet sequence、取消点 |
-| Code2Wav | chunk 边界、音频格式、重叠/拼接状态 |
-| 评测 | TTFT、首音频包、首视频包、TPOT、p95、失败恢复 |
+对音频，报告以约 $80\,\mathrm{ms}$ 为一个 temporal ID 的时间分辨率；对视频，则根据帧的真实 timestamp 调整 ID，使每个 ID 具有相同的时间分辨率。这样，音频片段和视频帧不需要先被强制装入固定长度的 $2\,\mathrm{s}$ 块才能表示时间关系。技术报告据此将 Qwen3-Omni 与 Qwen2.5-Omni 的固定两秒切块对齐方式作比较。
 
-报告给出的理论 first audio packet `234 ms`、first video packet `547 ms` 是论文/发布方数字，不是本机实测。一次严谨的 benchmark 还要固定媒体、并发、GPU、后端、网络、工具、缓存、取消和播放端缓冲。
+报告没有给出可直接复写的通用毫秒取整、时间抖动修正或缺帧插补算法。因此不能在练习代码中自行规定“对 timestamp 除以 80 后向下取整”，再把这个教学选择说成模型实现。TM-RoPE 也不会替代宿主对丢帧、重复帧、乱序媒体和跨请求状态的处理；位置编码提供的是输入位置，不是恢复机制。
 
-## 91.8 开源运行入口和部署边界
+## 91.4 Thinker 与 Talker：语义理解、说话条件和文本接口
 
-官方 README 当前给出 `transformers>=5.2.0`、`qwen-omni-utils` 和 FlashAttention 2 的依赖；`disable_talker()` 可节省约 10GB 显存。README 还说明 vLLM 主要支持 Thinker，Instruct 的音频输出仍处于实现推进阶段。
+两模块分工的关键，不是“一个负责文本、一个负责音频”这么简单，而是理解端与生成端所使用的信息对象有所不同。Thinker 处理多模态输入并生成文本；Talker 生成语音帧，也利用音视频上下文来保留与内容相关的语音属性。要说明这一关系，必须把文本内容、离散文本 token 和 Thinker 的高层文本表示分开。
 
-因此部署状态应分层：
+### 91.4.1 Thinker 的职责与输出边界
 
-```text
-repository loads
-  -> Thinker local inference
-  -> audio encoder/vision preprocessing
-  -> Talker code generation
-  -> Code2Wav waveform
-  -> backend streaming
-  -> target hardware + tool/verifier acceptance
-```
+Thinker 是 MoE Transformer，接收文本 token 以及 AuT、视觉 encoder 产生的多模态特征，在这些输入上完成理解与文本生成。对于带音频或视频的请求，它需要关联语音内容、画面内容和文本指令；对于带语音输出的对话，它的文本也可以成为 Talker 上下文的一部分。
 
-“仓库能运行”不等于“完整多模态流式输出能运行”；“Thinker 可以服务”也不等于“vLLM 已经支持 Instruct 音频输出”。面试时要主动说出未验证层，而不是把安装命令当成生产证明。
+如果 Thinker 输出了一个工具请求，这只说明模型产生了请求或结构化意图，并不表示外部工具已经运行。工具执行、检索、安全过滤和结果回灌由宿主系统决定；它们不是理解 Thinker 架构本身所必需的组件。
 
-## 91.9 代码练习：用时间戳合并跨媒体事件
+### 91.4.2 Talker 的上下文：多模态特征、历史文本与当前文本
 
-下面的零依赖示例只演示 TM-RoPE 相关的时间栅格化和事件排序。它不是 Qwen3-Omni 的 encoder、RoPE kernel 或生产 packet scheduler。
+在 speech-generation 部分，技术报告把 Talker 的上下文描述为历史文本 token、多模态表示和当前轮流式文本。作者给出的动机是，语音要依照对话内容调整韵律、响度和情绪，因此不能只看孤立的当前短句。
 
-```python
-from dataclasses import dataclass
+这里的“文本上下文”可能以离散 token 形式进入，而不等同于把 Thinker 内部的高层文本 hidden representation 直接传给 Talker。报告强调的另一条信息也同样重要：音频/视觉特征能携带语音翻译、音视频问答等任务中的上下文，避免先把所有多模态信息压成一句文字再合成声音。[技术报告 2.1、2.4 节](https://arxiv.org/html/2509.17765v1)
 
+### 91.4.3 公开报告对文本通路的描述边界
 
-@dataclass(frozen=True)
-class Event:
-    kind: str
-    timestamp_ms: int
-    value: str
+公开报告对两模块之间的文字通路有几种不同表述：
 
+- **2.1 节：** 称 Talker 不再消费 Thinker 的高层文本表示，而以音频和视觉多模态特征为条件；如果需要，也可以将 Thinker 文本经过受控预处理后提供给 Talker。
+- **2.4 节：** 描述 Talker 使用历史文本 token、多模态表示和当前轮流式文本。
+- **2.5 节及 Figure 2 图注：** 又以 Thinker 的高层表示进入 Talker 的方式概括异步预填充与架构总览。
 
-def temporal_id(timestamp_ms: int, step_ms: int = 80) -> int:
-    if timestamp_ms < 0:
-        raise ValueError("timestamp must be non-negative")
-    return timestamp_ms // step_ms
+这些句子可能分别在讲隐藏状态、离散 token 和流式预处理，但报告没有给出足够完整的张量级图示来严格调和它们。稳妥的结论是：Talker 使用多模态条件；文本内容也可作为其语境，并存在受控预处理路径；“完全不接触文字”与“直接读取 Thinker 高层文本 hidden state”都不是对整份报告的准确概括。更细的来源对读与证据范围记录在[来源卡](../../research/model-update-2026-09/qwen3-omni-source-notes.md)。
 
+### 91.4.4 RAG、工具和安全过滤属于可插入的宿主模块
 
-def merge_events(events: list[Event]) -> list[tuple[int, Event]]:
-    return sorted(
-        ((temporal_id(event.timestamp_ms), event) for event in events),
-        key=lambda item: (item[0], item[1].timestamp_ms, item[1].kind),
-    )
+技术报告把 RAG、function calling 和 safety filters 作为可介入 Thinker 文本输出的外部模块示例。宿主可以检查、补充或改写文本，再按报告所述的受控预处理路径交给语音生成。这解释了为什么文本输出与音频输出之间可能存在系统级处理点。
 
+但这不表示 Qwen3-Omni 默认内置检索库、工具执行器、政策过滤模型或 verifier。模型结构说明“哪类表示可连接”，宿主系统说明“谁有权限执行动作并对结果负责”。Agent 的权限、运行时和工具失败处理由[第十七册与第二十册](../../book-20-agent-harness-runtime/目录.md)承接。
 
-stream = [
-    Event("video", 161, "frame-b"),
-    Event("audio", 80, "speech-a"),
-    Event("video", 79, "frame-a"),
-]
+## 91.5 Talker 的多码本语音输出
 
-for token_id, event in merge_events(stream):
-    print(token_id, event.kind, event.timestamp_ms, event.value)
-```
+理解输出路径时，需要追踪“一个音频时间帧”内部怎样表示，而不只看最终的波形。Talker 沿时间自回归生成 codec 帧；每帧有第零码本和残差码本；MTP 负责预测当前帧的残差表示，Code2Wav 再将 codec 序列转成波形。通用 RVQ 量化过程可读[第十五册第 9 章](../../book-15-multimodal-generative-models/chapters/09-语音与音频生成.md)。
 
-输出会把 79 ms 和 80 ms 映射到相邻的时间 bin。生产实现还必须处理 timestamp jitter、视频帧重复/丢失、音频重采样、chunk overlap、跨 batch offset 和真正的 rotary embedding；这个例子只帮助面试时解释“真实时间对齐”和“端到端流式调度”不是同一个问题。
+### 91.5.1 RVQ 码本与按帧预测第零码本
 
-## 91.10 面试追问
+残差向量量化（Residual Vector Quantization，RVQ）用多个码本逐步表示音频细节。此处只需要记住：一个帧的 codec 表示由多个相关码本组成，码本之间存在层级关系；码本训练、码率和音质评价不是本章重讲的重点。
 
-**问：为什么 Talker 不只读取 Thinker 的文本？**
+技术报告描述 Talker 主干接收当前帧聚合后的 codebook 特征，再用线性头预测第零码本。这个第零码本处于按时间逐帧生成的主路径中。也就是说，Talker 先决定下一帧的主要 codec 表示，帧序列因此能随生成过程推进。[技术报告 2.4 节](https://arxiv.org/html/2509.17765v1)
 
-答：报告描述 Talker 使用音频/视觉多模态特征。这样可以保留更直接的跨模态语音生成，同时允许 Thinker 链路接入 RAG、function calling 和安全过滤器。它增加了状态同步和调度复杂度，但避免把所有信息先压成文本再生成声音。
+### 91.5.2 MTP 预测残差码本：层级预测而非一次性全并行
 
-**问：MTP 为什么能降低语音生成延迟？**
+第零码本之后，MTP 模块为当前帧预测剩余 residual codebooks。它补充第零码本尚未表达的细节，但不会把 Talker 的逐帧自回归主路径变成一次性输出整段波形。
 
-答：第一个 codebook 仍按自回归路径生成，剩余 residual codebooks 由 MTP 预测，因此码本维度上的串行深度下降。最终延迟还取决于 code rate、接受/校验策略、Code2Wav、GPU kernel 和 packet 拼接，不能只看 MTP 名称。
+需要特别读清“Multi-Token Prediction”这个名称。技术报告进一步把 MTP 描述为固定步数、自回归的 dense Transformer；因此不能简单说它在一个并行步骤里同时吐出所有残差码本。报告没有公开到足以计算通用加速比、接受率或质量损失的程度，模块名称本身不能证明端到端实时性能。[技术报告 2.4、2.5 节](https://arxiv.org/html/2509.17765v1)
 
-**问：TM-RoPE 和普通三维位置编码有什么区别？**
+### 91.5.3 Code2Wav 因果解码：从 codec 序列到波形
 
-答：它把 temporal、height、width 分开，并把音频和视频时间对齐到约 80 ms 的真实时间尺度；重点是跨媒体时间语义，而不是简单给 token 加一个序号。仍需保存 timestamp 和 chunk 状态，位置编码不能代替流式状态管理。
+Code2Wav 是一个轻量 causal ConvNet codec decoder。它消费 Talker 与 MTP 形成的 codec 表示，利用左侧上下文增量产生对应波形；每有新的 codec 帧可用，解码器就能沿时间继续生成音频。
 
-**问：234 ms 的首音频包是否说明线上服务 p99 小于 234 ms？**
+这里要区分输入与输出：AuT 把输入音频编码成供理解使用的特征，Code2Wav 把模型生成的 codec 表示解码成输出波形。两者名称都含 audio，但方向、组件和职责都不同。Code2Wav 的因果解码结构适配增量生成；声码器的通用设计与音质评测仍由第十五册承担。
 
-答：不是。那是报告口径的理论/实验数字。线上还要加入输入解码、排队、chunked prefill、工具/安全门禁、声码器、网络和播放器缓冲，并按目标硬件和并发测 p50/p95/p99。
+## 91.6 一次音视频对话怎样经过架构，以及证据边界
 
-**问：Qwen3-Omni 当前能否直接用 vLLM 输出语音？**
+现在把组件连接起来。下面的问题与媒体内容都是合成教学设定，不是模型输出或实验记录：一段短视频中，公交车驶过路口，画外说话者说“公交车正左转”；用户问“说话者说了什么，画面里正在发生什么？”我们只跟踪报告公开的组件关系，不假设特定模型一定给出某个答案。
 
-答：官方 README 当前说明 vLLM 主要支持 Thinker，Instruct 音频输出仍在实现推进中。应把模型代码、音频预处理、Talker/Code2Wav、后端 streaming 和目标硬件 acceptance 分开验收。
+### 91.6.1 从音视频输入到 Thinker 表示的合成走查
 
-## 91.11 小练习
+1. 用户的问题是文本，进入 Qwen tokenizer 后成为文本 token。它提出两项相关任务：识别说话内容，并把语音与画面中的动作对应起来。
+2. 视频中的音轨按报告描述的音频预处理进入 AuT。AuT 将波形映射成音频表示，每个表示位置约覆盖 $80\,\mathrm{ms}$ 的输入时间。
+3. 视频帧按动态帧率采样，再经视觉 encoder 变成帧内视觉表示。每个表示既有该帧的空间位置，也可根据实际 timestamp 获得时间位置。
+4. TM-RoPE 为音频表示和视频帧分配时间位置，为图像 patch 保留行列位置；文本 token 仍以序列位置参与 Thinker 输入。这里不用手算 timestamp 到 ID 的取整，因为报告没有公开一个可照抄的通用映射公式。
+5. Thinker 在这些文本、音频和视觉表示上形成多模态理解，并生成文本响应。我们可以在概念上把它理解为把“说了什么”与“公交车的动作”关联起来，但具体 hidden states 和注意力权重未公开。
 
-1. 画出 Thinker、RAG/function calling/safety、Talker、Code2Wav 和播放器之间的状态流，标出哪些边界由模型负责、哪些由宿主负责。
-2. 用合成 audio/video timestamp 实现 80 ms 时间栅格，分别报告跨 chunk 丢帧、重复帧和 jitter 对事件顺序的影响。
-3. 为多码本语音生成设计 latency manifest，分别记录首码本、residual codebooks、Code2Wav、网络 packet 和播放缓冲耗时。
-4. 设计一个四级 serving gate：Thinker inference、Talker code、waveform、目标硬件/工具/verifier acceptance；每级写出失败时是否可重试。
-5. 比较 `disable_talker()` 前后的显存、首 token、文本质量和语音能力，说明“节省显存”不能直接等价为“端到端更快”。
+在这条路径里，视频帧时间戳与音频表示时间粒度协助模型把内容放到共同时间轴上。TM-RoPE 提供位置结构；真正的识别和语义判断仍由模型计算完成，不能说位置编码本身“看懂了公交车左转”。
 
-## 91.12 来源
+### 91.6.2 从 Thinker 上下文到 Talker 音频帧的合成走查
 
-- [Qwen3-Omni GitHub](https://github.com/QwenLM/Qwen3-Omni)
-- [Qwen3-Omni Technical Report](https://arxiv.org/abs/2509.17765)
-- [Qwen3-Omni Instruct 模型卡](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct)
-- [Qwen3-Omni Thinking 配置](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Thinking/raw/main/config.json)
-- [Qwen 官方博客](https://qwen.ai/blog?id=65f766fc2dcba7905c1cb69cc4cab90e94126bf4&from=research.latest-advancements-list)
-- [阿里云 Qwen-Omni API 文档](https://help.aliyun.com/zh/model-studio/user-guide/qwen-omni)
-- 完整证据与待核验项：[`qwen3-omni-source-notes.md`](../../research/model-update-2026-09/qwen3-omni-source-notes.md)
+若该对话还要求语音回答，理解路径继续进入语音生成路径：
+
+1. Thinker 生成的回答文本和可用的多模态/历史上下文，为 Talker 提供对话语境。报告同时涉及当前流式文本和受控预处理路径，具体连接形式保留为公开信息边界。
+2. Talker 根据其语音生成上下文决定下一帧 codec 表示；第零码本沿 Talker 的按帧自回归主路径生成。
+3. MTP 继续预测这一帧的残差码本。这里是帧内的多码本层次，不是直接并行合成整段语音。
+4. Code2Wav 使用已生成的 codec 帧及左侧上下文，增量输出波形。波形能够按帧继续扩展，因此用户不必等待整段音频全部生成后才开始解码。
+
+这条走查显示了各模块的因果顺序：媒体编码器形成条件表示，Thinker 处理理解与文本，Talker 逐帧产生 codec 表示，MTP 补残差细节，Code2Wav 解码波形。实际服务如何交错这些阶段、排队或恢复请求，不由这张模型架构路径决定。
+
+### 91.6.3 披露事实、未知结构与跨章分工
+
+从本章可以确定的公开架构包括：AuT encoder 的音频表示路径、Qwen3-VL 视觉 encoder、TM-RoPE 的时间/空间位置约定、Thinker 与 Talker 两个 MoE 模块、Talker 的按帧多码本生成、MTP 残差预测和 Code2Wav 因果解码。仍应保持未知的内容包括精确专家数和路由配置、全部层维度、实际推理时的硬件状态，以及 Talker 文本/隐藏状态连接的完整张量级接口。
+
+版本边界也要保持清楚：2026 年另有一份 Qwen3.8-Omni-Flash 技术报告，描述的是独立的后续模型。本章固定讨论 2025 年 Qwen3-Omni 技术报告 v1；后续报告及其架构主张应单独审阅，不能作为本章未披露细节的补充。[Qwen3.8-Omni 报告](https://arxiv.org/abs/2609.25611)
+
+读者可以用下面三个问题检查是否抓住了结构关系：
+
+- 为什么 $80\,\mathrm{ms}$ 是表示时间粒度，而不是首包延迟？
+- 为什么“Talker 使用文本上下文”不等于“Talker 直接读取 Thinker 的高层文本 hidden state”？
+- 为什么 MTP 的名称不能证明所有 residual codebooks 一步并行生成？
+
+通用媒体表示、codec/RVQ 与预算由[第十五册](../../book-15-multimodal-generative-models/chapters/14-native-multimodal-token-budget.md)主讲；Qwen3-VL 的图像与视频细节由[第 92 章](92-qwen3-vl-interleaved-mrope-deepstack与视频时间戳.md)主讲；ARIA、不同 AuT 时间粒度及后续 Omni 结构由[第 93 章](93-qwen3.5-omni-aria-aut-timestamp与流式语音.md)主讲；异步 prefill、状态调度、并发和服务端验收由[第二十四册第 32 章](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)主讲。

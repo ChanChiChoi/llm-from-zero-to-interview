@@ -16,7 +16,7 @@
 
 后面的设计会从这些问题出发。读者可以先把 Agent 理解为“受控的工作流解释器”，再逐步看到模型的自主性应该放在哪些位置，以及哪些决策必须留在平台代码中。
 
-本章聚焦系统设计中的任务契约、状态、授权、执行和恢复。模型侧的工具使用、行动循环和计划拆解可延伸阅读[第十七册第二章](../../book-17-agent-tool-use/chapters/02-tool-use与function-calling.md)、[第三章](../../book-17-agent-tool-use/chapters/03-react与plan-act-observe.md)和[第四章](../../book-17-agent-tool-use/chapters/04-planning与task-decomposition.md)；runtime、权限沙箱、trace/replay 和长任务 checkpoint 的实现边界见[第二十册第二章](../../book-20-agent-harness-runtime/chapters/02-agent-runtime架构.md)、[第八章](../../book-20-agent-harness-runtime/chapters/08-权限模型与安全沙箱.md)、[第九章](../../book-20-agent-harness-runtime/chapters/09-trace日志回放与可观测性.md)和[第十七章](../../book-20-agent-harness-runtime/chapters/17-long-running-agent与checkpoint.md)；企业工具协议的完整系统设计见[第二十二册第十六章](../../book-22-tool-protocol-ecosystem/chapters/16-企业工具平台系统设计.md)。
+本章聚焦系统设计中的任务契约、状态、授权、执行和恢复。模型侧的工具使用、行动循环和计划拆解可延伸阅读[第十七册第二章](../../book-17-agent-tool-use/chapters/02-tool-use与function-calling.md)、[第三章](../../book-17-agent-tool-use/chapters/03-react与plan-act-observe.md)和[第四章](../../book-17-agent-tool-use/chapters/04-planning与task-decomposition.md)；runtime、权限沙箱、trace/replay 和长任务 checkpoint 的实现边界见[第二十册第二章](../../book-20-agent-harness-runtime/chapters/02-agent-runtime架构.md)、[第八章](../../book-20-agent-harness-runtime/chapters/08-权限模型与安全沙箱.md)、[第九章](../../book-20-agent-harness-runtime/chapters/09-trace日志回放与可观测性.md)和[第十七章](../../book-20-agent-harness-runtime/chapters/17-long-running-agent与checkpoint.md)；企业工具协议的完整系统设计见[第二十二册第16章：企业能力接入控制面](../../book-22-tool-protocol-ecosystem/chapters/16-企业能力接入控制面.md)。
 
 ## 6.0 Agent 到底增加了什么
 
@@ -197,7 +197,7 @@ Agent 请求则把外部动作放进循环：
 
 Model Context Protocol 等工具协议约定了客户端、服务器、工具、资源和提示模板之间的交互方式，降低了每个 Agent 都为工具发现和调用编写一套适配器的成本。协议可以描述工具名称、输入结构、返回结果和传输过程，这对生态互操作很有价值。
 
-MCP 的具体能力和消息边界应按使用的规范版本判断；例如 2026-07-28 版本定义了标准化的工具与资源交互，但协议兼容仍不等于业务授权。[MCP 规范](https://modelcontextprotocol.io/specification/2026-07-28)提供版本化的协议合同；本书的[MCP 基本概念](../../book-22-tool-protocol-ecosystem/chapters/18-mcp基本概念client-server-tools-resources-prompts.md)和[企业 MCP 工具平台设计](../../book-22-tool-protocol-ecosystem/chapters/48-设计一个企业mcp工具平台.md)继续展开协议与平台责任的分工。
+MCP 的具体能力和消息边界应按使用的规范版本判断；例如 2026-07-28 版本定义了标准化的工具与资源交互，但协议兼容仍不等于业务授权。[MCP 规范](https://modelcontextprotocol.io/specification/2026-07-28)提供版本化的协议合同；本书的[第二十二册第18章：MCP 角色、消息与无会话生命周期](../../book-22-tool-protocol-ecosystem/chapters/18-MCP角色消息与无会话生命周期.md)和[第二十二册第49章：MCP 企业能力平台系统设计](../../book-22-tool-protocol-ecosystem/chapters/49-MCP企业能力平台系统设计.md)继续展开协议与平台责任的分工。
 
 但协议本身不等于授权。一个 MCP server 能够声明“这里有删除文件工具”，不代表当前用户、当前租户或当前任务就有权执行它。协议层解决的是“如何发现和调用”，平台层仍然要解决：
 
@@ -218,7 +218,7 @@ MCP 的具体能力和消息边界应按使用的规范版本判断；例如 202
 
 ### 6.3.3 Agent 间协议的边界
 
-当多个 Agent 互相委托任务时，接收方不能只相信上游 Agent 传来的“用户已经授权”。委托请求要携带可验证的主体、原始任务范围、有效期和允许动作；接收方仍然根据自己的资源和策略重新授权。A2A 规范提供 Agent 间任务交换与能力声明的协议合同，但 Agent Card 或委托消息本身不代表业务权限已经通过校验。[A2A v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)；跨 Agent 身份与信任模型见[第二十二册第三十章](../../book-22-tool-protocol-ecosystem/chapters/30-跨agent权限身份审计和信任模型.md)。
+当多个 Agent 互相委托任务时，接收方不能只相信上游 Agent 传来的“用户已经授权”。委托请求要携带可验证的主体、原始任务范围、有效期和允许动作；接收方仍然根据自己的资源和策略重新授权。A2A 规范提供 Agent 间任务交换与能力声明的协议合同，但 Agent Card 或委托消息本身不代表业务权限已经通过校验。[A2A v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)；跨 Agent 身份与信任模型见[第二十二册第30章：A2A 身份、授权与信任边界](../../book-22-tool-protocol-ecosystem/chapters/30-A2A身份授权与信任边界.md)。
 
 委托链可以抽象为：
 
@@ -284,7 +284,7 @@ P_{\mathrm{policy}}
 
 PDP 的返回不能只有一个字符串。至少要有策略版本、命中的规则、资源范围、过期时间和需要的后续动作。这样审计人员才能解释为什么一次调用被允许或被拒绝。
 
-OpenID Foundation 的 AuthZEN Authorization API 1.0 为 PDP 与 PEP 交换授权请求和决定提供了标准接口，但不统一各组织内部的策略语言和风险阈值；AuthZEN 的访问申请/审批配置文件及 COAZ-MCP 绑定在 2026-11-03 仍是工作组草案，不能当作已普遍部署的互操作合同。[AuthZEN 1.0](https://openid.net/specs/authorization-api-1_0.html)、[AARP 草案](https://openid.github.io/authzen/authzen-access-request-approval-profile-1_0.html)、[COAZ-MCP 草案](https://openid.github.io/authzen/authzen-coaz-mcp-binding-1_0.html)。企业工具权限模型另见[第二十二册第十二章](../../book-22-tool-protocol-ecosystem/chapters/12-工具权限模型用户权限租户权限和工具权限.md)。
+OpenID Foundation 的 AuthZEN Authorization API 1.0 为 PDP 与 PEP 交换授权请求和决定提供了标准接口，但不统一各组织内部的策略语言和风险阈值；AuthZEN 的访问申请/审批配置文件及 COAZ-MCP 绑定在 2026-11-03 仍是工作组草案，不能当作已普遍部署的互操作合同。[AuthZEN 1.0](https://openid.net/specs/authorization-api-1_0.html)、[AARP 草案](https://openid.github.io/authzen/authzen-access-request-approval-profile-1_0.html)、[COAZ-MCP 草案](https://openid.github.io/authzen/authzen-coaz-mcp-binding-1_0.html)。企业工具权限模型另见[第二十二册第12章：工具身份与授权模型](../../book-22-tool-protocol-ecosystem/chapters/12-工具身份与授权模型.md)。
 
 ### 6.4.4 最小权限和短期凭证
 

@@ -1,19 +1,20 @@
 # 第十五章：FP4、MXFP4 与 NVFP4：四位浮点不是一个统一开关
 
-当模型规模、上下文长度和并发一起增长时，显存和内存带宽会越来越接近系统上限。
-INT4 已经证明低比特权重可以显著降低存储，但整数刻度在激活分布、异常值和矩阵
-计算路径上有自己的限制。于是，FP8、FP6、FP4 以及各种 block scaling 方案逐渐
-进入训练和推理系统。
+设想你接手一个推理服务：模型文件换成了标着“FP4”的版本，下载包确实小了，
+但线上 P99 没有下降，长上下文任务的答案还变差了。面试官问你“FP4 到底带来了
+什么”，只回答“每个权重从 16 位变成 4 位”还不够。你需要沿着一组权重往下查：
+它被编码成什么数、scale 放在哪里、engine 怎么读取、哪些矩阵乘真正走低精度，
+最后业务任务和峰值显存有没有改善。
 
-这组名词很容易造成误解：FP4 是一个位宽和浮点编码家族，MXFP4 是带有 microscaling
-组织的格式路线，NVFP4 是 NVIDIA 硬件和软件栈中的具体低精度路径。它们都可能使
-用 4 bit payload，却不一定使用相同的数值集合、scale 编码、block 大小、累加精度
-或 kernel。把它们都叫“4 bit 浮点”，只能说明故事的开头，不能说明部署行为。
+这组名词很容易造成误解：FP4 是 4 位浮点编码的统称，MXFP4 把 4 位数和共享
+scale 按 OCP 规范组织起来，NVFP4 则是 NVIDIA 软件和硬件栈中的具体 recipe。
+它们都可能有 4 bit payload，却不一定使用相同的码表、scale、block 大小、累加精度
+或 kernel。文件名里的“4 位”只是追查的起点。
 
-本章从数值表示开始，逐步解释 scale 和 metadata 为什么决定真实压缩率，为什么
-异常值会吞掉有效精度，权重/激活/KV 为什么必须分开量化，以及如何从格式定义走到
-kernel、runtime、评估和发布 manifest。涉及具体硬件时，正文会明确区分官方资料
-披露、软件模拟和目标 workload 实测，避免把某个版本的结果写成永久规律。
+本章按一次部署排查的顺序展开：先看一个数怎样落到 4 位码本，再把一组数的 scale
+和 metadata 记进账本；接着检查异常值、权重/激活/KV、kernel 和 runtime；最后用
+任务切片、性能数据与 manifest 决定是否上线。涉及具体硬件时，会标出资料对应的
+版本和条件；论文结果、教学模拟与目标 workload 实测各自回答不同问题，不能互相替代。
 
 第七章建立适用于多种压缩方法的通用评估框架；本章集中看 FP4 权重和激活的格式与
 执行路径。KV Cache 的 FP8 精度由[第十六章](16-fp8-kv-cache.md)主讲，原生 INT4
@@ -23,6 +24,12 @@ artifact 由[第十七章](17-native-int4与原生量化部署.md)主讲。训�
 ## 1. 为什么低比特浮点会成为一个独立问题
 
 ### 1.1 从 FP16、BF16 到 INT4
+
+先用一个只为比较格点而设的简化例子。原值是 $0.03$，共享 scale 取 $0.1$，
+归一化后是 $0.3$。对称 INT4 的整数格点会把 $0.3$ 舍入到 $0$；E2M1 的浮点码本
+在这一带有 $0$ 和 $0.5$ 两个候选，最近的是 $0.5$。乘回 scale 后，两个重构值分别
+是 $0$ 和 $0.05$。在这个点上，E2M1 的误差较小；换一组数据或 scale，结果可能相反。
+这个小例子只说明码点不一样，不代表 FP4 普遍比 INT4 准确。
 
 FP16 和 BF16 通常提供比整数更大的动态范围，适合激活和累加；INT8、INT4 则能以
 较低的存储和带宽成本保存权重。整数方案一般使用 scale 把浮点值映射到有限的整数
@@ -34,7 +41,7 @@ q_{i}=\mathrm{round}\left(\frac{x_{i}}{s}\right),
 \hat{x}_{i}=sq_{i}
 ~~~
 
-`x_i` 是原始值，`q_i` 是量化值，`s` 是 scale，`\hat{x}_i` 是反量化值。scale
+$x_i$ 是原始值，$q_i$ 是量化值，$s$ 是 scale，$\hat{x}_i$ 是反量化值。scale
 可以按 tensor、channel、group 或 block 设置。粒度越细，越能适应局部范围，但
 scale 元数据、读取和 kernel 复杂度也越高。
 
@@ -47,7 +54,12 @@ FP4 的动机是让低比特码保留某种浮点式的指数/尾数结构，而
 
 ### 1.2 “4 bit”只描述 payload
 
-一个量化 block 的存储不只有每个元素的 payload。可以写成近似账本：
+先把一个 128 元素的 block 记成账：每个元素用 4 bit payload，合计 $128\times4/8=64$
+字节；再加一个 16 bit scale 和一个 8 bit metadata，共 3 字节。总量是 67 字节，
+平均每个元素 $67\times8/128=4.1875$ bit。与只看 payload 的 4 bit 相比，额外账单是
+$24/128=0.1875$ bit/元素。
+
+一般可以用下面的近似账本估算一个 block：
 
 ~~~math
 M_{\mathrm{block}}
@@ -57,17 +69,20 @@ n\frac{b_{q}}{8}
 +\frac{b_{m}}{8}
 ~~~
 
-`n` 是 block 中元素数量，`b_q` 是每个元素的 payload bit 数，`b_s` 是 scale 的
-存储 bit 数，`b_m` 是额外 metadata 的 bit 数。FP4 只把 `b_q` 设为 4，并没有
-告诉我们 `n`、`b_s`、`b_m`、scale dtype、layout、累加 dtype 和未量化层。
+$n$ 是 block 中元素数量，$b_q$ 是每个元素的 payload bit 数，$b_s$ 是 scale 的
+存储 bit 数，$b_m$ 是额外 metadata 的 bit 数。FP4 只把 $b_q$ 设为 4，并没有
+告诉我们 $n$、$b_s$、$b_m$、scale dtype、layout、累加 dtype 和未量化层。
 
-例如每 128 个元素共享一个 16 bit scale 和一个 8 bit metadata，则平均每元素还
-要承担 $24/128=0.1875 \mathrm{bit}$ 的额外存储。block 很小时，metadata 占比更大；block
-很大时，scale 对异常值的适应能力更弱。
+这个例子也说明，平均位数要把 scale 和 metadata 一起摊回每个元素。block 很小时，
+metadata 占比更大；block 很大时，异常值影响的元素更多。
 
 ### 1.3 低比特系统至少有五个 dtype
 
-一个生产量化路径中，经常同时出现：
+实际服务里，量化通常不是把所有张量都改成同一种 dtype。一个常见配置可能是：
+权重 payload 为 FP4，scale 为 E4M3，矩阵乘累加为 BF16，KV Cache 为 FP8，输出 logits
+再回到 BF16。排查质量或显存问题时，要先确认每个环节实际用了什么精度。
+
+把这些环节拆开看，至少有：
 
 1. payload dtype：权重或激活在存储中使用的低比特格式；
 2. scale dtype：描述 block 动态范围的格式；
@@ -124,8 +139,10 @@ tensor 共享一个 scale 相比，局部 scale 减少了某个大值支配所�
 
 ### 2.3 NVFP4：硬件路径优先于名字
 
-NVIDIA Transformer Engine 2.20.2 的 [NVFP4 文档](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
-给出一种分层表示：E2M1 元素乘以
+沿着一个包含 16 个连续值的小组看：每个值先选 E2M1 码，组内再共用一个 E4M3
+scale，整张量还要共用一个 FP32 global scale。scale 不是“旁边的注释”，它参与
+每个值的还原。NVIDIA Transformer Engine 2.21.0 的 [NVFP4 文档](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
+给出这种分层表示：E2M1 元素乘以
 每 16 个连续元素共享的 E4M3 block scale，再乘以覆盖整个 tensor 的 FP32 global
 scale：
 
@@ -137,10 +154,10 @@ scale：
 E4M3 scale 的尾数位让它能表达非 2 的整数次幂的尺度；global scale 则把整张量先
 映射到 E4M3 与 E2M1 可覆盖的范围。这个设计增加了 scale 精度和每组 scale 数量，
 也需要保存 global scale。仅按一维分组计算，忽略 padding 与布局时为
-$4 + 8/16 + 32/N = 4.5 + 32/N \mathrm{bit}/\mathrm{element}$；这里 `N` 是 tensor 元素数，$32/N$
+$4 + 8/16 + 32/N = 4.5 + 32/N \mathrm{bit}/\mathrm{element}$；这里 $N$ 是 tensor 元素数，$32/N$
 来自一个 FP32 global scale 的摊销。
 
-NVFP4 同样不等于一套固定不变的权重 recipe。Transformer Engine 2.20.2 文档说明，
+NVFP4 同样不等于一套固定不变的权重 recipe。Transformer Engine 2.21.0 文档说明，
 其训练 recipe 默认对权重使用 16×16 的二维 scaling，对激活和梯度使用一维的
 16-element scaling；其他工具和部署 artifact 可能采用不同 layout。后文的
 $4.5 + 32/N$ 只计算一维分组的 scale 账本，不可直接当作所有 NVFP4 checkpoint 的
@@ -183,11 +200,16 @@ payload bit 数去和另一种格式的硬件吞吐比较。
 ### 2.5 从支持矩阵读出真实边界
 
 支持矩阵是部署决策中很有价值、但也很容易被误读的一类资料。以 NVIDIA Model
-Optimizer 在 2026-11-02 访问的 [Linux 支持矩阵](https://nvidia.github.io/Model-Optimizer/guides/0_support_matrix.html)为例，FP4 被列为 per-block 的 FP4
-权重与激活、Blackwell 及以后 GPU 的路径，部署栏列出 TensorRT 与 TensorRT-LLM。
-这些信息可以证明该文档快照公开声明存在一条支持路径，不能证明任意模型、任意矩阵
-形状或任意 KV 配置都能走同一条原生 kernel。该矩阵是滚动更新页面，应在选定软件
-release 后重新核对。
+Optimizer 于 2026-11-26 查看时的 [Linux 支持矩阵](https://nvidia.github.io/Model-Optimizer/guides/0_support_matrix.html)为例，FP4 被列为按 block
+量化的权重与激活，面向 Blackwell 及以后 GPU，部署栏列出 TensorRT 与 TensorRT-LLM。
+Transformer Engine 2.21.0 的[硬件支持矩阵](https://docs.nvidia.com/deeplearning/transformer-engine/support_matrix.html)
+则把 NVFP4 的完整 recipe 列在 compute capability 10.x；12.0 列为部分支持，并注明
+前向路径或关闭 RHT 与随机舍入后的训练路径。两张矩阵说的是各自软件栈公开的边界，
+并不代表所有模型、矩阵形状、KV 配置都能走相同的原生 kernel。
+
+把矩阵用于一次实际部署时，可以按顺序问三个问题：文档定义了什么格式；选定版本
+能否导出和加载目标 artifact；目标 GPU 和输入 shape 是否命中低精度 kernel。每一步
+都要对应实际证据，不能从支持列表直接跳到“线上会更快”。
 
 读矩阵时应把三种问题分开：
 
@@ -211,7 +233,12 @@ artifact，打印实际 dtype 和 kernel，运行覆盖目标 shape 的 warm-up�
 
 ### 3.1 从一个共享 scale 开始
 
-把张量分成 block `B_g`，每个 block 使用 scale `s_g` 和低比特码 `q_i`，教学化
+先看一组只有两个值的简化例子：原值是 $-0.6$ 和 $0.9$，共同 scale 取 $0.15$。
+除以 scale 后分别得到 $-4$ 和 $6$；E2M1 码本中正好有这两个值，乘回 scale 后
+可以还原成原值。真实 block 往往包含更多值，也通常不能做到全部精确还原；这个小例子
+只用来说明“同一组共享一个 scale，然后每个元素各自选码”这两步。
+
+把张量分成 block $B_g$，每个 block 使用 scale $s_g$ 和低比特码 $q_i$，教学化
 的量化与重构可以写成：
 
 ~~~math
@@ -270,6 +297,22 @@ E2M1 payload：scale 精度、block size 和量化算法都同时变化。
 
 ### 3.4 为什么适配 INT4 的方法不一定适配 MXFP4/NVFP4
 
+工程上不要先挑论文方法，先把问题分开：目标 artifact 是否按预期保存了码值和 scale；
+误差集中在哪些层或任务；目标 engine 的矩阵形状是否走了预期 kernel。确认是量化误差后，
+再比较最近码值、GPTQ 一类误差补偿、格式专属 scale 选择，或训练时恢复 scale。下面的
+论文可以帮助你提出候选方案，但它们的数字不能代替目标模型上的对照回放。
+
+先用一张表区分三条研究路线，避免把它们当成同一算法的排行榜：
+
+| 观察到的问题 | 候选方法改变什么 | 部署时先核对什么 |
+| --- | --- | --- |
+| 小 block 中的异常值让通用旋转或最近码值效果不稳定 | MR-GPTQ 把 Hadamard 旋转限制在 block 内，并结合 GPTQ 重构误差补偿 | 固定目标模型和任务，比较敏感层误差、任务切片与额外 kernel 成本 |
+| 某些元素靠近 FP4 最大码值时重构误差偏大 | Four Over Six 在每个 block 比较“最大值映射到 4 或 6”两种 scale | 检查误差度量、scale 规则和目标版本是否真的支持该 recipe |
+| MXFP4 的 E8M0 scale 只能选 2 的幂，尺度过粗 | OAS/MBS 调整有效 scale，并为较大 macro block 增加 scale 信息 | 确认它不是标准 OCP MXFP4 artifact，再测额外 metadata、GEMM 开销和任务质量 |
+
+这张表只帮助选实验方向，不替代原因定位：如果质量问题来自 kernel 回退、tokenizer 或
+数据模板，换量化算法不会修好它。
+
 一个自然的想法是先旋转权重或激活以削弱 outlier，再用最邻近格点量化。但旋转
 会改变数值在每个 block 中的分布；block size 较小、scale 又量化到离散格式时，
 “outlier 被摊平”不保证每个 block 的新 scale 更合适。[Egiazarian 等人的
@@ -292,18 +335,19 @@ baseline 与测试配置下的最高值，不是所有 FP4 负载的预测倍率
 不宜把所有 block 固定映射到 4。论文的 `[10,20,30,40]` 算例中，映射到 6 的候选重构
 为 `[9.75,19.5,26,39]`，MSE 为 $17.3125/4\approx 4.33$；映射到 4 时 scale 为 10，归一化
 码值 `[1,2,3,4]` 都可表示，重构误差为 0。这是候选选择机制的单 block 手算，不是模型
-质量或部署收益。论文实验认为按 MSE 选取整体表现较好；Transformer Engine 2.20.2 的
+质量或部署收益。论文实验认为按 MSE 选取整体表现较好；Transformer Engine 2.21.0 的
 接口默认误差度量却是 MAE，且默认未启用 4/6，两者设置不可混写。该版本文档列出的主要
 支持目标是 RL 和后训练量化，带 RHT 的预训练组合尚未实现；其 API 还为 4/6 默认使用 E4M3
 global scale 上界 256。以上均是版本化 recipe 声明，不证明其他 runtime 或目标模型的兼容
-和效果。[Four Over Six 论文（arXiv v1）](https://arxiv.org/abs/2512.02010v1)，[Transformer Engine 2.20.2 Common API](https://docs.nvidia.com/deeplearning/transformer-engine/api/common.html)。
+和效果。[Four Over Six 论文（arXiv v1）](https://arxiv.org/abs/2512.02010v1)，[Transformer Engine 2.21.0 环境变量文档](https://docs.nvidia.com/deeplearning/transformer-engine/envvars.html)。
 
-另一个针对 E8M0 尺度间隔的路线是 Overflow-Aware Scaling（OAS）与 Macro Block
-Scaling（MBS）。这篇 2026 年 1 月的 arXiv v1 在 1×16 局部块上把最大值映射到更靠近
-E2M1 饱和端的范围。例如归一化最大值从 3.3 加倍到 6.6，最近码由 3 变成 6，两者
-相对误差都是 $0.3/3.3\approx 9.1\%$；较小值同时获得约两倍的归一化动态范围，有机会从
-零码变成非零码。这是论文中归一化值的教学计算，不证明目标 artifact 的 scale 选择
-已经正确。
+另一个处理 E8M0 scale 误差的研究路线是 Overflow-Aware Scaling（OAS）与 Macro Block
+Scaling（MBS）。作者研究的是一种增强版 MXFP4：它借用 NVFP4 的 1×16 运算分组，
+但把局部 scale 限制为 2 的幂；因此它不是 OCP 原生 MXFP4 checkpoint 的同义词。
+OAS 在部分 block 中把最大值推到更靠近 E2M1 饱和端的范围。例如归一化最大值从
+3.3 加倍到 6.6，最近码由 3 变成 6，两者相对误差都是 $0.3/3.3\approx 9.1\%$；
+较小值同时获得约两倍的归一化动态范围，有机会从零码变成非零码。这是论文机制的
+手算，不证明目标 artifact 的 scale 选择已经正确。
 
 MBS 再将 8 个连续的 1×16 子块合成 1×128 macro block，为该 macro block 增加一个
 8-bit mantissa 因子；局部 E8M0 scale 继续承载 2 的幂指数。例如 $\alpha_{\mathrm{max}}=3.3$ 时，
@@ -316,9 +360,10 @@ MBS 再将 8 个连续的 1×16 子块合成 1×128 macro block，为该 macro b
 作者在 Llama 3.1-8B-Instruct 与 Qwen3-8B 六项任务的平均分分别报告 MBS-H 为
 66.50 和 70.84，NVFP4 为 67.02 和 71.48，差值是 0.52 和 0.64 个百分点。其方法
 同时量化权重与激活，使用 vLLM/LM Evaluation Harness、direct-cast 而未校准或重训；
-性能测量使用 CUTLASS 4.3.0、Blackwell SM100，作者报告不同 shape 的 prefill GEMM
-平均开销为 6.2%。这是特定实现和评测的结果，不等于标准 OCP MXFP4 的通用收益、
-目标 runtime 已支持或目标 workload 的端到端质量/速度保证。[OAS/MBS 论文（arXiv v1）](https://arxiv.org/abs/2603.08713)。复测时仍须固定同一模型、
+性能测量使用 CUTLASS 4.3.0、Blackwell SM100，prefill GEMM 平均开销为 6.2%。
+这是论文特定模型、变体、实现和评测的结果；作者在摘要中报告的“平均差距低于 1%”
+也只描述其下游任务集合。它不等于标准 OCP MXFP4 的通用收益、目标 runtime 已支持
+或目标 workload 的端到端质量/速度保证。[OAS/MBS 论文（ICML 2026）](https://proceedings.mlr.press/v306/chhugani26a.html)，[arXiv v1 方法细节](https://arxiv.org/abs/2603.08713v1)。复测时仍须固定同一模型、
 任务、运行时和 kernel。
 
 这并不和[统一量化评测](https://arxiv.org/abs/2507.17417)“对 INT4 有效的 rotation
@@ -363,6 +408,11 @@ KV 量化影响的是历史状态。权重误差通常在每个请求开始时�
 上下文长度、重用和 decode 累积影响远距离依赖。长文档检索、工具历史、代码上下文
 和引用任务都可能比普通短聊天更敏感。
 
+先看一个容易手算的量级：单条请求、单层、8192 个 token，使用 8 个 KV heads、
+每个 head 维度 128、每个缓存元素 2 字节时，K 和 V 合计约为
+$2\times8192\times8\times128\times2=32$ MiB。模型有多层或同时缓存多条请求时，
+再按层数和总活动 token 数累加。
+
 KV 的粗略显存公式为：
 
 ~~~math
@@ -371,7 +421,7 @@ M_{\mathrm{kv}}
 2N_{\mathrm{layer}}T_{\mathrm{active}}H_{\mathrm{kv}}D_{\mathrm{head}}b
 ~~~
 
-将 `b` 从 2 字节降到 1 字节可能减少状态存储，但真实收益还受 scale、block、
+将 $b$ 从 2 字节降到 1 字节可能减少状态存储，但真实收益还受 scale、block、
 对齐、读写和重建开销影响。KV 低精度必须单独测量长上下文、prefix reuse、抢占
 重算和多轮对话，不能从 FP4 权重的结果外推。
 
@@ -400,10 +450,22 @@ M_{\mathrm{kv}}
 
 ### 5.2 解包和 scale 读取的隐性成本
 
-如果硬件没有原生 FP4 matrix path，runtime 可能先把 payload 解包为 FP8、BF16 或
-FP16，再执行矩阵乘。此时显存文件可能变小，但每次请求都支付了解包、scale 读取
-和转换成本。即使有原生路径，不匹配的矩阵 shape、stride 或 group layout 也可能
-触发 fallback kernel。
+假设 FP4 checkpoint 只有 8 MiB，但 engine build/load 日志显示矩阵乘前会把权重展开为
+BF16，而且峰值显存多出一块临时 buffer：这时文件更小，并不表示 GPU 计算路径更省
+或更快。不同 runtime 可能在加载时先展开并长期保留，也可能在算子执行时按需解包；
+前者主要增加加载时间和常驻/峰值显存，后者会把解包、scale 读取和转换成本带到每次
+执行中。即使有原生路径，不匹配的矩阵 shape、stride 或 group layout 也可能触发
+fallback kernel。
+
+NVIDIA Model Optimizer 团队 2026 年公布的一个例子把这条路径讲得很具体：在
+Qwen3.6-35B-A3B、$4$ 张 GB200 和 vLLM endpoint 的报告设置里，权重使用 NVFP4、激活保留
+BF16 的 W4A16 有 $10/12$ 个测试 shape 慢于 BF16；团队把原因归到 BF16 激活触发
+Marlin 解包到 BF16 的回退，因而没有走 FP4 Tensor Core。把激活也量化的 W4A4 在
+$9/12$ 个 shape 上快于 BF16，个别 shape 最高为 $1.30$ 倍，但并发为 1 时三种 shape
+又只有 BF16 的约 $0.87$–$0.88$ 倍。这是 NVIDIA 针对单个模型、硬件和测试 shape 的报告，
+不是普遍倍率；它给出的排查顺序是先确认 activation dtype 和实际 kernel，再谈“FP4
+更快”。[Model Optimizer 的 W4A4/NVFP4 案例](https://nvidia.github.io/Model-Optimizer/announcements/20260916-qwen36-w4a4-qad.html)
+也报告了完整设置和评估边界。
 
 性能报告应记录实际执行路径：
 
@@ -490,9 +552,10 @@ PTQ 通常先从权重或校准样本计算每组 scale，再固定 scale 量化
 重构误差。MR-GPTQ 的例子说明，低 bit 格式需要把误差补偿步骤与 E2M1 码本、block
 scale 和变换方式一起设计，不能只更换量化器名称。
 
-还可以把 block scale 作为可训练参数。对一组权重 `w`，fake quantization 可写为
-`ŵ = s·Q(w/s)`；前向仍模拟 NVFP4 的低精度表示，反向通过 straight-through
-estimator (STE) 近似穿过离散的 round 操作。scale-only learning 固定权重、只优化
+还可以把 block scale 作为可训练参数。直观上，训练过程保留低精度的前向模拟，同时
+调整 scale 来减少这条量化路径造成的任务误差。对一组权重 $w$，fake quantization
+可简写为 $\hat{w}=s\cdot Q(w/s)$；反向通过 straight-through estimator (STE) 近似
+穿过离散的 round 操作。scale-only learning 固定权重、只优化
 scale；full parameter scale learning 则同时更新权重和 scale。训练完导出时把学到的
 scale 合并进量化 artifact，推理图不需要额外算子，但优化过程仍要做训练/蒸馏计算，
 所以它不是免训练的校准 PTQ。
@@ -510,6 +573,13 @@ W8A8 attention/Mamba cache` 配置中，PTQ 后用 scale-only QAD 能在部分�
 同一组结果既显示前两项的变化，也显示 Tau3 Banking 没有比 PTQ 恢复；它不能被概括
 成每个任务都获益。数据是发布方对一个模型与配置的报告，不是 NVFP4 普遍增益。
 Model Optimizer 当前说明还限定该实现只训练 NVFP4 per-block weight scales。
+
+另一份针对 Qwen3.6-35B-A3B 的 Model Optimizer 报告在 2026-10-21 更新后补充了输出行为：
+W4A4 NVFP4 经 500 轮 QAD 后，SciCode 平均回答长度比 BF16 增加 $91\%$，尽管 SciCode
+分数没有变化；达到 $131{,}000$ token 上限的子步骤为 $3.6\%$，BF16 基线为 $0.7\%$。
+这是该模型、recipe 和评测任务下的单一结果，但提醒部署对照也要看输出 token 数、
+到达长度上限的比例和停止行为，不能只看准确率或 benchmark 总分。[报告更新](https://nvidia.github.io/Model-Optimizer/announcements/20260916-qwen36-w4a4-qad.html)
+中的数字不能外推为所有 QAD 或 NVFP4 模型都会变长。
 
 ## 7. 评估：平均质量接近不等于可以上线
 
@@ -551,6 +621,9 @@ FP4 评估至少应覆盖：
 如果低精度 draft model 或 speculative path 与 target model 搭配，量化还可能改变
 候选 token 的接受率。可以把接受率写成：
 
+例如 draft 提出 10 个 token，target 接受 8 个，则接受率为 80%；还要继续观察为了
+补足被拒绝 token，target 多做了多少计算，以及整段生成是否更快。
+
 ~~~math
 \alpha
 =
@@ -566,18 +639,21 @@ TPOT、完整生成质量和失败切片，不能沿用 BF16 draft 的旧数据�
 
 ### 8.1 异常值例子
 
-考虑 16 个元素组成的 block，其中 15 个值在 `[-1,1]`，另一个值为 `20`。如果
-scale 使用最大绝对值，普通值被除以 20，落在 `[-0.05,0.05]`。把 block 拆成
-两个 8 元素 block，或把异常 channel 保留为更高精度，通常能给普通值更多有效格点，
-但会增加 scale 和 kernel 操作。
-
-这个例子不是某个 FP4 码表的完整模拟，而是帮助读者理解 block scale 的方向性。
-真正的误差还依赖 payload codebook、rounding、scale dtype、累加和模型层的位置。
+仍沿用“15 个普通值加一个 20”的 16 元素 block。用 E2M1 最大幅值 6 做简化缩放，
+共享 scale 约为 $20/6=3.33$。如果普通值里有 $0.9$，归一化后约为 $0.27$，最近的
+E2M1 码是 $0.5$，乘回 scale 后约为 $1.67$。一个 outlier 因而能明显拉大同组普通值
+的误差。若 $0.9$ 单独落在没有 outlier 的 block，它自己的 scale 可以是 $0.9/6$，
+更接近原值。实际误差还取决于分组位置、scale 舍入、累加路径和所在模型层。
 
 ### 8.2 存储例子
 
-设线性层有 $N=4096\times 4096$ 个权重，FP16 每元素 2 字节，FP4 payload 每元素 0.5
-字节；每 128 个权重共享一个 2 字节 scale，并有 1 字节 metadata，则：
+设线性层有 $N=4096\times 4096=16,777,216$ 个权重。FP4 payload 每元素 0.5 字节，
+所以 payload 共约 8 MiB；按每 128 个权重一组，共有 131,072 组。每组再加一个
+2 字节 scale 和一个 1 字节 metadata，合计约 0.375 MiB，因此总账约 8.375 MiB。
+同一层若每个权重用 2 字节 FP16，约为 32 MiB，压缩比约为 $32/8.375\approx3.82$。
+这比只拿 2 除以 0.5 得出 4 倍更接近实际账面。
+
+把上述分项写成按字节计的公式就是：
 
 ~~~math
 M_{\mathrm{fp4}}
@@ -585,10 +661,6 @@ M_{\mathrm{fp4}}
 N\times0.5
 +\frac{N}{128}\times(2+1)
 ~~~
-
-$N=16,777,216$ 时，payload 约 8 MiB，scale 和 metadata 约 0.375 MiB，总量约
-8.375 MiB；FP16 权重约 32 MiB。压缩比约为 `3.82`，不是简单把 2 字节除以 0.5
-就声称有 4 倍真实压缩。
 
 如果 runtime 还需要 FP16 workspace，峰值显存要再加解包缓冲、激活、通信副本和
 allocator 余量。容量规划使用峰值，不使用模型文件大小替代运行时账本。
@@ -611,7 +683,7 @@ engine workspace 或 KV。特别是 Transformer Engine 的 NVFP4 二维权重 sc
 下面的代码使用 E2M1 的离散码值和未量化的 Python 浮点 block scale，演示 block size、scale metadata、
 异常值和存储估算的关系。它不是 MXFP4 或 NVFP4 的硬件实现，也不能用来证明任何
 GPU 的 kernel 性能；它的价值是让读者看到“payload、scale 和 metadata 必须一起算”。
-代码状态：**静态审阅，未运行（2026-11-02）**。仅依赖 Python 标准库；保存为
+代码状态：**静态审阅，未运行（2026-11-26）**。仅依赖 Python 标准库；保存为
 `fp4_block_demo.py` 后可用 `python3 fp4_block_demo.py` 运行。本例按 E2M1 最大幅值 6
 设置 `scale=max(abs(block))/6`，并手算下方预期输出。Python `min` 遇到等距码值时按
 tuple 顺序取第一个，不实现 OCP 的 ties-to-even；本例输入没有等距情形。
@@ -928,10 +1000,12 @@ layout、累加和吞吐。软件模拟应明确标注“教学/离线近似”�
 2. Hugging Face Transformers 量化总览和量化选择文档用于确认 Transformers 生态中
    的配置与加载边界；页面是否列出某格式不等于所有 serving engine 都支持。
 3. [NVIDIA Transformer Engine NVFP4 文档](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
-   当前页面标为 2.20.2；其中 1D scaling、global scale 和 2D weight scaling 是该文档
-   所指 recipe，不应自动推广到所有 NVFP4 artifact。
+   当前页面标为 2.21.0（2026-11-26 查看）；它描述的 E4M3 block scale、FP32 global
+   scale 和二维权重 scaling 是该版本 recipe，不应自动推广到所有 NVFP4 artifact。
+   [硬件支持矩阵](https://docs.nvidia.com/deeplearning/transformer-engine/support_matrix.html)
+   还区分 compute capability 10.x 的完整 recipe 与 12.0 的部分支持。
 4. [NVIDIA Model Optimizer 支持矩阵](https://nvidia.github.io/Model-Optimizer/guides/0_support_matrix.html)
-   于 2026-11-02 访问，列出 Linux FP4 per-block weights/activations 与 Blackwell+、
+   于 2026-11-26 访问，列出 Linux FP4 per-block weights/activations 与 Blackwell+、
    TensorRT/TensorRT-LLM 部署路径；它是会滚动变化的软件兼容声明，不是目标 workload
    的 native-kernel 或性能实测。
 5. [A Comprehensive Evaluation on Quantization Techniques for LLMs](https://arxiv.org/abs/2507.17417)
@@ -945,10 +1019,19 @@ layout、累加和吞吐。软件模拟应明确标注“教学/离线近似”�
 7. [Scale Learning: Training NVFP4 Block Scales to Recover Accuracy](https://nvidia.github.io/Model-Optimizer/announcements/20260916-scale-learning.html)
    解释冻结权重只训 scale 与联合更新权重/scale 的区别；数字是 Model Optimizer 团队
    在 Nemotron 3.5 Lightning 配置上的报告，当前实现范围有限，不能代表所有模型。
-8. GPTQ、AWQ、SmoothQuant 和 FP8 论文用于理解 PTQ、activation outlier、权重重构
-   和低精度训练/推理的研究谱系；论文 benchmark 不能替代生产回放。
-9. 本章 Python 示例使用 E2M1 码值，但使用未量化浮点 scale 和通用 metadata 账本，
-   不实现 MXFP4/NVFP4 的完整格式或硬件路径，也不提供性能承诺。
+8. [Unveiling the Potential of Quantization with MXFP4](https://proceedings.mlr.press/v306/chhugani26a.html)
+   是 OAS/MBS 的 ICML 2026 论文；文中的增强版 MXFP4 使用 1×16 局部组和 1×128
+   macro block，和 OCP 原生 MXFP4 的 1×32 block 不是同一个 artifact 格式。
+   论文的精度与 kernel 结果绑定所测模型、Blackwell SM100、CUTLASS 版本和 workload。
+9. [Transformer Engine 2.21.0 环境变量文档](https://docs.nvidia.com/deeplearning/transformer-engine/envvars.html)
+   说明 NVFP4 4over6 默认关闭，候选误差默认按 MAE 比较，默认使用 E4M3 global
+   scale 上界 256；文档将当前支持范围描述为 RL 和后训练场景，带 RHT 的预训练路径
+   尚未实现。环境变量与默认值随版本变化。
+10. GPTQ、AWQ、SmoothQuant 和 FP8 论文用于理解 PTQ、activation outlier、权重重构
+    和低精度训练/推理的研究谱系；论文 benchmark 不能替代生产回放。
+11. 本章 Python 示例使用 E2M1 码值，但使用未量化浮点 scale 和通用 metadata 账本，
+    不实现 MXFP4/NVFP4 的完整格式或硬件路径，也不提供性能承诺。
+12. [Model Optimizer：Recovering W4A4 NVFP4 Accuracy with Quantization-Aware Distillation](https://nvidia.github.io/Model-Optimizer/announcements/20260916-qwen36-w4a4-qad.html)（2026-09-16，2026-10-21 更新）：NVIDIA 报告 Qwen3.6-35B-A3B 的 vLLM/GB200 对照，包含 W4A16 的 BF16 解包回退、W4A4 吞吐与 QAD 输出长度/停止行为；数字绑定其模型、硬件、shape、并发和评测。
 
 延伸阅读：
 
@@ -964,7 +1047,8 @@ layout、累加和吞吐。软件模拟应明确标注“教学/离线近似”�
 10. [AWQ](https://arxiv.org/abs/2306.00978)：activation-aware weight quantization 研究入口。
 11. [SmoothQuant](https://arxiv.org/abs/2211.10438)：通过平滑激活异常值进行 W8A8 量化的研究入口。
 12. [FP8-LM](https://arxiv.org/abs/2310.18313)：低精度浮点训练和推理的研究背景；不等同于 FP4 部署证明。
-13. [Four Over Six](https://arxiv.org/abs/2512.02010v1) 与 [Transformer Engine 2.20.2 Common API](https://docs.nvidia.com/deeplearning/transformer-engine/api/common.html)：核对 NVFP4 双 scale 候选、误差度量和当前 recipe 边界；论文结果与接口默认值分别理解。
+13. [Four Over Six](https://arxiv.org/abs/2512.02010v1) 与 [Transformer Engine 2.21.0 环境变量](https://docs.nvidia.com/deeplearning/transformer-engine/envvars.html)：核对 NVFP4 双 scale 候选、误差度量和当前 recipe 边界；论文结果与接口默认值分别理解。
+14. [OAS/MBS 的 arXiv v1](https://arxiv.org/abs/2603.08713v1)：查看宏 block 计算、kernel 实现与表格细节；用于解释方法的细节时，应和 ICML 2026 正式论文及其评测边界一起读。
 
 ## 14. 本章小结
 
@@ -986,3 +1070,8 @@ FP4、MXFP4 和 NVFP4 的共同点是降低低精度 payload 的存储或计算�
 
 当读者看到“FP4 显存减少、速度提升、质量接近 BF16”时，能够继续追问分母、硬件、
 block、scale、累加、fallback 和任务切片，才真正理解了四位浮点的工程含义。
+
+面试中可以这样概括判断过程：“我不会只根据 FP4 文件名推断服务收益。我会先确认
+payload、scale、量化对象和目标 runtime 版本，再检查代表性 shape 是否命中预期 kernel。
+随后用同一批请求比较真实文件与峰值显存、TTFT/TPOT、P99、fallback 和任务切片。只有
+质量门槛通过、目标路径确实执行，而且端到端指标改善，才会把收益写进上线结论。”

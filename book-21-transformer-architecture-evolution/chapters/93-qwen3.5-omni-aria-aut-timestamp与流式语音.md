@@ -1,113 +1,176 @@
 # 第 93 章 Qwen3.5-Omni：ARIA、AuT 时间粒度与流式语音
 
-> 核验日期：2026-09-24。锚点来自 Artificial Analysis 已有的 Qwen3.5-Omni-Plus/Flash 条目；DataCurve 当前快照没有精确 Omni Agent 行。核心技术证据来自 Qwen Team 的 [Qwen3.5-Omni Technical Report](https://arxiv.org/abs/2604.15804v2)，服务合同来自 [Alibaba Cloud Model Studio](https://help.aliyun.com/zh/model-studio/user-guide/qwen-omni)。论文中的性能、训练规模和 benchmark 均按发布方口径描述。
+本章固定讨论 Qwen Team 于 2026 年 4 月发布的《Qwen3.5-Omni Technical Report》v2。读者已理解 Transformer、token 和基本多模态输入；读完应能沿一段音视频输入说清楚表示如何进入 Thinker、时间戳和位置编码分别提供什么、Talker 怎样把文本条件转成可流式解码的语音码。
 
-与前代 [Qwen3-Omni（第 91 章）](91-qwen3-omni-thinker-talker-aut与流式多模态.md) 分开：本代 AuT 是 6.25 Hz/约 160 ms，前代报告的 12.5 Hz/约 80 ms 和首包数字不能移植到本代。
+先建立两个容易混淆的边界。第一，Qwen3.5-Omni 的 AuT 输出率是 6.25 Hz，约每 160 ms 一个表示位置；第 91 章中的 Qwen3-Omni v1 则报告 12.5 Hz、约 80 ms。它们是不同版本的编码粒度，不是模型首包或用户听到首音的等待时间。第二，ARIA 管文本 token 与语音 token 的交错，MTP 管当前语音帧的残差码本，Code2Wav 把码本表示解成波形；三者作用在不同对象上。[Qwen3.5-Omni 技术报告 v2](https://arxiv.org/html/2604.15804v2) 是本章的主要结构依据，研究范围与证据边界见[来源记录](../../research/model-update-2026-09/qwen3.5-omni-source-notes.md)。
 
-## 93.1 先把模型身份和接口口径分开
+## 93.1 Hybrid MoE Thinker 与 Talker：共享主干中的不同职责
 
-Artificial Analysis 有 Plus、Flash 两个榜单配置。本章把它们视作同一 Omni 家族的服务/规模变体，而不是因两个 slug 就计成两个独立基础模型。Plus 页面当时列出 256K context、Intelligence Index `20.3839890713777`、输出速度 `84.6202668152731 tokens/s` 和 `$0.40/$4.80` input/output 等第三方/provider 字段；这些不是 Qwen 官方参数表，也不是统一硬件的延迟对比。DataCurve 没有精确 `mini_swe_agent_qwen3_5_omni_*` 行，不能迁移其他 Qwen 的 Agent 成绩。
+可以把整体架构看成输入理解和语音生成两条相接的模型内路径。Thinker 接收文本、音频、图像和视频的表示，负责多模态理解与文本生成；Talker 根据文本内容及对话中的多模态上下文生成语音。报告称两者都采用 Hybrid Mixture-of-Experts（MoE）架构，但没有在 Omni 专题中公开足以还原每一层布局和专家路由的完整细节。[技术报告 §2.1](https://arxiv.org/html/2604.15804v2)
 
-Model Studio 当前语音生成示例使用托管 API ID `qwen3.5-omni-plus`，且要求 `stream=True`；文档称 Plus/Flash 支持 custom voice，但 snapshot version 不支持。托管 API 名称和榜单 slug 属不同命名空间；服务示例不能证明相同权重、内部模块或本地 runtime 可用。
+### 93.1.1 多模态输入怎样形成 Thinker 可处理的表示
 
-## 93.2 Thinker-Talker：理解与语音生成协同但分工不同
+Thinker 接收的不是一条未经处理的原始媒体流。文本先由 tokenizer 转成文本 token；音频通过 AuT 编码成音频表示；图像和视频帧通过视觉编码器形成视觉表示。不同输入先保留各自的模态结构，再以统一的多模态上下文供 Thinker 处理。
 
-Qwen3.5-Omni 延续 Thinker-Talker，但 Thinker 和 Talker 都采用 Hybrid MoE Transformer：
+这一步要分清“表示”与“位置”。AuT 或视觉编码器产生的特征承载输入内容；TM-RoPE 和显式时间戳提供时间、空间或可读时码线索。位置线索有助于组织内容，不能代替音频识别或画面理解。通用媒体预处理与 token 预算由第十五册展开。
 
-```text
-text / image / audio / video
-             |
-             v
- Thinker (Hybrid MoE): multimodal understanding + text stream
-             |
-   multimodal context + current-turn text
-             |
-             v
- Talker (Hybrid MoE): RVQ speech tokens
-       -> MTP residual codebooks
-       -> causal streaming codec
-       -> waveform packets
-```
+### 93.1.2 Thinker 与 Talker 在理解和语音生成间怎样交接
 
-Thinker 不只是把语音转成文本后交给一个无状态 TTS：报告描述的 Talker 会读多模态上下文和当前轮文本流，生成与对话语境相关的语音。系统要分开维护 Thinker 的上下文/文本、Talker 多码本状态、声码器 chunk 与播放器 packet；论文结构图不等于已经验证了工具、安全或 verifier 接口。
+Thinker 负责多模态理解并生成文本。Talker 根据文本回答、历史文本和多模态上下文生成语音；报告还说明当前轮的流式文本会参与语音生成。这样，Talker 的任务不是脱离对话语境地把一段完整文本机械转换成声音，韵律、响度等声学属性可以受到上下文条件影响。[技术报告 §2.1、§2.4](https://arxiv.org/html/2604.15804v2)
 
-Thinker 的文本输入使用 Qwen3.5 tokenizer：报告称其为 byte-level BPE、词表由 150K 扩为 250K，并在多数语言上带来 10–60% 的编码/解码效率提升。这是论文引用的 tokenizer 级主张，不意味着所有任务的上下文 token 都按相同比例减少，也不是 Omni 独有模块的独立复现。
+报告把这些条件写作文本输出、历史文本 token、多模态表示和当前轮流式文本。正文沿用这个功能层次，不把它们混成单一种类的 hidden state，也不猜测未披露的完整张量接口。后文的 ARIA 进一步说明，文本内容与语音码如何被组织到同一条生成序列。
 
-报告还称 Gated Delta Net（GDN）有助于长音视频序列建模并降低 KV I/O。没有完整层布局与目标硬件实测时，不要据此断言具体 KV 节省比例、吞吐或并发上限。
+### 93.1.3 两个 Hybrid MoE 主干有哪些公开结构边界
 
-## 93.3 AuT：6.25 Hz 不是“160 ms 出声”
+报告明确称 Thinker 和 Talker 都采用 Hybrid MoE Transformer，并将这种设计与长序列处理联系起来。对本章而言，可确认的是两个子模型各自的架构类别和职责；仅凭“Hybrid”一词，无法还原具体注意力层与 MoE 层的排列、专家数、路由 top-k 或所有层的共享关系。
 
-Qwen3.5-Omni 的 Audio Transformer（AuT）从零训练，使用 4 个 Conv2D 块将输入特征下采样 16 倍，输出频率约 `6.25 Hz`：
+报告有关效率的描述是作者对设计作用的说明。实际计算、内存和服务吞吐还受模型版本、硬件与实现影响，需要独立测量；这些运行时账目由第六册和第二十四册处理。
 
-```text
-1 / 6.25 seconds = 0.16 seconds per encoded time step
-```
+## 93.2 AuT：从音频特征到每 160 ms 一个表示位置
 
-报告称 AuT 使用约 4,000 万小时、由 Qwen3-ASR 生成的 audio-text pairs，覆盖 20 多种语言；动态 attention window 同时考虑实时 prefill cache 与离线理解。160 ms 是编码后时间粒度，不是端到端语音响应时间。真实首包路径还包括音频预处理、encoder chunk、排队、Thinker prefill、Talker 首个可播放 chunk、codec 解码、传输和播放缓冲。
+输入音频需要从密集的波形样本变成较短的特征序列，Thinker 才能在有限上下文中处理它。Qwen3.5-Omni 的 Audio Transformer（AuT）从 filter-bank 特征出发，经卷积下采样后进入 self-attention 编码。技术报告给出的输出率是每秒约 6.25 个表示位置，也就是平均每个位置对应约 160 ms 的原始音频时间。[技术报告 §2.2](https://arxiv.org/html/2604.15804v2)
 
-## 93.4 显式 timestamp 与 TM-RoPE：表示坐标之外再给模型时间码
+### 93.2.1 波形特征如何进入 AuT 编码器
 
-模型继续保留 temporal/height/width 的 TM-RoPE。报告指出，长视频以绝对时间构造位置 ID 会令 patch temporal ID 变得稀疏；按 fps 均匀构造海量训练样本又有数据成本。Qwen3.5-Omni 因此在视频/音视频 patch 前加入秒数格式的文本时间戳，并在音频序列中随机插入 timestamp。
+从输入方向看，音频波形先经过特征提取，成为 filter-bank 特征；AuT 编码器再把这组特征映射为供多模态理解使用的表示。报告称 Qwen3.5-Omni 的 AuT 是从头训练的 Transformer 音频编码器，并使用 self-attention 层形成输出序列。
 
-音频时间 ID 约每 160 ms 一格；视频依据实际 timestamp 动态映射到相同分辨率。于是模型同时拥有：
+这里的 AuT 是输入侧理解模块。它产生的音频特征进入 Thinker；稍后生成语音的 RVQ codec 和 Code2Wav 位于输出侧，方向与职责都不同。通用音频前处理由第十五册承担。
 
-- RoPE 的相对时序/空间结构；
-- 供跨模态对齐的统一时间粒度；
-- 可被语言模型读取的显式秒数锚点。
+### 93.2.2 四个 Conv2D 块怎样把时间序列压到 6.25 Hz
 
-面试时可以说它降低了长视频绝对 position ID 过稀对建模的压力，但不能说它“保证了视频检索”。动态抽帧、VFR、音画偏移、缺帧、重复帧和 chunk replay 仍要作为输入契约评测。
+报告描述 AuT 将 filter-bank 特征送过四个 Conv2D 块，合计做 16 倍下采样，再交给 self-attention 层，最终产生 6.25 Hz 的音频表示。下采样的作用是缩短后续序列：输入音频持续数秒时，Thinker 接收到的是按时间排列的一组表示位置，而不是每一个波形采样点。
 
-## 93.5 ARIA：让文本和 speech token 共享一个自适应序列
+例如，一段 2.4 秒音频按报告的标称速率估算约对应 15 个表示位置。这个数只用于建立时间粒度直觉；实际边界、padding 和输入处理可能影响精确帧数。报告没有给出每个 Conv2D 块的 stride 与 padding 组合，不能仅凭总下采样倍数补写它们。
 
-**ARIA = Adaptive Rate Interleave Alignment。** 传统双通道生成分别推进 text 和 speech，文本 tokenizer 与 speech tokenizer 的 tokenization rate 不均衡时容易发生不同步。固定交错频率也难适应不同语言。ARIA 将二者并入单条 interleaved stream，并对生成前缀施加约束：
+### 93.2.3 动态 attention window、160 ms 粒度与前代差异
 
-> 任一生成前缀中累计的 speech:text token 比率，不得超过该样本级的全局比率。
+报告还介绍动态 attention window 训练机制，用来兼顾实时 prefill cache 处理和离线音频理解。公开报告没有给出完整的窗口日程，因此本章只说明它面向两类使用形态，不把某个具体窗口配置写成已披露的模型常数。
 
-这不是固定的“每 N 个文字 token 插入一个语音 token”，也不是 MFA 离线强制对齐；它是依据样本级速率上限约束逐步生成。作者将目标关联到跨语言对齐、减少漏词/错读/数字歧义和流式同步开销。公开报告没有给出足以独立复现的完整 loss、各语言 ratio 分布或全部消融，因此面试中把原理与效果声明分开。
+与第 91 章的 Qwen3-Omni v1 相比，本版 AuT 的标称表示率从 12.5 Hz（约 80 ms 一个位置）变为 6.25 Hz（约 160 ms 一个位置）。比较的是表示序列的时间粒度。首包还要经过输入分块、Thinker 处理、Talker 生成和 codec 解码；它不会由 AuT 的一个表示位置时长直接决定。
 
-还要分清两个层次：ARIA 解决 text/speech 两类 token 的相对调度；MTP 预测当前 RVQ 帧的 residual codebooks；因果 codec 再把 codes 解码为 waveform。不能把 MTP 的并行化直接当成用户端首包收益。
+## 93.3 TM-RoPE 与显式时间戳：两种可共同使用的时间线索
 
-## 93.6 三阶段训练与多轮交互后训练
+长视频的输入位置若只随着真实绝对时间不断增大，视觉 patch 可能获得很稀疏的 temporal ID。Qwen3.5-Omni 保留 TM-RoPE，并为视频或音视频 temporal patch 加入可读的秒数文本时间戳；音频序列则按随机间隔插入时间戳。位置编码和显式文本时间码共同帮助模型组织时间信息，但承担的表示工作并不相同。[技术报告 §2.3](https://arxiv.org/html/2604.15804v2)
 
-预训练流程可概括为：
+### 93.3.1 长视频绝对 temporal ID 的稀疏问题
 
-```text
-S1: freeze LLM; align audio / vision encoders and adapters
-  -> S2: ~4T mixed multimodal tokens, sequence length 32,768
-  -> S3: sequence length 262,144 + more long audio/video
-```
+TM-RoPE 使用 temporal、height、width 等位置坐标，把多模态表示放到有先后和空间布局的序列中。报告指出，直接用长视频的绝对时间构造 temporal position ID，会让视觉 patch 的位置编号变得过稀，不利于长程时间建模。若再依赖不同帧率下大量均匀采样的视频训练数据，数据构造成本也会增加。
 
-报告列出的 S2 模态数字是 text `0.92T`、audio `1.99T`、image `0.95T`、video `0.14T`、video-audio `0.29T`，简单相加约 `4.29T`；原文称约 4T。应照录为报告的近似/分类口径，不猜各项是否重叠或采用了不同去重方法。
+显式时间戳针对的是可读 timecode 的学习方式：模型不必只从非常稀疏的位置编号里还原绝对秒数。报告提出这项设计用于改善长上下文中的时间感知；具体提升幅度不能从架构描述单独推出。
 
-后训练有两条任务主线：
+### 93.3.2 秒数文本怎样附加到视频与音视频 temporal patch
 
-1. **Thinker**：专家教师蒸馏；对音频 query 做 on-policy distillation，以同一 paired query 的文本条件高质量回答作为 target；再以多轮 interaction-aligned RL 改善语言切换、persona 稳定性和长对话指令遵循。
-2. **Talker**：多语言语音与多模态上下文训练、高质量长上下文 CPT、DPO、规则奖励 + GSPO、speaker fine-tuning。
+技术报告在每个 video 或 audio-video temporal patch 前加入格式化的秒数文本，例如合成片段中的“1.2 seconds”。这是文本序列中的时间锚点，模型可像读取其他文本 token 一样处理它。对于音频，报告另称会以随机间隔插入 timestamp，让音频时间线也能提供显式线索。
 
-论文摘要提到超过 1 亿小时音视频数据；AuT 的 4,000 万小时和 Talker 的 2,000 万小时以上是不同训练环节/数据口径，不能相加成新的总时长。完整数据清洗、去重、loss 权重和 reward 配置仍未公开。
+所以，位置编码回答“这个表示在结构化序列中的位置关系如何组织”，秒数文本回答“输入片段标出的绝对时间码是什么”。它们可以互补；显式字符串并不提供帧检索功能，也无法修复抽帧错误或丢失的画面。
 
-## 93.7 报告延迟、托管 API 和生产验收不能混为一谈
+### 93.3.3 音频 160 ms 时间位置与按真实时刻调整的视频位置
 
-作者称 Plus 在 215 项音频/音视频任务和子任务上取得结果，并报告超过 10 小时音频理解、400 秒 720p/1 FPS 视频。内部 vLLM + `torch.compile` / CUDA Graph 的首包表在并发 1 时为：
+报告给音频 temporal ID 设定每 160 ms 一个位置。视频则根据每帧实际 timestamp 动态调整 temporal ID，使时间位置保持在同一 160 ms 分辨率上；height 和 width 位置沿用静态图像的空间坐标组织。
 
-| 变体 | audio input | video input | 来源边界 |
-|---|---:|---:|---|
-| Flash | 235 ms | 426 ms | 报告中的作者部署/理论测量 |
-| Plus | 435 ms | 651 ms | 资源配置与 Flash 不同，非严格横向对照 |
+这让音频表示和视频帧能引用一条共同的时间轴。它不等于模型使用固定帧率采样：报告明确将视频帧按动态帧率采样，并按真实 timestamp 调整位置。本章不推导一个未披露的“毫秒除以 160 再取整”通用公式。
 
-它们不是线上 p50/p99、也不是本机结果。端到端至少还要记录媒体上传与解码、queue、首个文本 token、首个可播放音频 chunk、codec、网络、播放器缓冲、并发数和失败恢复。
+### 93.3.4 多模态位置编号连续化及其含义边界
 
-Model Studio 文档示例能确认托管接口要求 `stream=True`，不能确认隐藏权重、内部 ARIA 状态或目标硬件。论文里的输入时长能力也不能直接代替 API 按请求类型定义的文件和时长限额。没有真实 API key / endpoint probe 时，response model、音质、latency 和恢复行为都保持 `unverified`。
+报告还规定不同模态的位置编号连续衔接：后续模态从前一模态最大位置 ID 加一开始。连续化用于避免多模态序列的位置编号冲突；真实时间位置仍由相应 temporal ID 和显式时间戳表达。
 
-## 93.8 面试题与常见误区
+这几类数字不能互换：序列位置编号表示多模态输入怎样接续，temporal ID 提供模型内部的位置线索，秒数文本则是可读的时间锚点。报告没有公开所有视频预处理变体共用的时间戳到 ID 映射公式，书写或复现时应把这一项留作未知。
 
-| 问题 | 回答抓手 |
-|---|---|
-| ARIA 解决什么？ | 语言间 text/speech token rate 不匹配；把两通道合成单流，用样本级全局 ratio 给任意前缀设上限。 |
-| 为什么 TM-RoPE 外还要文本 timestamp？ | 缓解长视频绝对 temporal ID 稀疏，给音视频对齐显式、可读的秒级锚点；不保证检索准确。 |
-| 6.25 Hz 等于 160 ms 延迟吗？ | 否，只是 encoder token 的时间粒度；首包还要走 Thinker、Talker、codec、传输和播放器。 |
-| 4,000 万、2,000 万、1 亿小时能否相加？ | 不能；它们描述 AuT pairs、Talker 多语言语音和报告总体音视频数据的不同阶段/口径，可能有重叠。 |
-| MTP 是 ARIA 吗？ | 不是。ARIA 调度 text/speech token；MTP 预测同一 RVQ frame 的 residual codebooks；codec 负责 waveform。 |
-| Plus/Flash 首包差异说明 Flash 更快吗？ | 不能仅凭论文表下此结论；作者说明资源配置和并行策略不同，且不是独立同硬件对照。 |
+## 93.4 ARIA：以样本级全局比例约束交错语音
 
-更完整的 source ledger、数据口径和未验证项见 [`qwen3.5-omni-source-notes.md`](../../research/model-update-2026-09/qwen3.5-omni-source-notes.md)。
+Talker 同时生成文本与语音时，两类 token 的推进速率不相同。一个文本 token 覆盖的语言内容长度会变化，而语音 codec 可能需要多个 speech token 表示相应的声音。若两路按固定节拍机械同步，语言和内容长度变化时就容易出现流式不协调。
+
+ARIA（Adaptive Rate Interleave Alignment）把传统双通道生成改写成单条文本/语音交错序列，并对生成前缀设定样本级的累计速率上限。报告将这种机制与固定交错率和 MFA-derived alignment 区分开来。[技术报告 §2.4、§2.5](https://arxiv.org/html/2604.15804v2)
+
+### 93.4.1 文本 token 与 speech token 为什么不能机械一对一推进
+
+文本 token 与语音 codec token 的计数不代表同一单位的信息量。不同语言、不同发音和不同文本片段，可能需要不同数量的语音 token 才能表达。若系统假设每读出一个文本 token 就固定生成同样数量的语音 token，文本和语音的自然节奏就可能失配。
+
+ARIA 的设计焦点是让同一条生成序列在两类 token 之间自适应推进。它处理的是 token 序列如何交错，不直接规定词语边界，也不是声学渲染器。
+
+### 93.4.2 任意生成前缀如何受 speech:text 全局比例约束
+
+技术报告给出的规则是：对已生成的任意前缀，累计 speech token 相对累计 text token 的比例不得超过相应样本的 item-level global ratio。这个上限限制语音 token 相对于已生成文字 token 的推进速度；它不规定每个文字 token 后必须立刻出现固定数目的语音 token。
+
+报告还指出，这种单流安排支持先生成任意文本 token 前缀、随后继续生成连贯语音 token 的用法；它是生成序列组织上的灵活性，不是词级时间戳。
+
+下面是一个便于逐步核对约束的合成教学例子。假设教学上限是“每累计一个 text token，最多允许两个 speech token”。T 表示 text token，S 表示 speech token；这组 token 与上限都是自拟示例，不是报告中的实际语言比率或模型输出。
+
+| 新生成的 token | 累计 text token | 累计 speech token | 教学上限是否满足 |
+| --- | ---: | ---: | --- |
+| T1 | 1 | 0 | 是 |
+| S1 | 1 | 1 | 是 |
+| T2 | 2 | 1 | 是 |
+| S2 | 2 | 2 | 是 |
+| S3 | 2 | 3 | 是 |
+| T3 | 3 | 3 | 是 |
+| S4 | 3 | 4 | 是 |
+| S5 | 3 | 5 | 是 |
+
+每一行的累计 speech token 都没有超过累计 text token 的两倍。序列里有时先生成文本、有时连续生成多个语音 token，因此这个约束不是固定的每 N 个文本 token 插入一组语音 token 的 schedule。若在累计两个 T、四个 S 后再生成一个 S，就会超过本例的上限；再生成一个 T 后，上限才会随文本数增加。
+
+### 93.4.3 自适应交错不是固定 schedule、MFA 对齐或质量保证
+
+ARIA 不依赖先用 MFA 生成一份离线强制对齐轨迹，也不把双流锁定在固定的 token 间隔上。前缀比例约束让文本和语音能以不同节奏交错，报告认为这有助于跨语言灵活对齐，并减少漏词、错读和数字表达不清等问题。
+
+这仍然是报告作者对机制目标和效果的说明。报告将跨语言灵活对齐列为设计用途；比例上限本身不是逐词 timestamp，不保证转写正确或某个词不会漏掉。技术报告 v2 没有单独标注 ARIA 消融，因此不能将整套模型的语音质量或整体延迟全部归因于 ARIA。
+
+## 93.5 RVQ、MTP 与 Code2Wav：从语音码本到波形
+
+语音输出还需要经历不同表示层次。Talker 操作音频 tokenizer 产生的 Residual Vector Quantization（RVQ）码本表示，并自回归地生成多码本语音序列；MTP 补出当前帧的残差码本，因果 ConvNet Code2Wav 再把码本表示还原为波形。[技术报告 §2.4](https://arxiv.org/html/2604.15804v2)
+
+### 93.5.1 Talker 使用 Audio Tokenizer 产生的 RVQ 表示
+
+RVQ 把音频表示为一组离散码本 token。Qwen3.5-Omni 报告称 Talker 直接在 Qwen3.5-Omni-Audio-Tokenizer 产生的 RVQ token 上生成语音。序列中的这些 token 是输出 codec 表示，既不是 Thinker 的文本 token，也不是已经合成的波形样本。
+
+本节只需要知道 Talker 预测的对象是码本序列。残差向量量化怎样量化声学信息、码率和失真如何权衡，属于第十五册的通用 codec 内容。
+
+### 93.5.2 MTP 为当前语音帧补出 residual codebooks
+
+报告把 Talker 的语音生成描述为自回归多码本序列，并说明每个解码步骤中的 MTP 模块会为当前帧输出残差码本。可把一帧看作一个待表达的时间片：Talker 推进语音帧序列，MTP 补足该帧其余码本表示。
+
+因此，MTP 的“multi-token”指当前帧码本表示的预测模块，不等于一次并行生成整段语音，也不能直接推出端到端首包缩短多少。报告没有提供足以据此计算通用硬件加速收益的独立测试。
+
+### 93.5.3 因果 ConvNet Code2Wav 怎样增量合成波形
+
+Code2Wav 是一个因果卷积网络 codec decoder，接收 Talker 与 MTP 形成的码本表示，逐步合成对应的 waveform。因果结构让解码路径可以使用已生成的序列继续向前处理，适合随语音码流增量产出音频。
+
+AuT 是输入侧音频编码器，Code2Wav 是输出侧波形解码器。两者分别位于理解路径和生成路径，不应因为都处理音频而合并成同一个模块。网络传输 packet、播放器缓冲和中断恢复属于 serving/runtime。
+
+### 93.5.4 ARIA、MTP 与 Code2Wav 分别约束哪一层对象
+
+| 机制 | 直接处理的对象 | 在生成路径中的职责 |
+| --- | --- | --- |
+| ARIA | text token 与 speech token 的交错顺序 | 限制每个生成前缀的 speech:text 累计比例 |
+| MTP | 当前 RVQ 语音帧的 residual codebooks | 形成当前帧需要的多码本表示 |
+| Code2Wav | 已形成的 codec 表示 | 增量解码为 waveform |
+
+跟踪一条语音回答时，先看文本与语音 token 如何交错，再看当前帧的残差码本如何补齐，最后看 codec decoder 如何还原为波形。这个顺序把语言内容的节奏、帧内声学表示和波形合成分成了三项可分别讨论的职责。
+
+## 93.6 一段合成音视频如何经过模型，以及证据边界
+
+现在把输入时间轴和语音输出放回一条轨迹。下面片段与回答都是合成教学设定，用来跟踪报告描述的模块关系；不是 Qwen3.5-Omni 的实测输入、生成结果或内部状态。
+
+### 93.6.1 三个视频时刻、一段音频与文本问题如何进入 Thinker
+
+假设有一段 2.4 秒短片：取样画面位于 0.0 秒、0.8 秒和 2.0 秒，画面描述依次是“路面干燥”“出现雨滴”“地面明显变湿”；同步音轨中有人说“雨已经开始下了”。用户问：“大约从什么时候开始下雨？”
+
+| 输入部分 | 进入模型前的表示 | 报告描述的位置线索 |
+| --- | --- | --- |
+| 用户问题 | tokenizer 形成的文本 token | 与多模态序列位置相接 |
+| 2.4 秒音轨 | filter-bank 特征经 AuT 编成音频表示，按标称速率估算约 15 个时间位置 | 音频 temporal ID 约每 160 ms 一个；音频 timestamp 以随机间隔插入 |
+| 三个视频取样画面 | 视觉编码器形成帧的视觉表示 | 每个 temporal patch 前带秒数文本；temporal ID 按实际时间动态对齐到 160 ms 分辨率，并保留帧内 h/w 坐标 |
+
+这张表把内容表示、可读时间戳、TM-RoPE 位置 ID 和帧内空间位置分开。约 15 个音频位置只是根据标称速率得到的估算；动态视频采样、视觉 patch 数和时间戳到 temporal ID 的具体换算都不由这个例子规定。Thinker 在这些表示及其位置线索上执行多模态理解；位置编码本身不会判定何时开始下雨。
+
+### 93.6.2 从 Thinker 文本回答到 Talker 的可增量波形
+
+假设 Thinker 根据这段合成输入形成文本回答：“大约从 0.8 秒开始出现雨滴。”这只是用于说明后续结构的教学文本。若需要语音回答，Talker 在多模态上下文、历史文本和当前文本条件下生成语音码；ARIA 约束 text token 与 speech token 在单流中的累计比例。
+
+随着 Talker 推进语音帧序列，MTP 为当前帧补出 residual codebooks；因果 ConvNet Code2Wav 将已生成的 codec 表示转换成波形。这样一条回答就从文本内容，经 token 交错和多码本表示，进入增量波形解码。该机制轨迹不包含网络、播放器或具体设备上的时间测量。
+
+### 93.6.3 架构报告支持的判断、未知结构与跨册承接
+
+技术报告直接支持本章关于 Hybrid MoE Thinker/Talker、AuT 的 Conv2D 下采样和表示率、TM-RoPE 与显式时间戳、ARIA 前缀比例约束、MTP 残差码本及 Code2Wav 波形解码的描述。报告没有披露可通用复写的 timestamp-to-ID 取整公式、全部样本 ratio 的计算细节、完整张量接口或独立 ARIA 消融。本章因此不把任何合成轨迹写成内部精确执行，也不把 AuT 的 160 ms 表示粒度等同于首包延迟。
+
+第 91 章介绍 Qwen3-Omni v1 的 12.5 Hz AuT 和既有 Thinker-Talker 路径；[第 92 章](92-qwen3-vl-interleaved-mrope-deepstack与视频时间戳.md)细讲 Qwen3-VL 的视觉位置和特征融合。[第十五册第 14 章](../../book-15-multimodal-generative-models/chapters/14-native-multimodal-token-budget.md)承接通用多模态输入、媒体预算与 RVQ/codec；第五册承接训练课程；第十七和二十册承接 Agent 宿主；第六册与[第二十四册第 32 章](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)承接 runtime、异步调度及首包/serving 测量。

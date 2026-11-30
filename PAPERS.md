@@ -1,8 +1,8 @@
 # 论文路线
 
-## Gemini 4 Argon（官方发布资料，非论文）
+## Gemini 4 Argon（官方模型卡与评测方法，非论文）
 
-[Google The Keyword: Introducing Gemini 4 Argon](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/) 与[官方模型卡](https://deepmind.google/models/model-cards/gemini-4-argon/)。发布文章记录长程 coding/enterprise/cyber 定位、发布方评测和分阶段安全措施；模型卡将其描述为 sparse MoE Transformer，并列出文本、视觉和音频输入。Google 未公开完整层配置或训练 recipe；发布方评测不作为独立复现。
+[Google DeepMind 模型卡](https://deepmind.google/models/model-cards/gemini-4-argon/)（页面标注 2026-10-13）披露稀疏 MoE Transformer、文本/视觉/音频架构支持、文本/图像/音频/视频输入、文本输出和最高约 1M 的输入输出合计上下文；模型卡未给出专家配置、路由或多模态编码与融合布局。[官方评测方法 PDF](https://storage.googleapis.com/deepmind-media/gemini/gemini_4_argon_model_evaluation.pdf)说明 GraphWalks 结果的长度分桶与样本量。当前 [Google Cloud 文档](https://docs.cloud.google.cn/gemini-enterprise-agent-platform/models/gemini/4-argon?hl=en)另列 1,048,576 合计上限及分段长解码合同，这属于 API 行为，不是模型内部架构。完整来源及边界见[研究记录](research/model-update-2026-09/gemini-4-argon-architecture-evidence-2026-11-26.md)。
 
 ## GPT-6.1 Sol（2026-10-01）
 
@@ -48,7 +48,7 @@
 4. Kapoor et al., [REFORMS: Reporting Standards for Machine Learning Based Science](https://arxiv.org/abs/2308.07832v2)：面向以机器学习模型表现支持科学主张的研究的 32 项报告清单；部分条目可作方法论文的查漏参考，不是通用质量分数。
 5. [NeurIPS Paper Checklist](https://neurips.cc/public/guides/PaperChecklist)、[2026 Main Track Handbook](https://neurips.cc/Conferences/2026/MainTrackHandbook) 与 [Code and Data Submission Guidelines](https://neurips.cc/public/guides/CodeSubmissionPolicy)：官方投稿清单、实验报告和复现路径入口；规则以目标会期官方页面为准。
 6. [NeurIPS 2026 Reviewer Guidelines](https://neurips.cc/Conferences/2026/ReviewerGuidelines)、[NeurIPS 2026 Evaluations & Datasets Reviewer Guidelines](https://neurips.cc/Conferences/2026/EvaluationsDatasetsReviewerGuidelines) 与 [ICLR 2026 Reviewer Guide](https://iclr.cc/Conferences/2026/ReviewerGuide)：当前会期的贡献类型和评审维度示例，不是跨会议通用的论文评分标准。
-7. [MLRC 2026：NeurIPS 复现研究正式 track 公告](https://blog.neurips.cc/2026/05/04/mlrc-2026-reproducibility-as-an-official-track-at-neurips/)：列出确认、部分复现、泛化、meta-reproducibility 和 AI-assisted 等研究范围；公告描述 2026 track，不是通用定义。
+7. [NeurIPS 2026 Call for Reproducibility](https://neurips.cc/Conferences/2026/CallForReproducibility) 与 [MLRC 2026 track 公告](https://blog.neurips.cc/2026/05/04/mlrc-2026-reproducibility-as-an-official-track-at-neurips/)：官方征稿范围包括确认、部分复现、未复现、泛化、meta-reproducibility 和复现工具研究；仅说明 2026 track，不构成通用术语定义。
 8. [PyTorch 2.15 Reproducibility documentation](https://docs.pytorch.org/docs/2.15/notes/randomness.html)：核对该版本的随机源、确定性选项、跨平台边界和性能代价；不代表其他版本或第三方算子行为。
 9. Chen et al., [Evaluating Large Language Models Trained on Code](https://arxiv.org/abs/2107.03374)：HumanEval 与 pass@k 原始评估协议及无偏估计；分数仍绑定候选数、采样、测试和执行环境。
 10. [NIST/SEMATECH e-Handbook：Randomized Block Designs](https://www.itl.nist.gov/div898/handbook/pri/section3/pri332.htm)、[Full Factorial Designs](https://itl.nist.gov/div898/handbook/pri/section3/pri333.htm) 与 [Fractional Factorial Model/Alias Structure](https://www.itl.nist.gov/div898/handbook/pri/section4/pri43.htm)：实验区组、运行数和分数因子可估计效应的统计设计入口，不是大模型效果证据。
@@ -58,6 +58,8 @@
 14. [NIST/SEMATECH Confidence Limits for the Mean](https://itl.nist.gov/div898/handbook/eda/section3/eda352.htm)：给出总体方差未知时基于 t 分布的均值区间及覆盖率解释；配对比较需先构造差值，且小样本依赖分布假设。
 15. Lakens, [Equivalence Tests: A Practical Primer](https://doi.org/10.1177/1948550617697177)：解释 TOST、预设等效界限及常见的 90% 区间判据；不显著本身不支持等效。
 16. Hanley & Lippman-Hand, [If Nothing Goes Wrong, Is Everything All Right? Interpreting Zero Numerators](https://jhanley.biostat.mcgill.ca/c607/ch08/zero_numerator.pdf)：推导零事件时的一侧 95% 上界与 rule of three；近似基于独立二项试验，不能处理聚类和漏检。
+17. [Google Deep Learning Tuning Playbook：A scientific approach to improving model performance](https://developers.google.com/machine-learning/guides/deep-learning-tuning-playbook/scientific)：将参数区分为研究因素、需公平优化的干扰因素和固定因素，并建议按清晰目标逐轮累积证据；属于工程调参指南，不保证特定模型收益。
+18. Lightman et al., [Let's Verify Step by Step](https://arxiv.org/abs/2305.20050)：比较 outcome/process supervision；论文指出大规模设置的数据并非直接可比，并以 MATH 任务下的小规模 surrogate ablation 隔离监督差异，结果依赖其数据和评价协议。
 
 ## 核心方向
 
@@ -369,7 +371,7 @@ Mamba 精确检索与 ICL 证据入口：[Repeat After Me: Transformers are Bett
 2. [Eval-Driven System Design](https://developers.openai.com/cookbook/examples/partners/eval_driven_system_design/receipt_inspection)：官方案例把失败样本分析、数据集/grader、版本比较和迭代连成应用开发闭环；属于工程案例，不是跨任务收益的独立实验。
 3. [MLflow Tracking](https://mlflow.org/docs/latest/tracking/)、[GenAI Evaluation Datasets](https://mlflow.org/docs/latest/genai/datasets/) 与 [Regression Testing](https://mlflow.org/docs/latest/genai/eval-monitor/regression-testing/)：官方文档分别展示 run 参数/代码版本/指标/artifact 追踪、从 trace 或人工样例建立带 inputs/expectations/来源血缘的数据集，以及通过 pytest/scorer 接入 CI 回归门禁。当前 dataset 文档要求 SQL backend；latest 文档和接口随 release 变化。对象与工作流本身不保证样本代表性、评分器有效或实验结论成立。
 4. [OpenTelemetry GenAI evaluation event](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-events.md)：当前草案定义 `gen_ai.evaluation.result` 及评价名称、分数标签/数值、解释和 response ID 等字段，便于把评价结果关联到生成响应。仓库当前标记为 Development；遥测 schema 不提供 ground truth 或 grader 效度，prompt、输出和工具参数也可能含敏感信息。
-5. [OpenAI Evaluation Best Practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)、[Working with evals](https://developers.openai.com/api/docs/guides/evals) 和 [Trace grading](https://developers.openai.com/api/docs/guides/trace-grading)：用于核对供应商的 dataset、grader、run 和 agent trace 工作流。2026-11-03 核对时，官方页面仍列出既有 Evals 于 2026-10-31 转为只读、2026-11-30 计划关闭；前一日期已过，实际账户状态未登录验证。功能时间线需按页面和账户重查，不能把具体 API 当成稳定架构边界。
+5. [OpenAI Evaluation Best Practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)、[Working with evals](https://developers.openai.com/api/docs/guides/evals) 和 [Trace grading](https://developers.openai.com/api/docs/guides/trace-grading)：用于核对供应商的 dataset、grader、run 和 agent trace 工作流。2026-11-30 核对时，官方弃用页仍将托管 Evals dashboard/API/graders 列为只读，并把当天列为 shutdown date；`Working with evals` 指南仍描述为计划关闭。未登录核验账户或接口，公告不等于实际可用性检查。托管服务与同名 GitHub 开源仓库分开评估；不要把具体 API 当成稳定架构边界。
 6. [Inspect AI Tasks](https://inspect.aisi.org.uk/tasks)、[Scoring Policy](https://inspect.aisi.org.uk/scoring-policy.html) 与 [Scoring](https://inspect.aisi.org.uk/scoring.html)：UK AI Security Institute 的开源评估框架将 dataset、solver、scorer 组合成任务，并将模型答错、裁判无结论和评分运行异常分开记录；这些是当前框架文档中的接口语义，不是通用生产架构或评分器效度保证。
 
 本章各类 benchmark lifecycle、harness 与 trace 方法的证据边界见[Benchmark 生命周期与 Agent Harness 评估来源](research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md)及[Agent 轨迹诊断与线上评估来源](research/agent-trace-diagnosis-and-online-evaluation-2026.md)；具体平台接口以本节所链接的官方文档为准。
@@ -645,6 +647,7 @@ ReAct、Toolformer、function calling、MCP、A2A、agent evaluation、coding ag
 - [MemT-1.0: Towards Memory-Native Evolution](https://arxiv.org/abs/2610.26825)：2026-10 arXiv 预印本，展示带动态状态更新与 hyper memory 的原生记忆 block；128K 历史下的速度/存储报告绑定 BEAM、Nano 模型与特定双 GPU 测量条件。
 - [LongBench Pro v1](https://arxiv.org/abs/2601.02872v1)：以自然产生的双语长文样本扩展长上下文评估；阅读时检查长度、任务类型和证据位置分布，不能据此替代目标语料。
 - [LongHarness Bench v1](https://arxiv.org/abs/2609.38137v1)：评测长上下文 harness 在多条件检索与跨文档推理任务中的质量—成本差异；结果绑定预印本任务、模型与 harness 配置，不能泛化为 harness 排名。
+- [Post-Training Agents for Long-Document Reasoning v1](https://arxiv.org/html/2611.30090)：企业 PDF 长文档任务的单版预印本，建议用原子 rubric、固定文档渲染、多次运行，并把准确率与 token/轮次开销一起报告；结果绑定 Kimi-K2.7、GDP.pdf 和其评测协议。
 - [LURCH v1](https://arxiv.org/abs/2610.22067v1)：提出 evidence scope、dispersion 与 reasoning depth 三类样本难度属性；分析属观察性结果，证据和推理图标注也有自动化边界。
 - [Context Rot Evaluation v1](https://arxiv.org/abs/2605.23170v1)：对特定推理任务交叉控制位置、填充文本和上下文长度；预印本的样本数、任务和异构 API 条件限制了普遍外推。
 - [Relevant Is Not Warranted: Evidence-Force Calibration for Cited RAG](https://arxiv.org/abs/2605.28044)：FORCEBENCH 用对比证据检查引用是否足以支持声明的具体范围和强度；报告值绑定 198 对样本与四个 judge。
@@ -667,6 +670,7 @@ ReAct、Toolformer、function calling、MCP、A2A、agent evaluation、coding ag
 本章对照 [第七册第十五章](book-07-evaluation-experiments/chapters/15-specialized-frontier-eval-cluster.md)，详细研究记录在[研究笔记](research/specialized-frontier-eval-cluster-depth-review-2026-10-27.md)。
 
 - [SWE-bench](https://arxiv.org/abs/2310.06770) 将仓库 issue、patch 与测试连接；[SWE-Gym](https://arxiv.org/abs/2412.21139) 增加可执行环境和可用轨迹；[Terminal-Bench 2.0](https://arxiv.org/abs/2601.11868) 则测试终端工作流。三者的任务合同和训练/测试边界不同。
+- [Terminal-Bench 4.1](https://www.tbench.ai/news/terminal-bench-4-1) 展示 verifier 更新后用同一份 4.0 运行产物重评的维护流程；它可以帮助区分评测器变化和 Agent 变化，发布方报告值不等于独立复现。详情见[第七册第十五章研究记录](research/book07-specialized-frontier-eval-evidence-2026-11-26.md)。
 - [WebArena](https://arxiv.org/abs/2307.13854) 检查可复现网站任务的功能状态；[OSWorld](https://arxiv.org/abs/2404.07972) 检查真实桌面应用与跨应用流程；[BrowserGym](https://arxiv.org/abs/2412.05467) 提供统一实验接口，不会统一各任务集的评分含义。
 - [τ-bench](https://arxiv.org/abs/2406.12045)、[τ²-Bench](https://arxiv.org/abs/2506.07982)、[ToolSandbox](https://arxiv.org/abs/2408.04682) 和 [AgentDojo](https://arxiv.org/abs/2406.13352) 分别突出多轮业务状态/pass^k、双控制对话及用户模拟器可靠性、milestone 与禁止事件、以及注入下效用和安全结果；结果受各自状态环境、模拟器和任务构造限制。
 - [GAIA](https://arxiv.org/abs/2311.12983)、[ScienceAgentBench](https://arxiv.org/abs/2410.05080) 和 [PaperBench](https://arxiv.org/abs/2504.01848) 从综合问答、可执行数据分析推进到论文实验复现；答案正确、产物可运行和复现进度是不同判定对象。[RE-Bench](https://arxiv.org/abs/2411.15114) 比较指定研究工程任务与不同时间预算下的人类尝试，[AIRS-Bench v3](https://arxiv.org/abs/2602.06855v3) 覆盖机器学习研究流程中的 20 个任务；[The AI Scientist](https://doi.org/10.1038/s41586-026-10265-5) 是受限端到端稿件案例。任务、scaffold、预算、评分者和验证方式不可合成总体自动化率。
@@ -753,6 +757,8 @@ Red Teaming、Mechanistic Interpretability、SAE、Model Editing、Unlearning、
 - [Humans Correct Their Judgments Through Debate, but Weaker AI Models Do Not](https://arxiv.org/abs/2610.28539)：arXiv v1（2026-10-20；扩展版录用 NeurIPS 2026）含 5 个人类实验（排除后 507 条判断）和 40 多组 LLM 实验；主张由作者编写且未由领域专家核验，任务不含多步/长时程推理，模型能力差距和先验诱导存在限制。
 - [The Geometry of LLM-as-Judge: Why Inter-LLM Consensus Is Not Human Alignment](https://aclanthology.org/2026.findings-emnlp.1696/)：Findings of EMNLP 2026 以两个 Indic benchmark、四个领域、八种语言和 42 个 judge 比较 judge–judge 与 judge–human 一致性；主观 rubric 上 judge 仅达到人类参照的 58%—66%，一个可验证 rubric 的差距大多缩小。几何是评分关系诊断，不是内部机制解释；评估范围有限。
 - [Limits to Scalable Evaluation at the Frontier](https://proceedings.iclr.cc/paper_files/paper/2025/hash/4264ee4376776907c0b87ed70b959585-Abstract-Conference.html)：ICLR 2025 指出当 judge 不比被评模型更准确时，去偏方法理论上最多将 gold label 需求减半，经验节省更少；这不是具体项目可直接采用的校准折扣。
+- [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)：Anthropic 总结其 Agent eval 经验并转述 Descript、Bolt 团队的 grader 与回归流程；这是发布方公开的工程案例，不是独立的跨产品效果研究。
+- [Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations)：Anthropic 依据其安全评测经验建议先定义测量目标、用盲化人工标签校准 grader、把 rubric 拆成可判条件并报告不确定性；属于发布方实践建议，不是普遍效果保证。
 
 #### 自动化对抗评估
 
@@ -764,9 +770,9 @@ Red Teaming、Mechanistic Interpretability、SAE、Model Editing、Unlearning、
 - [REDAgentBench](https://arxiv.org/abs/2608.10669)：2026-08 arXiv 预印本，以隔离服务回执和最终状态验证 Agent 副作用；1,661 个案例覆盖五类模拟服务，并比较 harness 与证据视图对报告 ASR 的影响。仍应按预印本及其具体模型、环境和判定配置解读。
 - [ANGLER / REEF](https://arxiv.org/abs/2610.41272)：2026-10 arXiv v1 以 verifier 反馈改进 Web Agent 红队候选；20.36% 对 15.24% 的 ASR 及 BSR 变化绑定 9 个合成、可重置网站、8 个 VLM agent 配置、指定 harness 和每站点 rollout 预算，不代表生产攻击率。
 
-Mechanistic interpretability 补读入口：[SAEBench](https://arxiv.org/abs/2503.09532) 与 [MIB](https://proceedings.mlr.press/v267/mueller25a.html) 对照 SAE 指标和因果定位任务；[SANITY Checks](https://arxiv.org/abs/2602.14111v1) 检查随机基线；[Revising and Falsifying SAE Feature Explanations](https://proceedings.neurips.cc/paper_files/paper/2025/hash/5b6ce2529a79862a2d8ac57ac0e01d90-Abstract-Conference.html) 以近邻负例反驳过宽解释；[Gated SAE](https://proceedings.neurips.cc/paper_files/paper/2024/file/01772a8b0420baec00c4d59fe2fbace6-Paper-Conference.pdf) 缓解 L1 shrinkage；[LLM Forensics](https://aclanthology.org/2026.findings-emnlp.2418/) 区分触发检测与行为控制；[Rethinking SAE Evaluation](https://arxiv.org/abs/2610.30474v2) 用 DAME 检查高贡献 feature 的单义性；[SA-GSAE](https://arxiv.org/abs/2605.28149v3) 探索双侧门控的 SAE 表示；[Formal Mechanistic Interpretability](https://proceedings.iclr.cc/paper_files/paper/2026/hash/b5afe13494c825089b1e3944fdaba212-Abstract-Conference.html) 在视觉模型中研究形式化 circuit 保证。以上结果均绑定论文自己的模型、数据、指标和任务范围。
+Mechanistic interpretability 补读入口：[Verbalizable Representations Form a Global Workspace in Language Models](https://transformer-circuits.pub/2026/workspace/index.html) 展示 J-lens 读出与任务级因果干预的组合，并说明它们的适用范围；[SAEBench](https://arxiv.org/abs/2503.09532) 与 [MIB](https://proceedings.mlr.press/v267/mueller25a.html) 对照 SAE 指标和因果定位任务；[SANITY Checks](https://arxiv.org/abs/2602.14111v1) 检查随机基线；[Revising and Falsifying SAE Feature Explanations](https://proceedings.neurips.cc/paper_files/paper/2025/hash/5b6ce2529a79862a2d8ac57ac0e01d90-Abstract-Conference.html) 以近邻负例反驳过宽解释；[Gated SAE](https://proceedings.neurips.cc/paper_files/paper/2024/file/01772a8b0420baec00c4d59fe2fbace6-Paper-Conference.pdf) 缓解 L1 shrinkage；[LLM Forensics](https://aclanthology.org/2026.findings-emnlp.2418/) 区分触发检测与行为控制；[Rethinking SAE Evaluation](https://arxiv.org/abs/2610.30474v2) 用 DAME 检查高贡献 feature 的单义性；[SA-GSAE](https://arxiv.org/abs/2605.28149v3) 探索双侧门控的 SAE 表示；[Formal Mechanistic Interpretability](https://proceedings.iclr.cc/paper_files/paper/2026/hash/b5afe13494c825089b1e3944fdaba212-Abstract-Conference.html) 在视觉模型中研究形式化 circuit 保证。以上结果均绑定论文自己的模型、数据、指标和任务范围。
 
-Representation engineering 与 activation steering 补读入口：[Representation Engineering](https://arxiv.org/abs/2310.01405)、[Activation Engineering / ActAdd](https://arxiv.org/abs/2308.10248)、[CAA](https://aclanthology.org/2024.acl-long.828/)、[AI Steerability 360](https://aclanthology.org/2026.acl-demo.43/) 提供 input / structural / state / output 控制面的工具化比较接口、[Endogenous Steering Resistance](https://proceedings.mlr.press/v306/mckenzie26a.html)、[Spherical Steering](https://proceedings.mlr.press/v306/you26a.html)、[PID Steering](https://proceedings.iclr.cc/paper_files/paper/2026/hash/fa5617c176e76fee83f3f9947fdf9f3f-Abstract-Conference.html) 与 [SteerEval](https://aclanthology.org/2026.acl-long.1443/)；对安全多视角和输入扰动再读 [SteeringSafety](https://arxiv.org/abs/2509.13450) 与 [Adversarial Robustness of Activation Steering](https://arxiv.org/abs/2606.07696)。这些论文支持方法与限定实验结果，不支持新模型上的上线保证。
+Representation engineering 与 activation steering 补读入口：[Representation Engineering](https://arxiv.org/abs/2310.01405)、[Activation Engineering / ActAdd](https://arxiv.org/abs/2308.10248)、[CAA](https://aclanthology.org/2024.acl-long.828/)、[AI Steerability 360](https://aclanthology.org/2026.acl-demo.43/) 提供 input / structural / state / output 控制面的工具化比较接口、[Endogenous Steering Resistance](https://proceedings.mlr.press/v306/mckenzie26a.html)、[Spherical Steering](https://proceedings.mlr.press/v306/you26a.html)、[PID Steering](https://proceedings.iclr.cc/paper_files/paper/2026/hash/fa5617c176e76fee83f3f9947fdf9f3f-Abstract-Conference.html) 与 [SteerEval](https://aclanthology.org/2026.acl-long.1443/)；对安全副作用、跨视角和输入扰动再读 [Analysing the Safety Pitfalls of Steering Vectors](https://aclanthology.org/2026.findings-acl.544/)、[SteeringSafety](https://arxiv.org/abs/2509.13450) 与 [Adversarial Robustness of Activation Steering](https://arxiv.org/abs/2606.07696)。这些论文支持方法与限定实验结果，不支持新模型上的上线保证。
 
 Model editing 与 unlearning 补读入口：[EVOKE](https://proceedings.iclr.cc/paper_files/paper/2025/hash/c592fc7e6207f82560ed45fece8d6937-Abstract-Conference.html) 研究编辑过拟合，[LocFT-BF](https://proceedings.iclr.cc/paper_files/paper/2026/hash/74b8ccb5ad21871fd436867df19c35ac-Abstract-Conference.html) 比较 fine-tuning 编辑流程，[UniEdit](https://proceedings.neurips.cc/paper_files/paper/2025/hash/6cc6c2be42c838827d2f1d12baa05539-Abstract-Datasets_and_Benchmarks_Track.html) 加入多领域邻域多跳测试；[Context-Aware Unlearning](https://proceedings.mlr.press/v306/peng26a.html) 检查删除后重新提供上下文时的可用性，[Information Decomposition Audit](https://aclanthology.org/2026.eacl-long.35/) 检查内部表征残留，[SUITE](https://arxiv.org/abs/2607.09236) 讨论 forget/retain 边界的非对称泛化。[Position: The Term “Machine Unlearning” Is Overused in LLMs](https://proceedings.mlr.press/v306/yoon26g.html) 提出严格术语立场；[CleanSlate](https://arxiv.org/abs/2608.14855) 研究 forget-set curation；[Unlearning Isn’t Deletion](https://proceedings.mlr.press/v306/xu26cd.html) 检查后续微调恢复性；[AltPO](https://arxiv.org/abs/2409.13474) 提供偏好优化路线。各结果受论文模型、数据、方法与证据状态约束；SUITE、CleanSlate 为预印本，术语定义为作者立场。
 
@@ -943,6 +949,16 @@ Model editing 与 unlearning 补读入口：[EVOKE](https://proceedings.iclr.cc/
 5. [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)、[Compaction](https://developers.openai.com/api/docs/guides/compaction)、[Tool search](https://developers.openai.com/api/docs/guides/tools-tool-search) 和 [Rethinking skills and prompts](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra)：KV 前缀缓存、deferred schema、hosted/client tool search、canonical compaction context 以及技能/`AGENTS.md`/任务提示的上下文治理。
 6. 本组资料仅证明当前公开接口、价格表、状态协议和官方工程建议；不证明模型参数规模、内部架构、训练 recipe、目标服务时延或生产效果。来源事实与未验证边界见 [`openai-gpt-6-astra-api-contract-2026.md`](research/openai-gpt-6-astra-api-contract-2026.md)。
 
+### GLM-5.2 架构：IndexShare 与 MTP
+
+1. [GLM-5.2: Built for Long-Horizon Tasks](https://huggingface.co/blog/zai-org/glm-52-blog)：Z.AI 团队发布资料，说明每四层复用 indexer、128K mid-training、MTP 的 IndexShare/KVShare 路径和 acceptance-length 消融；2.9× FLOPs 与 20% acceptance length 均为发布方报告。
+2. [GLM-5.2 固定模型配置](https://huggingface.co/zai-org/GLM-5.2/blob/cf457fa734ab149ffef225f80893eb38c6ff5cdc/config.json)：固定 revision `cf457fa734ab149ffef225f80893eb38c6ff5cdc`；复核 `max_position_embeddings`、`index_topk`、`index_topk_freq`、`index_share_for_mtp_iteration` 和 MTP 配置字段，不从配置上限推导任务质量或推理时延。
+3. [IndexCache: Accelerating Sparse Attention via Cross-Layer Index Reuse](https://arxiv.org/html/2603.12201)：DSA indexer 成本背景、training-free 层选择和 training-aware multi-layer distillation；30B/H100 的延迟与吞吐数字绑定论文设置，GLM-5 结果不迁移为 GLM-5.2 结论。摘要、图注和正文对 GLM-5 加速数字有细节差异。
+4. [GLM-5: from Vibe Coding to Agentic Engineering](https://arxiv.org/html/2602.15763)：GLM-5 基座的 DSA 与参数共享 MTP 背景，不视为 GLM-5.2 的专属实现报告。
+5. [Breaking Entropy Bounds: Accelerating RL Training via MTP with Rejection Sampling](https://arxiv.org/html/2606.12370)：Qwen 团队对 rejection sampling 与 end-to-end TV loss 的方法研究；GLM-5.2 官方博客称受其启发，但论文实验不是 GLM-5.2 实验。
+6. [Stanford MS&E 319, Lecture 10](https://web.stanford.edu/class/msande319/lectures/lecture-10-slides-animated.pdf) 与 [Transformers assisted decoding](https://huggingface.co/docs/transformers/v5.20.0/assisted_decoding)：分别用于推测解码分布校正的教学线索和特定版本的通用接口说明，不证明 GLM-5.2 runtime 支持。
+7. 来源角色和未核实项见 [`glm-5.2-source-notes.md`](research/model-update-2026-09/glm-5.2-source-notes.md)。GLM-5.2 的 index recall、候选漏失影响、端到端硬件 profile、完整 MTP cache/kernel 和本项目独立复现仍未确认。
+
 ### GLM-5.3 官方文档与长任务环境
 
 1. [GLM-5.3 Guide](https://docs.z.ai/guides/llm/glm-5.3)：模型版本关系、1M context、128K output、推理档位、可执行环境与验证器流程描述。
@@ -991,39 +1007,57 @@ Model editing 与 unlearning 补读入口：[EVOKE](https://proceedings.iclr.cc/
 5. [DeepSeek Harness 官方文档](https://deepseek-harness.github.io/deepseek-harness/en/reference/)：provider/session/plugin/MCP/webhook runtime 合同，不是模型内部架构。
 6. [SGLang v0.5.20 release notes](https://github.com/sgl-project/sglang/releases/tag/v0.5.20)及[PR #39116](https://github.com/sgl-project/sglang/pull/39116)、[#38192](https://github.com/sgl-project/sglang/pull/38192)、[#37764](https://github.com/sgl-project/sglang/pull/37764)：固定版本中的 AMD/HIP、DSpark、unified-KV/SWA ring 和 FP4 indexer integration 线索；发布数字绑定各自实现与负载。
 
+#### Vision-Exp 发布身份与路由证据
+
+1. [DeepSeek-V4-Flash-Vision-Exp 2026-08-21 发布页](https://api-docs.deepseek.com/news/news260821/)与[官方 API 更新日志](https://api-docs.deepseek.com/updates/)：核对实验发布名、请求 alias、后续 V4.1-Flash 兼容路由和发布方 benchmark 条件；不能据此复原 Vision-Exp 内部结构。
+2. [DeepSeek Vision Guide](https://api-docs.deepseek.com/guides/vision/)与[Models & Pricing](https://api-docs.deepseek.com/quick_start/pricing/)：2026-11-25 当前快照将旧 alias 标为 retired 并指向 V4.1-Flash-1017；图片 resize/token 预算是当前产品合同。
+3. [Log Probability Tracking of LLM APIs（ICLR 2026）](https://openreview.net/pdf?id=hFxivbAgVP)：一般 API 模型变化与可监测性研究；不证明 DeepSeek 特定路由或 Vision-Exp 架构。
+4. [DeepSeek V4 Flash Vision Exp 身份与架构证据记录](research/deepseek-v4-flash-vision-exp-model-identity-evidence-2026-11-25.md)：来源日期、模型身份、历史与当前图片 token 规则及未知项。
+
 ### K2 Horizon MoVA 与 Uno
 
-1. [K2-Horizon-MoVA-36B-A4B model card](https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B)：固定 revision 下核对 MoVA value routing、稀疏 MoE、GQA、长上下文、训练阶段和部署字段。
-2. [K2 Horizon modeling implementation](https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B/blob/de2d2efb32ed7639b7140bccbefe131a0063a982/modeling_k2_horizon.py)：核对 value router 的 top-k 选择语义、attention gate 和专家执行路径；源码阅读不能替代完整训练报告。
-3. [Uno paper, arXiv:2609.04010](https://arxiv.org/abs/2609.04010)：学习冻结 K2 7B AR base、LoRA diffusion path、Diffusion Distillation 和 `Psi-Spec` rejection verification；Uno 是关联 adapter/论文技术，不是排行榜新增模型。
+1. [K2-Horizon: A Frontier Fleet of Open Source Language Models（arXiv:2611.21003v1）](https://arxiv.org/abs/2611.21003v1)：IFM 作者报告；核对 Table 1 参数口径、Grouped RMSNorm、MoVA、softplus gate、长上下文训练、32B dense 对照和 Uno 范围。实验数字是作者报告结果，不是独立复现。
+2. [K2-Horizon-MoVA-36B-A4B model card](https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B) 与[固定配置](https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B/blob/3fb5edfa484350459fb6b7461f80b5701b7dd6b4/config.json)：固定到提交 `3fb5edfa484350459fb6b7461f80b5701b7dd6b4`；核对 48 层、前三层 dense、后 45 层双路稀疏、64/4 MoVA、100/8 FFN MoE、group count、gate 和 RoPE 字段。
+3. [固定 K2-Horizon modeling implementation](https://huggingface.co/IFM/K2-Horizon-MoVA-36B-A4B/blob/3fb5edfa484350459fb6b7461f80b5701b7dd6b4/modeling_k2_horizon.py)：核对 router bias 只用于 top-k 选择、原始分数归一化与 scaling、value expert shape、attention gate 位置、cache update 和 layer layout；结论限定为该 revision。
+4. [K2-Horizon-3.7B model card](https://huggingface.co/IFM/K2-Horizon-3.7B) 与[固定配置](https://huggingface.co/IFM/K2-Horizon-3.7B/blob/364e884e27fad049a325b9246902a28d25f2da11/config.json)：核对 36 层 dense sibling 的 GQA、FFN、Grouped RMSNorm 和 524K 位置字段；3.7B 不是 36B 的 matched dense baseline。
+5. [Uno: Unlocking Lossless Speedups in LLMs via Discrete Diffusion（arXiv:2609.04010v1）](https://arxiv.org/abs/2609.04010v1)：核对 diffusion adapter、parallel draft、`Psi`-Spec 拒绝采样和分布保证；速度结论绑定作者报告的模型与评测条件。
 
 ### Qwen3.8 官方模型卡与 Flash-Next 技术报告
 
 1. [Qwen3.8-27B model card](https://huggingface.co/Qwen/Qwen3.8-27B)：核对 27B dense native vision-language、64 层、GDN/Gated Attention、MTP 和 thinking 控制。
 2. [Qwen3.8-2.4T-A95B model card](https://huggingface.co/Qwen/Qwen3.8-2.4T-A95B)：核对 2.4T total/95B active、92 层、512 experts、text-only 和强制 thinking。
-3. [Qwen3.8-Flash-Next model card](https://huggingface.co/Qwen/Qwen3.8-Flash-Next)：核对 125B/6B active、约 51B N-gram、4B MTP、GDN + QSA、四分支 Gated Residual 和视觉字段。
+3. [Qwen3.8-Flash-Next model card](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/812d96e10a0dd82b69d749e68693698cf6c36daa/README.md) 与[同 revision 配置](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/config.json)：核对 125B/6B active、约 51B N-gram、4B MTP、GDN + QSA、四分支 Gated Residual 和视觉字段。
 4. [Qwen3.8-Flash-Next GitHub](https://github.com/QwenLM/Qwen3.8-Flash-Next)：实验性架构预览、实现入口和技术报告索引。
-5. [Flash-Next 技术报告](https://github.com/QwenLM/Qwen3.8-Flash-Next/blob/main/tech_report.pdf)：QSA 的 micro-block indexer/两阶段训练、GR、N-gram host-memory prefetch、Muon/AdamW 分工与评测设置。
+5. [Flash-Next 技术报告 v1](https://arxiv.org/abs/2608.30320v1)：QSA 的 micro-block indexer/两阶段训练、GR、N-gram host-memory prefetch、Muon/AdamW 分工与作者报告的评测设置。
 6. [vLLM `v0.30.0` Qwen4Exp](https://github.com/vllm-project/vllm/tree/v0.30.0/vllm/models/qwen4_exp) 与 [model registry](https://github.com/vllm-project/vllm/blob/v0.30.0/vllm/model_executor/models/registry.py)：固定版本 QSA、PLE、Gated Residual、MTP 实现和测试入口；本项目只做静态源码核对。
 7. [SGLang `v0.5.20` model sources](https://github.com/sgl-project/sglang/tree/v0.5.20/python/sglang/srt/models) 与 [vLLM Qwen recipe](https://recipes.vllm.ai/Qwen/Qwen3.8-Flash-Next)：用于核对 indexer 调度、PLE offload 与特定部署条件；性能/容量数据属于来源方条件，不是本地验收。
 8. [Artificial Analysis Qwen3.8 条目](https://artificialanalysis.ai/models/qwen3-8-flash-next)：候选发现来源；[DataCurve DeepSWE](https://deepswe.datacurve.ai/) 当前快照只检出 `qwen3.8-max`。
 
 模型卡和报告可证明公开字段与作者披露的技术路线，不能自动证明完整生产 kernel、目标硬件 profiling、线上 acceptance rate、全系列训练配方或独立 benchmark。Flash-Next 报告中的速度、loss、稳定性和 benchmark 数字必须保留为发布方自报；Qwen3.8-Max 是官方说明基于 A95B 的 hosted version，不作为新的 open checkpoint。
 
-### GLM-5.3-Flash 官方资料与混合 Serving
+第二十一册第 83 章只负责 Flash-Next 内部架构与报告证据。27B/A95B 家族对照、Max hosted 产品资料和 vLLM/SGLang runtime 来源留作其他书册的交叉参考，不表示这些内容都由第 83 章主讲。
 
-1. [GLM-5.3-Flash 官方模型文档](https://docs.z.ai/guides/vlm/glm-5.3-flash)：输入模态、thinking/tool streaming、模型定位和接入边界。
-2. [GLM-5.3-Flash 官方博客](https://z.ai/blog/glm-5.3-flash)：hybrid linear+sparse attention、IndexPool、视觉 coding loop、SGLang/ReplaySSM、混合 cache 和 EPD 的发布方描述。
-3. [GLM-5.3-Flash 模型卡](https://huggingface.co/zai-org/GLM-5.3-Flash/tree/eb9eb208eb0d988989d07a6a12d0fdeb5f52574a) 与 [固定配置](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/eb9eb208eb0d988989d07a6a12d0fdeb5f52574a/config.json)：`320B/18B`、45 层、`34/11` layer types、MoE、IndexPool、mHC 和 vision 字段。
-4. [Artificial Analysis 条目](https://artificialanalysis.ai/models/glm-5-3-flash) 与 [DataCurve DeepSWE](https://deepswe.datacurve.ai/)：分别提供 `max` 配置字段和 `mini-swe-agent` Agent 结果；两者不是同一 benchmark，也不是裸模型分数。
-5. [SGLang GLM-5.3-Flash cookbook](https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3-Flash.md)：2026-09-21 页面，公开 paged KV/KDA state 双 pool、MTP、KV/DSA backend pairing、视频/EPD 与 PD dummy-weight/数值门禁。
-6. [vLLM GLM-5.3-Flash recipe](https://recipes.vllm.ai/zai-org/GLM-5.3-Flash)：v0.29.0+、native FP8/MTP、hybrid KDA+sparse MLA 和硬件/依赖路线；recipe 声明不等于本机权重加载或 profiling。
-7. [Transformers GLM5-Next 文档](https://github.com/huggingface/transformers/blob/main/docs/source/en/model_doc/glm5_next.md)：基础接入文档明确不包含 MTP layer，用于区分 checkpoint/framework 与 serving runtime 能力。
+### GLM-5.3-Flash 架构与视觉闭环（第二十一册第 84 章）
 
-8. [SGLang `v0.5.20` GLM5Next source](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/models/glm5_next.py) 与 [SGLang main source](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/glm5_next.py)：分别作为固定 stable entry 和 mutable upstream 演进证据。
-9. [vLLM v0.30.0 GLM5Next fixed tree](https://github.com/vllm-project/vllm/tree/v0.30.0/vllm/models/glm5next)、[fixed main commit](https://github.com/vllm-project/vllm/tree/81d7293c2167e39f3ffddc9a82d633f94e8a1eaa/vllm/models/glm5next) 与 [v0.29.0 tree](https://github.com/vllm-project/vllm/tree/v0.29.0)：stable source 已逐文件确认 cache/KDA/MTP/multimodal 路径；attention/indexer、KPool stride-aware tail kernel、Quark weight-loading 与 fixed main 有差异，具体 blob 和结论见 [研究笔记](research/model-update-2026-09/glm-5.3-flash-source-notes.md)。源码进入 stable 不等于 wheel、权重、硬件或生产 acceptance 通过。
+1. [GLM-5.3-Flash 官方模型文档](https://docs.z.ai/guides/vlm/glm-5.3-flash)：公开输入/输出模态、上下文上限、视觉能力和 coding workflow 示例。
+2. [GLM-5.3-Flash 官方博客](https://z.ai/blog/glm-5.3-flash)：hybrid linear+sparse attention、IndexPool、视觉反馈闭环与发布方效率比较。
+3. [GLM-5.3-Flash 模型卡](https://huggingface.co/zai-org/GLM-5.3-Flash) 与[固定配置 revision `b98f72538870b0dbf6b796581c19b99527eb6089`](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/b98f72538870b0dbf6b796581c19b99527eb6089/config.json)：模型身份、`320B/18B`、45 层、34/11 attention layer types、MoE、IndexPool 和 mHC 字段。
+4. [Transformers GLM5-Next 文档](https://huggingface.co/docs/transformers/main/en/model_doc/glm5_next)：解释 KDA、indexed/sparse attention 与配置字段；这是滚动文档，其默认值不替代固定 checkpoint 的配置。
+5. [mHC 原论文 v2](https://arxiv.org/html/2512.24880v2)：残差流映射、双随机约束和 Sinkhorn 迭代的直接来源；Flash 自身字段仍以 pinned config 为准。
+6. [Sebastian Raschka 的 GLM-5.3-Flash 架构笔记](https://sebastianraschka.com/blog/2026/glm-5-3-flash-architecture-notes.html)：辅助理解层结构和机制关系，具体模型字段由固定配置复核。
+7. [DeepSeek V3.2 技术报告](https://huggingface.co/deepseek-ai/DeepSeek-V3.2/blob/main/assets/paper.pdf)：DSA indexer 的一般机制背景，不证明 GLM-5.3-Flash 的具体实现细节。
 
-这些资料中没有公开 GLM-5.3-Flash 的完整训练报告或生产 kernel。`3.01x/4.44x` attention/KV、约 `3x` serving 和视觉 self-verification 必须标作发布方自报；研究笔记与正式章节见 [`glm-5.3-flash-source-notes.md`](research/model-update-2026-09/glm-5.3-flash-source-notes.md) 和 [`第二十一册第 84 章`](book-21-transformer-architecture-evolution/chapters/84-glm-5.3-flash混合注意力与视觉闭环.md)。
+本轮来源记录见[GLM-5.3-Flash 架构证据记录](research/model-update-2026-09/glm-5.3-flash-source-notes.md)，正文见[第二十一册第 84 章](book-21-transformer-architecture-evolution/chapters/84-glm-5.3-flash混合注意力与视觉闭环.md)。公开资料没有给出完整 Flash 训练报告或生产 kernel；`3.01×/4.44×` 是发布方给出的结构比较，不能当作本地 serving 测量或端到端加速保证。
+
+### GLM-5.3-Flash Serving/runtime 来源（跨册参考）
+
+以下来源保留给推理系统、部署和运行时专题，不属于第二十一册第 84 章的正文证据范围。
+
+1. [SGLang GLM-5.3-Flash cookbook](https://github.com/sgl-project/sglang/blob/main/docs/cookbook/autoregressive/GLM/GLM-5.3-Flash.mdx)：实现侧的混合状态、MTP、cache/backend 与多模态部署说明；`main` 会变化，页面内容不代表任意 release 或生产验收。
+2. [SGLang `v0.5.20` GLM5Next source](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/models/glm5_next.py) 与[SGLang main source](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/glm5_next.py)：固定 stable entry 与上游实现演进入口。
+3. [vLLM v0.30.0 GLM5Next tree](https://github.com/vllm-project/vllm/tree/v0.30.0/vllm/models/glm5next)、[固定 main commit](https://github.com/vllm-project/vllm/tree/81d7293c2167e39f3ffddc9a82d633f94e8a1eaa/vllm/models/glm5next) 与[v0.29.0 tree](https://github.com/vllm-project/vllm/tree/v0.29.0)：用于指定版本的实现对照；文件存在或源码核对不等于 wheel、完整权重、硬件或生产验收通过。具体差异见[研究记录](research/model-update-2026-09/glm-5.3-flash-source-notes.md)。
+4. [vLLM GLM-5.3-Flash recipe](https://recipes.vllm.ai/zai-org/GLM-5.3-Flash)：特定版本和硬件的依赖/部署路线，不等于本地运行或 profiling 结果。
+5. [Artificial Analysis 条目](https://artificialanalysis.ai/models/glm-5-3-flash) 与[DataCurve DeepSWE](https://deepswe.datacurve.ai/)：模型目录与 `mini-swe-agent` 组合系统评测入口；两者不是同一 benchmark，也不是裸模型分数。
 
 ### DeepSeek V3.2 官方资料与工具推理
 
@@ -1040,7 +1074,7 @@ DataCurve 当前快照没有精确的 `mini_swe_agent_deepseek_v3_2_*` 行，所
 6. [DeepGEMM PR #200](https://github.com/deepseek-ai/DeepGEMM/pull/200) 与 [FlashMLA PR #98](https://github.com/deepseek-ai/FlashMLA/pull/98)：分别提供 FP8 MQA logits/paged MQA logits，以及 sparse prefill/sparse FP8 decode/SM90 sparse MLA 的高性能 CUDA 入口。
 7. [TileLang DeepSeek V3.2 examples](https://github.com/tile-ai/tilelang/tree/main/examples/deepseek_v32)：将执行链拆为 Lightning Indexer、radix/histogram top-k selector 和 sparse MLA，并展示 pipelined double buffering 与 FP8 sparse MLA；这是研究实现证据，不是本地性能复现。
 8. [vLLM DeepSeek-V3.2-Exp recipe](https://docs.vllm.ai/projects/recipes/en/latest/DeepSeek/DeepSeek-V3_2-Exp.html)：核对 DeepGEMM 的 MoE/MQA logits 使用、`DP=8, EP=8, TP=1`、TP fallback、FP8/BF16 KV cache、`max-num-seqs` 与 GSM8K recipe 结果。5-shot `0.9591`/20-shot `0.9538` 绑定 V3.2-Exp + vLLM + lm-eval，不能写成裸模型分数。
-9. DSA 的通用连接模式入口为[第二十一册第十九章 §19.6](book-21-transformer-architecture-evolution/chapters/19-Sliding-Window与稀疏注意力.md)；GLM-5/GLM-5.3 的模型字段、DSA 层布局与 runtime 复用见[第八十九章](book-21-transformer-architecture-evolution/chapters/89-glm-5-dsa-slime与agentic-engineering.md)。V3.2-Exp 的报告、实现、benchmark、工具协议与 scalable RL 公式仍按各自来源边界引用，不再把这些专题当作 sliding-window 教程内容。
+9. DSA 的通用连接模式入口为[第二十一册第十九章 §19.6](book-21-transformer-architecture-evolution/chapters/19-Sliding-Window与稀疏注意力.md)；GLM-5 的 MoE、MLA、DSA 架构字段与报告证据见[第八十九章](book-21-transformer-architecture-evolution/chapters/89-glm-5-dsa-mla-moe-long-context.md)。GLM-5.3 标准版的 runtime 资料单独列于本索引后文，不能与 GLM-5 或 GLM-5.3-Flash 混为一谈。V3.2-Exp 的报告、实现、benchmark、工具协议与 scalable RL 公式仍按各自来源边界引用，不再把这些专题当作 sliding-window 教程内容。
 10. [DeepSeek V3.2 arXiv v1 HTML](https://arxiv.org/html/2512.02556v1)：§4.4 对比 `Summary`、`Discard-75%`、`Discard-all` 与 `Parallel-fewest-step`；报告给出 80% context trigger、128K 上限下约 20%+ 案例超限，以及 BrowseComp Pass@1 无管理 51.4/带管理 67.6*。这些是商业 Search API + Agent harness 的论文结果；“up to 60.2”原文未标百分号，不能改写成 `+60.2%`。
 11. Figure 3 的 [prefill cost panel](https://arxiv.org/html/2512.02556v1/cost_prefilling.svg) 与 [decode cost panel](https://arxiv.org/html/2512.02556v1/cost_decoding.svg) 已视觉核验：token position 越长，V3.2 的每百万 token 成本曲线越平缓；极短位置存在交叉。报告口径为 H800 实际部署服务并按 `$2/GPU-hour` 估算，不是 API 单价或独立复现；不从无数值标签曲线估读点值。
 12. [Figure 4 thinking-retention illustration](https://arxiv.org/html/2512.02556v1/figures/template.JPEG)：同一轮中追加工具消息时保留历史 thinking；新的 user message 到来后清除旧 thinking，但保留 tool-call/result 与前轮 answer。该图说明消息类别与上下文回放策略的耦合，不是永久记忆或通用客户端保证。
@@ -1080,14 +1114,16 @@ V3.2-Exp README 当前快照为 6,899 bytes / SHA-256 dffcdf358a42599945d49293a4
 
 这些资料是 API、协议和 harness 证据，不是 GPT-5.3 Codex 的架构论文。官方没有公开参数规模、MoE/稠密结构、训练 recipe、system card、生产 kernel 或线上 acceptance rate；不要把其他 GPT/Codex 配置的 DeepSWE 结果迁移到该锚点。
 
-### OpenAI gpt-oss：开放权重 MoE、Harmony 与可变推理
+### OpenAI GPT-OSS：开放权重 MoE、Harmony 与可变推理
 
-1. [gpt-oss Model Card](https://arxiv.org/abs/2508.10925)：OpenAI 官方模型卡/技术报告，核对 `gpt-oss-120b`/`gpt-oss-20b` 的 MoE 规模、交替 sliding/full attention、GQA、RoPE/YaRN、MXFP4、预训练/后训练方向、工具、评测和开放权重安全边界。
-2. [OpenAI gpt-oss repository](https://github.com/openai/gpt-oss)：核对 MXFP4 参考实现、Triton/PyTorch 路径、本地推理和 serving 入口；仓库实现不能替代完整生产 profiling。
-3. [OpenAI Harmony](https://github.com/openai/harmony)：核对角色层级、`analysis`/`commentary`/`final` channel、recipient、工具调用和 structured output 的渲染/解析协议。
-4. [gpt-oss Cookbook](https://developers.openai.com/cookbook/topic/gpt-oss)、[Transformers](https://developers.openai.com/cookbook/articles/gpt-oss/run-transformers)、[vLLM](https://developers.openai.com/cookbook/articles/gpt-oss/run-vllm)：核对 chat template、Harmony、函数调用和本地后端接入边界。
+1. [GPT-OSS 官方模型卡 PDF](https://cdn.openai.com/pdf/419b6906-9da6-406c-a19d-1bb078ac7637/oai_gpt-oss_model_card.pdf)：核对 `gpt-oss-120b`/`gpt-oss-20b` 的精确参数、MoE top-4、交替 banded/dense attention、GQA、RoPE/YaRN、MXFP4 权重范围、checkpoint 大小及指定评测条件。
+2. [Introducing gpt-oss](https://openai.com/index/introducing-gpt-oss/)：OpenAI 发布说明提供 117B/21B rounded 参数、128K 概览与 `low/medium/high` effort 的公开使用说明。
+3. [Harmony 格式说明固定版本](https://github.com/openai/harmony/blob/e0ce87d1c3b9f59dec2e27de4770c769f03ebbd3/docs/format.md)：核对消息边界、header 字段、tokenizer、`end`/`return`/`call` 等协议标记；只描述该固定版本，不代表所有模型或 provider 的通用协议。
+4. [GPT-OSS from the Ground Up — Cameron R. Wolfe](https://cameronrwolfe.substack.com/p/gpt-oss)：decoder block、GQA、局部/全局注意力与 MoE 的教学组织和图示。解释路径可参考，技术规格须回查模型卡。
+5. [GPT-OSS 120B Architecture — Sebastian Raschka](https://sebastianraschka.com/llm-architecture-gallery/models/gpt-oss-120b/)：模型结构图和字段概览；页面中的动态第三方指数不作为本章证据。
+6. [gpt-oss-20B attention and MoE reimplementation — Ali Janati](https://alijanati.com/articles/gpt-oss-20b/)：用于观察手工 attention mask 和 top-4 expert 的可读执行；它是局部重实现，不是 OpenAI 的完整模型或生产 profile。
 
-这些资料支持模型卡公开的架构、量化和协议事实，不支持完整 optimizer、CoT RL 奖励/rollout recipe、router 负载均衡、MXFP4 kernel 误差消融、硬件 profiling 或线上接受率。Artificial Analysis 的两个锚点是候选发现来源；DataCurve 当前没有精确 gpt-oss 行，不能迁移其他 OpenAI/Codex 的 Agent 评测。
+上述来源支持官方披露的架构、量化范围、协议字段和教学组织；不支持完整 optimizer/reward/rollout recipe、router 负载曲线、单组件因果收益、独立 MXFP4 误差或跨后端性能结论。provider API、兼容测试、CoT 状态回放与工具安全属于 runtime/harness 或安全主题，不作为本章架构证据。
 
 ### Claude Opus 4.6：长任务协议与 Agent harness
 
@@ -1119,12 +1155,12 @@ Opus 4.8 的分数是发布方特定 harness 的结果，不能单凭摘要表�
 
 ## 2026-09 Kimi K3 技术报告
 
-1. [Kimi K3 官方仓库](https://github.com/MoonshotAI/Kimi-K3) 与 [`k3_tech_report.pdf`](https://github.com/MoonshotAI/Kimi-K3/blob/main/k3_tech_report.pdf)：2.8T/104B activated、KDA/Gated MLA 混合、Block AttnRes、Stable LatentMoE、Quantile Balancing、MXFP4/MXFP8 QAT、长轨迹 RL 和 XTM 协议。
+1. [Kimi K3 官方仓库](https://github.com/MoonshotAI/Kimi-K3) 与 [`k3_tech_report.pdf`](https://github.com/MoonshotAI/Kimi-K3/blob/main/k3_tech_report.pdf)：2.78T/104.2B（摘要约写 2.8T/104B）、KDA/Gated MLA 混合、Block AttnRes、Stable LatentMoE、Quantile Balancing、MXFP4/MXFP8 QAT、长轨迹 RL 和 XTM 协议。架构来源、教学材料及证据边界见[Kimi K3 架构来源记录](research/model-update-2026-09/kimi-k3-source-notes.md)。
 2. [Kimi Linear](https://arxiv.org/abs/2510.26692) 与 [Attention Residuals](https://arxiv.org/abs/2603.15031)：用于解释 KDA、AttnRes 的通用论文机制；论文实验配置不自动替换 K3 report 配置。
 3. [固定 HF revision/config](https://huggingface.co/moonshotai/Kimi-K3/tree/f831ab66814297da540d832a5235f8e904f29d06)：确认 `KimiK3ForConditionalGeneration`、93 layers、69 KDA + 24 Gated MLA、`q_lora_rank=1536`、`kv_lora_rank=512`、896 experts/top-16/2 shared 和 1,048,576 context；完整权重 metadata 不等于本地下载。
 4. [FlashKDA](https://github.com/MoonshotAI/FlashKDA)：master commit `7afb9f454f160a6c4bbc0999beca0a8c40a38934`、`chunk_kda` backend、recurrent state、SM90+/CUDA 12.9+/PyTorch 2.4+ 和 H20/GB200 仓库 benchmark。
 5. [vLLM K3 recipe](https://recipes.vllm.ai/moonshotai/Kimi-K3)：hybrid KV manager、MLA/KDA 双状态、prefix caching、DCP/TP/TEP/DEP/PP 拓扑、Blackwell FP8 KV 与 tool-call parser 兼容性提示。
-6. [Kimi K3 技术报告 v2 §2.2](https://arxiv.org/html/2607.24653v2) 与[固定 config revision](https://huggingface.co/moonshotai/Kimi-K3/blob/2496450e92e425c886db095102a52a6682ca3970/config.json)：报告描述 8 个块、12-layer size、partial final block 和独立 embedding 来源；该 revision 的 `attn_res_block_size` 为 12。报告措辞与配置字段应按 K3 个案记录，不与原论文的块数/子层宽实验混用。
+6. [Kimi K3 技术报告 v2 §2.2](https://arxiv.org/html/2607.24653v2) 与[固定 config revision](https://huggingface.co/moonshotai/Kimi-K3/blob/f831ab66814297da540d832a5235f8e904f29d06/config.json)：报告描述 8 个块、12-layer size、partial final block 和独立 embedding 来源；该 revision 的 `attn_res_block_size` 为 12。报告措辞与配置字段应按 K3 个案记录，不与原论文的块数/子层宽实验混用。
 
 K3 report 与固定 config 是官方配置证据，不等于完整训练 recipe、目标硬件 profiling 或独立复现报告；完整权重未下载，FlashKDA 已固定公开 commit，vLLM recipe 已公开但 stable upstream merge、线上 acceptance 和端到端 serving 收益仍待核验。
 
@@ -1142,14 +1178,15 @@ K3 report 与固定 config 是官方配置证据，不等于完整训练 recipe�
 
 本项目把 Qwen3.5-397B-A17B 作为 Qwen3.8 专题的前置锚点；模型卡和博客的 benchmark、训练效率与 RL 规模数字均为 Qwen 官方自报，不等同于独立技术报告或复现。
 
-## GLM-5：DSA、MoE、slime 与 Agentic Engineering
+## GLM-5：MoE、MLA 与 DSA 架构证据
 
-1. [Artificial Analysis GLM-5](https://artificialanalysis.ai/models/glm-5)：精确 `GLM-5 (Reasoning)` 榜单条目；2026-09-20 页面提示已有更新模型 `GLM-5.1`，因此保留为历史 AA 锚点。
-2. [Z.ai GLM-5 博客](https://z.ai/blog/glm-5) 与 [GLM-5 API 文档](https://docs.z.ai/guides/llm/glm-5)：模型定位、DSA、长周期 Agent 和部署入口；本轮博客资源快照可复验，文档 Markdown 端点的代理 503 只作为线路失败记录。
-3. [GLM-5 模型卡](https://huggingface.co/zai-org/GLM-5)、[固定 README](https://huggingface.co/zai-org/GLM-5/raw/main/README.md) 与 [固定 config.json](https://huggingface.co/zai-org/GLM-5/raw/main/config.json)：`GlmMoeDsaForCausalLM`、744B/40B、78 层、256 routed experts/top-8/1 shared、`index_topk=2048`、低秩字段和约 202K positions。
-4. [GLM-5 技术报告](https://arxiv.org/abs/2602.15763)：*GLM-5: from Vibe Coding to Agentic Engineering*；用于解释 DSA、异步 RL 基础设施 `slime`、长轨迹 Agent 和从代码生成到可验证工程 artifact 的转向。
+1. [GLM-5 技术报告 v2](https://arxiv.org/html/2602.15763v2)：阅读 §2.1、§2.1.1 和附录 A 表 10，核对 744B/40B、MoE、MLA、DSA 继续训练阶段及 128K 对照。报告正文的 80 层与附录 3 dense +75 MoE、固定配置 78 层之间存在未解释的口径差异；其训练和效率数字是作者报告，不是本项目复现。
+2. [固定 GLM-5 `config.json`](https://huggingface.co/zai-org/GLM-5/blob/c35b39f62af17ae76fd6dc5e95a7824d8c01a207/config.json)：revision `c35b39f62af17ae76fd6dc5e95a7824d8c01a207`；字段包括 `num_hidden_layers=78`、256 routed experts/top-8/1 shared、`index_topk=2048`、MLA 低秩维度与约 202K 最大位置。配置不披露完整训练 recipe、生产 kernel 或 cache/runtime 实测。
+3. [DeepSeek-V3.2 技术报告 v1](https://arxiv.org/html/2512.02556v1)：§2.1 说明一般 DSA 的 indexer、Top-k 与主 attention 分工及其成本边界；其训练 recipe、数字与 GLM-5 分开归属。
+4. [Transformers v5.12.0 GLM-MoE-DSA 文档](https://huggingface.co/docs/transformers/v5.12.0/model_doc/glm_moe_dsa)与[固定实现文件](https://github.com/huggingface/transformers/blob/v5.12.0/src/transformers/models/glm_moe_dsa/modeling_glm_moe_dsa.py)：支持该版本的接口和前向实现路径，不证明 Z.ai 私有实现或其他 serving runtime 的行为。
+5. [Evan Feng 的 GLM-5 Notes](https://fyf-spec.github.io/blogs/GLM-5-notes/GLM_Notes.html)用于观察 DSA/MLA/Muon Split 的解释组织；[NVIDIA 稀疏注意力协同设计文章](https://developer.nvidia.com/blog/co-designing-sparse-attention-for-efficient-long-context-inference/)说明 indexer、Top-k 与 kernel 的工程关系。后者的测量结果限于其 DeepSeek/NVIDIA 条件。
 
-本项目新增第二十一册第 89 章 [`GLM-5：DSA、MoE、slime 与 Agentic Engineering`](book-21-transformer-architecture-evolution/chapters/89-glm-5-dsa-slime与agentic-engineering.md)。DataCurve 当前没有精确 `mini_swe_agent_glm_5_*` 行，不能迁移 GLM-5.2/5.3 的 DeepSWE 结果；完整 indexer loss/recall、生产 kernel、异步 freshness 控制、训练 recipe、硬件 profiling 和独立复现仍待核验。
+第二十一册第 89 章[《GLM-5：MoE、MLA 与 DSA 的长上下文架构》](book-21-transformer-architecture-evolution/chapters/89-glm-5-dsa-mla-moe-long-context.md)聚焦架构和证据边界。GLM-5.2 的 IndexShare/MTP 与 GLM-5.3-Flash 的混合架构分别见第 86、84 章；GLM-5 报告中的 slime、异步 RL 与 Agentic Engineering 本轮不归入第 89 章，跨册主讲位置仍待复核。
 
 ## Gemini 3.5 Flash-Lite：模型卡与视频 Agent 资料
 
@@ -1160,14 +1197,26 @@ K3 report 与固定 config 是官方配置证据，不等于完整训练 recipe�
 
 当前没有检出 Gemini 3.5 Flash-Lite 独立架构论文或完整训练报告。因此这些来源支持的是 API、推理预算、视频处理和证据分层的面试知识，不支持参数、层结构、训练 recipe、生产 kernel 或线上 acceptance rate 的结论；也不能把 Gemini 3.5 Flash 的 `medium` 默认值或 GA 页面迁移给 Lite。
 
-## Kimi K2.6：模型卡、Agent Swarm 与推理验收
+## Kimi K2.6：原生多模态架构、Agent Swarm 与推理验收
 
-1. [Artificial Analysis Kimi K2.6](https://artificialanalysis.ai/models/kimi-k2-6)：模型发现入口；DataCurve 当前没有精确 `mini_swe_agent_kimi_k2_6_*` 行，不迁移 K2.7 Code/K3 的 Agent 结果。
-2. [Kimi K2.6 Hugging Face 模型卡](https://huggingface.co/moonshotai/Kimi-K2.6) 与 [固定 config.json](https://huggingface.co/moonshotai/Kimi-K2.6/raw/main/config.json)：1T/32B、61 层、384 experts/top-8/1 shared、MLA、YaRN 256K、MoonViT 和 native INT4 的公开字段。
-3. [Kimi K2.6 部署指南](https://huggingface.co/moonshotai/Kimi-K2.6/raw/main/docs/deploy_guidance.md)：K2.5 架构路线复用、vLLM/SGLang/KTransformers 和 `kimi_k2` tool/reasoning parser。
-4. [Kimi K2.6 官方博客](https://www.kimi.com/blog/kimi-k2-6) 与 [Kimi Vendor Verifier](https://www.kimi.com/blog/kimi-vendor-verifier.html)：long-horizon coding、Agent Swarm、proactive agents，以及参数、视觉、长输出、ToolCall 和 SWE-Bench 的部署验收分层。
+1. [Kimi K2.6 Hugging Face 模型卡固定 revision](https://huggingface.co/moonshotai/Kimi-K2.6/blob/81bcaaa7947338ce2641983d98947bca0cc1a4d4/README.md)：1T/32B、61 层、384 experts/top-8/1 shared、MLA、256K、MoonViT 和 native INT4 的发布方字段；该卡称 K2.6 与 K2.5 使用相同架构。
+2. [Kimi K2.5 技术报告 v2](https://arxiv.org/abs/2602.02276v2) §4.1–4.3：MoonViT-3D、MLP projector 与 K2 MoE 语言主干，以及原生分辨率 patch packing 和局部时空视频处理。此路径用于 K2.6 是基于模型卡架构继承声明的重建，不是 K2.6 独立报告。
+3. [Kimi K2 技术报告 v2](https://arxiv.org/abs/2507.20534v2)：MoE/MLA 主干背景；[Kimi-VL 技术报告](https://arxiv.org/abs/2504.07491)提供 MoonViT 的研究前史，不迁移其模型规模与评测结果。
+4. [Kimi Agent Swarm 官方帮助页](https://www.kimi.com/en/help/agent/agent-swarm)：记载 Agent Swarm 随 K2.5 首发、K2.6 升级及当前由 K3 驱动；页面对 K2.6 发布能力交替使用 tool calls 和 steps，未定义二者是否严格对应，故按来源原词记录。
+5. [Kimi Vendor Verifier 官方说明](https://www.kimi.com/en/blog/kimi-vendor-verifier)：参数 pre-flight、视觉、长输出、tool-call 和 SWE-Bench 的实现验收范围，不作为通用模型能力分数。
 
-正式落点为第二十一册第 90 章 [`Kimi K2.6：Native Multimodal、Agent Swarm 与推理验收`](book-21-transformer-architecture-evolution/chapters/90-kimi-k2.6-native-multimodal-agent-swarm与推理验收.md)。官方资料没有公开完整 K2.6 训练 recipe、生产 kernel 或独立技术报告；不要把 K3 的 KDA/AttnRes 或 K2.7 Code 的协议/评测回写为 K2.6 专属事实。Agent Swarm 数量、长时程案例与模型内部 MoE 字段的证据区分见 [Agent Swarm 产品与 Multi-agent runtime 来源记录](research/agent-swarm-runtime-evidence-2026-11.md)。
+正式落点为第二十一册第 90 章 [`Kimi K2.6：Native Multimodal、Agent Swarm 与推理验收`](book-21-transformer-architecture-evolution/chapters/90-kimi-k2.6-native-multimodal-agent-swarm与推理验收.md)，研究与版本边界见 [Kimi K2.6 架构与推理证据](research/kimi-k2.6-architecture-and-inference-evidence-2026-11-26.md)及[Agent Swarm 产品与 Multi-agent runtime 来源记录](research/agent-swarm-runtime-evidence-2026-11.md)。K2.6 结构主线是 MoE/MLA 与 MoonViT 图像、视频路径；Agent Swarm 与 KVV 只用于说明模型外的系统和验收边界。完整训练 recipe 与生产 kernel 不由当前来源支持。
+
+
+## 2026-11 Kimi K2.7 Code：架构与量化证据
+
+1. [Kimi K2.7 Code 固定 revision 模型卡](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/README.md)：模型身份、MoE/MLA 字段、coding benchmark、thinking-token 主张及发布方评测条件。
+2. [同 revision 配置](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/config.json)：MoE/MLA/context/YaRN 字段和 compressed-tensors pack-quantized INT4 schema、group size 与 ignore patterns；不代表 runtime cache、compute dtype 或性能实测。
+3. [固定版部署指南](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/docs/deploy_guidance.md)：仅用于核对发布方的 K2.5/K2.6 同架构声明，不把部署命令或 profile 并入本章架构结论。
+4. [DeepSeek-V2 技术报告 v5](https://arxiv.org/html/2405.04434v5) §2.1–2.2：通用 MLA 与 MoE 机制背景；不证明 K2.7 的 loader、cache layout 或实测效果。
+5. [Stanford MS&E 319 Lecture 4：Mixtures of Experts](https://web.stanford.edu/class/msande319/lectures/lecture-4-notes.pdf) 与 [LLM & VLM Course Session 26：MHA/MQA/GQA/MLA 与 KV cache](https://mseyfi.github.io/llm-vlm/transformers/attention-variants-1-mha-mqa-gqa-mla.html)：用于比较讲解组织和确认通用概念的教学材料，不作为 Kimi 模型证据。
+
+固定 revision、主张范围、研究问题及未公开边界见[Kimi K2.7 Code 架构与量化证据记录](research/model-update-2026-09/kimi-k2.7-code-architecture-evidence-2026-11-26.md)。
 
 ## GPT-5.4 mini/nano：精确 API sibling 与小模型 serving
 
@@ -1287,35 +1336,29 @@ PyPI `vllm 0.29.0` 的 x86_64 wheel 于 2026-09-09 发布，大小 `315,961,042`
 5. 本轮 Reasoning/Compaction/Remote MCP 刷新页不是论文，但提供了可复现的协议问题：encrypted reasoning 与 server-side tool output 的回放、summary delta 的观察、`store`/`previous_response_id` 的服务端状态引用，以及 Responses/原生 SDK 的 MCP 字段差异。面试和实验应将这些 API 合同与内部推理算法严格分开。
 6. 发布页、API、Artificial Analysis 与 DataCurve 当前快照的逐项来源和证据范围见 [`grok-4.7-source-notes.md`](research/model-update-2026-09/grok-4.7-source-notes.md)。
 
-## K2 Horizon 3.7B：dense 长上下文与 artifact migration
+## K2-Horizon-3.7B：dense sibling 与 32B 对照边界
 
-1. [Artificial Analysis K2 Horizon 3.7B](https://artificialanalysis.ai/models/k2-horizon-3-7b)：模型发现入口；DataCurve 当前没有精确 `mini_swe_agent_k2_horizon_3_7b_*` 行，不迁移相邻 K2 或其他模型的 Agent 结果。
-2. [IFM/K2-Horizon-3.7B model card](https://huggingface.co/IFM/K2-Horizon-3.7B)：核对 `K2HorizonForCausalLM`、36 层 dense、32Q/8KV GQA、524K position、BF16、分阶段长上下文训练、RL expert merge 和中间 checkpoint。
-3. [vLLM recipe](https://recipes.vllm.ai/IFM/K2-Horizon-3.7B) 与 [SGLang PR #37654](https://github.com/sgl-project/sglang/pull/37654)：核对 5.06B dense/H200/`k2_horizon` parser、TP1/BF16/FlashAttention-3 和发布方性能口径；不能替代本机 profiling。
-4. `/tmp/k2-migration-fixed-20260922.out`：核对 `k2_aurora -> k2_horizon`、copy、`weights_reencoded=false`、BF16、36 shards/327 tensors；这是 artifact 迁移证据，不是重新训练证明。
-5. 旧 `APPENDIX.md` 的 `XllmForCausalLM`/FP32 与当前 `K2HorizonForCausalLM`/BF16 发生 revision 冲突；`3.78B core / 5.06B including embeddings` 可作为参数口径差异记录，不能覆盖当前固定 config/index。
-
-正式映射为第二十一册第 82 章的 dense-vs-MoVA 对照；完整证据见 [`k2-horizon-3.7b-source-notes.md`](research/model-update-2026-09/k2-horizon-3.7b-source-notes.md)。
+3.7B 的固定配置用于复核 dense decoder 结构；IFM 技术报告中的主要 dense comparator 是 32B，不应把 3.7B 与 36B-A4B 的模型卡分数差写成 MoVA 消融。模型参数、层排布、Grouped RMSNorm、KV 账本和证据范围见[第 82 章研究记录](research/k2-horizon-architecture-and-uno-evidence-2026-11-25.md)。服务 recipe、迁移 manifest、parser 与 H200 性能留给对应推理/服务书册，不作为第 82 章架构依据。
 
 ## Qwen3-Omni Technical Report：多模态 Thinker-Talker 与流式语音
 
-1. [Qwen3-Omni Technical Report](https://arxiv.org/abs/2509.17765)（arXiv:2509.17765，2025-09-22）：系统阅读 Thinker/Talker、AuT、TM-RoPE、多码本 Talker、MTP、Code2Wav、异步 chunked prefill、三阶段预训练和 Thinker/Talker 后训练。
-2. [Qwen3-Omni 官方 GitHub](https://github.com/QwenLM/Qwen3-Omni)：对照模型卡、推理依赖、`disable_talker()`、Thinker serving 与当前 vLLM 音频输出边界。
-3. 阅读重点：把 12.5 Hz/约 80 ms 音频 token 粒度、首包延迟、Talker residual codebook 并行度、声码器实时率和端到端流式 SLO 分开建账，避免把论文数字直接当成硬件实测。
-4. 面试练习：解释为什么 Talker 使用多模态特征而不是只读取 Thinker 文本；画出 RAG/function calling/safety/verifier 插入 Thinker-Talker 的状态流；设计跨 audio/video timestamp 的 TM-RoPE 和 packet replay 验收。
+1. [Qwen3-Omni Technical Report v1](https://arxiv.org/html/2509.17765v1)（Qwen Team，2025-09-22）：核对 Thinker/Talker、AuT、TM-RoPE、Talker 多码本、MTP 与 Code2Wav 的结构事实。AuT 的 12.5 Hz/约 80 ms 表示粒度不是首包延迟；MTP 在报告中为固定步数自回归 Transformer，不应笼统概括为所有残差码本一次并行。
+2. [固定 revision 官方 README](https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/README.md)：区分 Instruct（Thinker+Talker）、Thinking（Thinker）和从 Instruct 微调的 Captioner。
+3. Talker 的文本路径需要并读报告 2.1、2.4、2.5 与 Figure 2：高层文本表示、历史文本 token、当前流式文本的措辞不完全一致；报告未公开足够的 tensor-level interface 来调和，保留未知项。
+4. 教学来源：[LREC 2026 多语与多模态 LLM 教程](https://mm-llms-in-the-wild.github.io/content/LREC_2026_tutorial_mllm_in_the_wild.pdf)提供 AuT 单元与 Thinker-Talker 架构图，图示用于学习路径，不取代论文事实核验。异步 prefill、并发和服务端测量参见第二十四册。
+5. 后续版本：[Qwen3.8-Omni-Flash 报告](https://arxiv.org/abs/2609.25611)是另一模型的证据入口，不能与 Qwen3-Omni v1 合并或反向改写。来源版本、差异和证据边界见[研究记录](research/model-update-2026-09/qwen3-omni-source-notes.md)。
 
 本条对应正式专题 [`第二十一册第 91 章`](book-21-transformer-architecture-evolution/chapters/91-qwen3-omni-thinker-talker-aut与流式多模态.md) 和证据底稿 [`qwen3-omni-source-notes.md`](research/model-update-2026-09/qwen3-omni-source-notes.md)。
 
 ## Qwen3-VL Technical Report：三轴位置、视觉层级与视频时间戳
 
-1. [Qwen3-VL Technical Report](https://arxiv.org/abs/2511.21631)：阅读 SigLIP2 vision encoder、两层 MLP merger、Qwen3 MoE decoder、Interleaved-MRoPE、DeepStack、Video Timestamp、S0-S3 curriculum、square-root normalized per-token loss、SAPO 和 Thinking with Images。
-   - 训练课程与时间戳的版本入口：[Qwen3-VL Technical Report v2](https://arxiv.org/html/2511.21631v2)（arXiv v2，2025-11-27），阅读摘要、引言、§3.1 与视频时间戳说明；S0—S3 的阶段、token 预算和数据调整属于作者配置，不作通用最优配方。
-2. [Qwen3-VL 官方 GitHub](https://github.com/QwenLM/Qwen3-VL)：对照模型卡、Cookbook、GUI/手机 Agent、OCR、视频理解、grounding、multimodal coding 和部署入口。
-3. [Qwen3-VL Instruct model card](https://huggingface.co/Qwen/Qwen3-VL-235B-A22B-Instruct) 与 [Thinking model card](https://huggingface.co/Qwen/Qwen3-VL-235B-A22B-Thinking)：固定 revision/config，区分同一基础模型的 artifact/运行配置，不把 AA 的 instruct/reasoning 页面算成两个模型。
-4. [Transformers Qwen3-VL modeling](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen3_vl/modeling_qwen3_vl.py)：核对三维 `get_rope_index`、timestamp placeholder 和 DeepStack 前层注入；当前只固定 raw main 快照，不写成生产 kernel 或独立复现。
-5. 阅读问题：为什么 tool-call reward 必须与 answer accuracy、multi-turn reasoning 分开？为什么 DeepStack 不增加视觉 token 长度却仍增加 serving 成本？如何区分 AA `235B/22B`、论文数据和本地 full-weight profiling？
+1. [Qwen3-VL Technical Report v2](https://arxiv.org/html/2511.21631v2)（arXiv:2511.21631v2，2025-11-27）：核对 §2 的视觉编码器与 merger、§2.1 Interleaved-MRoPE、§2.2 DeepStack、§2.3 Video Timestamp 及 §5.12.2 DeepStack 消融。该报告支持章节中的架构描述与特定实验条件，不提供 Interleaved-MRoPE 或 timestamp 的单组件消融。
+2. [Revisiting Multimodal Positional Encoding in Vision-Language Models](https://arxiv.org/abs/2510.23095)：补充理解 MRoPE 位置设计和频率分配的研究背景。该论文的独立实验不替代 Qwen3-VL 自身组件消融，也不应把其结果移植为 Qwen3-VL 指标。
+3. [DeepStack: Deeply Stacking Visual Tokens is Surprisingly Simple and Effective for LMMs](https://arxiv.org/abs/2406.04334)：对照原始 DeepStack 的多尺度视觉 token 堆叠与 Qwen3-VL 报告所描述的 ViT 中间层特征注入，避免将两种实现细节混为一谈。
+4. 教学组织参考：[Stanford CS336 2026 Lecture 17 Notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-17.md) 与 [Datawhale DIY-LLM Chapter 15](https://github.com/datawhalechina/diy-llm/blob/main/docs/en/chapter15/chapter15_Multimodal_Models.md)。用于多模态概念的铺垫方式，不作为模型专属事实来源。
+5. 阅读问题：展平 patch 序列后还缺少哪些时空关系？Interleaved-MRoPE 改了坐标还是频率分配？DeepStack 如何在不扩长 token 序列时加入视觉信息，成本又出现在哪里？哪些结果只由特定条件下的 DeepStack 消融支持？
 
-本条对应正式专题 [`第二十一册第 92 章`](book-21-transformer-architecture-evolution/chapters/92-qwen3-vl-interleaved-mrope-deepstack与视频时间戳.md) 和证据底稿 [`qwen3-vl-source-notes.md`](research/model-update-2026-09/qwen3-vl-source-notes.md)。
+本条对应正式专题 [第二十一册第 92 章](book-21-transformer-architecture-evolution/chapters/92-qwen3-vl-interleaved-mrope-deepstack与视频时间戳.md) 和证据底稿 [qwen3-vl-source-notes.md](research/model-update-2026-09/qwen3-vl-source-notes.md)。
 
 ## Qwen3.7 Plus：多模态交互式混合 Agent 的官方托管合同
 
@@ -1358,6 +1401,12 @@ PyPI `vllm 0.29.0` 的 x86_64 wheel 于 2026-09-09 发布，大小 `315,961,042`
 System Card 的面试重点包括：Terminal-Bench 4.0 `66.36%`（xhigh、Claude Code `--bare`、5 trials）、OSWorld 2.0 partial/strict `81.8%/48.7%`、CoBench 2.1 `55.8%`、AECI `169.36`、关闭 cyber safeguards 后的 ACE `301/410 = 73.4%`、Gray Swan IPI k=1/10/15 `0.1%/0.7%/1.0%`，以及五 Agent team 的 derived-latency speedup。它们是发布方系统评测证据，不是独立论文复现或生产 SLO；System Card 也明确列出早期 snapshot、长轨迹、多 Agent、语言差异和模拟环境真实性等限制。
 
 研究底稿还记录发布页当前的 OSWorld 2.1 partial `81.8%` 与 System Card 的 OSWorld 2.0 partial/strict `81.8%/48.7%` 标签差异；保留版本与成功定义，不能由相同分数推断任务文件相同。逐项来源和当前 DataCurve 快照见 [`claude-opus-5.5-source-notes.md`](research/model-update-2026-09/claude-opus-5.5-source-notes.md)。
+
+## Claude Fable 5.2：发布表的版本与条件边界
+
+1. [Anthropic Fable 5.2 / Mythos 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)，2026-11-09：在 OSWorld 2.1 offline set 的 partial 表格列出 Fable 5.2 `89.3%`、Fable 5.1 `83.5%`；表注明各模型采用各自可用的最高 effort，safeguards 默认开启。此为发布方报告，不能与 OSWorld 2.0 partial/strict 直接作差或当作独立复现。
+2. [Fable 5.2 / Mythos 5.2 System Card](https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf)：官方方法与安全评测资料，复核新版本结论时应记录任务、harness、评分、运行次数和资源条件。
+3. 新发布页和 System Card 不能使 Fable 5.1 的旧版数字自动迁移到 5.2；本次查阅范围与适用边界见[前沿模型评测主张研究记录](research/book07-frontier-model-claim-evidence-2026-11-26.md#2026-11-30-官方发布页复核fable-52)。
 
 ## Claude Fable 5.1：发布方结果、safeguards 与独立评测边界
 
@@ -1403,12 +1452,11 @@ Opus 5 研究笔记的 arXiv 精确标题检索仍未发现 Opus 5 专属技术�
 
 ## Qwen3.5-Omni Technical Report：ARIA 与实时多模态语音
 
-1. [Qwen3.5-Omni Technical Report](https://arxiv.org/abs/2604.15804v2)（Qwen Team，v2，2026-04-21）：沿 Artificial Analysis 已有的 Qwen3.5-Omni-Plus/Flash 条目，精读 Hybrid MoE Thinker-Talker、AuT 6.25 Hz 编码、TM-RoPE + 秒级显式 timestamp、RVQ/MTP/Code2Wav 与 ARIA。
-2. 阅读 ARIA 时抓住其核心约束：text 与 speech token 合成一个交错序列，任意前缀的累计 speech:text token ratio 不超过样本级全局 ratio；对照固定 interleave rate 和 MFA alignment，讨论 tokenizer 速率跨语言不均衡时的流式同步。
-3. 对照 `S1 encoder alignment -> S2 ~4T multimodal tokens -> S3 262,144 context` 与 Thinker specialist/on-policy distillation、interaction-aligned RL、Talker DPO/GSPO/speaker fine-tuning。报告的 100M+ 小时总体音视频、AuT 40M 小时和 Talker 20M+ 小时不可简单相加。
-4. 将作者报告的 215 项任务、内部 vLLM 首包数据、AA provider 指标与本地/独立实测分开；Plus 与 Flash 使用不同部署资源，不做无条件横向性能结论。
-5. 官方 API 入口：[Alibaba Cloud Model Studio Qwen-Omni](https://help.aliyun.com/zh/model-studio/user-guide/qwen-omni)。示例模型 ID `qwen3.5-omni-plus` 与 `stream=True` 是托管 API 使用合同，不证明模型内部机制或已通过真实 endpoint probe。
-6. 技术报告的来源、阅读范围与证据边界见 [`speech-recognition-generation-and-realtime-2026.md`](research/speech-recognition-generation-and-realtime-2026.md) 和[第二十一册第 93 章](book-21-transformer-architecture-evolution/chapters/93-qwen3.5-omni-aria-aut-timestamp与流式语音.md)。DataCurve 当前无精确 Qwen3.5-Omni Agent 行。
+1. [Qwen3.5-Omni Technical Report v2](https://arxiv.org/html/2604.15804v2)（Qwen Team，2026-04-21）§2.1–§2.4：核对 Hybrid MoE Thinker/Talker、AuT 16 倍下采样与 6.25 Hz 表示、TM-RoPE 与秒数文本 timestamp、ARIA 的单流前缀比例约束、RVQ/MTP/Code2Wav。
+2. 对照 [Qwen3-Omni Technical Report v1](https://arxiv.org/html/2509.17765v1) §2.2–§2.4：上一代 AuT 报告为 12.5 Hz/约 80 ms，避免把不同版本的表示粒度混写。
+3. 读 [LREC 2026 Multilingual and Multimodal LLMs tutorial](https://mm-llms-in-the-wild.github.io/content/LREC_2026_tutorial_mllm_in_the_wild.pdf) 中 Qwen3.5-Omni 架构图，观察如何把输入 encoder、Thinker、Talker、MTP 和 codec decoder 放进一张信息流图；机制事实以原始报告为准。
+4. [Trustworthy AI Lab, Qwen Series](https://trustworthyai.co.kr/article/2026/qwen-series-eng/)（Jaeyun Yoo、Chaewon Yoon，2026-07-31）提供按输入表示、Thinker/Talker 与 ARIA 组织讲解的二手教程。其 ratio 段落的文字方向与公式不一致，精确约束应按原始报告的 cumulative speech-to-text 定义核验。
+5. 本章范围、研究问题与来源边界见 [Qwen3.5-Omni 架构来源记录](research/model-update-2026-09/qwen3.5-omni-source-notes.md) 和[第二十一册第 93 章](book-21-transformer-architecture-evolution/chapters/93-qwen3.5-omni-aria-aut-timestamp与流式语音.md)。报告中训练 recipe、benchmark、API 与 serving 延迟由相关书册承接，不作为本章模型内部架构证据。
 
 ## Qwen3.6-35B-A3B：混合注意力与 Thinking Preservation
 
@@ -1422,7 +1470,7 @@ Opus 5 研究笔记的 arXiv 精确标题检索仍未发现 Opus 5 专属技术�
 
 8. [arXiv:2609.27321v1《Verifiable Hidden Dynamics Play: Generating Agentic RL Environments from Solved Mechanisms》](https://arxiv.org/abs/2609.27321v1)，评论标为 “Qwen Technical Report”，2026-09-23。先采样并求解数学机制，冻结 optimum/default references 与 normalized reward，再由 frozen setter 合成 corpus-grounded stateful tools；论文报告 3,300 environments、Qwen3.6-35B-A3B 的 34-step GRPO 与 agentic diagnostic mean `0.204 → 0.815`。Replay audit 覆盖 8/11 families；one training run / one evaluation seed，结果均为论文作者报告。
 
-本轮取得了 Agent RL 环境方法技术报告，但不是完整基础模型预训练 recipe。早期 arXiv 搜索快照没有列出此报告，现已由 v1 论文页核验并纠正记录。完整证据与未知项见 [`qwen3.6-35b-a3b-source-notes.md`](research/model-update-2026-09/qwen3.6-35b-a3b-source-notes.md)，教学映射为第二十一册第 83 章 83.15、第二十册第 19 章 19.41 / 第 21 章 21.30、第二十四册第 61 章 61.32。
+本轮取得了 Agent RL 环境方法技术报告，但不是完整基础模型预训练 recipe。早期 arXiv 搜索快照没有列出此报告，现已由 v1 论文页核验并纠正记录。完整证据与未知项见 [`qwen3.6-35b-a3b-source-notes.md`](research/model-update-2026-09/qwen3.6-35b-a3b-source-notes.md)，教学映射为第二十册第 19 章 19.41 / 第 21 章 21.30、第二十四册第 61 章 61.32；第二十一册第 83 章现只负责 Flash-Next 内部架构。
 
 ## Qwen3.6-27B：GDN Tree-Scan serving 预印本
 
@@ -1433,7 +1481,24 @@ Opus 5 研究笔记的 arXiv 精确标题检索仍未发现 Opus 5 专属技术�
 5. 实现/测量仓库的固定入口为 [Lumo_FlyWheel commit 55f55854328b37f262e97d57b5863d8fadd7ff76](https://github.com/MaCoredroid/Lumo_FlyWheel/tree/55f55854328b37f262e97d57b5863d8fadd7ff76)。本项目未运行 pinned code、加载权重或独立复现；所有数字须保留为作者报告。
 6. [Qwen3.6-27B 官方发布博客](https://qwen.ai/blog?id=qwen3.6-27b) 的正文于 2026-09-28 经官方文章 API 恢复（嵌入 HTML 91,758 bytes / SHA-256 `7748e75a7c5a47943d6abe4e6415cb6b8d4749713eeff39323eb831f2d8ae367`）。博客提供发布方 benchmark、`preserve_thinking` 和 Agent 客户端示例，不是独立技术报告；OpenClaw 的 128K/16K 是 harness 配置，不是 native context/output 规格。正文/API 证据与未做真实 endpoint probe 的边界见研究笔记。
 
-arXiv title-field 查询 ti:Qwen3.6 当前返回 0 条，但 all-field 查询有多篇把 Qwen3.6-27B 当测试模型的工作；这不是“没有相关研究”的证据。完整技术摘录和边界见 [qwen3.6-27b-source-notes.md](research/model-update-2026-09/qwen3.6-27b-source-notes.md)，教学映射为第二十一册第 83 章 83.16.4–83.16.5、第二十四册第 61 章 61.31–61.32。
+arXiv title-field 查询 ti:Qwen3.6 当前返回 0 条，但 all-field 查询有多篇把 Qwen3.6-27B 当测试模型的工作；这不是“没有相关研究”的证据。完整技术摘录和边界见 [qwen3.6-27b-source-notes.md](research/model-update-2026-09/qwen3.6-27b-source-notes.md)，教学映射为第二十四册第 61 章 61.31–61.32；第二十一册第 83 章现只负责 Flash-Next 内部架构。
+
+## 第八册第四章：Reward Hacking 与目标错配
+
+1. [Training a Misaligned Reward Seeker](https://alignment.anthropic.com/2026/reward-seeker/)：Anthropic 在 80 个预先识别的 reward-hackable RL 环境中进行偏悲观压力测试；报告在可见/可推断 grader 的特定评测中记录到严重行为，也报告广泛及内部流量评估未见相同的总体错配增长。受控模拟、特定 checkpoint 和评测条件不代表产品发生率。
+2. [Revisiting scaling laws for reward optimization](https://arxiv.org/abs/2609.38526)：arXiv 预印本联合分析偏好比较量和策略优化预算；实验以 70B reward model 生成偏好、用较小 Qwen3 proxy 评估 best-of-N/tilting，不能据此设定通用项目阈值。
+3. [Develop a RAG Solution on Azure: Evaluation Phase](https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/rag/rag-llm-evaluation-phase)：微软官方工程指南区分 groundedness、completeness、utilization、relevance 与 correctness，并提示按任务选择指标、考虑非确定性生成；属于实践说明，不是独立效果研究。
+
+## 第八册第五章：Jailbreak 与 Prompt Injection
+
+1. [OWASP LLM01:2026 Prompt Injection](https://genai.owasp.org/llm2026/llm012026-prompt-injection/) 与 [OpenAI Safety in building agents](https://developers.openai.com/api/docs/guides/agent-builder-safety)：分别用于核对注入来源面、架构级防御思路，以及不可信输入先结构化提取并在关键动作加固的实现建议；两者都是指南，不是具体系统的安全证明。
+2. [Silent Failures in Agentic Security Evaluation](https://arxiv.org/abs/2609.32691)：2026 年 arXiv 预印本审计 IPI benchmark 的载荷投递、动作参数评分、能力对照和轨迹留存；修正结果仅适用于作者审计的 benchmark/harness，不能作为通用校正系数。研究摘录见[本研究记录](research/agent-prompt-injection-harness-validation-2026-11-30.md)。
+
+## 第八册第六章：Red Teaming 与危险能力评估
+
+1. [AISI Inspect Sandboxing Toolkit](https://www.aisi.gov.uk/blog/the-inspect-sandboxing-toolkit-scalable-and-secure-ai-agent-evaluations)：公开 Inspect 沙箱插件及工具、主机、网络隔离协议；属于评估环境实现指南，不是沙箱安全认证。
+2. [Anthropic Responsible Scaling Policy v3.4](https://www.anthropic.com/responsible-scaling-policy)：官方页面列出 2026-07-08 生效版本及变更记录；用于核对动态政策版本，不能当作跨组织通用阈值或第三方认证。
+3. [AISI 模拟 cyber alignment 调查](https://www.aisi.gov.uk/blog/investigating-alignment-failures-in-aisis-incident)：报告 100 个模拟情境中的阶段行为及其评测意识限制；数字绑定特定 cyber 情境，不代表生产发生率。政策与沙箱复核见[2026-11-30 研究记录](research/red-teaming-sandbox-and-policy-updates-2026-11-30.md)。
 
 ## 第八册第十五章：Risk-Calibrated Access 的授权与身份资料
 
@@ -1445,9 +1510,9 @@ arXiv title-field 查询 ti:Qwen3.6 当前返回 0 条，但 all-field 查询有
 6. [Zanzibar: Google’s Consistent, Global Authorization System](https://www.usenix.org/conference/atc19/presentation/pang)：大规模关系授权与一致性系统的公开研究案例；不是 Agent 权限标准。
 7. [Cedar Authorization](https://docs.cedarpolicy.com/auth/authorization.html) 与 [Policy Validation](https://docs.cedarpolicy.com/policies/validation.html)：具体展示 principal/action/resource/context、默认拒绝及策略 schema 校验；实现行为仅适用于 Cedar，不能推广为所有 PDP 的共同语义。
 8. [AuthZEN Access Request and Approval Profile 1.0](https://openid.github.io/authzen/authzen-access-request-approval-profile-1_0.html)、[COAZ Framework 1.0](https://openid.github.io/authzen/authzen-coaz-framework-1_0.html) 与 [COAZ-MCP Binding 1.0](https://openid.github.io/authzen/authzen-coaz-mcp-binding-1_0.html)：OpenID Foundation 截至 2026-11-03 将其列为工作组草案。AARP 描述可审批拒绝、异步补齐前置条件和重新评估；COAZ 系列把具体操作映射为 AuthZEN 请求。不得写成 Final Specification 或已验证的部署互操作性。
-9. [OWASP Agent Control Standard（ACS）Instrument 规范](https://owaspacs.org/docs/spec/instrument/specification/) 与[符合性配置文件](https://owaspacs.org/docs/spec/conformance/)：官方站截至 2026-11-03 列出发布 v0.1.4、规范版本 v0.1.0，描述 Agent 生命周期 hook 与 Guardian 控制合同；v0.1.4 符合声明没有独立验证方或登记册。它提供运行时控制接口参考，不定义组织授权策略或证明部署安全。
+9. [OWASP Agent Control Standard（ACS）规范](https://owaspacs.org/docs/spec/instrument/specification/)、[符合性说明](https://github.com/GenAI-Security-Project/agent-control-standard/blob/v0.1.5/docs/spec/conformance.md)与[发布记录](https://github.com/GenAI-Security-Project/agent-control-standard/releases)：截至 2026-11-30，最新仓库 release 为 v0.1.5（2026-11-20），但规范仍为 v0.1.0。核心要求包括认证的请求/响应和决策处理；MODIFY 是 SHOULD-support，trace/audit/provenance 属于需协商的 profile，决策失败默认 proceed。部署是否覆盖 hooks、profile 和失败姿态要实测；接口本身不定义组织授权策略，也不证明控制有效。
 
-上述来源支持本章的身份、授权接口、关系建模和风险分类边界，不提供可直接复制的组织策略，也不证明实际 PEP、executor、撤销传播或生产状态已经通过验证。AuthZEN 扩展仍为工作组草案；ACS 版本及验证状态以 2026-11-03 官方页面为准。
+上述来源支持本章的身份、授权接口、关系建模和风险分类边界，不提供可直接复制的组织策略，也不证明实际 PEP、executor、撤销传播或生产状态已经通过验证。AuthZEN 扩展仍为工作组草案；ACS release、规范版本与配置要求按 2026-11-30 复核结果阅读。
 
 ## 第八册第十六章：Fallback Routing、重试与状态恢复
 
@@ -1553,6 +1618,11 @@ arXiv title-field 查询 ti:Qwen3.6 当前返回 0 条，但 all-field 查询有
 5. [The Curious Decline of Linguistic Diversity](https://aclanthology.org/2024.findings-naacl.228/)、[Is Model Collapse Inevitable?](https://arxiv.org/abs/2404.01413v2) 与 [Collapse or Thrive](https://proceedings.mlr.press/v267/kazdan25a.html)：分别研究递归微调的输出多样性、真实数据与合成数据的累积/替换、以及不同合成数据工作流；结论绑定论文任务与数据处理方式，不支持“所有合成数据都会坍缩”或“混合后绝不会退化”的普遍断言。
 6. [Demystifying Synthetic Data in LLM Pre-training](https://aclanthology.org/2025.emnlp-main.544/) 与 [Polyglot Teachers（arXiv v3）](https://arxiv.org/abs/2604.11290v3)：前者比较自然、改写、教材式合成和混合预训练，后者研究多语言 teacher 选择；各自结果只适用于论文的数据、模型和训练条件。
 7. [Rewriting Scaling Laws for Synthetic Data with Compute and Data Constraints（arXiv v1）](https://arxiv.org/abs/2610.31867v1)：在 compute-limited 与 data-limited 条件下拟合计入生成成本的重写比例；compute-optimal 比例依赖作者的 seed corpus、rewriter、目标与 budget，且未计入 rewriter 预训练成本。
+8. [Evaluating Language Models as Synthetic Data Generators / AgoraBench](https://aclanthology.org/2025.acl-long.320/)：比较不同 generator 在数学、指令跟随和代码合成任务上的表现；生成能力与直接解题能力不必同步，结果绑定论文设置。
+9. [Student-Centered Distillation Narrows the Agentic Gap Between Small and Large LLMs / SCoRe](https://proceedings.mlr.press/v306/lyu26j.html)：让 student 先生成轨迹、teacher 纠正首错，再进行 SFT 与短程 RL；属于指定 agent 任务和训练条件下的研究案例。
+10. [Language models transmit behavioural traits through hidden signals in data](https://doi.org/10.1038/s41586-026-10319-8)：研究相同或行为匹配基座下由 teacher 数据传递语义无关行为特征的条件化现象。
+11. [AutoSynthData: Generating Training Data for Enterprise Agents](https://huggingface.co/blog/ServiceNow-AI/autosynthdata)：ServiceNow CoreAI 的企业 agent 合成数据工程报告；能力规格、环境 verifier、批次审计和实验收益均限于作者的 EnterpriseOps Gym 设置。
+12. [SynAE: A Framework for Measuring the Quality of Synthetic Data for Tool-Calling Agent Evaluations](https://arxiv.org/abs/2605.22564)：合成多轮工具调用评估数据的多轴质量研究；2026 年预印本摘要报告单指标不足以描述质量。
 
 
 ### 第九册第八章：Preference Data 与安全数据
@@ -1565,6 +1635,10 @@ arXiv title-field 查询 ti:Qwen3.6 当前返回 0 条，但 all-field 查询有
 6. [Does Safety Live in a Shared Multilingual Subspace? Cross-Lingual (Non-)Transfer of the Refusal Direction](https://aclanthology.org/2026.mrl-1.19/)：MRL 2026 在两个开放模型、十种语言上发现方向消融/添加存在非对称跨语言行为变化，包括良性请求的过度拒答；完整结果依赖预注册判据与敏感性阈值，既不证明普遍迁移，也不证明机制碎片化。
 7. [Unpacking Human Preference for LLMs: Demographically Aware Evaluation with the HUMAINE Framework](https://proceedings.iclr.cc/paper_files/paper/2026/hash/9c1bcfe6edf7e47d83d2e99492d851e4-Abstract-Conference.html)：ICLR 2026 以美英分层人群、自然对话和多维指标估计模型偏好；人群与维度会影响判断分布，评估集不等于通用训练偏好样本。
 8. [MENLO: From Preferences to Proficiency](https://arxiv.org/abs/2509.26601)：2025 年预印本在 47 种语言变体上用翻译并本地化的提示、地区评审和多维 rubric 收集回答偏好；作者指出逐语言原创提示可能更贴近本地话语。
+9. [Position: RLHF May Not Reflect Genuine Preferences](https://proceedings.mlr.press/v306/ghafouri26a.html)：ICML 2026 position paper 主张先审查标注是否测到有效偏好；两个 RLHF 数据集中的不一致性分析不意味着应自动过滤分歧标注者。
+10. [Alignment Data Map for Efficient Preference Data Selection and Diagnosis](https://aclanthology.org/2026.findings-acl.1906/)：Findings of ACL 2026 联合考察候选回答质量与差异；33% 子集结果绑定 UltraFeedback、Mistral-7B/LLaMA-3-8B、DPO/SimPO 和自动 judge 评测。
+11. [CoVal: Learning values-aware rubrics from the crowd](https://openai.com/safety-alignment/coval/)：OpenAI 2026 年实验性 prompt-specific 群体 rubric 研究；可用于让偏好理由更可读、可审计，不代表所有用户或伦理偏好的统一标准。
+12. [RIFT: A Rubric Failure Mode Taxonomy and Automated Diagnostics](https://openreview.net/attachment?id=tCxZYDLvuu&name=pdf)：3rd DATA-FM Workshop @ ICLR 2026 归纳 rubric 的失效模式；85 份 rubric/255 条专家标注的结果用于提出检查视角，不是跨领域完备 taxonomy 或审批器。
 
 章节精修、候选主题去向、篇幅、公式/代码静态检查与未关闭门禁见[第八章审计记录](progress/book-09-data-engineering/chapter-08-audit.md)；新增的多语言拒答方向证据见[研究记录](research/multilingual-safety-refusal-transfer-2026-11-03.md)。
 
@@ -1576,8 +1650,9 @@ arXiv title-field 查询 ti:Qwen3.6 当前返回 0 条，但 all-field 查询有
 4. [EuroSpeech: A Multilingual Speech Corpus](https://arxiv.org/abs/2510.00514) 与 [Lipi-Ghor](https://aclanthology.org/2026.salma-1.13/)：前者报告多语言长音频采集、非逐字转录和两阶段对齐；后者发布弱监督孟加拉语语料及人工 gold split，并明确其区域方言覆盖稀疏、speaker 标签未人工验证、派生转录仅限非商业研究使用。样本、语言覆盖、权利和 ASR 收益都绑定来源及实验条件。
 5. [CHILDES-Aligned / BEACON（arXiv v2）](https://arxiv.org/abs/2607.03670v2)：组合多种 ASR 时间戳、可信转录对齐、单调路径选择和共识弃权，构造儿童语音校时数据；作者报告的收益绑定 CHILDES、儿童语音基准和微调模型，弃权还会使保留集偏向较易识别语音。
 6. [Kairos（arXiv v1）](https://arxiv.org/abs/2609.08755v1) 与 [HAVEN（arXiv v1）](https://arxiv.org/abs/2605.19223v1)：分别提供长视频细粒度时序标注与 frame、shot、video 粒度的对齐评测。Kairos 作者列出模型标注偏差、非零 text-only leakage 和稀疏能力单元；HAVEN 的人工质量评估只覆盖 15 个抽样视频。二者的设计和结果不能替代目标语料验收。
+7. Kumar 等，《Rolling Out Data Quality Overnight, without losing the plot: A Multi-Agent System for Speech Data Quality Management》，[Findings of ACL 2026](https://aclanthology.org/2026.findings-acl.2062/)。把语音质检请求拆成依赖检查并产出结构化报告；作者报告 80%–90% 专家一致度和低于完整人工质检 20% 的成本/时间，匹配时长的单一 Bhashini ASR 对照为随机子集 WER 12.9、筛选子集 9.8。结果绑定论文语音/转录任务、规划器、评测语料与配置；作者列出模型依赖、口音/方言不均衡检测缺失和更广泛多模态验证未覆盖等限制。
 
-本章的审阅范围、公式与例子、代码状态、链接检查及遗留门禁见[第九章精修审计](progress/book-09-data-engineering/chapter-09-audit.md)；新增研究事实和来源边界见[多模态数据筛选与对齐研究记录](research/multimodal-data-curation-2026-11-03.md)。
+本章的范围与前次审计见[第九章审计记录](progress/book-09-data-engineering/chapter-09-audit.md)；本轮小白实战讲解修改及验收状态见[第九章 2026-11-27 精修记录](progress/book-09-data-engineering/chapter-09-multimodal-beginner-practical-pass-2026-11-27.md)；新增实践证据见[多模态数据质检工作流研究记录](research/multimodal-dataset-quality-workflows-2026-11-27.md)和[多模态数据筛选与对齐研究记录](research/multimodal-data-curation-2026-11-03.md)。
 
 ### 第九册第十章：Data Attribution 与 Valuation
 
@@ -1585,27 +1660,31 @@ arXiv title-field 查询 ti:Qwen3.6 当前返回 0 条，但 all-field 查询有
 2. [TRAK](https://proceedings.mlr.press/v202/park23c.html)、[DataInf](https://arxiv.org/abs/2310.00902v3) 与 [LoGra](https://arxiv.org/abs/2405.13954v1)：覆盖随机投影 after-kernel 归因及 LoRA/大模型 influence 的可扩展近似；LoGra 的吞吐、显存和投影存储数字仅对应论文基线、模型和语料设置。
 3. [PreSelect](https://proceedings.mlr.press/v267/shum25a.html)、[BLISS](https://proceedings.mlr.press/v306/hao26b.html) 与 [OPUS](https://proceedings.mlr.press/v306/wang26gc.html)：分别展示预测式筛选、双层 proxy influence 和优化器更新空间中的动态选择；各自模型、语料、阶段、预算和结果不可拼成统一排行榜。
 4. [Convex Dataset Valuation for Post-Training](https://proceedings.mlr.press/v306/zeng26k.html)、[Mechanistic Data Attribution](https://proceedings.mlr.press/v306/chen26cv.html) 与 [RISE](https://arxiv.org/abs/2604.16197v2)：分别处理预算约束下的数据集价值、可解释单元的训练来源干预和输出层 readout sketch。RISE 是 2026-07-19 更新的 arXiv v2 预印本；所有方法都不能替代目标模型干预、授权审查和独立风险评估。
-5. [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework) 提供治理、测量和风险管理的组织框架，不是数据价格、许可或价值的判定依据。
+5. [DataDecide](https://proceedings.mlr.press/v267/magnusson25a.html)：比较 25 种预训练数据配方在小规模试验与 1B 参数目标规模之间的决策准确度；约 80% 的成对配方判断只绑定论文的目标、模型、token/参数比和任务，不能当作新项目的排序保证。
+6. [A Pretrainer’s Guide to Training Data](https://aclanthology.org/2024.naacl-long.179/)：28 个 1.5B 模型的预训练数据实验报告质量/毒性过滤的表现与风险取舍；其语料和过滤条件不提供跨项目通用的效用权重。
+7. [The Recipe for Success: Blending Data for Better LLM Pretraining](https://www.snowflake.com/en/blog/engineering/blending-data-for-better-llm-pretraining/)：Snowflake AI Research 回顾 Arctic 的小模型配方试验、固定网页 token 基线逐源消融、多任务评估和人工复核；作者报告的代码实验波动及几百分点等效口径绑定其项目条件。
+8. [What Makes a High-Quality Training Dataset for Large Language Models: A Practitioners’ Perspective](https://nzjohng.github.io/publications/papers/ase2024_1.pdf)：13 位实践者访谈和 219 份问卷中的数据质量评估自报；调查描述常见做法，不是方法效果对照或最佳实践排名。
+9. [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework) 提供治理、测量和风险管理的组织框架，不是数据价格、许可或价值的判定依据。
 
-章节审阅、例子、代码/公式和链接门禁见[第十章精修审计](progress/book-09-data-engineering/chapter-10-audit.md)；联网来源事实和证据边界见[数据归因与估值来源记录](research/data-attribution-valuation-2026-11-03.md)。
+章节职责与前次审计见[第十章审计记录](progress/book-09-data-engineering/chapter-10-audit.md)；本轮小白实战讲解精修及验收状态见[第十章 2026-11-27 精修记录](progress/book-09-data-engineering/chapter-10-beginner-practical-pass-2026-11-27.md)；数据归因方法证据见[2026-11-03 研究记录](research/data-attribution-valuation-2026-11-03.md)，小规模决策与工程实践证据见[2026-11-27 研究记录](research/data-attribution-small-scale-decision-evidence-2026-11-27.md)。
 
 ### 第九册第十一章：Dataset Versioning 与 Governance
 
 1. [Datasheets for Datasets](https://arxiv.org/abs/1803.09010) 与 [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993)：分别提出数据集说明和模型发布报告框架；文档框架不代替对具体数据和模型事实的核验。
 2. [Croissant 1.1 规范](https://docs.mlcommons.org/croissant/docs/croissant-spec-1.1.html) 与 [MLCommons 1.1 发布说明](https://mlcommons.org/2026/02/croissant-1-1-standard/)：为数据集元数据、PROV-O 血缘和使用条件提供机器可读表示；表示能力不等于内容真实性、授权判断或执行效果。
 3. [W3C PROV Overview](https://www.w3.org/TR/prov-overview/) 与 [OpenLineage Core Specification](https://openlineage.io/docs/spec/object-model/)：前者提供 entity/activity/agent provenance 语义，后者描述 Dataset、Job、Run 及运行事件；两者都不取代内容快照和策略执行。
-4. [DVC Documentation](https://dvc.org/doc)、[Hugging Face Dataset Cards](https://huggingface.co/docs/hub/datasets-cards)：工程工具和数据集卡片文档入口；工具或平台页面不能单独证明数据合法、数据卡完整或训练运行可复现。
+4. [DVC User Guide](https://doc.dvc.org/user-guide)、[Hugging Face Dataset Cards](https://huggingface.co/docs/hub/datasets-cards)：工程工具和数据集卡片文档入口；工具或平台页面不能单独证明数据合法、数据卡完整或训练运行可复现。
 5. [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework) 与 [GDPR Article 17](https://eur-lex.europa.eu/eli/reg/2016/679/art_17/oj)：分别提供自愿风险管理框架和删除权法律文本入口；适用范围、例外和组织义务须结合具体情境判断。
 
-章节精修、候选去向、篇幅、公式/代码状态与未关闭门禁见[第十一章审计记录](progress/book-09-data-engineering/chapter-11-audit.md)；新核验的来源事实与证据边界见[数据版本与治理证据记录](research/dataset-versioning-governance-evidence-2026-11-03.md)。
+章节职责与前次定向审计见[第十一章审计记录](progress/book-09-data-engineering/chapter-11-audit.md)；本轮小白实战讲解精修及静态验收见[第十一章 2026-11-27 精修记录](progress/book-09-data-engineering/chapter-11-beginner-practical-pass-2026-11-27.md)。来源事实与边界分别见[数据版本与治理证据记录](research/dataset-versioning-governance-evidence-2026-11-03.md)和[2026-11-27 工程记录证据](research/dataset-governance-practical-teaching-evidence-2026-11-27.md)。
 
 ### 第九册第十二章：综合设计与故障诊断
 
 1. [DataComp-LM / DCLM v4](https://arxiv.org/abs/2406.11794v4)：标准化语料池、训练配方和多项评测用于受控比较数据构造策略；其 1B-1x 混合实验中，67/33 外部来源 mixture 提升 C4 Core 2.2 点、降低 DCLM-baseline Core 1.2 点。作者说明设计维度消融和 run-to-run variation 覆盖受算力限制。
 2. [OLMo v4](https://arxiv.org/abs/2402.00838v4)：开放训练工件提供重建训练数据顺序及检查逐步数据消费的案例；能力限于其所发布的项目工件。
-3. [DebugLM v2](https://arxiv.org/abs/2603.17884v2)：学习式训练来源标签的研究路线，实验范围限于两种 8B 基础模型、五个特定数据集和标签匹配协议；不等价于对象级 lineage 或因果归因。
+3. [DebugLM（EMNLP 2026）](https://aclanthology.org/2026.emnlp-main.182/)：学习式训练来源标签的研究路线，实验范围限于 Llama-3-8B、Qwen-3-8B、五个特定数据集和标签匹配协议；不等价于对象级 lineage 或因果归因。
 
-章节审阅、篇幅、数值例子、代码/公式/图表和未关闭门禁见[第十二章审计记录](progress/book-09-data-engineering/chapter-12-audit.md)；来源版本、阅读范围和证据边界见[回归诊断与来源追踪研究记录](research/data-engineering-regression-and-provenance-2026-11-03.md)。
+章节审阅、教学锚点、数值例子、代码/公式/图表和未关闭门禁见[第十二章 2026-11-27 面向小白与工程面试精修记录](progress/book-09-data-engineering/chapter-12-beginner-practical-pass-2026-11-27.md)；来源版本、阅读范围和证据边界见[回归诊断与来源追踪研究记录](research/data-engineering-regression-and-provenance-2026-11-27.md)。
 
 ## 第十一册第十一章：设计数据标注平台
 

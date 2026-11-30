@@ -63,3 +63,19 @@
 - **来源与版本：** Perini 等，arXiv:2610.27899，v1 于 2026-10-20 提交。核读论文摘要、引言和方法概述。
 - **支持事实：** 预印本提出固定最大期限下的 predictive probability of success (PPoS) group-sequential 方案，目标是保留平台原固定终点决策规则、用历史 A/A 结果校正日间相关并优化预期日历时长。作者报告其在线 A/A 与 A/B 评估中预期时长较 14 天基线减少 43.1%（7.97 天），并报告其设定下 FPR 与 power 保持。
 - **证据边界：** 这是 2026 年 10 月的预印本和作者平台结果；结果依赖其设计、平台数据、历史 A/A 估计、模拟与执行条件。它不是随机产品的预期收益，也不替代按项目条件设计和验证序贯边界。
+
+## 2026-11-30 补充核验：现场证据与实验日志实践
+
+### 现场研究页面复核
+
+- **Generative AI at Work：** 复核 [QJE 官方页面](https://doi.org/10.1093/qje/qjae044)。页面确认研究使用 5,172 名客服坐席，分析基于 GPT-3 的实时建议系统，主结果来自分阶段部署；作者报告每小时解决问题数平均增加约 15%，并指出效果因技能和经验而异。原始研究说明和先导随机试验边界见本记录前文；这不是本章示例产品的效果预测。
+- **The Effects of Generative AI on High-Skilled Work：** 复核 [Management Science / INFORMS 官方页面](https://pubsonline.informs.org/doi/10.1287/mnsc.2025.00535)。页面现列 *Management Science* 72(11), 9408–9420，并确认三家企业、4,867 名开发者的随机现场试验合并结果为完成任务增加 26.08%，标准误 10.3%；单项试验有噪声且结果不同。这里测的是代码补全工具和论文定义的任务，不是交付软件质量或一般 LLM 收益率。
+- **临床决策支持集群随机试验：** 复核 [Nature Medicine 官方论文页](https://doi.org/10.1038/s41591-026-04503-6)。页面确认肯尼亚 16 家基层医疗机构、103 名临床人员和 9,691 名患者；14 天治疗失败率为干预组 102/4,693（2.2%）、对照组 94/4,654（2.0%），调整后 OR 0.77（95% CI 0.55–1.08，P=0.13），主要结局无显著差异。单一网络、特定工作流、集群分配和 14 天窗口限制外推；未发现安全信号不构成普遍安全证明。
+- **证据等级：** source-backed（期刊和原论文页面）。
+
+### Microsoft ExP 的分配、日志和护栏实践
+
+- **来源与版本：** Microsoft Research, [Pre-Experiment Stage](https://www.microsoft.com/en-us/research/articles/patterns-of-trustworthy-experimentation-pre-experiment-stage/)、[During-Experiment Stage](https://www.microsoft.com/en-us/research/articles/patterns-of-trustworthy-experimentation-during-experiment-stage/)，访问日期 2026-11-30。
+- **支持事实：** Microsoft ExP 的实践文章以 counterfactual logging 识别对照流量中“若分到新功能本会触发”的请求，从而比较相同资格/触发人群；作者提醒此日志本身需校验，也可能增加计算和延迟成本。实验期间文章建议监控业务护栏与 SRM，提供小流量安全放量、告警和自动关停，并按稳定切片检查异质性和新奇效应。
+- **证据等级：** source-backed（Microsoft Research 团队的在线实验平台实践）。
+- **边界：** 这是 Microsoft ExP 的实践模式，不是所有平台的强制规范。counterfactual trigger 切片回答触发人群中的比较问题，不应替代按原始随机分组计算的总体 ITT；其适用性和额外开销需按实际实现验证。

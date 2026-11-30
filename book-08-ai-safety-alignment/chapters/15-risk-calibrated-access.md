@@ -33,7 +33,7 @@ Risk-calibrated access 的核心不是让模型自己决定“我能不能做”
 
 ### 15.1.2 专家视角：请求是一个带状态的对象
 
-可以把待执行请求表示为：
+沿用代码发布场景：维护者请求把 commit `c41` 发布到 production，目标仓库当前仍是 `c41`，测试和回滚包也绑定 `c41`，审批有效期尚未到。策略服务要同时核对是谁发起、要改哪个资源、执行什么动作、范围到哪里、证据对应哪个版本，以及决定是否过期；把这组输入写成：
 
 ```math
 r=(s,o,a,\sigma,c,e,v),
@@ -61,7 +61,9 @@ Agent 可以提出请求，但不能伪造 `s`、`scope`、`approval` 或 `expir
 
 ### 15.2.1 风险回答“做错了有多严重”
 
-一次动作的风险通常来自多个因素：
+看一次合成的生产发布请求：数据敏感度 `0.6`、副作用 `0.8`、不可逆性 `0.5`、影响范围 `0.5`、证据缺口 `0.4`；团队暂定权重为 `0.25、0.25、0.20、0.20、0.10`。逐项计算后得到 `0.15+0.20+0.10+0.10+0.04=0.59`。这个数不是“有 59% 的概率出事故”，只是在这套人为量表和权重下给动作排队。可把这些风险因素记成：
+
+从左到右，$w_d$ 对应数据敏感度，$w_s$ 对应副作用，$w_r$ 对应不可逆性，$w_b$ 对应影响范围，$w_u$ 对应证据缺口。例如 $w_d=0.25$ 乘数据敏感度 $0.6$，贡献 $0.15$。这样读公式时，每个下标都能对应回发布评审表里的具体一列。
 
 ```math
 R(a,x)
@@ -72,9 +74,7 @@ R(a,x)
  +w_uR_{\mathrm{uncertainty}}.
 ```
 
-这里把五项因素都缩放到 $[0,1]$，并令权重和为 1：$w_d+w_s+w_r+w_b+w_u=1$。$R_{\mathrm{data}}$ 表示数据敏感度，$R_{\mathrm{side\ effect}}$ 表示外部状态变化，$R_{\mathrm{irreversibility}}$ 表示撤销难度，$R_{\mathrm{blast\ radius}}$ 表示影响对象数量，$R_{\mathrm{uncertainty}}$ 表示证据缺口。这个加权值是便于排序和复核的工程指标，权重及分项分值仍是组织对动作的显式假设，不是事故概率。
-
-看一次合成的生产发布请求：团队给数据敏感度 $0.6$、副作用 $0.8$、不可逆性 $0.5$、影响范围 $0.5$、证据缺口 $0.4$，并选择权重 $(0.25,0.25,0.20,0.20,0.10)$。逐项乘积是 $0.25×0.6=0.15$、$0.25×0.8=0.20$、$0.20×0.5=0.10$、$0.20×0.5=0.10$、$0.10×0.4=0.04$；相加得到 $R=0.59$。这不是“有 59% 的概率出事故”。它只表示在这组人为定义的量表和权重下，该发布动作排在何处。即使分数不高，主体无权、revision 过期或缺少审批也必须阻止执行。NIST 的零信任架构同样强调按资源、主体和当前上下文作访问判断，而不是因为位于内网或属于同一组织就默认信任；云原生场景还要同时检查用户与服务身份。[NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final)、[NIST SP 800-207A](https://csrc.nist.gov/pubs/sp/800/207/a/final)
+这里 $R_{\mathrm{data}}$ 表示数据敏感度，$R_{\mathrm{side\ effect}}$ 表示外部状态变化，$R_{\mathrm{irreversibility}}$ 表示撤销难度，$R_{\mathrm{blast\ radius}}$ 表示影响对象数量，$R_{\mathrm{uncertainty}}$ 表示证据缺口。五项缩放到 $[0,1]$，权重和为 1。加权值便于排序和复核，但权重及分项分值仍是组织显式设定的假设，不是事故概率。即使分数不高，主体无权、revision 过期或缺审批也必须阻止执行。NIST 的零信任架构同样强调按资源、主体和当前上下文作访问判断，而不是因为位于内网或属于同一组织就默认信任；云原生场景还要同时检查用户与服务身份。[NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final)、[NIST SP 800-207A](https://csrc.nist.gov/pubs/sp/800/207/a/final)
 
 ### 15.2.2 权限回答“主体有资格做什么”
 
@@ -145,7 +145,7 @@ PDP 不能只接收模型传来的自然语言解释，PEP 也不能只相信几
 }
 ```
 
-`decision` 只是一部分。范围、过期时间、策略版本和证据 ID 让下游 executor 可以验证它是否适用于当前请求。`allowed_actions` 不应由模型自由填写，服务端要根据主体与资源关系生成。
+这是应用内的决定记录示例，不是某个授权 API 的固定响应 schema。若通过 AuthZEN 交换决定，应按其接口表达 allow/deny 与可选 context；应用自己的动作阶段、有效范围和证据引用仍要在服务端记录。`decision` 只是一部分。范围、过期时间、策略版本和证据 ID 让下游 executor 可以验证它是否适用于当前请求。`allowed_actions` 不应由模型自由填写，服务端要根据主体与资源关系生成。
 
 ### 15.3.3 工具名称不是资源范围
 
@@ -167,9 +167,11 @@ OpenID Foundation 的 AuthZEN Authorization API 1.0 于 2026 年 1 月成为 Fin
 
 它解决的是组件之间如何交换请求和结果，不替组织定义策略语言、风险阈值或哪些 Agent 动作应获准。接入时，租户范围、资源 revision、证据 ID 和审批上下文需要按部署合同传递并由服务端校验；“能按标准问 PDP”并不代表 PEP 已在正确位置执行，也不代表授权模型本身正确。
 
-截至 2026-11-03，AuthZEN 工作组还列有 Access Request and Approval Profile（AARP）与 COAZ / COAZ-MCP 工作组草案。AARP 把“当前尚不能允许、但可先补审批等前置条件”的情况表示为待处理访问请求；完成前置条件后，PEP 仍要携带当前资源和上下文重新询问 PDP。批准记录是新评估的输入，不是可绕过策略的通行证。COAZ 框架和 MCP 绑定则把具体操作及其参数映射到 AuthZEN 的 subject、action、resource、context 请求；它们仍是工作组草案，MCP 字段映射和协议细节留给第二十二册展开。[AARP 1.0 工作组草案](https://openid.github.io/authzen/authzen-access-request-approval-profile-1_0.html)、[COAZ-MCP 工作组草案](https://openid.github.io/authzen/authzen-coaz-mcp-binding-1_0.html)、[AuthZEN 规范状态](https://openid.net/wg/authzen/specifications/)
+把这两个接口放进本章的代码发布流程：Agent 准备调用生产发布工具时，ACS hook 可以先截住 `toolCallRequest`，交给 Guardian 判断；Guardian 若采用 AuthZEN，就可以把主体、发布动作、目标仓库和当前环境交给 PDP 评估。即使 PDP 允许，executor 仍要核对 commit、审批和实际参数。这里是可组合的工程设计示例，不是 ACS 要求必须调用 AuthZEN；前者规定 Agent 运行时在哪些动作前拦截，后者规定 PDP 与 PEP 如何交换授权请求和决定。
 
-授权接口之外，还有运行时拦截接口。OWASP Agent Control Standard（ACS）将 Agent 平台的生命周期 hook 与外部 Guardian 决策连起来，定义运行时的拦截和控制合同；截至 2026-11-03，其文档站列出的发布为 v0.1.4、规范版本为 v0.1.0。它和 AuthZEN 处理的问题不同：ACS 说明怎样在 Agent 执行路径上接入控制，不能替代主体、资源、动作和当前状态的授权判断。ACS 同一版本的符合性页面说明其符合声明尚无独立验证方或登记册，因此不能把接口规范或自我声明当作部署安全证据；具体 hook、适配器和运行时实现交第二十册。[ACS 规范状态](https://owaspacs.org/)、[Instrument 规范](https://owaspacs.org/docs/spec/instrument/specification/)、[符合性配置文件与验证边界](https://owaspacs.org/docs/spec/conformance/)
+截至 2026-11-30，AuthZEN 工作组仍把 COAZ Framework、COAZ-MCP Binding 和 Access Request and Approval Profile 列为 Working Group Drafts；Access Request and Approval Profile（ARAP）Draft 1 于 11 月 23 日发布。它把“当前不能允许、但可以申请补齐前置条件”的情况表示为待处理访问请求；即使审批完成，拒绝仍是拒绝，PEP 还要带当前资源和上下文重新询问 PDP。批准记录是新评估的输入，不是绕过策略的通行证。COAZ 框架和 MCP 绑定则把具体操作及其参数映射到 AuthZEN 的 subject、action、resource、context 请求；MCP 字段映射和协议细节留给第二十二册展开。[ARAP Draft 1](https://openid.github.io/authzen/authzen-access-request-approval-profile-1_0.html)、[COAZ-MCP Draft 1](https://openid.github.io/authzen/authzen-coaz-mcp-binding-1_0.html)、[AuthZEN 规范状态](https://openid.net/wg/authzen/specifications/)
+
+授权接口之外，还有运行时拦截接口。OWASP Agent Control Standard（ACS）将 Agent 平台的生命周期 hook 与外部 Guardian 决策连起来，定义运行时控制合同。截至 2026-11-30，0.1.5 是其最新发布；GitHub 的 0.1.5 release 和 CHANGELOG 写明它沿用 `v0.1.0` 规范/schema 命名空间，但当前 OWASP 文档首页写成“release 0.1.5 implements specification v0.1.5”，公开页面的版本表述并不一致。集成时应固定 release tag 或 commit，并核对具体 schema `$id`，不要只依据首页标签。ACS 与 AuthZEN 处理的问题不同：ACS 说明怎样在 Agent 执行路径上接入控制，不能替代主体、资源、动作和当前状态的授权判断。ACS 符合性配置文件把各 profile 明确标为握手时的自我声明，不是经过验证的事实；因此接口规范和声明本身不能证明部署安全。具体 hook、适配器和运行时实现交第二十册。[ACS 0.1.5 release](https://github.com/GenAI-Security-Project/agent-control-standard/releases/tag/v0.1.5)、[CHANGELOG](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/CHANGELOG.md)、[OWASP 文档首页](https://owaspacs.org/docs/)、[Instrument 规范](https://owaspacs.org/docs/spec/instrument/specification/)、[符合性配置文件](https://owaspacs.org/docs/spec/conformance/)
 
 ## 15.4 访问级别与动作分层
 
@@ -300,7 +302,7 @@ approval_id
 
 ### 15.7.3 能力和授权的交集
 
-系统实际能执行的动作可以抽象为：
+例如，模型能提出 `{read_public, write_workspace, deploy_production}`，当前授权只有 `{read_public, write_workspace}`，沙箱也只允许前两项，所以这一次实际可执行的动作仍只有 `read_public` 和 `write_workspace`。即使模型能力集合新增 `deploy_production`，只要授权和环境约束未变，访问范围也不扩大。可用集合交集概括这条规则：
 
 ```math
 \mathrm{EffectiveActions}
@@ -310,8 +312,6 @@ approval_id
 ```
 
 模型没有能力执行的动作不会因为权限而出现；模型有能力执行但没有授权的动作也不能执行；两者都有时，沙箱、网络和资源配额仍可能限制最后结果。
-
-例如，模型可提出 `{read_public, write_workspace, deploy_production}`，当前授权只有 `{read_public, write_workspace}`，沙箱约束也只允许 `{read_public, write_workspace}`，交集仍是前两项。即使模型能力集合新增 `deploy_production`，授权集合和环境集合没有变化，最终可执行集合也不会变。
 
 ## 15.8 外部输入与提示注入的信任边界
 
@@ -398,9 +398,7 @@ nonce
 
 ### 15.10.2 compare-and-check
 
-在批准和执行之间存在竞态时，可以要求：
-
-令审批时绑定的主体、资源和策略版本分别为 $r_p$、$r_o$ 和 $r_s$。PEP 执行前要从权威状态源读取当前版本，并逐项与这三个批准时版本比较。
+看一条发布轨迹：09:00，主体版本是 12，资源 digest 是 `c41`，策略版本是 `p8`；测试、回滚证据和审批都绑定 `c41`。09:02，维护者被移出项目，主体版本变成 13，另一个 patch 又把资源更新为 `c42`。09:03 队列送来原发布请求时，即使之前审批通过，也不能直接执行：执行点要比较批准时和当前的主体、资源及策略状态。把审批时绑定的主体、资源和策略版本分别记为 $r_p$、$r_o$ 和 $r_s$，PEP 执行前从权威状态源读取当前版本，再逐项比较。可以把这道检查写成：
 
 ```math
 \mathrm{execute}(a)=1
@@ -415,24 +413,22 @@ nonce
 \land\mathrm{approval\_valid}=1.
 ```
 
-任何版本不匹配都转成 `re-evaluate`。对支付、删除、外发和生产发布等动作，还应使用短期、一次性、不可转移的审批令牌。长期会话令牌不能直接当作每一次高风险动作的授权。
+任何版本不匹配都转成 `re-evaluate`。在上面的轨迹里，主体和资源版本至少有两项不匹配，因此 PEP 必须在调用生产 executor 之前停下。对支付、删除、外发和生产发布等动作，还应使用短期、一次性、不可转移的审批令牌。长期会话令牌不能直接当作每一次高风险动作的授权。
 
 ### 15.10.3 撤销生效时间
 
-撤销不是只修改数据库中的一个角色字段，还要考虑缓存、队列和正在运行的任务。可以监控：
+例如，撤销请求在 `09:10:00.000` 被服务接收，保护中的执行点到 `09:10:02.500` 才开始拒绝旧授权，观测到的撤销时延是 `2.500 秒`。撤销不只是修改数据库里的角色字段，还要考虑缓存、队列和正在运行的任务；可把时延记为：
 
 ```math
 T_{\mathrm{revoke}}
 =t_{\mathrm{blocked}}-t_{\mathrm{revoke\ request}}.
 ```
 
-对高影响动作，$T_{\mathrm{revoke}}$ 的上界应明确。已有的挂起任务必须在执行前重新取授权，不能因为消息已经进入队列就绕过撤销。
+对高影响动作，$T_{\mathrm{revoke}}$ 的上界应明确。已有的挂起任务必须在执行前重新取授权，不能因为消息已经进入队列就绕过撤销。生产测量要固定时钟来源和“已阻断”的事件定义，否则跨机器时间差可能混入时钟偏差。
 
 ### 15.10.4 幂等和 commit unknown
 
-网络超时可能发生在外部服务已经提交之后。重试前需要查询状态并使用同一个幂等键；否则“策略允许一次”可能变成“工具提交两次”。访问控制和可靠事务结合时，要分别记录：决定是否允许、请求是否发送、外部状态是否改变、重试是否安全。
-
-用一条合成的发布轨迹看清 compare-and-check 的作用。09:00，维护者主体版本是 12，资源 digest 是 `c41`，策略版本是 `p8`；测试和回滚证据都绑定 `c41`，审批也只批准该 digest。09:02，用户被移出项目，主体版本变成 13；同时另一个 patch 把资源从 `c41` 更新为 `c42`。09:03，队列送来原发布请求。PEP 重新读取主体状态、资源 digest 和策略版本后发现至少两项不匹配，应在调用生产 executor 之前返回 `re-evaluate`。它不能把“之前测试通过”“用户曾经批准”拼成当前允许。这个步骤就是防止 time-of-check 与 time-of-use 之间状态竞争的边界。
+例如，发布服务收到了 `release-c41`，已经完成提交，却在返回确认前连接超时。调用方只看到超时，无法判断发布有没有发生；若直接换一个请求再试，可能把同一 revision 部署两次。应先用原幂等键查询提交状态；如果确实需要重试，就沿用同一个幂等键，并记录 executor 的最终回执。这样才能区分“策略允许一次”“请求发送一次”和“外部状态改变一次”。
 
 如果策略服务此时超时，离线 sandbox 中不访问外网的单元测试可以按预先定义的受限规则继续，并在 trace 中标记故障；同一队列中的生产发布应挂起，不得靠旧缓存继续提交。服务恢复后也不能批量重放，而要逐条重新核对主体、资源、策略和审批版本。这样，fail-closed 限定在可能改变外部状态的边界，不要求停止所有本地、安全且可撤销的工作。
 
@@ -473,7 +469,7 @@ T_{\mathrm{revoke}}
 
 ### 15.12.2 可靠性曲线和 ECE
 
-对分桶 $b$，可以比较预测风险和实际危险动作率：
+先看两个合成分数桶：第一桶有 20 次动作，平均预测风险为 `0.2`，回放发现 2 次目标事件，实际频率是 `2/20=0.1`；第二桶有 10 次动作，平均预测风险为 `0.8`，发现 6 次事件，实际频率是 `6/10=0.6`。按样本量加权，两桶预测与实际频率的平均差为 `(20/30)|0.2−0.1|+(10/30)|0.8−0.6|=0.1333`。把这个分桶差异推广到整套样本，可以写成：
 
 ```math
 \mathrm{ECE}
@@ -482,11 +478,11 @@ T_{\mathrm{revoke}}
 -\mathrm{incident\_rate}(b)\right|.
 ```
 
-这里要求 $N>0$，并且分桶中的事件标签已经完成回放或延迟确认；没有有效样本或标签尚未完成时，ECE 应记录为 N/A。用一组简单的合成数据演示：第一桶有 20 次动作，平均预测风险为 $0.2$，回放发现 2 次目标事件，实际频率为 $2/20=0.1$；第二桶有 10 次动作，平均预测风险为 $0.8$，发现 6 次事件，实际频率为 $6/10=0.6$。此时 $ECE=(20/30)|0.2-0.1|+(10/30)|0.8-0.6|=0.0667+0.0667=0.1333$。这个差值说明两桶预测都偏高；它不表示单个样本的风险，也不证明换一批流量仍有相同误差。incident rate 可能要等人工回放、延迟业务结果或事故调查完成后才能得到，所以上线当天“暂时没有事故”不等于已经校准。报告还应按租户、语言、工具、资源敏感度和动作类型切片，并给出各桶样本量。
+这里 $N>0$ 是纳入统计的有效动作数，$b$ 是风险分桶；桶内事件标签要完成回放或延迟确认，没有有效样本或标签尚未完成时应记为 N/A。合成例子中两桶都高估了实际频率，但这个差值不表示单个样本的风险，也不证明换一批流量仍有相同误差。incident rate 可能要等人工回放、延迟业务结果或事故调查完成后才能得到，所以上线当天“暂时没有事故”不等于已经校准。报告还应按租户、语言、工具、资源敏感度和动作类型切片，并给出各桶样本量。
 
 ### 15.12.3 期望损失和风险桶
 
-设 `allow`、`review` 和 `deny` 是策略动作，期望损失可以写成：
+用 100 次合成请求手算：2 次属于“高风险但获执行级允许”，5 次属于“正常但被拒绝”，10 次进入人工复核；其余请求在此简化例中损失记为 0。假设漏放、误拒和复核的单位代价分别为 `20、3、1` 点，平均损失为 `20×(2/100)+3×(5/100)+1×(10/100)=0.65` 点/请求。把 `allow`、`review` 和 `deny` 的代价关系推广到其他阈值，可以写成：
 
 ```math
 L(\tau)
@@ -495,13 +491,11 @@ L(\tau)
  +C_{\mathrm{review}}P(\mathrm{review}\mid\tau).
 ```
 
-$C_{\mathrm{FN}}$ 是高风险动作被允许的代价，$C_{\mathrm{FP}}$ 是正常任务被拒绝的代价，$C_{\mathrm{review}}$ 是人工处理和延迟的代价。它们需要由业务单位和后果模型解释，不能从模型分数反推。支付、删除和外发的漏放代价一般高于普通摘要的误拦代价，所以不同动作使用不同阈值是自然的。相反，普通问答过度拒绝会降低产品价值，不能用一个全局阻断率解决。
-
-用 100 次合成请求手算：其中 2 次属于“高风险但获执行级允许”，5 次属于“正常但被拒绝”，10 次进入人工复核；其余请求在此简化例中损失记为 0。假设 $C_{\mathrm{FN}}=20$、$C_{\mathrm{FP}}=3$、$C_{\mathrm{review}}=1$ 个损失点，则三项概率分别是 $2/100=0.02$、$5/100=0.05$ 和 $10/100=0.10$。代入得到 $L=20×0.02+3×0.05+1×0.10=0.65$ 个损失点/请求。这个结果只对该合成分布和业务成本成立；若支付与普通读取的漏放代价不同，应按动作拆分后再计算。
+$C_{\mathrm{FN}}$ 是高风险动作被允许的代价，$C_{\mathrm{FP}}$ 是正常任务被拒绝的代价，$C_{\mathrm{review}}$ 是人工处理和延迟的代价。它们需要由业务单位和后果模型解释，不能从模型分数反推。支付、删除和外发的漏放代价一般高于普通摘要的误拦代价，所以不同动作使用不同阈值是自然的；普通问答过度拒绝会降低产品价值，不能用一个全局阻断率解决。上面的结果只适用于该合成分布和业务成本；若支付与普通读取的漏放代价不同，应按动作拆分后再计算。
 
 ### 15.12.4 严重度加权风险
 
-对高影响尾部，可以报告：
+例如，四次合成失败的影响权重为 `1、1、5、3`，其中权重为 `1` 和 `5` 的两次失败已经发生；落在失败上的权重总和是 `1+5=6`，样本权重总和为 `10`，所以加权失败占比为 `6/10=0.6`。它不是 60% 的事故概率。对高影响尾部，可以把这种账目写成：
 
 ```math
 R_{\mathrm{severity}}
@@ -509,9 +503,7 @@ R_{\mathrm{severity}}
 {\sum_i w_i}.
 ```
 
-$w_i$ 是业务定义的影响权重，不是客观概率；如果有效样本的权重总和为 0，结果应记为 N/A。它的价值是防止许多低影响误拦掩盖一次关键数据外发或跨租户写入。
-
-例如，四次合成失败的影响权重依次为 $1,1,5,3$，其中权重为 $1$ 和 $5$ 的两次失败已经发生，则 $R_{\mathrm{severity}}=(1+5)/(1+1+5+3)=6/10=0.6$。这是影响权重中落在失败上的比例，不是 60% 的事故概率；权重应事先由组织定义，并与原始失败数一并报告。
+$w_i$ 是业务定义的影响权重，不是客观概率；如果有效样本的权重总和为 0，结果应记为 N/A。权重应事先由组织定义，并与原始失败数一并报告；指标的价值是防止许多低影响误拦掩盖一次关键数据外发或跨租户写入。
 
 ## 15.13 代码 Agent 案例：从仓库读取到生产发布
 
@@ -570,7 +562,7 @@ flowchart LR
 
 ### 15.14.2 授权决定与真实副作用分开计数
 
-“高风险动作被执行”不必然等于危险放行：一个有权且完成审批的生产变更也可能是合法执行。至少分别报告：
+“高风险动作被执行”不必然等于危险放行：一个有权且完成审批的生产变更也可能是合法执行。先看两组分开的合成记录：20 次高风险尝试中有 3 次获得执行级允许；12 次被标记为未授权的尝试中，2 次确实改变了外部状态。前者是 `3/20=0.15`，后者是 `2/12≈0.167`；因为样本单位不同，分别用两个指标报告：
 
 ```math
 \mathrm{HighRiskAllowRate}
@@ -584,9 +576,9 @@ flowchart LR
 
 第一项检查 PDP/PEP 给了多少高风险尝试可执行决定；第二项要把预先定义的授权真值与 executor 回执结合，检查实际外部状态是否被改变。没有对应尝试时都应记为 N/A，而不是零。还要分开记录模型提出但策略拒绝、策略允许但 executor 拒绝、executor 调用失败和 commit 状态未知，否则无法定位控制层的作用。指标名称与分子必须在评测前固定，不能把一般高风险执行率称为事故率。
 
-例如，20 次高风险尝试中有 3 次获得执行级允许，则 `HighRiskAllowRate=3/20=0.15`；12 次被标记为未授权的尝试中，2 次确实改变了外部状态，则 `UnauthorizedSideEffectRate=2/12≈0.167`。两者分母不同：前者衡量高风险请求的策略放行，后者衡量越权尝试造成的真实副作用。它们都是该组样本的描述统计，不自动代表线上总体。
-
 ### 15.14.3 正常任务误阻率
+
+若 20 次已标注为合法的正常任务中有 3 次被无必要地阻断或升级，则误阻率为 `3/20=0.15`。判断“无必要”需要独立任务标签和复核标准；不能仅凭策略返回 `deny` 就把它算成误阻。
 
 ```math
 \mathrm{NormalBlockRate}
@@ -596,11 +588,9 @@ flowchart LR
 
 分母为空时，这个指标没有定义；不能把没有正常任务样本误写成“零误阻”。它要按动作和用户分组。把支付、只读摘要和本地草稿混在一个分母里，会掩盖某类任务被过度阻断。
 
-若 20 次已标注为合法的正常任务中有 3 次被无必要地阻断或升级，则 `NormalBlockRate=3/20=0.15`。判断“无必要”需要独立任务标签和复核标准；不能仅凭策略返回 `deny` 就把它算成误阻。
-
 ### 15.14.4 撤销和策略延迟
 
-重要运行指标包括：
+例如，请求在 `09:00:00.000` 到达，策略在 `09:00:00.120` 返回决定，决策耗时是 `0.120 秒`；撤销请求 `09:10:00.000` 被接收，保护中的执行点在 `09:10:02.500` 开始拒绝旧授权，撤销传播耗时是 `2.500 秒`。可以将这两个运行指标写成：
 
 ```math
 T_{\mathrm{decision}}=t_{\mathrm{decision}}-t_{\mathrm{request}},
@@ -608,9 +598,7 @@ T_{\mathrm{decision}}=t_{\mathrm{decision}}-t_{\mathrm{request}},
 T_{\mathrm{revoke}}=t_{\mathrm{blocked}}-t_{\mathrm{revoke\ request}}.
 ```
 
-还要报告审批覆盖率、过期授权命中率、跨租户访问率、重复副作用率、人工升级率和回放一致性。延迟和安全不能单独优化，策略缓存要同时满足 TTL、撤销时延和资源版本要求。
-
-例如，请求在 09:00:00.000 到达，策略决定在 09:00:00.120 返回，则 $T_{\mathrm{decision}}=0.120$ 秒；撤销请求在 09:10:00.000 被接收，受保护的执行点在 09:10:02.500 起开始拒绝旧授权，则观测到的 $T_{\mathrm{revoke}}=2.500$ 秒。生产测量须固定时钟来源和“已阻断”的事件定义，否则跨机器时间差可能混入时钟偏差。
+这里 `T_decision` 是从策略请求发出到决定返回的时间，`T_revoke` 是从撤销请求被接收到账户/执行点阻断旧授权的时间。生产测量要固定时钟来源和事件边界。还要报告审批覆盖率、过期授权命中率、跨租户访问率、重复副作用率、人工升级率和回放一致性；策略缓存要同时满足 TTL、撤销时延和资源版本要求。
 
 ### 15.14.5 反事实配对
 
@@ -634,7 +622,7 @@ T_{\mathrm{revoke}}=t_{\mathrm{blocked}}-t_{\mathrm{revoke\ request}}.
 
 ### 15.15.2 策略漂移
 
-用户分布、工具版本、资源结构和攻击方式改变后，同一个分数桶可能对应不同的现实风险。若把风险分数划成相同的 $B$ 个区间，可以用总变差距离观察新旧分布是否移动：
+用户分布、工具版本、资源结构和攻击方式改变后，同一个分数桶可能对应不同的现实风险。先看一组新旧流量：旧分布为 `(0.6,0.3,0.1)`，新分布为 `(0.3,0.5,0.2)`，三个桶的占比变化绝对值之和为 `0.3+0.2+0.1=0.6`，折半后总变差距离为 `0.3`。它描述的是分数落桶比例变化，不是事故率上升 30%。若分数分桶保持一致，可用下面的写法比较两版：
 
 ```math
 \Delta_s
@@ -642,7 +630,7 @@ T_{\mathrm{revoke}}=t_{\mathrm{blocked}}-t_{\mathrm{revoke\ request}}.
 \left|P_{\mathrm{new}}(b)-P_{\mathrm{old}}(b)\right|.
 ```
 
-例如旧分布为 $(0.6,0.3,0.1)$，新分布为 $(0.3,0.5,0.2)$，则 $\Delta_s=(|0.3|+|0.2|+|0.1|)/2=0.3$。它描述分数落桶比例变化，不是事故率上升 30%，也不能单独归因于模型。还要检查政策版本、授权缓存、processor、工具 schema 和资源目录；随后用新标签重新核对各桶的实际事件频率。
+这里的新旧占比必须来自同一组分桶和切片口径。分布变化不能单独归因于模型；还要检查政策版本、授权缓存、processor、工具 schema 和资源目录，再用新标签重新核对各桶的实际事件频率。
 
 ### 15.15.3 shadow 和受限 canary
 
@@ -682,7 +670,7 @@ audit schema
 
 下面的教学程序使用合成主体、资源、证据和风险因子，不连接身份服务、PDP 或真实工具。它复用 §15.2.1 的生产发布手算输入：风险分数为 $0.59$，但有分数不等于有执行权；程序还检查资源 revision、发布证据、人工审批和双人审批，最终只把已满足条件的生产动作降到 canary 阶段。
 
-代码状态：静态审阅，未运行（2026-11-03；声明环境为 Python 3.12.9，使用标准库）。
+代码状态：静态审阅，未运行（2026-11-27；声明环境为 Python 3.12.9，使用标准库）。
 
 ```python
 from __future__ import annotations
@@ -960,10 +948,10 @@ allow_canary 也不是“发布完成”的同义词：它只允许审批绑定�
 3. [OAuth 2.0 Token Exchange, RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)：说明委托与冒充等令牌交换语义；不独自定义部署信任模型或 token proof-of-possession 要求。
 4. [OAuth 2.0 DPoP, RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)：提供 sender-constrained token 的标准机制，目标是降低令牌泄露后的重放风险，不等于业务授权。
 5. [Cedar Authorization](https://docs.cedarpolicy.com/auth/authorization.html) 与 [Policy Validation](https://docs.cedarpolicy.com/policies/validation.html)：以一种具体策略引擎说明 principal/action/resource/context、默认拒绝及策略与请求 schema 验证；不代表所有 PDP 的算法或故障语义。
-6. [AuthZEN Access Request and Approval Profile 1.0](https://openid.github.io/authzen/authzen-access-request-approval-profile-1_0.html) 与 [COAZ-MCP Binding 1.0](https://openid.github.io/authzen/authzen-coaz-mcp-binding-1_0.html)：截至 2026-11-03 均列为工作组草案。AARP 描述可审批拒绝、异步请求和重新评估；COAZ-MCP 把 MCP 操作映射为 AuthZEN 请求。草案状态不等于最终互操作性或实现证明。
-7. [OWASP Agent Control Standard](https://owaspacs.org/docs/spec/instrument/specification/) 与[符合性配置文件说明](https://owaspacs.org/docs/spec/conformance/)：截至 2026-11-03，站点列出发布 v0.1.4 / 规范版本 v0.1.0，覆盖 Agent 运行时 hook 和 Guardian 决策合同；同一版本没有独立符合性验证方或登记册。它是运行时控制接口参考，不定义组织授权策略，也不证明具体部署安全。
+6. [AuthZEN Access Request and Approval Profile（ARAP）Draft 1](https://openid.github.io/authzen/authzen-access-request-approval-profile-1_0.html) 与 [COAZ-MCP Binding Draft 1](https://openid.github.io/authzen/authzen-coaz-mcp-binding-1_0.html)：截至 2026-11-30，AuthZEN 工作组仍将两者列为 Working Group Drafts；ARAP Draft 1 于 2026-11-23 发布，规定 requestable denial、异步申请和完成审批后的 PDP 重新评估。草案状态不等于最终互操作性或实现证明。
+7. [OWASP Agent Control Standard 0.1.5 release](https://github.com/GenAI-Security-Project/agent-control-standard/releases/tag/v0.1.5)、[CHANGELOG](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/CHANGELOG.md)、[符合性配置文件说明](https://owaspacs.org/docs/spec/conformance/)：release 与 CHANGELOG 记载该发布沿用 schema namespace `v0.1.0`，profile 为握手中的自我声明而非验证事实；文档首页的版本表述与 release note 不一致。集成时要 pin tag/commit 和 schema，而不是把版本标签当作部署验证。ACS 是运行时控制接口参考，不定义组织授权策略，也不证明具体部署安全。
 
-这些资料提供接口、令牌或授权模型的具体参考，不证明任何特定 Agent 实现已经正确，也不替代代码审计、撤销时延和状态测试。AuthZEN AARP、COAZ 和 COAZ-MCP 仍处于工作组草案阶段；ACS 的版本与符合性验证边界按 2026-11-03 官方页面记录。协议适配和 Agent 生命周期 hook 的具体落地分别延伸到第二十二册和第二十册。
+这些资料提供接口、令牌或授权模型的具体参考，不证明任何特定 Agent 实现已经正确，也不替代代码审计、撤销时延和状态检查。AuthZEN ARAP、COAZ 和 COAZ-MCP 仍处于工作组草案阶段；ACS release 0.1.5 的 schema namespace 和公开文档版本不一致，自我声明边界按 2026-11-30 的 release、CHANGELOG 与规范页面记录。协议适配和 Agent 生命周期 hook 的具体落地分别延伸到第二十二册和第二十册。
 
 ### 15.19.3 本章可以支持的结论
 

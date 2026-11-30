@@ -1,231 +1,217 @@
-# GPT-OSS：开放权重 MoE、Harmony 协议与可变推理
+# 第 87 章 GPT-OSS：开放权重 MoE、Harmony 协议与可变推理
 
-> 核验日期：2026-09-22。`gpt-oss-120b` 与 `gpt-oss-20b` 已在 Artificial Analysis 中作为 OpenAI 候选出现；本章技术事实主要来自 OpenAI Model Card、官方 gpt-oss 仓库、Harmony 仓库和 developers.openai.com Cookbook。Model Card 的 benchmark、训练时长和部署数字均保留为发布方口径。
+GPT-OSS 是一组公开权重的自回归 MoE Transformer。读懂它，需要把几个经常混在一起的量分开：模型总共有多少参数、一个 token 的路由路径经过多少参数、checkpoint 存了多少字节；还要看每层注意力直接能读多远、哪些层恢复全局读取，以及模型输出的 Harmony 标记分别结束消息、结束采样还是交出控制权。本章沿这些结构关系解释 GPT-OSS-120b 和 GPT-OSS-20b，并将模型公开字段与部署性能、宿主执行能力区分开来。
 
-## 87.1 先确定研究对象
+本章以 OpenAI [官方模型卡](https://cdn.openai.com/pdf/419b6906-9da6-406c-a19d-1bb078ac7637/oai_gpt-oss_model_card.pdf)和[发布说明](https://openai.com/index/introducing-gpt-oss/)为模型证据，以固定版本的 [Harmony 格式说明](https://github.com/openai/harmony/blob/e0ce87d1c3b9f59dec2e27de4770c769f03ebbd3/docs/format.md)核对协议字段。MoE、稀疏注意力、参数统计、量化及 reasoning effort 的通用机制由相关章节主讲；这里聚焦 GPT-OSS 的具体组合。
 
-本章研究的是同一 gpt-oss 家族的两个尺寸，而不是两个完全不同的模型：
+## 87.1 GPT-OSS 模型身份与公开结构字段
 
-| 模型 | 总参数 | active/token | 层数 | 专家数 | 每 token 专家数 |
-|---|---:|---:|---:|---:|---:|
-| gpt-oss-120b | 116.8B | 5.13B | 36 | 128 | 4 |
-| gpt-oss-20b | 20.9B | 3.61B | 24 | 32 | 4 |
+两个 GPT-OSS 尺寸共享主要的 decoder block 设计，但层数、权重总量和每 token 激活参数不同。先把发布简称与模型卡的精确口径对齐，才能进一步判断计算路径、参数容量和文件大小各自代表什么。
 
-`active parameters` 只描述一个 token 当前路径实际计算的参数口径。它不能直接替代总权重显存，因为服务端仍需保存或分片管理所有专家，还要加上 KV cache、dispatch、通信 buffer、workspace 和并发请求。
+### 87.1.1 120b 与 20b：两种规模而非两个结构路线
 
-Artificial Analysis 还把两个模型分别按 `high` 推理配置列出，但 `high` 不是第三个权重版本。比较时至少固定四个维度：model revision、reasoning level、tool harness 和 verifier。
+OpenAI 模型卡给出的两个模型规模如下。发布说明使用更易记的 117B 和 21B 简称；这些是四舍五入后的总参数量，不是另一组检查点。
 
-## 87.2 架构：稀疏计算与全局交换的折中
+| 模型 | 层数 | 总参数 | 每 token active 参数 | checkpoint 大小 |
+| --- | ---: | ---: | ---: | ---: |
+| gpt-oss-120b | 36 | 116.83B（发布简称 117B） | 5.13B | 60.8 GiB |
+| gpt-oss-20b | 24 | 20.91B（发布简称 21B） | 3.61B | 12.8 GiB |
 
-### MoE 路由
+模型卡的 active 参数统计包含 unembedding 参数，不包含 embedding 参数。比较不同来源时必须保留这个口径，否则相近的数字可能实际数了不同的模型组件。checkpoint 大小是发布文件的体积，不能直接当成推理时的显存占用。
 
-对 token 表示 `x`，router 产生专家分数：
+“开放权重”描述的是发布了可取得的模型参数。模型卡将权重发布在 Apache 2.0 许可下，并同时引用 OpenAI 使用政策；这不代表训练数据、清洗代码和完整训练配方都一并公开。
 
-```text
-s = W_router x
-I = TopK(s, k=4)
-p_i = softmax(s_I)_i
-y = sum(i in I) p_i * Expert_i(x)
-```
+### 87.1.2 Decoder block 的共有部分与 MoE 落点
 
-这个式子只表达路由语义，不代表生产实现只有这几个算子。真实服务还要处理 token-to-expert dispatch、容量限制、padding、负载倾斜、跨卡 all-to-all 和专家结果回收。
+两种模型的 residual stream 维度都是 2880。模型卡说明 attention 和 MoE block 前都对激活应用 RMSNorm，因此属于 Pre-LN 布局。对一层输入来说，attention 子层读取归一化后的表示，再把输出加回 residual stream；随后 MoE 子层读取更新后的表示，再将自己的输出加回去。残差支路保留此前的表示，子层则在其上写入新的信息。
 
-面试中应把三个问题分开回答：
+前馈部分采用 gated SwiGLU。发布方特别说明实现包含 clamp 和 residual connection，但模型卡没有在架构概述中给出足以重建全部算子的细节。本章保留这项结构说明，不把某个框架实现的细节推成模型定义。
 
-1. 为什么 active compute 低：每个 token 只激活四个专家。
-2. 为什么总显存不等于 active compute：所有专家权重仍属于 checkpoint 或分片存储。
-3. 为什么低 active compute 不保证低延迟：router、dispatch、通信和最慢专家会决定尾延迟。
+## 87.2 Top-4 MoE：总容量与 token 路径如何分离
 
-### 交替 sliding/full attention
+GPT-OSS 的稀疏性出现在前馈路径：router 为每个 token 选择少数专家，而模型仍保有所有专家的权重。120b 模型每个 MoE block 有 128 个专家，20b 有 32 个；两者都为每个 token 选择其中 4 个。被选中的 expert output 按 router 分数归一化后合并。总专家数说明模型有多大的参数容量，top-4 则说明一个 token 在该 MoE block 中经过哪些专家。
 
-gpt-oss 的注意力层交替使用 128-token banded/sliding-window attention 和 fully dense attention。每层有 64 个 query heads、8 个 KV heads、head dimension 64，使用 GQA；位置编码采用 RoPE，dense 层使用 YaRN 扩展到 131,072 token。
+### 87.2.1 从 token 表示到四个专家输出
 
-局部层的近似访问成本可写成：
+在一个 MoE block 中，输入表示先经过线性 router，得到每个专家的分数。router 取分数最高的四个专家，再只在这四个分数上做 softmax。四个 expert 分别变换同一个 token 表示，最后以对应权重合成一个结果并回到 residual stream。
 
-```text
-local layer:  O(L * w),  w = 128
-dense layer:  O(L^2)
-```
+下面的分数是教学设定，用于展示“先选、后归一化”的顺序，不是 GPT-OSS 实际 router 输出：
 
-这不是说模型整体复杂度简单地等于两者平均值。层间表示会传播，dense 层的 KV、batch、并行度和 kernel 仍影响实际成本。更准确的工程问题是：局部层节省了多少带宽和计算，dense 层是否足以恢复远程检索，以及长上下文任务的召回是否发生层相关退化。
+| 专家 | router 分数 | 是否入选 | 入选集合内的权重 |
+| --- | ---: | --- | ---: |
+| E0 | 0.3 | 否 | — |
+| E1 | 1.2 | 是 | 0.242 |
+| E2 | 1.7 | 是 | 0.398 |
+| E3 | −0.4 | 否 | — |
+| E4 | 0.8 | 是 | 0.162 |
+| E5 | 1.0 | 是 | 0.198 |
+| E6 | −0.9 | 否 | — |
+| E7 | 0.2 | 否 | — |
 
-### learned attention bias
+四个入选权重相加约为 1；其余专家没有参与这个 token 在当前 block 的前馈变换。这个轨迹说明 top-4 如何把稀疏计算落到单个 token 上，但不表示整模型只需要容纳四个专家。通用 MoE 路由及容量、dispatch 和负载平衡问题见[第二十一章](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)。
 
-官方 Model Card 还描述了每个 attention head 的 learned bias：它允许 softmax 分母中的注意力质量接近“一个 token 都不看”。这可以帮助模型跳过无用历史，但不能把该描述扩写成某个外部 attention sink 论文的完整复现。
+### 87.2.2 Total、active 与 checkpoint size 的统计口径
 
-## 87.3 MXFP4：权重格式与 serving 后端共同决定可用性
+三个数字回答不同问题：
 
-OpenAI 公开的关键工程点是：MoE 权重使用 post-training MXFP4，平均约 4.25 bits/parameter；MoE 权重占总参数 90% 以上。它带来两层效果：
+- **Total parameters** 记录模型权重账本的总规模，其中包括所有专家以及共享组件。
+- **Active parameters per token** 按模型卡的口径，记录一个 token 前向路径会使用的参数规模。
+- **Checkpoint size** 记录模型文件的字节数；格式、打包和元数据会影响它，且文件不是推理时全部内存的清单。
 
-```text
-checkpoint bytes 下降
-        -> 权重驻留门槛下降
-        -> 单卡部署目标成为可能
-        -> 但 kernel / dequant / dispatch 成为新的性能约束
-```
+因此，5.13B 或 3.61B active 参数不能直接换算成模型只需存下这些权重，也不能独立预测显存、延迟或吞吐。推理时仍要处理全部模型权重的驻留或分片，以及 KV cache、运行时工作区和并发状态。参数账本的一般口径见[第六十六章](66-total-parameters与active-parameters.md)。
 
-官方仓库同时提供非优化 PyTorch 参考实现和更接近部署的 Triton 路径。前者需要更多设备，后者利用支持 MXFP4 的 MoE kernel 并针对单个 80GB GPU 做了优化。这个差异很适合面试追问：模型“公开权重”不等于任意后端都能以相同吞吐和延迟服务。
+## 87.3 交替局部与全局 attention：稀疏层如何保留远程路径
 
-不要把 MXFP4 描述成“先用 BF16 训练、部署时随手量化”的无损外挂。Model Card 明确发布评测也使用该量化；因此质量、显存、kernel 和 benchmark 条件需要一起记录。当前公开资料没有完整的 kernel 源码消融、跨 GPU profiling、专家负载 p99 或线上 acceptance rate。
+GPT-OSS 的 attention block 交替使用带宽为 128 token 的 banded pattern 与 fully dense pattern。两类层分工不同：局部层限制单层的直接读取范围，dense 层让当前位置重新访问更早的因果上下文。这样的组合建立了跨长距离的信息通路，但可达不等于可靠记住或检索。
 
-## 87.4 Harmony：让推理、工具和可见答案成为不同 channel
+### 87.3.1 128-token banded attention 的直接可见范围
 
-普通文本 prompt 只给模型一串 token；Harmony 则把角色、channel 和 recipient 变成结构化 response format。可以把一轮 Agent 轨迹抽象为：
+在 banded 层中，一个 query 只能对配置窗口内的因果历史位置计算注意力。窗口限制了该层形成的 query-key 配对数量；当序列变长时，这一层不必像 dense attention 那样为每个位置直接比较整个前缀。
 
-```text
-system/developer/user
-        -> assistant:analysis
-        -> assistant:commentary to=tool
-        -> tool result
-        -> assistant:analysis
-        -> assistant:final
-```
+这个结构字段只说明单层 attention mask 的直接范围。它不能单独证明端到端速度更快，因为完整推理还受 dense 层、张量布局、内存带宽、批量大小和实现 kernel 影响。滑窗与稀疏 attention 的通用分析见[第十九章](19-Sliding-Window与稀疏注意力.md)。
 
-关键规则包括：
+### 87.3.2 Dense attention 的跨段交换作用
 
-- instruction hierarchy：System > Developer > User > Assistant > Tool；
-- `analysis` 用于 reasoning，`commentary` 可承载工具前置说明或中间进度，`final` 是用户可见答案；
-- tool recipient、函数名、参数和结果具有明确边界；
-- 渲染和解析应保持 token 序列可逆；官方 Harmony 实现把核心放在 Rust，并提供 Python 绑定；
-- 多轮继续时，不应把历史 assistant reasoning traces 原样持续回灌。
+dense 层的 query 可以访问整个可用因果前缀。在局部层之间插入这样的层，模型便能让此前形成的表示与远距离位置直接交互；之后的局部层还能把 dense 层写入的上下文信息继续带入新的表示。
 
-因此 Harmony 不是“换几个特殊分隔符”。它同时影响训练数据格式、采样停止条件、工具 parser、可见性策略和下一轮状态回放。
+这解释了局部层与全局层为什么能够协作，也限定了结论：dense 层提供的是直接的信息通路，不保证注意力一定落在任务相关位置，更不保证某种长文档问题会得到正确答案。窗口大小、位置范围、任务召回和实际延迟是不同的观测量。
 
-### 工具调用责任链
+### 87.3.3 GQA 头数改变注意力通道与 KV 规模
 
-```text
-model output
-  -> channel/recipient parser
-  -> JSON/schema validation
-  -> permission and confirmation gate
-  -> sandboxed executor
-  -> timeout/retry/cancel handling
-  -> tool result replay
-  -> final artifact verifier
-```
+模型卡披露每层有 64 个 query heads，每头维度为 64，并使用 8 个 key/value heads。也就是说，每组 8 个 query heads 共用一组 key/value heads，而不是让每个 query head 各自保存独立的 K/V 表示。
 
-模型能生成合法 function call，不等于工具被授权、执行成功或最终 artifact 正确。这个边界适用于 browser、Python 和 developer-defined functions。
+较少的 KV heads 缩小了 K/V 投影与缓存表示的头数维度。实际 KV 字节数还取决于层数、上下文长度、batch、数据类型和缓存策略；不能只凭“64 个 Q、8 个 KV”推导某个服务的显存或延迟。GQA 的架构比较见[第十七章](17-LLaMA-GPT-Mistral架构对比.md)，KV 账本见[第十一章](11-kv-cache长上下文推理和显存增长问题.md)及[第六册第三章](../../book-06-llm-deployment/chapters/03-kv-cache与内存管理.md)。
 
-## 87.5 Variable-effort reasoning：同一权重的 test-time scaling
+### 87.3.4 RoPE、YaRN 与 128K/131072 字段
 
-gpt-oss 支持 `low`、`medium`、`high` 三种 reasoning level，官方示例通过 system prompt 中的 `Reasoning: high` 等关键词配置。公开评测显示，档位升高时平均 CoT 长度通常增加，部分任务的准确率提高，代价是更多 output tokens、延迟和费用。
+模型卡说明模型使用 RoPE，并通过 YaRN 将 dense attention 层的位置范围扩展到 131,072 token；[发布说明](https://openai.com/index/introducing-gpt-oss/)将上下文概览写为 128K。两个数字分别是精确位置数与常用的二进制单位简称。
 
-可以用一个教学预算模型表达方向：
+位置字段描述模型可处理的序列范围，不等同于该范围内每个 token 都能被任务可靠利用。模型质量还受训练、输入内容、注意力路径和任务要求影响。RoPE 与外推机制见[第十八章](18-RoPE与长上下文位置外推.md)。
 
-```text
-unit_success_cost
-  = request_cost(reasoning_tokens + answer_tokens + tool_tokens)
-    / verified_success
-```
+### 87.3.5 Learned attention bias 提供的无读取选项
 
-这个式子不是 OpenAI 的计费公式，只是提醒面试者不要只比较 accuracy。真正实验要固定 prompt、sampling、工具、硬件、最大输出和 verifier，再比较：
+模型卡还说明，每个 attention head 的 softmax denominator 带有可学习 bias，使这个 head 可以不把注意力分给任何输入 token。通常的 softmax 会把权重分给可见位置；额外的 bias 为模型增加了“当前无需读取这些位置”的选择。
 
-- accuracy / task success；
-- CoT 或 reasoning token 长度；
-- TTFT、TPOT、端到端延迟；
-- 工具调用次数与失败率；
-- 单位成功成本。
+模型卡将这一设计描述为与 off-by-one attention 和 attention sink 相似，但这个类比不足以重建完整公式或 kernel。本节只解释发布方披露的作用，不把它等同于任一 attention-sink 方法的精确实现。
 
-`low/medium/high` 是配置，不是三种架构；也不能从档位名称反推内部 RL 目标或固定 token budget。
+## 87.4 MXFP4：MoE 权重精度与模型容量
 
-### 87.5.1 Provider 兼容性：从“能生成”到“可回放”
+OpenAI 报告使用 post-training quantization 将 MoE 权重表示为 MXFP4，并指出这些权重占模型总参数的 90% 以上。量化落在参数占比最大的专家部分，因而能显著影响权重文件和权重驻留需求；这并不表示所有模型张量都使用相同格式。通用量化格式、误差和部署条件见[第六册第七章](../../book-06-llm-deployment/chapters/07-量化与模型压缩.md)。
 
-OpenAI 的 gpt-oss 实现验证指南把 provider 验收拆成多层，而不是只检查 HTTP 200 或单轮文本质量。首先，输入必须正确渲染为 Harmony；角色、channel、recipient、stop token 或工具 schema 的小错误，可能只表现为 function calling 变差。其次，tool call 可能发生在 CoT 内部，下一次 sampling 必须收到此前 raw CoT、tool call 和 tool output；只保存用户看得到的 final 会破坏状态。
+### 87.4.1 4.25 bits/parameter 指 MoE 权重
 
-Responses API 是官方推荐的承载形状。一个 reasoning item 可以同时包含用户可展示的 summary 和不可直接展示的 raw CoT：
+模型卡所列的 4.25 bits per parameter 是 MoE 权重的口径。不能把这个平均位数直接乘以模型卡的全部参数，再当作总 checkpoint 字节数；embedding、attention 和其他组件并不因这句话而自动具有同样表示。它也不表示中间激活采用 4.25 bit，更没有给出某个后端上的量化误差、速度或精度变化。
 
-```json
-{
-  "type": "reasoning",
-  "summary": [],
-  "content": [
-    {"type": "reasoning_text", "text": "..."}
-  ]
-}
-```
+### 87.4.2 checkpoint 字节、GPU 容量与推理性能
 
-流式 raw CoT 使用 `response.reasoning_text.delta` 和 `response.reasoning_text.done`。应用要按 `item_id`、`output_index`、`content_index` 做顺序和去重校验，再把完整 reasoning item 按协议重放到下一轮；不能把 delta 直接拼到用户可见答案中。
+模型卡列出 120b 和 20b 的 checkpoint 大小分别为 60.8 GiB 与 12.8 GiB，并将前者对应到单张 80GB GPU、后者对应到低至 16GB 内存系统的发布目标。这是 OpenAI 对模型和其量化权重的发布描述，不是对任意运行时、上下文长度和并发配置的容量保证。
 
-Chat Completions 没有公开的通用 raw CoT 字段。对于提供 gpt-oss 的兼容层，官方建议把 raw CoT 放在 `reasoning` 字段，并让流式 delta 也使用 `reasoning`；这是 provider 兼容约定，不能反写成 OpenAI 托管模型的通用 API 契约。
+文件大小与推理峰值显存之间还隔着 KV cache、临时工作区、内存碎片和并发状态。即使权重能够驻留，也不能仅由 checkpoint 大小推出每秒 token 数或端到端延迟。此处应将“权重文件大小”“权重驻留”和“服务性能”作为三项分别测量的结果。
 
-### 87.5.2 raw CoT 的安全与生命周期
+## 87.5 Harmony：把角色、channel 与控制权写入响应序列
 
-raw CoT 可能包含有害内容或泄露 developer instructions，因此不能直接展示给终端用户。产品如果需要解释，应展示经过审查和过滤的 summary；raw CoT 只进入受控的 provider、调试、解释性研究或后续状态回放链路。
+Harmony 是 GPT-OSS 训练和推理所使用的响应格式。它用特殊 token 标出消息结构，再由角色、channel 和 recipient 等 header 字段说明消息由谁发出、属于什么类型、是否指向工具。模型卡把 Harmony 作为训练格式介绍；固定版本的 [Harmony 文档](https://github.com/openai/harmony/blob/e0ce87d1c3b9f59dec2e27de4770c769f03ebbd3/docs/format.md)进一步列出消息与停止标记。
 
-回放时还要依赖对话状态：后续 sampling 产生 `final` 后，可以丢弃之前的 `analysis`；如果 assistant 最后一条是 tool call，则应继续保留到上一个 `final` 之前的 analysis；发往 `commentary` channel 的 function call 可以按协议保留。raw CoT、tool call、tool result 和 final 应带同一轮 lineage，重试时还要防止重复执行外部副作用。
+### 87.5.1 Message 边界、header 字段与 tokenizer
 
-### 87.5.3 兼容性 smoke test 与质量 eval 分账
+GPT-OSS 使用 o200k_harmony tokenizer。Harmony 消息可以看作由开始标记、header、header/body 分界、内容和结束标记组成。几个关键特殊 token 的职责如下：
 
-官方仓库的 `compatibility-test` Node.js 测试用于检查 Responses/Chat Completions 的 function calling 和 API shape。invalid request 数量、工具选择、参数形状、结果回灌和 streaming 事件是协议门禁；官方指南把 0 invalid requests 且 `pass@k`、`pass^k` 均超过 90% 作为“很可能正确”的信号，但明确它不是完整兼容性或精度证明。`jsonl` 响应、单用例 `-n 1` 和 debug 日志适合定位 provider 差异。
+| Token | 在消息中的职责 |
+| --- | --- |
+| **<|start|>** | 开始一条消息，随后是 header |
+| **<|channel|>** | 在 header 中引出 channel 字段 |
+| **<|message|>** | 结束 header 并开始 body |
+| **<|end|>** | 结束一条消息 |
+| **<|return|>** | 停止本次 assistant 采样 |
+| **<|call|>** | 停止采样并标记工具交接 |
 
-质量层再运行同一仓库的 AIME、GPQA、HealthBench harness：AIME 每题 16 次、GPQA 每题 8 次、HealthBench 每题 1 次，并固定 base URL、model、reasoning effort、tool、sampler 和 verifier。可以把证据链画成：
+**system**、**developer**、**user**、**assistant** 或工具名称说明消息作者。**analysis**、**commentary**、**final** 是 channel 值；**to=...** 是 recipient 值。这些可见字段文字不是各自独立的特殊 token。token 边界决定字段位置，普通 header 值则说明该位置上的具体角色或含义。模型卡描述了 System、Developer、User、Assistant、Tool 的指令优先级，但这只是对输入关系的说明，不是 Transformer block 的新组件。
+
+Tokenizer、特殊 token 与训练样本的关系由[第五册第三章](../../book-05-llm-training/chapters/03-tokenizer与数据格式.md)主讲。
+
+### 87.5.2 Message end、assistant return 与 tool handoff
+
+下面的合成轨迹用查询状态的工具说明三种结束标记。它展示的是协议结构，不是实际 GPT-OSS 输出：
 
 ```text
-Harmony/render + API shape
-        -> tool-call smoke test
-        -> raw CoT/state replay
-        -> AIME/GPQA/HealthBench
-        -> kernel/precision/hardware profiling
-        -> production acceptance
+<|start|>user<|message|>读取请求 R42 的状态。<|end|>
+<|start|>assistant<|channel|>commentary to=functions.lookup_status <|constrain|>json<|message|>{"id":"R42"}<|call|>
+<|start|>functions.lookup_status to=assistant<|channel|>commentary<|message|>{"status":"ready"}<|end|>
+<|start|>assistant<|channel|>final<|message|>请求 R42 已就绪。<|return|>
 ```
 
-因此“tool call 看起来正确”不等于 MXFP4 kernel、MoE dispatch、模型质量或生产副作用都已验收；反向地，某项 benchmark 接近发布方结果也不能证明状态回放和 API 契约正确。
+用户消息以 **<|end|>** 结束，表示这一条消息写完；它本身不表示 assistant 已完成回答。assistant 发出带 recipient 的工具请求，并以 **<|call|>** 结束生成，表示接下来要由外部工具处理。工具结果作为一条以工具名为作者的新消息进入序列，之后 assistant 才继续生成最终消息并以 **<|return|>** 停止本次采样。
 
-## 87.6 评测归因：模型分数不是系统分数
+因此，end 讲的是一条消息的边界，return 讲的是当前模型采样已结束，call 讲的是采样因工具交接而停止。call 并不证明工具已被允许、运行或返回成功；它只是模型生成的协议标记。
 
-OpenAI Model Card 报告了不同 reasoning level、with/without tools、coding harness 和 safety setting 下的结果。即使同一模型在 SWE-bench 上得到一个数字，也至少有以下变量：
+### 87.5.3 Harmony 协议不等于模型结构或工具授权
 
-```text
-model revision
- + tokenizer / Harmony format
- + reasoning level
- + tool set and permissions
- + prompt / system message
- + harness and retry
- + environment / hardware
- + verifier / judge
-```
+MoE、attention 和权重表示描述模型内部如何处理 token；Harmony 描述输入与输出序列如何把消息和控制状态表达出来。一个模型可以学会生成工具请求，但“生成请求”与“宿主执行动作”是两个不同事件。
 
-因此 OpenAI Model Card 的发布方结果、Artificial Analysis Intelligence Index 和 DataCurve DeepSWE 必须分栏。当前两个榜单中 Artificial Analysis 有 gpt-oss-120b/20b 精确条目，DataCurve 没有精确 gpt-oss 行，不能借用 GPT-5.x、Codex 或其他模型的 DeepSWE 分数。
+工具权限、执行器状态、重试和副作用属于宿主/runtime 的职责，详见[第十七册第二章](../../book-17-agent-tool-use/chapters/02-tool-use与function-calling.md)与[第二十册第二章](../../book-20-agent-harness-runtime/chapters/02-agent-runtime架构.md)。本章只使用这个边界来解释 Harmony 的控制标记，不展开 provider API 或回放机制。
 
-## 87.7 开放权重改变安全边界
+## 87.6 Variable-effort reasoning：固定权重上的请求级选择
 
-OpenAI 将该文档称为 model card 而不是 system card，原因是公开权重可以被下游微调，系统级安全措施不再完全由发布方控制。公开安全主线包括 deliberative alignment、拒答、越狱鲁棒性、instruction hierarchy，以及默认和 adversarial fine-tuning 条件下的 Preparedness 评估。
+GPT-OSS 支持 low、medium、high 三种 reasoning effort。Harmony 格式说明示例在 system message 中写入 “Reasoning: high” 来设置条件。这个设置改变模型在当前输入下的推理行为，不会因此产生三个新的 checkpoint。
 
-下游系统还要自己负责：
+### 87.6.1 同一模型身份下的 low、medium 与 high
 
-- 微调数据的安全和污染检查；
-- browser/Python/function 工具的最小权限；
-- 沙箱、网络出口、文件系统和密钥隔离；
-- Harmony parser、schema、超时、取消和审计；
-- 最终 artifact 的独立验证。
+在模型表格中，low、medium、high 是同一模型身份下的 effort 条件。OpenAI 模型卡报告了两个模型在 AIME 2025 和 GPQA Diamond 上的三档评估，并绘出准确率与平均 CoT 加答案长度之间的关系；该图显示在所测任务中，随着档位和平均输出长度增加，准确率呈平滑上升。
 
-发布方 safety result 不能替代部署方安全边界，也不能从“Apache 2.0”推导出无约束的生产适用性。
+这是两个指定评测上的发布方结果，不能外推成所有任务都按同一幅度受益。实验或报告应把模型身份与 effort 条件分别记录，不能把高 effort 结果当作新模型结构。
 
-## 87.8 面试速答
+### 87.6.2 延迟与表现主张的测量边界
 
-**问：为什么 120B 只有 5.1B active 仍然可能需要大显存？**
+OpenAI 发布说明将 effort 用作在复杂推理和较低延迟响应目标间调整模型行为的选项。模型卡没有公布每档固定 token 配额，也没有给出确定的 GPU 时间或跨实现延迟换算。平均 CoT 长度随 effort 增加，是模型卡对总体评测的观察；它不能预测某一次生成会写出多少 token。
 
-答：active 只表示每个 token 的路径计算；所有专家权重仍需保存或分片，另有 KV cache、dispatch、通信 buffer、workspace 和并发请求。
+比较 effort 条件时，应固定模型版本、任务、输入和评价方法，并同时报告质量与实际消耗。只知道配置写了 high，不能得出这一次一定更准、更慢或恰好多生成多少 token。
 
-**问：为什么不全用 sliding-window attention？**
+推理预算与不同模型的 thinking-level 约定见[第十六册第十三章](../../book-16-reasoning-models/chapters/13-reasoning-effort与推理预算.md)和[第十四章](../../book-16-reasoning-models/chapters/14-thinking-levels.md)。
 
-答：纯局部窗口对远程精确检索和跨段信息交换不友好；交替 dense 层提供全局交换，局部层负责更低成本的连续更新，最终要用长程召回和端到端指标验证。
+## 87.7 从模型卡形成架构判断与面试回答
 
-**问：Harmony 比 ChatML 多解决了什么？**
+读 GPT-OSS 的公开字段时，可以沿三条线追问：字段落在模型的哪条路径、它直接支持什么结论、还缺少什么证据。下面的判断题将参数账本、注意力模式、量化格式和协议配置重新连到这些问题。
 
-答：它把角色层级、可见 channel、tool recipient、函数结构和渲染/解析契约一起纳入模型训练和推理；它不是只增加几个分隔 token。
+### 87.7.1 Active parameters 能否回答单卡显存需求
 
-**问：`Reasoning: high` 是否等于另一个模型？**
+不能只用 active 参数回答。active 参数描述每 token 经过的参数路径，总参数描述模型权重总量，checkpoint 则描述序列化文件大小。实际推理还需要容纳或分片管理权重，并保存上下文 KV 与运行时状态。MXFP4 降低了 MoE 权重的存储位数，但发布方给出的部署目标仍绑定模型、格式和实现条件。
 
-答：不是。同一权重的推理配置，主要改变 test-time compute 和 CoT 长度；要用质量、延迟、token 和单位成功成本一起比较。
+面试中应先问清对方说的“显存”是权重驻留、预填充峰值还是给定并发下的服务峰值，再确定需要哪些参数和缓存数据。把 5.13B active 直接说成 5.13B 权重所需显存，会混淆计算路径与模型存储。
 
-**问：模型输出工具调用后，为什么宿主还要验证？**
+### 87.7.2 局部/全局层如何协作以及不能保证什么
 
-答：模型输出是意图，不是授权。schema、权限、确认、沙箱、超时、真实回执和 artifact verifier 必须由宿主完成。
+128-token banded layer 限制每个 query 可直接访问的局部历史；dense layer 则允许 query 直接读完整因果前缀。dense 层让远处信息有机会进入当前表示，之后的层可继续处理这份表示。这个机制解释了远程信息如何有路径抵达当前 token，但没有说明模型会在某个任务中正确使用它。
 
-## 87.9 证据边界与相关阅读
+所以，长上下文能力至少要区分最大位置配置、信息通路和任务级检索结果。报告 131,072 位置并不能代替长文档召回测试，也不能单独证明 dense layer 的实测代价。
 
-本章能确认 gpt-oss 的公开架构、两个尺寸、MXFP4、Harmony、可变推理档位、工具训练方向、发布方评测和开放权重安全边界；不能确认完整训练数据配比、optimizer、后训练奖励函数、全部 kernel、线上吞吐/接受率或独立 benchmark 复现。
+### 87.7.3 MXFP4 的模型与实现依赖
 
-详细快照、来源和待核验清单见 [`gpt-oss-source-notes.md`](../../research/model-update-2026-09/gpt-oss-source-notes.md)。相关基础章节包括第 5 章 MoE FFN、第 19 章滑动窗口/稀疏注意力、第 20 章 attention kernel、第 21 章 MoE 路线、第 66 章 active parameters、第 80 章 MTP，以及第 49 章 Agentic Model Architecture。
+MXFP4 出现在模型卡的 MoE 权重描述中，4.25 bits per parameter 也只用于该集合。这个字段支持“专家权重使用低位宽量化”的结构判断；它不单独支持精度损失、速度提升或所有权重的内存估算。回答部署问题时，还需区分权重格式、对应算子实现、硬件和实测工作负载。
+
+### 87.7.4 Harmony 和 reasoning effort 属于不同的变化层
+
+Harmony 把消息边界、角色、channel 与控制事件写进序列；reasoning effort 是输入中指定的行为条件；MoE、attention 和 MXFP4 才描述模型计算路径或参数表示。三者作用层次不同，不能把 Harmony 的工具交接标记当成真实执行，也不能把 high effort 当作新权重结构。
+
+回答时先说清楚观察到的字段属于哪一层，再指出该字段能够支持的结论和仍需测量或查询的部分。
+
+## 87.8 来源、跨册分工与未公开证据
+
+本章以固定来源记录公开结构，不以实时榜单或运行时 API 作为模型结构的替代证据。模型卡的实验结果、发布博客的圆整数和 Harmony 的特殊 token 分别属于不同资料口径；只有将对象与来源对齐，参数、上下文和 effort 数字才可比较。
+
+### 87.8.1 模型卡、发布博客与 Harmony revision
+
+OpenAI [模型卡 PDF](https://cdn.openai.com/pdf/419b6906-9da6-406c-a19d-1bb078ac7637/oai_gpt-oss_model_card.pdf) 支持 exact 参数、模型组件、量化口径和模型卡评测设置；[发布说明](https://openai.com/index/introducing-gpt-oss/)支持模型简称、128K 概览与 effort 的公开介绍；[固定 Harmony revision](https://github.com/openai/harmony/blob/e0ce87d1c3b9f59dec2e27de4770c769f03ebbd3/docs/format.md)支持消息结构和终止标记语义。模型卡成绩是发布方在指定评测下的结果，不能隔离某一个架构组件的因果贡献。
+
+讲解路径参考了 Cameron Wolfe 的 [GPT-OSS from the Ground Up](https://cameronrwolfe.substack.com/p/gpt-oss) 对 decoder block、GQA、稀疏注意力和 MoE 的逐步组织，以及 Sebastian Raschka 的 [GPT-OSS 120B 架构图](https://sebastianraschka.com/llm-architecture-gallery/models/gpt-oss-120b/)对模型字段的可视化。Ali Janati 的 [20B attention 与 MoE 重实现](https://alijanati.com/articles/gpt-oss-20b/)帮助观察局部 mask 和 top-4 专家路径怎样落到具体张量操作；它是组件重实现，不是 OpenAI 的完整模型或生产 profile。上述解释材料用于理解对象关系，涉及公开规格的主张均以模型卡和固定格式说明为准。
+
+### 87.8.2 基础机制和跨册职责
+
+MoE 路由、稀疏 attention、模型配置对照、RoPE 和 active/total 参数账本分别由[第二十一章](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)、[第十九章](19-Sliding-Window与稀疏注意力.md)、[第十七章](17-LLaMA-GPT-Mistral架构对比.md)、[第十八章](18-RoPE与长上下文位置外推.md)和[第六十六章](66-total-parameters与active-parameters.md)主讲；KV cache 见[第十一章](11-kv-cache长上下文推理和显存增长问题.md)。
+
+Harmony token 与训练数据的连接见[第五册第三章](../../book-05-llm-training/chapters/03-tokenizer与数据格式.md)，量化细节见[第六册第七章](../../book-06-llm-deployment/chapters/07-量化与模型压缩.md)，通用推理预算和档位见[第十六册第十三、十四章](../../book-16-reasoning-models/chapters/13-reasoning-effort与推理预算.md)和[第十四章](../../book-16-reasoning-models/chapters/14-thinking-levels.md)。模型调用工具后的宿主执行由[第十七册第二章](../../book-17-agent-tool-use/chapters/02-tool-use与function-calling.md)和[第二十册第二章](../../book-20-agent-harness-runtime/chapters/02-agent-runtime架构.md)主讲；GPT-OSS 特定 provider、回放与安全细节属于宿主/runtime 和安全讨论，不属于本章架构范围。
+
+### 87.8.3 未披露信息和后续核验条件
+
+公开模型卡没有提供足以完整重建训练流程的数据集清单、优化器和 reward/rollout recipe，也没有按单一组件隔离整模型 benchmark 的结果。模型卡所列的参数、注意力、量化和 effort 信息不能替代这些缺项。
+
+上述公开资料没有给出独立测量的 MXFP4 误差、各后端的实际缓存占用与速度，也没有为每一种 effort 条件建立跨任务的收益保证。性能结论必须绑定具体模型版本、运行时、任务与测量口径；模型卡的内存目标或总体 benchmark 分数都不能补齐这些证据。

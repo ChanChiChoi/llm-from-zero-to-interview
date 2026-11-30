@@ -1,231 +1,183 @@
 # 第 90 章 Kimi K2.6：Native Multimodal、Agent Swarm 与推理验收
 
-> 本章核验日期：2026-09-20。模型入口来自 [Artificial Analysis 的 Kimi K2.6 条目](https://artificialanalysis.ai/models/kimi-k2-6)；DataCurve DeepSWE 当前没有精确的 `mini_swe_agent_kimi_k2_6_*` 行。模型规格、配置、部署和 Agent 技术来自 [Kimi K2.6 官方模型卡](https://huggingface.co/moonshotai/Kimi-K2.6)、[固定配置](https://huggingface.co/moonshotai/Kimi-K2.6/raw/main/config.json)、[部署指南](https://huggingface.co/moonshotai/Kimi-K2.6/raw/main/docs/deploy_guidance.md)、[官方博客](https://www.kimi.com/blog/kimi-k2-6) 和 [Kimi Vendor Verifier](https://www.kimi.com/blog/kimi-vendor-verifier.html)。榜单字段和官方 benchmark 均绑定各自条件，不是本地独立复现。
+本章用 Kimi K2.6 展示怎样从模型卡和论文重建一条公开的多模态架构路径，也说明产品里的 Agent Swarm 和推理验收属于模型之外的系统层。K2.6 模型卡公开了 MoE、MLA 和 MoonViT 等结构字段，并声明它与 K2.5 架构相同；图像和视频编码细节则见 K2.5 技术报告。因此，本章会把“模型卡直接披露”和“沿架构继承关系重建”明确分开。多模态基础见[第十五册的 Vision Encoder](../../book-15-multimodal-generative-models/chapters/03-vision-encoder.md)、[VLM 架构](../../book-15-multimodal-generative-models/chapters/04-vlm架构.md)和[Native Multimodal token 预算](../../book-15-multimodal-generative-models/chapters/14-native-multimodal-token-budget.md)；Agent 协作回链[第十七册第 14 章](../../book-17-agent-tool-use/chapters/14-agent-swarm并行协作.md)，推理验收回链[第二十四册第 32 章](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)。
 
-## 90.1 先把“模型、运行配置、Agent 系统”拆开
+## 90.1 固定模型对象，分开读架构、任务系统与评测
 
-Kimi K2.6 最容易被误读的地方，是它同时公开了大模型配置、长周期 coding 案例、Agent Swarm 和部署验收工具。它们属于不同证据层：
+K2.6 的公开资料同时提到架构、量化、Agent Swarm、基准和部署验收。读这些资料时先判断一个数字或名称属于哪一层：模型卡里的层数是架构字段；INT4 是权重表示；sub-agent 是运行系统对象；KVV 是推理实现的检查工具。只有先分层，才能避免把产品能力倒推成模型结构。
 
-| 层 | K2.6 可确认内容 | 不能直接推出的结论 |
+### 90.1.1 K2.6 模型卡公开了哪些结构字段
+
+下面的字段来自 Moonshot 维护的 [K2.6 模型卡固定 revision](https://huggingface.co/moonshotai/Kimi-K2.6/blob/81bcaaa7947338ce2641983d98947bca0cc1a4d4/README.md)。模型卡按约数写出总参数和激活参数；表中的字段用于重建公开结构，不等于一次推理的资源测量。
+
+| 模型卡字段 | K2.6 公布值 | 可读出的结构信息 |
+|---|---:|---|
+| 总参数 / 激活参数 | 约 1T / 32B | 分别表示模型总容量和发布方给出的每 token 激活规模口径 |
+| Transformer 层 / dense 层 | 61 / 1 | 主干层数以及被标为 dense 的层数 |
+| Routed experts / 每 token 选择 | 384 / 8 | 专家池大小和每 token 的 routed 选择数 |
+| Shared expert | 1 | 另外公开的一条共享专家路径 |
+| Attention hidden dimension / 每专家 MoE hidden dimension | 7168 / 2048 | 主干注意力宽度与单个专家的隐藏宽度 |
+| 注意力 / context length | MLA / 256K | 注意力类型和上下文长度字段 |
+| 视觉编码器 | MoonViT，约 400M 参数 | 视觉侧编码器及模型卡披露的参数量 |
+
+这些字段没有给出每层的完整张量布局、路由分数和组合规则、权重的实际驻留方式或视觉输入经过服务端处理后的 token 数。K2.6 卡还称模型采用与 K2 Thinking 相同的 native INT4 量化方法；这描述权重表示路线，不是新的 Transformer 子层，也不能单独推出完整 checkpoint 的文件大小或运行显存。
+
+### 90.1.2 K2.6 继承 K2.5 架构声明的范围
+
+模型卡明确写明 K2.6 与 K2.5 使用相同架构，并称部署方法可以复用。[K2.5 技术报告 v2 §4.1–4.2](https://arxiv.org/abs/2602.02276v2)则将语言主干的基础指向 [Kimi K2](https://arxiv.org/abs/2507.20534v2)，后者说明该主干采用 MoE 与 MLA。因此，可以用 K2.5 报告中的视觉路径帮助解释 K2.6，但要把这一步标成根据官方架构继承声明作出的重建，而不是 K2.6 自己的技术报告重新公开了所有细节。
+
+这条继承关系只支持结构路线上的有限复用。K2.5 报告中的数据量、预训练阶段、后训练配方和评测成绩不自动成为 K2.6 的独立证据；“同架构”也不表示权重、训练数据、产品运行版本或所有部署配置完全相同。
+
+### 90.1.3 架构、权重格式、harness 和 benchmark 分属不同层
+
+| 资料中的内容 | 所属层 | 可以支持什么 | 不能单独支持什么 |
+|---|---|---|---|
+| MoE、MLA、MoonViT、层数与专家数 | 模型架构 | 被公开的模块类别和配置字段 | 生产显存、kernel 性能或任务成功率 |
+| native INT4 | 权重表示 | 发布方采用的量化路线 | 全部权重都是 4-bit，或特定后端已正确实现 |
+| Agent Swarm 和 sub-agent 数量 | 产品/harness | 发布方描述的协作规模与运行能力 | Transformer 内部的专家数量或独立性能对照 |
+| 任务 benchmark | 评测配置 | 某模型、工具、参数和评分器组合的表现 | 单一架构模块造成了分数变化 |
+| Kimi Vendor Verifier | 推理实现验收 | 指定检查项下的实现差异线索 | 对所有模型行为、硬件和负载的通用证明 |
+
+## 90.2 MoE 与 MLA：K2.6 文本主干的结构账本
+
+MoE 和 MLA 在本书已有机制章节。本节只把 K2.6 公开配置映射到这些机制，让读者能够说清一个 token 经过哪些计算路径，并解释参数总量、每 token 激活规模和服务资源为何不是同一个数。MoE 的基本结构见[第 5 章](05-ffn-swiglu-gated-mlp与moe-ffn.md)、[第 21 章](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)和[第 22 章](22-Dense与MoE训练服务trade-off.md)；注意力机制演进见[第 4 章](04-mha-mqa-gqa-mla的演进与trade-off.md)，latent cache 见[第 70 章](70-latent-cache压缩历史表示.md)。
+
+### 90.2.1 一个 token 如何经过 routed 与 shared expert
+
+看一个经过 MoE 层的 token。路由器面对 384 个 routed expert 候选；K2.6 模型卡给出的配置是每个 token 选择 8 个 routed experts，并另列 1 个 shared expert。被选中的 routed experts 对这个 token 执行专家变换；shared expert 是不同于 routed 选择数的单独计数项。
+
+这里的 384 表示可选专家池，8 表示该 token 的 routed 选择数，1 表示单独列出的 shared expert。专家不是按产品说明预先标记成“数学专家”或“代码专家”；模型卡也没有公开 shared 路径的具体激活与组合规则、路由打分或负载均衡实现。本节只解释公开字段能支持的路径，不用通用 MoE 的细节替 K2.6 填空。
+
+### 90.2.2 1T total 与 32B active 各自描述什么
+
+1T total 表示专家与其他权重构成的模型总容量，32B active 是模型卡给出的每 token 激活参数规模。每个 token 只经过一部分 routed experts，能降低单 token 的稠密计算量；这并不表示其余专家权重可以从模型文件和服务进程中消失。模型还要处理 attention、shared expert、路由与专家分发、历史缓存、媒体输入以及运行工作区。
+
+所以 32B 不能直接回答“需要多少显存”或“单请求延迟是多少”。实际资源还取决于权重精度和分片、专家并行和通信、cache dtype、上下文长度、batch、并发及后端工作区。它们属于具体部署配置和测量，不能从模型卡的 active 参数字段推出。
+
+### 90.2.3 MLA 与 256K：上下文长度不等于检索保证
+
+MLA 的关键点是改变历史键和值的表示与缓存路径：不是为每个 token 原样存下完整多头 K/V，而是使用更紧凑的 latent 表示承载历史信息。[Harvard 的 serving 讲义](https://cs2680.seas.harvard.edu/slides/9_llm_serving_basics_1.pdf)和 [Sebastian Raschka 的 MLA 图解](https://sebastianraschka.com/llm-architecture-gallery/mla/)都用“压缩并缓存 latent，再在读取时恢复或吸收投影”的流程解释这一点；完整的 K2.6 维度和具体 cache layout 应回到模型配置与固定后端，不能从通用讲解中移植。
+
+模型卡的 256K 是长度字段，不表示每个任务都能可靠地利用全部上下文，也不是 KV 显存、有效检索率或吞吐保证。媒体 token、工具结果和其他请求状态也会影响实际可用空间；这些系统账本由第二十四册展开。
+
+## 90.3 MoonViT-3D：图像和视频怎样进入 Kimi K2 主干
+
+K2.6 模型卡直接给出 MoonViT 和约 400M 视觉编码器字段，并声明沿用 K2.5 架构。[K2.5 技术报告 v2 §4.2](https://arxiv.org/abs/2602.02276v2)把该视觉架构拆成三部分：MoonViT-3D 视觉编码器、MLP projector、Kimi K2 MoE 语言模型。下面的时空处理细节都基于这份 K2.5 报告；将其用于 K2.6 时，应保留“由架构继承声明支持”的证据标签。
+
+### 90.3.1 原生分辨率与 patch packing
+
+K2.5 报告将 MoonViT 描述为原生分辨率视觉编码器，并采用 NaViT 的 patch packing：把单张图像划分成 patch、展开，再依次拼成一维序列。报告说明这种组织方式避免复杂的子图切分和拼接，并支持不同分辨率图像同时处理。理解这条路径时，应把“原生分辨率”与“patch 序列化”看作编码结构信息。
+
+“原生分辨率”说明了视觉编码路线，不足以说明某个 API 对输入图片完全不缩放、不裁剪，也不能推出每张图片固定产生多少视觉 token。实际输入预处理和 token 计数须绑定模型 revision 与目标 processor；通用图像编码基础见[第十五册第 3 章](../../book-15-multimodal-generative-models/chapters/03-vision-encoder.md)。
+
+### 90.3.2 MoonViT-3D 把局部时间片并入视觉编码
+
+单张图像主要包含空间关系；视频还需要描述画面随时间怎样变化。K2.5 报告把最多四个连续帧当作一个时空体，将每帧的二维 patch 一同展平和打包。视觉注意力可以在这个表示中跨空间和时间读取，图像与视频使用共享参数和表示空间。
+
+报告还说明，在 MLP projector 之前，模型通过 temporal pooling 聚合每个时间块中的 patch，使时间维得到四倍压缩。这是特定结构中的局部时间压缩，不表示完整视频的帧数、所有视觉 token 或 API 输入预算都恰好缩小四倍。报告没有替每种部署方式规定抽帧采样率；时间覆盖与实际视觉质量仍需按任务检查。
+
+### 90.3.3 MLP projector 将视觉表示接到 MoE 语言模型
+
+可以把公开的视觉路径分成三个相接的模块：
+
+| 阶段 | 输入与动作 | 输出与作用 |
 |---|---|---|
-| 榜单条目 | Artificial Analysis 有 K2.6 和 Non-reasoning 配置；AA 页面标记 deprecated 并指向 K3 | AA 指数是裸模型能力；deprecated 是官方退役公告 |
-| 模型 artifact | 1T/32B、61 层、384 experts、top-8、MLA、MoonViT、256K、native INT4 | 完整训练 recipe、所有 kernel、线上 p99 |
-| API/协议 | thinking/instant、`preserve_thinking`、`reasoning_content`、多步工具调用 | 暴露了完整隐藏 chain-of-thought；模型拥有工具权限 |
-| Agent harness | 300 sub-agents、4,000 coordinated steps、长周期案例、Kimi Code CLI | 模型内部有 300 个专家；Agent 结果只由基础模型决定 |
-| verifier | KVV 检查参数、视觉、长输出、tool call 和 SWE-Bench 部署 | KVV 分数就是模型 benchmark |
+| MoonViT-3D | 图像 patch 或视频时空 patch 进入视觉编码器 | 形成视觉表示，并在视频路径中处理局部时空关系 |
+| MLP projector | 将视觉表示映射到语言主干可接收的表示空间 | 让视觉特征在表示维度上接入语言模型 |
+| Kimi K2 MoE | 接收文本条件与映射后的视觉表示 | 在共享语言主干中结合上下文并生成输出 |
 
-因此本章的主问题不是“它的 Intelligence Index 是多少”，而是：同一份开源权重如何通过架构账本、低精度部署、状态协议、Agent 编排和供应商验收形成可复现系统。
+视觉向量不是文本 tokenizer 产出的 token ID。这里说“视觉和文本进入共享语言主干”，指它们的表示在后续模型计算中协作；它不表示它们从输入起就是同一种编码，也不表示系统没有专门的图像或视频预处理。更一般的视觉 encoder、projector 与语言模型组合见[第十五册第 4 章](../../book-15-multimodal-generative-models/chapters/04-vlm架构.md)。
 
-## 90.2 1T/32B MoE：total、active、resident 和 latency
+### 90.3.4 跟踪一个图像加视频问题的输入路径
 
-官方模型卡摘要给出 1T total parameters、32B activated parameters、61 layers、1 个 dense layer、384 experts、每 token 选择 8 个 routed experts 和 1 个 shared expert。面试时至少要拆开四本账：
+设读者拿到一张图表截图和一段包含四个连续采样帧的视频，提问“图表里的增长趋势是否也出现在视频中”。这是教学轨迹，不对应 K2.6 的实际 processor 输出或模型日志。
 
-1. **容量账**：1T 描述所有专家和共享权重的总规模。
-2. **计算账**：32B/Top-8 描述一个 token 的主要激活路径，但还要加 attention、router、shared expert 和实现开销。
-3. **驻留账**：专家权重可能分片或按后端策略驻留；不能把 32B 当作“只需装载 32B 权重”。
-4. **服务账**：专家 dispatch/combine、通信、KV/cache、媒体状态、工具结果、workspace 和并发都会影响 p99。
+1. **文本问题先形成语言输入。** 问句进入语言模型的文本路径，指出要比较图表与视频中的趋势。
+2. **截图进入图像路径。** MoonViT 将图像划分成 patch，再把这些 patch 表示组织成视觉序列；单个 patch 保留局部图表区域的信息。
+3. **视频帧形成局部时空表示。** 报告描述的 MoonViT-3D 将最多四帧作为一个时空体处理，使模型可以沿帧内空间和帧间时间关系读取视觉特征。
+4. **池化缩短局部时间表示。** projector 之前的 temporal pooling 聚合时间块中的 patch，减少该时间维表示的长度；具体采样位置和时间戳合同仍由实现决定。
+5. **projector 对齐视觉与语言表示。** 图像与视频编码结果映射到 Kimi K2 语言主干可以接收的表示空间，文本问题与这些视觉证据在主干中共同参与后续计算。
+6. **MoE 层为每个 token 选择专家路径。** 进入模型主干后，token 依照模型的稀疏路径处理；K2.6 卡公开的是 384 个 experts、top-8 和一个 shared expert，不公开本次请求里每个 token 实际选中的专家编号。
 
-可以用一个审计式近似表示请求显存：
+这个追踪说明了架构把输入变成什么、模块怎样衔接；它没有给出视频取帧策略、真实中间向量、每帧 token 数或最终答案正确率。要评估长视频是否覆盖目标时刻，还需记录处理范围和任务结果，见[第十五册第 14 章](../../book-15-multimodal-generative-models/chapters/14-native-multimodal-token-budget.md)。
 
-```text
-resident weights + KV/cache + expert dispatch buffers
-  + media/tool state + workspace + scheduler headroom
-```
+## 90.4 Agent Swarm：外部协作编排不是 MoE 路由
 
-这比“总参数乘 bit 数”更接近真实部署问题。尤其在 MoE 和多模态 Agent 中，单 token 激活路径与整个服务进程的内存压力不是一件事。
+K2.6 固定模型卡把 Agent Swarm 描述为可扩展到 300 个 sub-agent、执行 4,000 个 coordinated steps。官方帮助页称 Swarm 最初随 K2.5 推出，K2.6 时升级；该页在 K2.6 发布回顾中写有 300 个 sub-agent instances 和超过 4,000 次 tool calls，后文又写 up to 4,000 steps，并称现行 Swarm 由 K3 驱动。页面没有定义 steps 与 tool calls 是否严格对应，因此应保留来源原词，不把它们合并为统一计数上限或当成两项独立指标。帮助页还自述，在大规模搜索场景中相较单 Agent 顺序执行，critical steps 数量降低 3–4.5 倍、实际执行时间最高缩短 4.5 倍；该页没有提供足够的评测协议和运行条件供独立复核。这些是产品与运行系统的发布方描述，不是 Transformer 主干字段或独立对照实验。当前状态以[官方帮助页](https://www.kimi.com/en/help/agent/agent-swarm)（访问日期：2026-11-26）为准，不能把后续产品模型倒写成 K2.6 checkpoint 的内部架构。
 
-## 90.3 MLA、YaRN 和 256K 上下文的 cache 账本
+### 90.4.1 384 experts/top-8 与 sub-agent 数量不是同类结构
 
-固定配置给出 `q_lora_rank=1536`、`kv_lora_rank=512`、`qk_nope_head_dim=128`、`qk_rope_head_dim=64` 和 `v_head_dim=128`。这些字段能帮助我们理解 MLA 的低秩潜变量方向：服务系统可以尝试压缩历史表示，减少显式 KV 的带宽和存储压力。
+两者的差别不只在数量，而在它们处理的对象和时间尺度：
 
-但“有 MLA”不等于“长上下文免费”。实际系统还要核算：
+| 对象 | 发生位置 | 处理对象 | 生命周期 |
+|---|---|---|---|
+| MoE expert | Transformer 的专家层 | 单个 token 的隐藏表示 | 一次模型前向传播中的一层计算 |
+| Agent sub-agent | 模型外的任务 harness | 一个被分解的子任务、工具与产物 | 跨越多轮模型调用和工具执行 |
 
-```text
-latent KV / positional component
-  + top-k expert dispatch
-  + multimodal tokens
-  + tool results and reasoning state
-  + prefix-cache metadata and workspace
-```
+所以“本 token 从 384 个专家中选择 8 个”与“Agent Swarm 最多创建 300 个 sub-agent”描述的是不同机制。前者不意味着 8 个独立 Agent 获得工具权限；后者也不意味着 K2.6 模型里有 300 个专家。
 
-配置的 YaRN `factor=64`、原始位置 `4096` 和最大位置 `262,144` 是公开配置字段。它们不能证明任意长度、任意媒体比例、任意工具轨迹都具有同样的精确召回率。面试回答应把 context window、有效检索、TTFT、TPOT、cache bytes 和任务成功率分开测。
+### 90.4.2 发布期能力与当前产品运行模型要按日期区分
 
-## 90.4 MoonViT 与 native INT4：多模态和低精度是联合 serving 问题
+K2.6 模型卡写的是 4,000 个 coordinated steps；帮助页对 K2.6 的回顾写“超过 4,000 次 tool calls”，并在后文使用“最多 4,000 steps”。来源没有说明这些词是否采用同一计数定义，正文因此逐项保留措辞，不把它们合并为统一上限或两项独立指标。帮助页还称 Agent Swarm 最初随 K2.5 推出、K2.6 时升级、现行版本由 K3 驱动。比较发布材料、当前产品行为和公开 Agent benchmark 时，应分别记录模型版本、产品发布日期、来源措辞、工具与 harness；不能把当前 Swarm 的 K3 状态回写为 K2.6 checkpoint 属性。任务图、并行依赖、隔离 workspace、权限、artifact 合并和恢复机制由[第十七册第 14 章](../../book-17-agent-tool-use/chapters/14-agent-swarm并行协作.md)完整承担。
 
-README 将视觉编码器称为 MoonViT，约 400M 参数；配置公开了视觉塔、patch、spatial-temporal video attention 和统一视觉 chunk。它支持文本、图像和视频输入，但没有公开完整的视觉训练 recipe、对齐损失或生产视觉 kernel。
+## 90.5 Kimi Vendor Verifier：验收推理实现，不是架构证明
 
-配置的 native INT4 路线是 `compressed-tensors` 的 pack-quantized 权重，group size 为 32，部分 attention、shared expert、lm head、vision tower 和 projector 被列为忽略项。于是部署验收必须同时检查：
+Moonshot 将 Kimi Vendor Verifier（KVV）作为检查不同推理实现的项目发布。其价值在于帮助定位模型能力与后端实现之间的差异：同一组权重遇到参数处理、视觉预处理、长输出 cache 或工具解析问题时，验收项目可以把这些问题显露出来。具体测试类别见[Kimi 官方说明](https://www.kimi.com/en/blog/kimi-vendor-verifier)。
 
-- 权重反量化和计算 dtype 是否符合后端假设；
-- 被忽略的模块是否造成显存峰值；
-- 图像/video token 是否改变 prefill 峰值和 cache key；
-- 量化后长输出、视觉输入、tool call JSON 是否出现质量回归；
-- CPU/GPU 异构、TP/EP、batch 和并发改变后，吞吐数字是否仍然成立。
+### 90.5.1 六类检查覆盖不同实现故障面
 
-官方部署指南给出 vLLM、SGLang 和 KTransformers 路线，并要求使用 `kimi_k2` tool/reasoning parser。KTransformers 的示例性能绑定 8 张 L20、Intel 6454S、48-way concurrency 和具体配置，不能泛化为生产 SLO。
-
-## 90.5 K2.5 架构复用：版本差异不能靠名称猜
-
-Kimi K2.6 部署指南明确称它与 K2.5 使用相同架构路线，部署方法可以直接复用。这条证据支持“复用路线”的判断，但不支持以下更强结论：
-
-- K2.6 与 K2.5 的训练数据、后训练、权重和所有层细节完全相同；
-- K2.5 技术报告中的每个 benchmark 都是 K2.6 复现；
-- Kimi K3 的 KDA、Gated MLA、Block AttnRes 或 Stable LatentMoE 已经存在于 K2.6。
-
-一个合格的版本账本应把“模型类名/配置复用”“架构路线复用”“权重相同”“训练 recipe 相同”分成四个字段，而不是都写成“same architecture”。
-
-## 90.6 Agent Swarm：sub-agent 数量属于系统，不属于 MoE
-
-K2.6 官方博客描述 Agent Swarm：最多 300 个 sub-agents，4,000 个 coordinated steps；并展示了长周期的 Mac/Zig 优化和 `exchange-core` coding 案例。正确的系统图是：
-
-```text
-K2.6
-  -> plan / decompose / tool-call proposal
-  -> coordinator creates domain-specialized sub-agents
-  -> isolated workspace + tools + sandbox execute
-  -> tests / verifier inspect intermediate artifacts
-  -> coordinator merges, retries, cancels or delivers
-```
-
-这里的 sub-agent 可以是相同模型、不同 prompt、不同工具权限或不同上下文的多个运行实例。它不是 300 个 MoE expert，也不是模型一次生成 4,000 个 token。系统设计必须补充：
-
-| 控制面 | 面试应追问 |
-|---|---|
-| 任务图 | 哪些子任务可并行，哪些需要前置 artifact？ |
-| 上下文 | 子 Agent 看到完整历史、摘要还是只读证据？ |
-| 权限 | 谁可以读写 workspace、联网、执行命令或提交副作用？ |
-| 预算 | 每个 worker 的 token、工具轮数、墙钟和 GPU slot 如何限制？ |
-| 恢复 | 超时、取消和未知外部状态如何查询与重试？ |
-| 合并 | 代码、文档、表格等 artifact 如何版本化并由谁验收？ |
-
-官方案例中的 4,000+ tool calls、12 小时、14 iterations 和 1,000+ tool calls、4,000+ 行代码修改都是发布方案例数字。面试时必须继续追问任务版本、工具、权限、环境、失败重试和最终验收，而不能只复述数量。
-
-## 90.7 长周期 coding 的 context 和 artifact 门禁
-
-长周期 Agent 的瓶颈经常不是一次生成质量，而是状态能否跨数小时保留。K2.6 README 的评测脚注明确绑定了 context management：有的任务只保留最近一轮工具消息，有的使用 hide tool result，有的把超出上下文的任务直接计为失败。
-
-这说明“256K context”不能直接等价为“能够可靠处理 256K 的完整轨迹”。一个长任务 manifest 至少应保存：
-
-```text
-model/revision
-  + thinking mode and sampling parameters
-  + tool schema/version and permissions
-  + workspace revision and artifact owner
-  + context-management policy
-  + tool receipts, tests, retries and unknown states
-  + final artifact digest and verifier result
-```
-
-最终完成条件也不能是模型输出“done”。应检查测试是否在目标工作区执行、工具结果是否真实回传、artifact 是否存在、关键状态是否满足、是否有 no-op 或 shortcut，以及 verifier 是否独立于模型。
-
-## 90.8 Thinking、preserve_thinking 和多步工具调用
-
-K2.6 的 thinking/instant 是服务运行配置。`preserve_thinking` 默认关闭；开启后，历史 assistant message 中的 `reasoning_content` 需要按协议回传。这个机制的工程意义是状态连续性，而不是让业务层随意修改或公开隐藏推理。
-
-典型循环可以写成：
-
-```text
-user request
-  -> reasoning state + tool call
-  -> host parser and permission gate
-  -> executor receipt
-  -> tool result
-  -> preserved state + next call/final answer
-```
-
-模型输出 tool call 只是提案；schema 校验、授权、沙箱、网络范围、超时、幂等和副作用验证都属于宿主系统。`reasoning_content` 还会占用上下文和 token，开启 preserve 模式时要把它加入 cache、成本和截断账本。
-
-## 90.9 Kimi Vendor Verifier：六道“链信任”检查
-
-KVV 的重要性在于它把“模型能力失败”和“供应商实现偏差”分开。六类公开检查分别覆盖：
-
-1. API 参数 pre-flight；
-2. OCRBench 多模态 smoke test；
-3. MMMU-Pro vision preprocessing；
-4. AIME2025 长输出压力；
-5. K2VV ToolCall 的 F1 和 JSON Schema accuracy；
-6. SWE-Bench 的完整 Agentic coding。
-
-它们对应不同故障面：
-
-```text
-sampling constraint -> visual preprocessing -> cache/quantization
-       -> tool parser/schema -> sandbox/agent harness
-```
-
-KVV 博客称完整流程在两台 H20 8-GPU 服务器上约需 15 小时，并加入流式推理、自动重试和 checkpoint resume。这个数字说明验收本身是工程系统，不说明 K2.6 的推理速度。一次合理的部署报告要按下表分层：
-
-| 观察 | 可能归属 | 需要补的证据 |
+| 官方测试 | 主要检查对象 | 可以发现的偏差 |
 |---|---|---|
-| thinking 参数被后端改写 | API/serving | pre-flight 日志和请求回放 |
-| 长输出突然退化 | KV/cache/量化/kernel | AIME 长输出和精度对照 |
-| 图片答案异常 | vision preprocessing | OCRBench/MMMU-Pro 切片 |
-| 工具 JSON 解析失败 | parser/schema/harness | ToolCall F1、schema validator |
-| coding 任务失败 | 模型、工具、沙箱或 verifier | SWE-Bench 全链路 trace |
+| Pre-verification | API 参数约束 | temperature、top-p 等请求参数是否按合同处理 |
+| OCRBench | 多模态 smoke test | 基础视觉输入管线是否工作 |
+| MMMU-Pro | 视觉预处理 | 图片预处理差异是否造成输出偏差 |
+| AIME2025 | 长输出压力 | 长序列中的 KV cache 或量化退化线索 |
+| K2VV ToolCall | 调用触发与 JSON Schema | 工具调用一致性和 schema 准确度 |
+| SWE-Bench | 完整 Agent coding 流程 | 工具、sandbox 和 Agent harness 端到端问题 |
 
-## 90.10 与 K2.7 Code、K3 的差异
+这些测试针对发布方选定的故障面。KVV 页面还说明 SWE-Bench 依赖 sandbox，因此该部分未随 verifier 一并开源。表中项目不是统一的通用模型能力量表，也没有相同的输入、评分和输出单位。
 
-| 对象 | 可确认主线 | 不应混写 |
-|---|---|---|
-| Kimi K2.6 | K2.5 架构路线、1T/32B、MLA、MoonViT、native INT4、Agent Swarm、KVV | K2.7 的 coding 专项改进、K3 的 KDA/AttnRes |
-| Kimi K2.7 Code | 以 K2.6 为基础的 coding-focused agentic model，always-on/preserved thinking 等协议 | K2.7 的 benchmark 和协议不自动等于 K2.6 |
-| Kimi K3 | KDA、Gated MLA、Block AttnRes、Stable LatentMoE、XTM 和技术报告 | K3 的新架构不能回写到 K2.6 |
+### 90.5.2 KVV 结果不能反推某个内部架构必然正确
 
-版本归因的核心规则是：先锁定排行榜条目和官方 revision，再将技术字段绑定到来源；不能因为三个模型都叫 Kimi K2/K3 就把后续技术倒灌到前代。
+KVV 通过表示指定模型版本、测试环境和验收项目下的实现符合相应检查，不代表所有 kernel 与模型数学上等价，也不证明其他硬件、并发、请求长度和视觉处理路径都能得到相同结果。若测试失败，排查时要分开看 checkpoint/revision、权重格式、后端、预处理、cache、tool parser 和 sandbox；不能把所有偏差归因于“模型能力”。
 
-## 90.11 面试追问
+从架构研究角度，KVV 的作用是提示“模型文件之外还有影响结果的层”，而不是替模型卡补充结构。第二十四册[第 32 章](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)承接具体 serving、状态和部署验收。
 
-**问：1T total、32B active 是否意味着 K2.6 只需要 32B 参数显存？**
+## 90.6 架构阅读与面试验收
 
-答：不意味着。active 描述每 token 的主要计算路径；驻留专家、shared expert、attention、router、通信 buffer、KV/cache、媒体和并发 workspace 仍会占用资源。需要固定 dtype、TP/EP、batch、上下文和并发后实测。
+读完本章，读者应能够沿公开材料说明 K2.6 的结构路径，同时明确哪些解释直接来自模型卡，哪些细节由 K2.5 报告承接，哪些结论需要目标环境实测。
 
-**问：300 个 sub-agents 是不是 300 个 MoE experts？**
+### 90.6.1 从文本、图像和视频分别画出信息路径
 
-答：不是。384 experts/top-8 是模型内部路由；300 sub-agents 是 Agent harness 在外部任务图中创建的运行实例，两者数量、权限、上下文和生命周期都不同。
+- **文本：** 文本 token 进入语言主干；在 MoE 层按公开的稀疏专家配置计算。
+- **图像：** 图像像素进入 MoonViT，形成 patch 表示，经 projector 后接入 Kimi K2 MoE 主干。
+- **视频：** 连续帧形成 MoonViT-3D 的局部时空输入，时间池化压缩视觉表示，再由 projector 接入语言主干。
 
-**问：native INT4 如何证明部署正确？**
+这三条路径在后段模型计算中相接，但原始数据类型和进入主干前的编码过程不同。若画图，应把 MoonViT-3D 与 K2.6 之间的跨版本证据标清，并把 processor、时间戳、抽帧规则和真实 token 数标为模型卡未充分披露。
 
-答：先检查权重格式、group scale、未量化模块和后端 kernel，再用 KVV 的 pre-flight、视觉、长输出和 tool-call 测试比较质量与协议，最后绑定硬件、并发、TTFT/TPOT 和任务成功率。不能只看模型能否启动。
+### 90.6.2 面试追问与证据审计练习
 
-**问：为什么 `preserve_thinking` 不是简单的字符串拼接？**
+**问：32B active 是否表示服务只需驻留 32B 参数？**
 
-答：它关系到多轮请求中 reasoning state、tool call/result、采样参数和上下文成本的回放。宿主还要验证 schema、权限、执行回执和副作用，不能只把一段文本追加到 prompt。
+答：不表示。它是每 token 激活参数规模口径，不等于全部权重的驻留方式。专家权重、shared path、attention、cache、通信缓冲区、workspace 和并发都会影响部署资源。
 
-**问：为什么 K2.6 没有 DataCurve 精确行仍可做资料闭环？**
+**问：300 个 sub-agent 是否代表 K2.6 内部有 300 个 MoE expert？**
 
-答：资料闭环的含义是榜单发现、官方来源、技术拆解和证据边界完整；它不等于双榜评测闭环。没有精确行就明确缺失，不迁移 K2.7/K3 的系统结果。
+答：不是。384/top-8 属于模型内部逐 token 路由；sub-agent 是产品/harness 在任务级调度的运行实例，两者的对象、权限和生命周期都不同。还要记录发布期资料与当前 K3-powered Swarm 的日期边界。
 
-## 90.12 当前 Kimi Code harness 补证：128 与 300 不能合并
+**问：KVV 通过是否证明 K2.6 架构正确或所有供应商推理质量相同？**
 
-Kimi K2.6 的博客案例和当前 Kimi Code CLI 文档提供了两组不同层次的 Agent 证据：
+答：不证明。它只支持所指定模型版本、后端、环境和测试项下的有限验收结论。换硬件、精度、视觉预处理、负载或工具协议后仍需相应检查。
 
-| 证据 | 可确认内容 | 面试时的边界 |
-|---|---|---|
-| K2.6 官方博客 | 最多 300 个 sub-agents、4,000 个 coordinated steps，以及长周期 coding 案例 | 发布方案例和产品能力描述，不是模型内部专家数，也不是 CLI 的固定上限 |
-| Kimi Code CLI `AgentSwarm` | 最多 128 个 subagent、默认 2 小时超时、`resume_agent_ids`、模型池、聚合报告、并发爬坡和唯一工具调用约束 | 当前 harness 的工具协议，不能改写成 K2.6 专属 coordinator 或训练机制 |
+**练习：** 依据 K2.6 固定模型卡与 K2.5 技术报告，制作三栏表：“K2.6 直接披露”“沿架构继承关系重建”“仍未知或需运行测量”。至少填入 MoE/MLA、MoonViT、四帧时空处理、pooling、projector、Agent Swarm 和 KVV；练习结果不得冒充权重运行或服务端测量。
 
-[Kimi Code 模型配置](https://www.kimi.com/code/docs/kimi-code/models.html) 当前列出 `k3`、`k3-256k`、`kimi-for-coding`（K2.8 Preview）和 `kimi-for-coding-highspeed`（K2.7 Code HighSpeed）四个 ID。[Agent/subagent 文档](https://www.kimi.com/code/docs/kimi-code-cli/customization/agents.html) 说明 main agent 与 subagent 的上下文隔离、内置 `coder/explore/plan` profile、权限继承和自定义 Agent；[内置工具文档](https://www.kimi.com/code/docs/kimi-code-cli/reference/tools.html) 说明 `AgentSwarm` 的模板/恢复、128 上限、2 小时超时、模型池、`KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 和派发前权限复核。
+## 来源
 
-这组文档还把“可恢复会话”具体化：[会话文档](https://www.kimi.com/code/docs/kimi-code-cli/guides/sessions.html)公开 `state.json`、`wire.jsonl`、`--continue`、`--session`、`/compact`、`/fork` 和导出。它说明长周期 Agent 的状态不仅是历史 prompt，还包括工具 schema、请求参数、MCP 清单、权限、workspace 和可回放事件。面试时应追问：compact 后哪些 artifact 仍可验证、resume 如何处理已发生但未知结果的副作用、聚合报告是否保留每个 worker 的证据，以及权限变更是否会重新校验。
-
-K2.8 Preview 虽出现在上述官方产品文档中，但 2026-09-20 的 Artificial Analysis/DataCurve 快照没有精确 K2.8 条目；它不进入本项目候选清单，也不新增 K2.8 章节。K2.6 本章只把这些文档作为通用 harness 补证，不把 K2.8/K2.7/K3 的模型能力或架构倒灌到 K2.6。
-
-## 90.13 小结
-
-Kimi K2.6 的面试价值不在于再背一个参数规模，而在于把一条开源模型路线拆成可审计的系统：1T/32B 的 MoE 容量账本、MLA/YaRN 的上下文状态、MoonViT 的多模态输入、native INT4 的低精度部署、Agent Swarm 的并行任务图、`preserve_thinking` 的状态协议，以及 KVV 的供应商验收。
-
-当前公开资料支持这些接口和系统事实，但没有公开完整训练 recipe、所有生产 kernel、线上 acceptance rate 或独立 K2.6 DataCurve 结果。面试回答如果能持续区分模型、运行配置、harness、推理实现和 verifier，就不会把 Agent 系统的失败或成功简单归因给基础模型。
-
-## 90.14 来源
-
-- [Artificial Analysis: Kimi K2.6](https://artificialanalysis.ai/models/kimi-k2-6)
-- [Kimi K2.6 官方模型卡](https://huggingface.co/moonshotai/Kimi-K2.6)
-- [Kimi K2.6 配置](https://huggingface.co/moonshotai/Kimi-K2.6/raw/main/config.json)
-- [Kimi K2.6 部署指南](https://huggingface.co/moonshotai/Kimi-K2.6/raw/main/docs/deploy_guidance.md)
-- [Kimi K2.6 官方博客](https://www.kimi.com/blog/kimi-k2-6)
-- [Kimi Vendor Verifier](https://www.kimi.com/blog/kimi-vendor-verifier.html)
-- [Kimi Thinking Models API guide](https://platform.moonshot.ai/docs/guide/use-kimi-k2-thinking-model)
-- [Kimi Code 模型配置](https://www.kimi.com/code/docs/kimi-code/models.html)
-- [Kimi Code Agent/subagent](https://www.kimi.com/code/docs/kimi-code-cli/customization/agents.html)
-- [Kimi Code 内置工具与 AgentSwarm](https://www.kimi.com/code/docs/kimi-code-cli/reference/tools.html)
-- [Kimi Code 会话与上下文](https://www.kimi.com/code/docs/kimi-code-cli/guides/sessions.html)
+- [Kimi K2.6 模型卡固定 revision](https://huggingface.co/moonshotai/Kimi-K2.6/blob/81bcaaa7947338ce2641983d98947bca0cc1a4d4/README.md)
+- [Kimi K2.5 技术报告 v2](https://arxiv.org/abs/2602.02276v2)，§4.1–4.3
+- [Kimi K2 技术报告 v2](https://arxiv.org/abs/2507.20534v2)
+- [Kimi-VL 技术报告](https://arxiv.org/abs/2504.07491)
+- [Agent Swarm 官方帮助页](https://www.kimi.com/en/help/agent/agent-swarm)，访问日期：2026-11-26
+- [Kimi Vendor Verifier 官方说明](https://www.kimi.com/en/blog/kimi-vendor-verifier)
+- [Harvard CS2680 LLM Serving Basics slides：MLA](https://cs2680.seas.harvard.edu/slides/9_llm_serving_basics_1.pdf)
+- [Sebastian Raschka：Multi-Head Latent Attention](https://sebastianraschka.com/llm-architecture-gallery/mla/)

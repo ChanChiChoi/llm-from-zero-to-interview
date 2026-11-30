@@ -1,329 +1,171 @@
 # 第 92 章 Qwen3-VL：Interleaved-MRoPE、DeepStack 与视频时间戳
 
-> 核验日期：2026-09-22。模型发现入口是 [Artificial Analysis 的 Qwen3-VL-235B-A22B instruct 条目](https://artificialanalysis.ai/models/qwen3-vl-235b-a22b-instruct) 和同一基础模型的 reasoning 条目。DataCurve 当前没有精确的 `mini_swe_agent_qwen3_vl_*` 行，因此本章不迁移其他 Qwen 模型的 Agent 成绩。
+本章讨论 Qwen Team 的 [Qwen3-VL Technical Report v2](https://arxiv.org/html/2511.21631v2) 所描述的视觉架构：视觉表示怎样进入语言模型，视频 token 如何保留空间与时间位置，以及不同深度的视觉特征怎样参与语言层计算。读完后，你应能沿着一段短视频说明视觉 token、位置坐标、跨层残差和时间戳各自携带什么信息，也能指出公开报告没有证明哪些效果。
 
-## 92.1 先明确模型身份：两个配置，不是两个基础模型
+这里的“视频理解”先拆成几种可追踪的输入。图像帧会被切成视觉网格；网格特征经过视觉编码器和 merger，变成语言模型能处理的视觉 token。与此同时，位置编码表示这些 token 在画面和视频中的位置，时间戳文本则把人可读的时刻放进输入。DeepStack 还将视觉编码器中间层的特征沿另一条路径送到语言模型较早的层。它们是几种不同的结构线索，不应混成一个“视觉 embedding”。
 
-Artificial Analysis 同时展示 `Qwen3-VL-235B-A22B-Instruct` 和 `Qwen3-VL-235B-A22B-Reasoning`。前者页面给出约 `235B total / 22B active`、`262,144` context 和约 `50.94 tokens/s`；后者给出同样的总量/激活量和上下文字段，但 Intelligence Index、输出价格和推理配置不同。
+## 92.1 Qwen3-VL 的视觉路径：编码器、merger 与 Qwen3 解码器
 
-这两个页面应归并为同一个 Qwen3-VL 基础模型的运行配置或 artifact。`Instruct` 与 `Thinking` 的模型卡/配置也不能被计作两个独立基础模型。面试时先固定以下 manifest：
+要理解后面的机制，先明确图像或视频帧如何成为语言模型输入。Qwen3-VL 报告描述了 vision encoder、MLP vision-language merger 和 Qwen3 LLM 三模块结构。三者分别负责形成视觉特征、调整和压并视觉表示、结合文本与视觉 token 处理上下文。这个路径回答“视觉内容怎样进入模型”，还没有回答“模型怎样表示视觉 token 的位置”。
 
-| 字段 | 本轮记录 |
-|---|---|
-| 模型锚点 | `Qwen3-VL-235B-A22B` |
-| AA 配置 | `instruct`、`reasoning` |
-| 总参数/激活参数 | AA 页面字段 `235B / 22B`，属于第三方目录口径 |
-| 上下文 | AA/config/论文 S3 分别绑定自己的来源，当前均为约 262K，不外推 1M |
-| DataCurve | 无精确 `mini_swe_agent_qwen3_vl_*` 行，不迁移其他 Qwen 结果 |
-| 官方报告 | [Qwen3-VL Technical Report](https://arxiv.org/abs/2511.21631) |
+### 92.1.1 三模块怎样接起图像与语言
 
-这里有一个常见错误：看到 instruct/reasoning 两个页面，就把它们当作两个模型，再把其中一个配置的 benchmark 迁移给另一个。正确做法是把模型身份、推理开关、输出预算、provider 和测量时间分开记录。
+可以把一张图像输入的主要路径读成三段：
 
-## 92.2 先看完整数据流，而不是只看一个视觉编码器
+| 组件 | 接收什么 | 完成什么 | 交给下一段什么 |
+|---|---|---|---|
+| 视觉编码器 | 图像或视频帧中的视觉 patch | 把像素内容变成多层视觉特征 | 视觉特征网格 |
+| vision-language merger | 编码后的视觉特征 | 合并局部特征，并投影到语言模型 hidden size | 视觉 token 表示 |
+| Qwen3 语言模型 | 文本 token 与视觉 token | 在共同上下文中根据问题读取视觉证据并生成输出 | 语言输出 |
 
-Qwen3-VL 的结构可以先画成三段：
+Merger 是两种表示之间的接口：视觉编码器输出的维度和组织方式不必与语言模型一致，merger 负责让它们对齐。语言模型接收的是视觉特征变换后的 token 表示，不是直接逐像素读取图片。报告将 Qwen3-VL 概括为上述三模块结构，并以 Qwen3 系列为语言模型主干；这类架构说明支持组件级数据流，不等于公开了每一个内部张量细节。
 
-```text
-image / video patches
-        |
-        v
-  SigLIP2 vision encoder
-        |
-        v
-  two-layer MLP merger
-        |
-        +--> visual tokens into Qwen3 decoder
-        +--> DeepStack residuals into early LLM layers
-                         |
-text tokens + position ids -> Qwen3 MoE language model
-                         |
-                 answer / reasoning / tool proposal
-```
+### 92.1.2 动态分辨率与视觉编码器
 
-视觉编码器负责把 patch 变成视觉表示；merger 把视觉 hidden size 投影到语言模型 hidden size；Qwen3 decoder 再处理文本、视觉 token 和多维位置。DeepStack 是额外的残差注入路径，不是把视觉 encoder 复制成三个完整副本。
+Qwen3-VL 的视觉编码器基于 SigLIP2，并支持动态输入分辨率。报告称默认使用 SigLIP2-SO-400M；较小的 2B 和 4B 模型使用 SigLIP2-Large 300M。因而“Qwen3-VL 的视觉编码器”是家族级概括，具体变体还要看报告指定的配置。
 
-当前 HF config 给出的关键结构字段是：
+动态分辨率意味着视觉输入并不总被压成同一个固定大小的网格。高分辨率输入可以保留更多空间块，产生的视觉特征和 token 数也可能更多；低分辨率输入则形成较短的视觉序列。分辨率因此连接了输入细节和语言模型上下文长度：模型能处理的上下文并非全是文本，图像 patch 与视频帧也会占用序列位置。报告说明动态分辨率和编码器选择，但不提供所有预处理情形下的统一 token 数公式。通用 resize、crop、采帧及 token 预算由第十五册负责。
 
-| 子系统 | 字段 |
-|---|---|
-| 语言模型 | 94 layers，hidden size 4096，64 个 query heads、4 个 KV heads，head dim 128 |
-| MoE FFN | 128 experts，top-8 routing，intermediate size 1536 |
-| 位置与精度 | `max_position_embeddings=262144`、RoPE theta `5,000,000`、BF16 |
-| 视觉模型 | depth 27，hidden size 1152，patch size 16，temporal patch size 2 |
-| 合并器 | spatial merge size 2，output hidden size 4096 |
-| DeepStack | 中间层索引 `[8,16,24]` |
+### 92.1.3 两层 MLP merger 如何把 2×2 特征并为一个视觉 token
 
-这些字段能说明公开实现的形状，不能推出完整权重已经在本机加载、专家负载是否均衡、生产 kernel 是否高效，或论文 benchmark 是否可独立复现。
+视觉编码器得到的是空间网格上的一组特征。Qwen3-VL 使用两层 MLP merger，把相邻的 2×2 视觉特征压并成一个视觉 token，并投影到语言模型的 hidden size。这一操作同时改变两件事：每四个局部特征被作为一个小组处理，送进语言模型的视觉 token 数相应减少；merger 输出的通道也能与语言模型表示对接。[技术报告 §2](https://arxiv.org/html/2511.21631v2) 给出了这一结构说明。
 
-## 92.3 为什么普通 RoPE 不够用
+可以把一个 2×2 特征块想成画面上相邻的一小块区域。Merger 把这一组压成一个向量供后续层处理。这个向量仍是学习得到的视觉表示，不是四个 patch 的逐字摘要，也不保证将每个细节无损保留。视觉 token 的压并是在序列预算与空间细节之间作结构选择。
 
-文本 token 可以用一个位置整数表示顺序。视频 token 却至少有三类坐标：时间 `t`、图像高度 `h` 和图像宽度 `w`。一帧图像里的两个 patch 可能高度相邻，但来自不同时间的两个 patch 也可能在序列中相邻。把它们全部压成一条位置轴，模型很难区分“空间邻近”和“时间邻近”。
+### 92.1.4 视觉 token 与文本 token 如何进入同一个 decoder
 
-多模态模型因此常用 multi-dimensional RoPE，把位置写成：
+假设用户问“图中红色物体位于桌面的哪一侧”。文本问题经 tokenizer 成为文本 token，图像则经过视觉编码和 merger 成为视觉 token。两类 token 共同进入语言模型上下文，使解码器能够在处理问题时通过注意力访问图像表示。
 
-```text
-position = (temporal_id, height_id, width_id)
-```
+要分清三件事：视觉 token 表示“图像编码后留下的内容”，文本 token 表示“问题或指令”，位置编码表示“这些 token 在序列、图像网格或视频中的位置关系”。本节只追踪到共享 decoder 的输入，不展开 MoE 专家路由、推理服务或模型输出是否答对。
 
-每个轴分到一部分 rotary dimensions。问题在于，若 temporal、height、width 完全占用连续的频率块，某一轴可能集中在特定频率范围；长视频中这种频谱分工会造成表示偏置，尤其当输入长度和采样密度改变时更明显。
+## 92.2 MRoPE：给多模态 token 标记时间与空间
 
-## 92.4 Interleaved-MRoPE：交错频率分配
+一段文本展平后有先后顺序；视觉网格除了先后，还包含横纵布局；视频又在图像位置之外增加时间。多模态旋转位置编码 MRoPE 将视觉 token 的位置分解为时间、height 和 width 三轴，让注意力中的位置关系能表示视觉结构。它提供的是位置线索，不是图像内容本身。
 
-Qwen3-VL 的 Interleaved-MRoPE 在低频和高频维度中交错分配 temporal、height、width 轴。它保留三维位置表示，但改变不同轴进入旋转频谱的方式：
+### 92.2.1 一维序列位置为什么不足以表达视觉布局
 
-```text
-旧式直觉： [temporal block][height block][width block]
-新式直觉： [t][h][w][t][h][w] ... 交错到不同频率范围
-```
+若把一张网格图像的视觉 token 展平成一条序列，模型仍然知道序列中的先后次序。但单靠一个序号，很难直接区分两个 token 原本是同一行相邻、上下相邻，还是来自不同视频帧。展平顺序保留排列，却把二维格点结构折叠成了一维索引。
 
-图示是概念化表达，实际维度排列应以论文和对应实现为准。它的重点不是删掉空间轴，也不是把视频变成无序集合，而是让三个轴在低频和高频中更均衡地出现。
+位置编码要补上这种结构信息。举例来说，同一帧中画面左侧和右侧的两个 patch 具有不同的水平位置；同一画面位置在相邻帧中的 token 则在时间轴上不同。若位置表示只关心单一序号，模型就少了直接表达这些差异的坐标。
 
-可以把一个 rotary pair 的位置变换抽象为：
+### 92.2.2 把 token 位置表示为时间、高度和宽度
 
-```text
-R(theta_axis(position_axis)) * [x_2i, x_2i+1]
-```
+MRoPE 为多模态输入中的视觉位置使用 temporal、height、width 三个轴，常写作 t、h、w。对视频中的一个视觉 patch，可以将它的结构位置理解为“哪一时刻、画面的哪一行、画面的哪一列”。不同模态不一定同时需要三个轴，但视频帧的表示至少同时涉及时间和空间。
 
-其中 `axis` 可能是 temporal、height 或 width；Interleaved-MRoPE 改变的是不同轴如何映射到 `theta_axis` 的维度集合。它希望在局部纹理、区域关系和长时间跨度之间保持更稳定的频率覆盖。
+RoPE 的基本做法是在注意力的 query 与 key 上施加随位置变化的旋转。两个 token 的内容经过位置相关变换后再计算注意力，位置差异便影响二者的匹配。MRoPE 将这种位置变化扩展到多个轴：模型能利用时间和空间坐标之间的关系，而不是把所有视觉位置都压成同一种一维距离。坐标告诉模型“在哪里”，视觉特征才承载“看到了什么”。
 
-不要从 `mrope_section=[24,20,20]` 单独推导全部频率设计。配置可以固定三个轴的维度账本，论文和上游代码才共同支持完整的生成规则。面试中的严谨回答应是：“它是三轴多模态 RoPE 的频率交错分配，用于缓解长视频频谱偏置；不是上下文扩展算法，也不是视频检索器。”
+### 92.2.3 三轴共享旋转维度时的频率分配问题
 
-## 92.5 DeepStack：为什么要使用视觉中间层
+不同旋转频率代表位置变化时相位改变的速度不同：有的频率变化慢，有的变化快。若按轴把 embedding 维度分成连续子空间，并给每个子空间分配不同的旋转频率，某些轴可能覆盖的频率范围不均衡。Qwen3-VL 报告把这种情况概括为频谱分配不平衡，并指出它会妨碍长视频的位置建模。
 
-视觉 Transformer 的最后一层具有较强的语义抽象，但局部纹理、边缘、几何和区域关系可能在多层变换中被重新编码。若只把最后一层送入 merger，语言模型接收到的是单一深度的视觉摘要。
+这里要关注的是“轴”和“频率带”怎样对应，而不是背一组具体的通道下标。下一节的 Interleaved-MRoPE 保留 t/h/w 坐标，但重新安排每个轴对应的旋转维度，使每个轴都能覆盖不同频率尺度。
 
-DeepStack 的做法是从视觉 encoder 的三个中间层取出特征，对每层使用专用 merger，再将它们残差注入语言模型早期层。当前配置给出 `[8,16,24]`，上游 Transformers modeling 代码也确认视觉 embedding 会在语言模型前几层注入。
+## 92.3 Interleaved-MRoPE：让每个轴覆盖不同频率尺度
 
-可以用简化公式表示：
+Interleaved-MRoPE 改的是 t、h、w 轴与旋转维度的分配方式，不是把三轴坐标取消，也不是增加一套视觉 token。原先维度按轴分块，不同轴可能集中到不同频率段；交错后，每个轴分布到低、高频段中，使各轴都能从多种变化尺度取得位置线索。Qwen3-VL 报告将这一设计用于更平衡的时空位置表示。[技术报告 §2.1](https://arxiv.org/html/2511.21631v2)
 
-```text
-h_0 = text_and_visual_embeddings
-h_l = Transformer_l(h_{l-1} + P_l(v_{k_l}))
-```
+### 92.3.1 从连续分组改为跨维度交错
 
-`v_{k_l}` 是视觉 encoder 的中间层表示，`P_l` 是对应投影；公式省略了真实实现中的 token 对齐和层映射。它表达的直觉是：语言模型早期层在做基础文本—视觉对齐时，同时看见不同抽象层级的视觉证据。
+可以把频率维度想成一排刻度，从变化慢的一端排到变化快的一端。按轴连续分组时，一条轴可能主要分到某段刻度，另一条轴分到另一段；Interleaved-MRoPE 则把各轴分散到整排不同刻度。t、h、w 依然各自表示时间、高度和宽度，只是它们使用的旋转频率在维度中的位置交错起来。
 
-DeepStack 的一个重要工程性质是“不增加额外上下文 token 长度”。视觉 token 序列仍由 processor 和 patch/grid 决定，新增的是早期层的 residual 计算、投影和激活保存。因此它可能改善视觉信息流，却仍会增加显存和算力；不能把“不增加 token”回答成“没有额外成本”。
+这解释了为什么不应凭一张简化示意图补出精确通道循环顺序：报告要点是“每个轴均匀覆盖低频和高频”，而不是正文必须复刻一个特定通道序列。其他教学资料画出的某种顺序适合形成直觉，不能代替 Qwen3-VL 报告对实现所作的披露。
 
-## 92.6 Video Timestamp：给视觉 patch 一个可读的时间锚点
+### 92.3.2 低频与高频如何支撑长短距离结构
 
-只用绝对 position id 时，长视频经过抽帧、压缩和 chunk 切分后，模型看到的是离散 token 序列。第 200 个视频 token 并不天然等于第 3.0 秒：不同帧率、丢帧和采样策略都会改变 token 与真实时间的对应关系。
+低频随位置变化较慢，较大的坐标移动也不会立刻让相位快速绕转；高频随坐标变化较快，对较小的位置差异更敏感。让每个轴同时拥有慢变和快变的旋转成分，意图是避免时间轴或某个空间轴只靠单一尺度来区分位置。
 
-Qwen3-VL 在视频时间 patch 前加入文本时间戳，例如：
+这是一种位置表示的设计理由，不等于模型一定能准确识别任意长视频中的所有事件。最终表现还取决于帧采样、视觉分辨率、数据覆盖、训练和评估条件。位置编码能告诉模型输入片段的时空位置，不能为没有输入的帧补回证据。
 
-```text
-<3.0 seconds> [visual tokens for this temporal patch]
-```
+### 92.3.3 改动能解释什么，现有消融还不能分离什么
 
-训练同时使用 seconds 和 HMS 格式，让模型学习时间的可读表达。这让模型有机会回答“事件发生在第几秒”，也让长视频里的时间证据更容易被语言推理路径引用。
+技术报告说明 Interleaved-MRoPE 的动机和分配方式，也报告了 Qwen3-VL 的视频评测结果。但 §5.12 的消融没有把 Interleaved-MRoPE 单独作为一个受控变量，与其余设置完全相同地比较。因此，正文能解释这一机制针对什么位置表示问题，不能说某个总体视频分数提升是它单独造成的。
 
-它与 Interleaved-MRoPE 分工不同：
+这是阅读模型报告时常见的归因边界：一组系统同时改变位置表示、数据和其他结构时，系统结果支持“组合方案在这组任务上的表现”，并不自动识别每一项改动的独立贡献。DeepStack 有一组特定条件下的消融，下一节会严格限定那组结果。
 
-| 机制 | 主要职责 | 仍然需要宿主处理的部分 |
+## 92.4 DeepStack：把多层视觉特征送进语言模型早期层
+
+仅靠视觉编码器最后输出的一组特征进入语言模型，是一条直接的视觉主路径。DeepStack 额外利用视觉 Transformer 的中间层表征，让多个视觉抽象深度分别连接到语言模型较早的层。它要回答的问题是：能否在不把相同视觉 token 序列重复扩长的前提下，让语言模型逐层接收到不同深度的视觉信息？
+
+### 92.4.1 只用最后视觉表征的取舍
+
+视觉编码器每经过一层变换都会产生新的隐藏状态。只使用最后层，结构简单，后续模型只接一组视觉特征；使用中间层，则多了一条把不同编码深度的信息交给语言模型的路径。不同深度的特征不应被简化成固定标签，例如“中间层就是纹理、末层就是语义”：报告没有逐层给出这样的能力测量。本章只将它们称为不同层级的视觉表示。
+
+### 92.4.2 三个中间层经专用 merger 注入前 3 个 LLM 层
+
+Qwen3-VL 报告给出的路径可拆成三步：
+
+1. 从视觉 Transformer 的三个不同中间层取出视觉特征。
+2. 每一层特征通过专用 vision-language merger，投影成可供语言模型使用的视觉 token 表示。
+3. 将这些多层表示加到语言模型最初三层对应的 hidden states 中。
+
+因此，DeepStack 不是把三套同样的可见图像 token 串接到输入序列，也不是重复运行三份视觉编码器；它是在语言模型前几层增加视觉特征的残差输入。报告说明了三个中间层和语言模型最初三层的注入关系，但其架构文字没有列出 ViT 中间层的确切层号，不应只凭其他版本的代码或配置补写索引。Qwen3-VL 对原始 DeepStack 想法作了自己的实现选择：原论文描述多尺度视觉 token 组逐层输入，Qwen3-VL 报告描述的是从 ViT 中间层抽特征再注入早期 LLM 层，两者不能混为一谈。[Qwen3-VL Technical Report v2, §2.2](https://arxiv.org/html/2511.21631v2)；[DeepStack 原论文](https://arxiv.org/abs/2406.04334)
+
+### 92.4.3 序列长度不变和计算开销增加
+
+理解 DeepStack 成本时，要把 token 数和特征计算分开。报告所述的中间层特征被加到已有的 hidden states，不需要把同一组视觉 token 额外拼进上下文三次，所以这条注入路径本身不把可见视觉序列长度扩大三倍。
+
+但三个中间特征需要经过专用 merger，并在早期层参与计算。投影、暂存的激活和读写都会产生额外开销。准确的显存、延迟和吞吐变化还取决于实现、批次、硬件和调度；报告的架构图没有给出生产 profiling 数据。因此应说“序列长度不增加，但仍增加一部分计算和激活开销”，不能进一步编造具体成本数字。
+
+### 92.4.4 消融结果支持的范围
+
+报告单独评估过 DeepStack，但实验条件需要与结果一起读：作者使用内部 15B-A2B 语言模型，各模型预训练 200B tokens，直接在验证集上评估，未做 post-training。报告表格中的数值如下：
+
+| 指标 | Baseline | DeepStack |
+|---|---:|---:|
+| AVG | 74.7 | 76.0 |
+| InfoVQA | 71.9 | 74.2 |
+| OCRB | 81.0 | 83.6 |
+| DocVQA | 89.5 | 91.1 |
+
+在这项消融中，DeepStack 版本在列出的总体平均和文档/信息图表相关指标上高于 baseline。这个结果支持该设置下 DeepStack 与这些验证指标变化有关，但不证明同样的提升会出现在其他模型规模、训练后模型或服务环境中。也不能把这组 DeepStack 消融数字用来证明 Interleaved-MRoPE 或文本时间戳的效果。[技术报告 §5.12.2](https://arxiv.org/html/2511.21631v2)
+
+## 92.5 Video Timestamp：显式时间文本怎样补充视频位置
+
+视频既有帧内的空间位置，也有帧与帧之间的时间顺序。Qwen3-VL 使用 MRoPE 为 token 编码时空坐标，同时将可读时间字符串放在视频 temporal patch 前面。两种信号所处层次不同：前者是位置编码机制，后者是模型输入序列里的显式文本锚点。
+
+### 92.5.1 用绝对时间位置编码长视频的困难
+
+Qwen2.5-VL 通过与绝对时间相关联的 MRoPE temporal position 来表达视频时间。Qwen3-VL 报告指出，这种路线在长视频中可能形成数值很大且稀疏的时间位置 ID；为了让模型有效学习，还需要按多种帧率广泛、均匀地采样训练数据，增加视频数据构建要求。[技术报告 §2.3](https://arxiv.org/html/2511.21631v2)
+
+这里描述的是报告对上一代设计的具体分析，不应推广成“绝对时间位置编码在所有模型中都失败”。关键是长视频的绝对时刻可能拉开很大范围，而训练样本还必须覆盖模型将遇到的不同采样节奏。
+
+### 92.5.2 为 temporal patch 加入可读 timestamp
+
+Qwen3-VL 报告描述的做法，是在每个视频 temporal patch 前加格式化时间文本，例如 &lt;3.0 seconds&gt;。训练数据中还会使用秒数和时:分:秒（HMS）格式，让模型接触不同形式的时间码。
+
+可以把一个时间片段看成“时间字符串 + 与该时刻对应的视觉内容”。字符串提供可读时间锚点，后面的视觉 patch 仍提供画面证据。时间戳如何产生、视频如何采帧、时间元数据是否准确，都属于输入处理条件；报告没有因此给出一个普适的毫秒舍入或丢帧补偿算法。
+
+### 92.5.3 显式时刻与 MRoPE 的互补及限制
+
+假设一帧输入对应 3.0 秒，timestamp 字符串告诉语言模型“这组视觉内容标记的时间是 3.0 秒”；MRoPE 则继续提供 token 在多模态序列中的时间和空间位置关系。一个是内容序列中显式写出的时刻，一个是模型内部用于注意力计算的位置线索，二者可以互补。
+
+但文本时间戳不是视频检索器，也不是时间同步校验。若输入漏掉关键帧、时间元数据错误，或模型未正确关联文字和视觉内容，字符串本身不会发现或修复问题。它给模型一个可读锚点，不保证对时序问题的回答必然正确。
+
+## 92.6 把视觉主路径、DeepStack 与时间标记放回同一段视频
+
+前面的主视觉路径、时空位置路径、DeepStack 特征注入与文本时间戳彼此相关，但作用不同。下面用合成视频逐一对齐它们。片段内容是教学设定，只用于检查信息如何流经架构，不表示 Qwen3-VL 实际生成了某个答案或达到某种准确率。
+
+### 92.6.1 多帧片段的四类结构线索
+
+设想三帧短视频分别标记在 1 秒、2 秒和 3 秒：红色方块从画面左侧移动到中央，再移动到右侧。为了理解这个问题，读者可以沿四条输入线索追踪同一对象：
+
+| 路径 | 本例中进入模型的信息 | 在模型结构中的作用 |
 |---|---|---|
-| Interleaved-MRoPE | 在模型内部表示 temporal/height/width 的位置关系 | 采样率、frame index、chunk offset、状态恢复 |
-| Video Timestamp | 把真实时间锚点显式写入输入上下文 | 视频读取权限、丢帧检测、重复帧、时间戳可信度 |
+| 视觉主路径 | 三帧各自的图像网格 | encoder 形成视觉特征，2×2 merger 形成视觉 token |
+| 时空位置 | 每个 token 的时间与画面坐标 | MRoPE 让注意力区分帧间变化与帧内位置 |
+| DeepStack | 三个 ViT 中间层的特征 | 专用 merger 将特征加到最初三层 LLM hidden states |
+| 显式时间文本 | 1 秒、2 秒、3 秒对应的时间字符串 | 为各 temporal patch 提供语言模型可读的时间锚点 |
 
-所以 `<3.0 seconds>` 不是一个视频数据库查询，也不能自动保证时间定位正确。生产系统必须将媒体 revision、时间戳来源、采样策略、frame hash 和 chunk 边界放进回放 manifest。
+这些路径并不生成四份相同输入。视觉 token 携带编码后的画面内容；坐标说明它在时空中的位置；DeepStack residual 提供来自不同视觉深度的额外特征；timestamp 文本显式给出对应时刻。语言模型要回答“方块何时经过中央”，必须结合画面证据和时间标记，而不是只读其中任意一项。
 
-## 92.7 从 S0 到 S3：长上下文是训练 curriculum
+### 92.6.2 根据证据类型判断模型看到什么
 
-Qwen3-VL 的 262K 能力不是只修改 `max_position_embeddings`。报告描述的预训练路线可以简化为：
+若模型答错，可以先区分错误可能来自哪类证据缺口：关键时刻没有被采样，视觉网格/merger 表示没有保留足够的区域信息，时间戳与帧不匹配，或语言模型没有正确利用输入。只有部分原因由模型架构决定；帧是否进入模型和时间数据是否可信，首先是输入问题。
 
-| 阶段 | 训练方式 | 公开 token/context |
-|---|---|---|
-| S0 | 冻结大部分语言模型，只训练 merger | 约 67B tokens，8K |
-| S1 | 全参数多模态预训练 | 约 1T tokens，8K |
-| S2 | 全参数长上下文预训练 | 约 1T tokens，32K |
-| S3 | ultra-long adaptation | 约 100B tokens，262K |
+这种分法也有助于读论文结果：架构提供了哪些信息通路，与模型是否在某个任务上成功使用通路，是两个不同判断。需要实验比较时，应固定帧、分辨率和问题，只改变要研究的结构因素，并按相同数据与评估条件报告结果；本章没有声称做了这样的本地实验。
 
-报告还使用 square-root normalized per-token loss，平衡 text-only 与 multimodal 数据的 token 贡献。它的直觉是：如果直接把 token loss 按数据量相加，样本量更大的数据源会淹没其他模态；归一化后再聚合，可以让每种数据源的训练影响更可控。
+### 92.6.3 Qwen3-VL 视觉结构与后续章节的边界
 
-这仍不是完整可复现 recipe。报告没有因此公开所有数据筛选、采样权重、optimizer schedule、并行配置、长序列 packing 和每个模态的 batch 细节。面试时应区分“训练阶段与目标已公开”和“完整训练配方已公开”。
+到这里，可以从一段多帧输入说清楚：视觉编码和 merger 把画面变成模型可处理的视觉 token；MRoPE 给 token 提供时间和空间坐标；Interleaved-MRoPE 改变三轴对应频率的分布；DeepStack 将中间视觉层信息加到早期语言层；timestamp 文本显式标记视频时刻。现有证据对这些机制的公开描述足以支持结构讲解，但不支持把全部视频能力归因于其中任一单项。
 
-后训练还把 SFT 从 32K 扩展到 256K，并包含 strong-to-weak distillation、Reasoning RL 和 General RL。Reasoning RL 使用 SAPO；General RL 使用规则 reward 与 model-based reward。算法名称能定位知识点，但不能证明候选人已经知道奖励权重、rollout 规模或线上策略。
-
-## 92.8 Thinking with Images：为什么要奖励工具调用过程
-
-视觉推理 Agent 往往需要多次读取图像区域、搜索文字、执行 GUI 操作或验证文档。只奖励最终答案会产生一个危险捷径：模型可能固定调用一次工具，或者直接猜答案，只要偶然得到正确结果就获得高 reward。
-
-Qwen3-VL 报告描述了约 10K grounding cold-start examples，用 Qwen2.5-VL-32B 进行 visual-agent SFT 和 tool-integrated RL，并蒸馏约 120K multi-turn agent interactions。reward 至少分为：
-
-1. **answer accuracy**：最终回答是否正确；
-2. **multi-turn reasoning**：是否合理读取证据、规划步骤和处理多轮反馈；
-3. **tool-calling reward**：调用工具的时机、参数、次数是否与任务复杂度匹配。
-
-第三项尤其重要。报告指出只使用前两种 reward 可能让模型形成固定的一次工具调用策略；tool-call reward 约束探索行为，减少“答案正确但过程不可靠”或“每个任务都重复调用一次”的策略。
-
-这也是面试中很好的 reward design 例子：
-
-```text
-最终正确 != 轨迹高质量
-工具调用更多 != 探索更好
-一次调用成功 != 过程可恢复
-```
-
-实际评测还需要检查工具 schema、权限、错误返回、重试、幂等、超时和独立 verifier。论文中的交互轨迹数量属于训练数据披露，不是某个生产 GUI Agent 的成功率。
-
-## 92.9 从模型输出到 GUI/工具动作
-
-官方 README 列出了 GUI、手机 Agent、OCR、文档解析、视频理解、2D/3D grounding、Thinking with Images 和 multimodal coding 等方向。系统设计上，Qwen3-VL 应被放在“提出计划和动作”的位置：
-
-```text
-image/video/document
-       -> model reasoning
-       -> tool proposal / coordinates / search query
-       -> schema + permission + safety gate
-       -> host executor
-       -> observation replay
-       -> independent verifier / artifact
-```
-
-模型给出点击坐标，不代表点击已经发生；模型给出代码 patch，不代表测试通过；模型找到文档区域，不代表租户权限允许导出。宿主仍负责浏览器或手机控制、文件和网络沙箱、凭据隔离、人工确认、超时、幂等、审计和副作用回滚。
-
-GUI Agent 还要多记几类状态：截图或页面 revision、窗口尺寸、设备像素比、坐标缩放、动作序号、页面加载状态和动作后的截图 hash。否则模型在上一帧生成的坐标可能被错误地重放到下一帧页面。
-
-## 92.10 一个最小的时间戳与 DeepStack 教学例子
-
-下面的 Python 代码只演示两个概念：将视频 timestamp 映射到固定时间 bin，以及把不同视觉深度的投影作为 residual 加入早期层。它不实现 Qwen3-VL 的真实 RoPE、视觉 encoder、MoE routing 或生产 kernel。
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class VisualEvent:
-    timestamp_ms: int
-    token: str
-
-
-def temporal_bin(timestamp_ms: int, step_ms: int = 1000) -> int:
-    if timestamp_ms < 0:
-        raise ValueError("timestamp must be non-negative")
-    return timestamp_ms // step_ms
-
-
-def deepstack_add(hidden: list[float], projected: list[float]) -> list[float]:
-    if len(hidden) != len(projected):
-        raise ValueError("residual dimensions must match")
-    return [left + right for left, right in zip(hidden, projected)]
-
-
-events = [VisualEvent(3010, "frame-c"), VisualEvent(990, "frame-a")]
-ordered = sorted(events, key=lambda item: (temporal_bin(item.timestamp_ms), item.timestamp_ms))
-print([(temporal_bin(item.timestamp_ms), item.token) for item in ordered])
-print(deepstack_add([1.0, 2.0], [0.1, -0.2]))
-```
-
-输出类似：
-
-```text
-[(0, 'frame-a'), (3, 'frame-c')]
-[1.1, 1.8]
-```
-
-教学实现忽略了 timestamp jitter、视频帧重复/丢失、真实 HMS token、三维 rotary index、视觉 token 对齐和 batch offset。生产实现必须把 bin 规则、媒体 revision 和 frame hash 固定在 manifest 中；不能因为 toy 代码能排序，就声称完成长视频定位或跨 chunk replay。
-
-## 92.11 Serving 账本：视觉 token、专家、状态和工具要分开
-
-Qwen3-VL 的服务成本至少由四部分组成：视觉预处理与 patch 数量、文本/视觉 token 的 prefill、MoE experts 的 dispatch，以及多轮 Agent 的工具和回执。`235B total / 22B active` 不能直接等价于单卡 22B 显存或固定每 token 延迟。还要记录 resident weights、expert placement、通信、KV cache、视觉 embedding、workspace 和并发。
-
-一个可审计的请求 manifest 可以包含：
-
-```text
-model/revision/variant
-media hash/format/duration/frame sampling/timestamp source
-visual grid/token count/DeepStack layers/M-RoPE axes
-prompt/tool schema/reasoning effort/output budget
-expert routing/cache/TP-EP topology
-tool call/permission/result/retry/idempotency
-TTFT/TPOT/first evidence/quality/verifier/artifact digest
-```
-
-部署验收按层推进：
-
-```text
-config and tokenizer
-  -> processor and visual preprocessing
-  -> full-weight load
-  -> text/vision numerical correctness
-  -> M-RoPE/DeepStack/timestamp replay
-  -> target backend and hardware profile
-  -> GUI/tool permission and verifier acceptance
-```
-
-HF config 通过只说明字段存在；上游 Transformers raw main 通过只说明代码入口存在；都不能替代 vLLM/SGLang 的完整多模态 serving、目标 GPU profiling 或端到端工具验收。本轮 upstream 文件是 2026-09-22 raw main 快照，没有固定 commit SHA，不能把它当成不可变生产版本。
-
-## 92.12 常见误区
-
-### 误区一：AA 的 22B active 就是实际显存
-
-错误。它是第三方目录或模型规模字段。MoE 总权重、KV/cache、expert placement、通信、workspace 和并发要单独计账。
-
-### 误区二：Instruct 和 Thinking 是两个基础模型
-
-错误。当前证据更支持同一 Qwen3-VL 家族的不同 artifact/运行配置。模型 identity、reasoning mode、provider 和评测 harness 要分开记录。
-
-### 误区三：Interleaved-MRoPE 就是 1M context 扩展
-
-错误。它是 temporal/height/width 位置频率的交错分配。当前论文、HF config 和 AA 证据绑定的是约 262K；不能借用其他 Qwen 模型的 1M 字段。
-
-### 误区四：DeepStack 增加三倍视觉 token
-
-错误。它从中间视觉层提取特征并作为 residual 注入早期语言层，不增加额外上下文 token 长度，但会增加投影、激活和计算成本。
-
-### 误区五：模型输出 GUI action 就代表动作成功
-
-错误。动作必须经过宿主 schema/权限/安全门禁、执行器、观察回灌和独立 verifier；坐标还要绑定截图和窗口 revision。
-
-### 误区六：论文里的 Agent 轨迹数就是生产成功率
-
-错误。轨迹数量属于训练数据披露。成功率必须绑定任务、工具、环境、权限、超时、verifier、模型 revision 和统计方法。
-
-## 92.13 面试追问
-
-**问：Interleaved-MRoPE 具体解决什么问题？**
-
-答：Qwen3-VL 仍然使用 temporal/height/width 三轴位置表示，但把轴对应的 rotary frequency 在低频和高频中交错分配，缓解长视频中的频谱偏置。它不等于上下文扩展、视频检索或 sampling 策略。
-
-**问：DeepStack 为什么要用视觉中间层？**
-
-答：最后视觉层偏向高层语义，中间层保留不同深度的局部、区域和结构信息。专用 merger 将 `[8,16,24]` 等中间特征投影后残差注入语言模型早期层，增强早期跨模态对齐；它不复制三份序列 token，但会增加投影和激活成本。
-
-**问：视频时间戳和 M-RoPE 是否重复？**
-
-答：不重复。M-RoPE 是模型内部的多轴位置表示；文本时间戳是显式可读的绝对时间证据。一个负责表示关系，一个帮助模型引用真实秒数，两者都不能代替宿主的时间轴和丢帧审计。
-
-**问：为什么 tool-calling reward 不能只看最终答案？**
-
-答：只看答案可能奖励固定一次调用、猜测或不可恢复的捷径。tool-calling reward 应约束调用时机、参数和次数与任务复杂度匹配；还要用独立 verifier 检查工具结果和副作用。
-
-**问：Qwen3-VL 的 262K 是不是每个视频都能有效使用？**
-
-答：不是。它是接口/config/训练阶段的上下文边界，不保证有效视频召回。还要测采样率、视觉 token 数、时间戳、position、长视频定位、工具结果和质量—成本曲线。
-
-**问：Transformers 支持 Qwen3-VL，是否等于生产 serving 已完成？**
-
-答：不等于。还要验证固定 revision 的完整权重、processor、视觉数值正确性、DeepStack/M-RoPE、TP/EP、KV/cache、目标硬件性能、GUI/tool 权限和 verifier。上游 raw main 也要绑定日期或 commit。
-
-## 92.14 小练习
-
-1. 画出 SigLIP2、merger、DeepStack、Qwen3 MoE、GUI executor 和 verifier 的数据/权限边界。
-2. 设计一个长视频时间定位实验，对比只用 position id、只用 timestamp、两者同时使用的召回和误差。
-3. 固定视觉 token 数，比较打开/关闭 DeepStack 时的早期层激活、TTFT、显存和视觉问答质量。
-4. 为 GUI Agent 写一份 replay manifest，至少包含截图 hash、窗口尺寸、像素比、坐标、动作序号、权限决定和动作后验证。
-5. 设计三个 reward：最终答案、证据读取轨迹、工具调用策略，并构造“固定调用一次工具”的 shortcut 测试。
-6. 用 262K 上限设计 text-only、image-heavy、long-video 和 tool-heavy 四种 budget，报告未覆盖证据而不是静默截断。
-
-## 92.15 来源
-
-- [Artificial Analysis Qwen3-VL-235B-A22B instruct](https://artificialanalysis.ai/models/qwen3-vl-235b-a22b-instruct)
-- [Artificial Analysis Qwen3-VL-235B-A22B reasoning](https://artificialanalysis.ai/models/qwen3-vl-235b-a22b-reasoning)
-- [Qwen3-VL Technical Report, arXiv:2511.21631](https://arxiv.org/abs/2511.21631)
-- [Qwen3-VL 官方 GitHub](https://github.com/QwenLM/Qwen3-VL)
-- [Qwen3-VL-235B-A22B-Instruct model card](https://huggingface.co/Qwen/Qwen3-VL-235B-A22B-Instruct)
-- [Qwen3-VL-235B-A22B-Thinking model card](https://huggingface.co/Qwen/Qwen3-VL-235B-A22B-Thinking)
-- [Transformers Qwen3-VL configuration](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen3_vl/configuration_qwen3_vl.py)
-- [Transformers Qwen3-VL modeling](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen3_vl/modeling_qwen3_vl.py)
-- [Transformers Qwen3-VL processing](https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen3_vl/processing_qwen3_vl.py)
-- 完整证据和待核验项见 [`qwen3-vl-source-notes.md`](../../research/model-update-2026-09/qwen3-vl-source-notes.md)。
+通用视觉/视频输入可参阅[第十五册多模态总览](../../book-15-multimodal-generative-models/chapters/01-多模态总览.md)和[统一多模态模型](../../book-15-multimodal-generative-models/chapters/10-统一多模态模型.md)；[第九十三章](93-qwen3.5-omni-aria-aut-timestamp与流式语音.md)比较 Qwen3.5-Omni 的音频与流式路径。训练课程见[第五册多模态训练](../../book-05-llm-training/chapters/12-多模态训练.md)，Agent 和宿主执行由[第十七册](../../book-17-agent-tool-use/目录.md)与[第二十册](../../book-20-agent-harness-runtime/目录.md)承接，部署和推理服务由[第六册多模态部署](../../book-06-llm-deployment/chapters/10-多模态部署.md)及[第二十四册](../../book-24-llm-inference-engine/目录.md)承接。这些入口用于延伸阅读，不替代本章对 Qwen3-VL 视觉架构本身的解释。
