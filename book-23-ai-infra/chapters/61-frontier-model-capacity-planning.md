@@ -1,327 +1,170 @@
-# 第 61 章 Frontier Model Capacity Planning：先算资源，再谈能否上线
+# 第 61 章 Frontier Model Capacity Planning：从模型配置到服务容量
 
-## 61.1 新模型接入为什么经常高估容量
+## 61.1 本章边界：从集群容量到模型服务容量
 
-模型发布页给出参数量、上下文长度和吞吐宣传，但平台真正要回答的是：多少 GPU 才能装下权重和 KV？长请求会不会挤压短请求？reasoning 和工具调用会把平均输出放大多少？故障和滚动升级需要多少余量？
+第15章讨论集群层面的 GPU 数量、网络、存储、资源池和利用率；本章向下一层，回答一个指定模型版本在指定推理栈和请求分布下，能承载多少服务负载。关注点是模型副本内的权重、请求状态、运行时开销、prefill/decode 能力、排队与准入。
 
-Capacity planning 不是把一张 GPU 数量表填满，而是把模型、工作负载、服务目标和故障预算放进同一个资源模型。尤其对 MoE、混合 attention、长上下文和 Agent 模型，参数量、active FLOPs 和显存不是同一个数字。
+本章不把模型参数量换算成一张确定的 GPU 数量表。计算结果只有绑定模型与 tokenizer 版本、硬件、引擎配置、工作负载和 SLO，才有可复核的含义。第62章深入不同注意力与状态架构的 KV/state 资源模型；第63章再将请求成本连到推理和 Agent 的成功任务。
 
-## 61.2 从权重开始
+## 61.2 规划输入：模型、请求、服务目标和证据
 
-权重存储的粗略估算为：
+开始估算前，先记录四组输入：
 
-```math
-M_{\mathrm{weights}}=P\times b_w
-```
+| 输入组 | 至少记录的内容 | 为什么需要 |
+| --- | --- | --- |
+| 模型与运行配置 | 权重与配置版本、tokenizer、注意力类型、参数精度、量化格式、模型并行方案、推理引擎版本 | 决定权重分布、缓存布局、kernel 和内存开销 |
+| 硬件与实例 | 加速器型号、每卡可见显存、卡间互联、CPU 与内存、同机共置进程 | 决定可用资源与通信路径 |
+| 请求工作负载 | 输入和输出 token 分布、并发、到达波形、媒体输入、取消率、工具与多轮比例 | 决定状态驻留、prefill 与 decode 的负载 |
+| 服务目标 | TTFT、输出 token 间隔、端到端延迟、成功率、拒绝与降级策略 | 决定系统要满足的 goodput，而不只是峰值吞吐 |
 
-`P` 是实际需要常驻或可加载的参数量，`b_w` 是每个参数的字节数。部署还要加 scale、量化元数据、embedding、LM head、runtime workspace 和复制。
+上下文上限表示模型或服务允许处理的长度，不表示该长度下的请求可以低成本并发。公开模型卡、发布说明和推理引擎文档可提供声明与配置线索；它们不能替代目标硬件上的资源测量。
 
-若模型权重需要跨 `n` 张卡分片，理论最低每卡权重约为 `M_weights/n`，但通信、张量并行冗余和可用显存比例会使真实值更大。GPU 标称显存不能全部拿来放权重。
+## 61.3 权重常驻：参数量只能估算权重底数
 
-## 61.3 KV、state 和长上下文
-
-显式 KV 的教学估算为：
-
-```math
-M_{\mathrm{KV}}\approx2BLTH_{\mathrm{kv}}d_hb_{kv}
-```
-
-递归 state、latent cache、local window 和 global layer 需要另行估算。总容量约为：
+若有 $P$ 个参数，平均每参数占用 $b_w$ 字节，权重的未压缩底数可写为：
 
 ```math
-M_{\mathrm{request}}
-=M_{\mathrm{KV}}+M_{\mathrm{state}}+M_{\mathrm{workspace}}+M_{\mathrm{metadata}}
+M_{\mathrm{weights,raw}} = P b_w
 ```
 
-一百万 token 的请求即使只占一个 batch slot，也可能消耗远高于普通 32K 请求的状态。容量规划不能只用平均上下文长度，要看 p95/p99 长请求和并发组合。
+这是存储字节数的近似，不是完整实例显存。量化权重还可能包含 scale、zero point、分组元数据和未量化张量；embedding、输出头、对齐填充、运行时常量和加载临时缓冲也可能改变实际占用。应把格式中的有效位宽和元数据都纳入实测或可信的 checkpoint 统计。
 
-## 61.4 prefill 与 decode 是两种压力
+张量并行可以把部分权重切到多个设备上，但不能简单认定每卡占用等于总量除以卡数：某些张量会复制，分片也可能因维度或实现而不均匀。数据并行通常增加完整副本数；专家并行则改变 MoE 专家权重的放置方式。最终逐卡显存应以模型实际映射和引擎启动后的测量为准。
 
-prefill 处理整段输入，通常受矩阵计算、内存带宽和 context parallelism 影响；decode 每步只产生少量 token，却需要频繁访问 KV、调度和网络。长输入会拖慢 TTFT，长输出会拖慢 TPOT，两者的优化方向不同。
+## 61.4 请求状态：显式 KV 的估算边界
 
-工作负载可表示为：
-
-```text
-(input_tokens, output_tokens, concurrency, arrival_rate, task_type)
-```
-
-只用 tokens/s 做规划会掩盖短请求 p99 和长请求队头阻塞。应分别压测短/短、长/短、短/长和长/长组合。
-
-## 61.5 MoE 和 active 参数
-
-MoE 的 active 参数更接近每 token 的计算路径，但 total experts 仍可能需要常驻或可快速加载。expert parallel 的 all-to-all 通信、热点专家和 capacity padding 会影响吞吐。
-
-因此资源表至少记录 total weight、active FLOPs、expert dispatch bytes、通信时间、KV/state、batch 和 p99。不能用 active 参数直接决定 GPU 数量。
-
-## 61.6 容量例子
-
-假设一个服务有 8 张 GPU，每张可用于模型和 cache 的显存为 70 GiB。权重分片占每卡 48 GiB，runtime/workspace 和通信预留 8 GiB，则每卡剩余约 14 GiB 给 KV/state。
-
-如果普通请求需要 2 GiB，理论上每卡可容纳 7 个请求；但一个 1M 长请求可能需要 100 GiB 的全局 KV，必须路由到多卡长上下文池或换压缩/检索路径。把普通请求的并发乘到长请求上，会得到完全错误的容量结论。
-
-## 61.7 SLO 与 admission control
-
-服务要先定义 TTFT、TPOT、p95/p99、成功率、取消率和并发 SLO，再反推 admission。超出预算的请求可以排队、降级到 RAG、缩短上下文、切换模型或请求异步任务，但降级要显式记录。
-
-一个长请求不应无限占据资源。scheduler 可以把 long context、high effort 和多工具任务放到专用 pool，避免短请求被队头阻塞。
-
-## 61.8 故障和升级余量
-
-容量不能按 100% 利用率规划。节点故障、滚动升级、模型加载、cache 重建、重试和灰度都需要余量。若目标是 N+1，必须把一张 GPU/一个 worker 下线后的有效容量重新压测，而不是只看静态冗余。
-
-模型 revision、tokenizer、runtime 和量化变更可能同时改变权重、KV 和吞吐，升级要用 shadow workload 验证。
-
-## 61.9 评估与监控
-
-线上至少观测：输入/输出 token、上下文 bucket、KV/state GiB、cache hit、prefill/decode 时间、queue wait、batch size、GPU memory、通信、p95/p99、OOM、取消、fallback 和单位成功成本。
-
-按租户、任务类型、model revision 和 effort 分桶。平均 GPU utilization 很高不代表服务健康，若 queue wait 和 p99 同时上升，说明容量门限已经被突破。
-
-## 61.10 常见失败
-
-用参数量替代容量模型；用平均长度替代尾部；把 active 参数当显存；忽略 KV/state；只测 prefill 或只测 decode；没有 N+1 余量；升级前没有重新压测；把 fallback 计入成功却不计入成本。
-
-## 61.11 面试回答与练习
-
-回答“如何为新 frontier model 做容量规划”时，应从权重、KV/state、prefill/decode、MoE 通信、工作负载分布、SLO、admission、故障余量和成本开始，按长度/并发/effort 分桶压测，不用一个参数量或 tokens/s 下结论。
-
-练习一：给定 GPU 显存、权重、KV 和并发分布，计算可承载的短/长请求组合。
-
-练习二：设计一次 N+1 故障演练。
-
-练习三：列出长请求超预算时的四种显式降级。
-
-### 61.11.1 工作负载向量
-
-容量规划的输入不是一个 QPS 数字，而是一组工作负载向量：
-
-```text
-w=(input_tokens, output_tokens, context_length,
-   concurrency, reasoning_effort, tool_rate,
-   long_request_ratio, multimodal_ratio)
-```
-
-同样的 QPS，短问答和百万 token 研究任务对 prefill、KV、队列和带宽的压力完全不同。规划应按 workload bucket 测量，不能用平均 token 把长尾抹掉。
-
-### 61.11.2 从资源到可接纳请求
-
-设单请求权重占用为 `M_w`，KV/state 为 `M_s(T)`，workspace 和通信为 `M_o`，设备可用预算为 `M_cap`，则同时接纳的请求数 `N` 需要满足：
+对每层都保存 K、V 的标准注意力模型，若所有注意力层结构和缓存精度相同，每个保留 token 的 KV 字节数可近似为：
 
 ```math
-M_w+\sum_{i=1}^{N}M_s(T_i)+M_o
-\le M_{\mathrm{cap}}-M_{\mathrm{slack}}
+m_{\mathrm{KV/token}}
+= 2 L_{\mathrm{attn}} H_{\mathrm{KV}} d_h b_{\mathrm{KV}}
 ```
 
-还要检查 prefill 算力、decode 算力、网络和队列。显存足够但 prefill 过载，仍然会违反 TTFT；算力足够但 KV 不够，仍然需要拒绝或降级。
+其中 $L_{\mathrm{attn}}$ 是产生 KV 的注意力层数，$H_{\mathrm{KV}}$ 是每层 KV head 数，$d_h$ 是每个 head 的维度，$b_{\mathrm{KV}}$ 是单个 KV 元素的实际字节数；系数 2 对应 Key 和 Value。使用 grouped-query attention 时应代入 KV heads，而不是 query heads。
 
-### 61.11.3 worked example：混合长度容量
-
-假设服务有 100 个短请求和 2 个长请求的峰值组合。若一个长请求的 prefill 时间相当于 40 个短请求，调度器把两个长请求同时放入统一 batch，短请求的 p99 可能快速上升。可以把长请求放入异步池、使用 chunked prefill 或按预算分片，再比较短请求 SLO、长请求完成时间和总吞吐。
-
-### 61.11.4 故障余量和 admission
-
-容量规划要模拟一张 GPU 或一个 worker 故障、模型加载、滚动升级、KV 泄漏和突发长请求。admission 要在请求进入 GPU 前检查真实 token、预算、租户配额、工具风险和队列，而不是等 OOM 后再重试。拒绝、排队和降级都要向用户返回可解释状态。
-
-## 61.12 容量计划的敏感性分析
-
-新模型接入时至少改变输入长度、输出长度、并发、量化、KV/state、故障余量和流量峰值，画出 GPU 数量、显存和 p99 的敏感性。单点估算无法覆盖真实工作负载。
-
-对 MoE 还要加入专家热点和通信拥塞，对 reasoning/Agent 还要加入思考 token、工具和重试。容量计划必须给出最小、典型和峰值三种场景。
-
-## 61.13 不确定性和峰值规划
-
-frontier 模型发布时常缺少完整的 batch、KV、量化和工具条件。容量规划应使用区间和场景矩阵：短交互、长上下文、长 reasoning、Agent 多轮、批量离线和故障降级分别估算。
-
-对每个场景记录输入、输出、并发、p95/p99 长度、SLO、缓存命中和回退比例。峰值容量不能用平均 token 数代替。
-
-## 61.14 admission、配额和发布条件
-
-当权重、KV/state、workspace 和通信超过预算，系统要排队、限流、缩短上下文、切换模型或拒绝。配额应按租户、优先级和风险分层，不能让一个长任务耗尽整个集群。
-
-模型版本升级时重新测资源和质量，因为 active parameters、cache layout、tokenizer、reasoning budget 和工具调用都可能改变容量。
-
-## 61.15 把容量估算变成资源账本
-
-一个可审计的容量表至少按请求保存四类数字：权重常驻、请求状态、每轮计算和共享开销。不能把所有内存都归入“模型显存”，也不能把所有 token 都归入同一种算力。
-
-~~~text
-request_id
-model_revision
-input_tokens / output_tokens
-kv_or_state_bytes
-prefill_ms / decode_ms
-network_bytes
-workspace_bytes
-admission_decision
-~~~
-
-设设备集群有 G 张卡，每张卡的可用预算为 M_cap，单副本权重和共享 workspace 为 M_fixed，故障与发布预留为 M_slack。对于一组请求，最基本的验收条件是：
-
-~~~math
-\sum_{r\in\mathcal{R}}M_{\mathrm{state}}(r)
-\le
-G\,M_{\mathrm{cap}}
--M_{\mathrm{fixed}}
--M_{\mathrm{slack}}.
-~~~
-
-这只是显存条件。还要检查单位时间的 prefill token、decode token、通信字节和外部工具等待；任一资源超过自己的预算，系统都会违反某个 SLO。
-
-## 61.16 混合长度请求的排队效应
-
-容量规划不能只用平均输入长度。假设短请求有 2K 输入、256 输出，长请求有 128K 输入、4K 输出。两个 workload 的 QPS 都是 1，但长请求可能在 prefill 上消耗几十倍计算，并长期占据 KV。把它们混到同一个队列，短请求的等待时间会被长请求的服务时间放大。
-
-可以用简单的工作量 proxy：
-
-~~~math
-W_i
-=\alpha L_{\mathrm{in},i}
-+\beta L_{\mathrm{out},i}
-+\gamma M_{\mathrm{state},i}
-+\delta B_{\mathrm{network},i}.
-~~~
-
-调度器按 W 或分桶后的预算做 admission，并不意味着要把不同请求简单排序。交互式请求需要 TTFT/TPOT，批处理请求需要吞吐，长研究任务可以进入异步池。面试和生产设计都应先说明队列分层，再谈 batch size。
-
-## 61.17 N+1 和滚动升级的真实容量
-
-如果一个服务有 N 张卡，目标是 N+1 容错，必须在一张卡或一个 worker 失效后重新满足关键 SLO。滚动发布期间还要同时容纳旧版本和新版本的权重、warmup 请求、cache 冷启动和灰度流量。静态的“总显存足够”无法证明这件事。
-
-可以把有效容量写成：
-
-~~~math
-C_{\mathrm{effective}}
-=C_{\mathrm{steady}}
--C_{\mathrm{failure}}
--C_{\mathrm{rollout}}
--C_{\mathrm{fragmentation}}
--C_{\mathrm{headroom}}.
-~~~
-
-每一项都应该由演练或历史数据估计。若发布只能在清空全部 cache 后进行，就要把 cache 重建时间和 TTFT 峰值列入发布窗口；若模型有 MoE，还要加入 expert 热点导致的通信余量。
-
-## 61.18 用 admission 保护尾延迟
-
-admission 不是单一的“显存够不够”。请求进入 GPU 前，应依次检查身份和配额、模型版本、输入 token 预算、输出预算、状态预算、队列年龄、风险等级和降级路径。拒绝要有原因码，排队要有预计状态，降级要记录实际使用的模型和证据范围。
-
-一个教学版决策器可以写成：
-
-~~~text
-if not quota_ok:
-    reject("quota")
-elif state_budget > free_state_budget:
-    route("long_context_pool")
-elif predicted_ttft > ttft_budget:
-    route("async_or_smaller_model")
-elif risk_requires_confirmation:
-    route("human_confirmation")
-else:
-    admit()
-~~~
-
-真实系统还要防止并发请求在检查和提交之间竞争同一块状态预算，因此 admission 与 allocator 必须使用同一个 reservation 事务。
-
-## 61.19 容量计划的 worked example
-
-假设峰值为 12 requests/s，其中 70% 是 4K 输入、512 输出，25% 是 32K 输入、2K 输出，5% 是 256K 输入、4K 输出。平均长度看起来并不夸张，但长请求占用了大量 prefill 和 state。先分别计算输入 token 速率：
+若各层的 KV 形状或精度不同，应按层求和。对请求 $r$，还要按每层实际保留的 token 数 $T_{r,l}$ 计算：
 
 ```math
-R_{in}
-=12(0.70\times4K+0.25\times32K+0.05\times256K).
+M_{\mathrm{KV}}(r)
+= \sum_{l \in \mathcal{A}}
+2 H_{\mathrm{KV},l} d_{h,l} b_{\mathrm{KV},l} T_{r,l}
 ```
 
-这个数比只使用全体平均值更能说明队列压力，因为 256K 请求会在一个较长窗口内持续占用 KV。接着按模型 profile 得到每卡的 prefill/decode 有效吞吐，并用真实长度分布压测，而不是把厂商宣传的单请求 tokens/s 直接乘到 QPS 上。
+这里的 $T_{r,l}$ 不一定等于模型声明的最大上下文：滑动窗口层可能只保留局部窗口；前缀共享可能复用部分状态；分页分配有块取整与管理成本；多模态模型还可能有不属于文本 KV 的中间状态。量化、卸载和缓存复用也会改变占用与带宽。这个公式只适用于能显式写成 K/V 张量的层；MLA、Mamba/SSM 和混合状态架构要按各自的缓存布局分别建模，第62章展开。
 
-如果长请求进入交互池，会拉高短请求的 TTFT；把它们切到异步或长上下文池，可能提高交互 SLO，却牺牲长任务完成时间。容量计划不是寻找一个最大 QPS，而是明确每个 workload pool 的目标、配额、降级和拒绝边界。
+## 61.5 每卡预算：权重、状态和运行时同时记账
 
-## 61.20 证据等级与计划变更
+模型副本的每个 rank 都要满足显存预算。一个用于检查漏项的表达式是：
 
-容量表中的每个字段都要标注证据来源：模型卡或 API 文档是声明，理论公式是估算，单请求 profile 是局部观测，混合压力测试是服务证据，N+1 故障演练才是余量证据。不同来源不能在同一列里伪装成同等确定性。
-
-当模型升级、tokenizer 改变、reasoning budget 增加、量化替换、工具轮数变化或 cache 命中下降时，计划必须重新计算。可以保存参数敏感性表：
-
-```text
-assumption -> observed value -> confidence -> impact -> remeasure trigger
+```math
+M_{\mathrm{weights},g}
++ M_{\mathrm{state},g}
++ M_{\mathrm{workspace},g}
++ M_{\mathrm{runtime},g}
++ M_{\mathrm{communication},g}
+\leq M_{\mathrm{usable},g}
 ```
 
-这样“容量不够”可以被定位到具体假设，而不是在上线前临时增加机器。容量计划还要跟成本、SLO、故障半径和业务增长预测联动；预留太少导致频繁扩容，预留太多则产生长期空闲成本。
+$g$ 表示设备 rank。这里的状态可能包括 KV、混合架构状态、媒体中间表示、临时草稿状态与采样缓冲；运行时项包括 kernel、图捕获、allocator 和框架开销。分类的目的在于防止漏项或重复记账，不意味着每个引擎都按相同方式分配。
 
-## 61.21 敏感性分析与实验设计
+可用显存不是标称显存乘一个通用利用率。它取决于驱动、设备、进程共置、引擎启动与 warmup、图捕获和插件缓冲。vLLM 当前文档说明其支持的配置会在 warmup 和图捕获后测量剩余内存来确定 KV cache，并指出外部进程或之后才创建的缓冲可能不在测量范围内；这种实现细节必须按目标引擎和版本复核。预留量应来自启动测量、混合负载和故障演练，而不是抄用别人的比例。
 
-新模型接入前，至少绘制输入长度、输出长度、并发、量化、KV 精度、cache 命中、工具轮数和峰值流量对 GPU 数、p99 与单位成本的敏感性。一次只改一个变量可以看局部影响；再用真实混合 workload 检查变量之间的交互。
+## 61.6 工作负载画像：QPS、token 和状态驻留时间
 
-容量结论要附带证据等级：模型卡是声明，理论公式是估算，单请求 profile 是局部观测，混合压力测试才接近服务结论，N+1 故障演练才能验证余量。不同模型的参数量、上下文上限和宣传吞吐不能跨版本直接比较。
+QPS 把每个请求视为相同工作量。实际规划应按输入/输出长度、任务类型、并发保持时间、取消和工具调用分桶。一个输入 token 数很长、输出很短的请求，会形成不同的 prefill 压力；输入较短但持续生成的请求，会更长时间占有 decode 计算和请求状态。相同的 token 总量也可能因为到达突发、batch 组成和调度策略不同而产生不同尾延迟。
 
-## 61.22 容量计划是一份可变更的契约
+对 bucket $k$，令请求到达率为 $\lambda_k$，平均输入长度为 $\bar P_k$，平均输出长度为 $\bar O_k$，可以先估算两类 token 到达速率：
 
-容量表不应只是一个写死 GPU 数的电子表格。每个结论要绑定 workload revision、模型 revision、tokenizer、量化、硬件、引擎、并发、SLO 和证据等级。任何一项改变，都要触发重新 profile 或明确记录“仍然适用”的理由。
-
-可以把一个容量假设表示为：
-
-```text
-assumption_id
-workload/model/runtime revision
-observed value + confidence
-capacity impact
-remeasure trigger
-owner + expiry
+```math
+R_{\mathrm{prefill}} = \sum_k \lambda_k \bar P_k,
+\qquad
+R_{\mathrm{decode}} = \sum_k \lambda_k \bar O_k
 ```
 
-例如“每卡 decode 吞吐为 1200 token/s”只能在指定 batch、上下文、dtype 和 kernel 下成立。若 reasoning budget 提高、工具轮数增加或 prefix cache 命中下降，这条假设就需要重新验证，而不是继续乘到新的 QPS 上。
+这只是流量描述，不是容量结论：输出 token 分散在生成时间内，内存受并发请求及其状态驻留影响，排队又受突发和 SLO 影响。应保留输入长度、输出长度和请求寿命的分布及高分位，不用一个平均长度抹平长尾。
 
-## 61.23 从平均请求转向混合 workload 仿真
+## 61.7 Prefill 与 decode：分别测量，再看混合服务
 
-容量最容易被平均数欺骗。应把请求表示为输入 token、输出 token、并发保持时间、工具轮数、媒体 token、优先级、取消概率和风险动作的向量，然后按比例采样混合流量。短请求和长请求共享一个队列时，还要模拟到达时间和调度策略，因为长 prefill 会阻塞短请求的 TTFT。
+Prefill 读取整段输入并构造模型状态；decode 逐步生成输出并继续读取权重和请求状态。两阶段对计算、带宽、显存、调度的压力不同，但具体瓶颈会随模型、batch、长度、并行方案和硬件而变化，不能仅凭阶段名称断定。
 
-一个粗略的输入 token 速率为：
+基准至少分别记录 TTFT、每输出 token 间隔（TPOT/ITL）、端到端延迟、输入与输出吞吐、并发、队列等待、显存和抢占/重算。再用真实长度分布做混合压力测试。chunked prefill 可以在某些引擎里把长 prefill 切块并与 decode 批次调度，以调整两者的干扰；它改变的是折中，不会凭空增加可用资源。prefill/decode 分离也有状态传输、网络和资源池比例成本，是否值得要在目标负载上对比。
 
-~~~math
-R_{\mathrm{input}}=\sum_{k}q_k\lambda_k\bar T_{k},
-~~~
+规划目标应是满足 SLO 的持续成功请求率（goodput）和各类请求的可接纳率。单次离线 tokens/s、峰值 GPU 利用率或孤立请求延迟，都不能单独代表服务容量。
 
-其中 `q_k` 是 workload bucket 占比，`\lambda_k` 是该 bucket 的到达率，`\bar T_k` 是平均输入 token。这个式子只是流量起点；真正的容量还要用每个 bucket 的 p95/p99 长度、burst 和状态持有时间压测。
+## 61.8 MoE 与混合架构：存储、计算和状态分开估算
 
-## 61.24 reservation 和 admission 必须原子化
+MoE 每个 token 只路由到部分专家，活跃专家数影响单 token 计算路径；未被选中的专家权重仍可能驻留在显存，或者需要按实现加载和移动。因此，active parameter 数不能直接推导总权重常驻量。容量分析还要测量专家分布、负载倾斜、路由与跨设备交换，以及专家并行所需的通信。
 
-两个请求可能同时看到足够的空闲 KV，然后都被允许进入，实际分配时却发生 OOM 或抢占。解决办法是让 admission、状态 reservation 和 allocator 使用同一事务或可回滚预留：
+混合注意力模型可能组合全局注意力、局部窗口、latent cache、递归 state 或卷积状态。它们每 token 的状态增长率和保留规则并不相同。先从模型配置和引擎实现识别状态类型，再分别测量；不能把标准 Transformer 的 KV 公式乘上总层数后用于所有架构。
 
-```text
-estimate -> reserve -> recheck policy/SLO -> commit admission
-         \-> reject/degrade and release reservation
+## 61.9 Admission 与隔离：在分配前做容量承诺
+
+请求进入执行队列前，服务要根据模型版本、租户配额、输入长度、输出上限、当前状态预算、队列年龄和优先级决定接纳、排队、降级或拒绝。对于会增长的生成状态，预算要考虑预计输出上限或采用可扩展的增量 reservation；实际分配时仍需处理并发竞争、取消释放和 worker 失联后的回收。
+
+准入策略要和 allocator、调度器及服务目标使用一致的资源口径。若状态空间不足，引擎可能抢占请求并重算，这可以帮助系统继续运行，却可能增加延迟和计算量。此时应观察抢占、重算和排队，而不是把“没有 OOM”当成容量达标。
+
+长上下文、实时交互、离线批处理和高风险 Agent 任务可以设置不同的队列或资源池，但隔离会带来碎片与空闲余量。比较方案时应同时报告每类流量的 SLO、可接纳率与资源利用，不用全局平均数掩盖某类请求被长期挤出。
+
+## 61.10 发布、故障和重载余量
+
+模型升级可能短时并存两个版本的权重；冷启动还会经历镜像、权重读取、分片、图捕获和 warmup。滚动发布、扩容、缓存冷启动或 worker 故障时的容量，应按真实步骤验证：哪些副本同时占资源、流量如何迁移、状态能否恢复，以及关键 SLO 是否继续满足。
+
+第15章负责整个集群的 N+1、网络和存储余量；本章只检查指定模型服务副本在这些条件下的资源变化。若新旧版本不能共存，发布流程就需要明确排空或切换窗口及其服务影响。任何余量数字都要绑定故障情景和演练结果，不能用“留一张卡”代替验证。
+
+## 61.11 证据等级：声明、估算和服务测量
+
+容量报告应让读者看清数字来自哪里：
+
+1. **公开声明**：模型卡、配置或产品文档给出的参数、上限与支持范围。
+2. **理论估算**：基于权重格式、张量形状和状态公式得到的下界或近似值。
+3. **单请求测量**：特定模型、硬件、长度和配置下的局部 profile。
+4. **混合负载测量**：目标并发、请求分布和调度下的服务结果。
+5. **故障与发布演练**：在降级、滚动升级和故障场景中验证余量。
+
+后一类证据回答的问题更接近线上服务，但也只对记录过的模型、硬件、引擎和工作负载有效。容量表应保留版本、输入、SLO、测量日期、结果范围和重测触发条件。只要 tokenizer、量化、引擎、硬件、推理预算或请求分布发生实质变化，就要判断既有测量是否仍适用。
+
+## 61.12 Worked example：估算显式 KV 的请求状态
+
+下面使用一个假想架构说明计算步骤，数值只为教学，不代表任何公开模型或部署建议。假设模型有 64 个产生 KV 的注意力层，每层 8 个 KV heads，head dimension 为 128，K/V 使用每元素 2 bytes；请求在当前时刻保留 32,768 个输入 token 和 4,096 个已生成 token。再假定所有这些层都保存完整上下文、无前缀共享、无滑动窗口、无分页取整额外项。
+
+每个保留 token 的显式 KV 字节数为：
+
+```math
+2 \times 64 \times 8 \times 128 \times 2
+= 262{,}144 \text{ bytes}
 ```
 
-预留还要区分正式 KV、临时 speculative state、媒体 buffer 和输出上限。请求取消、超时、worker 失联时必须释放 reservation；否则监控看到的“空闲显存”与调度器可用容量会逐渐分离。
+该请求当前累计保留 36,864 个 token，因此：
 
-## 61.25 N+1、滚动升级和故障半径
+```math
+M_{\mathrm{KV}}
+= 262{,}144 \times 36{,}864
+= 9{,}663{,}676{,}416 \text{ bytes}
+\approx 9.0 \text{ GiB}
+```
 
-在线容量不能只按正常状态规划。N+1 要回答丢失一台 worker 后是否还能满足关键 SLO；滚动升级要回答同时 draining 的 worker 数、cache warm-up、模型加载和流量迁移会占用多少余量。若系统在满载时才开始升级，排队和恢复通常会互相放大。
+两条形状相同且没有共享状态的并发请求，理论 KV 约为 18.0 GiB。实际部署还要用引擎的逐卡布局核对张量并行切分或复制、分页块取整、其他请求状态、运行时 workspace 和 rank 之间的不均匀。这个例子只估算假设下的状态字节数，不能推出 GPU 数量、可承载 QPS 或 SLO。
 
-故障演练应分别注入 worker 丢失、长上下文突发、KV allocator 失败、对象存储不可用、网络分区、模型加载失败和 tokenizer 不兼容。检查的不是“还有没有 200”，而是高风险动作是否被保护、短请求是否有公平份额、状态是否可恢复、p99 是否仍在预算内。
+## 61.13 敏感性分析、练习与面试表达
 
-## 61.26 容量、SLO 和成本要统一分母
+对同一模型至少改变输入长度、输出上限、并发、请求到达波形、KV 精度、prefix reuse、并行配置和故障情景，观察每卡状态预算、抢占、TTFT、TPOT、端到端延迟和可接纳率怎样变化。每次变化都应说明它对应哪一项机制，并用 profile 或混合压测验证；不要在没有服务证据时给出通用 GPU 数或吞吐倍数。
 
-增加预留 GPU 可能降低 p99，却提高空闲成本；缩短 max output 可能提高吞吐，却损害任务成功率；把长请求转异步可能保护交互 SLO，却增加完成时间。比较方案时至少报告：每百万 token 成本、单位成功任务成本、SLO error budget、拒绝/降级率、峰值显存和故障恢复时间。
+**练习：**给定模型配置、单卡可用显存、两类请求的长度分布和 TTFT/TPOT 目标，先用显式 KV 公式估算状态底数，再设计一组混合压测与过载演练。报告哪些结果来自估算，哪些来自测量，并说明长请求进入过载时系统如何排队、降级或拒绝。
 
-如果只用“最大 QPS”作为指标，系统会偏好短请求和容易成功的流量。容量计划应按 workload bucket 报告可接纳率，并明确每个 bucket 在过载时是排队、降级、异步还是拒绝。
+**面试回答顺序：**先界定模型版本、硬件、推理引擎、工作负载和 SLO；再分别核算权重、每卡请求状态和运行时预算；然后测量 prefill、decode 与混合调度；最后用准入、故障演练和成本/质量结果说明容量边界。若候选人只报参数量、显存公式或单一 tokens/s，结论还没有覆盖线上服务。
 
-## 61.27 敏感性分析与实验设计
+## 61.14 本章小结与第62—63章衔接
 
-Frontier model capacity planning 的目标是把模型声明转成可运行的资源和 SLO。权重、active 计算、KV/state、通信、prefill、decode、Agent 工具和故障余量必须一起算；本章公式是容量估算起点，不是部署承诺。
+前沿模型的服务容量由模型权重、请求状态、运行时、工作负载与 SLO 共同决定。公式适合发现漏项和建立初始预算，混合服务测量与故障演练才说明某个版本在特定条件下的实际边界。
 
-容量结论只有在版本、硬件、workload、SLO 和证据等级都写清时才可复用。模型卡是声明，理论公式是估算，单请求 profile 是局部观测，混合压力测试才接近服务结论，N+1 故障演练才能验证余量；价格、吞吐和上下文上限不能脱离日期与条件横向比较。
+第62章继续区分显式 KV、latent cache、滑动窗口与递归 state 的存储机制；第63章把资源消耗、成功率和工具调用放进单位成功任务成本。两章与本章共用模型版本和请求画像，但分别回答状态结构和经济性问题。
 
-## 61.28 从模型卡到容量计划的转换表
+## 研究来源与边界
 
-模型卡给出参数、上下文、精度或最大长度时，容量工程仍要把它们转换成权重、激活、KV/state、通信、队列和故障余量。每个字段都要标记证据等级：声明、理论估算、单请求 profile、混合压测或故障演练。不同等级不能在同一张表里伪装成同样确定的数字。
+- vLLM 稳定版优化文档用于核对 KV cache 的启动测量、内存预算、抢占/重算、chunked prefill 与并行方案的实现取舍：<https://docs.vllm.ai/en/stable/configuration/optimization/>。具体行为随引擎版本、设备后端和配置变化，不能泛化到其他 runtime。
+- Hugging Face Transformers v5.15.0 KV cache 文档用于核对动态/静态缓存、滑动窗口/分块注意力对缓存长度的影响，以及 cache offloading 的显存—吞吐折中：<https://huggingface.co/docs/transformers/v5.15.0/kv_cache>。这是该文档版本的行为说明。
+- DistServe OSDI 2024 论文用于理解 prefill 与 decode 的阶段差异、SLO goodput、阶段干扰及分离部署的资源规划问题：<https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin>。论文性能结果只适用于论文的模型、拓扑、工作负载和实验设置。
+- Red Hat Developer 的分布式推理教学文章提供从单实例走向分布式部署的讲解线索，尤其是先看 TTFT/TPOT 回归、再定位阶段与状态路径：<https://developers.redhat.com/articles/2026/06/26/deploying-distributed-ai-inference-blueprints-troubleshooting>。它用于教学组织，不作为厂商无关的性能基线。
+- Capacity planning 教学文章用于对照“请求分布、SLO、硬件和模型配置共同决定容量”的讲解方式：<https://blog.lo0.es/en/posts/capacity-planning-on-premise-llm-inference/>。其中示例数值不作为本章的生产事实；本章数值例子是独立的假设计算。
 
-## 61.29 敏感性分析比单点估算更有用
-
-对输入长度、输出长度、并发、命中率、reasoning effort、工具轮数、active 参数、dtype 和故障余量分别做上下浮动，观察可接纳 QPS、显存和单位成本如何变化。若只要输出长度增加 20% 就超过 HBM，系统应优先优化路由和预算，而不是把平均吞吐写成容量承诺。
-
-## 61.30 容量计划的验收材料
-
-上线前应有 workload trace、硬件拓扑、版本矩阵、压测结果、p50/p95/p99、N+1 演练、降级路径、扩容时间和成本账。容量结论的有效期也要写明，因为模型、kernel、价格和流量分布都会变化。
-
-## 61.31 小结
-
-Frontier 模型容量规划必须把权重、active compute、KV/state、通信、工具和故障余量放到同一张资源账本中，并绑定 workload、版本、硬件和 SLO。单点 benchmark 只能提供估算入口，混合流量压测、N+1 演练和单位成功成本才决定是否具备上线容量。
+以上资料于 2026-12-02 检索。公开文档用于说明特定版本功能，论文用于解释研究问题和实验结论，教学文章用于辅助组织概念；本章没有跨平台性能比较，也不把模型卡上限当作可承载容量。

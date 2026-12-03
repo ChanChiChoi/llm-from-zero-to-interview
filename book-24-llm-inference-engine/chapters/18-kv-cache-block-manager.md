@@ -10,21 +10,18 @@
 
 ## 18.0 本讲范围与资料
 
-本讲只讲教学版 KV Cache Block Manager。它覆盖 free list、block table、ref count、prefill block 准入、decode 动态扩展、请求结束释放、prefix sharing、copy-on-write 直觉、allocation failure、指标和最小可运行 demo，但不展开 vLLM 真实源码类名、GPU / CPU KV swap、preemption 策略、prefix cache hash 细节、多卡 KV 分布、CUDA kernel、真实调度器参数或生产容量规划。
-
 资料校准口径：
 
 1. vLLM / PagedAttention 论文强调 block-based KV cache 管理是降低 serving 内存浪费和提升吞吐的核心。
 2. vLLM optimization 文档把 KV cache 容量、preemption、`max_num_batched_tokens`、`max_num_seqs`、chunked prefill 和 decode / prefill 平衡作为调优重点，说明 scheduler 必须和 KV block 资源联动。
 3. vLLM prefix caching 文档说明 prefix cache 依赖 block 粒度的匹配与复用；本章讨论引用计数和共享块生命周期直觉，不展开 hash 设计。
-4. 本章 demo 用纯 Python list 和 dict 模拟 block pool、ref count、free list、allocation failure 和 metrics，不等同于真实 vLLM Block Manager 实现。
 
 参考资料：
 
-1. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
-2. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization.html>
-3. vLLM prefix caching：<https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html>
-4. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
+4. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
+5. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization.html>
+6. vLLM prefix caching：<https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html>
+7. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
 
 ## 18.1 为什么需要 Block Manager
 
@@ -102,7 +99,6 @@ block table 是 request 到 KV Cache 物理存储的索引。
 ```python
 import math
 
-
 def num_required_blocks(num_tokens, block_size):
     return math.ceil(num_tokens / block_size)
 ```
@@ -130,25 +126,21 @@ def allocate(self, seq, num_tokens):
 
 这表示：如果 sequence 需要更多 logical blocks，就从 free list 里拿 physical blocks。
 
-用公式写，block size 为 `S`，sequence `i` 当前 token 数为 `T_i`，需要的 block 数为：
+用公式写，block size 为 $S$，sequence $i$ 当前 token 数为 $T_i$，需要的 block 数为：
 
 ```math
 B_i=\left\lceil\frac{T_i}{S}\right\rceil
 ```
 
-如果它当前已有 `H_i` 个 blocks，还需要新增：
+如果它当前已有 $H_i$ 个 blocks，还需要新增：
 
 ```math
 \Delta B_i=\max(0,B_i-H_i)
 ```
 
-设当前 free block 数为 `F_t`，单个请求的准入条件是：
+设当前 free block 数为 $F_t$。单个请求只有在 $\Delta B_i\le F_t$ 时才有足够的空闲 block。
 
-```math
-G_{\mathrm{alloc},i}=\mathbf{1}[\Delta B_i\le F_t]
-```
-
-如果本轮 scheduler 想同时接入 waiting 集合 `W_t`，整体 block 预算约束是：
+如果本轮 scheduler 想同时接入 waiting 集合 $W_t$，整体 block 预算约束是：
 
 ```math
 \sum_{i\in W_t}\Delta B_i \le F_t
@@ -166,13 +158,7 @@ U_{\mathrm{block}}=\frac{N_{\mathrm{used}}}{N_{\mathrm{total}}}
 N_{\mathrm{shared}}=\sum_p \mathbf{1}[c_p>1]
 ```
 
-其中 `c_p` 是 physical block `p` 的引用计数。Block Manager 准入条件可以形式化为：
-
-```math
-G_{\mathrm{bm}}=G_{\mathrm{prefill}}G_{\mathrm{decode}}G_{\mathrm{ref}}G_{\mathrm{free}}G_{\mathrm{admit}}G_{\mathrm{metric}}
-```
-
-这些量让 scheduler 可以在调度前知道“能不能放下”，而不是等 GPU OOM 后再失败。
+其中 $c_p$ 是 physical block $p$ 的引用计数。Block Manager 的正确性要分别检查几个状态关系：prefill 前能否预留所需 blocks；decode 追加状态时能否先取得新 block；共享前缀的引用计数能否避免提前释放；请求结束、失败或取消后能否按所有权释放；调度前是否同时考虑 token 预算与 KV 容量。指标应分别展示已用、空闲、共享和等待释放的 block，便于定位压力，而不是压成一个综合 gate。这样 scheduler 可以在执行前判断容量约束，避免把可预见的资源不足留到 GPU OOM 才发现。
 
 ## 18.5 Prefill 时如何分配
 
@@ -375,179 +361,7 @@ Block Manager 解决的是这些问题的底层资源管理部分。
 
 它让请求的 cache 和 batch 组织解耦：请求持有 block table，scheduler 每轮临时组成 batch，attention kernel 根据 block table 读取 KV。
 
-## 18.15 Block Manager 分配、释放和可运行 demo
-
-下面的 demo 不依赖外部库。它模拟一个最小 Block Manager：
-
-1. 请求 A prefill 6 个 token，block size 为 4，所以先分配 2 个 blocks。
-2. A decode 3 个 token，跨过 block 边界后追加第 3 个 block。
-3. 请求 B 共享 A 的前 2 个 blocks，再为自己的分叉 token 分配新 block。
-4. A finished 后释放非共享 block，shared blocks 仍保留。
-5. 请求 C 复用 A 释放的 block；请求 D 因 free blocks 不足被拒绝。
-
-```python
-from dataclasses import dataclass, field
-from math import ceil
-
-
-@dataclass
-class SequenceState:
-    seq_id: str
-    block_table: list[int] = field(default_factory=list)
-    num_tokens: int = 0
-    status: str = "WAITING"
-
-
-class ToyBlockManager:
-    def __init__(self, num_blocks, block_size):
-        self.block_size = block_size
-        self.free_blocks = list(range(num_blocks))
-        self.ref_count = {block_id: 0 for block_id in range(num_blocks)}
-        self.allocation_failures = 0
-        self.trace = []
-
-    def required_blocks(self, tokens):
-        return ceil(tokens / self.block_size) if tokens > 0 else 0
-
-    def can_allocate(self, additional_blocks):
-        return len(self.free_blocks) >= additional_blocks
-
-    def allocate_block(self):
-        block_id = self.free_blocks.pop(0)
-        self.ref_count[block_id] = 1
-        self.trace.append(("alloc", block_id, "free", len(self.free_blocks)))
-        return block_id
-
-    def allocate_for_tokens(self, seq, target_tokens):
-        needed = self.required_blocks(target_tokens)
-        missing = needed - len(seq.block_table)
-        if missing <= 0:
-            seq.num_tokens = max(seq.num_tokens, target_tokens)
-            return True
-        if not self.can_allocate(missing):
-            self.allocation_failures += 1
-            self.trace.append(("alloc_failed", seq.seq_id, missing, "free", len(self.free_blocks)))
-            return False
-        for _ in range(missing):
-            seq.block_table.append(self.allocate_block())
-        seq.num_tokens = max(seq.num_tokens, target_tokens)
-        seq.status = "DECODING"
-        return True
-
-    def append_token_slot(self, seq):
-        return self.allocate_for_tokens(seq, seq.num_tokens + 1)
-
-    def fork_prefix(self, source, new_seq_id, prefix_tokens):
-        prefix_blocks = self.required_blocks(prefix_tokens)
-        child = SequenceState(new_seq_id, [], prefix_tokens, "DECODING")
-        for block_id in source.block_table[:prefix_blocks]:
-            self.ref_count[block_id] += 1
-            child.block_table.append(block_id)
-            self.trace.append(("retain", block_id, "ref", self.ref_count[block_id]))
-        return child
-
-    def release(self, seq, reason):
-        released = []
-        for block_id in seq.block_table:
-            self.ref_count[block_id] -= 1
-            if self.ref_count[block_id] == 0:
-                self.free_blocks.append(block_id)
-                released.append(block_id)
-        self.trace.append(("release", seq.seq_id, reason, released))
-        seq.block_table = []
-        seq.num_tokens = 0
-        seq.status = reason
-        return released
-
-    def metrics(self, active_sequences):
-        used_blocks = sum(1 for count in self.ref_count.values() if count > 0)
-        shared_blocks = sum(1 for count in self.ref_count.values() if count > 1)
-        return {
-            "free_blocks": len(self.free_blocks),
-            "used_blocks": used_blocks,
-            "shared_blocks": shared_blocks,
-            "allocation_failures": self.allocation_failures,
-            "blocks_per_sequence": {
-                seq.seq_id: len(seq.block_table) for seq in active_sequences
-            },
-        }
-
-
-def run_block_manager_demo():
-    manager = ToyBlockManager(num_blocks=6, block_size=4)
-    seq_a = SequenceState("A")
-    prefill_a = manager.allocate_for_tokens(seq_a, 6)
-    for _ in range(3):
-        manager.append_token_slot(seq_a)
-
-    seq_b = manager.fork_prefix(seq_a, "B", prefix_tokens=8)
-    manager.append_token_slot(seq_b)
-    shared_after_fork = {block: manager.ref_count[block] for block in [0, 1, 2, 3]}
-
-    released_a = manager.release(seq_a, "FINISHED")
-    after_release_a = {block: manager.ref_count[block] for block in [0, 1, 2, 3]}
-
-    seq_c = SequenceState("C")
-    admit_c_before = manager.can_allocate(manager.required_blocks(12))
-    prefill_c = manager.allocate_for_tokens(seq_c, 12)
-    seq_d = SequenceState("D")
-    admit_d_before = manager.can_allocate(manager.required_blocks(4))
-    prefill_d = manager.allocate_for_tokens(seq_d, 4)
-
-    active = [seq for seq in [seq_b, seq_c, seq_d] if seq.block_table]
-    metrics = manager.metrics(active)
-    summary = {
-        "prefill_a": prefill_a,
-        "seq_a_table_before_release": [0, 1, 2],
-        "seq_b_table": seq_b.block_table,
-        "shared_after_fork": shared_after_fork,
-        "released_a": released_a,
-        "after_release_a": after_release_a,
-        "admit_c_before": admit_c_before,
-        "prefill_c": prefill_c,
-        "seq_c_table": seq_c.block_table,
-        "admit_d_before": admit_d_before,
-        "prefill_d": prefill_d,
-        "metrics": metrics,
-    }
-    gates = {
-        "prefill_allocates_blocks": prefill_a
-        and summary["seq_a_table_before_release"] == [0, 1, 2],
-        "decode_extends_on_boundary": seq_b.block_table == [0, 1, 3],
-        "ref_count_shares_prefix": shared_after_fork == {0: 2, 1: 2, 2: 1, 3: 1},
-        "release_keeps_shared_blocks": after_release_a == {0: 1, 1: 1, 2: 0, 3: 1},
-        "freed_blocks_reused": prefill_c and seq_c.block_table == [4, 5, 2],
-        "admission_failure_visible": not admit_d_before
-        and not prefill_d
-        and metrics["allocation_failures"] == 1,
-    }
-    gates["block_manager_gate"] = all(gates.values())
-    return summary, manager.trace[-12:], gates
-
-
-summary, trace_tail, gates = run_block_manager_demo()
-print("block_manager_summary=", summary)
-print("trace_tail=", trace_tail)
-print("block_manager_gates=", gates)
-```
-
-一组稳定输出：
-
-```text
-block_manager_summary= {'prefill_a': True, 'seq_a_table_before_release': [0, 1, 2], 'seq_b_table': [0, 1, 3], 'shared_after_fork': {0: 2, 1: 2, 2: 1, 3: 1}, 'released_a': [2], 'after_release_a': {0: 1, 1: 1, 2: 0, 3: 1}, 'admit_c_before': True, 'prefill_c': True, 'seq_c_table': [4, 5, 2], 'admit_d_before': False, 'prefill_d': False, 'metrics': {'free_blocks': 0, 'used_blocks': 6, 'shared_blocks': 0, 'allocation_failures': 1, 'blocks_per_sequence': {'B': 3, 'C': 3}}}
-trace_tail= [('alloc', 0, 'free', 5), ('alloc', 1, 'free', 4), ('alloc', 2, 'free', 3), ('retain', 0, 'ref', 2), ('retain', 1, 'ref', 2), ('alloc', 3, 'free', 2), ('release', 'A', 'FINISHED', [2]), ('alloc', 4, 'free', 2), ('alloc', 5, 'free', 1), ('alloc', 2, 'free', 0), ('alloc_failed', 'D', 1, 'free', 0)]
-block_manager_gates= {'prefill_allocates_blocks': True, 'decode_extends_on_boundary': True, 'ref_count_shares_prefix': True, 'release_keeps_shared_blocks': True, 'freed_blocks_reused': True, 'admission_failure_visible': True, 'block_manager_gate': True}
-```
-
-这个 demo 的关键证据：
-
-1. prefill A 的 6 个 token 先分配 blocks `[0,1]`，decode 跨过边界后扩展到 `[0,1,2]`。
-2. B 共享 A 的前两个 blocks，`ref_count` 变成 `{0:2,1:2}`，然后 B 自己分配分叉 block `3`。
-3. 释放 A 只释放非共享 block `2`，共享 blocks `0` 和 `1` 仍然保留。
-4. C 随后复用释放出来的 block `2`。
-5. D 因 free blocks 不足分配失败，`allocation_failures=1`，说明 scheduler 应在调度前查询 block manager。
-
-## 18.16 常见误区
+## 18.15 常见误区
 
 误区一：Block Manager 只是一个 free list。
 
@@ -569,7 +383,7 @@ block 池有自己的管理粒度和预算，可能出现 free blocks 不足或�
 
 scheduler 必须知道 block 资源，否则无法做可靠 admission control。
 
-## 18.17 面试追问
+## 18.16 面试追问
 
 1. KV Cache Block Manager 负责什么？
 2. block table 的作用是什么？
@@ -587,7 +401,7 @@ scheduler 必须知道 block 资源，否则无法做可靠 admission control。
 3. 然后讲分配、扩展、释放和 ref_count。
 4. 最后说明它支撑 PagedAttention、continuous batching、prefix sharing 和 admission control。
 
-## 18.18 小练习
+## 18.17 小练习
 
 1. 实现一个只有 `allocate` 和 `free` 的 BlockManager。
 2. 假设 block size 为 16，prompt 1000 tokens，需要多少 blocks？
@@ -595,7 +409,7 @@ scheduler 必须知道 block 资源，否则无法做可靠 admission control。
 4. 模拟两个请求共享前三个 blocks，并用 ref_count 管理释放。
 5. 设计 5 个 block manager 指标，用于排查线上 OOM。
 
-## 18.19 本章小结
+## 18.18 本章小结
 
 本章讲清了 KV Cache Block Manager。
 

@@ -18,15 +18,13 @@
 4. vLLM metrics 文档对 GPU / CPU KV cache usage、prefix cache hit rate、preemption 和 request queue / running / waiting 指标的观测口径。
 5. vLLM Hybrid KV Cache Manager 文档对 full attention、sliding window attention、state space layer 等混合 cache 类型、KV cache group、page size 和统一管理接口的说明。
 
-本章讨论 vLLM-like memory management 的教学抽象，不绑定某个 vLLM 版本的真实源码类名、CUDA kernel、真实内存分配器、swap 实现、KV connector、分布式 KV transfer、生产参数全集或具体 GPU 型号。本章 demo 用纯 Python list / dict 模拟 block pool、free queue、prefix cache、ref count、eviction、preemption 和 metrics，不等同于真实 vLLM runtime。
-
 参考资料：
 
-1. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
-2. vLLM prefix caching design：<https://docs.vllm.ai/en/latest/design/prefix_caching/>
-3. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization/>
-4. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics/>
-5. vLLM Hybrid KV Cache Manager：<https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/>
+6. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
+7. vLLM prefix caching design：<https://docs.vllm.ai/en/latest/design/prefix_caching/>
+8. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization/>
+9. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics/>
+10. vLLM Hybrid KV Cache Manager：<https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/>
 
 ## 21.1 本章目标
 
@@ -64,17 +62,17 @@ KV Cache 则完全不同。它随请求数、prompt 长度、生成长度动态�
 
 可以把单个 worker 的 GPU memory 粗略拆成：
 
-$$
+```math
 M_{\mathrm{gpu}}=M_{\mathrm{weight}}+M_{\mathrm{kv}}+M_{\mathrm{work}}+M_{\mathrm{graph}}+M_{\mathrm{sample}}+M_{\mathrm{adapter}}+M_{\mathrm{reserved}}
-$$
+```
 
-其中 `M_{\mathrm{kv}}` 是最动态的一项。对普通 decoder-only full attention 模型，KV Cache 可以粗略估算为：
+其中 $M_{\mathrm{kv}}$ 是最动态的一项。对普通 decoder-only full attention 模型，KV Cache 可以粗略估算为：
 
-$$
+```math
 M_{\mathrm{kv}}=2L H_{\mathrm{kv}}D_h b\sum_i T_i
-$$
+```
 
-这里 `L` 是层数，`H_{\mathrm{kv}}` 是 KV heads，`D_h` 是 head dim，`b` 是单个元素字节数，`\sum_i T_i` 是所有 active 请求持有的 KV tokens 总数。
+这里 $L$ 是层数，$H_{\mathrm{kv}}$ 是 KV heads，$D_h$ 是 head dim，$b$ 是单个元素字节数，$\sum_i T_i$ 是所有 active 请求持有的 KV tokens 总数。
 
 ## 21.3 KV Cache 为什么是核心难点
 
@@ -151,7 +149,6 @@ class KVCacheBlock:
         self.prev_free_block = None
         self.next_free_block = None
 
-
 class KVCacheManager:
     def __init__(self, num_blocks):
         self.blocks = [KVCacheBlock(i) for i in range(num_blocks)]
@@ -206,23 +203,23 @@ block size 小：
 2. 细粒度释放更灵活。
 3. 但 block table 更长，管理和 kernel metadata 开销更大。
 
-如果 block size 是 `S`，单个 token 的单层 KV 字节数是 `2H_{\mathrm{kv}}D_hb`，则普通 full attention 的单个 block page size 可以写成：
+如果 block size 是 $S$，单个 token 的单层 KV 字节数是 `2H_{\mathrm{kv}}D_hb`，则普通 full attention 的单个 block page size 可以写成：
 
-$$
+```math
 P_{\mathrm{page}}=S\cdot L\cdot 2H_{\mathrm{kv}}D_hb
-$$
+```
 
-请求 `i` 持有 `T_i` 个 KV tokens 时，需要的 block 数是：
+请求 $i$ 持有 $T_i$ 个 KV tokens 时，需要的 block 数是：
 
-$$
+```math
 B_i=\left\lceil\frac{T_i}{S}\right\rceil
-$$
+```
 
 最后一个 block 的内部浪费 tokens 是：
 
-$$
+```math
 R_i=SB_i-T_i
-$$
+```
 
 ## 21.7 Prefix cache 如何嵌入 memory management
 
@@ -260,17 +257,17 @@ prefix B + block X
 
 所以 prefix cache 本质是 memory management 和 correctness 的结合：既要复用显存中的 KV blocks，又不能错误复用不同上下文下的 KV。
 
-可以把第 `j` 个 full block 的 hash 抽象成：
+可以把第 $j$ 个 full block 的 hash 抽象成：
 
-$$
+```math
 h_j=H(h_{j-1},X_j,E_j)
-$$
+```
 
-其中 `h_{j-1}` 是 parent hash，`X_j` 是本 block tokens，`E_j` 是 LoRA id、多模态 hash、cache salt、租户隔离信息等 extra hashes。prefix cache 命中率可以写成：
+其中 $h_{j-1}$ 是 parent hash，$X_j$ 是本 block tokens，$E_j$ 是 LoRA id、多模态 hash、cache salt、租户隔离信息等 extra hashes。prefix cache 命中率可以写成：
 
-$$
+```math
 R_{\mathrm{hit}}=\frac{N_{\mathrm{hit}}}{N_{\mathrm{lookup}}}
-$$
+```
 
 ## 21.8 Free queue 和 LRU eviction
 
@@ -312,15 +309,15 @@ def allocate_one_block():
 
 用集合表示，active blocks、cached blocks 和 free blocks 不是互斥的。一个 block 可以同时属于 cached 与 free：
 
-$$
+```math
 N_{\mathrm{cachedfree}}=|\mathcal{C}\cap\mathcal{F}|
-$$
+```
 
 真正的可分配容量由 free blocks 决定：
 
-$$
+```math
 F_t=|\mathcal{F}_t|
-$$
+```
 
 但 prefix cache 的可复用机会由 cached blocks 和 hash 命中决定。
 
@@ -355,11 +352,11 @@ ref count 是 prefix sharing 的底层安全机制。
 
 共享 block 数可以写成：
 
-$$
+```math
 N_{\mathrm{shared}}=\sum_{p}\mathbf{1}[c_p>1]
-$$
+```
 
-其中 `c_p` 是 physical block `p` 的引用计数。
+其中 $c_p$ 是 physical block $p$ 的引用计数。
 
 ## 21.10 Preemption 和 recompute
 
@@ -395,17 +392,13 @@ Recompute 的意思是：释放某个请求的 KV Cache，让它暂时退出运�
 Preemption 是 memory pressure 下的保护机制，不是性能优化本身。它保证系统能继续运行，但频繁 preemption 通常说明 KV cache budget 或并发参数设置不合理。
 ```
 
-可以把抢占触发条件写成：
+当本轮新增 block 需求 $\Delta B_{\tau}$ 大于当前 free blocks $F_{\tau}$ 时，scheduler 面临容量不足。它可以等待、延后或拒绝新工作，也可以依据策略抢占、swap/offload 或 recompute；这些动作有不同的状态、延迟与带宽成本。
 
-$$
-G_{\mathrm{need\_preempt},\tau}=\mathbf{1}[\Delta B_{\tau}>F_{\tau}]
-$$
+抢占率可以用：
 
-如果本轮新增 block 需求 `\Delta B_{\tau}` 大于 free blocks `F_{\tau}`，scheduler 要么等待 / 拒绝，要么抢占、swap/offload 或 recompute。抢占率可以用：
-
-$$
+```math
 R_{\mathrm{preempt}}=\frac{N_{\mathrm{preempt}}}{N_{\mathrm{scheduled}}}
-$$
+```
 
 ## 21.11 Swap、offload 和多级 KV Cache
 
@@ -643,253 +636,7 @@ vLLM 用 PagedAttention 的思想把 KV Cache 切成固定大小的 physical blo
 当 KV cache 空间不足时，系统可以让请求等待、触发 preemption、recompute 或 offload。调优上，gpu_memory_utilization、max_num_seqs、max_num_batched_tokens、TP/PP 都会影响留给 KV cache 的空间和并发能力。对于 sliding window、Mamba 等混合架构，还需要 Hybrid KV Cache Manager 按不同层的 cache 需求分组管理。
 ```
 
-## 21.19 Memory management 公式、prefix cache 和可运行 demo
-
-把本章的 memory management 验收合成一个教学版验收条件：
-
-$$
-G_{\mathrm{mem}}=G_{\mathrm{pool}}G_{\mathrm{prefix}}G_{\mathrm{ref}}G_{\mathrm{free}}G_{\mathrm{evict}}G_{\mathrm{preempt}}G_{\mathrm{cleanup}}G_{\mathrm{metric}}
-$$
-
-其中：
-
-1. `G_{\mathrm{pool}}`：block pool、free queue、request block table 初始化正确。
-2. `G_{\mathrm{prefix}}`：相同 prefix 且 extra hashes 相同的 full blocks 能命中 prefix cache。
-3. `G_{\mathrm{ref}}`：共享 blocks 有正确 ref count，不会被提前释放。
-4. `G_{\mathrm{free}}`：finished 请求释放后，cached-but-free blocks 能被观测。
-5. `G_{\mathrm{evict}}`：分配新 block 时能从 prefix cache 中淘汰 cached free block。
-6. `G_{\mathrm{preempt}}`：KV 空间不足时能触发 preemption / recompute 证据。
-7. `G_{\mathrm{cleanup}}`：所有请求结束后 active KV blocks 回到 0。
-8. `G_{\mathrm{metric}}`：prefix hit、eviction、preemption、free blocks、max used blocks 都可复盘。
-
-下面这个 0 依赖 demo 模拟 6 个 KV blocks、block size 为 4 的 toy memory manager。请求 A 写入两个 full prefix blocks 和一个 partial block；请求 B 复用 A 的两个 full prefix blocks；释放 A 后共享 block 不能被提前回收；请求 C 使用不同 extra hash，因此不能复用；请求 D 因 free blocks 不足触发 C 的 preemption / recompute，并在分配时淘汰一个 cached free block。
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass
-class KVBlock:
-    block_id: int
-    ref_cnt: int = 0
-    block_hash: tuple = None
-
-
-class ToyKVMemoryManager:
-    def __init__(self, total_blocks, block_size):
-        self.block_size = block_size
-        self.blocks = [KVBlock(i) for i in range(total_blocks)]
-        self.free_queue = list(range(total_blocks))
-        self.request_blocks = {}
-        self.cached_blocks = {}
-        self.trace = []
-        self.prefix_lookups = 0
-        self.prefix_hits = 0
-        self.eviction_count = 0
-        self.allocation_failures = 0
-        self.preemption_count = 0
-        self.recompute_count = 0
-        self.max_used_blocks = 0
-
-    def used_count(self):
-        return len(self.blocks) - len(self.free_queue)
-
-    def remember_peak(self):
-        self.max_used_blocks = max(self.max_used_blocks, self.used_count())
-
-    def block_hash(self, parent_hash, tokens, extra_hash):
-        return (parent_hash, tuple(tokens), extra_hash)
-
-    def chunks(self, tokens):
-        step = self.block_size
-        return [tokens[start:start + step] for start in range(0, len(tokens), step)]
-
-    def _remove_from_free(self, block_id):
-        if block_id in self.free_queue:
-            self.free_queue.remove(block_id)
-
-    def _take_free_block(self, reason):
-        if not self.free_queue:
-            return None
-        block_id = self.free_queue.pop(0)
-        block = self.blocks[block_id]
-        if block.block_hash is not None and self.cached_blocks.get(block.block_hash) == block_id:
-            self.cached_blocks.pop(block.block_hash)
-            self.eviction_count += 1
-            self.trace.append(f"evict_cached_block:{block_id}:{reason}")
-        block.block_hash = None
-        block.ref_cnt = 0
-        return block
-
-    def needed_new_blocks(self, tokens, extra_hash):
-        needed = 0
-        parent_hash = None
-        for chunk in self.chunks(tokens):
-            if len(chunk) == self.block_size:
-                h = self.block_hash(parent_hash, chunk, extra_hash)
-                if h not in self.cached_blocks:
-                    needed += 1
-                parent_hash = h
-            else:
-                needed += 1
-        return needed
-
-    def can_allocate_prompt(self, tokens, extra_hash):
-        return self.needed_new_blocks(tokens, extra_hash) <= len(self.free_queue)
-
-    def allocate_prompt(self, request_id, tokens, extra_hash):
-        if not self.can_allocate_prompt(tokens, extra_hash):
-            self.allocation_failures += 1
-            self.trace.append(f"allocation_wait:{request_id}")
-            return False
-
-        table = []
-        parent_hash = None
-        for chunk in self.chunks(tokens):
-            if len(chunk) == self.block_size:
-                h = self.block_hash(parent_hash, chunk, extra_hash)
-                self.prefix_lookups += 1
-                if h in self.cached_blocks:
-                    block_id = self.cached_blocks[h]
-                    block = self.blocks[block_id]
-                    self._remove_from_free(block_id)
-                    block.ref_cnt += 1
-                    self.prefix_hits += 1
-                    table.append(block_id)
-                    self.trace.append(f"reuse_prefix:{request_id}:block{block_id}")
-                else:
-                    block = self._take_free_block(f"allocate:{request_id}")
-                    block.ref_cnt = 1
-                    block.block_hash = h
-                    self.cached_blocks[h] = block.block_id
-                    table.append(block.block_id)
-                    self.trace.append(f"allocate_full:{request_id}:block{block.block_id}")
-                parent_hash = h
-            else:
-                block = self._take_free_block(f"allocate_partial:{request_id}")
-                block.ref_cnt = 1
-                table.append(block.block_id)
-                self.trace.append(f"allocate_partial:{request_id}:block{block.block_id}")
-
-        self.request_blocks[request_id] = table
-        self.remember_peak()
-        return True
-
-    def release_request(self, request_id):
-        released = []
-        for block_id in self.request_blocks.pop(request_id, []):
-            block = self.blocks[block_id]
-            block.ref_cnt -= 1
-            if block.ref_cnt == 0:
-                if block_id not in self.free_queue:
-                    self.free_queue.append(block_id)
-                released.append(block_id)
-        self.trace.append(f"release:{request_id}:{released}")
-        return released
-
-    def preempt_for_recompute(self, request_id):
-        self.preemption_count += 1
-        self.recompute_count += 1
-        released = self.release_request(request_id)
-        self.trace.append(f"preempt_recompute:{request_id}:{released}")
-        return released
-
-    def cached_free_blocks(self):
-        return sorted(
-            block.block_id
-            for block in self.blocks
-            if block.ref_cnt == 0 and block.block_hash is not None and block.block_id in self.free_queue
-        )
-
-    def ref_counts(self, block_ids):
-        return {block_id: self.blocks[block_id].ref_cnt for block_id in block_ids}
-
-    def prefix_hit_rate(self):
-        if self.prefix_lookups == 0:
-            return 0.0
-        return round(self.prefix_hits / self.prefix_lookups, 3)
-
-    def metrics(self):
-        return {
-            "total_blocks": len(self.blocks),
-            "free_blocks": len(self.free_queue),
-            "used_blocks": self.used_count(),
-            "cached_free_blocks": len(self.cached_free_blocks()),
-            "prefix_lookups": self.prefix_lookups,
-            "prefix_hits": self.prefix_hits,
-            "prefix_hit_rate": self.prefix_hit_rate(),
-            "eviction_count": self.eviction_count,
-            "allocation_failures": self.allocation_failures,
-            "preemption_count": self.preemption_count,
-            "recompute_count": self.recompute_count,
-            "max_used_blocks": self.max_used_blocks,
-        }
-
-
-manager = ToyKVMemoryManager(total_blocks=6, block_size=4)
-extra_prod = ("tenant", "prod", "lora:none")
-extra_isolated = ("tenant", "isolated", "lora:none")
-
-manager.allocate_prompt("A", [1, 2, 3, 4, 5, 6, 7, 8, 9], extra_prod)
-a_table = list(manager.request_blocks["A"])
-
-manager.allocate_prompt("B", [1, 2, 3, 4, 5, 6, 7, 8, 20, 21], extra_prod)
-b_table = list(manager.request_blocks["B"])
-shared_after_b = manager.ref_counts(b_table[:2])
-
-manager.release_request("A")
-after_release_a = manager.ref_counts(b_table[:2])
-
-manager.allocate_prompt("C", [1, 2, 3, 4], extra_isolated)
-c_table = list(manager.request_blocks["C"])
-
-d_tokens = [30, 31, 32, 33, 34, 35, 36, 37, 38]
-if not manager.can_allocate_prompt(d_tokens, extra_prod):
-    manager.allocation_failures += 1
-    manager.preempt_for_recompute("C")
-manager.allocate_prompt("D", d_tokens, extra_prod)
-d_table = list(manager.request_blocks["D"])
-
-manager.release_request("B")
-manager.release_request("D")
-
-summary = {
-    "a_table": a_table,
-    "b_table_reused_prefix": b_table,
-    "shared_ref_counts_after_b": shared_after_b,
-    "ref_counts_after_release_a": after_release_a,
-    "c_table_different_extra_hash": c_table,
-    "d_table_after_preemption": d_table,
-    "cached_free_blocks": manager.cached_free_blocks(),
-    "metrics": manager.metrics(),
-    "trace_tail": manager.trace[-8:],
-}
-
-gates = {
-    "block_pool_initialized": manager.metrics()["total_blocks"] == 6,
-    "prefix_cache_reused": b_table[:2] == a_table[:2] and manager.prefix_hits == 2,
-    "ref_count_shared": all(count == 2 for count in shared_after_b.values()),
-    "cached_free_visible": len(manager.cached_free_blocks()) >= 3,
-    "lru_eviction_visible": manager.eviction_count == 1,
-    "preemption_recompute_visible": manager.preemption_count == 1 and manager.recompute_count == 1,
-    "cleanup_restores_free": manager.used_count() == 0 and manager.metrics()["free_blocks"] == 6,
-    "metrics_ready": manager.prefix_hit_rate() > 0 and manager.max_used_blocks == 6,
-}
-gates["memory_management_gate"] = all(gates.values())
-
-print("memory_management_summary=", summary)
-print("memory_management_gates=", gates)
-```
-
-这份输出应当体现：
-
-1. B 的前两个 blocks 复用了 A 的 prefix blocks，且 ref count 一度为 2。
-2. A 释放后，共享 blocks 的 ref count 仍为 1，不会提前回到可覆盖状态。
-3. C 使用不同 extra hash，即使 tokens 相同也不会复用 A/B 的 prefix block。
-4. D 触发一次 preemption / recompute，并在分配过程中淘汰一个 cached free block。
-5. 所有请求释放后 `used_blocks=0`，`free_blocks=6`，且仍能看到 cached-but-free blocks。
-
-## 21.20 小练习
+## 21.19 小练习
 
 1. 假设 block size 为 16，一个 prompt 有 4096 tokens，需要多少 KV blocks？如果并发 32 个这样的请求，至少需要多少 blocks？
 2. 画出 block pool、free queue、cached blocks、request block table 之间的关系。
@@ -898,7 +645,7 @@ print("memory_management_gates=", gates)
 5. 观察一个线上 OOM case，列出你会检查的 8 个 memory metrics。
 6. 比较 preemption recompute 和 CPU swap 的优缺点。
 
-## 21.21 本章总结
+## 21.20 本章总结
 
 vLLM memory management 的核心是 KV Cache block 化。
 

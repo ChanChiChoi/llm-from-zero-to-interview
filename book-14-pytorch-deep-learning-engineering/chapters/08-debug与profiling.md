@@ -39,71 +39,24 @@
 
 排查不是“把所有检查都打开”，而是为一个可证伪的假设收集最小证据。例如“loss 不下降”至少可能来自标签错位、loss 没连到参数、学习率不合适或验证口径错误；每一次实验都应只改变一个因素，并记录样本、随机种子、配置和结果。修复后还要用原始最小复现和一个回归 batch 重跑，确认问题消失且没有引入新问题。
 
-### 8.1.1 关键公式与 debug/profiling 速查
+### 8.1.1 从一个 batch 沿训练路径找第一个异常
 
-第一，调试一个 tensor 时不要只看数值，还要看元信息：
+假设你接手一个 causal LM 训练任务：loss 偶尔变成 NaN，训练速度也比上周慢。先固定一条有问题的样本和一次训练配置，沿着数据进入模型、生成 logits、计算 loss、反向传播和参数更新的顺序检查。下面用词表大小为 6 的玩具例子说明“每一步看什么、结果能说明什么”；这些小数字方便手算，真实任务只需沿用同一排查顺序。
 
-~~~math
-m(X)=(\mathrm{shape}(X),\mathrm{dtype}(X),\mathrm{device}(X),\mathrm{requires\_grad}(X),\mathrm{stride}(X))
-~~~
+原始输入是 `[2, 5, 3, 0]`，其中 `0` 是 padding；labels 与输入对齐，padding 位置设为 `-100`，即 `[2, 5, 3, -100]`。模型的 logits 形状应是 `[1, 4, 6]`。causal LM 预测下一个 token，所以计算 loss 前会丢弃最后一个 logits 位置，并把 labels 向前移一格。此时目标是 `[5, 3, -100]`：前三个位置参与形状对齐，只有前两个是真正有效的监督目标。
 
-shape / dtype / device 错误往往比模型结构错误更常见。
+| 检查位置 | 这次固定样本应看到什么 | 结果异常时先查什么 |
+| --- | --- | --- |
+| collate 后 | `input_ids` 和 `labels` 都是 `[1, 4]`；类别 id 在词表范围内，padding label 为 `-100` | 数据读取、padding、collate、tokenizer 版本 |
+| 模型输出 | logits 是 `[1, 4, 6]`，数值有限 | 模型输入契约、mask、最早出现非有限值的层 |
+| loss 对齐 | shift 后 logits 为 `[1, 3, 6]`、labels 为 `[1, 3]`；有效目标数为 2 | shift 方向、ignore mask、loss 分母 |
+| backward | loss 是有限标量；检查目标参数的梯度是 `None`、全 0、非有限还是正常 | `detach`、未参与的分支、mask、数值稳定和梯度尺度 |
+| optimizer step | 先确认参数在 optimizer 中，再比较一步前后的参数值 | param groups、冻结状态、step 顺序、GradScaler 是否跳过更新 |
+| 时间与显存 | 正确性通过后，用同一批次和同一统计窗口测时间、峰值及迭代末 allocated | 先分开数据等待、拷贝和模型计算，再决定是否需要 profiler |
 
-第二，causal LM loss 展平前后必须满足：
+这条轨迹也说明了为什么“shape 能对上”不等于训练语义正确：shift 后 logits 和 labels 都有 3 个位置，但真正参加 loss 的目标只有 2 个。若把 padding 也计入分母，或者标签错移一格，程序可能照常运行，只是优化了错误的目标。先用样本值和有效目标数检查语义，再看 loss 标量。
 
-~~~math
-N_{\mathrm{logit}} = B(T-1),\qquad N_{\mathrm{label}} = B(T-1)
-~~~
-
-也就是 `shift_logits.reshape(-1, V)` 的第 0 维必须和 `shift_labels.reshape(-1)` 的长度一致。
-
-第三，非有限值检查可以抽象为：
-
-~~~math
-I_{\mathrm{finite}}(X)=\prod_i I(|x_i|<\infty)
-~~~
-
-如果 logits、loss、grad 或参数中任一关键张量 `I_finite=0`，应先定位非有限值第一次出现的位置，再调学习率或改模型。
-
-第四，梯度检查常看每个参数的梯度范数：
-
-~~~math
-G_l=\|\nabla_{\theta_l} L\|_2
-~~~
-
-`G_l=None`、`G_l=0`、`G_l` 非有限或异常大，分别对应断图、无信号、数值错误或梯度爆炸等不同问题。
-
-第五，OOM 要区分峰值过高和持续增长：
-
-~~~math
-\Delta M_t=M_t-M_{t-1}
-~~~
-
-如果每步结束后 `M_t` 持续上升，常见原因是保存了带计算图的 tensor、验证没关梯度或评估缓存过多输出；如果只有峰值超限，常见方向是 batch、sequence length、activation、optimizer state 和临时 workspace。
-
-第六，训练吞吐要先约定分子。若目标是衡量实际参与监督的 token，可以写成：
-
-~~~math
-R_{\mathrm{valid\ token/s}}=\frac{N_{\mathrm{valid\ target}}}{t_{\mathrm{step}}}
-~~~
-
-其中 `N_valid_target` 是经过 causal shift 和 ignore mask 后实际参与 loss 的目标数，`t_step` 是同一统计窗口的墙钟时间。若只想报 padded token/s，可另用 `B×T/t_step`，但不要把它称为有效 token/s。优化前要先区分数据加载、拷贝、forward、backward、optimizer 和通信分别占多少。
-
-第七，CUDA 计时需要同步：
-
-~~~math
-t_{\mathrm{cuda}}=t_{\mathrm{end\ after\ sync}}-t_{\mathrm{start\ after\ sync}}
-~~~
-
-因为 CUDA kernel 默认异步执行，不同步时 Python 侧计时可能只测到 launch 开销。
-
-第八，profiler 可按算子汇总 self time 和调用次数；CUDA 的峰值显存要另按同一观测窗口取 high-water mark：
-
-~~~math
-T^{\mathrm{self}}_{k}=\sum_{j=1}^{n_k}t^{\mathrm{self}}_{k,j},\qquad M_{\mathrm{peak}}=\max_{t\in[t_0,t_1]}M_{\mathrm{allocated}}(t)
-~~~
-
-其中 `k` 是某个算子 key，`n_k` 是该 key 在 trace 中的调用数。不同算子的 CUDA 时间可能重叠，`key_averages()` 的行也可能显示 inclusive total；不能把所有行相加当作 step 墙钟时间。真正要看的是瓶颈归因：DataLoader、CPU-GPU copy、forward、backward、optimizer、通信，还是少数高频小算子。若要判断峰值显存，应在目标区间前重置 peak、执行同一批工作并同步后读取；profiler 的 allocation 事件不是显存峰值的替代品。
+实际排查时只打开当前假设需要的检查。若异常先出现在 forward，就暂时不用 profiler；若 loss 有限但参数不变，先看梯度和 optimizer；若训练结果正确但变慢，再把 DataLoader 等待和模型 step 分开计时。Profiler、hook 和逐张量 finite 检查都可能增加开销或改变现场，所以定位到原因后，应关闭这些工具，再用原始最小复现回归一次。
 
 ## 8.2 打印 tensor 元信息
 
@@ -198,7 +151,13 @@ loss = torch.nn.functional.cross_entropy(
 
 把一个小 batch 的 shape contract 手算一遍，能分清“张量长度匹配”和“监督语义匹配”。取 `B=1`、`T=4`、词表大小 `V=6`，输入和原始 labels 都是 `[2,5,3,0]`，其中最后一个 label 是 padding，改为 `-100`。logits 形状是 `[1,4,6]`；丢弃最后一个预测位置后，`shift_logits` 是 `[1,3,6]`；labels 向左移一位后得到 `[5,3,-100]`，形状 `[1,3]`。展平以后 logits 是 `[3,6]`，labels 是 `[3]`，因此行数相同，但只有前两个位置参加 loss，第三个是忽略项。
 
-再检查 loss 的分母：假设前两行 softmax 对各自目标类别的概率分别为 `0.5` 和 `0.25`，交叉熵是 `-ln(0.5)=0.6931` 与 `-ln(0.25)=1.3863`；`-100` 位置不计入均值，最终是 `(0.6931+1.3863)/2=1.0397`。如果误把输入长度 4 当目标数，或把 padding 位置也纳入分母，算出来的标量会偏小；shape 全部能广播并不能证明 label 对齐正确。
+再检查 loss 的分母。假设前两个有效位置上，模型给正确目标的概率分别为 0.5 和 0.25。对应交叉熵的手算过程是：
+
+~~~math
+-\ln(0.5)=0.6931,\quad -\ln(0.25)=1.3863,\quad (0.6931+1.3863)/2=1.0397
+~~~
+
+`-100` 位置不计入均值。如果误把输入长度 4 当目标数，或把 padding 位置也纳入分母，loss 就会偏小；shape 全部能广播并不能证明 label 对齐正确。
 
 不要长期在生产 forward 中打印全部张量。更可维护的做法是把 shape contract 写成断言，并在最小复现中打开：
 
@@ -435,9 +394,7 @@ for name, param in model.named_parameters():
 4. loss scale 或混合精度异常。
 5. 需要梯度裁剪。
 
-可用一个两参数梯度向量校准范数的含义：若 `grad=[3,4]`，二范数是 `sqrt(3²+4²)=5`；这不是“参数变化量”，而是当前 loss 对该参数块的局部敏感度。`None` 表示当前反向没有为该参数生成 `.grad`，全零表示 `.grad` 存在但这一批给出的信号为零；两种情况都要再查该参数是否在 optimizer 的 param groups、是否被冻结以及本轮 optimizer step 是否真的执行。只看整体 loss 有限或梯度范数非零，无法证明每个目标参数都被更新。
-
-还应把“梯度为 `None`”和“梯度为全 0”分开记录。前者通常说明参数没有参与当前计算图，后者可能是有效的零梯度，也可能是 mask、饱和或数值下溢。检查完梯度后再比较 optimizer step 前后的参数差异：有梯度不代表参数一定会变，参数组、冻结状态、学习率和 GradScaler 是否跳过 step 都会影响更新。
+可用一个两参数梯度向量校准范数的含义：用 $(3,4)$ 作为梯度向量时，二范数计算结果是 $5$ 这个数值。这不是“参数变化量”，而是当前 loss 对该参数块的局部敏感度。`None` 表示当前反向没有为该参数生成 `.grad`；全零表示 `.grad` 存在，但这一批给出的信号为零。前者常见于参数没有进入当前计算图，后者也可能来自有效的零梯度、mask、饱和或数值下溢。检查完梯度后，再确认参数是否在 optimizer 的 param groups、是否被冻结、本轮 `optimizer.step()` 是否执行，并比较一步前后的参数值。有梯度不保证参数一定会变；参数组、学习率和 GradScaler 是否跳过更新都会影响结果。
 
 ## 8.9 hook 调试中间激活
 
@@ -493,27 +450,11 @@ if torch.cuda.is_available():
 > 代码片段，静态审阅，未运行；按本节上下文和输入约定使用，目标 API 为 PyTorch 2.15。
 
 
-常见原因：
+先固定同一批数据和同一组 shape，再记录三个不同的数：当前分配量 `allocated`、缓存分配器管理的总量 `reserved`、本次测量窗口的峰值 `peak`。若每步结束时 `allocated` 都上升，先查带计算图的引用、验证阶段的梯度记录和评估缓存；若 `allocated` 稳定而 `reserved` 较高，先不要把缓存误判成泄漏；若只有长序列 batch 把峰值顶满，再核对长度分布、padding、attention 中间量和临时 workspace。`torch.cuda.empty_cache()` 只能释放未被 tensor 占用的缓存块，不能释放仍被引用的 tensor，也不会凭空增加 PyTorch 可用的 tensor 空间。固定数据顺序很重要，否则某次刚好抽到更长序列，会让比较失去意义。
 
-1. batch size 太大。
-2. sequence length 太长。
-3. 没开混合精度。
-4. 没开 activation checkpointing。
-5. 保存了带图 tensor。
-6. 验证时没关梯度。
-7. DataLoader 或评估代码缓存过多输出。
+证据指向“单步峰值确实太高”后，再逐个尝试减小 micro-batch、限制序列长度、关闭不需要的 hidden states / attentions，或启用 AMP、activation checkpointing。每次只改一项，并用同一批次重测峰值、吞吐和有效 token 数；否则省下显存的同时可能也改变了训练工作量。常见根因包括 batch 或序列过大、保留带图 tensor、验证时仍记录梯度以及评估代码缓存了过多输出。
 
-排查顺序：
-
-1. 减小 batch size。
-2. 减小 sequence length。
-3. 关掉额外输出，例如 hidden states 和 attentions。
-4. 检查是否保存了 loss、logits、activation tensor。
-5. 开启 AMP 和 checkpointing。
-
-把 OOM 报告中的三个时刻分开：当前分配量 `allocated`、allocator 保留量 `reserved` 和历史峰值 `peak`。若 `allocated` 在每个 iteration 结束后上升，优先查计算图引用；若 `allocated` 稳定但 `reserved` 较高，可能只是缓存；若只在某个长序列 batch 突然峰值超限，优先查样本长度、padding、attention 中间量和临时 workspace。每次实验都应固定数据顺序，否则不同长度 batch 可能让结论失真。
-
-用张量元素数估一个显存下界，能先判断是不是尺寸账本问题。一个 FP32 logits tensor 若形状为 `[B=4,T=2048,V=32000]`，含 `4×2048×32000=262,144,000` 个元素，每个 4 bytes，占 `1,048,576,000` bytes，约 `0.977 GiB`。若代码把 10 个带图 logits 留在 list 中，仅这些输出张量就约 `9.77 GiB`，还没算 Autograd 保存的中间激活和 allocator 开销。若只要记标量，应存 `loss.detach().item()`；若需复用完整预测，应先明确是否可以移到 CPU、降采样或只保留评估窗口。这个算术预算不等于 CUDA 峰值，但能快速指出“缓存对象本身已太大”。
+用张量元素数估一个显存下界，能先判断是不是尺寸账本问题。一个 FP32 logits tensor 若形状为 `[B=4,T=2048,V=32000]`，共有 $4\times2048\times32000=262{,}144{,}000$ 个元素。每个 FP32 元素占 4 bytes，因此该 tensor 占 $262{,}144{,}000\times4=1{,}048{,}576{,}000$ bytes，约 0.977 GiB。若代码把 10 个带图 logits 留在 list 中，仅这些输出张量就约 9.77 GiB，还没算 Autograd 保存的中间激活和 allocator 开销。若只要记标量，应存 `loss.detach().item()`；若需复用完整预测，应先明确是否可以移到 CPU、降采样或只保留评估窗口。这个算术预算不等于 CUDA 峰值，但能快速指出“缓存对象本身已太大”。
 
 测峰值时要重置窗口，并在结束后等待 CUDA 完成：
 
@@ -532,7 +473,7 @@ print("step peak MiB", peak_mib)
 
 ## 8.11 DataLoader 性能 debug
 
-GPU 利用率低，不一定是模型慢，可能是 DataLoader 喂不饱 GPU。
+GPU 利用率低，不一定是模型慢，可能是 DataLoader 没能及时产出 batch。先把“等数据”和“跑模型”分开测，再决定要调哪一个 loader 参数。
 
 现象：
 
@@ -541,15 +482,7 @@ GPU 利用率低，不一定是模型慢，可能是 DataLoader 喂不饱 GPU。
 3. CPU 占用很高。
 4. 数据读取线程成为瓶颈。
 
-排查：
-
-1. 增加 `num_workers`。
-2. 使用 `pin_memory=True`。
-3. 减少 `__getitem__` 中的重预处理。
-4. 把可离线处理的 tokenization 提前做掉。
-5. 检查远程存储或磁盘 IO。
-
-测稳态 DataLoader 等待时间时，先启动 iterator 并丢掉少量预热 batch，再固定测量窗口；这样可避免把 worker 首次启动混进每个配置的稳态值，也避免 off-by-one：
+先做一个不调用模型的对照：测 DataLoader 在预热后连续产出 batch 需要多久。启动 iterator 后丢弃少量预热 batch，再固定测量窗口；这样不把 worker 首次启动混进稳态值，也避免 off-by-one：
 
 ```python
 import time
@@ -568,9 +501,9 @@ if measured_batches:
 > 代码片段，静态审阅，未运行；按本节上下文和输入约定使用，目标 API 为 PyTorch 2.15。
 
 
-如果纯 DataLoader 迭代都很慢，瓶颈不在模型。
+若这个纯 loader 对照已经很慢，再根据证据选一个改动：`__getitem__` 或 collate 的 CPU 处理重就测试 `num_workers`；重复 tokenization 就考虑离线预处理；host-to-device copy 占时再测 `pin_memory=True` 与 `non_blocking=True`；远程存储等待明显就先查 IO。每次只动一个因素并固定 batch 顺序，验证它是否缩短了端到端训练时间。
 
-这测的是 batch 产出间隔，不是每个 worker 的 CPU 利用率，也不代表端到端训练一定能按相同比例提速。若 iterator 总共不到 110 个 batch，实际测得的数目会更少，必须同时报告 `measured_batches`；若随机裁剪或变长样本使 batch 成本差别大，应固定数据顺序并分长度桶统计。增加 `num_workers`、打开 `pin_memory` 或 `non_blocking=True` 都是候选实验，不是默认的加速保证；worker 启动、共享内存、RAM 和设备复制可能反而成为新成本。
+这段测的是 batch 产出间隔，不是每个 worker 的 CPU 利用率，也不代表端到端训练会按相同比例提速。若 iterator 总共不到 110 个 batch，实际测得的数目会更少，必须同时报告 `measured_batches`；若随机裁剪或变长样本使 batch 成本差别大，应固定数据顺序并分长度桶统计。worker 启动、共享内存、RAM 和设备复制都可能成为新成本，所以增加 worker、打开 pinning 或使用 `non_blocking=True` 都需要实测。
 
 端到端 step 时间可以拆成：
 
@@ -578,7 +511,15 @@ if measured_batches:
 t_{\mathrm{step}}=t_{\mathrm{wait}}+t_{\mathrm{copy}}+t_{\mathrm{compute}}+t_{\mathrm{sync}}+t_{\mathrm{log}}.
 ~~~
 
-其中各项可能重叠，所以这是诊断账本而不是严格可加的物理定律。CPU 计时测到的是提交和等待行为；GPU 计时必须在正确边界同步。要比较 DataLoader 配置，至少固定 batch 数、预处理逻辑、存储位置和 worker 生命周期，避免把第一次启动 worker 的开销误认为稳定吞吐。
+各时间项使用同一统计窗口和单位，含义如下：
+
+- $t_{\mathrm{wait}}$ 表示等待 batch 的时间。
+- $t_{\mathrm{copy}}$ 表示主机到设备的传输时间。
+- $t_{\mathrm{compute}}$ 表示模型计算时间。
+- $t_{\mathrm{sync}}$ 表示同步等待时间。
+- $t_{\mathrm{log}}$ 表示记录指标的时间。
+
+这些阶段可能重叠，所以这个式子是按阶段检查的诊断账本，不是严格可加的物理定律。CPU 计时测到的是提交和等待行为；GPU 计时必须在正确边界同步。要比较 DataLoader 配置，至少固定 batch 数、预处理逻辑、存储位置和 worker 生命周期，避免把第一次启动 worker 的开销误认为稳定吞吐。
 
 ## 8.12 性能 profiling 的基本思路
 
@@ -616,7 +557,7 @@ mean_ms = elapsed * 1000 / measured_steps
 
 一个常见误区是把 `synchronize()` 加在每个小算子周围，然后用得到的时间判断真实训练性能。同步会破坏原本可能存在的 kernel overlap，只适合做局部测量；端到端吞吐应使用稳定的 warmup 后窗口，并只在窗口边界同步。上面的片段固定重复同一个 batch，量的是模型训练 step，不含 DataLoader 等待；若要测端到端吞吐，应在另一组计时中遍历真实 loader，并明确是否包含数据读取、拷贝、日志和分布式同步。CPU-only 环境不能用 CPU 时间推断 CUDA kernel 性能，必须在目标 GPU 上复测。
 
-把 token 分子也带入一次计算：假设 batch 有 8 条、每条 padding 后长度 1,024、单步墙钟时间为 0.20 秒。按 padded slot 算是 `8×1,024/0.20=40,960` token/s；如果 shift 和 padding mask 后只有 75% 的位置是有效目标，则有效目标数为 `8×1,024×0.75=6,144`，有效 token 吞吐是 `6,144/0.20=30,720` token/s。两种数都能用于诊断，但比较不同 padding 策略时应优先报告有效 token/s，并固定序列长度分布与 batch 组成。
+把 token 分子也带入一次计算：假设 batch 有 8 条、每条 padding 后长度 1,024、单步墙钟时间为 0.20 秒。按 padded slot 计算，每秒得到 $8\times1{,}024/0.20=40{,}960\ \mathrm{token/s}$ 这个吞吐值。如果 shift 和 padding mask 后只有 75% 的位置是有效目标，则有效目标数为 $8\times1{,}024\times0.75=6{,}144$ 个；按墙钟时间折算，有效 token 吞吐为 $6{,}144/0.20=30{,}720\ \mathrm{token/s}$ 这个值。两种数都能用于诊断，但比较不同 padding 策略时应优先报告有效 token/s，并固定序列长度分布与 batch 组成。
 
 ## 8.13 torch.profiler 入门
 
@@ -655,6 +596,8 @@ print(prof.key_averages().table(sort_by=sort_by, row_limit=20))
 2. CPU 和 CUDA 时间分布。
 3. shape 信息。
 4. 显存分配情况。
+
+表格中的算子时间用于定位热点，不是把所有行相加就能得到的 step 墙钟时间：不同 CUDA kernel 可能重叠，inclusive total 也可能包含子操作的时间。先用 trace 选出需要查的阶段或算子，再关闭 profiler 用独立的稳态 benchmark 验证它是否真的影响端到端时间。
 
 profiler 本身有开销，不要在完整训练中一直开。
 
@@ -720,7 +663,7 @@ with torch.profiler.profile(
 3. 检查网络和 NCCL。
 4. 减少不必要同步。
 
-多卡 step 时间受最慢 rank 限制：即使平均通信时间不高，单个 rank 的长序列、慢数据读取或额外分支也会让其他 rank 等在 collective。先逐 rank 对齐 `data_wait`、forward、backward、通信尾部和 optimizer step；只有通信占比确实高，才实验累积窗口、bucket 或拓扑。细节回看第七章的 reducer、`no_sync()` 和 rank 日志主讲；Profiler trace 中某个 NCCL kernel 的 self time不能替代全局同步尾部。
+多卡 step 时间受最慢 rank 限制：即使平均通信时间不高，单个 rank 的长序列、慢数据读取或额外分支也会让其他 rank 等在 collective。先逐 rank 对齐 `data_wait`、forward、backward、通信尾部和 optimizer step；只有通信占比确实高，才实验累积窗口、bucket 或拓扑。细节回看第七章的 reducer、`no_sync()` 和 rank 日志主讲；Profiler trace 中某个 NCCL kernel 的 self time 不能替代全局同步尾部。
 
 ### 8.14.5 `torch.compile` 的正确性与性能核验
 
@@ -770,7 +713,7 @@ print("compiled median ms", compiled_time.median * 1000)
 
 若模型已由 DDP/FSDP 等分布式 wrapper 包装，2.15 troubleshooting 文档建议先评估编译内部 module，而不是把 wrapper 本身直接交给 `torch.compile`；这一建议是版本化入口，不是所有组合的兼容性保证。第七章负责说明 wrapper 的通信边界，本节只要求在相同的分布式拓扑和训练输入下重新验证输出、collective 顺序和稳态性能。
 
-手算一个只用于说明指标的假设结果：如果同一个稳态窗口中 eager median 是 `1.20 ms`，compiled median 是 `0.90 ms`，speedup 为 `1.20/0.90≈1.33×`，延迟下降比例则是 `(1.20-0.90)/1.20=25%`。这是由假设测量值算出的指标关系，不是本章机器实测或 PyTorch 的加速承诺；还必须记录模型、输入 shape、设备、dtype、编译 backend、预热、计时次数及误差范围。
+手算一个只用于说明指标的假设结果：如果同一个稳态窗口中 eager median 是 $1.20\ \mathrm{ms}$ 这个值，compiled median 是 $0.90\ \mathrm{ms}$ 这个值，则 speedup 的计算结果是 $1.20/0.90\approx1.33\times$ 这个倍数。延迟下降比例是 $25\%$ 这个数值。这是由假设测量值算出的指标关系，不是本章机器实测或 PyTorch 的加速承诺；还必须记录模型、输入 shape、设备、dtype、编译 backend、预热、计时次数及误差范围。
 
 ```bash
 TORCH_LOGS="graph_breaks,recompiles" python train.py
@@ -794,9 +737,7 @@ TORCH_LOGS="graph_breaks,recompiles" python train.py
 6. mask 是否把有效 token 忽略。
 7. 模型是否处于 train 模式。
 
-把判断顺序落到一个固定小实验里：抽 1–8 个样本，保存输入、labels 和 mask，关闭随机增强和复杂 scheduler，连续做少量真实 optimizer step，并记录每步 loss、grad norm、学习率及一两个参数的变化。如果样本数很少而 loss 仍不动，先检查 loss 对参数的梯度、参数是否在 optimizer、`zero_grad/backward/step` 顺序和 mask；如果 loss 明显下降而验证不升，再转去检查切分、正则、训练/验证模式和指标定义。这个小集拟合实验用于验证计算路径，不用来证明泛化能力。
-
-先做小数据过拟合实验：固定 1--8 个样本，关闭随机增强和复杂调度，观察模型能否把训练 loss 明显压低。若不能，优先怀疑数据、loss、梯度或 optimizer；若能而验证集不升，才进入泛化、切分和正则化分析。每一步保存固定 batch 的 logits 摘要和参数差异，防止把评估代码的旧输出误认为训练结果。
+把判断顺序落到一个固定小实验里：抽 1–8 个样本，保存输入、labels 和 mask，关闭随机增强和复杂 scheduler，连续做少量真实 optimizer step，并记录每步 loss、grad norm、学习率和一两个参数的变化。这个实验是在验证计算路径，不是在证明模型能泛化。若小样本 loss 仍不动，先检查数据、loss 对齐、mask、参数是否在 optimizer，以及 `zero_grad/backward/step` 顺序；若训练 loss 能明显下降而验证不升，再检查数据切分、正则、train/eval 模式和指标定义。保留固定 batch 的 logits 摘要和参数差异，避免把旧的验证输出当成当前结果。
 
 ### 8.15.2 train loss 降，val loss 不降
 
@@ -810,7 +751,13 @@ TORCH_LOGS="graph_breaks,recompiles" python train.py
 
 验证不升还可能是 reduction 口径不同：训练按有效 token 平均，验证却按 batch 平均；或分布式验证只打印 rank 0 的本地结果。先统一分母和切片，再讨论过拟合。对生成任务，固定 prompt、检索结果、temperature、top-p 和随机种子；否则每次验证的生成差异会被误判成模型回退。
 
-例如，验证 batch A 有 2 个有效目标、mean loss 为 2；batch B 有 6 个有效目标、mean loss 为 1。若把两个 batch mean 等权平均，报告 `(2+1)/2=1.5`；若目标是按 token 统计，正确值是 `(2×2+6×1)/(2+6)=1.25`。两种算法都可能“稳定下降”，但前者给短 batch 的单个 token 更大权重。比较 train/val 前应确认二者对 ignore mask、shift、权重和全局分子/分母采用相同口径，并记录有效项数。
+例如，验证 batch A 有 2 个有效目标、mean loss 为 2；batch B 有 6 个有效目标、mean loss 为 1。等权平均会报告 1.5，按 token 数加权会报告 1.25。两种算法都可能“稳定下降”，但前者给短 batch 的单个 token 更大权重。它们对应的手算过程是：
+
+~~~math
+(2+1)/2=1.5,\qquad (2\times2+6\times1)/(2+6)=1.25
+~~~
+
+比较 train/val 前应确认二者对 ignore mask、shift、权重和全局分子/分母采用相同口径，并记录有效项数。
 
 ### 8.15.3 训练很快但效果很差
 
@@ -924,7 +871,13 @@ loss.backward()
 
 最小复现还应把“预期”和“实际”写成断言，而不是只贴一段日志。例如固定 `loss.shape == []`、有效 label 数大于 0、某个参数梯度非空、参数更新量非零；这样环境升级后，示例会在行为变化的位置失败，而不是继续输出看似正常的数字。
 
-用一个可复算的断言说明它和 traceback 的差别：若固定输入为 `[B=2,T=8]`、忽略标签数为 3，则 shift 后目标位置是 `2×7=14`，有效标签应为 `14-3=11`。若程序得到 10，shape 仍可能完全合法，但说明 mask 或切片少保留了一个监督目标。把 `assert valid_count == 11` 放进最小复现，得到的是稳定的语义回归检查；anomaly detection 则用于 autograd 在 backward 中抛错或生成 NaN 时追溯前向节点。两者解决不同问题。
+用一个可复算的断言说明它和 traceback 的差别：若固定输入为 `[B=2,T=8]`、忽略标签数为 3，shift 后共有 14 个目标位置，扣除 3 个忽略标签后应有 11 个有效标签。手算过程是：
+
+~~~math
+2\times7=14,\qquad 14-3=11
+~~~
+
+若程序得到 10，shape 仍可能完全合法，但说明 mask 或切片少保留了一个监督目标。把 `assert valid_count == 11` 放进最小复现，得到的是稳定的语义回归检查；anomaly detection 则用于 autograd 在 backward 中抛错或生成 NaN 时追溯前向节点。两者解决不同问题。
 
 ## 8.19 最小可运行 debug/profiling 审计 demo
 

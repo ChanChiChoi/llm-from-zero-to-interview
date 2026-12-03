@@ -1,996 +1,333 @@
 # 第 23 章 训练数据供给：流式读取、缓存、shuffle 和数据局部性
 
-上一章讲了训练容错。本章讲训练平台中另一个决定训练效率的关键环节：数据供给。
+训练数据供给连接数据存储与训练计算。它的目标不是单纯提高文件读取速度，而是在数据版本和访问策略明确的前提下，让每个训练进程持续获得正确的数据，并能解释吞吐不足、数据重复、恢复偏移和质量变化。
 
-很多训练任务 GPU 利用率低，不是模型算得慢，而是数据喂得慢。大模型训练需要持续把海量 token、样本、图像、视频或多模态数据送到 GPU。如果数据读取、预处理、shuffle、缓存任何一环跟不上，GPU 就会等待。
+GPU 利用率低并不能单独证明数据链路有问题。模型计算、通信同步、CPU 预处理、存储访问和主机到设备拷贝都可能造成等待。本章围绕可观测的链路拆解这些问题。
 
-先记住一句话：
+## 23.0 学习目标与资料边界
 
-> 训练数据供给的目标，是在保证数据版本、权限、shuffle 和可复现性的前提下，把数据以足够高、足够稳定的吞吐送到训练进程。
+读完本章，你应该能够：
 
-## 23.0 本讲范围与资料
+1. 从数据版本、预处理、分片、读取、缓存、shuffle、分布式分配和 H2D 拷贝描述训练数据链路。
+2. 依据访问方式选择 map-style 或 iterable-style 数据集，并识别多进程分片的边界。
+3. 选择适合任务的流式读取、缓存和预取方式，避免把某个固定配置写成通用答案。
+4. 设计可追踪的数据 manifest，并说明断点恢复时哪些数据状态需要保存。
+5. 通过训练进程的等待时间、分 rank 差异和各阶段资源指标定位实际瓶颈。
 
-本章参考几类公开工程资料：PyTorch `torch.utils.data` 对 `Dataset`、`IterableDataset`、`DataLoader`、`DistributedSampler`、`num_workers`、`pin_memory`、`prefetch_factor` 和 worker 初始化的稳定抽象；Hugging Face Datasets streaming 对超大数据集流式读取、`IterableDataset`、shuffle buffer、`set_epoch`、sharding 和 Parquet 列裁剪 / 过滤的公开口径；NVIDIA DALI 对高吞吐数据加载、CPU / GPU preprocessing、pipeline、reader、sharding 和预取的工程边界；前文存储、checkpoint 和可观测性章节对对象存储、缓存、manifest、checksum、恢复状态和指标采集的稳定抽象。
+本章引用的框架行为以官方文档为准：PyTorch 对 Dataset、IterableDataset、DataLoader 和 DistributedSampler 的说明；Hugging Face Datasets 4.5.0 对流式迭代、分片、shuffle buffer 和状态恢复的说明；NVIDIA DALI 对流水线预取队列、分片和内存消耗的说明。具体版本升级后，应核对相应版本文档，而不是假设 API 行为永远不变。
 
-这里不把某个数据湖、对象存储、分布式缓存产品、训练框架、文件格式、内部平台或具体吞吐数值写成通用标准。正文只抽象训练数据供给里的稳定问题：manifest、shard、格式、小文件、离线 / 在线预处理、流式读取、预取、本地缓存、分布式缓存、shuffle、rank 切分、数据局部性、DataLoader、H2D copy、坏样本、监控、checkpoint 恢复和权限版本治理。
+- [PyTorch torch.utils.data](https://docs.pytorch.org/docs/stable/data.html)
+- [Hugging Face Datasets 4.5.0：Stream](https://huggingface.co/docs/datasets/v4.5.0/en/stream)
+- [NVIDIA DALI：Pipeline](https://docs.nvidia.com/deeplearning/dali/user-guide/docs/pipeline.html)
+- [PyTorch CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda.html)
 
-本章重点放在三个方面：
+## 23.1 把数据供给看作一条流水线
 
-1. 把“数据读得快”拆成可计算的吞吐、等待比例、缓存命中、rank lag、坏样本率和恢复连续性。
-2. 补充 GitHub MathJax 兼容公式，解释 shard、shuffle、缓存、DataLoader 和 checkpoint 数据状态之间的关系。
-3. 增加一个 0 依赖 Python demo，把训练数据供给从经验 checklist 变成可运行验收条件检查。
+常见的数据路径可以抽象为：
 
-## 23.1 为什么数据供给重要
+~~~text
+数据源
+  → 数据集版本与权限检查
+  → 解码、过滤、tokenize 或其他变换
+  → shard 选择与样本次序
+  → 本地或共享缓存
+  → worker 读取与组 batch
+  → 主机内存
+  → H2D 拷贝
+  → 训练 step
+~~~
 
-大模型训练通常很贵。
+各阶段可以并行和重叠，因此不能把某个阶段的耗时简单相加后当作 step time。应测量训练循环真正被数据阻塞的时间，同时保留各阶段的细分观测，以便定位原因。
 
-如果 GPU 每秒能处理 10000 token，但数据 pipeline 只能提供 6000 token，那么 GPU 会空等。
+语言模型可以用 token/s 描述训练消费速度；图像、视频和多模态任务还应记录样本数、字节数或各模态的处理量。统计口径应说明是“读入”“经过变换”“组成有效 batch”还是“已被训练 step 消费”。从存储读取到的字节数不等于有效训练 token 数；padding、过滤和重试都会改变它们之间的关系。
 
-数据供给问题会导致：
+如果用等待比例做诊断，可以定义：
 
-1. GPU 利用率低。
-2. step time 抖动。
-3. tokens/s 下降。
-4. dataloader time 占比高。
-5. 多个 rank 不同步。
-6. 存储压力暴涨。
-7. 训练任务偶发失败。
+~~~text
+数据等待比例 = 训练循环中因下一批数据未就绪而实际阻塞的时间 / 同一观测窗口的训练总时间
+~~~
 
-所以训练数据供给是 AI Infra 的主路径，不是数据工程的边角问题。
+分子应是实际阻塞时长，而不是 DataLoader 后台读取时间。后台预取可能与 GPU 计算重叠；如果拿全部读取时间作为等待时间，就会高估数据瓶颈。观测窗口、过滤规则和时间同步方式也要固定，才能比较不同运行。
 
-## 23.2 训练数据供给链路
+## 23.2 固定数据身份：manifest 与版本
 
-一个典型链路：
+训练任务不能只保存一个可变路径。路径可能指向后来更新的文件集合，导致同一配置在不同时间读取不同数据。平台通常需要一个不可变的数据集版本标识，并通过 manifest 描述这个版本。
 
-```text
-Raw Data
-  -> Data Lake / Object Storage
-  -> Cleaning / Dedup / Filtering
-  -> Tokenization / Transform
-  -> Sharding / Packing
-  -> Dataset Manifest
-  -> Cache / Local Disk
-  -> Dataloader
-  -> CPU Memory
-  -> GPU
-```
+manifest 是平台设计的记录格式，不是统一标准。根据任务和数据治理要求，可以记录：
 
-每一层都可能成为瓶颈。
-
-平台需要知道：
-
-1. 数据从哪里来。
-2. 使用哪个版本。
-3. 预处理规则是什么。
-4. shard 如何组织。
-5. cache 是否命中。
-6. dataloader 是否够快。
-7. 数据是否正确送到 GPU。
-
-## 23.3 离线预处理和在线预处理
-
-数据预处理可以分为离线和在线。
-
-离线预处理：训练前完成。
-
-包括：
-
-1. 清洗。
-2. 去重。
-3. 过滤。
-4. tokenization。
-5. packing。
-6. shard 生成。
-7. index 生成。
-
-优点：
-
-1. 训练时更快。
-2. 数据版本更稳定。
-3. 便于复现。
-4. 减少 CPU 压力。
-
-缺点：
-
-1. 预处理耗时。
-2. 需要额外存储。
-3. 数据更新不够实时。
-
-在线预处理：训练时动态处理。
-
-优点：
-
-1. 灵活。
-2. 节省预处理产物存储。
-3. 适合快速实验。
-
-缺点：
-
-1. CPU 容易成为瓶颈。
-2. 训练吞吐不稳定。
-3. 可复现性更难。
-4. 错误更晚暴露。
-
-大规模训练通常倾向离线预处理，小实验可以保留在线灵活性。
-
-## 23.4 数据格式和 shard
-
-训练数据格式会影响吞吐。
-
-常见格式：
-
-1. JSONL。
-2. Parquet。
-3. Arrow。
-4. WebDataset。
-5. TFRecord。
-6. 自定义二进制格式。
-
-小文件太多会严重拖慢训练。
-
-因此大规模训练常把数据打成 shard。
-
-Shard 的好处：
-
-1. 减少文件数量。
-2. 提高顺序读取效率。
-3. 降低 metadata 压力。
-4. 便于分布式切分。
-5. 便于缓存和预取。
-
-Shard 设计要考虑：
-
-1. 单个 shard 大小。
-2. shard 数量。
-3. 每个 shard 样本数。
-4. 是否压缩。
-5. 是否带 index。
-6. 是否可随机访问。
-
-Shard 太小会有小文件问题，太大又不利于并行和恢复。
-
-## 23.5 Dataset Manifest
-
-Dataset manifest 是数据集的目录和说明书。
-
-它记录：
-
-1. dataset_id。
-2. version。
-3. shard 列表。
-4. 每个 shard 大小。
-5. 样本数。
-6. token 数。
-7. checksum。
-8. 数据来源。
-9. preprocessing_version。
-10. 权限和数据等级。
+- 数据集 ID、不可变版本或内容摘要、数据切分。
+- shard 的 URI、格式、字节数、样本数或 token 数，以及校验和。
+- schema、tokenizer 或处理配置的版本。
+- 预处理代码、容器镜像或流水线版本。
+- 许可、数据分类、授权范围和访问策略的引用。
+- 数据构建时间、来源与质量报告的引用。
 
 示例：
 
-```json
+~~~json
 {
-  "dataset_id": "web_text_pretrain",
-  "version": "2026-05-30",
-  "preprocessing_version": "dedup_v4_tokenize_v2",
+  "dataset_id": "pretrain-corpus",
+  "version": "sha256:...",
+  "split": "train",
+  "schema_version": "3",
+  "tokenizer_version": "tokenizer-2026-11",
+  "preprocessing": {
+    "pipeline_version": "pack-v7",
+    "image_digest": "sha256:..."
+  },
   "shards": [
     {
-      "uri": "s3://datasets/web_text/shard_00001.bin",
-      "num_tokens": 120000000,
+      "uri": "object://datasets/pretrain/part-0001",
+      "format": "packed-records",
+      "bytes": 123456789,
+      "num_samples": 100000,
       "checksum": "sha256:..."
     }
-  ]
+  ],
+  "data_classification": "restricted",
+  "policy_ref": "policy://dataset/pretrain-corpus"
 }
-```
+~~~
 
-没有 manifest，训练平台很难保证数据版本可复现。
+例子里的 URI、版本和字段值仅用于说明结构。实际 manifest 应与平台的授权模型、数据格式和校验机制一致。不要将秘密凭据写入 manifest；访问凭据应由任务身份在运行时按最小权限获取。
 
-## 23.6 流式读取
+提交任务时，应把数据集版本和预处理版本纳入训练配置快照。读取时校验版本和完整性；遇到校验和不符、授权失效或 schema 不兼容时，应按明确策略失败并报告，而不是静默切换到另一个版本。
 
-流式读取是从远端存储或数据服务边读边训。
+## 23.3 预处理、格式与 shard 设计
 
-适合：
+### 离线和在线预处理
 
-1. 数据集很大。
-2. 本地盘放不下。
-3. 数据持续更新。
-4. 多任务共享数据。
+离线预处理在训练任务开始前执行，常用于成本较高、多个实验会重复使用、或需要固定版本的操作，例如清洗、去重、过滤、tokenize、分块和 packing。它把计算开销移到数据构建阶段，但会产生额外的构建时间和存储成本；规则更新后也需要管理新旧产物。
 
-挑战：
+在线预处理在训练读取时执行，适合需要按 epoch 或样本随机变化、计算开销可接受、或仍在快速探索的变换。代价是 CPU/GPU 预处理资源会和训练任务竞争，运行时依赖和结果追踪也更复杂。
 
-1. 网络波动影响训练。
-2. 存储吞吐成为瓶颈。
-3. 随机读取效率低。
-4. cache 命中率关键。
-5. 错误恢复复杂。
+可以按操作拆分：把稳定且重复的重计算产物化，把需要随机增强或依赖当前训练状态的部分留在运行时。选择时要比较训练吞吐、数据新鲜度、产物存储、复用次数、变换可追踪性和结果复现要求，不能笼统断言所有大规模训练都必须离线处理。
 
-流式读取要配合：
+### 格式与访问模式
 
-1. 预取。
-2. 本地缓存。
-3. 分布式缓存。
-4. 重试。
-5. shard 顺序规划。
-6. 吞吐监控。
+JSONL、Parquet、Arrow、WebDataset、TFRecord 和自定义二进制格式各有适用场景。评估时关注：
 
-否则很容易拖慢 GPU。
+- 训练是顺序扫描、按索引随机访问，还是按列/字段过滤。
+- 解码、压缩和反序列化的 CPU 开销。
+- 是否支持并行读取、范围读取和恢复到记录边界。
+- schema 演进、校验、跨语言读写和工具生态。
+- 小文件与元数据操作对存储服务的压力。
 
-## 23.7 本地缓存
+格式名称本身不能保证性能。应在目标存储、网络、CPU 配额和训练负载下测量端到端有效吞吐。
 
-本地缓存是把热点数据放到训练节点本地盘。
+### shard 的作用和权衡
 
-优点：
+shard 将数据拆成可分配的读取单元，便于并行读取、缓存、重试和故障定位。shard 过多且过小，会增加打开文件、请求和元数据管理开销；shard 过少或过大，则可能限制并行度、延长单个单元的重试时间，并使 rank 间负载不均。
 
-1. 读取快。
-2. 减少远端存储压力。
-3. 降低网络波动影响。
-4. 提高训练稳定性。
+因此，shard 大小没有跨数据集、存储和格式的固定最佳值。设计时应结合对象大小限制、压缩和索引方式、并行读取能力、样本长度分布、目标并发数与失败恢复粒度进行测量。若压缩格式无法有效随机访问，分片边界还需考虑解压和恢复代价。
 
-挑战：
+## 23.4 流式读取、预取与重试
 
-1. 本地盘容量有限。
-2. 缓存一致性管理复杂。
-3. 节点故障后缓存丢失。
-4. 多任务缓存竞争。
+流式读取让训练进程从远端或数据服务逐步读取数据，不要求将整个数据集复制到本地。它适合数据规模超过本地盘容量、任务只消费数据的一部分、或数据需要集中治理的场景。它依赖远端存储、网络和读取客户端的稳定性；当请求延迟或吞吐波动时，训练可能出现间歇性等待。
 
-常见策略：
+可以通过流水线预取让读取和计算重叠，但预取深度会占用内存，也可能让读取流量超出存储端可承受范围。NVIDIA DALI 文档明确说明，较深的预取队列会增加内部缓冲区内存；PyTorch DataLoader 的 worker、预取和持久 worker 等参数也应结合负载调优。调整时应观察吞吐、等待、CPU 和内存使用，而不是只增加 worker 或队列深度。
 
-1. 任务启动前预热数据。
-2. 按 shard 缓存。
-3. LRU 清理。
-4. 按数据版本隔离缓存。
-5. 缓存命中率监控。
+重试策略应区分故障类型：
 
-本地缓存适合重复使用的数据集和热点 shard。
+- 短暂网络中断、限流或服务端暂时不可用：可按有界的退避策略重试。
+- 文件不存在、权限拒绝、校验和错误或格式不兼容：通常需要报告确定性失败，不能无限重试。
+- 节点或进程退出：应交给训练平台的任务恢复策略处理，并结合已提交的数据游标恢复。
 
-## 23.8 分布式缓存
+读取端应记录具体 shard、请求阶段、错误类型和重试次数。达到任务级截止时间或预算后停止重试，避免一个不可读分片长期占用训练资源。
 
-分布式缓存位于远端存储和训练节点之间。
+## 23.5 本地缓存与分布式缓存
 
-它可以：
+缓存用空间换取重复读取的时间和远端存储压力。根据架构，它可以位于训练节点本地盘或内存，也可以放在多个节点共享的缓存服务中。
 
-1. 缓解对象存储压力。
-2. 提高多节点读取吞吐。
-3. 减少重复下载。
-4. 支持跨任务共享热点数据。
+缓存键必须绑定不可变数据版本以及影响字节内容的预处理版本。写入时应避免其他 worker 读到尚未完整下载的对象：常见做法是先写临时对象，校验后再原子提交。缓存失效、损坏或淘汰时，系统需要能回源或明确失败。
 
-挑战：
+设计缓存时要处理：
 
-1. 部署和运维复杂。
-2. 容量规划困难。
-3. 一致性和版本隔离要做好。
-4. 可能成为新的瓶颈。
+- 容量和淘汰：热点与一次性数据如何竞争空间。
+- 版本隔离：数据版本更新后，旧缓存不能冒充新版本。
+- 并发填充：相同 shard 被多个任务同时请求时如何避免重复流量。
+- 权限边界：共享缓存不能绕过数据集的访问控制与租户隔离。
+- 故障模式：缓存不可用时的回源能力、限流和降级策略。
 
-分布式缓存适合大规模预训练和多任务共享数据场景。
+监控可以分别统计本地命中、共享缓存命中、远端读取的字节数和请求数，并按数据版本、任务或节点聚合。字节命中率和请求命中率反映的含义不同；缓存命中高也不必然代表训练 step 更快，因为解码、CPU 处理、H2D 或 rank 不均衡仍可能限制训练。不要脱离任务成本和瓶颈设置一个通用的“合格命中率”。
 
-## 23.9 Shuffle
+## 23.6 Shuffle：随机性、吞吐与可复现性
 
-Shuffle 是训练数据随机化的重要环节。
+shuffle 不只是打乱样本顺序，还要避免来源、语言、时间或长度在训练窗口中形成明显偏置。全局随机访问可能造成大量小随机读和较差缓存局部性，因此流式训练常采用近似 shuffle。
 
-Shuffle 不好会影响训练质量。
+常见层次包括：
 
-常见 shuffle 层次：
+1. 打乱 shard 顺序。
+2. 在有限大小的 buffer 中随机选取样本，并用新样本补入 buffer。
+3. 在各数据源之间按明确策略采样。
+4. 在 batch 组装阶段控制长度和 padding。
 
-1. shard 级 shuffle。
-2. shard 内样本 shuffle。
-3. batch 内 shuffle。
-4. 多数据源采样 shuffle。
+Hugging Face Datasets 文档说明，其 iterable 数据集的 shuffle 会使用 buffer，并在数据由多个文件组成时打乱 shard 顺序；这属于近似 shuffle，buffer 越小，局部顺序影响越明显。这个具体实现不能推广为所有框架的唯一做法。
 
-大规模流式读取中，全局完全随机 shuffle 成本很高。
+想让运行可复现，应记录 seed、epoch、数据集版本、shard 顺序策略、buffer 配置、各数据源采样配置，以及相关库版本。固定 seed 并不能独自保证不同 worker 数、world size、框架版本或恢复路径下产生完全相同的样本序列。对 map-style 数据集使用 PyTorch DistributedSampler 时，应按文档要求在每个 epoch 开始前调用 set_epoch(epoch)；它还需要根据 drop_last 选择丢弃尾部样本或补齐索引，后者可能让样本重复。
 
-常见做法是近似 shuffle：
+## 23.7 rank 和 DataLoader worker 的数据分片
 
-1. 随机打乱 shard 顺序。
-2. 使用 shuffle buffer。
-3. 每个 epoch 使用不同 seed。
-4. 多 rank 分配不同 shard。
+分布式训练中要保证各 rank 的读取分配符合算法要求，并能检查重复、漏读和负载不均。数据类型不同，分片方式也不同。
 
-Shuffle 要兼顾：
+### Map-style 数据集
 
-1. 随机性。
-2. 吞吐。
-3. 可复现。
-4. 数据均衡。
+map-style 数据集支持通过索引访问。PyTorch DistributedSampler 将索引划分给不同 rank，假设数据集大小固定且元素顺序一致。若启用 shuffle，应在每轮创建 iterator 前调用 set_epoch(epoch)。drop_last 会决定是丢弃尾部，还是补充索引使各 rank 数量一致；这会影响实际消费的样本集合，不能忽略。
 
-## 23.10 多 rank 数据切分
+### Iterable-style 数据集
 
-分布式训练中，不同 rank 不能重复处理同一批数据，除非算法允许。
+IterableDataset 由迭代器产出样本，不能默认依赖全局索引 sampler 来去重。PyTorch 文档指出，开启多个 DataLoader worker 时，每个 worker 会得到 dataset 的副本；若没有显式分片，多个 worker 可能读到重复数据。分片逻辑应同时考虑训练 rank 和本地 worker，具体由数据集、框架和读取器实现。
 
-需要处理：
+概念上，可以将每个本地 worker 纳入全局读取者集合：
 
-1. rank 到 shard 的分配。
-2. epoch 边界。
-3. 数据不足时是否 drop。
-4. 断点恢复时数据位置。
-5. world size 变化时重新切分。
+~~~python
+global_worker_id = rank * local_worker_count + worker_id
+global_worker_count = world_size * local_worker_count
+~~~
 
-常见问题：
+这只展示身份编号的组成。真实分配还要处理 shard 数不足、不同节点 worker 数不同、最后一个 batch、数据源混合和弹性 world size；不要直接把这两行当成完整分片算法。若使用 DALI 或其他自带 reader 的框架，还需遵循其 shard_id、num_shards 等接口语义，避免应用层和 reader 层重复分片。
 
-1. 不同 rank 读到重复数据。
-2. 某些 shard 被漏读。
-3. 某个 rank 数据读取慢。
-4. 恢复后重复训练一段数据。
-5. 数据分布不均导致训练偏差。
+每次运行都应有可审计的分配信息：manifest 版本、epoch、rank/world size、worker 数、各 rank/worker 的 shard 或游标，以及尾部样本处理策略。训练结束或恢复时，检查实际读到的范围和计数，确认是否符合任务要求。
 
-平台要记录 dataloader state，支持恢复。
+## 23.8 数据局部性与调度
 
-## 23.11 数据局部性
+数据局部性是让计算靠近其常用数据源，减少远距离传输、热点拥塞和读取延迟。平台可在调度时考虑本地缓存、机架、可用网络路径和存储区域。
 
-数据局部性是指计算尽量靠近数据。
+局部性应作为调度偏好与资源约束一起权衡。强行将任务固定在少数缓存节点，可能造成排队、资源碎片或热点节点过载。对于数据体量较大但只读一次的任务，搬移数据的成本可能高于远端读取；对于常复用的热点数据，预热可能有收益。判断时比较调度等待、数据传输量、训练等待和缓存占用，而不是仅凭“离数据近”决定放置。
 
-在训练中，数据局部性包括：
+## 23.9 DataLoader、预处理与 H2D
 
-1. 数据是否在本地缓存。
-2. 数据是否在同机柜存储节点。
-3. 数据是否在同区域对象存储。
-4. 训练节点到数据路径是否拥塞。
+训练进程拿到 batch 前，可能经过解码、采样、变换、collate、padding、内存固定和设备拷贝。应分阶段测量，避免把所有延迟归结为 DataLoader。
 
-数据局部性差会导致：
+在 PyTorch 中，num_workers 控制多进程读取；prefetch_factor、persistent_workers 和 pin_memory 会改变并发、缓冲与资源占用。参数应围绕 CPU 核数、每个样本的处理成本、主机内存、存储连接数和训练步耗时调优。worker 过多可能增加进程开销、内存压力和存储并发，甚至降低整体吞吐。
 
-1. 读取延迟高。
-2. 跨区域流量贵。
-3. 网络拥塞。
-4. step time 抖动。
+若 batch 从主机复制到 CUDA 设备，pinned memory 与 non_blocking=True 在合适条件下可以帮助异步传输和计算重叠。它们会带来主机内存占用及同步复杂度；实际收益取决于数据路径和硬件。测量异步 CUDA 操作时，要区分调用入队时间和操作完成时间，不能只测主机函数返回时间。PyTorch 的 [pin_memory 与 non_blocking 指南](https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html) 和 [CUDA 文档](https://docs.pytorch.org/docs/stable/notes/cuda.html) 给出了相关边界。
 
-调度系统可以利用数据局部性：
+## 23.10 坏样本和数据质量策略
 
-1. 优先调度到有缓存的节点。
-2. 把同一数据集任务放在缓存附近。
-3. 避免跨区域读取训练数据。
-4. 对热点数据提前预热。
+坏样本可能是损坏文件、解码失败、字段缺失、超出长度限制或模态之间无法对齐。处理应分为数据集构建阶段和训练运行阶段：
 
-## 23.12 Dataloader 性能
+- 构建阶段可以扫描确定性错误，生成带版本的数据质量报告。
+- 运行阶段遇到无法解码或校验失败时，记录样本 ID、shard、错误类型和处理动作。
+- 跳过样本要有明确上限和任务策略；达到上限后失败并保留诊断信息。
+- 若跳过会改变样本分布，应评估影响，并确保报告可与训练结果关联。
 
-Dataloader 是训练数据到模型之间的最后一段。
+不存在适用于所有数据集的坏样本率阈值。空文本、超长样本或特定模态缺失是否属于坏样本，取决于任务定义；阈值应由数据质量目标和实验要求确定，而不是从通用示例复制。
 
-常见瓶颈：
+## 23.11 监控与瓶颈诊断
 
-1. worker 数太少。
-2. CPU 预处理太重。
-3. Python 解析慢。
-4. 解压耗时。
-5. tokenization 在线执行。
-6. batch padding 浪费。
-7. CPU 到 GPU 拷贝慢。
+建议把数据供给指标与训练 step、rank、数据版本关联起来。核心观测项包括：
 
-优化方法：
+- 训练循环实际等待下一批数据的时长。
+- 每 step 的有效样本数、token 数或模态处理量。
+- 各 rank 的 batch 到达时间和滞后分布。
+- 读取字节数、读取请求、延迟、错误和重试。
+- 本地/共享缓存命中与回源流量。
+- CPU 使用、预处理耗时、主机内存和 worker 存活状态。
+- H2D 拷贝的排队和完成时间。
+- 被跳过样本的数量、位置和原因。
 
-1. 增加 worker。
-2. 预处理离线化。
-3. 使用二进制格式。
-4. 使用 pinned memory。
-5. 异步预取。
-6. 减少动态解析。
-7. 合理 batch packing。
+排查可以从一个慢 step 的时间线开始：
 
-数据 pipeline 优化常常比改模型更能提升 GPU 利用率。
+1. 训练进程是否真的因 batch 未就绪而阻塞？
+2. 只有一个 rank 慢，还是所有 rank 都慢？分布式 step 会受到最慢 rank 影响。
+3. 慢 rank 的时间花在存储请求、解码/预处理、队列等待，还是 H2D？
+4. 相关节点是否出现 CPU 饱和、内存压力、网络拥塞或存储限流？
+5. 增加缓存或 worker 后，实际等待是否下降，其他资源是否变成新瓶颈？
 
-## 23.13 坏样本处理
+GPU 利用率、DataLoader 总运行时间或缓存命中率都只是诊断线索，不能单独下结论。指标要使用可控的标签，避免将样本 ID、完整路径或高基数请求 ID 作为长期指标标签；具体样本定位可写入访问受控的日志或诊断产物。
 
-训练数据中可能有坏样本。
+## 23.12 断点恢复时的数据状态
 
-例如：
+模型 checkpoint 恢复了参数和优化器状态，并不自动代表训练数据顺序也精确恢复。训练框架可能已经从 DataLoader 预取了未来 batch；如果 checkpoint 只保存训练循环当前 step，就需要明确这些在途数据在恢复时如何处理。
 
-1. 格式错误。
-2. 解码失败。
-3. 空文本。
-4. token 超长。
-5. 图片损坏。
-6. 视频无法读取。
-7. 标签缺失。
+数据恢复状态可以包含：
 
-处理策略：
+- 数据集 manifest 版本、预处理版本和 split。
+- epoch、采样 seed、shuffle 配置和数据源权重。
+- rank/world size 及 shard 分配策略。
+- 每 rank 的 shard 游标或样本/记录偏移。
+- worker 与读取器状态，以及在途预取数据的处理语义。
+- 恢复后允许重放或跳过的边界。
 
-1. 离线校验。
-2. 训练中跳过并记录。
-3. 超过阈值失败。
-4. 记录坏样本位置。
-5. 生成数据质量报告。
+应区分“尽量从相近位置继续”和“严格重放同一序列”。后者需要数据读取器、shuffle buffer、worker 和分布式拓扑共同支持。Hugging Face Datasets 4.5.0 文档提供 iterable dataset 的 state_dict 与 load_state_dict 示例，同时说明恢复可能需要重新读取当前 shard 并跳过已消费样本；使用 shuffle 时，buffer 内容在恢复后会重新填充。这个行为是该版本实现的说明，不能当作所有 DataLoader 的通用保证。
 
-不能无限跳过坏样本，否则训练数据分布可能被悄悄改变。
+如果恢复时 world size、worker 数、分片策略或数据版本变化，应由平台明确选择继续、重新分配、从 epoch 边界重启或拒绝恢复，并在运行记录中保存选择及原因。
 
-## 23.14 数据供给监控
+## 23.13 数据访问和缓存的安全边界
 
-关键指标：
+训练数据可能含有受限或敏感内容。读取任务应使用经过授权的工作负载身份，令牌在运行时获取并限制到指定数据版本及操作。不要把长期凭据放进镜像、配置快照、manifest 或异常日志。
 
-1. dataloader time。
-2. data wait time。
-3. storage read throughput。
-4. cache hit rate。
-5. shard read latency。
-6. bad sample count。
-7. tokens loaded per second。
-8. CPU preprocessing time。
-9. H2D copy time。
-10. per-rank data lag。
+本地和共享缓存也属于数据存储面：需要隔离租户与数据版本、限制节点上的访问、按策略淘汰，并考虑节点退役时清理。缓存可以减少重复读取，但不能替代源数据访问检查或数据治理策略。
 
-告警场景：
+## 23.14 从一次慢 step 到修复的闭环
 
-1. dataloader time 占 step time 过高。
-2. cache hit rate 下降。
-3. 某个 rank 数据读取明显慢。
-4. 坏样本比例过高。
-5. 存储吞吐接近上限。
-6. 数据读取错误率上升。
+假设某次预训练运行的 step time 突然变长。可靠的排查顺序是：
 
-这些指标能帮助判断 GPU 是不是在等数据。
+1. 用训练 trace 确认变长部分是否是等待 batch；不要从 GPU 利用率直接推断。
+2. 比较各 rank 的 batch 到达和数据游标，先判断是否存在单 rank 长尾。
+3. 将慢 rank 的读取时间关联到 shard、缓存节点和存储请求，识别远端读取、限流或错误重试。
+4. 查看 CPU 预处理、内存和 H2D 时间，排除读取完成后仍卡在变换或设备拷贝的情况。
+5. 对确定的瓶颈做一项调整，例如修复 shard 负载不均、启用合适的本地缓存或调节预取。
+6. 在同一数据版本和可比硬件/训练配置下复测，同时观察数据等待、有效吞吐、资源占用和样本序列。
+7. 将新的数据版本、配置和测量结果写入实验记录，避免只留下“调大 worker 后更快”的不可复查结论。
 
-## 23.15 数据供给和 checkpoint 恢复
+这套闭环把症状、证据、变更和结果连起来，也能发现一种优化是否只是把瓶颈转移到内存、存储或其他 rank。
 
-断点恢复时，不只要恢复模型，也要恢复数据位置。
+## 23.15 面试回答框架
 
-否则可能：
+面试官问“如何设计大模型训练的数据供给系统”时，可以按以下顺序回答：
 
-1. 重复训练一段数据。
-2. 跳过一段数据。
-3. shuffle 顺序变化。
-4. 多 rank 数据分配变化。
+~~~text
+先固定数据身份：训练任务引用不可变的数据集 manifest，记录数据版本、分片、校验信息、预处理版本和访问策略。
 
-Checkpoint 应记录：
+再按访问模式设计数据面：稳定且重复的变换可以离线产物化；训练时仍需要随机增强的部分在线执行。依据格式、存储和任务规模选择顺序流式读取或随机访问，并通过 shard 支持并行分配、缓存和恢复。
 
-1. epoch。
-2. global step。
-3. shard index。
-4. sample offset。
-5. shuffle seed。
-6. dataloader worker state。
+然后解决吞吐和并行语义：按 rank 与本地 worker 明确分片；流式 shuffle 采用可复现的近似策略，并记录 seed、epoch 和实现版本。缓存和预取要在目标硬件与存储上测量，兼顾内存、网络和本地盘。
 
-严格复现要求更高，平台要根据任务需求选择支持程度。
+最后建立恢复与观测：记录每 rank 的数据游标和采样状态，明确拓扑变化后的恢复语义；将实际数据等待、各 rank 到达差异、读取/预处理/H2D 时间和错误重试关联到训练 step。优化前先证明瓶颈位置，优化后再验证等待是否下降且数据语义未改变。
+~~~
 
-## 23.16 训练数据供给审计指标与最小 demo
+如果时间有限，先讲清数据版本、rank/worker 分片、端到端瓶颈诊断和恢复语义，再补充缓存与具体框架参数。
 
-这一节把训练数据供给改写成可审计指标。真实平台可以从 DataLoader profile、对象存储日志、缓存服务、dataset manifest、训练事件、rank trace 和 checkpoint metadata 中取数；教学 demo 里先用 toy 字段模拟。
+## 23.16 常见误区
 
-一个训练数据供给样本可以抽象成：
+**误区一：GPU 利用率低就增加 DataLoader worker。**
 
-```math
-d_i=(m_i,s_i,a_i,u_i,c_i,q_i,r_i,\ell_i,p_i,h_i,b_i,o_i,k_i,v_i,z_i)
-```
+先确认训练循环是否真的在等数据，再定位是存储、CPU 处理、rank 长尾还是 H2D。增加 worker 可能只会加重资源竞争。
 
-其中，`m_i` 是 manifest 证据，`s_i` 是 shard 和格式，`a_i` 是小文件和 metadata 压力，`u_i` 是流式读取和预取，`c_i` 是缓存，`q_i` 是 shuffle，`r_i` 是 rank 切分，`\ell_i` 是数据局部性，`p_i` 是 DataLoader 并行与预处理，`h_i` 是 H2D copy，`b_i` 是坏样本，`o_i` 是观测指标，`k_i` 是 checkpoint 数据状态，`v_i` 是权限和版本治理，`z_i` 是最终验收条件。
+**误区二：流式 shuffle 等同于全局随机排列。**
 
-统一覆盖率可以写成：
+有限 buffer 的 shuffle 是近似方法。要结合 shard 顺序、数据源混合和观测窗口检查局部偏置。
 
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[g_j(d_i)=1]
-```
+**误区三：使用 IterableDataset 就自动完成分布式切分。**
 
-数据供给吞吐可以写成：
+多进程 worker 得到各自的数据集副本；rank 和 worker 的分片必须由相应数据集或 reader 实现，并验证没有意外重复。
 
-```math
-Q_{\mathrm{data}}=\frac{N_{\mathrm{tok}}}{T_{\mathrm{load}}}
-```
+**误区四：提高缓存命中率必然提高训练速度。**
 
-其中，`N_tok` 是数据 pipeline 在时间窗口内真正送到训练循环的 token 数，`T_load` 是对应的数据加载耗时。
+缓存可能没有覆盖真正的瓶颈，也可能增加解码、CPU 或内存压力。应看训练实际等待和有效吞吐。
 
-GPU 等数据的比例可以写成：
+**误区五：保存模型 checkpoint 就能精确续训。**
 
-```math
-R_{\mathrm{wait}}=\frac{T_{\mathrm{data\_wait}}}{T_{\mathrm{step}}}
-```
+数据读取器可能有 worker 游标、shuffle buffer 和预取队列状态；是否能精确恢复取决于框架、版本与拓扑。
 
-如果 `R_wait` 长期很高，说明瓶颈可能在对象存储、缓存、解析、预处理、DataLoader worker、H2D copy 或 rank 不均衡，而不一定在模型计算。
+**误区六：坏样本可以无限跳过。**
 
-缓存命中率可以写成：
+跳过会改变训练数据集合。策略应有边界、记录样本位置，并将数据质量结果与模型实验关联。
 
-```math
-R_{\mathrm{cache}}=\frac{B_{\mathrm{cache}}}{B_{\mathrm{cache}}+B_{\mathrm{remote}}}
-```
+## 23.17 练习
 
-其中，`B_cache` 是从本地或分布式缓存读取的字节数，`B_remote` 是从远端存储读取的字节数。
+1. 设计一个面向预训练任务的 manifest。说明哪些字段用于数据身份、完整性校验、预处理追踪和权限检查。
+2. 对比全量下载后训练与远端流式读取。列出两种方案的存储、启动时间、网络依赖、失败恢复和缓存成本。
+3. 设计 rank 与 DataLoader worker 的分片方案。分别说明 shard 数不足、最后一个 batch、worker 重启和 world size 改变时的行为。
+4. 给一段训练时间线，区分存储读取、CPU 预处理、rank 等待与 H2D 拷贝造成的停顿，并说明还需要哪些证据。
+5. 定义数据恢复目标：允许从 shard 边界重放时需要保存什么；要求尽量精确恢复时还要确认读取器支持什么。
 
-rank 间数据滞后可以写成：
+## 23.18 本章小结
 
-```math
-A_{\mathrm{rank}}=\max_r T_{\mathrm{data},r}-\min_r T_{\mathrm{data},r}
-```
+训练数据供给是一条从可追踪的数据版本到训练 batch 的端到端链路。设计时需要明确 manifest、预处理、格式与 shard 的取舍；按访问模式选择流式或索引读取；在 rank 和 worker 层落实分片；用适合任务的缓存、shuffle 和预取策略控制吞吐与资源成本。
 
-如果某个 rank 数据读取慢，其他 rank 可能在 collective 前等待，最后表现成 GPU 利用率低或 NCCL 同步变慢。
+定位瓶颈时，关注训练循环实际等待和各 rank 的差异，再把问题拆到存储、CPU 预处理、缓存或 H2D。恢复时要保存并理解读取器、采样器和拓扑状态；不能把模型 checkpoint 等同于精确的数据序列恢复。坏样本跳过、数据权限和缓存隔离也都需要明确策略与记录。
 
-坏样本率可以写成：
-
-```math
-R_{\mathrm{bad}}=\frac{N_{\mathrm{bad}}}{N_{\mathrm{seen}}}
-```
-
-坏样本不是越过越好。超过阈值时应该失败并输出数据质量报告，否则训练分布会被悄悄改变。
-
-近似 shuffle 的桶分布熵可以写成：
-
-```math
-H_{\mathrm{shuffle}}=-\frac{1}{\log K}\sum_{k=1}^{K}p_k\log p_k
-```
-
-其中，`K` 是桶数，`p_k` 是第 `k` 个来源桶在一个窗口中的比例。这个指标不能证明全局完全随机，但能发现明显的 shard 顺序偏置或单来源连续读取。
-
-最终训练数据供给准入条件可以形式化为：
-
-```math
-G_{\mathrm{data}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land Q_{\mathrm{data}}\ge \gamma Q_{\mathrm{train}} \land R_{\mathrm{wait}}\le \rho_{\mathrm{wait}} \land R_{\mathrm{cache}}\ge \rho_{\mathrm{cache}} \land R_{\mathrm{bad}}\le \rho_{\mathrm{bad}} \land P_0=0\right]
-```
-
-这组条件背后的含义是：数据供给不是“能读到文件”，而是 manifest、shard、缓存、shuffle、rank 切分、DataLoader、H2D、坏样本、观测指标和 checkpoint 数据状态都要可审计。
-
-下面的 0 依赖 Python demo 演示一个最小训练数据供给审计器。
-
-```python
-from copy import deepcopy
-
-
-GATES = [
-    "dataset_manifest_integrity",
-    "shard_format_size_fit",
-    "small_file_amplification_control",
-    "streaming_prefetch_retry",
-    "local_cache_policy",
-    "distributed_cache_policy",
-    "shuffle_reproducibility",
-    "rank_shard_assignment",
-    "data_locality_fit",
-    "dataloader_parallelism_fit",
-    "h2d_copy_readiness",
-    "bad_sample_threshold",
-    "data_supply_observability",
-    "checkpoint_dataloader_state",
-    "permission_version_governance",
-    "training_data_supply_gate",
-]
-
-
-def base_case():
-    return {
-        "name": "complete_data_supply_case",
-        "manifest": {
-            "dataset_id": "web_text_pretrain",
-            "version": "2026-05-30",
-            "immutable_version": True,
-            "preprocessing_version": "dedup_v4_tokenize_v2_pack_v3",
-            "shard_count": 64,
-            "checksum_coverage": 1.0,
-            "permission_metadata": True,
-            "token_count": 320_000_000_000,
-        },
-        "shards": {
-            "format": "packed_binary",
-            "avg_size_mib": 512,
-            "min_size_mib": 420,
-            "max_size_mib": 620,
-            "indexed": True,
-            "compression_splittable": True,
-            "total_files": 64,
-            "metadata_open_qps": 32,
-        },
-        "streaming": {
-            "enabled": True,
-            "prefetch_mib": 2048,
-            "retry_policy": True,
-            "timeout_s": 60,
-            "observed_mib_s": 640,
-            "required_mib_s": 512,
-        },
-        "local_cache": {
-            "enabled": True,
-            "hit_bytes": 800,
-            "remote_bytes": 200,
-            "version_isolation": True,
-            "lru_eviction": True,
-            "capacity_ok": True,
-        },
-        "distributed_cache": {
-            "enabled": True,
-            "hot_shard_shared": True,
-            "version_consistent": True,
-            "capacity_ok": True,
-            "not_single_bottleneck": True,
-        },
-        "shuffle": {
-            "shard_shuffle": True,
-            "buffer_size": 100_000,
-            "seed_recorded": True,
-            "set_epoch": True,
-            "bucket_entropy": 0.96,
-        },
-        "rank_assignment": {
-            "world_size": 8,
-            "rank_shard_counts": [8, 8, 8, 8, 8, 8, 8, 8],
-            "duplicate_shards": 0,
-            "missing_shards": 0,
-            "resume_cursor_saved": True,
-        },
-        "locality": {
-            "same_region": True,
-            "cache_affinity": True,
-            "cross_region_read": False,
-            "topology_aware_schedule": True,
-            "locality_score": 0.9,
-        },
-        "dataloader": {
-            "num_workers": 8,
-            "persistent_workers": True,
-            "prefetch_factor": 4,
-            "cpu_preprocess_ms": 80,
-            "dataloader_ms": 140,
-            "step_ms": 1200,
-        },
-        "h2d": {
-            "pin_memory": True,
-            "async_copy": True,
-            "copy_ms": 18,
-            "copy_budget_ms": 40,
-        },
-        "bad_samples": {
-            "seen": 1_000_000,
-            "bad": 1000,
-            "threshold": 0.002,
-            "logged_locations": True,
-            "fail_over_threshold": True,
-        },
-        "observability": {
-            "metrics": [
-                "dataloader_time",
-                "data_wait_time",
-                "storage_read_throughput",
-                "cache_hit_rate",
-                "shard_read_latency",
-                "bad_sample_count",
-                "tokens_loaded_per_second",
-                "cpu_preprocess_time",
-                "h2d_copy_time",
-                "per_rank_data_lag",
-            ]
-        },
-        "checkpoint_data_state": {
-            "epoch": 2,
-            "global_step": 1200,
-            "shard_index": 41,
-            "sample_offset": 9984,
-            "shuffle_seed": 20260612,
-            "worker_state": True,
-        },
-        "permission_version": {
-            "access_checked": True,
-            "data_classification": "internal",
-            "dataset_version_bound": True,
-            "preprocessing_version_bound": True,
-        },
-        "tokens_loaded": 524_288,
-        "load_seconds": 1.2,
-        "train_tokens_per_second": 400_000,
-        "data_wait_ms": 100,
-        "training_data_supply_gate": True,
-    }
-
-
-def contains_all(values, required):
-    return set(required).issubset(set(values))
-
-
-def rate(num, den):
-    return num / max(den, 1e-9)
-
-
-def evaluate(case):
-    manifest = case["manifest"]
-    shards = case["shards"]
-    streaming = case["streaming"]
-    local_cache = case["local_cache"]
-    distributed_cache = case["distributed_cache"]
-    shuffle = case["shuffle"]
-    rank_assignment = case["rank_assignment"]
-    locality = case["locality"]
-    dataloader = case["dataloader"]
-    h2d = case["h2d"]
-    bad_samples = case["bad_samples"]
-    checkpoint_state = case["checkpoint_data_state"]
-    permission_version = case["permission_version"]
-
-    shard_counts = rank_assignment["rank_shard_counts"]
-    rank_balance = max(shard_counts) / max(min(shard_counts), 1)
-    data_wait_ratio = rate(case["data_wait_ms"], dataloader["step_ms"])
-    cache_hit = rate(local_cache["hit_bytes"], local_cache["hit_bytes"] + local_cache["remote_bytes"])
-    dataloader_ratio = rate(dataloader["dataloader_ms"], dataloader["step_ms"])
-    bad_rate = rate(bad_samples["bad"], bad_samples["seen"])
-
-    required_metrics = [
-        "dataloader_time",
-        "data_wait_time",
-        "storage_read_throughput",
-        "cache_hit_rate",
-        "shard_read_latency",
-        "bad_sample_count",
-        "tokens_loaded_per_second",
-        "cpu_preprocess_time",
-        "h2d_copy_time",
-        "per_rank_data_lag",
-    ]
-    required_checkpoint_fields = ["epoch", "global_step", "shard_index", "sample_offset", "shuffle_seed", "worker_state"]
-
-    checks = {}
-    checks["dataset_manifest_integrity"] = (
-        manifest["immutable_version"]
-        and manifest["shard_count"] > 0
-        and manifest["checksum_coverage"] >= 1.0
-        and bool(manifest["preprocessing_version"])
-        and manifest["permission_metadata"]
-    )
-    checks["shard_format_size_fit"] = (
-        shards["format"] in ["packed_binary", "parquet", "arrow", "webdataset"]
-        and 128 <= shards["avg_size_mib"] <= 4096
-        and shards["indexed"]
-        and shards["compression_splittable"]
-    )
-    checks["small_file_amplification_control"] = (
-        rate(shards["total_files"], manifest["shard_count"]) <= 2
-        and shards["metadata_open_qps"] <= 200
-    )
-    checks["streaming_prefetch_retry"] = (
-        streaming["enabled"]
-        and streaming["prefetch_mib"] >= 1024
-        and streaming["retry_policy"]
-        and streaming["timeout_s"] > 0
-        and streaming["observed_mib_s"] >= streaming["required_mib_s"]
-    )
-    checks["local_cache_policy"] = (
-        local_cache["enabled"]
-        and local_cache["version_isolation"]
-        and local_cache["lru_eviction"]
-        and local_cache["capacity_ok"]
-        and cache_hit >= 0.6
-    )
-    checks["distributed_cache_policy"] = (
-        distributed_cache["enabled"]
-        and distributed_cache["hot_shard_shared"]
-        and distributed_cache["version_consistent"]
-        and distributed_cache["capacity_ok"]
-        and distributed_cache["not_single_bottleneck"]
-    )
-    checks["shuffle_reproducibility"] = (
-        shuffle["shard_shuffle"]
-        and shuffle["buffer_size"] >= 10_000
-        and shuffle["seed_recorded"]
-        and shuffle["set_epoch"]
-        and shuffle["bucket_entropy"] >= 0.8
-    )
-    checks["rank_shard_assignment"] = (
-        rank_assignment["duplicate_shards"] == 0
-        and rank_assignment["missing_shards"] == 0
-        and rank_balance <= 1.25
-        and rank_assignment["resume_cursor_saved"]
-    )
-    checks["data_locality_fit"] = (
-        locality["same_region"]
-        and locality["cache_affinity"]
-        and not locality["cross_region_read"]
-        and locality["topology_aware_schedule"]
-        and locality["locality_score"] >= 0.8
-    )
-    checks["dataloader_parallelism_fit"] = (
-        dataloader["num_workers"] >= 4
-        and dataloader["persistent_workers"]
-        and dataloader["prefetch_factor"] >= 2
-        and dataloader_ratio <= 0.2
-    )
-    checks["h2d_copy_readiness"] = (
-        h2d["pin_memory"]
-        and h2d["async_copy"]
-        and h2d["copy_ms"] <= h2d["copy_budget_ms"]
-    )
-    checks["bad_sample_threshold"] = (
-        bad_rate <= bad_samples["threshold"]
-        and bad_samples["logged_locations"]
-        and bad_samples["fail_over_threshold"]
-    )
-    checks["data_supply_observability"] = contains_all(case["observability"]["metrics"], required_metrics)
-    checks["checkpoint_dataloader_state"] = (
-        contains_all(checkpoint_state.keys(), required_checkpoint_fields)
-        and checkpoint_state["worker_state"]
-    )
-    checks["permission_version_governance"] = (
-        permission_version["access_checked"]
-        and permission_version["dataset_version_bound"]
-        and permission_version["preprocessing_version_bound"]
-        and bool(permission_version["data_classification"])
-    )
-    checks["training_data_supply_gate"] = (
-        bool(case["training_data_supply_gate"])
-        and data_wait_ratio <= 0.1
-        and case["tokens_loaded"] / case["load_seconds"] >= case["train_tokens_per_second"]
-    )
-    return checks
-
-
-def summarize_examples(case):
-    shard_counts = case["rank_assignment"]["rank_shard_counts"]
-    return {
-        "data_tokens_per_second": round(case["tokens_loaded"] / case["load_seconds"]),
-        "observed_data_mib_s": case["streaming"]["observed_mib_s"],
-        "data_wait_ratio": round(rate(case["data_wait_ms"], case["dataloader"]["step_ms"]), 3),
-        "cache_hit_rate": round(rate(case["local_cache"]["hit_bytes"], case["local_cache"]["hit_bytes"] + case["local_cache"]["remote_bytes"]), 3),
-        "bad_sample_rate": round(rate(case["bad_samples"]["bad"], case["bad_samples"]["seen"]), 4),
-        "rank_balance": round(max(shard_counts) / max(min(shard_counts), 1), 3),
-    }
-
-
-def mutate(name, editor):
-    case = deepcopy(base_case())
-    case["name"] = name
-    editor(case)
-    return case
-
-
-def build_cases():
-    cases = [base_case()]
-    cases.append(mutate("manifest_missing_bad", lambda c: c["manifest"].update({"checksum_coverage": 0.5, "immutable_version": False})))
-    cases.append(mutate("shard_format_bad", lambda c: c["shards"].update({"format": "raw_jsonl", "indexed": False})))
-    cases.append(mutate("small_file_amplification_bad", lambda c: c["shards"].update({"total_files": 20000, "metadata_open_qps": 5000})))
-    cases.append(mutate("streaming_prefetch_missing_bad", lambda c: c["streaming"].update({"prefetch_mib": 0, "retry_policy": False, "observed_mib_s": 128})))
-    cases.append(mutate("local_cache_policy_bad", lambda c: c["local_cache"].update({"hit_bytes": 100, "remote_bytes": 900, "version_isolation": False})))
-    cases.append(mutate("distributed_cache_policy_bad", lambda c: c["distributed_cache"].update({"version_consistent": False, "not_single_bottleneck": False})))
-    cases.append(mutate("shuffle_not_reproducible_bad", lambda c: c["shuffle"].update({"seed_recorded": False, "set_epoch": False, "bucket_entropy": 0.4})))
-    cases.append(mutate("rank_assignment_duplicate_bad", lambda c: c["rank_assignment"].update({"duplicate_shards": 2, "missing_shards": 1})))
-    cases.append(mutate("data_locality_cross_region_bad", lambda c: c["locality"].update({"same_region": False, "cross_region_read": True, "locality_score": 0.3})))
-    cases.append(mutate("dataloader_parallelism_bad", lambda c: c["dataloader"].update({"num_workers": 1, "persistent_workers": False, "dataloader_ms": 420})))
-    cases.append(mutate("h2d_copy_blocking_bad", lambda c: c["h2d"].update({"pin_memory": False, "async_copy": False, "copy_ms": 90})))
-    cases.append(mutate("bad_sample_threshold_bad", lambda c: c["bad_samples"].update({"bad": 20_000, "logged_locations": False})))
-    cases.append(mutate("observability_missing_bad", lambda c: c["observability"].update({"metrics": ["dataloader_time", "cache_hit_rate"]})))
-    cases.append(mutate("checkpoint_dataloader_state_missing_bad", lambda c: c["checkpoint_data_state"].pop("worker_state")))
-    cases.append(mutate("permission_version_unbound_bad", lambda c: c["permission_version"].update({"access_checked": False, "dataset_version_bound": False})))
-    cases.append(mutate("data_supply_gate_missing_bad", lambda c: c.update({"training_data_supply_gate": False})))
-    return cases
-
-
-def main():
-    cases = build_cases()
-    evaluations = {case["name"]: evaluate(case) for case in cases}
-    metrics = {
-        gate: round(sum(1 for case in cases if evaluations[case["name"]][gate]) / len(cases), 3)
-        for gate in GATES
-    }
-    failed_cases = [
-        case["name"]
-        for case in cases
-        if not all(evaluations[case["name"]].values())
-    ]
-    failed_gates = [
-        gate
-        for gate in GATES
-        if any(not evaluations[case["name"]][gate] for case in cases)
-    ]
-    complete = cases[0]
-    smoke = {
-        "complete_case_passes": all(evaluations[complete["name"]].values()),
-        "caught_small_files": not evaluations["small_file_amplification_bad"]["small_file_amplification_control"],
-        "caught_cache_gap": not evaluations["local_cache_policy_bad"]["local_cache_policy"],
-        "caught_shuffle_gap": not evaluations["shuffle_not_reproducible_bad"]["shuffle_reproducibility"],
-        "caught_rank_overlap": not evaluations["rank_assignment_duplicate_bad"]["rank_shard_assignment"],
-        "caught_checkpoint_state_gap": not evaluations["checkpoint_dataloader_state_missing_bad"]["checkpoint_dataloader_state"],
-    }
-    training_data_supply_gate_pass = not failed_cases and all(v >= 1.0 for v in metrics.values())
-
-    print("training_data_supply_examples=", summarize_examples(complete))
-    print("smoke=", smoke)
-    print("metrics=", metrics)
-    print("hard_blocker_count=", len(failed_cases))
-    print("failed_cases=", failed_cases)
-    print("failed_gates=", failed_gates)
-    print("training_data_supply_gate_pass=", training_data_supply_gate_pass)
-
-
-if __name__ == "__main__":
-    main()
-```
-
-预期输出类似：
-
-```text
-training_data_supply_examples= {'data_tokens_per_second': 436907, 'observed_data_mib_s': 640, 'data_wait_ratio': 0.083, 'cache_hit_rate': 0.8, 'bad_sample_rate': 0.001, 'rank_balance': 1.0}
-smoke= {'complete_case_passes': True, 'caught_small_files': True, 'caught_cache_gap': True, 'caught_shuffle_gap': True, 'caught_rank_overlap': True, 'caught_checkpoint_state_gap': True}
-metrics= {'dataset_manifest_integrity': 0.941, 'shard_format_size_fit': 0.941, 'small_file_amplification_control': 0.941, 'streaming_prefetch_retry': 0.941, 'local_cache_policy': 0.941, 'distributed_cache_policy': 0.941, 'shuffle_reproducibility': 0.941, 'rank_shard_assignment': 0.941, 'data_locality_fit': 0.941, 'dataloader_parallelism_fit': 0.941, 'h2d_copy_readiness': 0.941, 'bad_sample_threshold': 0.941, 'data_supply_observability': 0.941, 'checkpoint_dataloader_state': 0.941, 'permission_version_governance': 0.941, 'training_data_supply_gate': 0.941}
-hard_blocker_count= 16
-failed_cases= ['manifest_missing_bad', 'shard_format_bad', 'small_file_amplification_bad', 'streaming_prefetch_missing_bad', 'local_cache_policy_bad', 'distributed_cache_policy_bad', 'shuffle_not_reproducible_bad', 'rank_assignment_duplicate_bad', 'data_locality_cross_region_bad', 'dataloader_parallelism_bad', 'h2d_copy_blocking_bad', 'bad_sample_threshold_bad', 'observability_missing_bad', 'checkpoint_dataloader_state_missing_bad', 'permission_version_unbound_bad', 'data_supply_gate_missing_bad']
-failed_gates= ['dataset_manifest_integrity', 'shard_format_size_fit', 'small_file_amplification_control', 'streaming_prefetch_retry', 'local_cache_policy', 'distributed_cache_policy', 'shuffle_reproducibility', 'rank_shard_assignment', 'data_locality_fit', 'dataloader_parallelism_fit', 'h2d_copy_readiness', 'bad_sample_threshold', 'data_supply_observability', 'checkpoint_dataloader_state', 'permission_version_governance', 'training_data_supply_gate']
-training_data_supply_gate_pass= False
-```
-
-面试里可以把这个 demo 压缩成一句话：训练数据供给要证明数据“版本正确、读得够快、shuffle 可复现、rank 不重不漏、缓存有效、坏样本可控、恢复不乱序”，而不是只证明路径能打开。
-
-## 23.17 面试中如何回答训练数据供给
-
-如果面试官问：
-
-```text
-如何设计大模型训练的数据供给系统？
-```
-
-可以这样回答：
-
-```text
-我会把训练数据供给设计成从数据湖或对象存储到训练进程的高吞吐链路。原始数据先离线清洗、去重、过滤、tokenize、packing，并生成训练友好的 shard 和 dataset manifest。Manifest 记录 shard、token 数、checksum、数据版本、预处理版本和权限信息，保证可复现。
-
-训练时根据任务规模选择流式读取、本地缓存或分布式缓存。大规模预训练会用 shard 顺序读取、预取和缓存来减少对象存储压力；重复使用的数据可以预热到本地 NVMe 或缓存集群。
-
-Shuffle 采用 shard 级 shuffle、shuffle buffer 和固定 seed，平衡随机性、吞吐和可复现。分布式训练中要按 rank 切分数据，避免重复或漏读，并在 checkpoint 中记录 dataloader state 支持断点恢复。
-
-平台还要监控 dataloader time、data wait time、cache hit rate、storage throughput、bad sample count 和 per-rank data lag。如果 GPU 利用率低，要能判断是不是数据供给跟不上。
-```
-
-## 23.18 常见误区
-
-误区一：数据在对象存储里，训练直接读就行。
-
-大规模训练直接读对象存储可能受延迟、请求开销和吞吐限制，需要 shard、预取和缓存。
-
-误区二：shuffle 越随机越好。
-
-完全全局随机成本很高，要在随机性、吞吐和可复现性之间平衡。
-
-误区三：跳过坏样本没影响。
-
-坏样本比例高会改变数据分布，必须记录和设阈值。
-
-误区四：训练恢复只需要模型 checkpoint。
-
-严格恢复还需要数据位置、shuffle seed 和 dataloader state。
-
-误区五：GPU 利用率低一定是模型代码问题。
-
-也可能是数据读取、预处理、缓存、存储或 CPU 到 GPU 拷贝问题。
-
-## 23.19 面试题
-
-### 题 1：为什么大规模训练要做数据 shard？
-
-答：Shard 可以减少小文件数量，提高顺序读取效率，降低 metadata 压力，便于分布式切分、缓存、预取和恢复。小文件过多会严重拖慢 dataloader。
-
-### 题 2：Dataset manifest 有什么作用？
-
-答：Manifest 记录数据集版本、shard 列表、样本数、token 数、checksum、预处理版本、数据来源和权限信息，是数据可复现、完整性校验和分布式读取的基础。
-
-### 题 3：流式读取和本地缓存如何取舍？
-
-答：流式读取适合超大数据和动态数据，但依赖网络和远端存储吞吐。本地缓存速度快、稳定，但容量有限且管理复杂。大规模训练常用对象存储作为源，本地或分布式缓存做加速。
-
-### 题 4：shuffle 在流式训练中如何做？
-
-答：通常采用近似 shuffle，例如 shard 级随机顺序、shuffle buffer、固定 seed、多 rank 不同 shard 分配。要平衡随机性、吞吐和可复现性。
-
-### 题 5：如何判断 GPU 在等数据？
-
-答：看 dataloader time、data wait time、storage throughput、cache hit rate、CPU preprocessing time、H2D copy time、per-rank data lag 和 GPU utilization。如果 dataloader 占 step time 高，可能是数据供给瓶颈。
-
-## 23.20 小练习
-
-练习一：设计一个 dataset manifest。
-
-要求：包含 dataset_id、version、preprocessing_version、shards、num_tokens、checksum 和 data_classification。
-
-练习二：设计一个数据缓存策略。
-
-要求：说明哪些数据预热到本地 NVMe，哪些走流式读取，如何清理缓存。
-
-练习三：分析 GPU 利用率低。
-
-假设 GPU utilization 只有 45%，dataloader time 占 step time 40%，请从 shard、小文件、缓存、CPU 预处理、H2D 拷贝和存储吞吐角度排查。
-
-练习四：设计断点恢复的数据状态。
-
-要求：说明 checkpoint 中应该保存哪些 dataloader 和 shuffle 状态。
-
-## 23.21 本章小结
-
-本章讲了训练数据供给。
-
-你需要掌握：
-
-1. 数据供给目标是在保证版本、权限、shuffle 和可复现性的前提下高吞吐喂给 GPU。
-2. 数据链路包括数据湖、清洗、去重、tokenization、shard、manifest、缓存、dataloader 和 GPU。
-3. 大规模训练倾向离线预处理，减少训练时 CPU 和解析开销。
-4. Shard 和 manifest 是训练数据供给的基础。
-5. 流式读取需要预取、缓存和重试配合。
-6. 本地缓存和分布式缓存能提升吞吐，但需要容量和一致性管理。
-7. Shuffle 要平衡随机性、吞吐和可复现性。
-8. 分布式训练要按 rank 切分数据，并支持断点恢复。
-9. 坏样本要记录、限阈值和生成质量报告。
-10. 数据供给监控能帮助判断 GPU 是否在等数据。
-
-下一章我们会讲训练平台权限、安全和审计。
+下一章讨论训练平台的权限、安全和审计。

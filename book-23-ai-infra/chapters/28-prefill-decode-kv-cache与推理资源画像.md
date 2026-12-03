@@ -1,823 +1,322 @@
 # 第 28 章 Prefill、Decode、KV Cache 与推理资源画像
 
-上一章讲了模型服务运行时。本章继续往下拆，讲大模型推理中最关键的三个概念：Prefill、Decode 和 KV Cache。
+上一章介绍模型服务运行时的职责。本章从平台工程角度看一次生成请求的资源路径：输入处理和 Prefill 影响请求何时开始返回，Decode 决定后续输出节奏，KV Cache 保存生成所需的历史状态。理解这些关系，才能用工作负载和阶段指标做容量规划，而不是只看 QPS 或 GPU 利用率。
 
-很多人说推理慢、吞吐低、GPU 利用率不高，但说不清慢在哪里。真正要理解推理平台，必须把一次生成请求拆成阶段，分别分析它们消耗什么资源。
+本章只建立分析推理资源的模型。运行时内部的分页算法、连续批处理和队列策略会在后续章节展开。
 
-先记住一句话：
+## 28.0 学习目标与资料边界
 
-> 大模型推理不是一次普通函数调用，而是由 prefill、decode 和 KV cache 管理共同决定的在线计算过程。
+读完本章，你应该能够：
 
-## 28.0 本讲范围与资料
+1. 说明一次生成请求中 Prefill、Decode 和 KV Cache 的关系。
+2. 解释 TTFT、ITL、TPOT 与端到端延迟的测量口径。
+3. 粗估传统注意力模型的 KV Cache 容量，并说明公式的适用边界。
+4. 根据输入、输出、并发和缓存命中画像判断资源压力。
+5. 为长上下文、多租户和 Prefill/Decode 分离设计可验证的容量与观测方案。
 
-本章参考 vLLM 官方文档中 PagedAttention、KV cache block、prefix caching、TTFT / TPOT / prefill / decode / KV 指标的公开口径；TensorRT-LLM 官方文档中 paged KV cache、in-flight batching、chunked prefill、KV cache reuse、KV cache offload 和 disaggregated serving 的工程边界；SGLang 官方文档中 RadixAttention / cache、continuous batching、PD disaggregation 和 structured serving 的边界；以及 Hugging Face TGI 文档中 streaming、PagedAttention 和 Prometheus 指标的说明。
+本章核对资料的日期为 2026-12-02。指标名称、缓存格式和运行时行为可能随版本变化，部署时应查阅目标版本文档。
 
-这些资料共同指向一个稳定事实：LLM 推理不是“一个 batch forward”这么简单。Prefill 处理输入上下文，通常决定首 token 等待；decode 逐 token 生成，通常决定输出流畅度；KV cache 是连接两者的运行时状态，决定显存容量、并发上限、长上下文成本和调度风险。
+- [vLLM 生产指标](https://docs.vllm.ai/en/stable/usage/metrics/)：请求延迟、队列、Prefill、Decode、TTFT、ITL 和 KV Cache 指标。
+- [vLLM 基准测试中的延迟定义](https://docs.vllm.ai/en/latest/benchmarking/cli/)：客户端测量边界，以及 TTFT、ITL 和 TPOT 的区分。
+- [PagedAttention 论文](https://arxiv.org/abs/2309.06180)：KV Cache 分块管理和共享的设计动机。
+- [vLLM 自动 Prefix Cache](https://docs.vllm.ai/en/stable/design/prefix_caching/)：前缀匹配、缓存块生命周期和隔离选项。
+- [vLLM Prefill/Decode 分离文档](https://docs.vllm.ai/en/stable/features/disagg_prefill/)：当前实现仍标为实验性，并明确指出分离本身不提升吞吐。
+- [TensorRT-LLM Backend 配置](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/tensorrtllm_backend/docs/model_config.html)：KV Cache 复用、主机内存卸载等后端配置。
+- [SGLang 官方文档](https://sgl-project.github.io/)：RadixAttention、Prefix Caching 与多 GPU serving 的实现定位。
+- [vLLM KV Offloading 使用指南](https://docs.vllm.ai/en/latest/features/kv_offloading_usage/)：将已完成的缓存块卸载到更大但更慢的存储层。
 
-本章聚焦截至 2026-06 仍稳定的资源画像口径，不把某个框架的具体指标名、默认 block size、benchmark 数值、显卡型号或云实例配置写成通用标准。正文中的公式用于容量估算和面试表达，真实上线仍要用目标模型、tokenizer、runtime、硬件、量化方式和流量分布实测校准。
+这些资料说明的是具体项目的设计和当前接口，不构成所有引擎共用的实现规范或性能结论。
 
-## 28.1 一次大模型生成请求发生了什么
+## 28.1 一次生成请求经过哪些阶段
 
-用户发起一个请求：
+以一个 decoder-only 模型请求为例，平台收到的输入可能由系统提示、对话历史、检索片段和本轮问题组成。模板和 tokenizer 把输入转成 token 后，运行时处理输入，再逐步生成输出，最后释放或保留可复用的状态。
 
-```text
-请解释 Transformer 的 attention 机制。
-```
+~~~mermaid
+flowchart LR
+    A[客户端请求] --> B[网关与准入]
+    B --> C[队列与运行时调度]
+    C --> D[Prefix Cache 查询]
+    D --> E[Prefill：处理未命中的输入]
+    E --> F[Decode：逐步生成]
+    F --> G[流式响应]
+    F <--> H[KV Cache 与模型状态]
+~~~
 
-模型返回一段文本：
+图中是概念路径。真实运行时可能把 tokenizer、scheduler、模型 worker 和流式服务放在不同进程中；缓存命中、分块 Prefill、多模态编码或推测解码也会增加阶段。平台应记录这些边界，而不是假定所有请求都走同一条固定路径。
 
-```text
-Attention 机制可以理解为...
-```
+## 28.2 Prefill：模型处理输入上下文
 
-从 runtime 内部看，大致发生了这些步骤：
+Prefill 阶段处理尚未由可复用缓存覆盖的输入 token。对标准自回归 Transformer，模型要计算输入表示，并为后续生成准备各层的注意力状态。它完成后，运行时可以采样并返回第一个输出 token。
 
-1. 接收请求。
-2. tokenizer 把文本转成 token。
-3. 模型处理输入 token。
-4. 生成第一枚输出 token。
-5. 继续逐个生成后续 token。
-6. 达到停止条件后结束。
-7. 回收 KV cache。
+输入越长，通常需要处理的内容越多，因此长 prompt 可能增加首 token 等待时间。这里的“Prefill”描述的是逻辑阶段：引擎可能一次处理，也可能分块处理；命中 Prefix Cache 时，共享前缀对应的部分可以跳过重算。
 
-其中第 3 步主要对应 prefill，第 4 到第 6 步主要对应 decode。
+Prefill 的实际耗时还受模型结构、attention kernel、硬件、批处理、缓存命中和并发影响。因此，“输入 token 数增加一倍，Prefill 时间也增加一倍”不能当作通用规律，容量规划应使用目标模型和负载测量。
 
-## 28.2 Prefill 是什么
+## 28.3 Decode：模型逐步生成输出
 
-Prefill 是处理输入 prompt 的阶段。
+在标准自回归生成中，模型根据已有上下文预测下一个 token。新 token 加入上下文后，模型继续预测下一枚，直到停止条件、输出上限或取消请求。
 
-假设输入有 2000 个 token，模型需要一次性处理这 2000 个 token，并为每一层 attention 生成对应的 KV cache。
+运行时不会为了每个新 token 从头重算全部历史 K/V；它读取已有的 KV Cache 并追加新状态。不过每一步仍需执行模型计算并访问历史状态。输出越长，请求占用运行时和缓存的时间通常越久。
 
-Prefill 的输入是完整 prompt。
+Decode 常用来解释生成节奏，但不同硬件和负载的瓶颈并不相同：权重读取、KV 访问、计算、batch 形态、采样和通信都可能成为限制。不能把“Prefill 一定计算受限、Decode 一定带宽受限”当作固定规律。
 
-Prefill 的输出包括：
+| 请求画像 | 常见资源压力 | 应观测的现象 |
+| --- | --- | --- |
+| 输入长、输出短 | Prefill 工作量和首 token 等待 | 输入 token 分布、Prefill 时间、TTFT |
+| 输入短、输出长 | Decode 步数和缓存持有时间 | 输出 token 数、ITL/TPOT、活跃序列 |
+| 输入与输出都长 | 延迟、KV 容量和持续服务能力 | 上下文长度、阶段时间、缓存压力 |
+| 多请求共享长前缀 | 重复 Prefill 与缓存命中 | 命中 token 数、节省的 Prefill、隔离边界 |
 
-1. 下一 token 的 logits。
-2. 每一层的 KV cache。
+## 28.4 TTFT、ITL 与 TPOT 是不同指标
 
-可以把 prefill 理解为：模型先读完整个题目，建立上下文。
+指标必须带着测量起点、终点和计数单位一起解释。vLLM 的基准测试定义以客户端发送和接收的流式输出为边界，并将请求级 TPOT 与相邻输出事件之间的 ITL 分开；其他工具的命名和计算方式可能不同。
 
-## 28.3 Decode 是什么
+- **TTFT（Time To First Token）**：客户端发出请求到收到首个流式输出事件的时间。它可能包括网络、网关、队列、输入处理、Prefill 和首次采样。
+- **ITL（Inter-Token Latency）**：连续两个流式输出事件之间的时间间隔。若一次事件携带多个 token，ITL 就不等于逐 token 的生成间隔。
+- **TPOT（Time Per Output Token）**：一种常见的请求级平均口径。对输出 token 数大于 1 的请求，可写为：
 
-Decode 是逐 token 生成输出的阶段。
+~~~math
+T_{\mathrm{TPOT}}=
+\frac{T_{\mathrm{e2e}}-T_{\mathrm{TTFT}}}{N_{\mathrm{out}}-1}
+~~~
 
-生成第一个 token 后，模型会把这个 token 加入上下文，再生成下一个 token。这个过程不断重复，直到遇到停止符、达到最大输出长度，或者请求超时。
+在该定义下，首 token 之后的平均生成时间近似为：
 
-Decode 的特点是：
+~~~math
+T_{\mathrm{e2e}}\approx
+T_{\mathrm{TTFT}}+(N_{\mathrm{out}}-1)T_{\mathrm{TPOT}}
+~~~
 
-1. 每一步通常只生成一个 token。
-2. 每一步都要读取已有 KV cache。
-3. 输出越长，decode 步数越多。
-4. streaming 返回主要发生在 decode 阶段。
+输出为 0 或 1 个 token 时，这个 TPOT 公式没有通常意义；不同工具可能记为空值、零值，或在统计中排除。Speculative decoding 也可能在一个输出事件中交付多枚 token，所以 ITL 和 TPOT 的聚合结果可能明显不同。
 
-可以把 decode 理解为：模型一边想，一边一个词一个词往外说。
+服务端的 Prefill 时间或 Decode 时间也不等于客户端 TTFT/TPOT：前者通常只覆盖引擎内阶段，未必包含队列、网关和网络。vLLM 文档列出了这些不同的请求级指标，部署时仍要按目标版本确认定义。[vLLM 指标文档](https://docs.vllm.ai/en/stable/usage/metrics/)；[延迟定义](https://docs.vllm.ai/en/latest/benchmarking/cli/)。
 
-## 28.4 Prefill 和 Decode 的核心差异
+比较 p95 或 p99 时，应直接计算端到端请求分布。不能简单把各阶段的 p95 相加，便称为端到端 p95，因为各阶段的长尾可能出现在不同请求上。
 
-Prefill 和 decode 的资源特征不同。
+## 28.5 KV Cache 保存什么，容量如何估算
 
-| 阶段 | 主要处理对象 | 主要瓶颈 | 延迟影响 | 吞吐影响 |
-| --- | --- | --- | --- | --- |
-| Prefill | 输入 token | 计算 | 影响 TTFT | 影响输入吞吐 |
-| Decode | 输出 token | 显存带宽、KV cache 访问 | 影响 TPOT | 影响输出吞吐 |
+在标准注意力层中，模型为历史 token 计算 Key 和 Value。生成后续 token 时，过去位置的 K/V 可以直接复用，避免重新计算；但注意力仍要读取需要参与计算的历史状态。
 
-这张表非常重要。
+对使用常规 MHA/GQA 表示的模型，单请求 KV Cache 可以先用下面的数量级公式估算：
 
-如果输入很长，TTFT 可能很高。
+~~~math
+M_{\mathrm{KV,request}}
+\approx
+2L_{\mathrm{attn}}T H_{\mathrm{KV}}d_h b
+~~~
 
-如果输出很长，整体延迟和 GPU 占用时间会很高。
+其中：
 
-如果并发很高，KV cache 会成为主要瓶颈。
+- **L_attn** 是缓存 K/V 的注意力层数。
+- **T** 是当前缓存 token 数。
+- **H_KV** 是 Key/Value head 数；GQA/MQA 的 KV head 数可能少于 query head 数。
+- **d_h** 是每个 KV head 的维度。
+- **b** 是每个缓存元素占用的字节数。
+- 前面的 2 表示 Key 和 Value 两份数据。
 
-## 28.5 TTFT 和 TPOT
+举一个可复算的容量例子：若有 32 个注意力层、8 个 KV head、每个 head 维度为 128，K/V 用 2 字节表示，那么每 token 的理论 KV 数据量约为：
 
-TTFT 是 Time To First Token，即从请求进入到第一个 token 返回的时间。
+~~~math
+2\times32\times8\times128\times2
+=131072\ \mathrm{bytes}
+=128\ \mathrm{KiB}
+~~~
 
-TTFT 通常包括：
+一个 4096-token 请求对应约 512 MiB 的 K/V 数据；8 个同样长度且没有共享前缀的活跃请求，理论上约为 4 GiB。这个例子只计算 K/V 张量，不是任何 GPU 或运行时的实测容量。
 
-1. 网关耗时。
-2. 路由耗时。
-3. 排队耗时。
-4. tokenizer 耗时。
-5. prefill 耗时。
-6. 第一个 token 采样耗时。
+真实设备上的容量还取决于张量并行如何切分或复制 KV head、缓存 block 对齐、模型注意力结构、缓存精度、共享前缀，以及运行时为权重、激活、通信和临时 workspace 保留的空间。不要默认把单卡公式直接除以 GPU 数；有些 KV head 会复制，有些模型根本不使用这种常规 K/V 布局。
 
-TPOT 是 Time Per Output Token，即平均每生成一个输出 token 的耗时。
+平台做容量规划时，应区分：
 
-TPOT 通常受 decode 阶段影响更大。
+1. **理论状态量**：由模型结构和当前上下文长度估算。
+2. **运行时缓存池**：引擎实际分配或可使用的缓存额度。
+3. **设备总显存**：还要容纳权重、workspace、通信 buffer 和其他进程。
 
-用户体验上：
+运行时可预分配缓存池，因此空闲请求时看到的显存占用不一定等于当前有效 KV token 数。
 
-1. TTFT 决定“多久开始响应”。
-2. TPOT 决定“输出流不流畅”。
-3. 总延迟约等于 TTFT 加上输出 token 数乘以 TPOT。
+## 28.6 分块管理与 Prefix Cache
 
-粗略表达：
+KV Cache 随请求增长和释放。若为每个请求预留最大上下文长度，短请求可能浪费空间；若要求每个序列占连续的大块区域，则变长请求会增加分配和碎片管理难度。
 
-```math
-T_{\mathrm{ttft}}=T_{\mathrm{gateway}}+T_{\mathrm{route}}+T_{\mathrm{queue}}+T_{\mathrm{tokenize}}+T_{\mathrm{prefill}}+T_{\mathrm{first}}
-```
+PagedAttention 的思路是把逻辑序列映射到固定大小的物理 KV blocks，让序列增长时按需取得 block，并允许兼容的前缀在请求间共享。它主要改变缓存的分配和访问组织方式，并没有消除注意力计算，也不意味着所有实现的缓存开销为零。[PagedAttention 论文](https://arxiv.org/abs/2309.06180)。
 
-```math
-T_{\mathrm{tpot}}=\frac{T_{\mathrm{decode}}+T_{\mathrm{sample}}+T_{\mathrm{stream}}}{N_{\mathrm{out}}}
-```
+Prefix Cache 则尝试复用先前请求已计算的共享前缀。例如多个请求使用同一系统提示或同一长文档时，后续请求可能跳过这段前缀的 Prefill。它减少的是重复输入计算，不会让本次新生成的输出 token 消失；若请求没有匹配前缀，也不会得到这项收益。[vLLM 自动 Prefix Cache 文档](https://docs.vllm.ai/en/stable/design/prefix_caching/)。
 
-端到端延迟可以粗略写成：
+缓存复用必须与模型 revision、adapter、tokenizer/template 和权限边界保持一致。共享键如何构造、缓存何时驱逐、不同租户是否能够共享，都依赖运行时和平台配置。vLLM 文档提供了 per-request cache salt 等隔离选项；平台应把隔离域由可信身份策略确定，不能把用户可随意填写的字符串当成完整的授权机制。
 
-```math
-T_{\mathrm{e2e}}\approx T_{\mathrm{ttft}}+N_{\mathrm{out}}T_{\mathrm{tpot}}
-```
+## 28.7 为什么 QPS 不能描述推理负载
 
-真实系统还要考虑网络、队列、sampling、后处理和 streaming flush。
+相同 QPS 下，请求长度可能相差很大。下面是纯算术示例，不是性能测试，也没有考虑缓存命中：
 
-## 28.6 KV Cache 是什么
+| 负载 | 请求速率 | 每请求输入 / 输出 | 输入 token 速率 | 输出 token 速率 |
+| --- | ---: | ---: | ---: | ---: |
+| A | 25 请求/秒 | 512 / 64 token | 12,800 token/秒 | 1,600 token/秒 |
+| B | 25 请求/秒 | 8,192 / 512 token | 204,800 token/秒 | 12,800 token/秒 |
 
-Transformer 每层 attention 会计算 Query、Key、Value。
+仅看 QPS 会把这两种负载视为相同。实际比较至少要同时描述：
 
-在自回归生成中，历史 token 的 Key 和 Value 不需要每一步重复计算，可以缓存起来。这就是 KV cache。
+- 请求到达模式、并发和活跃序列数。
+- 输入与输出 token 的分布，而不只是平均值。
+- 当前总上下文长度和最大长度。
+- Prefix Cache 命中率与命中 token 数。
+- TTFT、ITL/TPOT、端到端延迟和错误率。
+- KV Cache 容量、分配失败、抢占或卸载状态。
+- 模型、runtime、精度、硬件和并行配置。
 
-KV cache 的作用是：
+输入 token 速率、输出 token 速率和 QPS 各自描述不同方面，不能单独替代延迟分布和缓存压力。
 
-1. 减少重复计算。
-2. 加速 decode。
-3. 支持长上下文生成。
+## 28.8 建立平台可用的资源画像
 
-没有 KV cache，每生成一个 token 都要重新处理全部历史上下文，成本会高得不可接受。
+资源画像应让运维人员能回答：哪些输入类型消耗了 Prefill，哪些请求持续占用 Decode 和缓存，服务变慢发生在哪一段，负载变化是否来自模型、配置或流量。
 
-## 28.7 KV Cache 为什么占显存
+| 画像维度 | 记录或聚合内容 | 用途 |
+| --- | --- | --- |
+| 工作负载 | 输入/输出 token 分布、上下文长度、到达与并发 | 区分长输入、长输出和突发负载 |
+| 阶段时间 | 队列、输入处理、Prefill、Decode、传输、端到端 | 定位等待发生的位置 |
+| 缓存 | 活跃 token 或 block、命中 token、驱逐、抢占、卸载 | 估算容量并解释复算或等待 |
+| 设备 | GPU 显存、计算/带宽观测、通信与 worker 状态 | 区分设备资源和调度问题 |
+| 业务结果 | 超时、取消、错误、成功输出 token、SLO | 判断性能变化是否影响用户 |
 
-KV cache 会保存每一层、每个 token、每个 head 的 Key 和 Value。
+指标名称、单位和阶段定义必须随 runtime 版本记录。以 vLLM 为例，官方文档区分请求 Prefill 时间、Decode 时间、队列时间、TTFT、ITL、请求级 TPOT 和 KV Cache 使用率；其他运行时的同名指标未必采用相同定义。
 
-它的规模大致和这些因素相关：
+度量也要控制标签基数和数据敏感性。Prometheus 指标适合记录有界类别和聚合量，不应直接附带原始 prompt、文档内容或无限增长的请求 ID。若排查需要单请求追踪，应通过受控 trace/log 保存必要标识，并遵守数据保留和访问策略。
 
-1. batch size。
-2. 序列长度。
-3. 模型层数。
-4. hidden size。
-5. attention head 数。
-6. 数据类型精度。
+## 28.9 长上下文和多租户的容量治理
 
-粗略理解：
+长上下文会增加 Prefill 工作量，也会延长 KV Cache 状态的生命周期。长输出请求则逐 token 执行，在完成前持续占用调度和缓存资源。两种压力可能叠加，使短请求的排队和尾延迟变差。
 
-```math
-M_{\mathrm{kv}}=2LBSH_{\mathrm{kv}}D_hB_{\mathrm{elem}}
-```
+平台可将下列措施作为候选，再按用户体验和业务目标验证：
 
-其中 `L` 是层数，`B` 是活跃 batch 或活跃序列数，`S` 是当前上下文 token 数，`H_kv` 是 KV head 数，`D_h` 是每个 head 的维度，`B_elem` 是每个元素的字节数。前面的 `2` 来自 Key 和 Value 两份缓存。
+- 对最大输入、最大输出和总上下文长度设置明确的产品配额。
+- 按输入长度或服务等级划分队列，避免长请求无界阻塞短请求。
+- 根据 token 预算、KV 容量或运行时 admission 结果控制并发，而不只限制请求数。
+- 明确缓存复用的信任域、模型版本和租户隔离方式。
+- 为取消、超时、缓存满、抢占和卸载定义可观察的状态与用户侧行为。
+- 监测长请求对短请求 p95/p99 的影响，不用整体吞吐掩盖公平性问题。
 
-如果只看单个请求，可以写成：
+没有对所有平台都适用的上下文阈值、缓存水位或租户配额。它们应来自目标负载的质量、延迟、容量和公平性评估。
 
-```math
-M_{\mathrm{kv,req}}=2LSH_{\mathrm{kv}}D_hB_{\mathrm{elem}}
-```
+## 28.10 不同模型与缓存方案会改变画像
 
-如果可用于 KV cache 的显存预算是 `B_kv`，粗略并发上限是：
+前述容量公式只适用于常规显式 K/V 张量。实际模型可能采用滑动窗口 attention、MLA 压缩 latent、线性/递归状态或混合结构；它们保存的状态、共享粒度和增长方式不同。即使产品都叫 KV Cache，也要按模型和 runtime 的实际布局计算。
 
-```math
-N_{\mathrm{kv}}=\left\lfloor \frac{B_{\mathrm{kv}}}{M_{\mathrm{kv,req}}}\right\rfloor
-```
+此外，量化缓存或将缓存卸载到 CPU/存储可以改变容量和传输开销，但需要权衡精度、读写延迟、带宽、元数据和并发。TensorRT-LLM 配置公开了缓存复用和主机内存卸载选项；vLLM 也提供分层 KV Offloading 接口，且明确支持范围依赖设备和配置。[TensorRT-LLM 配置](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/tensorrtllm_backend/docs/model_config.html)；[vLLM KV Offloading 指南](https://docs.vllm.ai/en/latest/features/kv_offloading_usage/)。
 
-这仍然是容量估算，不是精确 profiler。真实系统还要考虑 block size、碎片、prefix cache、请求取消、padding、量化、MLA / GQA / MQA 结构差异和 runtime 预留显存。
+因此，资源表至少要记录模型架构、缓存类型、缓存精度和缓存所在层级；不要把理论节省的字节数直接写成吞吐提升或成本下降。
 
-长上下文和高并发都会快速放大 KV cache 显存占用。
+## 28.11 Prefill/Decode 分离的收益与代价
 
-## 28.8 一个直观例子
+一种部署方式是使用不同实例承载 Prefill 和 Decode，再把 Prefill 得到的 KV 状态传给 Decode 实例。它让平台有机会分别配置两个资源池，并隔离某些 Prefill 对 Decode 输出间隔的影响。
 
-假设有两个请求：
+这不是免费的优化。平台需要承担 KV 传输、额外网络流量、调度协调、实例配对和跨池故障处理。具体效果取决于输入输出分布、设备拓扑和传输带宽。vLLM 当前文档将该能力标为 experimental，并明确说明 disaggregated prefill 本身不提升吞吐；它讨论的目标包括分别调节 TTFT 与 ITL，以及控制长尾 ITL。[vLLM Prefill/Decode 分离文档](https://docs.vllm.ai/en/stable/features/disagg_prefill/)。
 
-请求 A：输入 200 token，输出 100 token。
+先用阶段指标验证干扰来源，再比较分块 Prefill、分队列或分离资源池。只有代表性流量测试显示收益覆盖复杂度和传输成本时，才应采用分离部署。
 
-请求 B：输入 20000 token，输出 100 token。
+## 28.12 按症状定位“模型很慢”
 
-它们的输出长度一样，但 B 的 TTFT 会明显更高，因为 prefill 要处理更长输入。
+排查时先确认客户端和服务端的测量边界，再沿请求阶段查看证据。不要仅凭 GPU 利用率低就增加设备，也不要仅凭缓存使用率高就认定缓存是唯一瓶颈。
 
-再看两个请求：
+| 症状 | 优先检查 | 可能的原因与下一步 |
+| --- | --- | --- |
+| TTFT 上升 | 客户端 TTFT、网关/队列时间、输入长度、Prefill、Prefix Cache 命中 | 判断是路由排队、输入变长、缓存未命中还是 Prefill 变慢 |
+| ITL 或 TPOT 上升 | 活跃 Decode 请求、并发 Prefill、上下文长度、KV 状态和设备阶段指标 | 检查 Decode 资源竞争、缓存压力、设备带宽或采样路径 |
+| 端到端延迟升高但 TTFT 正常 | 输出 token 数、流式事件、客户端读取和 backpressure | 长输出会增加服务时间；慢客户端可能拖长流式完成 |
+| 长请求开始等待或被抢占 | 缓存池、活动上下文总量、分配失败、抢占/卸载计数 | 检查 admission、长度配额、缓存策略和可用资源 |
+| 仅冷请求变慢 | Prefix Cache 命中和传输/加载记录 | 分离冷启动、缓存未命中与热缓存服务表现 |
 
-请求 C：输入 500 token，输出 50 token。
+实际运行时可能无法提供表中所有阶段。缺失的观测应成为平台集成缺口，不能用猜测填补。一次性能变化也可能同时由输入分布、模型版本、缓存策略和到达并发变化造成，应对照版本和请求画像排除混杂因素。
 
-请求 D：输入 500 token，输出 2000 token。
+## 28.13 如何做可复查的容量评估
 
-C 和 D 的 prefill 成本接近，但 D 的 decode 时间远长于 C，还会更长时间占用 KV cache 和 GPU 资源。
+容量评估的目标是回答：指定模型和服务目标下，系统能承载哪类请求分布，何时排队、拒绝、抢占或扩容。建议按以下步骤记录证据：
 
-所以不能只用 QPS 衡量推理负载。
+1. **确定工作负载**：取合规的输入/输出长度、到达和并发分布；若只能用合成负载，说明它代表什么以及未覆盖什么。
+2. **锁定环境**：记录模型与 tokenizer revision、runtime 版本、精度、硬件拓扑、并行策略和缓存配置。
+3. **拆分测量**：同时记录客户端 TTFT/ITL/端到端，以及可获得的服务端队列、Prefill、Decode 和 KV 指标。
+4. **比较状态**：分别测冷缓存、热缓存、不同长度组合、并发变化、取消和超时；共享前缀要单独记录命中 token 数。
+5. **找容量边界**：观察延迟、错误、排队、缓存分配和抢占如何随负载变化，而不是只保留峰值 tokens/s。
+6. **验证平台行为**：确认过载时的排队/拒绝/扩容、用户可见错误、租户公平性和缓存隔离都符合预期。
+7. **保留可追溯记录**：保存配置摘要、负载描述、统计口径和结果版本，确保模型或 runtime 升级后能够复测。
 
-必须看 token 维度。
+容量结论应针对“模型 + runtime + 硬件 + 精度 + 负载分布 + SLO”这一组合。单次 benchmark、单一平均值或供应商给出的理论 token 速率，不能直接变成生产容量承诺。
 
-## 28.9 推理资源画像
+## 28.14 面试回答框架
 
-推理资源画像就是描述不同请求消耗哪些资源。
+被问到“如何分析大模型推理资源”时，可以这样组织回答：
 
-至少要看：
+~~~text
+我先把请求按输入 token、输出 token、上下文长度、到达并发和共享前缀分类。输入主要进入 Prefill，输出逐 token 进入 Decode，KV Cache 保存继续生成需要的历史状态。
 
-1. 输入 token 数。
-2. 输出 token 数。
-3. 上下文长度。
-4. 并发数。
-5. batch size。
-6. prefill latency。
-7. decode latency。
-8. KV cache 占用。
-9. GPU 利用率。
-10. 显存带宽。
-11. 网络和 streaming 开销。
+然后说明指标口径：客户端 TTFT 到首个流式事件，ITL 是相邻输出事件间隔，TPOT 是请求级平均生成时间；服务端 Prefill/Decode 时间不能直接替代客户端延迟。
 
-一个推理平台如果不知道请求画像，就无法做正确调度。
+容量方面，我会按目标模型的注意力层数、KV head、head dimension、缓存精度和当前上下文估算常规 KV 张量，再用实际 runtime 的缓存分配、并行布局和代表性负载校准。遇到 MLA、滑动窗口或递归状态时，不套用常规公式。
 
-## 28.10 为什么 QPS 不够用
+最后按冷/热缓存、长度组合和并发进行测试，同时观察排队、TTFT、ITL/TPOT、端到端、缓存压力、抢占、错误和成本。多租户场景还要验证缓存复用的权限边界和长短请求公平性。Prefill/Decode 分离需要把 KV 传输成本和额外故障面纳入比较。
+~~~
 
-两个系统都处理 100 QPS，但负载可能完全不同。
+## 28.15 常见误区
 
-系统 A：每个请求输入 100 token，输出 50 token。
+**误区一：Prefill 永远是计算瓶颈，Decode 永远是显存带宽瓶颈。**
 
-系统 B：每个请求输入 8000 token，输出 1000 token。
+实际瓶颈随模型、硬件、上下文、批处理、缓存和通信改变，应以阶段测量为准。
 
-它们的 QPS 一样，但系统 B 的计算量、显存占用和响应时间远高于系统 A。
+**误区二：TTFT 就是 Prefill 时间。**
 
-所以大模型推理更应该关注：
+客户端 TTFT 还可能包含网络、网关、队列、tokenizer、cache miss 和首次采样；服务端 Prefill 指标边界通常不同。
 
-1. input tokens/s。
-2. output tokens/s。
-3. active sequences。
-4. total tokens in KV cache。
-5. cost per token。
-6. SLO 下可承载吞吐。
+**误区三：ITL 和 TPOT 可以互换。**
 
-QPS 只是表层指标。
+ITL 通常按相邻流式事件统计，TPOT 是请求级平均；多 token event、推测解码和统计权重都会造成差异。
 
-## 28.11 Prefill 的优化方向
+**误区四：PagedAttention 让 KV Cache 不再受显存限制。**
 
-Prefill 优化常见方向：
+分页改善了分配、碎片和共享方式，但缓存数据仍需占据某种内存层级，且注意力读取和缓存管理仍有成本。
 
-1. 提高矩阵计算效率。
-2. 使用更高效 kernel。
-3. 优化 attention 实现。
-4. prompt cache。
-5. prefix cache。
-6. 输入截断或压缩。
-7. 分离 prefill 和 decode 资源池。
-8. 对长 prompt 请求单独调度。
+**误区五：缓存命中率高就代表用户延迟和成本一定下降。**
 
-长上下文场景中，prefill 往往是 TTFT 的主要来源。
+应看命中 token 数、节省的 Prefill、缓存加载/迁移时间、Decode 占比和隔离开销；命中率本身不说明节省量。
 
-如果业务强依赖长文档、RAG、代码仓库上下文或多轮对话，prefill 优化会非常关键。
+**误区六：相同 QPS 表示相同推理负载。**
 
-## 28.12 Decode 的优化方向
+输入/输出 token 分布、并发上下文和缓存命中可能完全不同，QPS 不能替代 token 和延迟画像。
 
-Decode 优化常见方向：
+**误区七：拆分 Prefill 与 Decode 一定提高吞吐。**
 
-1. continuous batching。
-2. PagedAttention。
-3. KV cache 复用。
-4. KV cache 量化。
-5. speculative decoding。
-6. 更高效 sampling。
-7. 限制最大输出长度。
-8. 分离短输出和长输出请求。
-9. 优化 streaming flush 策略。
+拆分可能帮助阶段隔离和尾延迟控制，但会引入 KV 传输及调度成本。当前 vLLM 文档也明确说明分离本身不提升吞吐。
 
-Decode 阶段的特点是每步计算粒度小、步骤多、频繁访问 KV cache。
+## 28.16 面试题与练习
 
-这也是为什么 decode 不一定能把 GPU 算力打满，显存带宽和调度开销可能成为瓶颈。
+### 面试题一：为什么长 prompt 会让首 token 等待变长？
 
-## 28.13 KV Cache 的管理策略
+模型需要处理更多未缓存输入并准备后续生成状态，Prefill 通常会增加；但实际变化还取决于缓存命中、模型和硬件。
 
-KV cache 管理常见问题：
+### 面试题二：为什么同样的 QPS 可能对应完全不同的 GPU 负载？
 
-1. 如何分配。
-2. 如何释放。
-3. 如何避免碎片。
-4. 如何处理长上下文。
-5. 如何处理请求取消。
-6. 如何处理超时。
-7. 如何做前缀复用。
-8. 如何在显存不足时驱逐。
+因为每个请求的输入/输出 token、上下文长度、并发和缓存命中不同。应一起比较 token 速率、延迟、活跃序列和 KV Cache。
 
-常见策略包括：
+### 面试题三：普通 KV Cache 容量估算在哪些情况下不可靠？
 
-1. 分块管理。
-2. 分页管理。
-3. 引用计数。
-4. prefix cache。
-5. LRU 驱逐。
-6. 按租户或优先级隔离。
-7. 显存水位控制。
+遇到 KV head 跨卡复制/切分、MLA 或递归状态、滑动窗口、缓存量化、block 对齐和共享前缀时，简单张量公式不能直接代表设备实际占用。
 
-KV cache 管理不好，系统会出现延迟抖动和 OOM。
+### 面试题四：怎样判断是否需要 Prefill/Decode 分离？
 
-## 28.14 PagedAttention 的直觉
+先确定 ITL/TTFT 问题来自哪个阶段，再评估分池能否带来目标收益；同时测 KV 传输和网络成本、故障恢复与部署复杂度，并与分块 Prefill 等方案比较。
 
-PagedAttention 的直觉类似操作系统分页。
+### 练习
 
-传统方式可能为每个请求预留连续 KV cache 空间，容易浪费和碎片化。
+1. 对一个常规 GQA 模型，给定注意力层数、KV head、head dimension、缓存精度和序列长度，计算单请求 KV 张量数量级，并列出哪些因素会改变单卡结果。
+2. 构造两个 QPS 相同但输入/输出长度不同的工作负载，算出 input/output token 速率并解释为什么容量不能只按请求数规划。
+3. 为客户端 TTFT、服务端 Prefill 时间、ITL 和 TPOT 分别写出测量起点、终点和计数单位。
+4. 设计一个长短请求混合测试，记录队列、阶段延迟、缓存状态、抢占、错误和 p99。
+5. 为多租户 Prefix Cache 写出缓存键必须绑定的模型、模板和权限信息，并说明跨租户复用的风险。
+6. 判断当前服务是否适合 Prefill/Decode 分离；列出需要测量的传输、延迟和容量证据。
 
-PagedAttention 把 KV cache 拆成固定大小的块，通过映射表管理逻辑序列和物理块。
+## 28.17 本章小结
 
-好处是：
+Prefill 处理未命中的输入上下文，Decode 逐步生成输出，KV Cache 保存继续生成所需的历史状态。三者分别关联首 token 等待、输出节奏和并发容量，但真实瓶颈必须根据目标模型、运行时、硬件和请求分布测量。
 
-1. 减少显存浪费。
-2. 支持更高并发。
-3. 更容易复用前缀。
-4. 更好处理不同长度请求。
+常规 KV Cache 公式可以用于建立容量数量级，不能代替实际运行时缓存布局。PagedAttention 和 Prefix Cache 改善状态分配或复用，但不会消除显存、读取、传输与权限管理成本。QPS 也不能代替输入/输出 token 速率、延迟分布和活跃上下文画像。
 
-你不需要一开始就掌握所有实现细节，但要理解它解决的是 KV cache 显存管理问题。
+可靠的推理容量评估要固定模型与系统版本，明确客户端和服务端指标边界，覆盖冷/热缓存、长度组合、并发、取消与过载，并观察阶段延迟、KV 状态、错误、公平性和成本。Prefill/Decode 分离是需要用目标负载证明价值的架构选择。
 
-## 28.15 长上下文的特殊问题
-
-长上下文会同时放大 prefill 和 KV cache 压力。
-
-它会带来：
-
-1. TTFT 增加。
-2. KV cache 显存占用增加。
-3. batch 中长度差异更大。
-4. 短请求被长请求影响。
-5. 成本显著上升。
-6. p99 延迟变差。
-
-长上下文优化手段包括：
-
-1. prompt 压缩。
-2. RAG 召回控制。
-3. sliding window attention。
-4. prefix cache。
-5. 长短请求分队列。
-6. 长上下文专用实例。
-7. 限制上下文配额。
-
-长上下文不是免费能力，平台必须显式治理。
-
-## 28.16 多租户下的 KV Cache 问题
-
-多租户环境中，KV cache 还涉及公平性和隔离。
-
-问题包括：
-
-1. 一个租户的长请求占满显存。
-2. 高优先级业务被低优先级业务阻塞。
-3. KV cache 驱逐影响用户体验。
-4. cache 复用可能带来数据隔离风险。
-5. 成本归因不清。
-
-平台应该支持：
-
-1. 租户级上下文长度限制。
-2. 租户级并发限制。
-3. 租户级 token 配额。
-4. 优先级队列。
-5. cache 隔离策略。
-6. 详细用量统计。
-
-多租户推理平台不能只追求整体吞吐，还要保证公平性和安全隔离。
-
-## 28.17 Prefill/Decode 分离
-
-有些系统会把 prefill 和 decode 分离到不同资源池。
-
-原因是两者资源特征不同：
-
-1. Prefill 更偏计算密集。
-2. Decode 更偏显存带宽和 KV cache。
-3. Prefill 请求长度差异大。
-4. Decode 持续时间受输出长度影响。
-
-分离后的可能架构：
-
-```text
-Request -> Prefill Pool -> KV Transfer -> Decode Pool -> Streaming Response
-```
-
-好处：
-
-1. 更细粒度调度资源。
-2. 长 prompt 不一定阻塞 decode。
-3. 可按阶段独立扩缩容。
-4. 更适合超大规模推理集群。
-
-代价：
-
-1. 系统复杂度增加。
-2. KV cache 传输成本增加。
-3. 调度和一致性更难。
-4. 故障排查更复杂。
-
-所以它更适合大规模和高优化场景，不一定适合所有团队。
-
-## 28.18 如何定位推理慢
-
-当用户说“模型慢”时，不要直接说加 GPU。
-
-应该按阶段排查：
-
-1. 请求是否在网关排队？
-2. router 是否选择了拥塞实例？
-3. runtime 队列长度是否过高？
-4. 输入 token 是否变长？
-5. prefill latency 是否上升？
-6. output token 是否变长？
-7. TPOT 是否上升？
-8. KV cache 是否接近水位？
-9. GPU 显存是否不足？
-10. batch 策略是否变化？
-11. streaming 是否被网络或客户端拖慢？
-
-只有定位到阶段，才能做正确优化。
-
-### 28.18.1 显式 KV、latent cache 和递归 state 的容量模型
-
-小白可以把历史状态分成三类：显式 KV 是“每个历史 token 留下 K/V”；latent cache 是“每个 token 留下压缩后的中间表示”；递归 state 是“不断更新固定大小或分块状态”。它们都服务于 decode，但显存增长方式不同。
-
-设模型有 `L_g` 个显式 attention 层、`L_r` 个递归/线性 attention 层，第 `i` 个请求当前上下文长度为 `T_i`，KV head 数为 `H_{\mathrm{kv}}`，head dimension 为 `d_h`，KV 元素每项占 `b_{\mathrm{kv}}` 字节，递归状态每层规模近似为 `d_k d_v`，每项占 `b_{\mathrm{state}}` 字节，则可以先用下面的教学估算：
-
-```math
-M_{\mathrm{history}}\approx
-\sum_{i=1}^{B}
-\left(
-2L_gT_iH_{\mathrm{kv}}d_hb_{\mathrm{kv}}
-+L_rd_kd_vb_{\mathrm{state}}
-\right)
-+\sum_{i=1}^{B}M_{\mathrm{latent},i}
-+M_{\mathrm{metadata}}
-```
-
-其中 `B` 是活跃请求数，`M_latent,i` 是第 `i` 个请求的模型特定压缩表示，`M_metadata` 包括 block table、position/state step、padding、通信缓冲区和临时 workspace。真实模型的 latent/state layout 可能分块、量化或跨设备分片，上式只用于建立容量边界。
-
-如果只有部分层是 local sliding-window attention，窗口为 `w`，可把该层的 `T_i` 换成 `min(T_i,w)`；global attention 层仍按完整上下文估算：
-
-```math
-M_{\mathrm{kv}}\approx
-\sum_{i=1}^{B}
-2\left(
-L_{\mathrm{local}}\min(T_i,w)
-+L_{\mathrm{global}}T_i
-\right)H_{\mathrm{kv}}d_hb_{\mathrm{kv}}
-```
-
-这解释了为什么“1M context”不能直接换算成“单卡支持很多个 1M 请求”：只要仍有 global layer、latent cache、state、权重和运行时 workspace，并发上限就会被显存和带宽共同限制。KDA、Gated DeltaNet、Gated MLA 以及 local/global attention 组合还要求 runtime 在 reset、prefix sharing、packed sequence 和 request migration 时同时维护 token offset 与 recurrent step。
-
-专家评估这类模型时，不要只问“KV 减少了多少”，还要问：
-
-1. 精确 needle 检索、多文档定位和跨段推理是否保持。
-2. state 是否支持请求取消、重试、复制和跨 worker 迁移。
-3. prefix cache 命中时，显式 KV、latent 表示和递归 state 能否安全共享。
-4. kernel 是否能把理论节省转化为 TTFT、TPOT 和 tokens/s 改善。
-
-### 28.18.2 低精度和 speculative decoding 要计入资源画像
-
-FP8 KV、FP4/MXFP4/NVFP4 和 native INT4 的收益作用层次不同。权重低精度主要降低模型加载和矩阵乘的存储/带宽压力，KV 低精度主要提高历史状态并发；它们都需要记录 scale、padding、临时 buffer 和质量回归，不能用“4 bit 等于四分之一成本”作结论。
-
-对显式 KV，可以先写成：
-
-```math
-M_{\mathrm{kv}}(b_q)\approx
-2\sum_{i=1}^{B}L T_iH_{\mathrm{kv}}d_hb_q
-+M_{\mathrm{scale}}
-+M_{\mathrm{padding}}
-```
-
-Speculative decoding 还会同时出现 draft 临时状态和 target 验证状态。资源画像至少要记录 draft window、accepted prefix、rejected token、temporary KV peak、fallback 次数和 target calls；低接受率或 grammar 约束较强时，额外 draft 计算可能抵消收益。
-
-因此上线条件应同时看 `acceptance rate`、target call reduction、TTFT/TPOT、质量、临时 KV 峰值和 fallback，而不是只看某次 happy-path 的 tokens/s。
-
-## 28.19 Prefill/Decode/KV 资源画像审计指标与最小 demo
-
-如果要把这一章落到平台工程，最核心的动作是建立“推理资源画像”：每个请求不只记录 QPS，还要记录输入 token、输出 token、TTFT、TPOT、prefill、decode、KV cache、prefix cache、长上下文、租户和成本。
-
-可以把一个推理资源画像样本写成：
-
-```math
-p_i=(x_i,y_i,c_i,q_i,f_i,d_i,k_i,b_i,r_i,s_i,t_i,o_i,z_i)
-```
-
-其中 `x_i` 是输入 token 数，`y_i` 是输出 token 数，`c_i` 是上下文长度，`q_i` 是 queue 和 scheduler 状态，`f_i` 是 prefill 阶段，`d_i` 是 decode 阶段，`k_i` 是 KV cache 状态，`b_i` 是 batching 状态，`r_i` 是 prefix / prompt cache 复用，`s_i` 是 streaming 状态，`t_i` 是租户和优先级，`o_i` 是观测指标，`z_i` 是最终验收条件。
-
-统一覆盖率可以写成：
-
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[g_j(p_i)=1]
-```
-
-Prefill 阶段的 attention 交互量可以粗略理解为：
-
-```math
-A_{\mathrm{prefill}}\propto LBH_qS_{\mathrm{in}}^2
-```
-
-Decode 阶段对历史上下文的访问可以粗略理解为：
-
-```math
-A_{\mathrm{decode}}\propto LBH_qS_{\mathrm{ctx}}N_{\mathrm{out}}
-```
-
-其中 `H_q` 是 query head 数。这个表达不是 kernel 级 FLOPs 公式，而是帮助理解：长输入会显著推高 prefill，长输出会让 decode 访问 KV cache 的次数变多。
-
-KV pressure 可以写成：
-
-```math
-R_{\mathrm{kv}}=\frac{M_{\mathrm{kv}}}{B_{\mathrm{kv}}}
-```
-
-prefix cache 的收益可以用节省的 prefill token 或 prefill 时间表示：
-
-```math
-R_{\mathrm{prefix}}=\frac{N_{\mathrm{hit\_tokens}}}{N_{\mathrm{input\_tokens}}}
-```
-
-最终资源画像准入条件可以形式化为：
-
-```math
-G_{\mathrm{resource}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land T_{\mathrm{ttft,p95}}\le B_{\mathrm{ttft}} \land T_{\mathrm{tpot,p95}}\le B_{\mathrm{tpot}} \land R_{\mathrm{kv}}\le \rho_{\mathrm{kv}} \land P_0=0\right]
-```
-
-下面是一个 0 依赖 demo。它不会模拟真实 GPU kernel，而是把 Prefill、Decode、KV cache 和资源画像验收条件变成可运行的审计表。
-
-```python
-# Prefill / Decode / KV Resource Profile Audit: 0-dependency teaching demo.
-from copy import deepcopy
-
-
-GATES = [
-    "request_token_profile",
-    "prefill_phase_accounting",
-    "decode_phase_accounting",
-    "ttft_tpot_contract",
-    "kv_cache_formula_fit",
-    "kv_capacity_admission",
-    "paged_block_management",
-    "prefix_cache_reuse",
-    "long_context_policy",
-    "tenant_kv_isolation",
-    "continuous_batching_policy",
-    "pd_disaggregation_fit",
-    "streaming_backpressure_fit",
-    "observability_phase_metrics",
-    "cost_capacity_model",
-    "resource_profile_gate",
-]
-
-
-def has_keys(obj, keys):
-    return isinstance(obj, dict) and all(obj.get(k) for k in keys)
-
-
-def percentile(values, p):
-    values = sorted(values)
-    idx = max(0, min(len(values) - 1, int(len(values) * p + 0.999999) - 1))
-    return values[idx]
-
-
-def kv_cache_mib(layers, batch, seq, kv_heads, head_dim, dtype_bytes):
-    total_bytes = 2 * layers * batch * seq * kv_heads * head_dim * dtype_bytes
-    return total_bytes / (1024 * 1024)
-
-
-def per_token_kib(layers, kv_heads, head_dim, dtype_bytes):
-    return 2 * layers * kv_heads * head_dim * dtype_bytes / 1024
-
-
-def gate_results(profile):
-    metrics = set(profile.get("metrics", []))
-    kv = profile.get("kv_cache", {})
-    results = {
-        "request_token_profile": has_keys(profile.get("request_tokens"), ["input_distribution", "output_distribution", "context_length", "token_budget"]),
-        "prefill_phase_accounting": has_keys(profile.get("prefill"), ["measured", "input_tokens", "chunking_policy", "prefill_queue"]),
-        "decode_phase_accounting": has_keys(profile.get("decode"), ["measured", "output_tokens", "step_metrics", "decode_queue"]),
-        "ttft_tpot_contract": has_keys(profile.get("slo"), ["ttft_p95", "tpot_p95", "e2e_p99"]),
-        "kv_cache_formula_fit": has_keys(kv, ["layers", "kv_heads", "head_dim", "dtype_bytes", "active_sequences"]),
-        "kv_capacity_admission": has_keys(kv, ["kv_budget_mib", "admission_control"]),
-        "paged_block_management": has_keys(profile.get("paged"), ["block_size", "block_table", "free_list", "fragmentation_metric"]),
-        "prefix_cache_reuse": has_keys(profile.get("prefix_cache"), ["cache_key", "hit_tokens_metric", "tenant_isolation"]),
-        "long_context_policy": has_keys(profile.get("long_context"), ["max_context", "long_short_queue", "truncation_or_compression", "rag_budget"]),
-        "tenant_kv_isolation": has_keys(profile.get("tenant"), ["tenant_quota", "priority", "cache_isolation", "cost_attribution"]),
-        "continuous_batching_policy": has_keys(profile.get("batching"), ["continuous", "max_batch_tokens", "dynamic_join", "dynamic_exit"]),
-        "pd_disaggregation_fit": has_keys(profile.get("pd"), ["enabled_or_rejected", "kv_transfer_budget", "failure_boundary"]),
-        "streaming_backpressure_fit": has_keys(profile.get("streaming"), ["backpressure", "cancel", "flush_metric"]),
-        "observability_phase_metrics": {"ttft", "tpot", "prefill", "decode", "queue", "kv_mib", "kv_pressure", "prefix_hit", "oom", "stream_flush"}.issubset(metrics),
-        "cost_capacity_model": has_keys(profile.get("cost"), ["gpu_hour_usd", "tokens_in", "tokens_out", "kv_mib", "cache_saved_tokens"]),
-        "resource_profile_gate": bool(profile.get("final_gate")),
-    }
-    return results
-
-
-def audit_resource_profile(profiles):
-    failed_cases = []
-    failed_gates = set()
-    for profile in profiles:
-        bad = [name for name, ok in gate_results(profile).items() if not ok]
-        if bad:
-            failed_cases.append(profile["case"])
-            failed_gates.update(bad)
-
-    n = len(profiles)
-    metrics = {}
-    for gate in GATES:
-        metrics[gate] = round(sum(gate_results(p)[gate] for p in profiles) / n, 3)
-
-    return {
-        "metrics": metrics,
-        "failed_cases": failed_cases,
-        "failed_gates": [g for g in GATES if g in failed_gates],
-        "hard_blocker_count": len(failed_gates),
-        "resource_profile_gate_pass": not failed_cases,
-    }
-
-
-complete = {
-    "case": "complete_resource_profile_ok",
-    "request_tokens": {
-        "input_distribution": "prod_prompt_histogram",
-        "output_distribution": "prod_output_histogram",
-        "context_length": 4096,
-        "token_budget": "tenant_model_budget",
-    },
-    "prefill": {
-        "measured": True,
-        "input_tokens": 8192,
-        "chunking_policy": "chunk_long_prefill",
-        "prefill_queue": "separate_or_weighted",
-    },
-    "decode": {
-        "measured": True,
-        "output_tokens": 512,
-        "step_metrics": "per_token_latency",
-        "decode_queue": "continuous_batching",
-    },
-    "slo": {"ttft_p95": 1800, "tpot_p95": 35, "e2e_p99": 6000},
-    "kv_cache": {
-        "layers": 32,
-        "kv_heads": 8,
-        "head_dim": 128,
-        "dtype_bytes": 2,
-        "active_sequences": 12,
-        "kv_budget_mib": 24576,
-        "admission_control": True,
-    },
-    "paged": {
-        "block_size": 16,
-        "block_table": True,
-        "free_list": True,
-        "fragmentation_metric": True,
-    },
-    "prefix_cache": {
-        "cache_key": "tenant_model_template_prefix",
-        "hit_tokens_metric": True,
-        "tenant_isolation": True,
-    },
-    "long_context": {
-        "max_context": 32768,
-        "long_short_queue": True,
-        "truncation_or_compression": True,
-        "rag_budget": True,
-    },
-    "tenant": {
-        "tenant_quota": True,
-        "priority": True,
-        "cache_isolation": True,
-        "cost_attribution": True,
-    },
-    "batching": {
-        "continuous": True,
-        "max_batch_tokens": 8192,
-        "dynamic_join": True,
-        "dynamic_exit": True,
-    },
-    "pd": {
-        "enabled_or_rejected": "rejected_for_small_scale",
-        "kv_transfer_budget": True,
-        "failure_boundary": True,
-    },
-    "streaming": {"backpressure": True, "cancel": True, "flush_metric": True},
-    "metrics": ["ttft", "tpot", "prefill", "decode", "queue", "kv_mib", "kv_pressure", "prefix_hit", "oom", "stream_flush"],
-    "cost": {
-        "gpu_hour_usd": 1.20,
-        "tokens_in": 55000,
-        "tokens_out": 12000,
-        "kv_mib": 6144,
-        "cache_saved_tokens": 8000,
-    },
-    "final_gate": True,
-}
-
-
-def make_bad(case, mutator):
-    item = deepcopy(complete)
-    item["case"] = case
-    mutator(item)
-    return item
-
-
-profiles = [complete]
-profiles.append(make_bad("token_profile_missing_bad", lambda p: p["request_tokens"].pop("output_distribution")))
-profiles.append(make_bad("prefill_unmeasured_bad", lambda p: p["prefill"].pop("chunking_policy")))
-profiles.append(make_bad("decode_unmeasured_bad", lambda p: p["decode"].pop("step_metrics")))
-profiles.append(make_bad("slo_missing_tpot_bad", lambda p: p["slo"].pop("tpot_p95")))
-profiles.append(make_bad("kv_formula_gap_bad", lambda p: p["kv_cache"].pop("kv_heads")))
-profiles.append(make_bad("kv_admission_missing_bad", lambda p: p["kv_cache"].pop("admission_control")))
-profiles.append(make_bad("paged_block_missing_bad", lambda p: p["paged"].pop("block_table")))
-profiles.append(make_bad("prefix_cache_unsafe_bad", lambda p: p["prefix_cache"].pop("tenant_isolation")))
-profiles.append(make_bad("long_context_unbounded_bad", lambda p: p["long_context"].pop("max_context")))
-profiles.append(make_bad("tenant_quota_missing_bad", lambda p: p["tenant"].pop("tenant_quota")))
-profiles.append(make_bad("continuous_batching_gap_bad", lambda p: p["batching"].pop("dynamic_exit")))
-profiles.append(make_bad("pd_disaggregation_unbounded_bad", lambda p: p["pd"].pop("kv_transfer_budget")))
-profiles.append(make_bad("streaming_backpressure_gap_bad", lambda p: p["streaming"].pop("backpressure")))
-profiles.append(make_bad("observability_phase_gap_bad", lambda p: p["metrics"].remove("prefill")))
-profiles.append(make_bad("cost_capacity_gap_bad", lambda p: p["cost"].pop("kv_mib")))
-profiles.append(make_bad("resource_profile_gate_missing_bad", lambda p: p.update({"final_gate": False})))
-
-latency_samples = [
-    {"queue_ms": 40, "tokenize_ms": 20, "prefill_ms": 260, "first_ms": 30, "decode_ms": 900, "sample_ms": 90, "stream_ms": 60, "input_tokens": 2048, "output_tokens": 60},
-    {"queue_ms": 65, "tokenize_ms": 30, "prefill_ms": 420, "first_ms": 35, "decode_ms": 1250, "sample_ms": 120, "stream_ms": 85, "input_tokens": 4096, "output_tokens": 75},
-    {"queue_ms": 85, "tokenize_ms": 42, "prefill_ms": 610, "first_ms": 40, "decode_ms": 1680, "sample_ms": 150, "stream_ms": 110, "input_tokens": 8192, "output_tokens": 90},
-    {"queue_ms": 115, "tokenize_ms": 55, "prefill_ms": 950, "first_ms": 50, "decode_ms": 2100, "sample_ms": 200, "stream_ms": 150, "input_tokens": 12000, "output_tokens": 100},
-    {"queue_ms": 140, "tokenize_ms": 70, "prefill_ms": 1300, "first_ms": 55, "decode_ms": 2600, "sample_ms": 240, "stream_ms": 200, "input_tokens": 16000, "output_tokens": 120},
-]
-
-ttfts = [x["queue_ms"] + x["tokenize_ms"] + x["prefill_ms"] + x["first_ms"] for x in latency_samples]
-tpots = [(x["decode_ms"] + x["sample_ms"] + x["stream_ms"]) / x["output_tokens"] for x in latency_samples]
-e2e = [ttfts[i] + latency_samples[i]["output_tokens"] * tpots[i] for i in range(len(latency_samples))]
-prefill_tps = 1000 * sum(x["input_tokens"] for x in latency_samples) / sum(x["prefill_ms"] for x in latency_samples)
-decode_tps = 1000 * sum(x["output_tokens"] for x in latency_samples) / sum(x["decode_ms"] for x in latency_samples)
-kv_mib = kv_cache_mib(32, 12, 4096, 8, 128, 2)
-per_request_kv_mib = kv_cache_mib(32, 1, 4096, 8, 128, 2)
-cache_saved_prefill_ms = 1000 * complete["cost"]["cache_saved_tokens"] / prefill_tps
-cost_per_1k = 1000 * (1.20 + 0.05 + 0.03) / (complete["cost"]["tokens_in"] + complete["cost"]["tokens_out"])
-audit = audit_resource_profile(profiles)
-
-resource_profile_examples = {
-    "ttft_p95_ms": percentile(ttfts, 0.95),
-    "tpot_p95_ms": round(percentile(tpots, 0.95), 1),
-    "e2e_p99_ms": round(percentile(e2e, 0.99), 1),
-    "prefill_tokens_per_second": round(prefill_tps, 1),
-    "decode_output_tokens_per_second": round(decode_tps, 1),
-    "kv_cache_mib": round(kv_mib, 1),
-    "kv_pressure": round(kv_mib / complete["kv_cache"]["kv_budget_mib"], 3),
-    "per_token_kv_kib": round(per_token_kib(32, 8, 128, 2), 1),
-    "kv_concurrency_limit": int(complete["kv_cache"]["kv_budget_mib"] // per_request_kv_mib),
-    "prefix_saved_prefill_ms": round(cache_saved_prefill_ms, 1),
-    "cost_per_1k_tokens": round(cost_per_1k, 4),
-}
-smoke = {
-    "complete_case_passes": not any(v is False for v in gate_results(complete).values()),
-    "caught_prefill_gap": "prefill_unmeasured_bad" in audit["failed_cases"],
-    "caught_decode_gap": "decode_unmeasured_bad" in audit["failed_cases"],
-    "caught_kv_gap": "kv_admission_missing_bad" in audit["failed_cases"],
-    "caught_long_context_gap": "long_context_unbounded_bad" in audit["failed_cases"],
-    "caught_gate_gap": "resource_profile_gate_missing_bad" in audit["failed_cases"],
-}
-
-print(f"resource_profile_examples={resource_profile_examples}")
-print(f"smoke={smoke}")
-print(f"metrics={audit['metrics']}")
-print(f"hard_blocker_count={audit['hard_blocker_count']}")
-print(f"failed_cases={audit['failed_cases']}")
-print(f"failed_gates={audit['failed_gates']}")
-print(f"resource_profile_gate_pass={audit['resource_profile_gate_pass']}")
-```
-
-这个 demo 想说明：推理慢不是一个单点指标问题。你必须同时证明输入 / 输出 token 分布、prefill、decode、TTFT、TPOT、KV cache、分页块管理、prefix cache、长上下文、多租户、continuous batching、PD 分离、streaming、observability 和成本容量都可观测、可解释、可验收条件。
-
-## 28.20 面试常见追问
-
-问题一：为什么长 prompt 会影响 TTFT？
-
-可以回答：长 prompt 会增加 prefill 计算量，模型需要处理全部输入 token 并生成 KV cache，所以第一个 token 返回前的时间会变长。
-
-问题二：为什么长输出会影响总延迟？
-
-可以回答：输出是逐 token decode 的，输出越长 decode 步数越多，整体延迟约等于 TTFT 加 output tokens 乘以 TPOT。
-
-问题三：为什么 KV cache 会成为瓶颈？
-
-可以回答：KV cache 与并发数、序列长度、层数和 hidden size 相关，会占用大量显存。高并发和长上下文下，显存容量、显存带宽和 cache 管理都会成为瓶颈。
-
-问题四：为什么不能只用 QPS 评估推理系统？
-
-可以回答：不同请求 token 数差异巨大，同样 QPS 下输入输出 token 数可能相差几十倍。应该结合 input tokens/s、output tokens/s、TTFT、TPOT、KV cache 和成本来评估。
-
-## 28.21 小练习
-
-1. Prefill 和 decode 的区别是什么？
-2. TTFT 和 TPOT 分别受哪些因素影响？
-3. 为什么 KV cache 能加速 decode？
-4. 为什么 KV cache 会占大量显存？
-5. 长上下文会带来哪些平台问题？
-6. 为什么高 QPS 不一定代表高负载？
-7. Prefill/decode 分离有什么收益和代价？
-8. 用户反馈“模型慢”时，你会按什么顺序排查？
-9. 写一个推理资源画像表，至少包含 input tokens、output tokens、TTFT、TPOT、prefill、decode、KV cache、prefix cache、tenant、streaming 和 cost。
-10. 为什么 prefix cache 命中率不能单独证明成本下降，还要看命中 token 数、节省 prefill 时间、权限隔离和错误复用风险？
-
-## 28.22 本章小结
-
-本章讲了 Prefill、Decode、KV Cache 和推理资源画像。
-
-你需要记住：
-
-1. Prefill 处理输入 prompt，主要影响 TTFT。
-2. Decode 逐 token 生成输出，主要影响 TPOT 和总延迟。
-3. KV cache 避免重复计算，但会消耗大量显存。
-4. 长上下文会同时放大 prefill 成本和 KV cache 压力。
-5. 大模型推理不能只看 QPS，要看 token 吞吐、延迟、cache 和成本。
-6. 推理优化必须按阶段定位瓶颈，而不是盲目加机器。
-7. 生产推理平台需要用资源画像验收条件同时约束 prefill、decode、KV cache、长上下文、多租户、streaming 和成本。
-
-下一章我们会继续讲 Continuous Batching、PagedAttention 和队列调度，理解 runtime 如何在高并发下提升吞吐并控制延迟。
+下一章继续讨论 Continuous Batching、PagedAttention 与队列调度，进一步展开运行时如何管理并发请求和缓存资源。

@@ -1,943 +1,161 @@
+
 # 第 22 章 训练容错：节点失败、通信失败、OOM 和自动重试
 
-上一章讲了 checkpoint 策略。本章继续讲训练平台的可靠性：训练任务失败时，平台应该怎么办？
+训练任务遇到故障时，平台需要判断故障影响了什么、有哪些证据、能否恢复以及用户需要采取什么动作。标记为 `failed` 或重新创建进程，都不足以证明训练状态已恢复。
 
-大模型训练任务运行时间长、资源多、组件多。节点、GPU、网络、存储、代码、数据、配置任意一处出问题，都可能导致任务失败。训练平台不能只把状态标成 failed，它应该尽量识别故障类型、判断是否可恢复、自动重试或从 checkpoint 恢复，并给用户可行动的诊断信息。
+本章聚焦节点与 GPU 故障、通信错误、OOM、数据/checkpoint 问题和自动重试的边界。
 
-先记住一句话：
+## 22.0 故障处理的目标
 
-> 训练容错的核心不是无限重试，而是故障分类、损失控制、自动恢复和清晰诊断。
+训练容错要协调四件事：
 
-## 22.0 本讲范围与资料
+1. 尽早记录第一个可靠故障信号，而不是只看最后出现的超时；
+2. 结合故障阶段和证据区分基础设施、资源、配置、数据、代码和数值问题；
+3. 只在有恢复路径时执行重试，并限制总体重试预算；
+4. 恢复后确认应用状态、数据进度和 checkpoint 来源，而不只是确认进程已启动。
 
-本章参考几类公开工程资料：PyTorch Elastic / `torchrun` 对 `max_restarts`、rendezvous、worker failure、agent failure、node failure 和 membership change 的分布式恢复口径；Kubernetes Job 对 `restartPolicy`、`backoffLimit`、`podFailurePolicy`、Pod 失败计数和指数退避的控制面语义；NVIDIA NCCL troubleshooting 对通信环境、网络接口、共享内存、GPU Direct RDMA、debug 日志和异步错误处理的排障口径；PyTorch CUDA memory management 对 caching allocator、`memory_allocated`、`memory_reserved`、`max_memory_allocated`、memory snapshot 和 OOM 调参的口径。
+一次通信 timeout 可能由节点掉线、其他 rank OOM 或初始化配置错误引起。故障分类应允许保留“根因未确认”，避免把相关现象直接当成原因。
 
-这里不把某个训练平台、某个云厂商、某个 GPU 型号、某个调度器插件或某个 NCCL 环境变量组合写成通用答案。正文只抽象训练容错里的稳定问题：故障分类、retryable / non-retryable 判断、attempt 预算、backoff、checkpoint 恢复、节点替换、GPU 健康隔离、通信 hang 检测、OOM 处理、数据和 checkpoint 故障、数值稳定性、诊断报告、黑名单、用户可见动作和审计 trace。
+## 22.1 先区分不同重启和重试层
 
-本章重点放在三个方面：
+训练系统可能有多层恢复机制：
 
-1. 把“自动重试”改写为有边界的故障分类和恢复策略，明确哪些错误可以重试，哪些错误应该快速失败。
-2. 补充可计算指标：最大丢失 GPU-hours、重试成功率、无效重试率、OOM 显存余量、rank hang 心跳间隔和恢复连续性。
-3. 增加一个 0 依赖 Python demo，把训练容错从经验 checklist 变成可运行的验收条件检查。
+- 容器退出后由 kubelet 根据 Pod `restartPolicy` 在同一 Pod 中重启容器；
+- Kubernetes Job controller 根据失败策略和 `backoffLimit` 创建替代 Pod；
+- `torchrun` 在 worker 失败时重启整个 worker group；
+- 平台控制器创建新的 attempt，并重新申请资源。
 
-## 22.1 为什么训练容错重要
+这些动作的对象、计数和状态都不同。Kubernetes 的 retry 不会替应用恢复 optimizer 或数据游标；`torchrun` 重新启动 worker group 也要求训练代码自行从 checkpoint 加载进度。多层预算要明确协调，否则单个提交可能因为重试嵌套而执行过多次。（见 [Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) 和 [PyTorch Elastic Launch](https://docs.pytorch.org/docs/stable/elastic/run.html)）
 
-预训练任务可能使用几百张 GPU 跑几天。
+平台应记录 `job_id`、`attempt_id`、容器/Pod restart、worker group restart 和恢复来源。可见的“第几次重试”必须说明它指哪一层。
 
-如果任务因为一个节点故障中断，并且无法恢复，损失巨大。
+## 22.2 节点和 GPU 故障
 
-训练容错的价值：
+节点故障可能表现为 Pod Unknown/Failed、worker 失联、设备不再可见或系统事件。单个 rank 退出后，其余 rank 也可能因 collective 等待而报超时。调查时应将节点事件、worker 首个退出记录、GPU/驱动诊断、网络状态及最近 checkpoint 时间线对齐。
 
-1. 降低失败重跑成本。
-2. 提高 GPU 利用率。
-3. 支持长周期训练。
-4. 支持抢占式调度。
-5. 降低运维压力。
-6. 改善用户体验。
-7. 让故障可复盘。
+GPU 或节点是否隔离，应根据硬件和系统证据做受控决策。一次用户代码 OOM 不足以把节点拉黑；某种硬件错误、诊断结果或跨多个任务重复的相关失败，可以提高隔离置信度。隔离后还要记录恢复时间和人工复核结果，避免把偶发应用问题演变成资源池误伤。
 
-容错不是只靠训练脚本，也需要平台、调度、checkpoint、监控和存储共同配合。
+节点被替换后，平台可重新安排 worker group，但恢复训练需要从已提交 checkpoint 启动。若任务不支持恢复，平台应明确标记为失败或经用户选择从头重跑，不要把 Pod 创建成功描述成训练恢复成功。
 
-## 22.2 故障分类
+## 22.3 通信和 NCCL 故障
 
-训练失败可以分为几大类：
+通信故障可能发生在 rendezvous、process group 初始化或训练 collective 阶段。可能的证据包括：
 
-1. 基础设施故障。
-2. 资源不足。
-3. 通信故障。
-4. 存储和数据故障。
-5. 用户代码故障。
-6. 配置故障。
-7. 数值稳定性故障。
-8. 平台控制面故障。
+- 首个退出的 worker/rank 和退出码；
+- 其他 rank 的等待栈或 NCCL 错误日志；
+- 节点、设备和网络接口状态；
+- NCCL diagnostics、网络 fabric 检查和通信性能变化；
+- 同一时间的 OOM、Pod 被终止或网络策略事件。
 
-不同故障处理方式不同。
+NCCL 文档建议从 diagnostics 和系统检查开始缩小范围，再调整通信参数；其 diagnostics 可验证部分实际通信路径，但不能覆盖应用代码所有状态或未来通信。先运行相应诊断并保留输出，再依据结果采取措施。（见 [NCCL Troubleshooting](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html) 和 [NCCL Diagnostics](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/diagnostics.html)）
 
-例如：
+不要因一次 timeout 就断定“网络坏了”，也不要长期保留为排查临时设置的 NCCL debug/tuning 变量。若最早失败的是某个 worker 的 OOM，其他 rank 随后报 collective timeout，恢复策略应针对先发生的 OOM，而不是只改网络参数。
 
-1. 节点故障适合重调度后从 checkpoint 恢复。
-2. OOM 可能需要调整 batch 或显存策略，盲目重试没用。
-3. 数据权限错误应直接失败，不该自动重试。
-4. 临时网络抖动可以重试。
-5. loss NaN 需要诊断数值问题。
+## 22.4 OOM：先辨认是哪一层内存
 
-故障分类是自动恢复的前提。
+OOM 至少可能来自不同层：
 
-## 22.3 可恢复故障和不可恢复故障
+- **CUDA allocator OOM**：训练进程收到 CUDA/PyTorch 分配异常；
+- **容器或主机内存 OOM**：进程被内核/cgroup 终止，容器状态可能显示 `OOMKilled`；
+- **共享内存或 pinned memory 不足**：影响数据加载、通信或异步保存；
+- **设备或第三方分配器问题**：未必完全出现在 PyTorch allocator 的统计里。
 
-可以先粗分为两类。
+PyTorch 的 `memory_allocated` 反映活跃张量占用，`memory_reserved` 反映 caching allocator 管理的内存；缓存会在 `nvidia-smi` 中表现为进程仍占用显存。PyTorch memory snapshot 主要跟踪 PyTorch allocator 管理的分配，不保证涵盖直接 CUDA API 或第三方绑定的全部显存。（见 [CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda.html) 和 [Understanding CUDA Memory Usage](https://docs.pytorch.org/docs/stable/torch_cuda_memory.html)）
 
-可恢复故障：
+诊断时应联合查看进程退出状态、容器事件、allocator 统计/快照、GPU 监控和训练阶段。原样重试同一个 OOM 配置通常不会解决根因。平台可给出基于证据的调整建议，或提供新的配置/attempt；若自动调整 batch、精度或并行策略，必须记录变化后的实际配置，不能将它隐瞒为同配置恢复。
 
-1. 节点宕机。
-2. GPU 短暂故障。
-3. 网络短暂抖动。
-4. 存储短暂不可用。
-5. Pod 被驱逐。
-6. 可抢占任务被抢占。
-7. 镜像拉取临时失败。
+## 22.5 数据、存储和 checkpoint 故障
 
-不可恢复或不宜自动重试故障：
+数据路径不存在、权限不足或版本解析失败通常是确定性问题，应在预检或首次访问时清楚失败。瞬时网络或对象存储错误可能适合有界重试。坏样本是否跳过要有明确策略、计数和数据 lineage，不能悄悄丢弃。
 
-1. 代码语法错误。
-2. 配置字段错误。
-3. 数据权限错误。
-4. checkpoint 格式不兼容。
-5. 持续 OOM。
-6. 模型结构和权重不匹配。
-7. loss 持续 NaN。
+checkpoint 错误要先区分写入失败、上传未完成、清单不完整、校验失败、无读取权限和格式不兼容。恢复只能选择已提交且与任务兼容的版本。若最新版本不完整，可以尝试上一个有效版本，但需记录回退的 step/token 和损失进度；若没有有效恢复点，则按平台策略失败或从头开始。
 
-自动重试要谨慎。错误分类不准，会导致 GPU 空烧。
+存储重试不应重试无限次，恢复失败也不应把未提交状态当作成功。
 
-## 22.4 节点失败
+## 22.6 数值不稳定与应用错误
 
-节点失败包括：
+loss/gradient 出现 NaN 或 Inf、梯度异常增大或训练指标突然改变，可能来自数据、精度、优化器、代码或恢复状态。应保存发生时间和 step、相关配置快照、worker 日志及最近健康 checkpoint，并区分已确认根因和待验证假设。
 
-1. 机器宕机。
-2. kubelet 异常。
-3. GPU 掉卡。
-4. 驱动异常。
-5. 本地盘损坏。
-6. 节点网络断开。
+对于同一配置下可复现的应用错误，盲目重启通常只会重复失败。平台可以停止训练并提供诊断，或在明确策略下回滚到先前健康状态；若修改学习率、精度、batch 或数据处理，应创建带新配置快照的恢复尝试。
 
-表现：
+训练状态是否连续应依据 step/token 游标、optimizer/scheduler/RNG/data sampler 状态及任务指标来判断。loss 可能自然变化，不宜用统一固定 epsilon 作为所有训练的恢复通过条件。
 
-1. Pod 变成 failed 或 unknown。
-2. 某个 rank 失联。
-3. NCCL timeout。
-4. 训练 hang。
-5. GPU 指标消失。
+## 22.7 Retry 策略与预算
 
-处理策略：
+是否重试不是只看错误名称。平台需结合失败阶段、错误证据、最近 checkpoint、数据和权限状态、资源是否可替换及重试代价。
 
-1. 标记节点不可调度。
-2. 收集节点诊断信息。
-3. 释放任务资源。
-4. 选择新节点。
-5. 从最近 checkpoint 恢复。
-6. 记录恢复事件。
+策略可以区分：
 
-如果任务不支持 checkpoint，只能失败或从头重跑。
+- **可重试**：暂态故障有明确恢复条件，且存在可用 checkpoint 或安全重启路径；
+- **有条件重试**：需要节点替换、存储恢复或用户确认配置变化；
+- **快速失败**：确定性的配置/权限错误、不可兼容 checkpoint、无恢复路径或重复出现的同因故障；
+- **待诊断**：证据不足时保留日志和状态，不自动把它归为网络/硬件问题。
 
-## 22.5 GPU 故障
+设置退避、抖动和总体预算时，要把 Pod/Job、launcher 和平台 attempt 的计数合并考虑。Kubernetes Job 的 `podFailurePolicy` 可以按退出码或 Pod condition 决定 FailJob/Ignore/Count；这属于 Job 控制器策略，平台仍须管理训练恢复语义。（见 [Kubernetes Pod Failure Policy](https://kubernetes.io/docs/concepts/workloads/controllers/job/)）
 
-GPU 故障可能包括：
+每次重试应写明触发原因、已执行的自动动作、是否使用了不同节点、恢复 checkpoint、实际配置是否变化，以及需要用户介入的条件。
 
-1. ECC error。
-2. Xid error。
-3. GPU reset。
-4. 显存错误。
-5. 温度过高。
-6. 功耗异常。
-7. GPU 不可见。
+## 22.8 节点隔离与重试准确性
 
-平台需要采集 GPU 健康指标。
+节点/设备隔离会影响其他任务，应由足够证据支撑。平台可以结合 GPU/驱动诊断、内核和 kubelet 事件、设备消失、网络错误以及跨任务重复症状提高置信度；用户代码异常、OOM 或 checkpoint 不兼容不能直接作为硬件故障证明。
 
-如果某张 GPU 多次导致任务失败，应自动隔离该 GPU 或节点。
+隔离动作要有原因、范围、持续时间、复核责任和恢复条件。若重试迁移到另一节点后成功，也只能说明问题与原环境相关，未必能单独定位到某个硬件部件。
 
-处理策略：
-
-1. 记录 GPU 错误码。
-2. 标记节点 unhealthy。
-3. 禁止新任务调度。
-4. 触发硬件维修流程。
-5. 任务从 checkpoint 恢复到其他节点。
-
-不要让坏 GPU 反复坑不同任务。
-
-## 22.6 通信失败
-
-通信失败是多机训练高频问题。
-
-常见表现：
-
-1. NCCL timeout。
-2. NCCL unhandled error。
-3. distributed init 卡住。
-4. AllReduce 时间暴涨。
-5. 某个 rank hang。
-6. 网络重传增加。
-
-可能原因：
-
-1. 网络抖动。
-2. 网卡故障。
-3. RDMA 配置错误。
-4. 防火墙或 NetworkPolicy 阻断。
-5. 端口冲突。
-6. rank 配置错误。
-7. 某个 worker OOM 后退出，其他 worker 等通信。
-
-处理策略：
-
-1. 区分初始化失败还是运行中失败。
-2. 检查第一个失败 rank。
-3. 收集 NCCL 日志。
-4. 检查网络指标。
-5. 对临时故障自动重试。
-6. 对配置错误快速失败。
-
-通信失败不能只看最后报错，因为最后报错的 rank 不一定是根因。
-
-## 22.7 OOM
-
-OOM 是训练常见失败。
-
-包括：
-
-1. GPU OOM。
-2. CPU memory OOM。
-3. container memory limit OOM。
-4. shared memory 不足。
-
-GPU OOM 常见原因：
-
-1. batch size 太大。
-2. sequence length 太长。
-3. activation 太多。
-4. ZeRO/FSDP 配置不合理。
-5. gradient accumulation 配错。
-6. 没开启 activation checkpointing。
-7. KV cache 或 eval 过程占用过高。
-
-OOM 是否适合自动重试？
-
-通常不适合直接原样重试。
-
-更好的策略：
-
-1. 失败并给出建议。
-2. 自动降低 micro batch 后重试，但必须用户允许。
-3. 建议开启 activation checkpointing。
-4. 建议使用 ZeRO/FSDP。
-5. 提示显存峰值和失败 step。
-
-盲目重试 OOM 只会重复失败。
-
-## 22.8 数据故障
-
-数据故障包括：
-
-1. 数据路径不存在。
-2. 数据权限不足。
-3. 数据文件损坏。
-4. shard 缺失。
-5. 读取超时。
-6. tokenizer 不匹配。
-7. 样本格式错误。
-8. 数据中有异常值。
-
-处理策略：
-
-1. 提交前校验数据版本。
-2. 启动前做小样本读取测试。
-3. 训练中记录坏样本位置。
-4. 对临时读取失败重试。
-5. 对格式错误快速失败。
-6. 生成数据诊断报告。
-
-数据错误如果被吞掉，可能导致模型质量问题，而不只是训练失败。
-
-## 22.9 Checkpoint 故障
-
-Checkpoint 故障包括：
-
-1. 保存失败。
-2. 加载失败。
-3. shard 缺失。
-4. checksum 不匹配。
-5. manifest 不完整。
-6. 存储空间不足。
-7. 权限不足。
-8. 恢复后 loss 异常。
-
-处理策略：
-
-1. 保存失败要告警。
-2. 不允许恢复 uncommitted checkpoint。
-3. 加载前校验 manifest。
-4. 失败后尝试上一个健康 checkpoint。
-5. 定期做恢复测试。
-6. 记录 checkpoint 失败事件。
-
-Checkpoint 是容错基础，它自己也需要容错。
-
-## 22.10 数值稳定性故障
-
-数值故障包括：
-
-1. loss NaN。
-2. loss inf。
-3. gradient norm 爆炸。
-4. 参数变成 NaN。
-5. mixed precision overflow。
-6. reward 异常。
-
-可能原因：
-
-1. learning rate 太大。
-2. 数据异常。
-3. loss scaling 配置错误。
-4. FP16 不稳定。
-5. 梯度裁剪缺失。
-6. 初始化或模型结构问题。
-
-处理策略：
-
-1. 立即停止或暂停任务。
-2. 保存诊断状态。
-3. 标记异常 step。
-4. 从上一个健康 checkpoint 回滚。
-5. 提示可能配置原因。
-
-数值故障不应该简单自动重试，因为继续训练可能浪费资源。
-
-## 22.11 自动重试策略
-
-自动重试要有边界。
-
-重试策略可以包含：
-
-1. max_retry_count。
-2. retry_backoff。
-3. retryable_error_types。
-4. non_retryable_error_types。
-5. resume_from_checkpoint。
-6. node_blacklist。
-7. timeout。
-
-示例：
-
-```yaml
-retry:
-  max_attempts: 3
-  retryable_errors:
-    - node_failure
-    - transient_network_error
-    - image_pull_timeout
-  non_retryable_errors:
-    - config_error
-    - permission_denied
-    - repeated_oom
-  backoff_seconds: 300
-```
-
-自动重试必须记录 attempt_id，避免日志和指标混乱。
-
-## 22.12 从 checkpoint 恢复
-
-从 checkpoint 恢复流程：
-
-1. 找到最新 committed checkpoint。
-2. 校验 manifest 和 checksum。
-3. 检查配置兼容性。
-4. 重新申请资源。
-5. 启动新 attempt。
-6. 加载 checkpoint。
-7. 恢复 step、optimizer、scheduler、random state。
-8. 记录恢复事件。
-
-恢复后要观察：
-
-1. loss 是否连续。
-2. learning rate 是否正确。
-3. 数据位置是否正确。
-4. step 是否正确。
-5. GPU 利用率是否正常。
-
-恢复成功不只是进程跑起来，还要训练状态正确。
-
-## 22.13 故障诊断报告
-
-训练失败后，平台应该生成诊断报告。
-
-报告包括：
-
-1. 失败时间。
-2. 失败阶段。
-3. 首个失败 rank。
-4. 错误类型。
-5. 错误摘要。
-6. 相关日志链接。
-7. 相关指标截图。
-8. 最近 checkpoint。
-9. 是否已重试。
-10. 建议动作。
-
-示例建议：
+## 22.9 故障报告
+
+故障报告应把观察事实和推断分开：
+
+- 任务、attempt、worker group 和相关 rank；
+- 首个已观察到的失败时间、阶段和退出状态；
+- 关联的节点/GPU/网络/容器事件；
+- NCCL 或 allocator 诊断结果；
+- 最近可用 checkpoint 及对应进度；
+- 已执行的重试层级、节点替换和配置变化；
+- 根因假设、置信度、待确认信息和建议动作。
+
+示例表述：
 
 ```text
-错误类型：GPU OOM
-失败 rank：rank 3
-失败 step：420
-显存峰值：79.4GB / 80GB
-建议：降低 micro_batch_size，开启 activation checkpointing，或使用 ZeRO stage 3。
+已确认：rank 3 的容器因 GPU 分配异常退出；其余 worker 随后等待 collective。
+待确认：设备异常来自 GPU、驱动还是主机配置。
+已执行：停止当前 worker group；未加载未提交的 checkpoint。
+可恢复点：attempt 1 的 committed checkpoint，step 12000。
 ```
 
-诊断报告能显著降低用户和平台团队沟通成本。
+明确证据边界比给出没有依据的单一“根因”更有助于用户排查。
 
-## 22.14 故障隔离和黑名单
+## 22.10 处理流程示例
 
-如果某个节点或 GPU 多次导致失败，平台应该隔离。
+1. 收集控制面、容器、worker、节点和 checkpoint 事件。
+2. 按时间排序，识别最早故障信号和受影响的 worker group。
+3. 区分应用异常、平台资源错误和基础设施异常；证据不足时标记待诊断。
+4. 检查是否存在已提交且兼容的恢复点。
+5. 根据跨层重试预算选择同节点重启、worker group 重启、替换 Pod/节点、平台新 attempt 或快速失败。
+6. 如果需要修改配置，生成新配置快照并说明其与原任务的关系。
+7. 恢复后核对框架状态、训练进度和数据位置，再把任务标记为 running。
+8. 输出报告并保留后续验证/复盘所需的事件。
 
-机制包括：
+## 22.11 面试回答结构
 
-1. node blacklist。
-2. GPU blacklist。
-3. 自动 cordon 节点。
-4. 标记 unhealthy。
-5. 禁止新任务调度。
-6. 通知运维维修。
+回答“如何设计大模型训练容错和自动重试”时，可以按以下顺序说明：
 
-同时要避免误伤。
+1. 列出故障阶段和证据来源；
+2. 区分容器、Pod、Job、worker group 和平台 attempt 的重启语义；
+3. 说明哪些错误可重试、哪些要等待诊断或快速失败；
+4. 说明 checkpoint 完整性、恢复兼容性和数据进度如何验证；
+5. 说明 OOM、NCCL、节点和数值错误分别如何排查；
+6. 说明跨层预算、退避、设备隔离和用户报告如何治理。
 
-例如一次用户代码 OOM 不应该把节点拉黑。
+## 22.12 练习
 
-只有硬件错误、系统错误或多任务重复失败才适合隔离。
+1. 某 rank 首先因 CUDA OOM 退出，其他 rank 随后报 NCCL timeout。按时间顺序列出应收集的证据和可能的恢复动作。
+2. 比较 kubelet restartPolicy、Kubernetes Job retry、torchrun worker-group restart 和平台新 attempt。
+3. 一个作业发生 `OOMKilled`，但没有 Python traceback。说明怎样区分容器内存限制、主机内存压力和 CUDA OOM。
+4. 设计有界重试策略，并说明当最新 checkpoint 未提交或配置不兼容时如何处理。
+5. 写一份“已确认事实/待验证原因/已采取动作”的故障报告。
 
-## 22.15 容错和用户体验
+## 22.13 本章小结
 
-容错系统要让用户知道发生了什么。
+训练容错需要先厘清故障证据和恢复边界。容器重启、Pod replacement、worker group restart 和平台 attempt 不等价；任何一层重启都不自动证明训练进度已恢复。
 
-用户应该能看到：
-
-1. 任务失败原因。
-2. 是否自动重试。
-3. 第几次 attempt。
-4. 从哪个 checkpoint 恢复。
-5. 损失了多少 step。
-6. 当前是否需要用户操作。
-
-不要只显示：
-
-```text
-Job failed
-```
-
-这对用户没有帮助。
-
-## 22.16 训练容错审计指标与最小 demo
-
-这一节把前面的经验规则收敛成一个可检查的训练容错审计表。真实平台可以接入 Kubernetes Job 事件、PyTorch Elastic attempt、NCCL 日志、GPU 健康事件、PyTorch CUDA OOM 统计、checkpoint manifest 和训练状态机；教学 demo 里先用 toy 字段模拟这些证据。
-
-一个训练容错样本可以抽象成：
-
-```math
-f_i=(c_i,r_i,a_i,b_i,k_i,n_i,g_i,h_i,o_i,d_i,p_i,s_i,u_i,t_i,z_i)
-```
-
-其中，`c_i` 是故障分类，`r_i` 是 retryable / non-retryable 判断，`a_i` 是 attempt 预算，`b_i` 是 backoff，`k_i` 是 checkpoint 恢复证据，`n_i` 是节点替换证据，`g_i` 是 GPU 健康隔离证据，`h_i` 是 rank heartbeat / hang 证据，`o_i` 是 OOM 处理策略，`d_i` 是数据权限和数据读取证据，`p_i` 是 checkpoint committed / manifest / checksum 证据，`s_i` 是数值稳定性证据，`u_i` 是用户可见动作，`t_i` 是诊断 trace，`z_i` 是最终验收条件。
-
-统一覆盖率仍然可以写成：
-
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[g_j(f_i)=1]
-```
-
-其中，`N` 是审计样本数，`g_j(f_i)=1` 表示第 `i` 个样本通过第 `j` 个训练容错检查。
-
-失败后的最大丢失 GPU-hours 可以写成：
-
-```math
-L_{\mathrm{gpu}}=G\frac{t_{\mathrm{fail}}-t_{\mathrm{ckpt}}}{60}
-```
-
-其中，`G` 是训练使用的 GPU 数，`t_fail` 和 `t_ckpt` 用分钟表示，`L_gpu` 越大，说明 checkpoint 间隔、失败检测或恢复路径越贵。
-
-重试成功率和无效重试率可以写成：
-
-```math
-R_{\mathrm{success}}=\frac{N_{\mathrm{recovered}}}{N_{\mathrm{retry}}}
-```
-
-```math
-R_{\mathrm{waste}}=\frac{N_{\mathrm{bad\_retry}}}{N_{\mathrm{retry}}}
-```
-
-前者看自动恢复是否真的有效，后者看平台是否在对不可恢复故障浪费 GPU。
-
-OOM 显存余量可以写成：
-
-```math
-H_{\mathrm{mem}}=1-\frac{M_{\mathrm{peak}}}{M_{\mathrm{limit}}}
-```
-
-如果 `H_mem` 接近 0，说明任务已经贴着显存上限运行；原样重试通常没有意义。
-
-rank hang 的心跳年龄可以写成：
-
-```math
-A_{\mathrm{hb}}=t_{\mathrm{now}}-t_{\mathrm{last\_heartbeat}}
-```
-
-如果 `A_hb` 超过阈值，要结合首个失败 rank、NCCL 日志、worker 退出状态、节点健康和 OOM 事件判断根因，不能只把所有 hang 都归因于网络。
-
-从 checkpoint 恢复后的连续性可以写成：
-
-```math
-V_{\mathrm{resume}}=\mathbf{1}\left[|\ell_{\mathrm{after}}-\ell_{\mathrm{before}}|\le \epsilon_{\ell}\land s_{\mathrm{after}}=s_{\mathrm{ckpt}}+\Delta s\right]
-```
-
-其中，`\ell` 是 loss，`s` 是 step。恢复成功不是进程重新启动，而是 loss、step、learning rate、optimizer、scheduler、RNG 和 dataloader cursor 都合理连续。
-
-最终训练容错准入条件可以形式化为：
-
-```math
-G_{\mathrm{fault}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land L_{\mathrm{gpu}}\le B_{\mathrm{loss}} \land R_{\mathrm{waste}}\le \rho_{\mathrm{waste}} \land A_{\mathrm{hb}}\le \tau_{\mathrm{hb}} \land V_{\mathrm{resume}}=1 \land P_0=0\right]
-```
-
-这组条件背后的含义是：训练容错不是“失败了再拉起来”，而是故障分类、重试预算、checkpoint 恢复、节点和 GPU 隔离、通信 hang 诊断、OOM 快速失败、数值异常回滚、诊断报告和用户动作都可审计。
-
-下面的 0 依赖 Python demo 演示一个最小训练容错审计器。它不是生产平台实现，而是把面试中最容易说散的规则变成可运行检查。
-
-```python
-from copy import deepcopy
-
-
-GATES = [
-    "fault_taxonomy_defined",
-    "retryability_classification",
-    "retry_budget_bounded",
-    "backoff_policy_defined",
-    "checkpoint_resume_readiness",
-    "node_failure_reschedule",
-    "gpu_health_isolation",
-    "communication_hang_detection",
-    "oom_handling_policy",
-    "data_permission_fast_fail",
-    "checkpoint_commit_safety",
-    "numeric_instability_stop_rollback",
-    "diagnosis_report_evidence",
-    "blacklist_precision",
-    "user_action_clarity",
-    "training_fault_tolerance_gate",
-]
-
-
-def base_case():
-    return {
-        "name": "complete_fault_tolerance_case",
-        "fault_type": "node_failure",
-        "stage": "runtime",
-        "taxonomy": {
-            "node_failure": ["runtime", "infrastructure"],
-            "gpu_xid": ["runtime", "hardware"],
-            "transient_network_error": ["distributed_init", "runtime"],
-            "oom": ["runtime", "resource"],
-            "permission_denied": ["preflight", "data"],
-            "checkpoint_uncommitted": ["resume", "checkpoint"],
-            "loss_nan": ["runtime", "numeric"],
-        },
-        "retryable": True,
-        "retryable_errors": ["node_failure", "gpu_xid", "transient_network_error", "image_pull_timeout"],
-        "non_retryable_errors": ["config_error", "permission_denied", "repeated_oom", "checkpoint_uncommitted", "loss_nan"],
-        "attempt": 2,
-        "max_attempts": 3,
-        "backoff_seconds": 300,
-        "min_backoff_seconds": 60,
-        "max_backoff_seconds": 1800,
-        "jitter": True,
-        "checkpoint": {
-            "latest_committed": True,
-            "manifest_valid": True,
-            "checksum_valid": True,
-            "config_compatible": True,
-            "restore_uncommitted": False,
-            "resume_fields": ["model", "optimizer", "scheduler", "random_state", "dataloader_cursor"],
-        },
-        "node": {
-            "failed_node": "node-a",
-            "rescheduled_node": "node-b",
-            "cordoned_nodes": ["node-a"],
-            "worker_group_restarted": True,
-        },
-        "gpu": {
-            "error_codes": ["Xid 79"],
-            "isolation_policy": True,
-            "node_marked_unhealthy": True,
-            "repeated_hardware_failures": 2,
-            "false_positive_guard": True,
-            "blacklist_user_code_oom": False,
-        },
-        "communication": {
-            "heartbeat_age_s": 12,
-            "heartbeat_timeout_s": 60,
-            "first_failed_rank": 3,
-            "nccl_logs_collected": True,
-            "worker_exit_status_collected": True,
-        },
-        "oom": {
-            "kind": "none",
-            "blind_retry": False,
-            "peak_gib": 78.0,
-            "limit_gib": 80.0,
-            "auto_batch_decrease_requires_opt_in": True,
-            "recommendations": ["lower micro_batch_size", "enable activation checkpointing", "use FSDP or ZeRO"],
-        },
-        "data": {
-            "permission_checked": True,
-            "retry_permission_denied": False,
-            "sample_read_test": True,
-        },
-        "numeric": {
-            "non_finite_detected": False,
-            "blind_retry_on_nan": False,
-            "rollback_checkpoint": True,
-            "diagnostics_saved": True,
-        },
-        "diagnosis_report": {
-            "fields": [
-                "failed_at",
-                "stage",
-                "first_failed_rank",
-                "error_type",
-                "checkpoint_id",
-                "attempt_id",
-                "log_links",
-                "metric_links",
-                "recommended_action",
-            ]
-        },
-        "user_action": {
-            "visible_status": "retrying",
-            "attempt_visible": True,
-            "checkpoint_visible": True,
-            "lost_steps_visible": True,
-            "recommendation": "Platform retried on a healthy node from committed checkpoint ckpt-1020.",
-        },
-        "history": {"retry_total": 5, "recovered": 4, "bad_retries": 1},
-        "gpu_count": 64,
-        "fail_time_min": 186,
-        "checkpoint_time_min": 180,
-        "loss_before": 1.920,
-        "loss_after": 1.921,
-        "loss_epsilon": 0.01,
-        "checkpoint_step": 1000,
-        "step_after": 1020,
-        "delta_step": 20,
-        "training_fault_tolerance_gate": True,
-    }
-
-
-def contains_all(values, required):
-    return set(required).issubset(set(values))
-
-
-def evaluate(case):
-    required_resume = ["model", "optimizer", "scheduler", "random_state", "dataloader_cursor"]
-    required_report = [
-        "failed_at",
-        "stage",
-        "first_failed_rank",
-        "error_type",
-        "checkpoint_id",
-        "attempt_id",
-        "log_links",
-        "metric_links",
-        "recommended_action",
-    ]
-
-    retryable_expected = case["fault_type"] in case["retryable_errors"]
-    communication = case["communication"]
-    checkpoint = case["checkpoint"]
-    node = case["node"]
-    gpu = case["gpu"]
-    oom = case["oom"]
-    numeric = case["numeric"]
-
-    checks = {}
-    checks["fault_taxonomy_defined"] = (
-        case["fault_type"] in case["taxonomy"]
-        and case["stage"] in case["taxonomy"][case["fault_type"]]
-    )
-    checks["retryability_classification"] = (
-        case["retryable"] == retryable_expected
-        and not (case["retryable"] and case["fault_type"] in case["non_retryable_errors"])
-    )
-    checks["retry_budget_bounded"] = (
-        isinstance(case["max_attempts"], int)
-        and 1 <= case["max_attempts"] <= 5
-        and 1 <= case["attempt"] <= case["max_attempts"]
-    )
-    checks["backoff_policy_defined"] = (
-        case["min_backoff_seconds"] <= case["backoff_seconds"] <= case["max_backoff_seconds"]
-        and case["jitter"]
-    )
-    checks["checkpoint_resume_readiness"] = (
-        checkpoint["latest_committed"]
-        and checkpoint["manifest_valid"]
-        and checkpoint["checksum_valid"]
-        and checkpoint["config_compatible"]
-        and contains_all(checkpoint["resume_fields"], required_resume)
-    )
-    checks["node_failure_reschedule"] = (
-        case["fault_type"] != "node_failure"
-        or (
-            node["worker_group_restarted"]
-            and node["failed_node"] != node["rescheduled_node"]
-            and node["failed_node"] in node["cordoned_nodes"]
-        )
-    )
-    checks["gpu_health_isolation"] = (
-        not gpu["error_codes"]
-        or (
-            gpu["isolation_policy"]
-            and gpu["node_marked_unhealthy"]
-            and gpu["repeated_hardware_failures"] >= 2
-        )
-    )
-    checks["communication_hang_detection"] = (
-        communication["heartbeat_age_s"] <= communication["heartbeat_timeout_s"]
-        or (
-            communication["first_failed_rank"] is not None
-            and communication["nccl_logs_collected"]
-            and communication["worker_exit_status_collected"]
-        )
-    )
-    checks["oom_handling_policy"] = (
-        oom["kind"] == "none"
-        or (
-            oom["kind"] in ["gpu", "cpu", "container"]
-            and not oom["blind_retry"]
-            and (oom["recommendations"] or oom["auto_batch_decrease_requires_opt_in"])
-        )
-    )
-    checks["data_permission_fast_fail"] = (
-        case["data"]["permission_checked"]
-        and case["data"]["sample_read_test"]
-        and not case["data"]["retry_permission_denied"]
-    )
-    checks["checkpoint_commit_safety"] = (
-        checkpoint["latest_committed"]
-        and checkpoint["manifest_valid"]
-        and checkpoint["checksum_valid"]
-        and not checkpoint["restore_uncommitted"]
-    )
-    checks["numeric_instability_stop_rollback"] = (
-        not numeric["blind_retry_on_nan"]
-        and (not numeric["non_finite_detected"] or (numeric["rollback_checkpoint"] and numeric["diagnostics_saved"]))
-    )
-    checks["diagnosis_report_evidence"] = contains_all(case["diagnosis_report"]["fields"], required_report)
-    checks["blacklist_precision"] = (
-        gpu["false_positive_guard"]
-        and not gpu["blacklist_user_code_oom"]
-        and (not gpu["error_codes"] or gpu["repeated_hardware_failures"] >= 2)
-    )
-    checks["user_action_clarity"] = (
-        bool(case["user_action"]["visible_status"])
-        and case["user_action"]["attempt_visible"]
-        and case["user_action"]["checkpoint_visible"]
-        and case["user_action"]["lost_steps_visible"]
-        and bool(case["user_action"]["recommendation"])
-    )
-    checks["training_fault_tolerance_gate"] = bool(case["training_fault_tolerance_gate"])
-    return checks
-
-
-def summarize_examples(case):
-    history = case["history"]
-    retry_total = max(history["retry_total"], 1)
-    lost_gpu_hours = case["gpu_count"] * (case["fail_time_min"] - case["checkpoint_time_min"]) / 60
-    oom_headroom = 1 - oom_ratio(case)
-    resume_continuity = (
-        abs(case["loss_after"] - case["loss_before"]) <= case["loss_epsilon"]
-        and case["step_after"] == case["checkpoint_step"] + case["delta_step"]
-    )
-    return {
-        "lost_gpu_hours": round(lost_gpu_hours, 3),
-        "retry_success_rate": round(history["recovered"] / retry_total, 3),
-        "waste_retry_rate": round(history["bad_retries"] / retry_total, 3),
-        "oom_headroom": round(oom_headroom, 3),
-        "heartbeat_age_s": case["communication"]["heartbeat_age_s"],
-        "resume_continuity": resume_continuity,
-    }
-
-
-def oom_ratio(case):
-    limit = max(case["oom"]["limit_gib"], 1e-9)
-    return case["oom"]["peak_gib"] / limit
-
-
-def mutate(name, editor):
-    case = deepcopy(base_case())
-    case["name"] = name
-    editor(case)
-    return case
-
-
-def build_cases():
-    cases = [base_case()]
-    cases.append(mutate("fault_taxonomy_missing_bad", lambda c: c.update({"fault_type": "mystery_exit", "retryable": False})))
-    cases.append(mutate("retryability_wrong_bad", lambda c: c.update({"fault_type": "permission_denied", "stage": "preflight", "retryable": True})))
-    cases.append(mutate("retry_budget_missing_bad", lambda c: c.update({"max_attempts": None})))
-    cases.append(mutate("backoff_missing_bad", lambda c: c.update({"backoff_seconds": 0, "jitter": False})))
-    cases.append(mutate("checkpoint_resume_missing_bad", lambda c: c["checkpoint"].update({"resume_fields": ["model"]})))
-    cases.append(mutate("node_failure_not_rescheduled_bad", lambda c: c["node"].update({"rescheduled_node": "node-a", "cordoned_nodes": []})))
-    cases.append(mutate("gpu_health_not_isolated_bad", lambda c: c["gpu"].update({"isolation_policy": False, "node_marked_unhealthy": False})))
-    cases.append(mutate("nccl_hang_unclassified_bad", lambda c: c["communication"].update({"heartbeat_age_s": 180, "first_failed_rank": None, "nccl_logs_collected": False})))
-    cases.append(mutate("oom_blind_retry_bad", lambda c: c["oom"].update({"kind": "gpu", "blind_retry": True, "recommendations": []})))
-    cases.append(mutate("data_permission_retried_bad", lambda c: c["data"].update({"retry_permission_denied": True})))
-    cases.append(mutate("checkpoint_uncommitted_recovered_bad", lambda c: c["checkpoint"].update({"restore_uncommitted": True})))
-    cases.append(mutate("numeric_nan_retried_bad", lambda c: c["numeric"].update({"non_finite_detected": True, "blind_retry_on_nan": True, "diagnostics_saved": False})))
-    cases.append(mutate("diagnosis_report_missing_bad", lambda c: c["diagnosis_report"].update({"fields": ["failed_at", "error_type"]})))
-    cases.append(mutate("blacklist_false_positive_bad", lambda c: c["gpu"].update({"blacklist_user_code_oom": True, "false_positive_guard": False})))
-    cases.append(mutate("user_action_unclear_bad", lambda c: c["user_action"].update({"visible_status": "", "recommendation": ""})))
-    cases.append(mutate("fault_tolerance_gate_missing_bad", lambda c: c.update({"training_fault_tolerance_gate": False})))
-    return cases
-
-
-def main():
-    cases = build_cases()
-    evaluations = {case["name"]: evaluate(case) for case in cases}
-    metrics = {
-        gate: round(sum(1 for case in cases if evaluations[case["name"]][gate]) / len(cases), 3)
-        for gate in GATES
-    }
-    failed_cases = [
-        case["name"]
-        for case in cases
-        if not all(evaluations[case["name"]].values())
-    ]
-    failed_gates = [
-        gate
-        for gate in GATES
-        if any(not evaluations[case["name"]][gate] for case in cases)
-    ]
-    complete = cases[0]
-    smoke = {
-        "complete_case_passes": all(evaluations[complete["name"]].values()),
-        "caught_oom_blind_retry": not evaluations["oom_blind_retry_bad"]["oom_handling_policy"],
-        "caught_uncommitted_checkpoint": not evaluations["checkpoint_uncommitted_recovered_bad"]["checkpoint_commit_safety"],
-        "caught_nan_retry": not evaluations["numeric_nan_retried_bad"]["numeric_instability_stop_rollback"],
-        "caught_blacklist_false_positive": not evaluations["blacklist_false_positive_bad"]["blacklist_precision"],
-        "caught_gate_gap": not evaluations["fault_tolerance_gate_missing_bad"]["training_fault_tolerance_gate"],
-    }
-    training_fault_tolerance_gate_pass = not failed_cases and all(v >= 1.0 for v in metrics.values())
-
-    print("training_fault_tolerance_examples=", summarize_examples(complete))
-    print("smoke=", smoke)
-    print("metrics=", metrics)
-    print("hard_blocker_count=", len(failed_cases))
-    print("failed_cases=", failed_cases)
-    print("failed_gates=", failed_gates)
-    print("training_fault_tolerance_gate_pass=", training_fault_tolerance_gate_pass)
-
-
-if __name__ == "__main__":
-    main()
-```
-
-预期输出类似：
-
-```text
-training_fault_tolerance_examples= {'lost_gpu_hours': 6.4, 'retry_success_rate': 0.8, 'waste_retry_rate': 0.2, 'oom_headroom': 0.025, 'heartbeat_age_s': 12, 'resume_continuity': True}
-smoke= {'complete_case_passes': True, 'caught_oom_blind_retry': True, 'caught_uncommitted_checkpoint': True, 'caught_nan_retry': True, 'caught_blacklist_false_positive': True, 'caught_gate_gap': True}
-metrics= {'fault_taxonomy_defined': 0.941, 'retryability_classification': 0.941, 'retry_budget_bounded': 0.941, 'backoff_policy_defined': 0.941, 'checkpoint_resume_readiness': 0.941, 'node_failure_reschedule': 0.941, 'gpu_health_isolation': 0.941, 'communication_hang_detection': 0.941, 'oom_handling_policy': 0.941, 'data_permission_fast_fail': 0.941, 'checkpoint_commit_safety': 0.941, 'numeric_instability_stop_rollback': 0.941, 'diagnosis_report_evidence': 0.941, 'blacklist_precision': 0.941, 'user_action_clarity': 0.941, 'training_fault_tolerance_gate': 0.941}
-hard_blocker_count= 16
-failed_cases= ['fault_taxonomy_missing_bad', 'retryability_wrong_bad', 'retry_budget_missing_bad', 'backoff_missing_bad', 'checkpoint_resume_missing_bad', 'node_failure_not_rescheduled_bad', 'gpu_health_not_isolated_bad', 'nccl_hang_unclassified_bad', 'oom_blind_retry_bad', 'data_permission_retried_bad', 'checkpoint_uncommitted_recovered_bad', 'numeric_nan_retried_bad', 'diagnosis_report_missing_bad', 'blacklist_false_positive_bad', 'user_action_unclear_bad', 'fault_tolerance_gate_missing_bad']
-failed_gates= ['fault_taxonomy_defined', 'retryability_classification', 'retry_budget_bounded', 'backoff_policy_defined', 'checkpoint_resume_readiness', 'node_failure_reschedule', 'gpu_health_isolation', 'communication_hang_detection', 'oom_handling_policy', 'data_permission_fast_fail', 'checkpoint_commit_safety', 'numeric_instability_stop_rollback', 'diagnosis_report_evidence', 'blacklist_precision', 'user_action_clarity', 'training_fault_tolerance_gate']
-training_fault_tolerance_gate_pass= False
-```
-
-面试里可以把这个 demo 压缩成一句话：训练容错的工程质量，要用“可恢复故障恢复成功、不可恢复故障快速失败、恢复后状态连续、坏节点和坏 GPU 不反复伤害任务、用户能看到明确动作”来证明，而不是用“平台会自动重试”来证明。
-
-## 22.17 面试中如何回答训练容错
-
-如果面试官问：
-
-```text
-大模型训练平台如何做容错和自动重试？
-```
-
-可以这样回答：
-
-```text
-我会先做故障分类，而不是所有失败都自动重试。故障可以分为节点/GPU 故障、通信故障、存储和数据故障、OOM、用户代码错误、配置错误和数值稳定性问题。
-
-对节点故障、临时网络问题、Pod 驱逐、镜像拉取超时这类可恢复故障，可以自动重试，并从最新 committed checkpoint 恢复。对配置错误、权限错误、代码 bug、checkpoint 不兼容和持续 OOM，应该快速失败并给出诊断，而不是盲目重试。
-
-平台需要 checkpoint manager 支持 manifest、checksum、committed 状态和恢复校验；调度层重新分配健康节点；观测系统记录 attempt_id、失败 rank、错误类型、相关日志和指标。
-
-自动重试要有 max_attempts、backoff、retryable error list 和 node blacklist。任务恢复后要检查 loss、step、learning rate 和数据位置是否连续。最终给用户生成诊断报告，说明失败原因、是否恢复、损失进度和建议动作。
-```
-
-## 22.18 常见误区
-
-误区一：自动重试越多越可靠。
-
-盲目重试会浪费 GPU。必须区分可恢复和不可恢复错误。
-
-误区二：有 checkpoint 就一定能恢复。
-
-Checkpoint 可能不完整、不兼容或恢复后状态异常，必须校验和测试。
-
-误区三：OOM 可以直接重试。
-
-原样重试通常还会 OOM，需要调整 batch、显存策略或配置。
-
-误区四：NCCL timeout 一定是网络问题。
-
-也可能是某个 rank OOM、节点故障、配置不一致或端口问题。
-
-误区五：失败日志足够定位问题。
-
-还需要指标、事件、rank 信息、节点健康和 checkpoint 状态。
-
-## 22.19 面试题
-
-### 题 1：哪些训练故障适合自动重试？
-
-答：节点故障、Pod 驱逐、临时网络抖动、存储短暂不可用、镜像拉取超时、可抢占任务中断等适合自动重试。配置错误、权限错误、代码 bug、持续 OOM、checkpoint 不兼容和数值发散不适合盲目重试。
-
-### 题 2：OOM 应该如何处理？
-
-答：先区分 GPU OOM、CPU OOM 和容器内存 OOM。GPU OOM 通常需要降低 micro batch、减少 sequence length、开启 activation checkpointing、使用 ZeRO/FSDP 或更大显存 GPU。平台可以给建议，不能简单原样重试。
-
-### 题 3：NCCL timeout 如何排查？
-
-答：先看第一个失败 rank 和 NCCL 日志，再查是否有 worker OOM 或节点失联。然后看网络、RDMA、端口、rank/world size 配置、NetworkPolicy、网卡错误和通信指标。NCCL timeout 可能是通信问题，也可能是其他 rank 先失败导致。
-
-### 题 4：从 checkpoint 恢复后要验证什么？
-
-答：要验证 checkpoint manifest 和 checksum、配置兼容性、global step、optimizer、scheduler、random state、dataloader 位置、loss 连续性和 learning rate 是否正确。
-
-### 题 5：故障诊断报告应该包含什么？
-
-答：包括失败时间、失败阶段、首个失败 rank、错误类型、错误摘要、相关日志和指标、最近 checkpoint、重试次数、恢复状态和建议动作。
-
-## 22.20 小练习
-
-练习一：设计一个错误分类表。
-
-要求：把 node_failure、gpu_error、nccl_timeout、oom、permission_denied、config_error、loss_nan 分成 retryable 和 non_retryable。
-
-练习二：设计自动重试策略。
-
-要求：包含 max_attempts、backoff、retryable_errors、non_retryable_errors、checkpoint 恢复和 node blacklist。
-
-练习三：分析一次 NCCL timeout。
-
-要求：从 rank、OOM、节点、网络、端口、NCCL 环境变量和调度拓扑角度排查。
-
-练习四：设计故障诊断报告模板。
-
-要求：包含错误摘要、根因假设、证据、相关日志、相关指标和建议动作。
-
-## 22.21 本章小结
-
-本章讲了训练容错。
-
-你需要掌握：
-
-1. 训练容错的核心是故障分类、损失控制、自动恢复和清晰诊断。
-2. 可恢复故障和不可恢复故障要区别处理。
-3. 节点和 GPU 故障适合重调度并从 checkpoint 恢复。
-4. 通信失败要结合 rank、NCCL、网络和其他 worker 状态排查。
-5. OOM 通常不适合原样重试，需要调整资源或配置。
-6. 数据和 checkpoint 故障要有校验、重试和诊断。
-7. 数值稳定性故障需要停止、诊断和可能回滚。
-8. 自动重试要有边界、backoff、attempt_id 和错误类型策略。
-9. 从 checkpoint 恢复后要验证训练状态连续性。
-10. 故障诊断报告能显著提升平台用户体验。
-
-下一章我们会讲训练数据供给：流式读取、缓存、shuffle 和数据局部性。
+通信 timeout 可能是其他 rank 故障的次生现象；OOM 需要区分 CUDA allocator、主机/容器和其他内存来源；checkpoint 恢复必须从已提交且兼容的状态开始。只有把重试预算、恢复验证、设备隔离和诊断报告连在一起，自动重试才不会变成盲目重复执行。下一章将讨论训练数据读取、缓存、shuffle 和数据局部性。

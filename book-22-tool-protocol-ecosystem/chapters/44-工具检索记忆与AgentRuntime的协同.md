@@ -33,7 +33,7 @@ RAG 的核心不是某一种向量数据库，而是先从外部材料取得相�
 
 每一段都可能造成不同的失败。索引没有包含目标资料，后续模型就看不到它；检索器漏掉相关片段，重排也无法把它排到前面；相关片段选对了，但上下文中混入不同版本或相互矛盾的内容，模型仍可能选错；模型给出引用，也不能仅凭引用标记证明内容确实支持对应结论。来源与主张之间的关联应按第 43 章处理；不可信资料影响后续动作的边界见第 42 章。
 
-固定 RAG 流程会对每个问题执行同一组检索和组装步骤，通常更容易预测和复现。另一种做法是让 Agent 按任务调用检索工具：它可以先改写查询、选择数据源，检查返回结果，再决定是否继续查询或停止。马里兰大学课程讲义用固定检索与模型驱动的多轮搜索对照说明这种控制流差异；Anthropic 的工程文章也记录了预先检索与按需加载并用的实践，并指出按需探索会增加往返时间，且依赖合适的工具和停止条件。这些材料说明了可选设计及其取舍，不足以证明多轮检索普遍优于固定管线。([CMSC389A 课程讲义](https://www.cs.umd.edu/class/fall2026/cmsc389A/RAG-Agentic.html)、[Anthropic：Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents))
+固定 RAG 流程会对每个问题执行同一组检索和组装步骤，通常更容易预测和复现。另一种做法是让 Agent 按任务调用检索工具：它可以先改写查询、选择数据源，检查返回结果，再决定是否继续查询或停止。马里兰大学课程讲义用固定检索与模型驱动的多轮搜索对照控制流，并把后者可能增加的模型调用列为需要观察的代价。Anthropic 的上下文工程文章描述了将预先检索与按需工具加载结合的做法，说明两种路径可以并用；另一篇 Anthropic 工程文章指出，动态 Agent 可能以更高延迟和成本换取任务表现，并建议为多步运行设置停止条件。这些材料说明了可选设计及其取舍，不足以证明多轮检索普遍优于固定管线。([CMSC389A 课程讲义](https://www.cs.umd.edu/class/fall2026/cmsc389A/RAG-Agentic.html)、[Anthropic：Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)、[Anthropic：Building effective agents](https://www.anthropic.com/research/building-effective-agents))
 
 可以把两种控制过程记为：
 
@@ -56,11 +56,11 @@ Memory（记忆）不是“所有能让模型想起以前内容的东西”。�
 | 长期事实或偏好 | 用户确认的回复习惯、项目约定 | 用户、团队或项目 | 是否仍有效，读取者是否有权访问 |
 | 程序性知识 | 可重复执行的指引、工作步骤 | 能力包或应用配置 | 版本如何发布，运行权限由谁控制 |
 
-LangGraph 文档区分线程范围的短期状态与跨会话的长期存储，并借用 semantic、episodic、procedural 等词说明不同记忆内容；文档也提醒，这种人与机器记忆的类比并不完全对应。Berkeley 的课程材料则把 Memory 表述为跨轮次有意保留、索引、刷新并再次检索的信息。它们适合帮助作者建立分类，但不是规定所有 Agent 都要实现的一套标准。([LangGraph Memory 文档](https://langchain-ai.github.io/langgraph/concepts/memory/)、[Berkeley Scalable AI，S2026《Fundamentals of Context Engineering》](https://scalable-ai.eecs.berkeley.edu/S2026/assets/lecture_slides/lecture_21.pdf))
+LangGraph 文档区分线程范围的短期状态与跨会话的长期存储，并借用 semantic、episodic、procedural 等词说明不同记忆内容；文档也提醒，这种人与机器记忆的类比并不完全对应。Berkeley 的课程材料则把 Memory 表述为跨轮次有意保留、索引、刷新并再次检索的信息。它们适合帮助作者建立分类，但不是规定所有 Agent 都要实现的一套标准。([LangGraph Memory 文档](https://docs.langchain.com/oss/python/concepts/memory)、[Berkeley Scalable AI，S2026《Fundamentals of Context Engineering》](https://scalable-ai.eecs.berkeley.edu/S2026/assets/lecture_slides/lecture_21.pdf))
 
 这里尤其要区分任务状态和长期知识。当前任务中“已经读过哪份订单记录”是运行时状态；“用户希望所有报告简短一些”可能是长期偏好；“退款政策允许什么”通常属于有版本与来源的业务知识。三者可以存放在同一个数据库，也可能都经检索取回，但写入规则、失效方式和权限范围不同。可见，Memory 与 RAG 的区别主要在信息的来源、用途和治理方式，不取决于底层是否用了向量数据库。
 
-框架的实现能说明某一种具体做法。OpenAI Agents SDK 的 `Session` 会在一次运行前取回该会话历史并放入本轮输入，运行后保存新生成的会话项目；这是会话历史管理，不等于自动抽取并校验用户长期事实。LangGraph 则用线程范围的 checkpoint 保存短期状态，并用 namespace 管理跨线程的长期存储。二者是框架所提供的机制，不是跨产品通用的 Memory 定义。([OpenAI Agents SDK Sessions](https://openai.github.io/openai-agents-python/sessions/)、[LangGraph Memory 文档](https://langchain-ai.github.io/langgraph/concepts/memory/))
+框架的实现能说明某一种具体做法。按 2026-12-01 查阅的 OpenAI Agents SDK 文档，`Session` 默认在每次运行前取回全部可用会话项目并放入本轮输入，运行后保存本轮新增项目；也可用 `SessionSettings(limit=N)` 将取回范围限制为最近的 N 项。这是会话历史管理，不等于自动抽取并校验用户长期事实。LangGraph 则用线程范围的 checkpoint 保存短期状态，并用 namespace 管理跨线程的长期存储。二者是框架所提供的机制，不是跨产品通用的 Memory 定义。([OpenAI Agents SDK Sessions](https://openai.github.io/openai-agents-python/sessions/)、[LangGraph Memory 文档](https://docs.langchain.com/oss/python/concepts/memory))
 
 持久记忆需要明确的写入与读取责任。一个工程设计可以先判断候选信息是否可复用，再确定来源、主体、作用范围、时间有效性和保留期限；遇到更新或冲突时，应检查原记录并决定替换、并存或失效；读取时则按当前用户、团队、项目和任务筛选。记忆策略还应提供查看、更正和删除的途径，具体要求取决于产品、数据类型和适用规则。
 
@@ -79,7 +79,7 @@ Agent Runtime（Agent 运行时）把模型调用、检索、工具、任务状�
 | 工具或资源服务 | 访问其负责的数据或系统，执行接口合同允许的操作 | 返回一段文本不等于返回事实已验证或用户授权充分 |
 | 存储与策略层 | 保存数据、限定主体和作用域、决定保留/失效规则 | 数据持久化不意味着它应该进入每一次模型上下文 |
 
-不同框架对循环的封装不同。以 OpenAI Agents SDK 为例，`Runner` 会调用当前 Agent；如果产生工具调用，就执行工具并把结果带回后续循环；如果输出满足完成条件，则结束这一轮。SDK 文档还把传给工具的本地 `context` 与模型能看到的输入分开说明。这个例子帮助读者看到“本地状态”和“模型上下文”可以是两件事，但具体 API 行为只适用于该 SDK。([OpenAI Agents SDK：Running agents](https://openai.github.io/openai-agents-python/running_agents/)、[Context management](https://openai.github.io/openai-agents-python/context/))
+不同框架对循环的封装不同。以 2026-12-01 查阅的 OpenAI Agents SDK 文档为例，`Runner` 会调用当前 Agent；如果产生工具调用，就执行工具并把结果带回后续循环；如果输出满足完成条件，则结束这一轮。SDK 文档还把传给工具的本地 `context` 与模型能看到的输入分开说明。这个例子帮助读者看到“本地状态”和“模型上下文”可以是两件事，但具体 API 行为只适用于该 SDK。([OpenAI Agents SDK：Running agents](https://openai.github.io/openai-agents-python/running_agents/)、[Context management](https://openai.github.io/openai-agents-python/context/))
 
 协议层也不等于 Runtime 状态层。MCP `2026-07-28` 的核心通信不使用隐式协议会话；如果服务跨调用保留购物篮或其他业务状态，规范建议由工具返回显式句柄，再由后续调用携带句柄。规范同时指出，无协议级会话不等于应用必须无状态。由此可以看清：协议说明服务如何通信，Runtime 或业务应用仍要负责自己的任务与持久化状态。([MCP `2026-07-28` Tools 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)、[MCP `2026-07-28` 发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/))
 
@@ -120,7 +120,7 @@ Agent Runtime（Agent 运行时）把模型调用、检索、工具、任务状�
 
 选型时依次问几个具体问题：答案依赖的是文档知识还是实时业务状态？资料范围能否在请求前确定？任务会不会因首轮结果而改变搜索方向？是否需要跨轮保存任务状态？下一步是否会修改外部系统？结果能否由来源、服务返回值或确定规则检查？任务预算能承受多少模型和工具往返？
 
-如果路径固定且写入后果重大，使用受控流程通常更容易限定下一步；如果确实需要临时找源和反复检索，可以提供有范围的检索工具与停止条件；如果问题只需要一个实时字段，直接调用该业务 API 可能更合适。Anthropic 将固定 workflow 与模型动态决定工具路径的 Agent 分开讨论，并建议先用评估证明新增复杂度有价值；马里兰大学讲义也把多轮搜索与固定检索对照，并建议同时观察答案质量和调用/Token 数。这些是设计指导，不是对所有数据集、模型或 Runtime 的性能保证。([Anthropic：Building effective AI agents](https://www.anthropic.com/research/building-effective-agents)、[CMSC389A 课程讲义](https://www.cs.umd.edu/class/fall2026/cmsc389A/RAG-Agentic.html))
+如果路径固定且写入后果重大，使用受控流程通常更容易限定下一步；如果确实需要临时找源和反复检索，可以提供有范围的检索工具与停止条件；如果问题只需要一个实时字段，直接调用该业务 API 可能更合适。Anthropic 将固定 workflow 与模型动态决定工具路径的 Agent 分开讨论，建议从简单方案起步，并按任务评估新增复杂度是否带来可测的收益；马里兰大学讲义也把多轮搜索与固定检索对照，要求练习者比较答案质量、API 调用次数和总 Token 数。这些是设计指导，不是对所有数据集、模型或 Runtime 的性能保证。([Anthropic：Building effective AI agents](https://www.anthropic.com/research/building-effective-agents)、[CMSC389A 课程讲义](https://www.cs.umd.edu/class/fall2026/cmsc389A/RAG-Agentic.html))
 
 “Agentic RAG”常被用作迭代检索的简称，本章用它表示“模型在 Runtime 控制下，能根据当前证据继续选择检索动作”的组合模式。这个词本身不保证检索器更好、引用更可靠或任务更成功；这些都要在目标任务上验证。
 
@@ -130,7 +130,7 @@ Agent Runtime（Agent 运行时）把模型调用、检索、工具、任务状�
 
 | 书册或章节 | 主讲责任 | 本章承接的部分 |
 | --- | --- | --- |
-| 第十七册 Agent 使用专题 | 规划、工具使用循环、Memory 系统与 Agentic RAG 的完整机制 | 解释这些能力怎样通过工具/检索接口进入协议生态 |
+| 第十七册 Agent 使用专题 | Agent 规划、工具使用动机与多 Agent 概念 | 交代这些任务怎样通过工具和检索接口落到协议层；本章不展开规划机制 |
 | 第二十册 Agent Harness/Runtime | Runtime 状态、上下文管理、执行与沙箱、检查点、回放和评估实现 | 标出状态、策略、调用与结果的交接位置，不展开 Runtime 内部实现 |
 | 第七册评估与实验 | 检索/生成/工具/Agent 的指标设计、实验、统计与评估体系 | 说明组合任务要区分证据获取、操作结果和最终用户目标 |
 | 本册第 42、43 章 | 不可信内容与提示注入；工具结果来源追踪与引用 | 当前章节复用信任标签和来源关联，不重复完整威胁模型或 provenance 模型 |

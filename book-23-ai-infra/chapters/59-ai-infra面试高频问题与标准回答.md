@@ -1,779 +1,279 @@
 # 第 59 章 AI Infra 面试高频问题与标准回答
 
-上一章设计了 AI Infra 可观测性平台。本章整理 AI Infra 面试中的高频问题与标准回答。
+前面 58 章分别讨论了 AI Infra 的系统、组件和运维场景。本章把这些知识压缩成面试回答框架：如何先确认问题边界，如何按数据路径和状态组织答案，如何说明风险、证据与取舍。
 
-这章不是重新讲知识点，而是帮助你把前面 58 章压缩成面试可用的回答模板。面试时最重要的不是背术语，而是能把问题拆开，讲清楚目标、架构、关键机制、trade-off 和生产治理。
+下面的回答是组织思路，不是需要逐字背诵的台词。面试时要替换成自己做过的项目、测量或故障案例；没有生产经验时，应明确说是设计推演或学习实践，不把示例说成个人经历。
 
-先记住一句话：
+## 59.0 本章范围与使用方法
 
-> AI Infra 面试的核心，是证明你既懂大模型任务特性，又懂分布式系统、GPU 集群、平台工程和生产治理。
+本章覆盖训练、调度、推理、RAG/Agent、模型发布、评估、可观测性、成本、安全和 SLO 等常见面试主题。每题给出回答主线和容易被追问的边界，详细实现分别参见前文对应章节。
 
-## 59.0 本讲范围与资料
+产品能力和指标名称可能随版本变化。本章会在需要时注明文档状态或版本，例如 Kubernetes 的 gang scheduling、vLLM 的 TTFT/TPOT 指标。真实设计时，应查目标版本的文档，并说明自己讨论的是平台抽象还是某个具体产品接口。
 
-本章是第二十三册前 58 章的面试压缩版，不重新展开每个系统的完整设计。本章时按下面口径校准：
+## 59.1 开放题的回答结构
 
-1. Kubernetes Job 只作为通用批任务控制器边界，用来解释 TrainingJob 为什么还需要训练语义、分布式 launcher、checkpoint、实验追踪、artifact 和权限成本治理。
-2. vLLM / TGI / Triton / SGLang 只作为推理 runtime 例子，不把任何单个 runtime 写成唯一标准答案。回答推理题时要落到 prefill、decode、TTFT、TPOT、KV cache、continuous batching、queue 和 token throughput。
-3. OpenTelemetry 的 signals 口径用于统一 metrics、logs、traces、events；Google SRE 的 SLO、错误预算和 burn-rate 思路用于约束线上可靠性回答。
-4. 本章所有标准回答都要从“术语正确”升级为“可验证”：能给出指标、公式、demo 或项目证据、风险边界、trade-off 和生产治理链路。
+遇到“设计一个平台”或“怎么排查”这类题，可以按以下顺序组织：
 
-面试回答可以抽象成一个样本：
+1. **确认目标和负载**：用户是谁、工作量是什么、成功标准是什么？
+2. **划定边界**：哪些由平台负责，哪些属于 runtime、训练代码或业务系统？
+3. **讲清对象和状态**：用户提交的是什么，系统保存什么版本，状态怎样变化？
+4. **讲主链路**：从请求/任务入口开始，说明关键组件之间怎样传递数据和控制。
+5. **验证故障路径**：讨论部分失败、重试、资源不足、数据异常或回滚。
+6. **说治理和取舍**：权限、安全、观测、成本，以及设计改变时会怎样。
+
+回答先给直接结论，再用一个具体例子展开。不要在未澄清目标前列出十个产品名，也不要把“规模很大”当成容量设计。
+
+## 59.2 什么是 AI Infra？
+
+**问题：** AI Infra 和 MLOps、LLMOps 有什么关系？
+
+**回答主线：** AI Infra 是支撑模型训练、推理和 AI 应用运行的平台工程体系，涵盖算力、网络、存储、调度、训练/推理平台、模型与数据资产、评估、观测、安全和成本治理。MLOps 通常围绕机器学习生命周期组织数据、训练、部署与监控；LLMOps 常聚焦大模型应用的 prompt、RAG、Agent、评估、发布和运行管理。三者在企业实践中会重叠，边界取决于团队和产品，不宜说成严格互斥的层级。
+
+**追问方向：** 选一个具体系统说明它依赖哪些基础能力，以及故障时哪些团队负责处理。
+
+## 59.3 大模型训练平台怎么设计？
+
+**问题：** 设计一个大模型训练平台。
+
+**回答主线：** 用户提交带有代码、镜像、数据版本、模型配置、资源请求和恢复策略的 TrainingJob。平台完成身份、权限、配额和配置校验后进入队列；调度器选择资源和拓扑，launcher 创建分布式 worker。运行期间记录 job/attempt/rank 状态、数据读取、step、通信、checkpoint 和失败原因。完成后校验 checkpoint 与元数据，再关联实验记录、评估任务和模型注册。
+
+**补充边界：** 平台可负责生命周期、调度和可观测性；训练框架负责模型计算；用户代码仍需处理数据语义、优化器和模型本身的错误。Checkpoint 可恢复不等于训练任务的所有副作用都自动幂等。
+
+## 59.4 TrainingJob 和 Kubernetes Job 有什么不同？为什么需要 gang scheduling？
+
+Kubernetes Job 是通用批任务控制器；训练平台还需要表达训练数据/代码版本、launcher、分布式 rank、checkpoint、实验和模型产物等语义。Job 控制器也可能在节点故障、重启或 eviction 后为同一索引启动多个 Pod，因此外部注册、指标计数和成本副作用需要幂等处理。[Kubernetes Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+
+多机训练需要一定数量的 worker 同时获得资源，才有机会组成可运行的分布式任务。Gang/minCount 调度可避免长期只启动部分 worker，但不意味着所有训练都必须固定人数 all-or-nothing：弹性训练、可变规模任务或单机作业需要不同策略。
+
+**当前 Kubernetes 状态：**截至 2026-12-02，核心 Gang Scheduling/PodGroup 功能在 Kubernetes v1.37 为 Beta，默认关闭，需要启用 `GenericWorkload` feature gate；Job controller 对 Workload API 的集成文档仍标为 Alpha、默认关闭。回答时应区分调度器功能、Job 集成和训练平台自身的状态管理。[Gang Scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/gang-scheduling/) [Job Workload API integration](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+
+## 59.5 多租户 GPU 调度怎么设计？
+
+**回答主线：** 把资源配额/准入和节点放置分开。准入侧按租户、队列、优先级与资源类型管理可消费额度；放置侧看 GPU 型号、节点健康、拓扑、网络、CPU/内存、本地存储和任务所需的 gang 条件。等待时间、公平性、碎片、利用率和可恢复性共同影响调度策略。
+
+抢占只在任务可恢复、优先级规则明确且被抢占成本可接受时启用。空闲资源可以交给低优先级任务，但需要明确何时回收。没有一个公平算法能同时优化所有目标；回答要先说清公平单位是 GPU 数、归一化资源份额、等待时间还是业务权重。
+
+**追问方向：** quota、准入队列、placement、preemption 和 checkpoint 各自由哪个组件负责？如何避免 GPU 利用率上升但任务完成时间变差？详见第55章。
+
+## 59.6 GPU 利用率低、训练 Hang 或 Loss NaN 怎么排查？
+
+先确定任务、step 和 rank 的范围，找最早异常，再按阶段排除：
+
+- GPU 利用率低：区分数据读取/CPU 预处理等待、计算、通信、checkpoint 和评估开销；将有效 token 吞吐与阶段耗时一起看。
+- 多机 Hang：比较各 rank 的最后状态和 collective 序列，检查异常 rank、数据不均、shape/order 不一致、网络/NCCL 和 barrier；最后出现 timeout 的 rank 未必是最初故障点。
+- Loss NaN：从首次出现的 step 和 batch 开始检查输入/标签/mask、前向输出、loss、梯度、精度与 loss scaling、学习率和恢复状态，再构造最小复现。
+
+PyTorch `torch.distributed` 提供 `TORCH_DISTRIBUTED_DEBUG=DETAIL` 等诊断能力，可协助发现 collective 同步或 shape 不匹配；更详细的检查可能增加运行开销。其 distributed debug HTTP server 被标注为实验性工具，仅用于可信网络环境，不应直接暴露给不可信网络。[PyTorch Distributed](https://docs.pytorch.org/docs/stable/distributed.html)
+
+## 59.7 高并发推理平台怎么设计？
+
+**回答主线：** 请求先经过认证、租户配额和接入限流，再由路由选择模型版本/endpoint；准入与队列按容量和目标 SLO 控制排队。Runtime 处理 prefill、decode、KV cache 和流式输出；平台负责模型生命周期、扩缩、观测、灰度和回滚。
+
+服务目标需要同时考虑成功率、排队、TTFT、生成速度、token 吞吐、资源占用和成本。平台控制面与 runtime 执行层应分开，避免每个请求都查模型注册表或依赖发布服务在线。
+
+## 59.8 为什么只看 QPS 不够？
+
+同样的 QPS 可能对应很不同的输入长度、输出长度、并发序列和缓存命中情况，导致 prefill、decode、显存与网络负载不同。应结合输入/输出 token 分布、活动序列、队列时间、模型和 endpoint、缓存命中、错误率及延迟分位观察。
+
+Token 吞吐也是部分视角：一个短响应多的服务和一个长输出服务，即使总 tokens/s 接近，用户等待和 GPU 资源需求也可能不同。指标需要结合请求分布和服务目标解释。
+
+## 59.9 TTFT、TPOT 和 inter-token latency 有什么区别？
+
+- **TTFT** 通常表示一次请求从某个明确起点到首个输出 token 的时延；起点可能是服务端接收或客户端发出请求，必须注明测量边界。
+- **请求级 TPOT** 用一次请求的输出阶段耗时和输出 token 数定义；具体约定依 runtime 实现。
+- **Inter-token latency** 表示相邻流式输出之间的间隔，若一个 chunk 包含多个 token，它不等于请求级 TPOT。
+
+当前 vLLM 文档把 `time_to_first_token_seconds`、`request_time_per_output_token_seconds` 和 `inter_token_latency_seconds` 分开；其请求级 TPOT 口径按 `(end-to-end latency - TTFT) / (output_tokens - 1)` 计算，输出不超过一个 token 时该指标记录为 0。不要把这个具体产品的分母边界直接当作所有 runtime 的共同定义。[vLLM metrics](https://docs.vllm.ai/en/latest/design/metrics/)
+
+优化时先用实际请求 trace 或阶段指标拆解网关、排队、tokenization、prefill、decode 和网络传输。不要机械地把所有阶段相加成一个“精确 TTFT”，因为流水、并行和计时边界可能重叠。
+
+## 59.10 KV Cache、Continuous Batching 和前缀缓存分别解决什么？
+
+KV cache 保存历史 token 的 Key/Value，避免自回归生成每一步都从头重算上下文，但会占用随序列长度和并发变化的显存。Continuous batching 在请求完成、新请求到达时动态调整运行批次，提高可变长度生成的资源利用；它也增加调度和显存管理复杂度，并不保证每个请求延迟都下降。
+
+Prefix caching 复用完全相同的 token 前缀所对应的 KV 计算。vLLM 文档说明 Automatic Prefix Caching 可减少重复 prefill，但不直接缩短新 token 的 decode；请求前缀不一致或服务主要耗时在长输出时，收益可能有限。[vLLM Automatic Prefix Caching](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)
+
+缓存设计还要考虑租户隔离、模型修订、模板与权限域，不能仅凭文本相同就跨权限复用。显存估算公式见 59.21，实际运行还受块分配、共享前缀、压缩和并行切分影响。
+
+## 59.11 模型路由和自动扩缩容怎么设计？
+
+普通负载均衡在相近实例之间分配请求；模型路由要先选能力、版本、区域、价格、安全等级和上下文适配的候选模型，再选具体 endpoint。决策需遵守租户权限和实验规则，并考虑队列、健康状态、成本预算和降级链路。
+
+推理扩缩容不要只用 CPU 或 GPU 利用率。可观察活动/等待请求、token 吞吐、队列等待、TTFT/TPOT、KV cache、超时及请求长度分布。扩容时要考虑权重下载、加载、显存分配和预热；缩容前要停止接新流量并 drain streaming 请求。具体策略要根据模型启动时间、缓存和流量波动验证。
+
+## 59.12 企业 RAG 平台怎么设计？
+
+**回答主线：** 文档经过解析、清洗、切分、embedding 和索引构建，形成可版本化的知识集合。查询时先基于调用者身份确定可访问文档，再检索、过滤、重排并组装上下文；响应关联引用、索引/embedding 版本和 retrieval trace。
+
+企业 RAG 的核心问题不只是向量相似度，还包括权限过滤、数据更新、删除传播、引用可追溯、评估和成本。应在检索路径强制执行 ACL，不能只在最终回答做权限检查。细节见第43章。
+
+## 59.13 Agent 平台怎么设计？
+
+管理 Agent 定义、模型/Prompt 版本、工具 schema 与权限、运行状态、预算/超时、记忆、执行 trace 和评估。Runtime 每步检查剩余预算和动作权限，区分“模型提出工具调用”和“平台执行外部副作用”；高风险动作可要求用户确认或人工审批。
+
+重试、并行工具和恢复需要区分幂等读操作与有副作用操作。审计记录调用者、工具、参数摘要、授权结果、执行结果和状态变化；原始参数是否保存取决于敏感等级。见第43、50章。
+
+## 59.14 模型仓库和发布系统怎么设计？
+
+管理逻辑 Model、固定 ModelVersion、ArtifactSet、评估/安全 Evidence、Release Manifest、Deployment 和可变 alias。注册候选后校验清单、来源和 runtime；评估与审批绑定具体版本/digest；发布系统固定模型、runtime 和服务策略，渐进放量并可恢复已知 Release。
+
+checksum 能核对内容，签名或 provenance 能帮助验证来源声明；它们不等于模型行为质量或业务许可审核。Alias 可以移动，部署记录应保存实际解析的 ModelVersion 和 digest。详见第57章。
+
+## 59.15 大模型评估平台怎么设计？
+
+评估对象不只是一个分数。需要固定目标、数据集和切片、被测模型/应用、推理参数、metric/judge 版本和执行环境；保存样本级结果、失败原因、切片、不确定性、人工复核与报告。评估报告应可回溯到产生它的具体输入和配置。
+
+LLM judge 可帮助扩大评估，但受提示、位置、长度和模型偏好影响，需通过人工对照、盲评或任务规则校准。离线质量 gate 与线上 canary/A/B 的目的和证据不同。详见第56章。
+
+## 59.16 AI Infra 可观测性怎么设计？
+
+收集和治理 metrics、logs、traces、领域事件，以及独立的成本和质量记录。用 trace/span、job/attempt、model/release、tenant 等不同 ID 建立关联；高基数或敏感明细不随意放入指标标签。Collector、队列、后端和采样策略本身也要可观测。
+
+OpenTelemetry GenAI conventions 当前仍在演进，prompt、输出和工具内容可能敏感；平台应按版本接入并明确选择性采集。运行成功、模型质量和账单成本是不同维度，不能只靠一个 dashboard 或 sampled trace 表达全部结论。详见第58章。[GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/README.md)
+
+## 59.17 AI Infra 成本治理怎么做？
+
+先确定来源与归因口径，再按租户、项目、训练 job、模型、endpoint、评估 run 等维度聚合 GPU/加速器用量、存储、网络、provider usage 和遥测成本。训练可看每步/每 token 成本和失败重算；推理可区分输入/输出 token、请求分布、缓存与常驻容量；账单应能与权威账单或资源计量对账。
+
+优化包括缓存、量化、模型路由、batching、扩缩、低优先级填充和制品保留。每项优化都要检查质量、尾延迟、恢复风险和公平性，不能只把账面 GPU 利用率提高当成降本成功。详见第48章。
+
+## 59.18 安全与多租户隔离包括什么？
+
+从工作负载身份和最小权限开始，覆盖训练数据、模型下载/发布、推理 endpoint、RAG 文档、Agent 工具、网络出口、secret、缓存、日志/trace、审计与成本归因。缓存键或向量检索如果忽略租户/权限域，可能造成跨租户信息泄漏。
+
+Safetensors 可避开 pickle 权重反序列化中的特定任意代码执行风险，但不保证配置、远程自定义代码、依赖或来源可信。Model card、digest、签名和安全扫描也分别提供有限证据，不能替代代码审核、权限和运行隔离。高风险动作需可撤销授权、确认和审计。详见第50章。
+
+## 59.19 SLO 和错误预算怎么回答？
+
+先选用户或作业可感知的 SLI，写清 good event、分母、统计窗口和排除条件，再设置符合业务影响的目标。错误预算表示在目标窗口内可容忍的不合格事件；预算消耗速度可用来调整告警和发布风险。
+
+在线请求的成功率/延迟 SLO 与训练任务的排队、完成、恢复或产物可用性目标不是同一个公式。Google SRE 的 burn-rate 例子依赖特定 SLO 与预算窗口，不能把示例数字当成所有服务的默认值。[Google SRE: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+
+## 59.20 推理 p99 突然升高怎么排查？
+
+**推荐走读：**
+
+1. 确认影响时间、请求分母、区域、endpoint、模型/release 和用户/负载切片；确认观测数据没有缺失。
+2. 对照部署、路由、runtime、prompt 或容量变化的时间线。
+3. 将端到端尾延迟按入口、排队、prefill、decode、工具调用和响应阶段拆分。
+4. 比较 token 长度、并发、KV cache、缓存命中和实例/租户分布。
+5. 查看代表性 trace 和日志，找最早异常；把推测根因与已验证证据分开。
+6. 若服务风险达到预设条件，暂停放量或回滚到已知 Release；确认真实流量与 SLO 恢复后再结束事故。
+
+**避免：** 一开始就说“GPU 满了”；平均值无法说明 p99；关联时间不等于因果；回滚命令成功不等于服务已经恢复。
+
+## 59.21 常用公式与适用条件
+
+公式只用于快速估算，先说清变量和假设，不用公式替代 profile、runtime metrics 或实测。
+
+**全局 batch。** 在每个数据并行副本使用相同 micro batch，梯度累积固定且无不完整 batch 时：
 
 ```math
-A_i=(q_i,t_i,m_i,d_i,r_i,u_i,s_i,c_i,o_i,p_i,z_i)
+B_{mathrm{global}} = B_{mathrm{micro}} \times A_{mathrm{grad}} \times N_{mathrm{DP}}
 ```
 
-其中 `q` 是问题，`t` 是覆盖主题，`m` 是指标或公式，`d` 是 demo / 项目证据，`r` 是风险，`u` 是 trade-off，`s` 是得分，`c` 是成本或安全约束，`o` 是可观测性证据，`p` 是生产落地证据，`z` 是下一步修复计划。
+`N_DP` 是数据并行副本数，不一定等于 GPU 总数；tensor/pipeline parallel 不直接增加独立样本副本数。
 
-几个最低限度的自评指标：
+**训练 FLOPs 粗估。** 对 dense Transformer 的常见面试量级估算，可写作：
 
 ```math
-C_{\mathrm{topic}}=\frac{|T_{\mathrm{covered}}|}{|T_{\mathrm{required}}|}
+C_{\mathrm{train}} \approx 6ND
 ```
+
+`N` 是参数量，`D` 是训练 token 数。它是简化的计算量估计，具体模型的 attention、激活重算、embedding、MoE、padding、优化器和训练实现都会影响实际 FLOPs；不要直接用它推导作业耗时。Chinchilla 论文使用此类近似讨论固定计算预算下的训练规模。[Hoffmann et al., Training Compute-Optimal Large Language Models](https://arxiv.org/abs/2203.15556)
+
+**KV Cache 近似容量。** 对标准注意力、未压缩、无共享前缀的一组序列，可粗估：
 
 ```math
-C_{\mathrm{formula}}=\frac{|F_{\mathrm{used}}|}{|F_{\mathrm{required}}|}
+M_{\mathrm{KV}} \approx 2 L H_{\mathrm{KV}} d_h b \sum_{i=1}^{B}T_i
 ```
+
+`L` 为层数，`B` 为同时缓存的序列数，`T_i` 为第 `i` 条序列缓存的 token 数，`H_KV` 为 Key/Value head 数，`d_h` 为 head dimension，`b` 为每个缓存元素字节数，系数 2 对应 K 和 V。该式先估算模型的逻辑缓存总量，单设备占用还要按实际切分。GQA/MQA、tensor parallel、滑窗/混合注意力、Paged KV blocks、量化和前缀共享都会改变单设备的实际占用。PagedAttention 论文讨论 KV blocks 和共享缓存的内存管理边界。[PagedAttention](https://arxiv.org/abs/2309.06180)
+
+**请求级 TPOT。** 一个常见的请求级定义是：
 
 ```math
-C_{\mathrm{demo}}=\frac{|D_{\mathrm{shown}}|}{|D_{\mathrm{required}}|}
+\mathrm{TPOT}=\frac{T_{\mathrm{end-to-end}}-\mathrm{TTFT}}{N_{\mathrm{output}}-1},\quad N_{\mathrm{output}}>1
 ```
+
+具体 runtime 对测量起止点和单 token 请求的处理可能不同，inter-token latency 也不等同于请求级 TPOT。面试应先核对指标契约。[vLLM metrics](https://docs.vllm.ai/en/latest/design/metrics/)
+
+**请求型错误预算。** 若一个窗口有 `N` 个合格请求，目标成功率为 `SLO`，`N_bad` 为不合格请求数，则：
 
 ```math
-C_{\mathrm{risk}}=\frac{|R_{\mathrm{covered}}|}{|R_{\mathrm{required}}|}
+B_{\mathrm{remaining}}=(1-\mathrm{SLO})N-N_{\mathrm{bad}}
 ```
+
+这个简单式只适用于明确的请求分母和 bad-event 判定；实际预算还要按窗口、排除条件和 burn-rate 规则解释。批作业目标需要定义自己的合格作业单位。
+
+**单位 token 成本。** 可用作一个内部比较口径：
 
 ```math
-C_{\mathrm{trade}}=\frac{|U_{\mathrm{covered}}|}{|U_{\mathrm{required}}|}
+K_{1k}=1000\frac{K_{\mathrm{attributed}}}{N_{\mathrm{input\ tokens}}+N_{\mathrm{output\ tokens}}}
 ```
 
-```math
-S_{\mathrm{avg}}=\frac{1}{N}\sum_{i=1}^{N}s_i,\qquad R_{\mathrm{red}}=\frac{N_{\mathrm{red}}}{N}
-```
+要说明成本范围、资源摊销周期、缓存/失败请求处理和 input/output 价差。它不等于 provider 账单中的统一价格。
 
-最后用一个验收条件判断是否可以进入正式面试：
+## 59.22 跨题取舍与追问
 
-```math
-G_{\mathrm{interview}}=\mathbf{1}\left[
-C_{\mathrm{topic}}\ge \tau_t
-\land C_{\mathrm{formula}}\ge \tau_f
-\land C_{\mathrm{demo}}\ge \tau_d
-\land C_{\mathrm{risk}}\ge \tau_r
-\land C_{\mathrm{trade}}\ge \tau_u
-\land S_{\mathrm{avg}}\ge \tau_s
-\land R_{\mathrm{red}}=0
-\right]
-```
+面试官常通过改变条件检验设计是否真的理解：
 
-直觉是：AI Infra 面试不是“我知道很多组件名”，而是“我能把训练、推理、RAG / Agent、评估、模型仓库、可观测性、成本、安全和多租户这些知识点，压缩成有指标、有公式、有证据、有边界的回答”。
+- 如果 GPU 预算减半，如何改变模型路由、并发和质量目标？
+- 如果不能丢失审计事件，采样和缓冲策略要如何调整？
+- 如果单个 rank 经常故障，gang 调度与弹性训练如何取舍？
+- 如果模型加载时间很长，扩容与缩容需要哪些状态？
+- 如果 RAG 数据有强权限边界，缓存和评估样本如何隔离？
+- 如果 canary 指标不确定，系统何时暂停并由谁决定？
 
-## 59.1 AI Infra 是什么
+好的回答会明确一种取舍、适用条件和验证方式，而不是说“都要兼顾”。
 
-问题：什么是 AI Infra？它和 MLOps、LLMOps 有什么区别？
+## 59.23 回答自检
 
-标准回答：
+提交答案前检查：
 
-```text
-AI Infra 是支撑大模型训练、推理、评估和应用运行的基础设施与平台工程体系，覆盖 GPU 集群、网络、存储、调度、训练平台、推理平台、数据平台、模型仓库、评估平台、可观测性、安全和成本治理。
+- 是否回应了题目中的用户目标和约束？
+- 是否说明核心对象、版本和状态？
+- 是否从入口到结果讲清主数据/控制链路？
+- 是否解释至少一个失败路径和恢复动作？
+- 是否区分事实、假设、推断和测量结果？
+- 是否明确指标分母、单位、版本或统计窗口？
+- 是否说明一个有实际影响的取舍？
+- 是否真实描述自己的经验范围？
 
-MLOps 更关注传统机器学习生命周期管理，例如数据、训练、部署、监控。LLMOps 更关注大模型应用生命周期，例如 prompt、RAG、Agent、评估、发布、trace 和成本。AI Infra 更底层，提供算力、平台和生产治理能力。
-```
+这是一份复盘清单，不是打分门槛。缺少的内容应转成下一轮练习主题，而不是计算一个准备度百分比。
 
-追问重点：AI Infra 不是单个工具，而是一套平台体系。
+## 59.24 模拟练习
 
-## 59.2 训练平台怎么设计
+每道题用两分钟回答，再用一分钟补故障与取舍：
 
-问题：请设计一个大模型训练平台。
+1. 设计一个多机训练平台，并解释 checkpoint 如何帮助恢复。
+2. 设计一个多租户 GPU 调度系统，说明 quota 和 gang admission。
+3. 训练 tokens/s 降低但 GPU 利用率变高，如何定位？
+4. 设计一个支持流式输出的推理网关和模型路由器。
+5. 解释 TTFT、TPOT 与 inter-token latency，指出比较两个 runtime 前要核对什么。
+6. 企业 RAG 如何保证检索权限过滤和引用可追溯？
+7. Agent 工具重复调用会产生副作用，平台如何防护？
+8. 新模型离线评估更好，但 canary p99 变差，如何判断和处置？
+9. Collector 后端中断且队列即将满，如何保护重要数据并报告数据缺口？
+10. GPU 成本下降但用户长尾延迟上升，如何说明是否接受该变化？
 
-标准回答：
+练习后记录自己实际用过的项目证据、遗漏的假设、没解释清楚的指标口径和下一次要验证的资料。
 
-```text
-我会把训练平台设计成 TrainingJob 生命周期管理系统。用户通过 Web、CLI、SDK 或 API 提交 TrainingJob，配置镜像、代码版本、数据版本、资源、launcher、checkpoint 和重试策略。
+## 59.25 常见弱回答及修复
 
-平台先做身份、权限、配额、数据访问和配置校验，然后进入队列。Scheduler 根据 GPU 类型、优先级、配额、gang scheduling、拓扑和资源碎片做调度。Launcher Controller 负责 torchrun、DeepSpeed、Megatron 或 Ray 的分布式启动。
+- **只报工具名。** 补对象、链路和选择依据。
+- **只讲 happy path。** 补资源不足、部分失败、重复执行和恢复。
+- **只看 QPS 或 GPU 利用率。** 补 token/长度分布、队列、服务目标和有效产出。
+- **把示例指标当标准。** 说明 runtime、单位、起止边界和统计窗口。
+- **把 canary 当 A/B。** 说明风险控制与随机实验的目的区别。
+- **认为 checksum/签名能证明模型安全。** 说明来源、内容完整、代码安全和行为质量是不同证据。
+- **堆公式但不解释变量。** 说出估算边界，并给出真实验证方式。
+- **把设计推演说成生产经验。** 如实说明经历、假设和未验证部分。
 
-运行中采集日志、metrics、events、loss、tokens/s、GPU 利用率、data loader time 和 checkpoint 信息，并自动写入 experiment tracking。Checkpoint 支持保留策略、校验和断点恢复。任务完成后将候选 checkpoint 注册到模型仓库并触发评估。
-```
+## 59.26 本章小结
 
-关键词：TrainingJob、gang scheduling、launcher、checkpoint、experiment tracking、model registry。
+AI Infra 面试考察的是把目标、对象、链路、故障、安全、成本、验证和取舍组织成清晰推理。高质量回答不需要覆盖所有组件；先说明场景和边界，再沿着系统真实状态走一遍，并用具体证据区分事实、假设和推断。
 
-## 59.3 为什么 TrainingJob 不是普通 K8s Job
+产品功能、指标名称和 feature gate 会变化。回答涉及某个具体 runtime 或 Kubernetes 版本时，要给出适用范围；涉及自己的项目时，要准确说明自己做过什么、测到了什么、还有哪些限制。
 
-问题：TrainingJob 和 Kubernetes Job 有什么区别？
-
-标准回答：
-
-```text
-K8s Job 只是通用批任务抽象，而 TrainingJob 需要表达训练语义，包括数据版本、代码版本、镜像、分布式 launcher、GPU 拓扑、checkpoint 策略、重试策略、实验追踪、模型产物、权限和成本归因。
-
-大模型训练还需要 gang scheduling、rank/world size 注入、NCCL 环境、checkpoint 恢复和多租户队列，这些不是普通 K8s Job 自带的能力。
-```
-
-扣分点：只说“TrainingJob 是一个 YAML”。
-
-## 59.4 为什么需要 Gang Scheduling
-
-问题：大模型训练为什么需要 gang scheduling？
-
-标准回答：
-
-```text
-多机多卡训练要求所有 worker 同时启动并组成同一个分布式作业。如果只启动一部分 worker，任务无法正常运行，还会占住 GPU 资源。
-
-Gang scheduling 要求资源足够时整体调度，资源不足时整体排队，启动失败时整体回滚。它能避免部分 worker 占资源但任务无法执行的问题。
-```
-
-延伸：gang scheduling 和资源碎片、拓扑感知经常一起考。
-
-## 59.5 GPU 集群调度怎么设计
-
-问题：请设计一个多租户 GPU 集群调度系统。
-
-标准回答：
-
-```text
-我会设计队列、配额和拓扑感知的调度控制平面。用户提交任务后，平台做身份、权限、队列和配额校验，然后进入 Queue Manager。
-
-Scheduler 维护 Resource Snapshot，包括 GPU 类型、数量、健康状态、拓扑、CPU、内存、网络和本地盘。Policy Engine 根据租户配额、优先级、公平性和任务类型选择候选任务，Placement Engine 根据 gang scheduling、拓扑、资源碎片和数据本地性选择节点。
-
-如果高优先级任务资源不足，可以通过 Preemption Engine 抢占低优先级、可恢复任务。低优先级队列用于填充空闲 GPU。系统还要提供调度事件、队列等待、配额使用、资源碎片、GPU 利用率和成本归因。
-```
-
-关键词：queue、quota、topology-aware、gang scheduling、preemption、fairness。
-
-## 59.6 GPU 利用率低怎么排查
-
-问题：训练任务 GPU 利用率低，你怎么排查？
-
-标准回答：
-
-```text
-我会先拆分 step time，看时间花在 data loading、forward、backward、optimizer、communication 还是 checkpoint。GPU 利用率低不一定是 GPU 问题，可能是数据读取慢、CPU preprocessing 慢、batch 太小、NCCL 通信等待、checkpoint 太频繁、eval 太频繁或负载不均衡。
-
-具体看 dataloader time、GPU idle time、storage throughput、CPU 利用率、NCCL latency、tokens/s、batch size 和 per-rank logs。定位阶段后再做对应优化。
-```
-
-重点：不要直接说“加 batch”。
-
-## 59.7 Loss NaN 怎么排查
-
-问题：训练 loss 出现 NaN 怎么排查？
-
-标准回答：
-
-```text
-先定位 NaN 出现的 step，保存对应 batch，检查输入、label、mask、tokenizer 和异常样本。再看 learning rate、gradient norm、precision、loss scale、logits 和 gradient 是否出现 inf。
-
-常见原因包括学习率过大、梯度爆炸、FP16 溢出、loss scale 不合适、数据异常、自定义 loss 除零、checkpoint resume 状态损坏。可以尝试降低学习率、开启 gradient clipping、切 BF16、检查 loss scale，并用单卡小 batch 做最小复现。
-```
-
-重点：NaN 不要只靠跳过 batch 掩盖。
-
-## 59.8 推理平台怎么设计
-
-问题：请设计一个高并发大模型推理平台。
-
-标准回答：
-
-```text
-我会把平台分为治理层和 runtime 执行层。请求进入 API Gateway 后做认证、限流和 request ID 注入，再经过安全检查和 Model Router。Router 根据模型能力、租户权限、成本、SLO、灰度规则和 endpoint 负载选择模型版本和 endpoint。
-
-Cache Layer 尝试命中 prompt cache、semantic cache 或 result cache。Admission Controller 根据队列、KV cache 和配额判断是否接收。Runtime 层使用 vLLM/TGI/Triton/SGLang 等，支持 prefill、decode、continuous batching、KV cache 和 streaming。
-
-扩缩容结合 input/output tokens/s、queue wait、TTFT、TPOT、KV cache、GPU 和 timeout。稳定性上做限流、熔断、timeout budget、fallback 和降级。发布上支持模型、prompt、runtime 和路由策略灰度与回滚。
-```
-
-关键词：Model Router、KV cache、continuous batching、TTFT、TPOT、autoscaling。
-
-## 59.9 为什么不能只看 QPS
-
-问题：LLM 推理为什么不能只用 QPS 衡量负载？
-
-标准回答：
-
-```text
-因为大模型请求的输入和输出 token 数差异巨大。同样 10 QPS，一个请求可能是 100 input tokens + 50 output tokens，另一个可能是 8000 input tokens + 2000 output tokens，资源消耗完全不同。
-
-LLM 推理更应该看 input tokens/s、output tokens/s、active sequences、KV cache usage、TTFT、TPOT、queue length 和 cost per 1k tokens。
-```
-
-重点：token 是推理负载的基本单位。
-
-## 59.10 TTFT 和 TPOT
-
-问题：TTFT 和 TPOT 分别是什么？怎么优化？
-
-标准回答：
-
-```text
-TTFT 是 Time To First Token，表示从请求进入到第一个 token 返回的时间，主要受 gateway、router、queue、tokenizer、prefill 和输入长度影响。
-
-TPOT 是 Time Per Output Token，表示每生成一个输出 token 的时间，主要受 decode、KV cache、batching、显存带宽、active sequences 和 runtime 影响。
-
-优化 TTFT 可以做 prompt cache、减少排队、优化 prefill、长短请求分队列。优化 TPOT 可以做 continuous batching、KV cache 优化、量化、speculative decoding 和 runtime 优化。
-```
-
-## 59.11 KV Cache 为什么重要
-
-问题：KV cache 是什么？为什么会成为瓶颈？
-
-标准回答：
-
-```text
-KV cache 保存 Transformer attention 中历史 token 的 Key 和 Value，避免 decode 时每一步重新计算完整上下文。
-
-它能加速生成，但会占用大量显存，显存占用和 batch size、sequence length、层数、hidden size、数据类型有关。长上下文、高并发和大模型会快速放大 KV cache 压力，导致 OOM、admission reject、p99 抖动和吞吐下降。
-```
-
-## 59.12 Continuous Batching
-
-问题：Continuous batching 和普通 batching 有什么区别？
-
-标准回答：
-
-```text
-普通 batching 通常一批请求固定执行到结束，而生成式大模型每个请求输出长度不同，短请求会被长请求拖住。
-
-Continuous batching 在每个 decode step 动态调整 batch，完成的请求退出，新请求加入，更适合生成式模型。它能提高 GPU 利用率和 output tokens/s，但会增加 scheduler 和 KV cache 管理复杂度。
-```
-
-## 59.13 模型路由和负载均衡
-
-问题：模型路由和普通负载均衡有什么区别？
-
-标准回答：
-
-```text
-普通负载均衡是在等价实例之间分流。模型路由要先在不同能力、成本、延迟、安全等级、上下文长度和版本的模型之间选择，再选择具体 endpoint。
-
-路由依据包括任务类型、租户权限、成本预算、SLO、灰度规则、endpoint 健康、queue length、KV cache 水位和 fallback chain。
-```
-
-## 59.14 自动扩缩容怎么设计
-
-问题：LLM 推理自动扩缩容怎么设计？
-
-标准回答：
-
-```text
-不能只看 CPU、QPS 或 GPU 利用率。应结合 QPS、input/output tokens/s、queue length、queue wait time、TTFT、TPOT、p99、KV cache usage、GPU utilization、timeout rate。
-
-还要考虑冷启动，因为大模型实例需要拉镜像、加载权重、初始化 runtime、分配显存和预热 kernel。可以使用 warm pool、权重本地缓存、预测扩容和保守缩容。缩容前要 draining，避免中断 streaming 请求。
-```
-
-## 59.15 RAG 平台怎么设计
-
-问题：企业 RAG 平台怎么设计？
-
-标准回答：
-
-```text
-RAG 平台包括 Knowledge Base、Document Store、Chunk Store、Embedding Store、Vector Index、Retrieval Service、Reranker、Prompt Assembly、Citation 和 Retrieval Trace。
-
-文档进入平台后经过解析、清洗、chunking、embedding 和索引构建。检索时必须根据用户身份做权限过滤，再 rerank，最后组装 prompt。平台要记录 query、embedding model、index version、filters、top-k、rerank scores、进入 prompt 的 chunks 和 citation。
-```
-
-重点：企业 RAG 的核心是权限和 trace，不只是向量数据库。
-
-## 59.16 Agent 平台怎么设计
-
-问题：Agent 平台怎么设计？
-
-标准回答：
-
-```text
-Agent 平台需要管理 Agent Definition、Prompt、Tool Registry、Tool Permission、Memory、Run State 和 Execution Trace。
-
-Agent Runtime 执行多步任务，控制最大 step、超时、工具调用、用户确认和错误处理。Tool Definition 要版本化，包括 schema、endpoint、timeout、retry policy、权限和副作用等级。高风险工具需要权限校验、用户确认、审计和 human-in-the-loop。
-
-平台必须记录 tool call trace 和 execution trace，用于调试、回放、评估、审计和成本归因。
-```
-
-## 59.17 模型仓库怎么设计
-
-问题：模型仓库与发布系统怎么设计？
-
-标准回答：
-
-```text
-模型仓库管理 Model、ModelVersion、权重、tokenizer、config、adapter、量化版本、eval report、权限、血缘和发布状态。训练平台产出 checkpoint 后注册成 ModelVersion candidate，做 artifact checksum、格式、安全和 runtime 兼容性校验。
-
-评估平台写回 EvalReport，Quality Gate 根据质量、安全、延迟、成本和关键 slice 决定是否允许发布。发布系统通过 registered、validated、evaluated、approved、staged、canary、production 等状态机管理发布，并生成 ReleaseManifest，支持灰度、A/B 和回滚。
-```
-
-## 59.18 评估平台怎么设计
-
-问题：大模型评估平台怎么设计？
-
-标准回答：
-
-```text
-评估平台包括 Eval Dataset Registry、Eval Suite Registry、Eval Job Scheduler、Inference Runner、Metric Engine、LLM Judge、Human Review、Sample Result Store、Report Generator 和 Quality Gate。
-
-Eval dataset、prompt、metric definition、judge model、inference config 都要版本化。平台要支持离线批量评测、LLM-as-Judge、人工评测、slice evaluation、sample-level failure analysis、在线 A/B 和发布条件。
-```
-
-重点：评估平台不是 benchmark 脚本。
-
-## 59.19 可观测性平台怎么设计
-
-问题：AI Infra 可观测性平台怎么设计？
-
-标准回答：
-
-```text
-我会设计统一收集 metrics、logs、traces、events、cost 和 model quality signals 的平台。数据来源包括训练平台、推理平台、GPU 集群、K8s、runtime、数据平台、评估平台、RAG/Agent 和发布系统。
-
-通过 request ID、job ID、model version、tenant、deployment 等统一 ID 做关联，支持从告警跳到 trace、日志、事件、发布记录和成本记录。训练侧看 loss、tokens/s、GPU、data loader、NCCL、checkpoint；推理侧看 TTFT、TPOT、p99、queue、KV cache、tokens/s、cache hit 和成本；RAG/Agent 侧看 retrieval trace、tool call trace 和 execution trace。
-```
-
-## 59.20 成本治理怎么做
-
-问题：AI Infra 成本治理怎么做？
-
-标准回答：
-
-```text
-成本治理要先做用量采集和归因。按 tenant、team、project、model、endpoint、training job、experiment run 统计 GPU hours、storage、network、inference tokens、eval cost 和 trace/log cost。
-
-训练看 GPU hours、failed job cost、tokens/GPU hour、idle GPU hours。推理看 cost per request、cost per 1k tokens、cache saved cost、warm pool cost。优化手段包括小模型优先、模型路由、缓存、量化、batching、自动扩缩容、checkpoint retention、冷热存储和预算配额。
-```
-
-## 59.21 安全治理怎么做
-
-问题：AI Infra 安全治理包括什么？
-
-标准回答：
-
-```text
-包括身份认证、权限控制、密钥管理、数据合规、多租户隔离、模型访问控制、供应链安全、运行时安全、日志 trace 安全、审计和安全事件响应。
-
-训练任务使用 service account 和短期凭证，不使用长期高权限密钥。RAG 检索必须在检索阶段做权限过滤。Agent 高风险工具调用要权限校验、用户确认和审计。模型 artifact 要做 checksum、签名、格式和安全扫描。日志和 trace 要脱敏、限权、TTL 和审计。
-```
-
-## 59.22 多租户隔离怎么做
-
-问题：AI Infra 多租户隔离包括哪些方面？
-
-标准回答：
-
-```text
-多租户隔离不仅是 namespace。它包括身份隔离、资源配额、队列隔离、数据权限、模型访问权限、网络隔离、secret 隔离、日志和 trace 隔离、缓存隔离、成本归因和审计。
-
-例如 RAG 中 chunk 和 embedding 要带权限标签，检索时强制过滤；推理缓存 key 要包含租户和权限域；训练任务读取 dataset 前要做权限校验。
-```
-
-## 59.23 训练故障定位
-
-问题：训练任务 hang 住怎么排查？
-
-标准回答：
-
-```text
-先看所有 rank 最后一条日志、step 是否停止增长、GPU 利用率是否部分为 0、dataloader worker 状态、NCCL 日志、节点事件和存储网络指标。
-
-Hang 常见原因是某个 rank 卡在 dataloader、某个 rank 先 OOM 或崩溃、NCCL collective 不一致、数据读取阻塞、checkpoint 保存阻塞或 barrier 使用不当。重点找最早异常 rank，而不是最后 timeout 的 rank。
-```
-
-## 59.24 推理故障定位
-
-问题：推理 p99 突然升高怎么排查？
-
-标准回答：
-
-```text
-先确定影响范围：模型、租户、endpoint、地域、请求类型。再按模型、租户、endpoint、输入长度、输出长度切分 p99。查看慢请求 trace，拆 gateway、router、cache、queue、prefill、decode、streaming。
-
-常见原因包括长请求混入、某个租户突增、长短请求混跑、某个实例拥塞、KV cache 水位高、cache 命中率下降、tool 调用慢、发布变更或 autoscaling 来不及。
-```
-
-## 59.25 SLO 和错误预算
-
-问题：AI Infra 如何设计 SLO 和错误预算？
-
-标准回答：
-
-```text
-先定义 SLI，例如推理成功率、TTFT、TPOT、p99、timeout rate，训练任务成功率、调度等待时间、checkpoint 恢复成功率。再定义 SLO，例如 99.9% 请求成功、95% TTFT 小于 1 秒。
-
-错误预算是 SLO 允许的失败空间，用于平衡稳定性和迭代速度。预算消耗过快时应降低发布风险、暂停高风险变更或优先修复可靠性问题。
-```
-
-## 59.26 回答系统设计题的结构
-
-面试中回答 AI Infra 系统设计题，可以按这个结构：
-
-1. 需求澄清。
-2. 核心目标。
-3. 核心对象。
-4. 总体架构。
-5. 请求或任务链路。
-6. 调度和资源。
-7. 数据和 artifact。
-8. 容错和稳定性。
-9. 可观测性。
-10. 安全和权限。
-11. 成本治理。
-12. Trade-off。
-
-这个结构适用于训练平台、推理平台、LLMOps、评估平台、调度系统等题目。
-
-## 59.27 面试常用公式速记
-
-AI Infra 面试中的公式不需要写得很复杂，但要能把系统对象量化。下面这些公式可以作为高频题的最小工具箱。
-
-训练平台先看有效 batch、训练步数、训练算力和故障损失：
-
-```math
-B_{\mathrm{eff}}=B_{\mathrm{micro}}A_{\mathrm{grad}}W
-```
-
-其中 `B_micro` 是单卡 micro batch，`A_grad` 是梯度累积步数，`W` 是 data parallel world size。
-
-```math
-S=\left\lceil \frac{D_{\mathrm{tok}}}{B_{\mathrm{eff}}} \right\rceil,\qquad
-C_{\mathrm{train}}\approx 6ND_{\mathrm{tok}}
-```
-
-其中 `D_tok` 是训练 token 数，`N` 是 dense Transformer 参数量。`6ND` 是粗估，适合面试中做量级判断，不适合替代真实 profiler。
-
-```math
-L_{\mathrm{lost}}=G\frac{t_{\mathrm{fail}}-t_{\mathrm{ckpt}}}{3600}
-```
-
-其中 `G` 是占用 GPU 数，`t_fail - t_ckpt` 是距离最近 checkpoint 的秒数。它回答“checkpoint 间隔太长会浪费多少 GPU 小时”。
-
-推理平台先拆 TTFT、TPOT 和 KV cache：
-
-```math
-\mathrm{TTFT}=T_{\mathrm{gateway}}+T_{\mathrm{router}}+T_{\mathrm{queue}}+T_{\mathrm{tokenize}}+T_{\mathrm{prefill}}
-```
-
-```math
-\mathrm{TPOT}=\frac{T_{\mathrm{last}}-T_{\mathrm{first}}}{N_{\mathrm{out}}-1}
-```
-
-其中 `N_out` 是输出 token 数；如果只生成 1 个 token，应单独报告 TTFT，不强行计算 TPOT。
-
-```math
-M_{\mathrm{KV}}=2LBTH_{\mathrm{kv}}D_h b
-```
-
-其中 `L` 是层数，`B` 是并发序列数，`T` 是上下文长度，`H_kv` 是 KV head 数，`D_h` 是 head dim，`b` 是每个元素字节数。前面的 2 来自 Key 和 Value 两份缓存。
-
-SLO 和成本题要能落到错误预算和单位经济账：
-
-```math
-A=1-\frac{N_{\mathrm{bad}}}{N_{\mathrm{total}}}
-```
-
-```math
-B_{\mathrm{remain}}=(1-\mathrm{SLO})N_{\mathrm{total}}-N_{\mathrm{bad}}
-```
-
-```math
-K_{1k}=1000\frac{K_{\mathrm{gpu}}+K_{\mathrm{runtime}}+K_{\mathrm{storage}}+K_{\mathrm{network}}}{N_{\mathrm{input}}+N_{\mathrm{output}}}
-```
-
-多租户调度题要能解释配额、公平性和资源碎片：
-
-```math
-D_q=\max_r \frac{u_{q,r}}{c_{q,r}},\qquad
-\Delta_{\mathrm{fair}}=\max_q D_q-\min_q D_q
-```
-
-其中 `u_{q,r}` 是队列 `q` 在资源 `r` 上的使用量，`c_{q,r}` 是该队列的配额或权重归一化容量。它不是唯一公平性定义，但能帮助面试中把“公平”从口号变成可度量对象。
-
-## 59.28 AI Infra 面试准备度指标和最小 demo
-
-下面这个 0 依赖 demo 把一轮 mock interview 的回答抽象成结构化记录。它故意构造 1 个完整回答和 16 个只缺一个关键验收条件的坏回答，用来验证哪些题目会因为缺公式、缺 demo、缺风险边界、缺生产证据而被阻断。
-
-```python
-from copy import deepcopy
-
-
-class MiniAIInfraInterviewReadinessAudit:
-    def __init__(self):
-        self.required_topics = {
-            "ai_infra_scope",
-            "training_platform",
-            "gpu_scheduler",
-            "training_debug",
-            "inference_platform",
-            "ttft_tpot_kv",
-            "rag_agent_platform",
-            "model_registry_eval",
-            "observability_slo",
-            "cost_security_multitenancy",
-        }
-        self.required_formulas = {
-            "ttft_decomposition",
-            "tpot",
-            "kv_cache_budget",
-            "availability_error_budget",
-            "cost_per_1k_token",
-            "quota_fairness",
-        }
-        self.required_demos = {
-            "scheduler_audit",
-            "training_fault_audit",
-            "inference_platform_audit",
-            "model_registry_release_audit",
-            "eval_platform_audit",
-            "observability_audit",
-            "security_cost_audit",
-        }
-        self.required_risks = {
-            "tool_name_confusion",
-            "checkpoint_recovery",
-            "kv_pressure",
-            "permission_leak",
-            "high_cardinality",
-            "incident_no_evidence",
-            "cost_slo_regression",
-            "tenant_leak",
-        }
-        self.required_tradeoffs = {
-            "latency_vs_cost",
-            "fairness_vs_utilization",
-            "quality_vs_latency",
-            "safety_vs_autonomy",
-            "cost_vs_slo",
-            "self_service_vs_governance",
-        }
-
-        self.gates = {
-            "scope_boundary_clarity": lambda a: "ai_infra_scope" in a["topics"],
-            "training_platform_lifecycle": lambda a: "training_platform" in a["topics"],
-            "gpu_scheduler_quota_fairness": lambda a: "gpu_scheduler" in a["topics"],
-            "training_debug_evidence": lambda a: "training_fault_audit" in a["demos"],
-            "inference_platform_token_slo": lambda a: "inference_platform" in a["topics"],
-            "ttft_tpot_kv_formula": lambda a: {
-                "ttft_decomposition",
-                "tpot",
-                "kv_cache_budget",
-            }.issubset(a["formulas"]),
-            "rag_agent_permission_trace": lambda a: "rag_agent_platform" in a["topics"],
-            "model_registry_release_gate": lambda a: (
-                "model_registry_release_audit" in a["demos"]
-            ),
-            "eval_platform_reproducibility": lambda a: "eval_platform_audit" in a["demos"],
-            "observability_correlation": lambda a: "observability_audit" in a["demos"],
-            "slo_error_budget_readiness": lambda a: (
-                "availability_error_budget" in a["formulas"]
-            ),
-            "cost_governance": lambda a: "cost_per_1k_token" in a["formulas"],
-            "security_multitenancy": lambda a: "tenant_leak" in a["risks"],
-            "incident_postmortem": lambda a: "incident_no_evidence" in a["risks"],
-            "tradeoff_boundary_reasoning": lambda a: "cost_vs_slo" in a["tradeoffs"],
-            "interview_revision_gate": lambda a: a["revision_plan"],
-        }
-        self.remediation_actions = {
-            "scope_boundary_clarity": "用 30 秒区分 AI Infra、MLOps 和 LLMOps，避免只报工具名。",
-            "training_platform_lifecycle": "补 TrainingJob 状态机、launcher、checkpoint、artifact 和实验追踪链路。",
-            "gpu_scheduler_quota_fairness": "补 queue、quota、dominant share、gang scheduling 和拓扑放置口径。",
-            "training_debug_evidence": "补 rank log、loss 曲线、NaN 检查、NCCL / data wait 证据和最小复现。",
-            "inference_platform_token_slo": "把 QPS 改成 input tokens/s、output tokens/s、TTFT、TPOT 和 KV 水位。",
-            "ttft_tpot_kv_formula": "手写 TTFT 拆分、TPOT 和 KV cache 显存公式，并说明变量含义。",
-            "rag_agent_permission_trace": "补 RAG ACL filter、tool permission、trace / replay 和 human confirmation。",
-            "model_registry_release_gate": "补 ModelVersion、ReleaseManifest、eval / safety gate、canary 和 rollback。",
-            "eval_platform_reproducibility": "补 eval dataset、metric、judge、sample result、artifact lineage 和回归验收条件。",
-            "observability_correlation": "补 request id / job id / model version 关联 metrics、logs、traces 和 events。",
-            "slo_error_budget_readiness": "补 SLI、SLO、错误预算、burn rate alert 和发布冻结规则。",
-            "cost_governance": "补 GPU hours、tokens、cache、storage、网络和 cost per 1k tokens 归因。",
-            "security_multitenancy": "补身份、RBAC / ABAC、tenant cache key、RAG 权限和日志隔离。",
-            "incident_postmortem": "补事故时间线、影响量化、根因、回滚、action item 和回归验证。",
-            "tradeoff_boundary_reasoning": "补 latency vs cost、fairness vs utilization、self-service vs governance。",
-            "interview_revision_gate": "把每道弱题绑定到一个缺失公式、一个 toy demo 和一个修复动作。",
-        }
-
-    @staticmethod
-    def coverage(items, required):
-        return round(len(set(items) & required) / len(required), 3)
-
-    def make_complete_answer(self):
-        return {
-            "id": "complete_ai_infra_answer",
-            "topics": set(self.required_topics),
-            "formulas": set(self.required_formulas),
-            "demos": set(self.required_demos),
-            "risks": set(self.required_risks),
-            "tradeoffs": set(self.required_tradeoffs),
-            "score": 0.94,
-            "red_flags": [],
-            "revision_plan": True,
-        }
-
-    def make_bad_case(self, case_id, field, value, red_flag):
-        answer = deepcopy(self.make_complete_answer())
-        answer["id"] = case_id
-        answer["red_flags"] = [red_flag]
-        if field == "revision_plan":
-            answer["revision_plan"] = False
-        else:
-            answer[field].discard(value)
-        return answer
-
-    def build_cases(self):
-        bad_specs = [
-            ("scope_tool_name_confusion", "topics", "ai_infra_scope", "tool_only"),
-            ("training_platform_lacks_lifecycle", "topics", "training_platform", "job_yaml_only"),
-            ("gpu_scheduler_lacks_quota_fairness", "topics", "gpu_scheduler", "fifo_only"),
-            ("training_debug_lacks_evidence", "demos", "training_fault_audit", "no_debug_evidence"),
-            ("inference_platform_lacks_token_slo", "topics", "inference_platform", "qps_only"),
-            ("ttft_tpot_kv_formula_missing", "formulas", "kv_cache_budget", "formula_missing"),
-            ("rag_agent_permission_trace_missing", "topics", "rag_agent_platform", "vector_db_only"),
-            (
-                "model_registry_release_gate_missing",
-                "demos",
-                "model_registry_release_audit",
-                "artifact_path_only",
-            ),
-            ("eval_platform_reproducibility_missing", "demos", "eval_platform_audit", "benchmark_only"),
-            ("observability_correlation_missing", "demos", "observability_audit", "dashboard_only"),
-            (
-                "slo_error_budget_missing",
-                "formulas",
-                "availability_error_budget",
-                "slo_as_slogan",
-            ),
-            ("cost_governance_missing", "formulas", "cost_per_1k_token", "no_unit_cost"),
-            ("security_multitenancy_missing", "risks", "tenant_leak", "auth_only"),
-            ("incident_postmortem_missing", "risks", "incident_no_evidence", "no_postmortem"),
-            ("tradeoff_boundary_missing", "tradeoffs", "cost_vs_slo", "no_tradeoff"),
-            ("interview_gate_missing", "revision_plan", None, "no_revision_plan"),
-        ]
-        return [self.make_complete_answer()] + [
-            self.make_bad_case(*spec) for spec in bad_specs
-        ]
-
-    def score_answer(self, answer):
-        return {
-            gate_name: bool(check(answer))
-            for gate_name, check in self.gates.items()
-        }
-
-    def run(self):
-        cases = self.build_cases()
-        complete = cases[0]
-        interview_examples = {
-            "topic_coverage": self.coverage(complete["topics"], self.required_topics),
-            "formula_coverage": self.coverage(complete["formulas"], self.required_formulas),
-            "demo_evidence_coverage": self.coverage(complete["demos"], self.required_demos),
-            "risk_coverage": self.coverage(complete["risks"], self.required_risks),
-            "tradeoff_coverage": self.coverage(complete["tradeoffs"], self.required_tradeoffs),
-            "average_score": round(
-                sum(answer["score"] for answer in [complete]) / 1,
-                3,
-            ),
-            "red_flag_rate": round(
-                sum(bool(answer["red_flags"]) for answer in [complete]) / 1,
-                3,
-            ),
-        }
-
-        case_results = {answer["id"]: self.score_answer(answer) for answer in cases}
-        metrics = {}
-        for gate_name in self.gates:
-            pass_count = sum(result[gate_name] for result in case_results.values())
-            metrics[gate_name] = round(pass_count / len(cases), 3)
-
-        failed_cases = [
-            case_id
-            for case_id, result in case_results.items()
-            if not all(result.values())
-        ]
-        failed_gates = [
-            gate_name
-            for gate_name in self.gates
-            if any(not result[gate_name] for result in case_results.values())
-        ]
-        hard_blockers = [
-            (case_id, [name for name, passed in result.items() if not passed])
-            for case_id, result in case_results.items()
-            if not all(result.values())
-        ]
-        revision_plan = {
-            case_id: [
-                {
-                    "missing_gate": gate,
-                    "action": self.remediation_actions[gate],
-                }
-                for gate in gates
-            ]
-            for case_id, gates in hard_blockers
-        }
-        gate_pass = not failed_cases and min(metrics.values()) >= 0.9
-
-        return {
-            "interview_examples": interview_examples,
-            "metrics": metrics,
-            "weak_questions": failed_cases,
-            "revision_plan_sample": {
-                case_id: revision_plan[case_id]
-                for case_id in failed_cases[:3]
-            },
-            "hard_blocker_count": len(hard_blockers),
-            "failed_case_count": len(failed_cases),
-            "failed_gate_count": len(failed_gates),
-            "ai_infra_interview_gate_pass": gate_pass,
-        }
-
-
-audit = MiniAIInfraInterviewReadinessAudit()
-result = audit.run()
-print("interview_examples=", result["interview_examples"], sep="")
-print("metrics=", result["metrics"], sep="")
-print("weak_questions=", result["weak_questions"], sep="")
-print("revision_plan_sample=", result["revision_plan_sample"], sep="")
-print("hard_blocker_count=", result["hard_blocker_count"], sep="")
-print("failed_case_count=", result["failed_case_count"], sep="")
-print("failed_gate_count=", result["failed_gate_count"], sep="")
-print("ai_infra_interview_gate_pass=", result["ai_infra_interview_gate_pass"], sep="")
-```
-
-输出里的 `0.941` 来自 16/17：1 个完整样本通过，16 个坏样本各自暴露一个缺口。真实复盘时不要追求把脚本写复杂，而是把每道弱题绑定到“一个缺失主题、一个缺失公式、一个缺失 demo、一个风险边界和一个下一步修复动作”。
-
-## 59.29 高频扣分点与修复线索
-
-常见扣分点：
-
-1. 只说工具名，不讲系统链路。
-2. 只看 QPS，不看 token。
-3. 只看 GPU 利用率，不看有效产出。
-4. 不提 checkpoint 和恢复。
-5. 不提 gang scheduling。
-6. 不提 KV cache。
-7. 不提 TTFT/TPOT。
-8. 不提多租户权限。
-9. 不提 trace 和可观测性。
-10. 不提成本治理。
-11. 不提灰度和回滚。
-12. 不讲 trade-off。
-
-面试官通常不是要你背全，而是看你能不能抓住核心矛盾。
-
-## 59.30 小练习
-
-1. 用 2 分钟回答“设计一个训练平台”。
-2. 用 2 分钟回答“设计一个推理平台”。
-3. 用 1 分钟解释 TTFT、TPOT 和 KV cache。
-4. 用 1 分钟解释 gang scheduling 和资源碎片。
-5. 用 2 分钟回答“推理 p99 升高怎么排查”。
-6. 用 2 分钟回答“AI Infra 成本治理怎么做”。
-7. 用 2 分钟回答“企业 RAG 如何防止越权”。
-8. 用 3 分钟回答“设计一个 LLMOps 平台”。
-
-## 59.31 本章小结
-
-本章整理了 AI Infra 面试高频问题与标准回答。
-
-你需要记住：
-
-1. AI Infra 面试重在系统性，不是单点工具。
-2. 训练平台抓 TrainingJob、gang scheduling、checkpoint、实验追踪。
-3. 推理平台抓 TTFT、TPOT、KV cache、continuous batching、路由、缓存和扩缩容。
-4. 企业平台抓多租户、安全、评估、发布、trace 和成本治理。
-5. 回答开放题时要讲目标、架构、链路、故障、可观测性、安全、成本和 trade-off。
-
-下一章是第二十三册最后一章，我们会讲 AI Infra 未来趋势：Serverless GPU、异构算力、边缘推理和自治运维。
+下一章是第二十三册最后一章，讨论 AI Infra 未来发展方向及其成立条件。

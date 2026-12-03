@@ -1,842 +1,265 @@
 # 第十一章：Dataset Versioning 与 Governance
 
-前面章节讲了数据采集、清洗、去重、配比、专项数据、合成数据、偏好安全数据、多模态数据和数据价值评估。本章把这些工作接到一次真实训练和发布流程里，讲清数据版本、来源血缘、权限、删除请求、审计与文档怎样协同。
+训练团队准备发布内部技术助手的新版本。新模型的数学题更好，但普通流程问答的拒答突然增加。与此同时，数据团队收到一条来源删除请求。团队需要回答：这次训练用了哪一份数据？哪些处理步骤改变过？请求命中了哪些样本、分片和历史运行？新版本能否继续训练？对外说明能说到哪一步？
 
-先看一个常见故障：新模型数学题答得更好，正常用户的问题却突然更容易被拒绝。团队要查清楚这次变化来自哪一批训练数据，就得回答：新旧模型分别读了哪些数据快照？过滤和采样规则有没有变？哪些来源进入了新版本？删除请求或权限隔离是否影响了输入？这几个答案要能从训练记录一路回到具体样本和处理步骤。
+本章沿着这次发布和回放，把数据版本、血缘、访问权限、删除处理、审计和文档讲成一条可执行的工程链。初学者先学会辨认每个对象和状态；面试时则要能进一步讲清如何验证记录真实、哪些结论还不能下。
 
-本章会按排查顺序把问题拆开：先固定训练输入，再追踪数据怎样生成，然后控制谁能访问和如何处理删除，最后用审计与发布文档说明目前掌握的证据。权限、隐私和删除请求的具体义务取决于适用地区、数据用途和组织责任；正文聚焦可执行的工程记录与核验方法。
+数据治理中的授权、隐私和删除义务取决于来源、用途、适用规则及组织责任。本章解释工程系统应保存什么、怎样核验和怎样报告状态，不替具体项目作法律判断。
 
-## 0. 本章范围与资料
+## 1. 先分清四样东西
 
-一次训练能否讲清楚，取决于三类问题有没有记录：用的是什么数据、数据经过什么处理、当时谁批准了哪些用途。版本号帮助定位一组输入，血缘帮助沿处理过程追查，治理记录帮助说明权限、责任和未完成事项。
+“数据集 v7”听起来像一个版本，但一次训练涉及多个不同对象。先用一个小例子把它们分开：
 
-公开资料可以帮助团队设计这些记录。Datasheets for Datasets 让数据创建者说明动机、组成、采集过程和推荐用途；Model Cards 说明模型用途、评估和风险；Croissant 提供机器可读的数据集描述方式；PROV 与 OpenLineage 提供描述来源和处理事件的模型。它们分别回答“应该写什么”“怎样表示”和“怎样观察运行”，团队仍需用自己的样本、日志和授权记录核验真实状态。
-
-一条治理链路可以写成：
-
-~~~text
-来源登记 -> 处理流水线 -> 不可变快照 -> manifest -> lineage -> 权限与删除 -> 审计记录 -> 训练日志 -> 发布文档
-~~~
-
-本章不提供规避权限、保留应删除数据、绕过审计或滥用个人信息的方法。删除请求和隐私治理的具体法律义务取决于适用地区、主体关系和数据用途，正文只讨论工程机制、证据和审计口径。
-
----
-
-## 1. 先建立直觉：为什么数据需要版本？
-
-代码工程里，每次改代码都会有 git commit。你可以知道某个 bug 是哪个 commit 引入的，也可以回退到旧版本。数据工程也需要类似能力。
-
-假设你训练了两个模型：Model A 和 Model B。B 在数学上更好，但安全误拒变多。你需要知道：
-
-1. B 是否用了新的数学数据？
-2. 安全数据比例是否变化？
-3. 清洗规则是否改过？
-4. 去重阈值是否不同？
-5. 是否新增了某个低质量合成数据源？
-6. 某些用户删除请求是否在 B 的训练集中生效？
-
-如果数据没有版本，这些问题都无法回答。
-
-所以 dataset versioning 的核心目标是：让每一次训练都能追溯到确定的数据快照和处理流程。
-
-### 1.1 一个具体的复现实验
-
-假设数据团队每天把最新数据写入 `train/latest/`，训练脚本也永远读取这个目录。周一模型 A 使用了 100 万条样本，周三清洗规则调整后，目录里变成 120 万条样本。研究员在周五重新运行周一的训练命令，代码、超参数和随机种子都没有变化，结果却对不上。问题不在随机数，而在“周一的数据”从来没有被定义成一个可以再次取得的对象。
-
-如果周一的目录在训练开始时生成 `data-v1`，并把 shard、hash、样本统计和处理配置写入 manifest，周三的新数据则生成 `data-v2`，两次运行就可以明确写成“模型 A 使用 `data-v1`，模型 B 使用 `data-v2`”。即使对象存储中的文件后来被迁移，训练日志仍然可以通过版本和 checksum 找回当时的内容。
-
-从初学者角度看，版本号像文件的存档标签；从工程角度看，它更像一次训练可以引用的输入契约。这个契约至少要固定三层：数据内容本身、改变数据的处理过程，以及决定哪些对象进入训练的选择规则。只有把三层绑定，才能解释“同一批原文为什么在不同版本中得到不同样本”。
-
-还要注意一个边界：版本化只能回答“使用了什么”，不能自动回答“这些内容是否高质量、是否有权使用”。一个 hash 完整、可下载、可复现的数据版本，仍然可能包含错误标签、隐私信息或不适合当前用途的授权。版本系统是治理的证据底座，不是质量和合规的替代品。
-
----
-
-## 2. 来龙去脉：从数据集文档到基础模型治理
-
-工程团队常要交付三种不同的信息。数据集说明书回答“数据从哪里来、怎么处理、适合什么任务”；模型卡回答“模型在哪些条件下测过、适合什么用途、有哪些已知限制”；训练运行记录回答“这一次模型实际读了哪个数据版本、代码和评测集”。Datasheets for Datasets 与 Model Cards 论文分别提出了前两类文档的组织问题，可作为团队设计模板的起点。[Datasheets for Datasets](https://arxiv.org/abs/1803.09010)；[Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993)
-
-把它们放进一个具体交付中看会更清楚。发布说明写“模型用过多语言网页数据”，还不足以让接手人判断这个结论：说明书要给出语言和时间范围、过滤规则与已知偏差；运行记录要指向真实数据快照和评测版本；模型卡要说明这份输入对应的模型在什么评测上表现如何。三份材料互相引用，读者才能从概述找到可以复查的事实。
-
-数据被多个团队和模型复用后，缺陷也会随引用关系传播。一次采集错误可能进入多个快照，一个错误标签可能被合成数据再次利用，一个未经确认的用途记录可能被下游训练任务继续沿用。因此，团队需要把“事实记录”“责任人作出的判断”和“仍未确认的部分”分开保存。数据卡、元数据格式和风险框架能帮助组织问题；具体系统仍要验证记录与实际数据是否一致。
-
----
-
-## 3. Dataset versioning 到底版本化什么？
-
-很多人以为版本化就是给数据文件起个版本号。实际远不止如此。
-
-把版本要素按排查时要回答的问题分组，会更容易落地：
-
-| 要固定的对象 | 例子 | 出问题时用来回答什么 |
+| 对象 | 示例 | 它回答的问题 |
 | --- | --- | --- |
-| 数据内容 | 原始对象、清洗后样本、shard、内容摘要 | 训练到底读了哪些字节或样本？ |
-| 处理过程 | 解析器、PII/安全过滤器、去重器、质量模型及配置 | 同一来源为什么在两个版本中结果不同？ |
-| 选择规则 | schema、数据分桶、mixture、采样权重、训练资格条件 | 哪些样本进入了训练，哪些被排除？ |
-| 证据与责任 | 来源、许可状态、删除工单、审计日志、质量报告 | 谁确认了什么，哪些事项仍待处理？ |
+| 数据快照 | `support-data-v7` | 这一版究竟包含哪些固定数据？ |
+| 处理流程 | `parser-v4`、`pii-scan-v2` | 这些记录经过哪些规则变成训练样本？ |
+| manifest | `manifest-v7` | 快照由哪些分片、摘要和统计组成？ |
+| 训练运行 | `run-209` | 哪个模型运行读取了哪个快照和配置？ |
 
-一个训练数据版本不是一个文件，而是一组数据、代码、配置、元数据和审计记录的组合。
+再加上 lineage（数据血缘）：它把原始来源、处理任务、样本、分片、数据快照和训练运行连起来。若某次模型行为回退，工程师可以从训练运行找到快照，再沿血缘反查哪些来源或处理规则发生了变化。
 
-可以把这些对象分成三类。第一类是内容对象，例如原始文件、清洗后的样本和 shard；第二类是变换对象，例如解析器、过滤器、去重模型、采样器和配置；第三类是证据对象，例如 manifest、运行日志、授权记录、删除工单和质量报告。只有第一类被 hash，而后二、三类没有版本，仍然不能复现训练。
+可以用“教材、印刷版次、编辑记录和一次考试”来理解：教材版次固定了内容，编辑记录说明它怎样改过，发给学生的清单说明实际用了哪一版，一次考试记录用了哪份教材。只记“教材最新版”就无法复盘。
 
-一个常见反例是只给清洗后的数据打版本号。团队后来修改了 PII 过滤器，但继续把结果写到同一个数据版本目录；模型行为发生变化时，大家能看到样本文件的 hash，却不知道过滤器发生了变化。另一个反例是只版本化代码，不版本化采样配置：数据集合相同，mixture 权重改变，低资源语言或安全数据在训练中的有效曝光量仍然会变化。
+版本号能回答“当时使用什么”，不能证明数据质量合格或用途已获批准。Hash 能辨认内容是否相同，不能证明内容正确。血缘能展示处理关系，不能证明处理器做对了。这些证据各有分工。
 
-因此，版本差异应当既有内容层，也有语义层。内容层比较新增、删除和修改的对象；语义层比较 schema、处理规则、授权状态、数据配比和风险分层。两个版本即使共享大量 shard，也可能因为选择规则不同而代表不同的训练输入。发布变更说明时，应明确哪些 shard 被复用、哪些处理器变化、哪些统计发生偏移，以及这些变化是否会影响下游模型。
+## 2. 让一次训练可以被重新指认
 
----
+训练入口如果读取 `train/latest/`，下周同一条命令可能拿到另一批文件。训练开始时，系统应把可移动别名解析成固定快照 ID，并将该 ID 和 manifest 摘要写进训练记录。后续新数据产生新版本，旧版本的内容和记录不原地覆盖。
 
-## 4. 数据 lineage：数据从哪里来，到哪里去
+一次可以复查的训练至少固定这些引用：
 
-Lineage 指数据血缘，也就是数据从源头到最终训练样本的完整路径。
-
-例如一条训练样本可能经历：
-
-1. 从某网页采集。
-2. HTML 解析。
-3. 正文抽取。
-4. 语言识别。
-5. 质量评分。
-6. PII 过滤。
-7. 去重聚类。
-8. 分配到中文技术文档数据池。
-9. 按某个采样权重进入训练 shard。
-
-Lineage 要回答：这条样本来自哪里，经过哪些处理，为什么被保留，最后用于哪个模型训练。
-
-没有 lineage，数据问题无法追责；有 lineage，模型异常可以追溯到具体来源、规则或数据版本。
-
-排查时，一条样本至少要能提供下面这些线索：
-
-| 记录项 | 示例 | 能回答的问题 |
+| 记录对象 | 例子 | 常见遗漏 |
 | --- | --- | --- |
-| 输入与输出对象 | `raw-17` → `sample-42` | 哪个原始对象生成了当前样本？ |
-| 处理步骤及版本 | `html-parser@v3`、`pii-scan@v5` | 样本经过了哪套处理规则？ |
-| 运行与配置 | `run-2026-11-20-08`、配置摘要 | 这次处理何时运行、用的什么配置？ |
-| 结果状态 | `kept`、`quarantined`、`failed` | 样本最后为什么进入或离开候选集？ |
+| 数据快照及其 manifest | `support-data-v7`、digest | 只存目录路径，目录内容后来变了 |
+| 处理器与 schema | parser、过滤器、字段语义版本 | 只记数据文件，不记生成规则 |
+| 训练读取配置 | mixture、采样规则、tokenizer | 快照相同但采样和切分方式变了 |
+| 模型代码与配置 | commit、训练参数 | 只记 checkpoint 文件名 |
+| 评估版本 | benchmark、切片、评估代码 | 新旧结果的评估集或口径不一样 |
+| 环境记录 | 依赖、容器、硬件和确定性设置 | 误把数值不完全相同说成数据版本问题 |
 
-如果追踪链只保留了“来源是论坛”这一类标签，团队仍然无法判断是哪次解析、扫描或重试生成了问题样本。先把输入、输出、处理器版本和运行状态记下来，再选择是否接入 PROV、OpenLineage 等通用格式。
+“复现”也要讲清目标。完全相同的训练轨迹、在约定区间内重跑出相似指标、以及只复查历史证据，是不同要求。GPU 算子和分布式调度可能带来数值差异；但数据快照、tokenizer、训练读取规则和评估引用仍应可辨认。项目应事先说明要复现哪一层。
 
-更准确地说，lineage 是一个带方向的图，而不是一列来源字符串。图中的节点可以是原始对象、样本、处理任务、shard、数据版本、训练运行和模型；边表示“由某对象产生”“被某任务读取”“被某版本收录”或“被某运行使用”。当问题从模型回溯到来源时沿图反向走，从一个来源寻找受影响的模型时沿图正向走。
+## 3. 一份能用的 manifest 要写什么
 
-以一条技术文章为例，系统不应只记录 `source=web_blog`。它还应记录原始响应或归档对象的 hash、抓取时间、解析器版本、正文抽取结果、语言识别结果、质量评分、PII 扫描结果、去重聚类和最终 shard。若质量模型在第二天更新，新的处理事件要引用新的模型版本，而不是覆盖旧事件。这样才能解释同一 URL 在两个数据版本中为何得到不同结果。
+manifest 是固定数据快照的目录清单。训练系统用它找到数据，审计者用它核对组成，接手团队用它了解统计口径。它不必从一开始就覆盖所有可能字段，但需要让本次训练和治理查询都能定位对象。
 
-血缘粒度也需要取舍。所有原始字节都保存会带来存储、索引和隐私成本；只保存数据集级关系又无法处理单个来源的删除请求。工程上常用分层策略：版本和 shard 级关系保证宏观追踪，风险较高或可能收到撤回请求的对象保留样本级关系，低风险大规模来源可以保存可重建的聚合和抽样证据。粒度选择必须和用途、风险以及保留期限一起设计。
+以下是一个内部技术问答数据版本的最小示例：
 
-对专家而言，血缘记录的关键不是图形化展示，而是事件的可验证性。一个处理事件至少需要输入引用、输出引用、处理器版本、配置摘要、运行身份、时间和状态；如果任务失败或部分重试，也要区分已完成对象和未完成对象。没有这些字段，图看起来连通，实际上无法判断结果是否被重写、是否漏处理或是否来自未经授权的输入。
-
----
-
-## 5. 元数据 schema
-
-元数据是样本旁边的说明字段，帮助系统定位、筛选和复查样本。设计 schema 时，先从工作问题倒推字段：
-
-| 字段用途 | 常见字段 | 典型问题 |
+| 字段组 | 示例字段 | 用途 |
 | --- | --- | --- |
-| 定位对象 | `sample_id`、`source_id`、`source_url` | 请求涉及哪些样本、来源和版本？ |
-| 说明来源与范围 | `collection_time`、`license`、`language`、`domain`、`modality` | 数据何时、从何处采集，可能用于什么任务？ |
-| 说明处理结果 | `token_count`、`quality_score`、`safety_label`、`pii_label`、`dedup_cluster_id`、`contamination_flag` | 哪些样本能进入训练，哪些要隔离或复核？ |
-| 连接运行状态 | `processing_version`、`dataset_version`、`access_level`、`deletion_status` | 使用了哪套规则，谁能访问，删除处理到哪一步？ |
+| 身份 | 数据集名、版本 ID、父版本、创建时间 | 找到本版及其来源 |
+| 文件 | shard ID、受控存储位置、大小、内容摘要 | 检查文件身份和完整性 |
+| 结构 | schema 版本、字段类型、缺失值含义 | 避免同名字段含义漂移 |
+| 处理 | parser、过滤器、去重和采样配置版本 | 重建从原始内容到训练候选的过程 |
+| 统计 | 样本数、token 数、语言/领域/时间分布 | 核对规模和覆盖范围 |
+| 资格状态 | 来源用途审核、隐私和污染检查状态 | 判断可否进入某条训练流水线 |
+| 责任 | 生成者、审核者、未决事项和工单 | 知道谁确认了什么，还欠哪些处理 |
 
-例如，发现一个旧论坛来源的样本可能包含个人信息，工程师需要能从 `source_id` 找到相关 `sample_id`，沿 `processing_version` 查它经历了哪些扫描，再用 `dataset_version` 找到所在 shard 和训练运行。字段组合要支持这条实际查询路径。
+统计值必须附口径。例如 token 数要说明 tokenizer 和统计对象是清洗后候选还是实际训练消费；样本数要说明隔离对象是否包含在内。空值也要分清：`license_status=unknown` 意味着尚无确认记录，不等于“没有限制”；PII 字段缺失不等于扫描通过。
 
-字段设计首先要解决“未知”和“否定”的区别。`pii_label=false` 表示已经执行了检测并得到否定结果，字段缺失则只表示没有证据；`license=unknown` 也不能等同于“没有限制”。如果下游筛选器把缺失值当成安全值，治理系统会在数据规模扩大时静默放行风险对象。建议为关键字段定义允许值、缺失语义、生产者、更新时间和校验规则，并在 schema 中保留未知状态。
+如一个快照含三个 shard，manifest 应保存每个 shard 的内容摘要与统计，并能核对总量。若训练日志的消费量与清单汇总明显不一致，应先检查漏读、重读、过滤后空样本和计数口径，不要急着把差异解释成模型随机性。
 
-字段还要有稳定的语义边界。`quality_score` 是某个模型在某个版本、某个分数范围和某个数据切分上产生的结果；它不是脱离上下文的客观质量。若评分模型更新，应生成新的 `quality_score_version` 或处理版本，并在统计报告中说明分数不可直接和旧版本比较。类似地，`access_level` 描述当前访问策略，不代表原始内容天然公开；`deletion_status` 描述处理状态，也不应被解释成法律结论。
+Croissant 1.1 是一种机器可读的数据集描述格式，覆盖文件、记录结构、来源和使用条件等元数据；它可以让不同工具更容易理解数据集描述。它不是自动授权器，也不会检查实际文件是否和描述一致。团队可以采用其格式或映射到内部 manifest，但仍要核对存储对象、授权记录和训练入口。[Croissant 1.1 规范](https://docs.mlcommons.org/croissant/docs/croissant-spec-1.1.html)
 
-可以把 Croissant 1.1 理解成数据集的机器可读目录：它描述有哪些文件和记录，也可以引用来源、处理活动、责任主体与使用条件。团队可以用它和内部 schema、manifest 对照，让其他工具更容易读取这些描述。它本身不验证字段是否真实、授权判断是否正确，也不会替使用系统执行访问控制；接收方仍要解释外部词汇并核对实际数据。[Croissant 1.1 规范](https://docs.mlcommons.org/croissant/docs/croissant-spec-1.1.html)
+## 4. Lineage：把来源和处理步骤连起来
 
-## 6. 数据快照和不可变性
-
-训练数据版本最好是不可变快照。也就是说，一旦某个版本用于训练，就不应该原地修改。
-
-如果发现错误，应创建新版本，而不是偷偷改旧版本。否则后续无法解释为什么同一个版本训练结果不同。
-
-不可变快照可以通过以下方式实现：
-
-1. 内容 hash。
-2. 文件 manifest。
-3. shard checksum。
-4. 对象存储版本。
-5. 数据库快照。
-6. 配置文件版本。
-
-训练日志应记录使用的数据 manifest、shard 列表、采样配置和过滤器版本。
-
-训练入口也要检查引用是否可移动。`data-v7` 如果是确定的快照 ID，可以作为运行输入；`latest` 如果会在下周解析到另一批文件，就不能单独作为复现引用。运行开始时应把解析出的版本 ID 和 digest 写入训练日志，并在读取时核对 hash、schema 与候选资格状态。
-
-不可变性有两个层次。内容不可变要求已经发布的对象不会被原地覆盖；引用不可变要求训练运行保存的是明确的版本 ID 或 digest，而不是会随时间解析到不同内容的 `latest` 标签。很多对象存储提供版本控制，但打开版本控制并不等于应用已经使用了不可变引用：如果脚本仍然读取一个可移动的路径，复现风险依旧存在。
-
-不可变也不等于永远不能删除。删除请求可能要求从后续使用路径、缓存或派生对象中移除内容，因此系统要把“历史证据保留”和“内容访问/继续使用”分开建模。在适用的保留政策下，审计记录可以只保存必要的 hash、状态和责任信息，而不是继续保存不应访问的正文。具体保留期限和删除义务要由项目适用的政策与法律判断，工程设计不能用“不可变”作为拒绝处理变更的理由。
-
-如果必须修正一个错误版本，可以采用 copy-on-write：保留旧版本及其状态，新版本只重写受影响的 shard，并在 manifest 中记录 parent version 和变更摘要。训练入口默认只接受新版本；旧版本仍可用于复盘历史运行，但不应被新的训练任务误选。
-
----
-
-## 7. 数据 manifest
-
-Manifest 是数据版本的目录清单。它描述一个数据集版本包含哪些文件、每个文件的 hash、大小、样本数、token 数和来源统计。
-
-一个 manifest 可以包含：
-
-1. dataset_name。
-2. dataset_version。
-3. created_at。
-4. creator。
-5. parent_versions。
-6. processing_pipeline_version。
-7. shard_list。
-8. shard_hash。
-9. sample_count。
-10. token_count。
-11. language_distribution。
-12. domain_distribution。
-13. license_distribution。
-14. quality_summary。
-15. known_risks。
-
-Manifest 是训练可复现的关键。如果没有 manifest，只知道“用了某个数据目录”，复现几乎不可靠。
-
-manifest 还承担供应链清单的作用。它不只告诉训练器去哪里读取文件，也让审计者知道某个版本由哪些对象组成、统计是否合理、哪些风险被声明。可以先做一个手算：如果三个 shard 的 token 数分别是 `1,130`、`820` 和 `1,040`，则版本总量应为：
-
-~~~math
-N_{\mathrm{token}} = 1130 + 820 + 1040 = 2990
-~~~
-
-如果训练日志声称读取了 3,200 token，至少有一个引用、统计口径或计数器不一致。这个简单的总量检查不能证明数据合法，却能及时发现 shard 漏读、重复读取或 manifest 与实际文件不匹配。
-
-大型数据系统通常需要分层 manifest。顶层 manifest 引用数据版本、schema、pipeline、父版本和统计；分片 manifest 再记录每个 shard 的 hash、样本数、token 数、压缩格式和位置；必要时还保存样本索引或可重建的范围。分层设计可以降低单个清单的大小，但必须保证父子清单的 hash 和版本关系可验证。若只把 shard 路径写入文本而不记录 digest，清单会随着对象迁移失去身份。
-
-manifest 的统计也有口径边界。`token_count` 可能是 tokenizer A 的 token 数，`byte_size` 是压缩后大小，`sample_count` 是清洗后的样本数；如果不记录计算方式，跨版本比较会产生假差异。发布报告应标明 tokenizer、过滤状态和是否包含被隔离对象，避免把“存储总量”“训练候选量”和“实际消费量”混成一个数字。
-
----
-
-## 8. 权限控制
-
-不是所有数据都应该对所有人开放。
-
-权限控制要区分：
-
-1. 原始数据。
-2. 清洗后数据。
-3. 脱敏数据。
-4. 高风险数据。
-5. 用户数据。
-6. 企业内部数据。
-7. 标注数据。
-8. 评测集和 benchmark。
-
-常见策略包括：
-
-1. 最小权限原则。
-2. 按数据敏感度分级。
-3. 访问日志。
-4. 审批流程。
-5. 加密存储。
-6. 临时访问令牌。
-7. 数据导出限制。
-8. 定期权限审计。
-
-评测集尤其要保护。训练团队如果随意访问测试集，可能造成污染和评估失真。
-
-访问策略可以用主体、对象、动作、目的和有效期来描述。比如“研究员 R 在实验 E 期间可以读取脱敏数据版本 v3 的聚合统计，但不能导出原文”，比“研究员 R 有数据权限”更可审计。角色型访问控制适合稳定的团队职责，属性型访问控制更适合按数据敏感度、项目、地区和用途变化的场景；实际系统常把两者组合，并把最终授权决定写入日志。
-
-最小权限不是把所有人都拒绝，而是让工作所需的最小数据暴露出来。训练工程师可能只需要读取已批准 shard，质量分析师可能只需要读取标签和统计，审计人员可能只需要读取 hash、事件和审批记录。为每个角色提供合适的视图，通常比让所有人访问原始库再依赖口头约定更可靠。
-
-评测集还要有独立的生命周期。它可以被用于评估，但不应因为同一套存储接口方便而自动出现在训练数据目录中；访问评测集的研究运行应标记用途，导出和复制应受限。污染不仅来自恶意行为，也可能来自调试脚本把测试样例写入缓存、模型生成数据再被回收进训练池。权限日志、数据 lineage 和 contamination 标记需要联动，才能定位这种非故意污染。
-
-一个常见失败是把权限分级写成数据字段，却没有在存储、服务和导出路径真正执行。此时 `access_level=restricted` 只是一句声明。验证权限时应使用不同主体和动作做负向测试，确认未授权请求被拒绝、拒绝事件可追踪、授权到期后确实失效，并抽查导出文件是否仍带有版本和敏感度标识。
-
-可以先用一个小权限矩阵验收策略，再扩大到全量角色：
-
-| 主体 | 对象与动作 | 预期结果 | 要留的证据 |
-| --- | --- | --- | --- |
-| 训练工程师 | 读取已批准的脱敏 shard | 允许 | 主体、版本、用途、时间和策略版本 |
-| 外包标注员 | 导出原始用户记录 | 拒绝 | 被拒绝的动作、理由码和关联工单 |
-| 审计人员 | 查看 hash、lineage 与审批状态 | 允许 | 查询范围与访问记录，不额外暴露正文 |
-| 已过期临时账号 | 重新读取受限 shard | 拒绝 | 过期时间、实际策略决定和拒绝事件 |
-
-面试时可以说明：权限字段只是策略输入，真正的验收要在读取、查询、导出等入口分别尝试允许和拒绝的动作，并核对日志是否留下可复查的主体、对象、目的和策略版本。
-
----
-
-## 9. 删除请求和数据撤回
-
-大模型数据治理必须考虑删除请求。用户、数据提供方、版权方或合规团队可能要求删除某些数据。
-
-删除机制要回答：
-
-1. 如何定位相关数据？
-2. 哪些版本包含这些数据？
-3. 是否进入过训练？
-4. 是否在后续数据版本中删除？
-5. 是否需要重新训练、继续训练或模型层面处理？
-6. 如何记录删除证明？
-
-删除不是简单从当前目录删文件。因为旧版本、缓存、shard、索引、embedding、训练日志和派生数据都可能包含相关内容。
-
-因此，删除请求需要 lineage、source_id、hash、索引和版本记录支持。
-
-如果请求已经进入模型训练，数据侧的定位和隔离只能说明哪些输入对象受影响，并不能证明模型参数中不再保留其影响。模型编辑、遗忘方法及其评测边界由[第八册第九章《Model Editing 与 Unlearning》](../../book-08-ai-safety-alignment/chapters/09-model-editing与unlearning.md)完整讨论；本章只负责把受影响的数据版本、运行和派生对象交接给该层判断。
-
-一个可靠的处理流程可以从请求登记开始。系统先给请求分配稳定的 request id，保存接收时间、请求范围、验证状态和负责团队；随后通过 source、对象 hash、用户标识或其他允许的索引寻找命中对象；命中后建立受影响版本和派生对象清单，并把对象标记为不可进入新快照。每个阶段都应有明确状态，例如 `received`、`targeted`、`isolated`、`replayed`、`exception`，并保存对应证据。
-
-处理状态可以按“要证明什么”来记录：
-
-| 状态 | 需要留下的证据 | 下一步 |
-| --- | --- | --- |
-| `received` | 请求 ID、接收时间、请求范围、负责团队 | 验证请求并解析目标 |
-| `targeted` | 命中的来源、样本、版本与对象清单 | 评估所有派生对象 |
-| `isolated` | 新训练候选排除记录、隔离时间 | 回放 shard、索引、缓存和导出 |
-| `replayed` | 已处理对象、失败对象、重建版本 | 核对历史运行和发布物影响 |
-| `exception` | 未命中、无法处理或待判断原因、责任人 | 保留未决状态并升级处理 |
-
-可以分别记录从收到请求到隔离的时长，以及从收到请求到全部适用对象完成回放的时长。请求仍有派生对象或历史运行待核查时，第二个时长保持未完成；仪表盘不能把“已隔离”显示成“已闭合”。
-
-删除的难点通常在派生关系。原始文档可能已经被切成样本、合并到 shard、写入检索索引、生成 embedding，甚至参与过合成数据或偏好数据。系统至少要知道哪些派生对象可以直接定位、哪些只能通过重建得到、哪些历史训练运行受影响。对无法逐个定位的对象，应把重建或重新导出作为动作，并记录旧对象何时停止使用。
-
-下面的流程把未来训练候选、已生成的派生对象和历史训练运行分成三条影响路径。只完成第一条，最多说明后续版本不再采入；请求范围是否完整处理，还要看派生对象与历史运行的回放结果。
+假设一条流程文档经过抓取、解析、PII 检查、去重和抽样，最后进入 `support-data-v7/shard-03`。Lineage 应让人能从最终样本回到原始对象，也能从一个来源找出它影响过哪些分片、训练运行和发布版本。
 
 ~~~mermaid
 flowchart LR
-    A["删除请求"] --> B["按 source、hash 或允许的 ID 定位"]
-    B -->|无命中| U["目标未解析，保留异常"]
-    B -->|命中| C["建立受影响对象清单"]
-    C --> D["排除未来训练候选"]
-    D --> E["生成新快照与 manifest"]
-    C --> F["回放 shard、索引、缓存等派生对象"]
-    C --> G["标记受影响的训练运行与发布物"]
-    F --> H["记录完成项、未决项与例外"]
-    G --> I["评估重训或模型层处理"]
-    E --> H
-    H --> J["责任人复核并记录请求状态"]
-    I --> J
+    A["原始来源与授权记录"] --> B["采集/导入运行"]
+    B --> C["解析与筛选事件"]
+    C --> D["训练样本"]
+    D --> E["不可变 shard"]
+    E --> F["数据快照与 manifest"]
+    F --> G["训练运行"]
+    G --> H["评估与发布记录"]
+    R["删除/暂停请求"] --> I["影响对象查询"]
+    I --> C
+    I --> E
+    I --> F
+    I --> G
 ~~~
 
-还要区分“未来不再使用”和“历史影响已经消除”。把样本从下一个版本排除，是一个有价值的控制动作，但它不等于旧版本、缓存和模型参数已经不再包含相关影响。工程文档应分别报告这两个状态，避免向请求方或内部决策者给出超出证据的结论。是否需要模型重训或其他补救，需要结合适用规则和产品风险进行专门判断。
+每个改变内容或资格状态的处理事件至少要留下：输入对象引用、输出对象引用、处理器及配置版本、运行 ID、发生时间、结果状态和责任主体。失败和重试也要留事件。若一次任务只处理完 80% 的分区，记录不能只显示“job completed”；需要列出已完成、失败和待重试的范围。
 
----
+PROV 提供实体、活动和参与者等来源描述概念；OpenLineage 则用 Job、Run、Dataset 和事件表达数据任务如何读取或产生数据。可以借这些模型统一术语和接口，但工具能接收到事件不等于事件完整，也不等于声明内容真实。工程验收要抽取一个原始来源和一个训练样本，实际走通正向、反向两条查询。[W3C PROV 概览](https://www.w3.org/TR/prov-overview/)；[OpenLineage Object Model](https://openlineage.io/docs/spec/object-model/)
 
-## 10. 数据审计
+### 4.1 先选对血缘粒度
 
-数据审计是定期检查数据系统是否符合质量、合规和安全要求。
+所有内容都保存逐条血缘，成本和访问风险可能很高；只保存数据集级关系，又可能无法处理高风险来源或删除请求。可以按对象风险分层：
 
-审计内容包括：
+- 快照和 shard 级关系：所有训练输入都要有，支持版本和运行回溯。
+- 样本级关系：优先用于受限来源、用户数据、标注数据和容易收到撤回请求的对象。
+- 聚合或可重建关系：仅在项目确认风险可接受、重建路径清楚时采用，并记录覆盖范围。
 
-1. 来源是否合法合规。
-2. license 是否记录完整。
-3. PII 处理是否生效。
-4. 删除请求是否执行。
-5. 访问权限是否合理。
-6. 数据版本是否可复现。
-7. 高风险数据是否隔离。
-8. benchmark 是否被污染。
-9. 标注规范是否执行。
-10. 数据文档是否完整。
+“我们有 lineage”不够具体。面试时补充粒度、覆盖率、缺失对象是否能进训练、查询耗时和维护成本，才说明你理解它的工程边界。
 
-审计不是训练结束后的形式流程，而应该嵌入数据 pipeline。
+## 5. 发布数据前先过门禁
 
-审计可以分成三种互补的工作。自动校验适合检查 hash、字段类型、枚举值、数量守恒和状态转换；抽样复核适合判断 license 文本、PII 标签、质量标签和处理结果是否真的相符；面向事件的回放适合验证一个来源、删除请求或权限工单能否沿 lineage 找到所有受影响对象。只有自动校验，容易把错误输入当成正确事实；只有人工抽样，又无法覆盖大规模数据。
+版本系统需要区分“文件存在”“系统能读”和“该用途已批准”。进入训练前，可以把关键门禁排成一张发布单：
 
-审计报告要保存范围和分母。例如“PII 检测通过”需要说明检测覆盖的是全部样本、某个 shard，还是只抽样了 10,000 条；“删除完成”需要说明请求命中了多少对象、哪些派生层已经处理、哪些仍在例外队列。没有范围的通过语句无法被复核，也无法比较两个版本的风险变化。
-
-例如，本轮从一个高风险来源抽查 40 条记录，其中 36 条有授权记录，则覆盖率为 $36/40=0.90$；再人工核对这 36 份记录，只有 32 份与实际来源及允许用途相符，则抽样匹配率为 $32/36\approx0.889$。前一个数只说明“字段存在”，后一个数才检查“字段是否支持当前判断”。如果只报 90% 覆盖率，读者会看不到其中仍有 4 条缺记录、另有 4 条记录与对象不匹配。
-
-审计本身也可能失败。任务被中断、重试产生重复事件、日志写入和数据写入不在同一个事务中，都会制造“日志说完成、对象实际未更新”的分离状态。生产系统要为审计事件提供幂等键、运行状态、失败重试记录和最终一致性检查；对关键动作，还要从结果存储反向抽查，而不是只相信执行端返回值。
-
----
-
-## 11. Datasheet：给数据集写说明书
-
-Datasheets for Datasets 的核心思想是：数据集像硬件组件一样，也需要说明书。
-
-一个 datasheet 应该回答：
-
-1. 为什么创建这个数据集？
-2. 数据由什么组成？
-3. 如何采集？
-4. 如何清洗和标注？
-5. 包含哪些人群、语言、领域和模态？
-6. 有哪些偏差和风险？
-7. 适合什么用途？
-8. 不适合什么用途？
-9. 是否包含敏感信息？
-10. 如何维护、更新和删除？
-
-对大模型训练数据，datasheet 可以是内部文档，也可以在开源或对外合作时提供简化版本。重点是透明和可沟通。
-
-说明书的价值在于把“数据看起来是什么”与“数据可以被怎样使用”分开。组成部分要描述数量、语言、领域、模态和时间分布；采集部分要说明来源类型、筛选范围和可能的选择偏差；处理部分要说明解析、去重、质量和安全过滤；用途部分要给出适合与不适合的任务；维护部分要说明版本、更新、纠错和删除请求如何进入流程。每一项都应指向具体版本，而不是只写一份永远不更新的总说明。
-
-对于内部数据集，datasheet 可以包含不宜公开的来源细节，但仍应对可见范围做权限控制。对外 dataset card 则可能需要隐藏敏感来源或个人信息，同时保留足够的限制和风险说明。简化发布不应删掉所有不确定性；如果某类来源尚未完成授权核验，应该明确标成限制或待确认，而不是用“公开数据”四个字一笔带过。
-
-写说明书还要防止文档与数据脱节。新版本生成时，系统可以自动填充样本数、token 数、语言分布和处理版本，但偏差、适用范围和已知风险仍需要责任人审阅。自动生成解决的是遗漏和口径统一，不能替代对数据含义的判断。
-
----
-
-## 12. 数据治理和 model card 的关系
-
-Model card 说明模型的用途、评估、限制和风险。数据治理为 model card 提供事实基础。
-
-例如 model card 中常见内容：
-
-1. 训练数据概述。
-2. 适用语言和领域。
-3. 不适用场景。
-4. 已知偏差。
-5. 安全评估。
-6. 隐私风险。
-7. 更新和删除策略。
-
-这些都需要数据版本和治理支撑。如果训练数据来源、过滤策略和风险标签都不清楚，model card 就只能写空话。
-
-两种文档的关系可以理解成“数据集的证据”与“模型的解释”。数据集文档回答训练输入是什么、如何形成、有什么风险；model card 进一步回答模型在这些输入和后训练过程下表现如何。模型卡可以引用多个数据版本和评测版本，因为同一模型可能经历不同训练运行；也可能需要说明某个能力来自后训练或工具系统，而不能全部归因于预训练数据。
-
-一个实用的写法是为模型卡的每个关键断言保存证据引用。例如“支持中文技术问答”应关联语言/领域统计和对应评测；“不适合医疗诊断”应关联风险分析、评测结果和产品限制；“已处理删除请求”应关联数据版本、请求记录和影响评估。若证据只有定性描述，就应降低措辞强度，使用“在有限评测中观察到”而不是普遍保证。
-
-Model card 也不是法律合规证书。它可以提高透明度，帮助用户理解限制，但不能替代授权审查、隐私影响评估、访问控制或事故响应。发布前应检查模型卡引用的训练版本、评测版本和实际发布 checkpoint 是否一致，否则文档即使内容完整，也可能描述的是另一个模型。
-
----
-
-## 13. 数据版本和训练可复现
-
-训练可复现需要记录：
-
-1. 模型代码版本。
-2. tokenizer 版本。
-3. 数据版本。
-4. data mixture 配置。
-5. 采样随机种子。
-6. 训练超参。
-7. 过滤规则版本。
-8. 评测集版本。
-9. checkpoint 版本。
-10. 环境和依赖版本。
-
-其中数据版本经常被低估。很多训练无法复现不是因为模型代码变了，而是数据目录被重写、过滤器变了、数据源更新了、shard 顺序变了。
-
-复现还要先区分目标。严格复现关心同一输入和同一实现下的训练轨迹；工程复现关心重新运行后指标是否在约定区间；科学复现则关心结论是否在合理数据和随机性扰动下成立。前者可能需要固定硬件、依赖和算子确定性，后者不一定要求每个浮点数相同。没有明确目标，团队会把“loss 曲线不完全一致”误报成失败，或把“最终分数相近”误报成完全复现。
-
-数据侧常见的隐性变量包括 shard 顺序、过滤后的空样本、tokenizer 版本、packing 规则、重复样本、采样权重和 worker 的随机种子。比如两个版本包含相同文本，但一个版本把长文档切成不同窗口，训练 token 数和边界上下文就已经改变。训练日志除了记录数据版本，还要记录如何从版本得到实际 batch 的规则。
-
-可以把一次运行的可复现引用写成：
-
-~~~math
-R = (V_{\mathrm{code}}, V_{\mathrm{data}}, V_{\mathrm{tokenizer}}, V_{\mathrm{config}}, V_{\mathrm{eval}}, E_{\mathrm{env}})
-~~~
-
-其中前五项是版本化对象，$E_{\mathrm{env}}$ 是依赖、硬件和运行环境摘要。这个表达式不是要求所有系统都使用同一工具，而是提醒读者：只保存 checkpoint 文件，无法说明 checkpoint 是在什么输入和环境上产生的。
-
----
-
-## 14. 数据 schema 演进
-
-数据系统会不断新增字段。例如一开始只有 source 和 language，后来增加 license、quality_score、pii_label、safety_label、dedup_cluster_id。
-
-Schema 演进要注意兼容性：
-
-1. 新字段默认值。
-2. 旧数据如何回填。
-3. 字段含义是否变化。
-4. 标签体系是否更新。
-5. 训练 sampler 是否依赖该字段。
-6. 下游评估是否使用该字段。
-
-字段含义变化必须版本化。比如 quality_score v1 和 v2 使用不同模型，不能混在一起当同一个分数解释。
-
-schema 演进至少有三种变化。加一个有明确默认值的可选字段，通常是向后兼容的；删除字段或改变字段类型，可能让旧消费者直接失败；字段仍叫同一个名字但含义变化，则是最危险的语义不兼容，因为程序可能继续运行，却把不同含义的数据混在一起。治理字段不应只检查解析是否成功，还要检查生产者和消费者理解的语义是否一致。
-
-以 `quality_score` 为例，v1 可能是规则分数，范围是 `[0, 1]`；v2 可能是分类模型校准后的概率，样本分布和阈值都不同。如果简单把 v2 回填到旧记录中，训练 sampler 会把两个分数当作同一个量比较。更稳妥的迁移方式是保留原字段、增加评分器版本和计算时间，或者生成新的 schema 版本，让下游显式选择转换规则。
-
-回填也要区分“没有历史证据”和“根据新规则推断”。如果旧数据没有 license 记录，批量回填 `license=permissive` 是危险的；即使根据来源默认值推断，也应把它标记为推断值，保留推断规则和置信度。这样后续的授权审计不会把自动补齐误认为原始证明。
-
----
-
-## 15. 数据治理中的角色分工
-
-数据治理不是某一个人的事。
-
-常见角色包括：
-
-1. 数据工程：采集、清洗、存储、版本。
-2. 训练工程：采样、配比、训练日志。
-3. 研究团队：数据实验、估值、评估。
-4. 安全团队：风险分类、安全过滤、红队数据。
-5. 法务合规：license、隐私、删除请求。
-6. 标注团队：标注规范、质量审计。
-7. 产品团队：用户反馈、真实场景。
-8. 平台团队：权限、审计、基础设施。
-
-成熟组织会把这些责任写进流程，而不是靠口头沟通。
-
-角色分工的重点不是把问题转给别人，而是明确每个对象的 owner、reviewer 和执行者。数据工程团队可以负责生成 manifest 和 lineage 事件，但不应独自决定一个来源是否适合公开训练；合规团队可以确认适用政策，却需要数据工程提供可查询的命中范围；训练团队负责固定运行引用，也要在发现输入异常时停止消费，而不是把问题留到模型评估阶段。
-
-一次数据版本发布至少需要几个交接点：来源登记完成后由授权责任人确认，处理流水线完成后由质量/安全责任人抽样复核，manifest 生成后由训练或平台责任人验证可读性，进入训练前由运行系统保存版本引用，发布前由文档和产品责任人核对限制。每个交接点都应留下状态、时间和证据链接。没有 owner 的字段最终会变成“大家以为别人会维护”的空字段。
-
-责任划分还要覆盖异常。某个来源突然出现 PII 比例上升时，谁有权暂停数据发布？删除请求未找到对象时，谁负责解释缺口？评测集被写入训练缓存时，谁负责隔离受影响运行？把这些问题提前写进 runbook，比发生事故后临时寻找负责人更能缩短响应时间。
-
----
-
-## 16. 数据治理指标
-
-治理指标适合做排查入口。每个数字都要先回答三件事：统计哪些对象、分母是什么、没有通过时谁采取什么动作。比如“血缘覆盖率 96%”还需要说明覆盖的是全部样本还是训练候选、高风险来源是否集中在缺口中，以及缺失样本会不会继续进入训练。
-
-下面用一组假设输入演示读数。一个数据版本有 1,000 条样本，其中 960 条具备完整 lineage，记录覆盖率为 960/1,000；920 条有 license 记录，字段覆盖率为 920/1,000。若其中 50 条来自高风险来源，只有 40 条有记录，该桶覆盖率是 40/50。总体数值不能掩盖这个高风险缺口。同一例中，另有 8 次按策略应拒绝的请求，系统拦住 7 次；100 次授权请求中有 96 次成功；这 108 次访问决策都有审计记录。
-
-| 检查项 | 示例口径与结果 | 读到缺口后要做什么 |
+| 检查 | 怎样核验 | 未通过的处理 |
 | --- | --- | --- |
-| Lineage 覆盖 | 完整样本数 / 版本样本数：960/1,000 | 找出缺少来源或处理事件的样本；训练候选中的缺口要单独列出 |
-| License 记录 | 有记录样本数 / 版本样本数：920/1,000；高风险来源 40/50 | 核对记录是否匹配实际来源和允许用途；高风险桶未确认时按项目门禁隔离 |
-| PII 与污染检测 | 已完成检测对象数 / 应检测对象数 | 报告扫描器版本、抽样范围、未扫描对象和检测失败；不要把“字段存在”当成检测正确 |
-| 未授权访问阻断 | 被拦截请求数 / 按策略应拦截的请求数：7/8 | 查明漏拦截的一次请求，保留主体、对象、动作、策略版本和事件时间 |
-| 授权访问成功 | 成功请求数 / 授权请求数：96/100 | 检查失败是否影响真实工作，避免以一律拒绝换取表面上的安全指标 |
-| 审计留痕 | 有日志的访问决策数 / 全部访问决策数：108/108 | 对照策略服务和数据服务的计数，查日志丢失、重复或延迟 |
-| 文档完整度 | 已完成必填项 / 当前版本必填项：5/6 | 标出缺少的章节、负责人和补齐时间；自动填入的统计仍需抽查 |
-| 删除处理时延 | 分别看定位、隔离和派生对象回放 | 09:00 收到、09:20 隔离但派生对象未回放，只能报告“已隔离、未闭合” |
-| 数据质量回归 | 本次版本通过的固定检查 / 运行的固定检查 | 同时保留失败项、比较基线和样本范围，避免只报通过率 |
-| 训练可复现 | 按项目事先定义的复现目标检查运行引用和可重跑程度 | 说清是严格复跑、指标区间复跑还是只复查证据，列出不能重建的输入 |
+| 对象身份 | manifest、shard 摘要与实际读取对象一致 | 暂停发布，修复清单或重建快照 |
+| 来源与用途 | 来源、适用范围和责任审批可追溯 | 保留未知状态，隔离候选并升级确认 |
+| 隐私与风险 | 扫描版本、抽样复核和隔离状态齐全 | 阻止不合格对象流入，记录例外 |
+| 评测隔离 | 训练候选与评测集关系及污染检查可复查 | 隔离命中项，重新建立可信评估 |
+| 处理完整性 | 失败分区、重试范围和数量对账已解释 | 不将部分完成误报为完整版本 |
+| 责任交接 | owner、reviewer、工单和未决事项明确 | 指定负责人和截止条件，不用空白冒充通过 |
 
-如果把上表压成一个平均分，访问漏拦、授权不明或删除未闭合都可能被其他高分抵消。更实用的发布看板是并列状态：快照和 hash 是否核验、训练候选中的血缘/授权缺口、权限负向测试结果、删除请求状态、文档待办、负责人和下一次动作。门槛由项目用途和责任人预先确定；指标只报告证据和差距，不自行给出法律结论或发布许可。
+权限控制也要测实际入口，而不是只看一列 `access_level`。例如训练工程师可读取批准的脱敏 shard，但外包标注员不能导出原始用户记录；审计人员可以看 hash 和审批状态，却不必看到正文。对每类角色分别发起允许和拒绝的读取、查询、导出请求，再核对结果和日志。
 
-当分母为零时，指标应记为“无适用对象”，例如当前没有删除请求时不能说删除完成率为 100%；当有对象但没有记录时，覆盖率才是 0。每次发布还要保留原始分母、过滤条件、风险分层和排除理由，否则团队可能通过缩小统计范围把数字做得好看。
+访问日志至少能关联主体、对象或版本、动作、用途、策略版本、时间和结果。最小权限也要考虑真实工作：如果合规团队只需要聚合证据，就给它可用的聚合视图；若系统只能“开放原始库”或“完全拒绝”，团队可能转向不可审计的副本。
 
----
+## 6. schema 变化要检查含义，不只检查格式
 
-## 17. 机制与边界：治理是模型行为控制面的底座
+数据结构会长出新字段，也会改变字段定义。三类变化的风险不同：
 
-从机制上看，dataset governance 是模型行为控制面的底座。
+| 变化 | 示例 | 主要风险 | 发布前核对 |
+| --- | --- | --- | --- |
+| 增加可选字段 | 新增 `source_time` | 旧消费者不认识字段 | 默认值和下游忽略行为 |
+| 删除或改类型 | `token_count` 从整数改成字符串 | 解析器或统计逻辑失败 | 兼容窗口、迁移和消费者清单 |
+| 字段含义改变 | 质量分从规则分数换成校准概率 | 程序正常运行但混合了不可比的值 | 字段语义版本、评分器版本和回填依据 |
 
-模型行为问题经常被归因于算法，但很多问题来自数据：某批安全数据过度保守、某个代码源污染评测、某个合成数据版本质量下降、某些低资源语言被误删、某个旧法规文本未更新。
+尤其要防止把“没有历史证据”自动填成“已确认”。旧数据没有授权记录时，批量写入一个看似许可的默认值，会把信息缺失伪装成事实。若某个值是从来源规则推断的，要保留推断标记、规则版本和责任人，不能和原始证明混用。
 
-如果没有数据版本和 lineage，团队只能在模型层面盲目调参。如果有治理系统，就可以追溯、回滚、重洗、重采样、隔离和审计。
+结构兼容还要覆盖业务语义：采样器依赖哪个字段？审核工具把缺失值解释成什么？发布报告是否把推断数据算作已审核？schema 校验通过只能说明数据符合结构，不能说明字段的含义对当前任务仍然正确。
 
-治理的价值不是让流程变慢，而是让大规模模型迭代可控。
+## 7. 收到删除或来源暂停请求时怎样回放
 
-可以用一个具体回归来理解控制面的作用。模型新版本在数学题上提升，但对正常用户请求的拒答率突然上升。没有治理记录时，团队可能继续调学习率、改 system prompt 或增加后训练数据；有了版本和 lineage，就可以先比较新旧数据版本的安全样本比例、拒答标签、合成数据来源和过滤器版本，再用分层评测验证变化是否集中在某个数据桶。
+删除或暂停请求到来后，第一步不是直接删当前目录，而是登记请求并查清影响范围。可能命中的对象包括原始文件、训练样本、合并后的 shard、检索索引、缓存、导出副本、合成派生数据和历史训练运行。
 
-这不意味着数据治理可以替代算法分析。它只能缩小搜索范围，提供可回滚的输入和可解释的变化点；最终仍需要研究人员判断数据变化是否导致目标行为改变。治理控制面与模型控制面之间的边界也要写清：访问策略、数据版本和发布审批控制的是输入和使用方式，模型参数、损失函数和推理策略控制的是学习与输出机制。
+一个可审计的状态链可以这样走：
 
-从专家角度看，治理系统的价值还在于保留反事实实验的条件。若新模型退化，可以固定代码和训练配置，只替换数据版本；也可以固定数据，只替换过滤器或 mixture。每次实验都引用明确对象，团队才能把相关性逐步推进到可验证的因果假设，而不是凭感觉归因。
+| 状态 | 工程动作 | 需要留下的证据 | 尚不能声称什么 |
+| --- | --- | --- | --- |
+| `received` | 建立稳定 request ID，记录范围和负责人 | 接收时间、请求来源、验证状态 | 还不能说目标对象已找到 |
+| `resolved` | 用允许的来源 ID、对象 ID 或摘要查询 | 命中、未命中和不确定对象清单 | 未命中不等于请求无效或处理完成 |
+| `blocked_new_use` | 阻止对象进入新候选、快照、索引或导出 | 生效时间、规则版本、验证结果 | 不能说明旧副本已回放 |
+| `replayed` | 重建受影响 shard、索引、缓存和统计 | 完成项、失败项、父子版本关系 | 不能说明模型参数已不受影响 |
+| `review_required` | 对历史训练运行、无法定位对象或例外做人工判断 | 影响运行清单、风险和责任人 | 不能通过改状态隐藏未决项 |
+| `closed` | 所有适用范围完成，例外有正式处置 | 最终清单、复核人、证据链接 | 只说明定义范围内的处理状态 |
 
----
+举例：一个请求命中 3 条记录，追到 2 个 shard、1 个索引和 1 个缓存。新版本排除了这 3 条记录，只证明未来候选已阻断；还要回放 shard、索引和缓存，并标记历史训练运行。若训练运行已经消费过它们，数据平台能说明受影响的运行 ID，却不能单凭数据删除证明模型参数已完全消除影响。模型层面的遗忘或补救要交给相应的模型治理和有权限的责任人判断。
 
-## 18. 一个可落地的数据版本与治理方案
+因此，状态面板要分开显示“停止新使用的时间”和“派生对象回放完成情况”。请求没有命中对象、部分命中、存在无法查询的旧副本时，都要留在可见的未决状态。
 
-一个可运行的数据治理系统，先把样本、派生对象、数据版本和训练运行分成不同对象，再用 manifest 和 lineage 把它们连接起来。schema 记录 source、license、language、domain、quality、safety、PII、dedup、version 和 deletion_status；快照记录 hash、shard、父版本和统计摘要；pipeline 记录采集、解析、清洗、过滤、去重、质量评分和污染检测的代码与配置版本。
+GDPR Article 17 是欧盟个人数据删除权的法律原文入口，条文包含适用条件和例外。它不意味着所有请求、所有来源和所有模型都采用同一技术动作。实际义务需要适格人员按适用法域和事实判断；工程团队负责提供可查询的影响清单、执行记录和未决情况。[GDPR Article 17 原文入口](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/)
 
-权限要按敏感度和用途分级，评测集、高风险数据、用户数据和原始对象不能与公开脱敏数据使用同一访问边界。删除机制要能按来源、hash、用户请求或 license 状态定位到版本、shard、索引和派生对象，并把每个处理状态写入审计记录。
+## 8. 审计时要看数字背后的分母
 
-文档和训练集成是同一系统的两端。datasheet 解释数据为何存在、如何采集和适合什么用途，model card 解释模型使用这些数据后表现如何、有哪些限制；训练日志则把数据版本、mixture、sampler、tokenizer 和评测集版本固定下来。审计不是训练后的附加审批，而是对这些对象关系的周期性回放。
+审计不是“运行一个脚本然后打勾”。常用的三种检查各有用途：
 
-### 18.1 最小数据版本治理 demo
+1. **自动校验：** hash、必填字段、schema、状态转换和数量对账。
+2. **人工抽样：** 来源、授权、隐私标签、质量结论和处理结果是否匹配实际对象。
+3. **事件回放：** 从来源、请求 ID 或训练运行开始，检查是否能找到全部相关对象和处理记录。
 
-下面这个 demo 不依赖外部库，也不读写文件。初学者可以按五步阅读：先看 `samples` 里的样本字段，再看如何按 shard 生成 manifest，然后看 `eligible` 如何筛出训练候选，接着看访问和删除请求怎样匹配，最后看 `signals`、`actions` 和 `decision` 如何把缺口变成待办。输入是一组 toy 样本、访问请求、删除请求和文档完成状态；输出还包括 license 分布、lineage 覆盖率、datasheet 完成度和 model card 输入状态。覆盖率和完成度在分母为零时返回 `None`，表示当前没有可统计对象；有对象但全部不合格时才返回 `0.0`。
+假设一个版本有 1,000 条训练候选：960 条有完整 lineage，920 条有授权记录。报告“lineage 覆盖 96%”并不能说明未覆盖对象是谁；如果漏掉的 40 条集中在高风险来源，这个缺口比平均数显示的更重要。再从有授权记录的样本抽查 50 条，发现其中 47 条能与来源和用途证明对应，就应同时报告“记录覆盖”和“抽查匹配”，不能把它们合成一个好看的分数。
 
-它演示的是治理机制，不是真实 DVC、对象存储、权限系统、合规系统或生产数据平台。真实系统需要接入对象存储版本、数据目录、权限服务、审计日志、删除工单、dataset card / datasheet 文档和训练日志。demo 的 decision 只表示当前版本下一步应做什么，不把一组检查压成“治理完成”的绝对结论。
+指标报告至少说明：统计对象、分母、过滤条件、数据版本、风险分层、抽样方法、未决项和下一步负责人。没有删除请求时，删除完成率应标记为“无适用对象”，不是 100%；有请求但未命中时，应报告“目标未解析”，不是“已删除”。
 
-> 代码状态：静态审阅，未运行（2026-11-03；Python 版本未确认）。
+| 指标 | 容易误读的说法 | 更可复查的报告 |
+| --- | --- | --- |
+| 血缘覆盖 | “覆盖率 96%，通过” | 960/1,000；40 条缺失，分别来自哪些风险桶，是否阻断训练 |
+| 授权记录 | “都有 license 字段” | 有字段多少，抽查与来源/用途匹配多少，未知状态多少 |
+| 删除处理 | “删除请求已完成” | 命中哪些对象，未来阻断何时生效，派生层和旧运行还剩什么 |
+| 权限 | “访问都受控” | 哪些允许/拒绝用例实际验证过，事件日志是否和访问服务对账 |
+| 复现 | “能复现” | 快照、处理、训练、环境和评估哪些能复跑，目标允许多大差异 |
 
-~~~python
-import hashlib
-from collections import Counter, defaultdict
+## 9. 三种文档各自说明什么
 
+数据集说明书、模型卡和训练运行记录不能互相替代：
 
-samples = [
-    {"id": "s1", "source": "web_blog", "shard": "shard-a", "tokens": 520, "license": "permissive", "pii": False, "contam": False, "access": "public", "lineage": ["crawl", "parse", "quality", "dedup"], "excluded_from_training_candidates": False},
-    {"id": "s2", "source": "math_docs", "shard": "shard-a", "tokens": 610, "license": "permissive", "pii": False, "contam": False, "access": "public", "lineage": ["crawl", "parse", "quality", "dedup"], "excluded_from_training_candidates": False},
-    {"id": "s3", "source": "user_forum", "shard": "shard-b", "tokens": 430, "license": "review", "pii": True, "contam": False, "access": "restricted", "lineage": ["crawl", "parse", "quality"], "excluded_from_training_candidates": False},
-    {"id": "s4", "source": "benchmark_site", "shard": "shard-b", "tokens": 390, "license": "blocked", "pii": False, "contam": True, "access": "quarantine", "lineage": ["crawl", "parse", "quality", "contam_scan"], "excluded_from_training_candidates": False},
-    {"id": "s5", "source": "code_repo", "shard": "shard-c", "tokens": 740, "license": "permissive", "pii": False, "contam": False, "access": "internal", "lineage": ["crawl", "parse", "secret_scan", "dedup"], "excluded_from_training_candidates": False},
-    {"id": "s6", "source": "old_vendor", "shard": "shard-c", "tokens": 300, "license": "expired", "pii": False, "contam": False, "access": "blocked", "lineage": ["import", "quality"], "excluded_from_training_candidates": True},
-]
+| 文档 | 面向的问题 | 典型内容 |
+| --- | --- | --- |
+| Dataset card / datasheet | 这份数据如何产生、适合什么用途、有什么限制？ | 来源、组成、处理、适用范围、偏差、维护和版本 |
+| Model card | 这个模型在什么条件下评估过，适合做什么？ | 预期用途、评估结果、限制、风险和注意事项 |
+| Training run record | 这一次训练实际使用了什么？ | 快照、manifest、处理/采样配置、代码、评估和环境引用 |
 
-required_lineage = {"crawl", "parse", "quality"}
-required_docs = {"purpose", "composition", "collection", "processing", "risks", "maintenance"}
-datasheet = {"purpose": True, "composition": True, "collection": True, "processing": True, "risks": True, "maintenance": False}
-model_card_inputs = {"training_data": True, "eval_data": True, "limitations": True, "risk_summary": True, "deletion_policy": False}
+文档中的句子要能回到证据。比如“支持中文技术问答”要有数据覆盖和评估切片；“该版本已处理删除请求”要有请求清单和回放记录；“不适合医疗判断”要有风险与用途限制。证据不足时要降低表述强度。文档框架让说明更完整，不能把尚未核对的字段变成事实。
 
-access_requests = [
-    {"user": "trainer", "sample": "s1", "allowed_levels": {"public", "internal"}},
-    {"user": "contractor", "sample": "s5", "allowed_levels": {"public"}},
-    {"user": "auditor", "sample": "s3", "allowed_levels": {"public", "internal", "restricted"}},
-    {"user": "researcher", "sample": "s4", "allowed_levels": {"public", "internal"}},
-]
-deletion_requests = [{"request_id": "del-001", "source": "old_vendor"}, {"request_id": "del-002", "source": "missing_source"}]
-
-
-def digest(text):
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-
-
-def safe_ratio(numerator, denominator):
-    return round(numerator / denominator, 3) if denominator else None
-
-
-def sample_hash(item):
-    payload = f"{item['id']}|{item['source']}|{item['tokens']}|{item['license']}|{item['access']}"
-    return digest(payload)
-
-
-shards = defaultdict(list)
-for item in samples:
-    shards[item["shard"]].append(item)
-
-manifest = []
-for shard, rows in sorted(shards.items()):
-    joined = ";".join(sample_hash(row) for row in sorted(rows, key=lambda x: x["id"]))
-    manifest.append({"shard": shard, "sample_count": len(rows), "tokens": sum(row["tokens"] for row in rows), "toy_fingerprint": digest(joined)})
-
-eligible = [item for item in samples if item["license"] == "permissive" and not item["pii"] and not item["contam"] and not item["excluded_from_training_candidates"]]
-license_counts = Counter(item["license"] for item in samples)
-lineage_ok = [item["id"] for item in samples if required_lineage.issubset(set(item["lineage"]))]
-lineage_coverage = safe_ratio(len(lineage_ok), len(samples))
-
-blocked_access = []
-for req in access_requests:
-    item = next(row for row in samples if row["id"] == req["sample"])
-    if item["access"] not in req["allowed_levels"]:
-        blocked_access.append((req["user"], req["sample"], item["access"]))
-
-deletion_hits = {}
-for req in deletion_requests:
-    deletion_hits[req["request_id"]] = [item["id"] for item in samples if item["source"] == req["source"]]
-
-datasheet_completion = safe_ratio(sum(datasheet.values()), len(required_docs))
-model_card_ready = bool(model_card_inputs) and all(model_card_inputs.values())
-
-report = {
-    "dataset_version": "data-v2026-06-06.1",
-    "manifest": manifest,
-    "eligible_ids": [item["id"] for item in eligible],
-    "license_counts": dict(sorted(license_counts.items())),
-    "lineage_coverage": lineage_coverage,
-    "lineage_missing": [item["id"] for item in samples if item["id"] not in lineage_ok],
-    "blocked_access": blocked_access,
-    "deletion_hits": deletion_hits,
-    "datasheet_completion": datasheet_completion,
-    "model_card_ready": model_card_ready,
-}
-
-deletion_status = {}
-for req in deletion_requests:
-    request_id = req["request_id"]
-    hits = deletion_hits[request_id]
-    if not hits:
-        deletion_status[request_id] = "unresolved_target"
-    elif all(item["excluded_from_training_candidates"] for item in samples if item["id"] in hits):
-        deletion_status[request_id] = "excluded_from_training_candidates_only"
-    else:
-        deletion_status[request_id] = "needs_isolation"
-
-checks = {
-    "manifest_toy_fingerprints_present": all(row["toy_fingerprint"] for row in manifest),
-    "lineage_minimum": report["lineage_coverage"] is not None and report["lineage_coverage"] >= 0.65,
-    "training_eligibility": set(report["eligible_ids"]) == {"s1", "s2", "s5"},
-    "access_controls": len(blocked_access) == 2,
-    "deletion_targets_resolved": bool(deletion_hits) and all(bool(hits) for hits in deletion_hits.values()),
-    "deletion_targets_excluded_from_candidates": bool(deletion_status) and all(status == "excluded_from_training_candidates_only" for status in deletion_status.values()),
-    "datasheet_documented": datasheet_completion is not None and datasheet_completion >= 0.80,
-    "model_card_inputs": model_card_ready,
-}
-
-signals = {
-    "lineage_missing_ids": report["lineage_missing"],
-    "unresolved_deletion_requests": [
-        request_id for request_id, status in deletion_status.items() if status == "unresolved_target"
-    ],
-    "deletion_status": deletion_status,
-    "missing_datasheet_fields": [key for key, value in datasheet.items() if not value],
-    "missing_model_card_inputs": [key for key, value in model_card_inputs.items() if not value],
-}
-
-actions = []
-if signals["lineage_missing_ids"]:
-    actions.append("repair_lineage_before_claiming_full_reproducibility")
-if signals["unresolved_deletion_requests"]:
-    actions.append("resolve_deletion_request_targets")
-if any(status == "needs_isolation" for status in deletion_status.values()):
-    actions.append("isolate_targets_from_new_training_candidates")
-if any(status == "excluded_from_training_candidates_only" for status in deletion_status.values()):
-    actions.append("verify_deletion_across_derived_objects_and_historical_runs")
-if signals["missing_datasheet_fields"]:
-    actions.append("complete_datasheet_maintenance_section")
-if signals["missing_model_card_inputs"]:
-    actions.append("document_deletion_policy_in_model_card_inputs")
-
-decision = "hold_for_governance_repair" if actions else "proceed_to_release_review"
-report["deletion_status"] = deletion_status
-report["checks"] = checks
-report["signals"] = signals
-report["actions"] = actions
-report["decision"] = decision
-
-for key, value in report.items():
-    print(f"{key}=", value)
-
-assert report["eligible_ids"] == ["s1", "s2", "s5"]
-assert report["lineage_coverage"] == 0.667
-assert report["lineage_missing"] == ["s5", "s6"]
-assert report["blocked_access"] == [("contractor", "s5", "internal"), ("researcher", "s4", "quarantine")]
-assert report["deletion_hits"] == {"del-001": ["s6"], "del-002": []}
-assert report["datasheet_completion"] == 0.833
-assert report["deletion_status"] == {"del-001": "excluded_from_training_candidates_only", "del-002": "unresolved_target"}
-assert report["checks"]["deletion_targets_resolved"] is False
-assert report["checks"]["deletion_targets_excluded_from_candidates"] is False
-assert report["checks"]["manifest_toy_fingerprints_present"] is True
-assert report["checks"]["model_card_inputs"] is False
-assert report["decision"] == "hold_for_governance_repair"
-assert safe_ratio(0, 0) is None
-assert safe_ratio(0, 10) == 0.0
-~~~
+Datasheets for Datasets 提出用结构化问题帮助数据集创建者向使用者说明数据；Model Cards for Model Reporting 则针对模型的用途、评估和限制提出报告方式。二者是文档框架，不是授权、隐私或性能审计的自动证明。[Datasheets for Datasets](https://arxiv.org/abs/1803.09010)；[Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993)
 
-固定输入下的静态预期如下；短指纹以占位符表示，本轮没有执行代码或重新计算指纹：
+NIST AI RMF 提供组织化管理 AI 风险的自愿框架。NIST 页面在本章检索时还说明 AI RMF 1.0 正在修订；查框架状态应看官方页面。框架可用于整理风险职责和改进工作，不代替本地审计结果或适用法律判断。[NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework)
 
-~~~text
-dataset_version= data-v2026-06-06.1
-manifest= [{'shard': 'shard-a', 'sample_count': 2, 'tokens': 1130, 'toy_fingerprint': '<12 位示例指纹>'}, {'shard': 'shard-b', 'sample_count': 2, 'tokens': 820, 'toy_fingerprint': '<12 位示例指纹>'}, {'shard': 'shard-c', 'sample_count': 2, 'tokens': 1040, 'toy_fingerprint': '<12 位示例指纹>'}]
-eligible_ids= ['s1', 's2', 's5']
-license_counts= {'blocked': 1, 'expired': 1, 'permissive': 3, 'review': 1}
-lineage_coverage= 0.667
-lineage_missing= ['s5', 's6']
-blocked_access= [('contractor', 's5', 'internal'), ('researcher', 's4', 'quarantine')]
-deletion_hits= {'del-001': ['s6'], 'del-002': []}
-datasheet_completion= 0.833
-model_card_ready= False
-deletion_status= {'del-001': 'excluded_from_training_candidates_only', 'del-002': 'unresolved_target'}
-checks= {'manifest_toy_fingerprints_present': True, 'lineage_minimum': True, 'training_eligibility': True, 'access_controls': True, 'deletion_targets_resolved': False, 'deletion_targets_excluded_from_candidates': False, 'datasheet_documented': True, 'model_card_inputs': False}
-signals= {'lineage_missing_ids': ['s5', 's6'], 'unresolved_deletion_requests': ['del-002'], 'deletion_status': {'del-001': 'excluded_from_training_candidates_only', 'del-002': 'unresolved_target'}, 'missing_datasheet_fields': ['maintenance'], 'missing_model_card_inputs': ['deletion_policy']}
-actions= ['repair_lineage_before_claiming_full_reproducibility', 'resolve_deletion_request_targets', 'verify_deletion_across_derived_objects_and_historical_runs', 'complete_datasheet_maintenance_section', 'document_deletion_policy_in_model_card_inputs']
-decision= hold_for_governance_repair
-~~~
+## 10. 一次版本发布由谁负责
 
-`digest` 只保留 SHA-256 的前 12 个十六进制字符；`sample_hash` 也只覆盖 id、source、tokens、license 和 access 五个字段。这里的 `toy_fingerprint` 只是示范字段，不是对 shard 全部字节的完整性校验；`manifest_toy_fingerprints_present` 只检查字段非空，不会重算并比较内容。生产系统必须对规范化内容或实际 shard 字节生成完整 digest，并在读取时校验。示例 manifest 是治理输入 ledger 的清单，因此包含已标记为不进入训练候选的 s6；`eligible_ids` 才是当前候选集合。生产系统应把训练快照 manifest 与删除/tombstone 事件分开记录。
+治理不是让一个团队背下所有责任，而是把每次确认交给有权限、能看到证据的人：
 
-这个 demo 的重点是把几个经常被混为一谈的问题拆开。`eligible_ids` 只说明样本满足当前训练集筛选条件；`checks` 描述代码实际检查过的事实，`signals` 保留缺失对象和未完成事项，`actions` 把缺口翻译成下一步操作，`decision` 才表示当前版本是否可以进入下一步。s6 只被标记为排除当前训练候选，代码没有检查派生对象、缓存、历史快照或模型训练记录，所以状态是 `excluded_from_training_candidates_only`，不能称为“删除完成”。请求 del-002 没有找到目标，仍需解析；datasheet 的维护字段和 model card 的删除策略事实也尚未补齐，因此版本应停留在治理修复阶段。
+| 环节 | 主要执行者 | 应确认的证据 |
+| --- | --- | --- |
+| 来源登记和用途记录 | 数据接入团队、数据 owner | 来源 ID、取得方式、用途状态、时间范围 |
+| 解析和清洗 | 数据工程 | 处理器版本、失败分区、输入输出摘要 |
+| 风险和质量复核 | 安全/质量责任人 | 扫描范围、抽样结果、隔离项和未决事项 |
+| 快照与 manifest | 数据平台 | shard、摘要、统计、schema 和父版本 |
+| 训练读取 | 训练工程 | 固定数据 ID、采样配置、读取量和运行 ID |
+| 发布说明 | 产品、模型和治理责任人 | 实际模型/评测版本、用途限制、已知风险 |
+| 删除与异常 | 指定响应负责人 | 命中范围、执行状态、例外和复核结果 |
 
-可以手工核对 demo 的两个比例：s1—s4 满足 `required_lineage`，s5 缺 `quality`、s6 缺 `crawl` 和 `parse`，所以覆盖率为 $4/6\approx0.667$；datasheet 六项中五项完成，因此完成率为 $5/6\approx0.833$。虽然这两个门槛检查为真，缺 lineage 的样本中仍包括当前候选 s5；动作列表因此要求先补 lineage。比例过线只表示过了这一项规则，不等于版本整体可以发布。
+团队可以用 RACI 表或工单流程指定 owner、执行者和 reviewer，但表格本身不构成审批。验收时要能从一个发布版本找到真实运行日志，再从一个异常请求找到负责人与处理证据。
 
----
+## 11. 回归出现后按证据排查
 
-## 19. 从数据变更到模型发布：六个必须分开的判断
+回到开头的问题：新模型数学更好，普通流程问答却更容易拒绝。不要先把所有责任归给“新安全数据”。按顺序固定并比较：
 
-当一个数据版本准备进入训练或发布流程时，工程团队最容易犯的错误，是把“文件存在”“样本可读”“训练跑通”和“可以对外负责”当成同一个判断。本章前面的对象和指标，最终要落到几个互相独立的决策边界上。它们之间有先后关系，但不能互相替代。
+1. **确认模型和评测。** 新旧 checkpoint、提示词、策略、评测集和样本分母是否一致？
+2. **比较运行引用。** 新旧运行用了哪些数据快照、tokenizer、采样配置和处理器版本？
+3. **定位变更对象。** 哪些来源、新字段、标签或规则首次出现在新版？
+4. **检查切片。** 拒答上升集中在哪些语言、用户意图、来源或处理状态？正常请求与风险请求分开看。
+5. **抽查真实记录。** 查看新增样本是否把“应澄清”标成“应拒绝”，或把缺失状态默认成风险标签。
+6. **做小范围可回退的对照。** 固定训练和评测条件，只改变最可疑的数据或规则。
+7. **保留有限结论。** 如果证据只支持“新版某切片与拒答回归同时出现”，就先报告相关线索；受控对照和复验后再扩大因果表述。
 
-### 19.1 版本边界：我们到底在使用什么？
+若证据表明是标签或过滤器问题，修复后创建新数据版本，重跑同一评估切片，并验证数学收益、安全边界和正常问答护栏。不能把旧版本原地覆盖，否则历史模型行为将无法回放。
 
-版本边界首先要回答的是对象身份，而不是时间。`data-v2026-06-06.1` 这样的名字只能帮助人阅读，真正决定身份的是 manifest、shard checksum、schema、处理代码和配置的组合。只要其中任意一项改变，就要判断这是同一版本的修订，还是一个新的版本对象。对已经参与训练的快照，最稳妥的做法是保持不可变，修正问题时创建新版本并记录 parent version。
+## 12. 常见失误与修复顺序
 
-例如，团队把一个 shard 里的十万条文本重新排序，样本集合没有变化，许多任务的结果可能看起来不受影响；但如果 sampler 依赖全局顺序、随机种子没有固定，训练批次和梯度累积就可能改变。反过来，只有文件名改变而内容、处理配置和 manifest 都未改变，通常只是仓库命名变化，不应制造虚假的数据差异。版本审查因此要同时看内容 hash 和语义元数据，不能只看目录时间戳。
+| 失误 | 为什么会出问题 | 先做什么 |
+| --- | --- | --- |
+| 训练记录只存 `latest` | 别名以后指向别的数据 | 保存解析后的固定快照 ID 和摘要 |
+| 只 hash 文件，不记录处理器 | 看得见结果身份，看不见生成规则 | 版本化处理代码、配置和 schema |
+| 有血缘图但从未抽样核实 | 完整记录也可能记录了错误事实 | 抽取真实对象做正向/反向查询 |
+| 缺失授权默认成通过 | 未知状态被伪装成已批准 | 显式保留 `unknown` 并按门禁处理 |
+| 删除当前目录后就关工单 | shard、缓存、索引和旧运行仍可能引用对象 | 按影响清单回放，保留未决状态 |
+| 权限字段写了但入口不检查 | 元数据只是声明，未形成控制 | 对读取、查询、导出做正反向访问检查 |
+| 只报总体覆盖率 | 高风险分桶里的缺口被平均数遮住 | 公开分母、分层数据和未解决对象 |
+| 文档承诺高于证据 | 外部读者会把目标误当成已实现 | 为每项声明绑定版本和实际结果 |
 
-### 19.2 血缘边界：一个结果能否回到来源？
+资源有限时，先固定快照和训练引用，再阻止未知/不合格来源继续流入，随后补齐高风险对象血缘和删除回放，最后完善文档自动化。这个顺序先减少未来扩散，再修复历史可见性；不要先写一份完整卡片，却让底层数据仍然无法定位。
 
-版本告诉我们“使用了哪一个快照”，lineage 告诉我们“快照中的对象是怎样形成的”。从训练样本向前追溯时，至少应能找到原始对象、采集或导入动作、每个改变内容或标签的处理步骤，以及最终进入的 shard 和数据版本；从一个来源向后追踪时，则要能列出它影响过哪些版本、训练运行和发布模型。两条方向都只记录一半，排查问题时仍然会断链。
+## 13. 面试时怎样讲清楚
 
-血缘完整不等于处理正确。一个错误的 PII 分类器也可以留下完整的执行记录，一个错误的 license 映射也可以拥有漂亮的图。审计要抽取样本检查“记录的动作”和“样本的实际状态”是否相符，并把处理器版本、输入 hash、输出 hash 和运行时间放在同一条事件中。这样才能区分“没有记录”与“记录了错误事实”这两类完全不同的问题。
+面试官问：“用户要求删除一批训练数据，你们怎么处理？如何证明模型版本用了哪些数据？”可以按这个顺序回答：
 
-### 19.3 删除边界：缺席、隔离和完成不是一回事
+1. **固定对象。** 给请求和训练运行分配稳定 ID；训练引用不可变数据快照，而不是 `latest`。
+2. **追踪范围。** 用 manifest 和 lineage 找到来源、样本、shard、索引、缓存和历史运行，并报告未命中或未知对象。
+3. **阻止新使用。** 先从新快照、索引和导出路径隔离，记录生效时间和规则版本。
+4. **回放派生对象。** 重建或处理受影响对象，核对数量、状态和异常；历史模型是否要重训或采取其他措施，交给适用责任人判断。
+5. **复查和交付。** 对账日志、抽样核对、更新版本说明，区分已经完成与仍未决的内容。
+6. **说明边界和成本。** 快照能证明训练引用，血缘质量取决于覆盖和事件正确性；逐条追踪、长期存储、重建索引和重新训练都有成本，需要按风险选粒度。
 
-删除请求通常包含三个阶段。第一阶段是定位：把请求中的来源、对象标识、用户标识或权利凭据映射到内部对象。第二阶段是隔离：阻止命中的对象继续进入新的训练快照、索引、缓存或导出任务。第三阶段才是完成：在适用的存储层和派生对象上执行约定的删除或不可用化动作，并留下可审计的结果。请求没有命中对象时，系统应该报告“目标未解析”，而不是把空列表当成成功。
+这种回答能让面试官继续追问具体 ID、查询、分母、回放失败和责任交接。重点不是承诺“系统里有治理”，而是展示怎样从一个问题走到可核验的证据和有限结论。
 
-已经训练过的模型还要单独处理。数据从训练集删除，并不自动证明模型参数中不再包含相关影响；是否需要重训、继续训练、遗忘处理或仅限制未来使用，取决于数据类型、模型用途、适用法律和组织承诺。工程系统能做的是提供影响范围：命中的版本、shard、索引、缓存、训练运行和发布物。法律结论和具体补救措施必须由有权限的合规与产品责任人结合实际场景判断，本章不把一种工程实现写成普遍法律答案。
+## 14. 资料与证据边界
 
-### 19.4 权限边界：谁可以在什么目的下看到什么？
+本章依据的资料各自承担有限角色：
 
-权限不是一个目录读写位，而是主体、对象、动作、目的和时间的组合。一个训练工程师可能被允许读取经过脱敏的 shard，却不能读取原始用户记录；一个审计人员可能可以查看 lineage 和 hash，却不应获得不必要的正文；一个研究人员可以运行聚合统计，却不能把 benchmark 原文导出到训练目录。授权记录若只写“某人有数据权限”，后续无法判断权限是否超出目的。
+- [Croissant 1.1](https://docs.mlcommons.org/croissant/docs/croissant-spec-1.1.html)：机器可读数据集元数据与来源/使用条件表示。
+- [W3C PROV Overview](https://www.w3.org/TR/prov-overview/)：实体、活动和参与者等来源描述概念。
+- [OpenLineage Object Model](https://openlineage.io/docs/spec/object-model/)：Job、Run、Dataset 和流水线事件的表示方式。
+- [Datasheets for Datasets](https://arxiv.org/abs/1803.09010)：数据集说明框架。
+- [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993)：模型用途、评估与限制的报告框架。
+- [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework)：自愿风险管理框架；页面状态会更新。
+- [GDPR Article 17](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/)：删除权法律原文入口，适用条件和例外需由责任人判断。
 
-最小权限还需要和可用性一起设计。过度收紧的权限会推动团队复制数据、使用个人目录或绕开正式流程，反而扩大不可审计的副本。较好的做法是提供有期限、可撤回、带用途和导出限制的访问方式，并让访问日志能关联到数据版本和工单。对评测集尤其要把“可评估”与“可训练”分开，避免评估集因为方便读取而被无意混入数据混合物。
+这些来源说明标准、研究框架、文档建议或法律文本如何表达问题，不证明某个本地数据版本已经合规、完整或正确。工程门禁仍要靠实际对象、运行日志、抽样复核和责任人的决定支撑。更多来源核对记录见[本章研究证据](../../research/dataset-versioning-governance-operational-evidence-2026-12-01.md)。
 
-### 19.5 文档边界：事实、解释和承诺必须分层
+## 15. 结语：治理让训练输入可以被追问
 
-datasheet、dataset card 和 model card 不是同一份文档的不同标题。数据集说明书主要描述数据的动机、组成、采集、处理、限制和维护方式；模型卡要说明模型的用途、评测、已知风险和不适用场景；训练运行记录则负责固定某一次实验实际使用的版本和配置。它们可以互相引用，但不能用模型卡里的概括性描述替代样本级或版本级证据。
+数据版本固定一次训练的输入；manifest 说明快照由什么组成；lineage 解释这些对象怎样产生；权限和审计说明谁在什么条件下使用；删除流程说明变更如何传播；数据集说明书、模型卡和运行记录把事实交给接手的人。
 
-写文档时还要区分三种句子。事实句应能回到 manifest、日志或评测结果，例如“该版本包含三个 shard”；解释句说明为什么采用某个过滤规则；承诺句说明未来如何处理删除、更新或限制。承诺句不能因为当前版本有一个字段就被写成已经实现的能力。示例中的 `deletion_policy` 缺失，意味着发布材料没有足够事实支撑该段说明，应先补记录、完成责任人确认，再决定如何对外表述。
+这些机制不会自动让数据变好，也不会自动消除模型中已经学到的影响。它们让团队能够说清：我们确切知道什么、证据覆盖到哪里、有哪些未决对象、谁负责下一步，以及什么条件会改变当前结论。对于工程团队和面试官，这就是数据治理最有用的交付。
 
-### 19.6 复现边界：复现什么，允许多大差异？
-
-“可复现”需要先定义目标。严格复现要求同一数据、代码、依赖、随机性和硬件路径下得到可比较的训练轨迹；工程复现可能只要求在固定数据版本和代码版本上重跑，指标落在容许区间；科学复现则更关注结论是否在合理扰动下仍成立。没有这个定义，团队很容易把一次成功重跑误报成完全复现。
-
-可以把一次训练运行写成引用集合：模型代码 commit、tokenizer、数据版本、mixture、随机种子、超参数、评测集、checkpoint、容器和依赖版本。发生差异时，先比较这些引用，再判断是数据差异、实现差异还是非确定性。版本、血缘、权限、删除和文档都服务于这个边界，但任何一个单独完善的组件都不能替代完整的运行记录。
-
----
-
-## 20. 治理失败模式与修复顺序
-
-治理系统通常不是一次性建成的。更常见的情况是：训练已经运行了几轮，团队才发现来源、权限或删除记录不完整。此时最危险的做法是继续添加更多表格和审批，把没有证据的字段填成“已完成”。修复顺序应该由影响范围和不可逆程度决定。
-
-第一类失败是身份不稳定。数据目录被原地覆盖，manifest 没有 hash，训练日志只留下一个路径。修复时先冻结当前目录并制作一次带时间、内容摘要和负责人确认的取证快照；不能把今天读到的文件直接宣称为历史版本。随后把后续流水线改为新版本写入，并让训练入口只接受 manifest 引用。
-
-第二类失败是血缘断裂。样本有 `source_id`，但没有记录解析器、过滤器或去重聚类；或者 shard 有清单，样本级记录却无法关联。修复重点不是先画一张漂亮的图，而是选择一条端到端路径建立最小闭环：原始对象 hash、处理事件、输出对象 hash、版本和训练运行全部可互相引用。对历史数据无法补出的部分要标记为未知，并在评估和发布文档中说明覆盖范围。
-
-第三类失败是资格和权限混用。团队把“能读到”当成“可以训练”，把“公开可见”当成“没有授权限制”，把脱敏副本和原始副本放在同一访问边界。修复时要先定义数据分类和允许动作，再回收超范围权限；同时提供能完成工作的脱敏视图和聚合接口，避免权限修复把用户推向不可记录的副本。
-
-第四类失败是删除只覆盖主存储。旧版本、对象存储版本、缓存、索引和导出文件仍然存在，系统却只把当前目录中的文件删除。修复应先建立影响清单，按“定位、隔离、派生对象、训练运行、发布物”的顺序回放，并为每一步记录状态。无法处理的对象不能静默跳过，要进入例外队列，由责任人决定后续动作。
-
-第五类失败是文档滞后。datasheet 和 model card 在发布前临时拼接，导致“训练数据概述”“删除策略”“适用边界”等句子没有对应证据。修复顺序是先让文档字段引用版本级统计和工单，再让发布流程检查引用是否存在；文档检查发现的是事实缺口，不应靠改措辞来掩盖。
-
-第六类失败是只报一个分数。`lineage_coverage=0.98` 可能很高，但剩下的 2% 恰好是高风险来源；访问阻断率也可能因为所有请求都被拒绝而看起来很好。修复时保留分母、分层统计、例外样本和风险权重，至少分别观察覆盖、正确性、时延和未解决对象。指标是定位工具，不是把责任判断自动化的替代品。
-
-在资源有限时，可以按以下顺序推进：先冻结并识别版本，再保证高风险数据不会继续流入，接着补齐 lineage 和删除影响范围，然后恢复权限与审计的关联，最后把文档、训练入口和发布流程接上。这个顺序的理由是先保护未来状态，再处理历史证据；若直接从文档开始，写出来的结论仍然没有可靠的底层对象支撑。
-
----
-
-## 21. 从数据变更到模型发布的可回放闭环
-
-把本章内容串起来，可以得到一条可回放的发布链路。新来源先登记并保存授权、敏感度和采集时间；原始对象进入不可变存储后生成 hash；解析、清洗、PII 扫描、质量评估、去重和污染检测各自产生处理事件；这些事件共同构成样本 lineage；经过资格判断的对象写入新的 shard 和 manifest；训练运行引用 manifest、pipeline、tokenizer、mixture、评测集和环境；最后，model card 引用训练事实、评测结果和限制，发布记录保存对应的模型版本。
-
-这条链路的关键不是步骤数量，而是每个步骤都留下能被下一步引用的对象。来源登记没有对象身份，后面就无法做删除映射；处理事件没有输入输出 hash，无法判断结果是否被替换；manifest 没有 schema 和统计，训练日志无法解释数据构成；发布文档没有运行引用，模型卡里的概述就无法回到实际训练。系统设计时应把这些关系当作数据结构，而不是只写在 wiki 里的流程图。
-
-当发生新的删除请求时，闭环应该支持一次受控回放：根据请求找到对象和受影响版本，阻止它进入新快照，重新生成受影响的 manifest 和统计，标记哪些训练运行和派生索引受到影响，再由责任人决定是否重训或采用其他模型层面的措施。回放的产物不仅是“删掉了某个文件”，还应包含命中的对象数量、未解析请求、处理时间、例外原因和新的版本引用。这样下一次审计才能判断动作是否覆盖了真实影响范围。
-
-例如，假设请求命中 3 个样本，lineage 映射到 2 个 shard、1 个向量索引和 1 个缓存；新版本必须先排除 3 个样本，再重建两个 shard 并更新对应统计。若旧训练运行 `run-7` 仍引用父版本，它仍是受影响历史运行，不能因为新版本已排除样本就改写旧记录。审计清单可以逐项核对 `3 个样本 → 2 个 shard → 1 个索引 + 1 个缓存 → 1 个旧运行`；任何一个对象未回放或无法定位，都留在未闭合状态并交给负责人处理。
-
-若检索只找到了 2 个样本，第三个目标应进入“部分命中/待解析”队列，不能按已找到的对象数把请求缩小为 2 个。每个阶段分别记录发现数、完成数、异常数和时间戳；只有预先定义的目标范围都被覆盖，且例外已由负责人判定后，才允许把请求标成闭合。这样能让超时、部分回放和真实完成在审计报表里保持可区分。
-
-当模型行为出现回归时，闭环也应该反向工作。先比较模型运行引用的数据版本和前一版本的 manifest，再沿 lineage 找到新增、删除或规则改变的来源，按语言、领域、风险和采样桶切分评测，最后把结论写回数据版本和 model card。若只在模型层面盲目调学习率，可能把一个数据治理问题变成更难解释的训练变化。
-
-工程上可以把一次可回放运行概括为：
-
-~~~text
-source snapshot
-  -> processing events
-  -> sample lineage
-  -> immutable dataset version
-  -> training run
-  -> evaluation evidence
-  -> model documentation
-  -> release record
-~~~
-
-其中每个箭头都应能通过 ID、hash、版本或工单回到前一个对象。回放不要求所有环境永远完全相同，但必须清楚记录哪些部分可以严格重现、哪些部分只能在指标范围内复现、哪些历史信息已经不可获得。治理的成熟度，最终体现在面对变更、删除和回归时，系统能否给出有证据的影响范围和下一步动作。
-
-## 22. 资料与证据边界
-
-本章使用的资料承担不同角色，不能把它们混写成同一种权威。Gebru 等人的 Datasheets for Datasets 是数据集文档化的研究框架，强调动机、组成、采集、处理、用途和限制；Mitchell 等人的 Model Cards for Model Reporting 是模型发布文档框架，强调模型用途、评估、限制和风险。它们回答“应该说明哪些问题”，不替代组织对具体数据的事实核验。
-
-W3C PROV 提供描述实体、活动和责任主体之间关系的通用血缘模型，适合作为 lineage 语义参考；Croissant 1.1 可以用 PROV-O 在数据集、文件、记录集或字段层表达机器可读 provenance，也提供使用条件的表示入口。DVC 和 OpenLineage 的官方文档则更接近工程实现，分别帮助理解数据/实验版本管理和跨系统运行事件。它们能说明一种格式或工具如何表示、建模或传递信息，但不能自动证明元数据正确、授权已确认、访问策略已执行或删除义务已履行。
-
-Hugging Face Dataset Cards 体现了开放数据集常见的说明字段和发布习惯，NIST AI RMF 提供风险管理的组织化语言。两者适合帮助团队设计文档和风险流程，但仍需结合数据来源、使用目的、主体关系和产品部署环境判断。公开平台上的卡片是发布者提供的声明，阅读时要区分“作者自述”“可验证的统计”“独立评测”和“法律结论”。
-
-GDPR Article 17 常被称为删除权的法律资料入口，但它包含适用范围、例外、责任主体和具体情境判断，不能从条文标题直接推出所有模型都必须采取同一种技术措施。本章只借它说明“删除请求需要被识别、处理和留证”的治理问题；实际项目应由适用法域中的专业人员判断义务、期限、例外和模型层面的补救方式。
-
-因此，资料审查至少要记录四件事：来源是研究论文、标准、工具文档还是法律原文；资料描述的是概念、接口、推荐做法还是强制义务；结论是否有版本和适用范围；当前项目是否有自己的实测证据。工程文档中可以写“依据某资料设计了字段”，但不能写成“该资料证明当前数据合法”或“某工具自动完成了删除”。
-
-### 22.1 资料入口
-
-下面的入口用于继续核对原始定义和版本变化：
-
-1. [Datasheets for Datasets](https://arxiv.org/abs/1803.09010) 和 [Model Cards for Model Reporting](https://arxiv.org/abs/1810.03993)：研究论文，分别对应数据集说明和模型报告框架。
-2. [Croissant 1.1 规范](https://docs.mlcommons.org/croissant/docs/croissant-spec-1.1.html)：机器可读数据集元数据规范；其 provenance 与 usage-condition 表示能力不等于内容核验或策略强制执行。
-3. [W3C PROV Overview](https://www.w3.org/TR/prov-overview/)：标准族概览，用于理解实体、活动和责任主体之间的 provenance 关系。
-4. [DVC User Guide](https://doc.dvc.org/user-guide) 与 [OpenLineage Core Specification](https://openlineage.io/docs/spec/object-model/)：工程工具文档，用于对照数据/实验版本和跨系统运行事件的实现方式。
-5. [Hugging Face Dataset Cards](https://huggingface.co/docs/hub/datasets-cards)：开放数据集发布文档的字段和维护方式示例。
-6. [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)：自愿使用的风险管理框架，不是某个项目的自动合规证明。
-7. [GDPR Article 17](https://eur-lex.europa.eu/eli/reg/2016/679/art_17/oj)：法律原文入口，具体适用范围、例外和补救措施仍需结合实际法域判断。
-
-阅读这些入口时，应优先查看原论文、标准原文和官方文档的发布日期与版本；第三方文章适合帮助定位问题，但不应单独支撑本章关于工具能力、法律义务或项目事实的确定结论。
-
-## 23. 结语
-
-数据版本化解决的是对象身份，lineage 解决的是过程和来源，manifest 解决的是快照组成，权限和审计解决的是谁在什么条件下使用，删除机制解决的是变更如何传播，datasheet 和 model card 解决的是事实如何被解释和交付。它们共同构成训练系统的可追溯基础。
-
-真正成熟的数据治理并不是把所有不确定性伪装成一个“通过”标记，而是在证据不足时明确说出缺什么、影响谁、下一步如何处理。一个版本可以适合内部探索，却还不适合对外发布；一个样本可以满足质量条件，却没有足够授权证据；一次删除可以已经阻止未来流入，却仍需要评估旧版本和训练运行。这些状态都应该被保留下来。
-
-当每一次训练都能引用不可变快照，每个关键样本都能追到来源和处理动作，每个高风险访问都有目的和日志，每次删除都有影响范围和处理记录，模型发布才不再是一次无法解释的打包动作。数据工程由此从“把数据喂给模型”变成一套能够复查、修复和持续负责的系统。
-
-面试回答可以按一条清楚的顺序展开：先说本次要追溯的训练运行和数据快照，再说明如何用 manifest、处理版本和 lineage 固定输入；接着讲如何检查授权、访问日志、删除请求和分层指标；最后补充一个缺口出现时的隔离、回放、负责人和发布决策。这样既能讲清机制，也能让面试官追问验证证据、失败边界和处理成本。
+交接给下一章时，带上固定快照、manifest、处理事件、训练引用、评估分母、删除状态和未决事项。第十二章将用同一条链路把数据契约、流水线、模型回归诊断和发布回滚接起来。

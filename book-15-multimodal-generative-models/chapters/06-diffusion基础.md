@@ -44,19 +44,30 @@ Diffusion 是一类把生成问题改写成“沿着一条随机路径逐步还�
 | Flow Matching 与 Rectified Flow 论文 | 前者作为选定概率路径的向量场回归框架；后者作为具体 ODE/轨迹整流路线 | 两者是同义词，或任一路线保证一步生成 |
 | Latent Diffusion 论文 | 在压缩表示空间扩散的路线 | 任意 VAE 压缩都不损伤语义 |
 | DiT 论文 | Transformer 作为 denoiser 的结构实验 | U-Net 在所有尺度都应被替换 |
-| Diffusers v0.35.1 scheduler 文档 | 固定版本的 scheduler API 与参数语义 | API 默认值就是科学结论或兼容性保证 |
+| Diffusers v0.42.1 scheduler 文档 | 固定版本的 scheduler API、配置复用与兼容性提醒 | `from_config` 会让任意 scheduler 自动适配任意 checkpoint |
 | 本章 demo | 小向量上的公式和算术 | 真实图片质量、审美、文本遵循或安全 |
 
 论文结论必须绑定论文中的模型、数据、训练预算和评估协议。官方文档可以说明接口如何工作，却不能替目标设备上的吞吐、峰值显存和图像质量测量。
 
 ### 0.3 小白先建立一张地图
 
-可以先把 diffusion 想成四个角色：
+先用一个数值坐标跟踪整条路径。它不是一张真实图片，只是把高维图像中的一个坐标单独拿出来算：干净值设为 `x_0=2`，某个时间步的累计信号系数为 `bar_alpha_t=0.81`，所以信号缩放为 `0.9`、噪声缩放约为 `0.4359`。若这次抽到的噪声是 `epsilon=0.5`，训练样本中的带噪值约为 `x_t=2.0179`。
 
-- 数据点 x0：希望最后生成的清晰样本；
-- 噪声 xt：在某个时间步看到的中间状态；
-- denoiser：根据 xt、时间步和条件，估计下一步该往哪里走；
-- scheduler：决定每一步走多大、是否保留随机性。
+训练时，数据管线同时知道干净值和刚抽到的噪声，因此能把 `x_t` 构造出来，并要求网络预测噪声或其他等价目标。生成时没有干净值，也没有当初构造 `x_t` 的真实噪声；网络只能根据当前状态、时间步和条件给出估计，再由 scheduler 把状态推进到下一步。
+
+| 阶段 | 手里有什么 | 网络做什么 | 工程上先查什么 |
+| --- | --- | --- | --- |
+| 训练 | 干净样本、随机时间步、构造噪声和条件 | 从带噪样本预测指定目标，并与已知目标比较 | schedule、prediction type、loss 和归一化是否一致 |
+| 生成 | 当前噪声状态、时间步和条件 | 预测去噪所需的信息 | 初始噪声、时间网格、模型输出解释和 scheduler 是否匹配 |
+
+把整张图像看成许多坐标组成的向量，就能把这个小算例推广到图片或 latent。它只帮助看清每个数从哪里来，不表示实际模型是逐像素独立去噪。
+
+可以据此认识四个角色：
+
+- `x_0`：训练时的干净样本；
+- `x_t`：按 schedule 加噪后，时间步 `t` 的中间状态；
+- denoiser：根据 `x_t`、时间步和条件，预测训练时约定的参数化目标；
+- scheduler：把模型输出、当前状态和时间网格组合成下一状态，并决定是否加回随机项。
 
 专家还要补充五个维度：
 
@@ -76,15 +87,15 @@ Diffusion 是一类把生成问题改写成“沿着一条随机路径逐步还�
 
 ### 1.1 生成的目标是分布而不是复制
 
-设数据样本为 x，真实数据分布为 p_data(x)。生成模型希望构造一个可采样的分布 p_theta(x)，使它在结构、语义和统计特征上接近 p_data。
+给同一个提示词生成多张图，合理结果可能在颜色、构图和细节上不同。系统的目标不是找回唯一一张“原图”，而是让可采样的结果在目标任务需要的结构、语义和统计特征上接近训练数据所代表的分布。设样本为 $x$、真实数据分布为 $p_{\mathrm{data}}(x)$，模型构造的可采样分布记为 $p_\theta(x)$。
 
-无条件生成可以写成：
+没有额外条件时，生成过程从模型分布中取样：
 
 ~~~math
 x\sim p_\theta(x).
 ~~~
 
-文本到图像生成则是条件分布：
+文本到图像则把提示词或其他条件 $c$ 纳入分布：
 
 ~~~math
 x\sim p_\theta(x\mid c),
@@ -131,13 +142,15 @@ GAN 让生成器直接产生样本，并通过判别器提供对抗反馈。VAE 
 
 ### 2.1 一步加噪的定义
 
-令 x0 为干净样本，时间步 t 从 1 到 T。DDPM 使用一组噪声方差 beta_t，通常满足：
+先看一个坐标的一步更新：当前值是 `x_{t-1}=2`，取 `beta_t=0.1`，这一步保留系数 `alpha_t=0.9`，抽到的噪声为 `epsilon_t=0.5`。更新后约为 `1.8974+0.1581=2.0555`。前一项是缩小后的旧值，后一项是新注入的随机扰动；整张图像会对每个坐标执行同一类更新。
+
+一般地，`x_0` 表示干净样本，时间步 `t` 从 1 到 `T`。DDPM 给每一步设定噪声方差 `beta_t`，要求它是 0 和 1 之间的数：
 
 ~~~math
 0<\beta_t<1.
 ~~~
 
-定义保留信号的比例：
+剩下的信号系数记为 `alpha_t=1-beta_t`。注意真正乘到样本上的系数是平方根；`beta_t` 是噪声方差，乘到随机噪声上的系数也要开平方：
 
 ~~~math
 \alpha_t=1-\beta_t.
@@ -168,13 +181,25 @@ x_t
 \epsilon_t\sim\mathcal{N}(0,I).
 ~~~
 
-这里 I 是与样本维度匹配的单位矩阵。alpha_t 越接近 1，当前一步保留的信号越多；beta_t 越大，当前一步加入的噪声越多。
+这里 `I` 是与样本维度匹配的单位矩阵。`alpha_t` 越接近 1，当前一步保留的信号越多；`beta_t` 越大，当前一步加入噪声的方差越大。这个高斯写法和上面的采样式表达的是同一件事。
 
 本节默认时间步是整数 $t\in\{1,\ldots,T\}$，并要求每个 $\beta_t$ 都是有限实数且满足 $0<\beta_t<1$。如果 $\beta_t=0$，这一步没有注入噪声；如果 $\beta_t\geq1$，$\alpha_t$ 不再是合法的正信号系数。实际系统还要检查 schedule 生成的 $\bar{\alpha}_t$ 是否保持在 $(0,1)$，因为后面的 $s_t=\sqrt{1-\bar{\alpha}_t}$ 和 $\hat{x}_0$ 都依赖这些定义域。
 
 ### 2.2 累积信号比例
 
-定义累计乘积：
+连续做两步时，如果每一步的 `alpha` 都是 `0.9`，旧信号的方差比例会累积为 `0.9×0.9=0.81`。因此两步之后的信号缩放是 `0.9`，合并后的噪声缩放约为 `sqrt(0.19)=0.4359`。把上一节的 `x_0=2` 和等效噪声 `epsilon=0.5` 代入，得到 `x_t≈2.0179`。这里的等效噪声是合并多次随机扰动后的一个高斯变量，不要求训练代码逐步生成中间状态。
+
+这个合并关系可以从两步展开看清。先把第二步中的 `x_1` 替换成第一步的表达式：
+
+~~~math
+x_1=\sqrt{\alpha_1}x_0+\sqrt{\beta_1}\epsilon_1,
+\qquad
+x_2=\sqrt{\alpha_2}x_1+\sqrt{\beta_2}\epsilon_2.
+~~~
+
+替换后，旧信号项的系数变成 `sqrt(alpha_1 alpha_2)`；两个独立噪声项仍是高斯，它们的方差相加为 `alpha_2 beta_1+beta_2=1-alpha_1 alpha_2`。所以两步噪声可以等价写成一个标准高斯变量乘 `sqrt(1-alpha_1 alpha_2)`。更多步重复这个关系，就得到下面的累计乘积和闭式分布。
+
+一般地，把从第 1 步到第 `t` 步的信号系数连乘，记为 `bar_alpha_t`：
 
 ~~~math
 \bar{\alpha}_t
@@ -182,9 +207,9 @@ x_t
 \prod_{s=1}^{t}\alpha_s.
 ~~~
 
-它表示从第 1 步到第 t 步累积保留下来的信号比例。随着 t 增大，通常有 bar alpha_t 逐步下降。
+它表示从第 1 步到第 `t` 步累积保留的信号方差比例。若每一步都加入正噪声，`bar_alpha_t` 通常随 `t` 增大而下降。
 
-将每一步的高斯变换合并，可以得到闭式边缘分布；这是 DDPM 论文用来直接构造训练状态的关系之一（[Ho et al., DDPM v2](https://arxiv.org/abs/2006.11239v2)）：
+将每一步的高斯变换合并后，任意时间步都能从 `x_0` 一次构造，不必顺序模拟每一步。DDPM 论文使用的闭式分布为（[Ho et al., DDPM v2](https://arxiv.org/abs/2006.11239v2)）：
 
 ~~~math
 q(x_t\mid x_0)
@@ -213,7 +238,7 @@ x_t
 
 ### 2.3 信号、噪声与 SNR
 
-令：
+沿用 `bar_alpha_t=0.81` 的例子，信号方差比例是 `0.81`，噪声方差比例是 `0.19`；若数据坐标也按单位方差归一化，二者之比约为 `4.263`。这个比值适合描述某个 schedule 的噪声强度，不是图片质量分数。一般先记下两项缩放：
 
 ~~~math
 a_t=\sqrt{\bar{\alpha}_t},
@@ -227,7 +252,7 @@ s_t=\sqrt{1-\bar{\alpha}_t}.
 x_t=a_t x_0+s_t\epsilon.
 ~~~
 
-若每个数据坐标的方差为 `σ_data²`，且它与单位方差噪声独立，则该坐标的信号方差与噪声方差之比为：
+若每个数据坐标的方差为 `sigma_data^2`，并假设它与单位方差噪声独立，信号方差与噪声方差之比（SNR）为：
 
 ~~~math
 \mathrm{SNR}(t)
@@ -236,7 +261,7 @@ x_t=a_t x_0+s_t\epsilon.
 {1-\bar{\alpha}_t}
 ~~~
 
-常见的简化公式 `bar_alpha_t/(1-bar_alpha_t)` 还假设数据坐标已归一化到单位方差；此时也等于 `a_t²/s_t²`。例如 `bar_alpha_t=0.81` 且 `σ_data²=1` 时，`SNR=0.81/0.19≈4.263`。早期时间步 SNR 较高，`x_t` 的方差中信号占比更高；晚期时间步更接近噪声。SNR 描述的是给定 schedule 和数据尺度下的方差比，不是图像质量分数，也不能单独说明模型在该时间步预测得好不好。
+若数据已归一化到单位方差，上式可简化为 `bar_alpha_t/(1-bar_alpha_t)`，也就是 `a_t^2/s_t^2`。早期时间步通常 SNR 较高，`x_t` 中的信号方差占比更高；晚期时间步则更接近噪声。SNR 描述的是给定 schedule 和数据尺度下的方差比，不能单独说明模型在该时间步预测得好不好。
 
 ### 2.4 时间表的选择
 
@@ -254,11 +279,11 @@ beta schedule 决定了训练样本在不同时间步的难度。常见设计包
 
 还要检查训练末端和生成起点是否一致。训练时若终端 `bar_alpha_T` 仍大于零，末步样本里就还含有一部分数据；生成却常从纯高斯噪声开始。Lin 等人对其分析的常见 schedule 报告了这种非零终端 SNR，并在 Stable Diffusion 2.1 的特定配置中给出 `sqrt(bar_alpha_T)=0.068265`，对应 `x_T≈0.068265x_0+0.997667ε`；这个数值绑定论文所检查的配置，不是所有 checkpoint 的常数（[Lin et al., v4](https://arxiv.org/abs/2305.08891v4)）。
 
-这类边界错配可以造成可观测偏差。论文提出把 schedule 调整为零终端 SNR、采用 `v` prediction、从最后时间步开始采样，并在其设置中使用 CFG rescale；这些做法要与 checkpoint 的训练目标和采样约定一起核对，不能只在推理时任意改一个 beta 数组。若精确设 `bar_alpha_T=0`，后文 `x_0` 对 `ε` 预测的反解式会除以零，因此端点还必须由匹配的输出参数化和 solver 明确定义。
+这类边界错配可以造成可观测偏差。论文提出把 schedule 调整为零终端 SNR、采用 `v` prediction、从最后时间步开始采样，并在其设置中使用 CFG rescale；这些做法要与 checkpoint 的训练目标和采样约定一起核对，不能只在推理时任意改一个 beta 数组。Diffusers v0.42.1 的文档也把零终端 SNR 重缩放与 `v_prediction`、末端 timestep spacing 等配置放在一起说明；这是特定实现的配置路径，仍要先核对目标 checkpoint 的训练契约（[Diffusers v0.42.1 scheduler 文档](https://huggingface.co/docs/diffusers/v0.42.1/using-diffusers/schedulers)）。若精确设 `bar_alpha_T=0`，后文 `x_0` 对 `ε` 预测的反解式会除以零，因此端点还必须由匹配的输出参数化和 solver 明确定义。
 
 ### 2.5 一个标量直觉例子
 
-假设某个时间步 bar alpha_t=0.81，则：
+当 `bar_alpha_t=0.81` 时，`x_0=2`、等效噪声为 `0.5` 会得到 `x_t≈2.0179`，它仍靠近干净值；当 `bar_alpha_t` 降到 `0.01`，信号缩放只剩 `0.1`，噪声缩放约为 `0.995`，同样的坐标和噪声会变成约 `0.6975`，结果主要受噪声影响。一般地，这两个缩放分别是：
 
 ~~~math
 a_t=\sqrt{0.81}=0.9,
@@ -266,22 +291,13 @@ a_t=\sqrt{0.81}=0.9,
 s_t=\sqrt{0.19}\approx0.4359.
 ~~~
 
-如果某个标量 x0=2，抽到的噪声 epsilon=0.5，则：
-
-~~~math
-x_t
-=
-0.9\times2+0.4359\times0.5
-\approx2.01795.
-~~~
-
-这里 xt 仍然靠近 x0，是因为该时间步的信号系数较大。若 bar alpha_t 降到 0.01，则信号系数只有 0.1，噪声项的系数约为 0.995，xt 的随机性会明显增强。
+一个更实用的读法是：`bar_alpha_t` 控制还剩多少数据方差，`1-bar_alpha_t` 控制加入多少噪声方差。两者相加为 1，但这不意味着每个具体坐标上的信号值和噪声值相加后固定为 1。
 
 ## 3. 训练目标与参数化
 
 ### 3.1 epsilon prediction
 
-最常见的入门目标是让网络预测 forward 时采样的 epsilon：
+回到 `x_0=2` 的坐标例子：数据管线用真实噪声 `epsilon=0.5` 构造了 `x_t≈2.0179`。如果 denoiser 预测 `0.45`，这个坐标上的平方误差就是 `(0.5-0.45)^2=0.0025`。对图像向量里的许多坐标和训练样本重复这一比较，就得到常见的噪声预测目标：
 
 ~~~math
 \mathcal{L}_{\epsilon}
@@ -310,7 +326,7 @@ DDPM 论文使用这一简化噪声目标作为重要训练选择，同时说明
 
 ### 3.2 从 epsilon 预测恢复 x0
 
-由 xt=a_t x0+s_t epsilon，可以解出：
+使用同一个带噪坐标，`a_t=0.9`、`s_t≈0.4359`、`x_t≈2.0179`。若模型给出的噪声估计是 `0.45`，反推出的干净值约为 `2.0242`；若估计恰好是 `0.5`，则能还原 `x_0=2`。这说明噪声估计误差会传到干净样本估计。因为 `x_t=a_t x_0+s_t epsilon`，直接解出 `x_0` 得：
 
 ~~~math
 \hat{x}_0
@@ -319,26 +335,13 @@ DDPM 论文使用这一简化噪声目标作为重要训练选择，同时说明
 {a_t}.
 ~~~
 
-展开原符号就是：
-
-~~~math
-\hat{x}_0
-=
-\frac{
-x_t-\sqrt{1-\bar{\alpha}_t}\,
-\epsilon_\theta(x_t,t,c)
-}{
-\sqrt{\bar{\alpha}_t}
-}.
-~~~
-
 当 bar alpha_t 很小时，分母 a_t 很小，噪声预测中的微小误差会被放大到 x0_hat。因此晚期时间步的 x0 重建可能数值敏感，实际系统会使用合适的参数化、裁剪或 scheduler 处理。
 
 这个换算还要求 $a_t>0$，也就是 $\bar{\alpha}_t>0$；如果实现把最后一个时间步直接设成 $\bar{\alpha}_t=0$，就不能继续使用这个除法，而应采用该 scheduler 为端点定义的特殊处理。类似地，$x_0$ prediction 到 $\epsilon$ prediction 的换算要求 $s_t>0$，所以不能把无噪声的 $t=0$ 状态和带噪时间步混用。
 
 ### 3.3 x0 prediction
 
-另一种参数化直接让网络预测 x0：
+也可以让网络直接预测干净样本。对前面的教学坐标，目标就是 `2`；模型输出 `x_0_hat` 后，如果 sampler 需要噪声估计，就再根据同一条加噪关系换算：
 
 ~~~math
 \hat{x}_0=f_\theta(x_t,t,c).
@@ -356,7 +359,9 @@ x_t-\sqrt{1-\bar{\alpha}_t}\,
 
 ### 3.4 v prediction
 
-定义：
+沿用 `a_t=0.9`、`s_t≈0.4359`、`x_0=2` 和 `epsilon=0.5`，速度参数化的目标值为 `v_t≈-0.4218`。这种写法把信号和噪声换成另一组坐标；它不是新增一种随机过程。定义为：
+
+下文采用常见 VP/DDPM 记号 `v_t=a_t epsilon-s_t x_0`；其他论文或代码可能采用不同符号约定，应该看实际换算式，不能只按变量名判断。用这一约定可以从带噪值和预测的 `v_t` 还原干净值与噪声。
 
 ~~~math
 v_t
@@ -374,11 +379,11 @@ x_0=a_t x_t-s_t v_t,
 \epsilon=s_t x_t+a_t v_t.
 ~~~
 
-因此 v prediction 不是凭空增加一个目标，而是选择了另一组旋转后的坐标。它可能让不同信噪比区域的训练和采样更容易平衡，但实际效果仍取决于 schedule、loss weighting、数据和实现。
+它可能让不同信噪比区域的训练和采样更容易平衡，但实际效果仍取决于 schedule、loss weighting、数据和实现。
 
 ### 3.5 score prediction
 
-对条件 forward 分布 q(x_t|x0)，其 score 是：
+在前面的单坐标例子中，噪声 `0.5` 的缩放是 `0.4359`。该条件高斯分布在这个坐标上的 score 因而约为 `-0.5/0.4359=-1.147`，表示概率密度沿正方向下降。一般地，对给定干净样本 `x_0` 的条件 forward 分布 `q(x_t|x_0)`，其 score 是：
 
 ~~~math
 \nabla_{x_t}\log q(x_t\mid x_0)
@@ -388,7 +393,7 @@ x_0=a_t x_t-s_t v_t,
 -\frac{\epsilon}{s_t}.
 ~~~
 
-因此在这个条件高斯关系下，epsilon prediction 可以转换成 score 估计：
+因此在这个条件高斯关系下，epsilon prediction 可以按噪声缩放转换成 score 估计：
 
 ~~~math
 s_\theta(x_t,t,c)
@@ -431,7 +436,9 @@ for each clean sample x0 and condition c:
 
 ### 4.1 为什么需要学习反向分布
 
-forward transition q(x_t|x_{t-1}) 是我们定义的，但直接反过来写 q(x_{t-1}|x_t) 还需要知道真实数据分布。模型学习的是一个近似反向分布：
+forward transition q(x_t|x_{t-1}) 是我们定义的，但直接反过来写 q(x_{t-1}|x_t) 还需要知道真实数据分布。模型因此要学习一个近似的反向分布。
+
+原因可以从前面的坐标例子看出来：给定一个带噪值，可能有多种干净值和随机噪声组合产生它，单靠 `x_t` 不能找回唯一的原始值。因此生成时要估计“前一步状态大致可能是什么”，而不是把加噪过程当成可精确倒放的录像。
 
 ~~~math
 p_\theta(x_{t-1}\mid x_t,c)
@@ -461,7 +468,7 @@ x_{t-1};
 
 ### 4.2 已知 x0 时的后验
 
-在 DDPM 的高斯链中，给定 x0 和 xt，真实后验仍然是高斯：
+训练时能访问原始样本 `x_0`，所以可以在数学上计算：已知这张干净样本和某个带噪状态 `x_t`，前一个状态 `x_{t-1}` 服从怎样的分布。对 DDPM 的高斯链，这个后验仍是高斯；它给出反向均值和方差的推导依据：
 
 ~~~math
 q(x_{t-1}\mid x_t,x_0)
@@ -498,7 +505,7 @@ x_{t-1};
 
 ### 4.3 epsilon 参数化下的反向均值
 
-使用 epsilon prediction 时，常见的均值写法是：
+继续使用教学坐标，令 `bar_alpha_t=0.81`、`alpha_t=0.9`、`beta_t=0.1`、`x_t≈2.0179`，网络预测噪声为 `0.45`。代入反向均值公式得到约 `2.0183`。这只是这一步反向高斯分布的中心；后面是否再加随机噪声由 scheduler 的方差约定决定。一般的 epsilon 参数化均值为：
 
 ~~~math
 \mu_\theta(x_t,t,c)
@@ -517,7 +524,7 @@ x_t
 
 ### 4.4 反向采样的随机项
 
-反向一步可以写成：
+均值给出下一步的中心位置。若采用 DDPM 的随机反向分布，还要从该步的方差中抽取一个随机偏移；到最后一步通常不再额外加噪声。把随机偏移写成标准高斯变量 `z`，一步采样为：
 
 ~~~math
 x_{t-1}
@@ -550,7 +557,7 @@ return x_0
 
 ### 5.1 为什么还需要连续时间视角
 
-离散 DDPM 用有限个时间步描述路径，直观且容易实现。连续时间视角把时间记为 t∈[0,1]，用随机微分方程描述：
+离散 DDPM 把路径切成有限个时间步；连续时间视角把这些小步看成越来越细的变化，以便用微分方程讨论噪声怎样持续变化，以及怎样沿反方向采样。连续路径可写成随机微分方程（SDE）：
 
 ~~~math
 dx=f(x,t)\,dt+g(t)\,dW_t,
@@ -562,7 +569,7 @@ Score SDE 工作用连续 VP/VE 等过程连接噪声路径、score、反向时�
 
 ### 5.2 Score 是什么
 
-对时间 t 的边缘分布 p_t(x)，score 定义为：
+把 score 理解成当前噪声状态附近的“密度坡度”：它指向 log density 增长最快的方向。在单坐标的条件高斯例子里，score 为负，说明从当前点往更大的方向移动会降低该条件密度。一般地，对时间 `t` 的边缘分布 `p_t(x)`，score 定义为：
 
 ~~~math
 s^\star(x,t)
@@ -570,7 +577,7 @@ s^\star(x,t)
 \nabla_x\log p_t(x).
 ~~~
 
-它指向 log density 增长最快的方向。直观上，在当前噪声水平下，score 告诉我们向哪里移动更可能回到数据高密度区域。
+它告诉我们在当前噪声水平下，哪个方向会让样本进入更高密度的区域；网络估计的方向只是模型近似值，并不保证每一步都更接近某一张特定训练图像。
 
 神经网络学习的是：
 
@@ -584,7 +591,7 @@ epsilon prediction 可以通过时间相关的尺度转换为 score prediction�
 
 ### 5.3 Reverse-time SDE
 
-对 forward SDE：
+前向 SDE 描述数据怎样随着时间增加而逐渐加噪；反向 SDE 则需要一个额外的方向修正，让状态沿时间反向回到数据分布。这个修正由 score 提供。对前向过程：
 
 ~~~math
 dx=f(x,t)\,dt+g(t)\,dW_t,
@@ -607,7 +614,7 @@ g(t)d\bar W_t,
 
 ### 5.4 Probability flow ODE
 
-同一个 forward diffusion 还可以对应一个确定性的 probability flow ODE：
+同一组边缘分布还可以用确定性轨迹连接：给定初始状态和理想 score，不再每一步抽取布朗噪声，也能按一条 ODE 路径推进。相应的 probability flow ODE 是：
 
 ~~~math
 dx=
@@ -635,13 +642,13 @@ SDE、ODE、DDPM 和 DDIM 可以放进同一张概念图中，但实现细节不
 
 因此“换 scheduler”可能改变多件事。实验记录中至少要保存 scheduler 名称、版本、时间步、prediction type、采样步数、guidance scale 和初始噪声种子。
 
-以 Diffusers v0.35.1 的 scheduler 文档为例，配置会携带训练时间步数、prediction type 和 timestep spacing 等约定；用 `from_config` 保留原配置后再替换 scheduler，是该版本文档提供的接口路径，不代表任意 scheduler 与任意 checkpoint 兼容（[Diffusers v0.35.1 scheduler 文档](https://huggingface.co/docs/diffusers/v0.35.1/en/using-diffusers/schedulers)）。
+Diffusers v0.42.1 文档建议从 checkpoint 的默认 scheduler 开始；切换时可以用 `from_config` 沿用训练时间步数等配置，但这只是构造新 scheduler 的接口，不证明新 scheduler 与 checkpoint 兼容。还要核对 `prediction_type`、训练时间步数、噪声参数化和新时间网格；Flow Matching checkpoint 尤其不能随意换成 DDPM scheduler（[Diffusers v0.42.1 scheduler 文档](https://huggingface.co/docs/diffusers/v0.42.1/using-diffusers/schedulers)）。
 
 一个可运行的 scheduler 还应对输入做契约检查：时间步不能越过训练 schedule 的范围，prediction type 必须与 denoiser 输出一致，且所有需要开方或作分母的系数必须处在合法区间。把非法系数钳制成一个可运行的数值，可能掩盖训练和推理 schedule 已经不匹配的问题。
 
 ### 6.2 DDPM ancestral sampling
 
-DDPM 反向采样通常保留与后验方差相关的随机项。它的优点是概念直接，缺点是往往需要较多步数才能得到稳定质量。
+DDPM ancestral sampling 保留与后验方差相关的随机项。原始 DDPM 配方通常采用较密的时间网格；后来可以用 DDIM、ODE solver、蒸馏或其他方法减少步骤，但改变步数后仍要在目标模型上验证质量和随机性。
 
 每一步的成本包括一次或多次 denoiser 调用、条件 cross-attention、scheduler 算术和可能的 VAE 操作。若使用 CFG，条件和无条件预测可能需要两次前向，除非实现把它们拼成一个 batch。
 
@@ -663,14 +670,14 @@ Euler 方法使用局部一阶近似，Heun 使用额外信息改善局部近似
 
 ### 6.5 采样步数的实际账本
 
-若每一步需要 F 次 denoiser forward，采样步数为 K，单张图的主要 denoiser 调用量约为：
+假设一个采样器走 30 个时间步，每步分别计算条件和无条件预测，那么单张图约需要 60 个 denoiser 样本评估量。实现把两组输入拼成一个 batch，可以减少 Python 层的调用次数，但不会把两组样本的计算量变成一组。令 `K` 为采样步数、`F` 为每步的模型评估等价数，主要 denoiser 工作量约为：
 
 ~~~math
-N_{\mathrm{forward}}
+N_{\mathrm{eval}}
 \approx K F.
 ~~~
 
-使用 CFG 且未做 batch 合并时，F 可能接近 2；使用蒸馏模型或特殊实现时，F 的定义可能不同。端到端延迟还要加上文本编码、VAE 解码、数据搬运和后处理。
+使用 CFG 时，若条件和无条件预测都由 denoiser 计算，`F` 通常按 2 组模型评估量计；将两组输入合并成 batch 主要减少调用开销，可能增加峰值显存。使用蒸馏模型或特殊实现时，`F` 的口径可能不同。这里估的是 denoiser 工作量，不是 Python 调用次数，也不是端到端延迟；后者还要加入文本编码、VAE 解码、数据搬运和后处理。
 
 比较两个采样器时，应固定：
 
@@ -705,7 +712,7 @@ U-Net 适合多尺度图像结构，但每层的通道、分辨率、注意力�
 
 ### 7.2 DiT 的 token 化路径
 
-Diffusion Transformer（DiT）通常先把图片或 latent 切成 patch tokens，再用 Transformer block 处理；DiT 原论文研究的是这一类主干在 class-conditional ImageNet 设定中的扩展表现，并不推出所有 denoiser 都应替换成 DiT（[Peebles and Xie, DiT v2](https://arxiv.org/abs/2212.09748v2)）：
+假设 denoiser 收到 `64×64` 的 latent。patch size 取 2 时，每边切成 32 块，共 `1024` 个 token；patch size 改成 4 时，每边切成 16 块，共 `256` 个 token。若其余结构不变，完整 self-attention 的主要计算项会随 token 数平方变化，因此前一个设置的这一项约为后一个的 16 倍。一般地，图片或 latent 切成 patch 后的 token 数是：
 
 ~~~math
 N
@@ -713,9 +720,9 @@ N
 \frac{H}{P}\times\frac{W}{P},
 ~~~
 
-其中 H、W 是 latent 或图片空间的高宽，P 是 patch size。若 H 或 W 不能被 P 整除，还要说明 padding 或裁剪策略。
+其中 `H`、`W` 是 latent 或图片空间的高宽，`P` 是 patch size。
 
-一个简化的注意力成本项是：
+DiT 原论文研究的是这一类主干在 class-conditional ImageNet 设定中的扩展表现，并不推出所有 denoiser 都应替换成 DiT（[Peebles and Xie, DiT v2](https://arxiv.org/abs/2212.09748v2)）。一个简化的 self-attention 成本项是：
 
 ~~~math
 C_{\mathrm{attn}}
@@ -723,7 +730,7 @@ C_{\mathrm{attn}}
 L N^2 d,
 ~~~
 
-其中 L 是 block 数，N 是 token 数，d 是 hidden size。分辨率提高会让 N 增加，注意力中的平方项可能成为主要代价。
+其中 `L` 是 block 数、`N` 是 token 数、`d` 是 hidden size。这个估算只看 attention 项，不包括 MLP、QKV 投影、激活存储和 VAE，因此不能直接当成完整延迟或显存预测。若 H 或 W 不能被 patch size 整除，还要明确 padding 或裁剪策略。
 
 DiT 的研究价值在于把 denoiser 置于 Transformer scaling 的框架中，但它不是把 U-Net 的每个细节机械替换成 self-attention。patch size、位置表示、时间条件、调制方式、latent 空间和训练规模共同决定结果。
 
@@ -796,7 +803,7 @@ V=H_{\mathrm{text}}W_V.
 
 Classifier guidance 使用额外分类器的梯度把样本推向目标类别；其论文结果绑定 ImageNet 与指定模型/采样设置（[Dhariwal and Nichol, Classifier Guidance v4](https://arxiv.org/abs/2105.05233v4)）。Classifier-free guidance 则随机丢弃一部分训练条件，让同一个 denoiser 学到条件与空条件预测，再在生成时比较两种预测（[Ho and Salimans, CFG v1](https://arxiv.org/abs/2207.12598v1)）。
 
-先把实现中常用的差分系数记为 `s`，以免和 Ho–Salimans 论文中的 `w` 混淆。若无条件预测为 `ε_uncond`、有条件预测为 `ε_cond`，常见组合式是：
+假设某个坐标上的无条件预测是 `0.2`，有条件预测是 `0.6`。用差分系数 `s=3` 时，结果为 `0.2+3×(0.6-0.2)=1.4`，已经越过有条件预测 `0.6`；这就是沿条件方向外推，而不是在两种预测之间做普通平均。一般地，记无条件预测为 `epsilon_uncond`、有条件预测为 `epsilon_cond`，实现中常用的组合式是：
 
 ~~~math
 \hat{\epsilon}_{\mathrm{cfg}}
@@ -852,13 +859,11 @@ negative prompt 可以被视为另一个条件输入，或某些产品实现中�
 
 ### 9.1 像素空间的成本
 
-若图片有 H×W 个空间位置、C 个通道，像素状态元素数量是：
+一张 `512×512` RGB 图像有 `512×512×3=786,432` 个像素状态元素。denoiser 在每个采样步都要处理这类状态，所以提高宽高会增加卷积、激活和注意力成本。一般地，宽高为 `H×W`、通道数为 `C` 的状态元素数量为：
 
 ~~~math
 N_{\mathrm{pixel}}=HWC.
 ~~~
-
-每一个采样步都要在这个状态上运行 denoiser。高分辨率会增加卷积、激活和注意力成本。
 
 ### 9.2 VAE 与 latent 状态
 
@@ -890,7 +895,7 @@ VAE 不是透明的无损搬运。压缩会影响纹理、小字、边缘和色�
 
 ### 9.3 空间压缩的数量级
 
-若 VAE 把高和宽都压缩 f 倍，latent 空间位置数大约是原来的：
+以前面的 `512×512×3` 图像为例，若 VAE 将宽和高各压缩 8 倍，并输出 4 个 latent 通道，状态从 `786,432` 个元素变成 `64×64×4=16,384` 个，约为原来的 `1/48`。一般地，若宽高都压缩 `f` 倍，仅空间位置的比例为：
 
 ~~~math
 R_{\mathrm{space}}
@@ -900,23 +905,12 @@ R_{\mathrm{space}}
 \frac{1}{f^2}.
 ~~~
 
-如果像素通道为 C_pixel，latent 通道为 C_latent，则仅按状态元素估算：
+若像素通道为 `C_pixel`、latent 通道为 `C_latent`，把通道也计入后，仅按状态元素估算的比例为：
 
 ~~~math
 R_{\mathrm{state}}
 \approx
 \frac{C_{\mathrm{latent}}}{C_{\mathrm{pixel}}f^2}.
-~~~
-
-例如 f=8、C_pixel=3、C_latent=4：
-
-~~~math
-R_{\mathrm{state}}
-\approx
-\frac{4}{3\times64}
-=
-\frac{1}{48}
-\approx0.0208.
 ~~~
 
 这是状态元素的教学估算，不是端到端延迟比。VAE、denoiser 宽度、attention、精度和采样步数仍会决定实际成本。
@@ -962,7 +956,7 @@ Consistency 路线希望同一条概率流轨迹上的不同噪声水平映射�
 
 ### 10.3 Flow matching
 
-Flow Matching（流匹配）是 simulation-free 的向量场回归框架：先选定从噪声分布到数据分布的概率路径，再学习该路径对应的速度场。它可以使用扩散路径，也可以使用非扩散路径；下面只展示连接噪声与单个数据样本的直线路径（[Lipman et al., Flow Matching v2](https://arxiv.org/abs/2210.02747v2)）：
+先看一维直线路径：噪声端点 `-1`、数据端点 `2`，时间取 `t=0.25`，那么当前点在起点到终点四分之一处，即 `x_t=-0.25`；沿路径的目标速度是 `3`。若模型在此处预测 `2.5`，平方误差为 `0.25`。Flow Matching（流匹配）把这类问题推广到从噪声分布到数据分布的选定概率路径，并训练网络预测路径速度；它可以使用扩散路径，也可以使用非扩散路径。以下仅写出连接噪声与单个数据样本的直线路径（[Lipman et al., Flow Matching v2](https://arxiv.org/abs/2210.02747v2)）：
 
 ~~~math
 x_t=(1-t)x_{\mathrm{noise}}+t x_{\mathrm{data}},
@@ -976,7 +970,7 @@ u_t=x_{\mathrm{data}}-x_{\mathrm{noise}}.
 v_\theta(x_t,t,c)\approx u_t.
 ~~~
 
-例如固定一对教学端点 `x_noise=-1、x_data=2`，在 `t=0.25` 时 `x_t=0.75×(-1)+0.25×2=-0.25`，目标速度为 `u_t=2-(-1)=3`。若模型给出 `2.5`，这一点上的平方误差是 `(2.5-3)^2=0.25`。训练会对许多端点对和时间取期望；真实生成则从噪声端沿学得的向量场积分到数据端。Rectified Flow（整流流）是特定的 ODE 运输/轨迹整流路线，论文研究迭代 rectification 如何让耦合样本间的路径更直；它与直线路径的 Flow Matching 有联系，但不是所有 Flow Matching 的同义词，少步效果也只在对应实验设定下成立（[Liu et al., Rectified Flow v1](https://arxiv.org/abs/2209.03003v1)）。
+训练会对许多端点对和时间取期望；真实生成则从噪声端沿学得的向量场积分到数据端。Rectified Flow（整流流）是特定的 ODE 运输/轨迹整流路线，论文研究迭代 rectification 如何让耦合样本间的路径更直；它与直线路径的 Flow Matching 有联系，但不是所有 Flow Matching 的同义词，少步效果也只在对应实验设定下成立（[Liu et al., Rectified Flow v1](https://arxiv.org/abs/2209.03003v1)）。
 
 ### 10.4 如何选择路线
 
@@ -1557,7 +1551,8 @@ all_checks_passed= True
 14. Karras et al., [Elucidating the Design Space of Diffusion-Based Generative Models v2](https://arxiv.org/abs/2206.00364v2)。支持分别分析采样、训练和 score-network preconditioning 的设计空间。
 15. Hang et al., [Efficient Diffusion Training via Min-SNR Weighting Strategy v3](https://arxiv.org/abs/2303.09556v3)。支持时间步梯度冲突假设及依预测目标转换的截断 SNR 加权。
 16. Lin et al., [Common Diffusion Noise Schedules and Sample Steps are Flawed v4](https://arxiv.org/abs/2305.08891v4)。支持作者所分析 schedule 的非零终端 SNR 与训练/生成边界改进；不证明所有 checkpoint 都有相同问题。
-17. Hugging Face, [Diffusers v0.35.1 scheduler 文档](https://huggingface.co/docs/diffusers/v0.35.1/en/using-diffusers/schedulers)。支持固定版本的 scheduler 配置与 timestep spacing 接口说明；不能替代目标 checkpoint 的兼容性验证。
+17. Hugging Face, [Diffusers v0.42.1 scheduler 文档](https://huggingface.co/docs/diffusers/v0.42.1/using-diffusers/schedulers)，访问日期 2026-12-02。支持该版本的 checkpoint 默认 scheduler、`from_config`、时间网格、噪声重缩放和兼容性说明；自定义 timestep/sigma 是否可用仍取决于 scheduler 和 pipeline 实现。
+18. Hugging Face, [Diffusers v0.35.1 Stable Diffusion pipeline 源码](https://github.com/huggingface/diffusers/blob/v0.35.1/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion.py)。用于说明该版本经典 Stable Diffusion pipeline 对 guidance scale 和 negative prompt 分支的具体处理；这是固定版本的源码行为，不应外推到所有 pipeline。
 
 原始论文适合支持方法定义和论文实验，官方文档适合支持 API 行为，教学 demo 只支持公式算术。上述资料不能单独证明某个产品的图片质量、prompt 遵循、文字可读率、版权安全或单位成功任务成本；这些结论必须在目标系统和目标硬件上复测。
 

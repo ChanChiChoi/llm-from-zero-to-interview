@@ -22,16 +22,14 @@ Runtime 每一轮都要决定：哪些请求继续 decode，哪些新请求可�
 4. SGLang Structured Outputs 文档对 JSON schema、regex、EBNF、structural tag、grammar backend 和约束输出接口的说明。
 5. SGLang Production Metrics / Attention Backend 文档对 prompt tokens、generation tokens、token usage、cache hit rate、TTFT、E2E latency、TPOT、running requests、queue requests，以及 page size / prefix cache 完整页命中的说明。
 
-本章讨论 SGLang-like scheduler 的教学版机制：waiting / running 状态、decode-first、cache-aware admission、prefill / decode token budget、sequence budget、KV budget、chunked prefill、structured output 开销、abort cleanup、eviction 与公平性。它不绑定某个 SGLang 版本的真实源码类名、真实 schedule policy 实现、CUDA graph、overlap scheduler、DP attention、PD disaggregation、LoRA adapter 调度、MoE 路由或生产参数全集。本章 demo 用纯 Python 模拟调度决策和 KV slot 账本，不执行真实模型 forward。
-
 参考资料：
 
-1. SGLang 论文：<https://arxiv.org/abs/2312.07104>
-2. SGLang Server Arguments：<https://docs.sglang.io/docs/advanced_features/server_arguments.md>
-3. SGLang Hyperparameter Tuning：<https://docs.sglang.io/docs/advanced_features/hyperparameter_tuning.md>
-4. SGLang Structured Outputs：<https://docs.sglang.io/docs/advanced_features/structured_outputs.md>
-5. SGLang Production Metrics：<https://docs.sglang.io/docs/references/production_metrics.md>
-6. SGLang Attention Backend：<https://docs.sglang.io/docs/advanced_features/attention_backend.md>
+6. SGLang 论文：<https://arxiv.org/abs/2312.07104>
+7. SGLang Server Arguments：<https://docs.sglang.io/docs/advanced_features/server_arguments.md>
+8. SGLang Hyperparameter Tuning：<https://docs.sglang.io/docs/advanced_features/hyperparameter_tuning.md>
+9. SGLang Structured Outputs：<https://docs.sglang.io/docs/advanced_features/structured_outputs.md>
+10. SGLang Production Metrics：<https://docs.sglang.io/docs/references/production_metrics.md>
+11. SGLang Attention Backend：<https://docs.sglang.io/docs/advanced_features/attention_backend.md>
 
 ## 29.1 本章目标
 
@@ -272,6 +270,8 @@ waiting queue 堆积
 ## 29.8 最小调度策略
 
 一个最小策略可以这样写：
+
+> 代码状态：教学示例，未运行；依赖本章定义的教学接口与运行条件。
 
 ```python
 def schedule_step(waiting, running, max_tokens, max_seqs):
@@ -762,6 +762,8 @@ seqs = 5
 
 下面伪代码把本章概念串起来：
 
+> 代码状态：教学示例，未运行；依赖本章定义的教学接口与运行条件。
+
 ```python
 def schedule_step(waiting, running, radix_cache, memory_pool, config):
     budget = TokenBudget(config.max_batched_tokens, config.max_num_seqs)
@@ -873,361 +875,7 @@ SGLang scheduler 是 runtime 的资源分配中枢。它在每个 engine step �
 所以 SGLang scheduler 不只是凑 batch，而是在 TTFT、TPOT、吞吐、KV 显存、cache hit、公平性和复杂程序执行之间做权衡。
 ```
 
-## 29.27 SGLang Scheduler 公式、验收条件和可运行 demo
-
-把第 `i` 个 waiting 请求的 prompt token 数记为 `L_i`，RadixAttention 命中长度记为 `H_i`。如果底层 page size 为 `S`，则 page 对齐后的可复用 prefix token 数为：
-
-$$
-H_i^{\mathrm{page}}=S\left\lfloor \frac{H_i}{S}\right\rfloor
-$$
-
-本轮 prefill 真正需要计算的 suffix token 数为：
-
-$$
-P_i^{\mathrm{run}}=\max(0,L_i-H_i^{\mathrm{page}}-C_i)
-$$
-
-其中 `C_i` 是这个请求之前已经 chunked prefill 完成的 suffix token 数。若本轮 chunk size 上限为 `B_{\mathrm{chunk}}`，则本轮最多 prefill：
-
-$$
-Q_i=\min(P_i^{\mathrm{run}},B_{\mathrm{chunk}})
-$$
-
-在第 `t` 个 engine step 中，令 `D_t` 是 scheduled decode token 数，`Q_t` 是 scheduled prefill token 数，`N_t` 是 scheduled sequence 数，则 token / sequence budget 可以写成：
-
-$$
-D_t+Q_t\le B_{\mathrm{tok}},\qquad N_t\le B_{\mathrm{seq}}
-$$
-
-KV budget 还要满足：
-
-$$
-K_t^{\mathrm{new}}\le F_t+E_t
-$$
-
-其中 `K_t^{\mathrm{new}}` 是本轮新增 KV slots，`F_t` 是当前 free slots，`E_t` 是可安全 eviction 的 cached slots。注意 `E_t` 不能包含 active request 正在引用或本轮刚 pin 住的 radix prefix。
-
-为了避免 cache hit 请求长期压过 cache miss 请求，可以给 waiting request 加 aging 分数：
-
-$$
-A_i(t)=(t-a_i)+\lambda H_i^{\mathrm{page}}
-$$
-
-其中 `a_i` 是到达 step，`\lambda` 是 cache hit bonus。`A_i(t)` 的第一项会随等待时间增长，保证长期等待的 cache miss 请求最终也能被调度。
-
-教学版 SGLang scheduler 准入条件可以形式化为：
-
-$$
-G_{\mathrm{scheduler}}=G_{\mathrm{decode}}G_{\mathrm{tok}}G_{\mathrm{seq}}G_{\mathrm{suffix}}G_{\mathrm{kv}}G_{\mathrm{fair}}G_{\mathrm{chunk}}G_{\mathrm{grammar}}G_{\mathrm{cleanup}}G_{\mathrm{metric}}
-$$
-
-其中：
-
-1. `G_{\mathrm{decode}}`：running decode 能优先推进，避免 streaming TPOT 抖动。
-2. `G_{\mathrm{tok}}`：prefill + decode 不超过 token budget。
-3. `G_{\mathrm{seq}}`：本轮 request / sequence 数不超过 sequence budget。
-4. `G_{\mathrm{suffix}}`：waiting prefill cost 使用未命中 suffix，而不是原始 prompt length。
-5. `G_{\mathrm{kv}}`：KV 不足时只淘汰安全 cached nodes，不破坏 active / pinned prefix。
-6. `G_{\mathrm{fair}}`：cache hit bonus 不能让 cache miss 请求无限饥饿。
-7. `G_{\mathrm{chunk}}`：长 suffix 能按 chunk 分多轮 prefill。
-8. `G_{\mathrm{grammar}}`：structured output 请求的 per-step grammar 开销可见。
-9. `G_{\mathrm{cleanup}}`：abort / finished 请求能释放 active KV refs。
-10. `G_{\mathrm{metric}}`：能输出 scheduled tokens、queue / deferred reason、KV free、eviction、grammar steps 和 gate。
-
-下面这个 0 依赖 demo 模拟一个 engine step：两个 streaming 请求先 decode，一个已取消请求释放 KV；waiting queue 中既有 cache hit 长 prompt，也有等待很久的 cache miss 请求。Scheduler 用 aging + cache bonus 排序，用 suffix cost 而不是 prompt length 计入 budget，在 KV 不够时淘汰 stale cached nodes，并把 matched radix prefix pin 住。
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass
-class Request:
-    req_id: str
-    prompt_len: int
-    hit_len: int
-    arrival_step: int
-    max_new_tokens: int
-    phase: str = "WAITING"
-    active_slots: int = 0
-    generated: int = 0
-    grammar: bool = False
-    stream: bool = False
-    aborted: bool = False
-    computed_suffix: int = 0
-
-    @property
-    def suffix_len(self):
-        return max(0, self.prompt_len - self.hit_len)
-
-    @property
-    def remaining_suffix(self):
-        return max(0, self.suffix_len - self.computed_suffix)
-
-
-@dataclass
-class CacheNode:
-    name: str
-    slots: int
-    ref_count: int = 0
-    last_access: int = 0
-
-
-class ToyMemoryPool:
-    def __init__(self, capacity, cached_nodes):
-        self.capacity = capacity
-        self.cached_nodes = {node.name: node for node in cached_nodes}
-        self.active_slots = 0
-        self.evicted = []
-
-    def used(self):
-        return self.active_slots + sum(
-            node.slots for node in self.cached_nodes.values()
-        )
-
-    def free(self):
-        return self.capacity - self.used()
-
-    def add_active(self, slots):
-        self.active_slots += slots
-
-    def release_active(self, slots):
-        self.active_slots = max(0, self.active_slots - slots)
-
-    def pin(self, node_names):
-        pinned = []
-        for name in node_names:
-            node = self.cached_nodes.get(name)
-            if node:
-                node.ref_count += 1
-                pinned.append(name)
-        return pinned
-
-    def evict_for(self, slots, protected):
-        while self.free() < slots:
-            candidates = [
-                node for node in self.cached_nodes.values()
-                if node.ref_count == 0 and node.name not in protected
-            ]
-            if not candidates:
-                break
-            victim = min(candidates, key=lambda node: node.last_access)
-            del self.cached_nodes[victim.name]
-            self.evicted.append(victim.name)
-        return self.free() >= slots
-
-    def allocate(self, slots, protected=()):
-        if self.free() < slots:
-            self.evict_for(slots, set(protected))
-        if self.free() < slots:
-            return False
-        self.active_slots += slots
-        return True
-
-
-class ToyRadixScheduler:
-    def __init__(self, memory, max_tokens, max_seqs, max_prefill_chunk):
-        self.memory = memory
-        self.max_tokens = max_tokens
-        self.max_seqs = max_seqs
-        self.max_prefill_chunk = max_prefill_chunk
-        self.hit_bonus = 0.2
-        self.trace = []
-
-    def matched_nodes(self, req):
-        if req.hit_len >= 8:
-            return ["shared_root"]
-        return []
-
-    def priority(self, req, now):
-        wait = now - req.arrival_step
-        return wait + self.hit_bonus * req.hit_len
-
-    def cleanup(self, running, waiting):
-        cleaned = []
-        kept_running = []
-        for req in running:
-            if req.aborted:
-                self.memory.release_active(req.active_slots)
-                cleaned.append(req.req_id)
-                self.trace.append(("cleanup", req.req_id, req.active_slots))
-            else:
-                kept_running.append(req)
-        kept_waiting = []
-        for req in waiting:
-            if req.aborted:
-                cleaned.append(req.req_id)
-                self.trace.append(("cleanup_waiting", req.req_id, 0))
-            else:
-                kept_waiting.append(req)
-        return kept_running, kept_waiting, cleaned
-
-    def schedule_step(self, running, waiting, now):
-        running, waiting, cleaned = self.cleanup(running, waiting)
-        used_tokens = 0
-        used_seqs = 0
-        decode_rows = []
-        prefill_rows = []
-        pinned_nodes = []
-        grammar_steps = 0
-        deferred = {}
-
-        for req in running:
-            if used_tokens + 1 > self.max_tokens or used_seqs + 1 > self.max_seqs:
-                deferred[req.req_id] = "decode_budget"
-                continue
-            if not self.memory.allocate(1):
-                deferred[req.req_id] = "kv_decode_full"
-                continue
-            req.generated += 1
-            req.phase = "DECODING" if req.generated < req.max_new_tokens else "FINISHED"
-            used_tokens += 1
-            used_seqs += 1
-            if req.grammar:
-                grammar_steps += 1
-            decode_rows.append(req.req_id)
-            self.trace.append(("decode", req.req_id, 1))
-
-        candidates = sorted(
-            waiting,
-            key=lambda req: (-self.priority(req, now), req.remaining_suffix, req.req_id),
-        )
-        scheduled_waiting = set()
-        for req in candidates:
-            if req.remaining_suffix == 0:
-                continue
-            chunk = min(req.remaining_suffix, self.max_prefill_chunk)
-            if used_seqs + 1 > self.max_seqs:
-                deferred[req.req_id] = "sequence_budget"
-                continue
-            if used_tokens + chunk > self.max_tokens:
-                deferred[req.req_id] = "token_budget"
-                continue
-            nodes = self.matched_nodes(req)
-            pinned_nodes.extend(self.memory.pin(nodes))
-            if not self.memory.allocate(chunk, protected=nodes):
-                deferred[req.req_id] = "kv_prefill_full"
-                continue
-            req.computed_suffix += chunk
-            req.phase = "DECODING" if req.remaining_suffix == 0 else "WAITING"
-            used_tokens += chunk
-            used_seqs += 1
-            scheduled_waiting.add(req.req_id)
-            prefill_rows.append(
-                {
-                    "id": req.req_id,
-                    "prompt_len": req.prompt_len,
-                    "hit_len": req.hit_len,
-                    "chunk": chunk,
-                    "remaining_suffix": req.remaining_suffix,
-                    "priority": round(self.priority(req, now), 2),
-                }
-            )
-            self.trace.append(("prefill", req.req_id, chunk))
-
-        next_waiting = [
-            req for req in waiting
-            if req.req_id not in scheduled_waiting or req.remaining_suffix > 0
-        ]
-        summary = {
-            "decode_ids": decode_rows,
-            "prefill_ids": [row["id"] for row in prefill_rows],
-            "scheduled_tokens": used_tokens,
-            "scheduled_sequences": used_seqs,
-            "prefill_tokens": sum(row["chunk"] for row in prefill_rows),
-            "prompt_tokens_if_naive": sum(row["prompt_len"] for row in prefill_rows),
-            "grammar_steps": grammar_steps,
-            "cleaned_aborts": cleaned,
-            "evicted_nodes": list(self.memory.evicted),
-            "pinned_nodes": pinned_nodes,
-            "kv_free_after": self.memory.free(),
-            "deferred": deferred,
-        }
-        return running, next_waiting, prefill_rows, summary
-
-
-running = [
-    Request(
-        "stream_a", 0, 0, 0, max_new_tokens=3,
-        phase="DECODING", active_slots=6, grammar=True, stream=True
-    ),
-    Request(
-        "stream_b", 0, 0, 0, max_new_tokens=2,
-        phase="DECODING", active_slots=5, stream=True
-    ),
-    Request(
-        "cancel_c", 0, 0, 0, max_new_tokens=4,
-        phase="DECODING", active_slots=4, aborted=True
-    ),
-]
-waiting = [
-    Request("w_shared", prompt_len=14, hit_len=10, arrival_step=0, max_new_tokens=3),
-    Request("w_miss_old", prompt_len=9, hit_len=0, arrival_step=-7, max_new_tokens=2),
-    Request(
-        "w_json", prompt_len=12, hit_len=8,
-        arrival_step=0, max_new_tokens=2, grammar=True
-    ),
-    Request("w_tiny", prompt_len=3, hit_len=0, arrival_step=0, max_new_tokens=1),
-]
-cache_nodes = [
-    CacheNode("shared_root", slots=10, ref_count=0, last_access=5),
-    CacheNode("stale_tail", slots=4, ref_count=0, last_access=1),
-    CacheNode("cold_suffix", slots=3, ref_count=0, last_access=2),
-]
-memory = ToyMemoryPool(capacity=32, cached_nodes=cache_nodes)
-for req in running:
-    memory.add_active(req.active_slots)
-
-scheduler = ToyRadixScheduler(
-    memory=memory,
-    max_tokens=10,
-    max_seqs=4,
-    max_prefill_chunk=4,
-)
-running, waiting, prefill_rows, summary = scheduler.schedule_step(
-    running, waiting, now=1
-)
-gates = {
-    "decode_first": scheduler.trace[:3] == [
-        ("cleanup", "cancel_c", 4),
-        ("decode", "stream_a", 1),
-        ("decode", "stream_b", 1),
-    ],
-    "token_budget_respected": summary["scheduled_tokens"] <= scheduler.max_tokens,
-    "sequence_budget_respected": summary["scheduled_sequences"] <= scheduler.max_seqs,
-    "suffix_cost_used": (
-        summary["prefill_tokens"] == 8 and summary["prompt_tokens_if_naive"] == 23
-    ),
-    "kv_eviction_safe": "shared_root" not in summary["evicted_nodes"],
-    "aging_prevents_starvation": summary["prefill_ids"][0] == "w_miss_old",
-    "chunked_prefill_visible": prefill_rows[0]["remaining_suffix"] == 5,
-    "grammar_cost_tracked": summary["grammar_steps"] == 1,
-    "abort_cleanup_releases_slots": summary["cleaned_aborts"] == ["cancel_c"],
-    "metrics_ready": summary["kv_free_after"] == 1 and bool(summary["deferred"]),
-}
-gates["sglang_scheduler_gate"] = all(gates.values())
-
-print("sglang_scheduler_prefill_rows=", prefill_rows)
-print("sglang_scheduler_summary=", summary)
-print("sglang_scheduler_gates=", gates)
-```
-
-这段 demo 应该输出：
-
-```text
-sglang_scheduler_prefill_rows= [{'id': 'w_miss_old', 'prompt_len': 9, 'hit_len': 0, 'chunk': 4, 'remaining_suffix': 5, 'priority': 8.0}, {'id': 'w_shared', 'prompt_len': 14, 'hit_len': 10, 'chunk': 4, 'remaining_suffix': 0, 'priority': 3.0}]
-sglang_scheduler_summary= {'decode_ids': ['stream_a', 'stream_b'], 'prefill_ids': ['w_miss_old', 'w_shared'], 'scheduled_tokens': 10, 'scheduled_sequences': 4, 'prefill_tokens': 8, 'prompt_tokens_if_naive': 23, 'grammar_steps': 1, 'cleaned_aborts': ['cancel_c'], 'evicted_nodes': ['stale_tail', 'cold_suffix'], 'pinned_nodes': ['shared_root'], 'kv_free_after': 1, 'deferred': {'w_json': 'sequence_budget', 'w_tiny': 'sequence_budget'}}
-sglang_scheduler_gates= {'decode_first': True, 'token_budget_respected': True, 'sequence_budget_respected': True, 'suffix_cost_used': True, 'kv_eviction_safe': True, 'aging_prevents_starvation': True, 'chunked_prefill_visible': True, 'grammar_cost_tracked': True, 'abort_cleanup_releases_slots': True, 'metrics_ready': True, 'sglang_scheduler_gate': True}
-```
-
-读这段代码时要注意：
-
-1. `cancel_c` 先释放 4 个 active KV slots，再调度 `stream_a` 和 `stream_b` decode，说明 cleanup 是调度循环的一部分。
-2. `w_shared` 的 prompt length 是 14，但命中 10 个 tokens，本轮只按 4 个 suffix tokens 计入 prefill budget。
-3. `w_miss_old` 没有 cache hit，但因为等待时间足够长，优先于 cache hit 请求进入本轮，说明 aging 防止 cache miss 饥饿。
-4. `stale_tail` 和 `cold_suffix` 被 eviction，但 `shared_root` 被 pin 后没有被淘汰，说明 KV eviction 必须避开 active / planned prefix。
-5. `grammar_steps=1` 说明 structured output 的每步额外开销要进入 scheduler 观测指标，而不是只在 sampler 里悄悄发生。
-
-## 29.28 小练习
+## 29.27 小练习
 
 1. 画出 SGLang scheduler 的输入、输出和下游模块。
 2. 给定 3 个 running 请求和 4 个 waiting 请求，按 token budget 手工做一次调度。
@@ -1237,7 +885,7 @@ sglang_scheduler_gates= {'decode_first': True, 'token_budget_respected': True, '
 6. 给出 KV cache 不够时的 4 种处理策略，并说明优缺点。
 7. 设计一个 SGLang scheduler dashboard，包含 waiting、running、hit length、scheduled prefill tokens、scheduled decode tokens、eviction 和 p99。
 
-## 29.29 本章总结
+## 29.28 本章总结
 
 SGLang scheduler 的核心不是“把请求凑成 batch”，而是在每个 engine step 做多目标资源分配。
 

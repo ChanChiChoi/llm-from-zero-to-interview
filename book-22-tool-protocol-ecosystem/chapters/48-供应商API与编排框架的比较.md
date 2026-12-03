@@ -27,7 +27,7 @@
 
 | API 示例 | 参数合同 | 工具选择控制 | 额外边界 |
 | --- | --- | --- | --- |
-| OpenAI Responses API | 函数以 JSON Schema 描述。`strict` 模式要求对象关闭额外字段，schema 中的字段均列为必需；可选值可用 `null` 表达。`strict` 支持 JSON Schema 子集；显式启用后 schema 不兼容会拒绝请求。Responses 请求未显式设置 `strict` 时，会尽量规范化为 strict，不兼容时回退为 best-effort，并在响应工具定义中显示 strict 状态。 | `tool_choice` 支持自动选择、要求至少调用工具、指定函数、限定允许工具或设为 `none`。 | Tool Search 可延后暴露大工具集，但仅适用于文档列出的模型版本；加载工具后仍需按当前可调用集合设置选择范围。 |
+| OpenAI Responses API | 函数以 JSON Schema 描述。`strict` 模式要求对象关闭额外字段，schema 中的字段均列为必需；可选值可用 `null` 表达。`strict` 支持 JSON Schema 子集；显式启用后 schema 不兼容会拒绝请求。Responses 请求未显式设置 `strict` 时，会尽量规范化为 strict，不兼容时回退为 best-effort，并在响应工具定义中显示 strict 状态。 | `tool_choice` 支持自动选择、要求至少调用工具、指定函数、限定允许工具或设为 `none`。 | 截至 2026-12-01，Responses API 的 Tool Search 仅支持 GPT-5.4 及后续模型，可延后暴露大工具集；加载工具后仍需按当前可调用集合设置选择范围。 |
 | Anthropic Messages API | 工具定义使用 `input_schema` 描述输入；是否可用及具体约束应查当前模型和工具文档。 | `tool_choice` 可让模型自动决定、要求使用工具或指定某个工具；`disable_parallel_tool_use` 可限制一轮最多使用一个工具。 | server tool 与 client tool 的定义和执行流程不同；不能只看 `input_schema` 判断调用由谁处理。 |
 | Gemini Interactions API | 函数声明包含名称、描述和参数 schema；实际支持需按 API 与模型版本核对。 | 文档列出 `auto`、`any`、`none`、`validated` 等模式，也可限定允许的工具。 | `validated` 约束函数参数对 schema 的符合程度，不代表业务数据满足退款政策。 |
 
@@ -47,7 +47,7 @@
 
 这些返回对象在概念上相似，但不能因都含有调用 ID 就互换。Anthropic 的 `tool_result` 是消息内容块，OpenAI Responses 使用新的输入项继续，Gemini Interactions 使用步骤和 `function_result`；应用还需要保留它们各自规定的消息历史或交互标识。[OpenAI Function Calling 往返](https://developers.openai.com/api/docs/guides/function-calling)、[Anthropic 处理工具调用与错误](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)、[Gemini Interactions 流式工具调用](https://aistudio.google.com/docs/streaming)
 
-异步也有不同含义。OpenAI Responses 的 Async Tool Calling 允许模型在应用运行慢速 client tool 时继续处理独立部分；工具仍由应用执行，完成后再用原 call_id 回传，API 不会替应用托管后台任务。当前指南将其限定为部分模型与应用执行的 function/custom tools，不适用于供应商托管的内置工具或 PTC；它也不同于异步运行响应生成的 Background Mode。Anthropic 的 server-side 工具循环可能以 pause_turn 暂停并等待后续续接；Gemini Interactions 的 requires_action 则表示应用需要处理 function_call 并提供结果。这些状态不能统称为“后台运行”。[OpenAI Async Tool Calling](https://developers.openai.com/api/docs/guides/async-tool-calling)、[Anthropic server tool 与 pause_turn](https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools)、[Gemini 流式交互状态](https://aistudio.google.com/docs/streaming)
+异步也有不同含义。OpenAI Responses 的 Async Tool Calling 允许模型在应用运行慢速 client tool 时继续处理独立部分；工具仍由应用执行，完成后再用原 call_id 回传，API 不会替应用托管后台任务。截至 2026-12-01，当前指南列出的支持模型为 GPT-6 Astra 及后续模型；它只适用于应用执行的 function/custom tools，不适用于供应商托管的内置工具或 PTC，也不同于异步运行响应生成的 Background Mode。Anthropic 的 server-side 工具循环可能以 pause_turn 暂停并等待后续续接；Gemini Interactions 的 requires_action 则表示应用需要处理 function_call 并提供结果。这些状态不能统称为“后台运行”。[OpenAI Async Tool Calling](https://developers.openai.com/api/docs/guides/async-tool-calling)、[Anthropic server tool 与 pause_turn](https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools)、[Gemini 流式交互状态](https://aistudio.google.com/docs/streaming)
 
 并行选项控制的是模型可以一次提出多少调用，执行端是否并发、并发失败后如何恢复，则是另一份合同。OpenAI 可将 `parallel_tool_calls` 设为 `false`，保证每轮零个或一个函数调用；Anthropic 的 `disable_parallel_tool_use` 可限制一轮最多发出一个工具调用；Gemini 文档描述同一轮多函数调用，也展示先后依赖的组合调用。它们描述模型/API 侧允许的调用形态，不替应用规定线程、事务或并发安全性。[OpenAI 并行调用控制](https://developers.openai.com/api/docs/guides/function-calling)、[Anthropic 并行工具使用](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)、[Gemini 并行与组合调用](https://aistudio.google.com/docs/function-calling)
 

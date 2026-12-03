@@ -27,7 +27,7 @@ MCP 的 Host 负责管理一个或多个 Client，并决定从 Server 发现哪�
 
 A2A 的 Client 面对的是远端 Agent 服务合同。它向服务发送 Message；若 Server 创建了 Task，就需要保存并使用服务端分配的任务标识，观察状态、按要求提供后续输入，并处理任务产物。`contextId` 可以把相关 Message 和 Task 归为一组，但不承诺远端永久保存完整对话；Task 状态、消息历史和 Artifact 各自有明确边界。调用方负责决定是否委派、何时等待或继续，以及如何验收远端结果。[A2A Task 与 Message 语义](https://a2a-protocol.org/v1.0.1/specification/)
 
-“任务长短”不是协议分界。A2A 的 `SendMessage` 可以只返回一个 Message，不必每次都创建 Task。另一方面，MCP `2026-07-28` 有一个可选的 Tasks 扩展：客户端在该次请求中声明扩展能力、Server 也宣告支持后，Server 可以让 `tools/call` 返回异步任务句柄，Client 再通过扩展操作查询任务、提交执行期间所需的输入，或请求取消。截至 2026-11-30，该扩展页面仍标记为 Draft；它的 Task 是为某个 MCP 请求提供延迟结果的句柄，不等同于 A2A 的 Message、Context、Task 和 Artifact 组合。[MCP Tasks 扩展](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)
+“任务长短”不是协议分界。A2A 的 `SendMessage` 可以只返回一个 Message，不必每次都创建 Task。另一方面，MCP `2026-07-28` 有一个可选的 Tasks 扩展：客户端在该次请求中声明扩展能力、Server 也宣告支持后，Server 可以让 `tools/call` 返回异步任务句柄，Client 再通过扩展操作查询任务、提交执行期间所需的输入，或请求取消。截至 2026-12-01，该扩展页面仍标记为 Draft；它的 Task 是为某个 MCP 请求提供延迟结果的句柄，不等同于 A2A 的 Message、Context、Task 和 Artifact 组合。[MCP Tasks 扩展](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)
 
 因此，是否需要 Task、是否需要多轮输入，应看调用方需要共享和跟踪的合同，而不是为任务长度划一条秒数线。协议也不替应用完成以下工作：
 
@@ -58,7 +58,7 @@ A2A 的 Client 面对的是远端 Agent 服务合同。它向服务发送 Messag
 | Artifact 与工具结果 | A2A Artifact 可包含多个 Part，并与 Task 关联；MCP Tool 返回自己的 CallToolResult，Resource 则是可读取内容 | 把文件、文本和结构化数据压成单段字符串，会失去内容类型、Artifact 标识或增量更新关系 |
 | 调用身份与错误 | A2A Server 的认证/授权、MCP Server 的工具调用、Host 的用户策略各有责任 | 把调用者身份省略，可能令下游无法按原主体授权；把不同协议错误折叠为同一种失败，也会改变恢复方式 |
 
-桥接并不必然造成损失。适配器可以把必要状态保存在应用侧、把多个 Artifact 转成有明确类型的结果，并把身份和错误映射写成双方认可的合同。但这些行为是桥接实现额外承担的责任。特别是 A2A 的 `Task` 与 MCP Tasks 扩展虽然都使用 Task 一词，其状态类别和跟踪对象并不相同；该扩展截至 2026-11-30 仍标记为 Draft。若不能保证调用方仍能看到所需的任务状态、内容和权限边界，就应保留原协议接口，或把适配层的限制明说清楚。
+桥接并不必然造成损失。适配器可以把必要状态保存在应用侧、把多个 Artifact 转成有明确类型的结果，并把身份和错误映射写成双方认可的合同。但这些行为是桥接实现额外承担的责任。特别是 A2A 的 `Task` 与 MCP Tasks 扩展虽然都使用 Task 一词，其状态类别和跟踪对象并不相同；该扩展截至 2026-12-01 仍标记为 Draft。若不能保证调用方仍能看到所需的任务状态、内容和权限边界，就应保留原协议接口，或把适配层的限制明说清楚。
 
 ## 29.5 与 Function Calling 及本册其他章节的关系
 

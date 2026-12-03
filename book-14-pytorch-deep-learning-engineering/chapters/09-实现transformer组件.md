@@ -208,20 +208,27 @@ assert lm_head.weight.data_ptr() == embed_tokens.weight.data_ptr()
 
 ### 9.4.1 LayerNorm 做了什么
 
-对最后一维的输入 `x∈R^d`，LayerNorm 通常计算：
+每个 token 经过模型时都有一个 hidden 向量。LayerNorm 在这个向量的特征维上先减去均值，再按标准差缩放，让各特征围绕零、处于相近尺度。先看最短的一组数：输入是 `[3,4]`，令可学习的 `gamma=[1,1]`、`beta=[0,0]`，并暂时忽略很小的 `eps`。均值是 3.5，按 PyTorch 使用的有偏方差口径（`correction=0`）方差是 0.25，标准差是 0.5，归一化后约为 `[-1,1]`。
 
 ~~~math
+\mu=\frac{3+4}{2}=3.5,\qquad
+\sigma^2=\frac{(3-3.5)^2+(4-3.5)^2}{2}=0.25,\qquad
+\hat{x}=\frac{[3,4]-3.5}{\sqrt{0.25}}\approx[-1,1].
+~~~
 
-\mu=\frac{1}{d}\sum_{i=1}^{d}x_i,qquad
-\sigma^2=\frac{1}{d}\sum_{i=1}^{d}(x_i-\mu)^2,qquad
+一般情况下，对最后一维长度为 $d$ 的向量，LayerNorm 计算：
+
+~~~math
+\mu=\frac{1}{d}\sum_{i=1}^{d}x_i,\qquad
+\sigma^2=\frac{1}{d}\sum_{i=1}^{d}(x_i-\mu)^2,\qquad
 y_i=\gamma_i\frac{x_i-\mu}{\sqrt{\sigma^2+\epsilon}}+\beta_i.
 ~~~
 
-它既移除均值，又缩放方差，并通过可学习的 `gamma`、`beta` 恢复表达能力。
+`gamma` 和 `beta` 是逐特征学习的 scale 与 bias；它们让模型在归一化后仍能调整各维表示。
 
 ### 9.4.2 RMSNorm 的不同
 
-RMSNorm 不减均值，而是按均方根缩放：
+RMSNorm 不把向量中心移到零，只调整整体尺度。继续用 `[3,4]`：均方值是 12.5，均方根约为 3.5355，令 scale 为 `[1,1]` 后，输出约为 `[0.8485,1.1314]`。它保留了输入的正向均值；和 LayerNorm 一样，最后输出还会乘可学习的 scale。
 
 ~~~math
 \mathrm{RMS}(x)=
@@ -229,7 +236,7 @@ RMSNorm 不减均值，而是按均方根缩放：
 y_i=\gamma_i\frac{x_i}{\mathrm{RMS}(x)}.
 ~~~
 
-这减少了计算步骤，并保留了输入均值方向。它不是“更强”的 LayerNorm，而是另一种归一化假设；某些模型使用 RMSNorm，某些模型仍使用 LayerNorm 或其他变体。
+RMSNorm 少做了减均值这一步，但它不是“更强”的 LayerNorm，而是另一种归一化设计；具体模型可能使用 RMSNorm、LayerNorm 或其他变体。上面的数值忽略了 `eps` 以便看清变化；本节代码显式使用 `eps=1e-6`，所以精确输出只会在最后几位不同。
 
 ### 9.4.3 一个数值稳定的实现
 
@@ -261,15 +268,15 @@ class RMSNorm(nn.Module):
 
 低精度输入转成 fp32 是教学实现中的数值保护措施；fp32 与 fp64 输入则保留各自的计算 dtype。实际 [PyTorch 2.15 `nn.RMSNorm`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.RMSNorm.html) 在 `eps=None` 时根据 computation dtype 选择 machine epsilon，而本例显式使用 `1e-6`。不能因为两个实现都叫 RMSNorm，就假定默认 epsilon 与所有边界行为完全一致。
 
-用同一个二元向量看两种归一化到底改了什么。取 `x=[3,4]`、scale `gamma=[1,1]`、bias `beta=[0,0]`，先忽略很小的 epsilon。LayerNorm 的均值是 `(3+4)/2=3.5`，有偏方差是 `((3-3.5)^2+(4-3.5)^2)/2=0.25`，标准差为 `0.5`，所以输出约为 `[-1,1]`。RMSNorm 不减均值，均方值是 `(3^2+4^2)/2=12.5`，RMS 为 `sqrt(12.5)≈3.5355`，输出约为 `[0.8485,1.1314]`。前者把中心移到零，后者保留了输入的正向均值；两者都把尺度控制在可学习的 affine 变换前。若用本节代码的 `eps=1e-6`，上述舍入只会在最后几位略变。
-
-工程中不能只比较一组向量的输出。LayerNorm 额外减均值，RMSNorm 少一步统计；训练稳定性还受 residual 路径、初始化、学习率、数值精度和 epsilon 共同影响。加载 checkpoint 时，Norm 类型与 scale 参数形状属于架构契约，不能把一个 Norm 的参数直接解释成另一个 Norm 的参数。本节的实现只展示最后特征维的计算，没有试图证明 RMSNorm 在所有任务上更快或更好。[PyTorch 2.15 `LayerNorm` 文档](https://docs.pytorch.org/docs/2.15/generated/torch.nn.LayerNorm.html)说明其方差采用 `correction=0` 的有偏估计；本节教学 RMSNorm 显式使用 `eps=1e-6`，而官方 `nn.RMSNorm(eps=None)` 按 computation dtype 选择 machine epsilon，因此相同模块名不代表默认数值完全一致。
+工程中不能只比较一组向量的输出。训练稳定性还受 residual 路径、初始化、学习率、数值精度和 epsilon 共同影响。加载 checkpoint 时，Norm 类型与 scale 参数形状属于架构契约，不能把一种 Norm 的参数直接解释成另一种。本节的实现只展示最后特征维的计算，没有试图证明 RMSNorm 在所有任务上更快或更好。[PyTorch 2.15 `LayerNorm` 文档](https://docs.pytorch.org/docs/2.15/generated/torch.nn.LayerNorm.html)说明其方差采用 `correction=0` 的有偏估计；官方 `nn.RMSNorm(eps=None)` 按 computation dtype 选择 machine epsilon，所以相同模块名不代表默认数值完全一致。
 
 ## 9.5 从 Q/K/V 到 scaled dot-product attention
 
 ### 9.5.1 先理解一次注意力
 
-设 query、key、value 的形状分别为 `[B,H,T_q,D_h]`、`[B,H,T_k,D_h]`、`[B,H,T_k,D_h]`。注意力的计算为：
+当前 token 用 query 去和每个可见位置的 key 比较，分数越高，说明越应该从那个位置读取信息；softmax 把分数变成总和为 1 的权重，再用这些权重混合对应的 value。可以把 key 理解成“按什么线索找到内容”，value 则是“真正取回的内容”。每个 query 都会完成一次这样的读取，得到一个新的向量。
+
+shape 也描述了这次读取：query 的形状是 `[B,H,T_q,D_h]`，key 和 value 的形状是 `[B,H,T_k,D_h]`，因此每个 query 都会和 `T_k` 个 key 比较。把这条过程写成公式是：
 
 ~~~math
 S=\frac{QK^\top}{\sqrt{D_h}}+M,qquad

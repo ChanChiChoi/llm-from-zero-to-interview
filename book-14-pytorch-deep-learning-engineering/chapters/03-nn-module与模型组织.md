@@ -74,55 +74,77 @@ optimizer.step()
 
 ### 3.1.1 注册树、状态和参数更新
 
-`nn.Module` 本身不是一个数学层，而是一套工程组织规则。理解它的关键不是记住很多类名，而是能回答三个问题：这个对象是否在模块树上、它是否会出现在保存状态中、优化器是否拿到了它。
+`nn.Module` 的规则可以从一个两层小模型看清楚。它不模拟 Transformer，只用来回答工程里的问题：forward 能跑通之后，优化器、设备迁移和 checkpoint 是否也能找到同一批对象？
 
-第一，参数量来自注册参数，而不是来自 Python 变量名。以下参数量公式假定各维度是正整数，并且只统计实际创建的参数，不把临时激活或未注册 tensor 算进去。线性层的输入特征数记作 $d_{\mathrm{in}}$，输出特征数记作 $d_{\mathrm{out}}$。每个输出特征对应 $d_{\mathrm{in}}$ 个权重；若包含偏置，还要给每个输出特征加一个偏置。因此参数总数 $N$ 为：
+下面把两个线性层放进 `ModuleList`，再注册一个固定偏移量 `offset`：
 
-~~~math
-N = d_{\mathrm{in}}d_{\mathrm{out}} + d_{\mathrm{out}}
+```python
+import torch
+from torch import nn
+
+
+class HandCalcStack(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = nn.ModuleList([
+            nn.Linear(2, 1),
+            nn.Linear(1, 1),
+        ])
+        self.register_buffer("offset", torch.tensor(0.0))
+
+    def forward(self, x):
+        x = self.layers[0](x)
+        return self.layers[1](x) + self.offset
+
+
+model = HandCalcStack()
+with torch.no_grad():
+    model.layers[0].weight.copy_(torch.tensor([[2.0, -1.0]]))
+    model.layers[0].bias.copy_(torch.tensor([1.0]))
+    model.layers[1].weight.copy_(torch.tensor([[2.0]]))
+    model.layers[1].bias.copy_(torch.tensor([-1.0]))
+
+x = torch.tensor([[3.0, 2.0]])
+state = model.state_dict()
+print("output:", model(x).item())
+print("parameter elements:", sum(p.numel() for p in model.parameters()))
+print("state tensor elements:", sum(v.numel() for v in state.values()))
+print("state keys:", list(state))
+```
+
+> **代码状态：已验证（2026-11-09；Python 3.12.9、PyTorch 2.12.0+cpu，CPU）。**
+
+输入是 `[3, 2]`。第一层按 $2\times3+(-1)\times2+1$ 得到 $5$；第二层按 $2\times5-1$ 得到 $9$，buffer `offset=0` 不改变结果。两个 Linear 一共注册 $5$ 个可训练标量；`offset` 是第 $6$ 个状态标量，但不是 optimizer 参数。`state_dict()` 中会有两层的 weight/bias 和 `offset`。这里的数值是教学设定，目的在于让每个对象的去向都能手工核对。
+
+可以把模块树和本次前向对齐来看：
+
+~~~text
+HandCalcStack
+├── layers: ModuleList
+│   ├── 0: Linear(2 → 1) ──输入 [3, 2]──> 5
+│   └── 1: Linear(1 → 1) ──输入 5──────> 9
+└── offset: 持久 buffer (0)
+
+注册的参数 ──> model.parameters() ──> optimizer
+参数和持久 buffer ──> state_dict() ──> checkpoint
+参数和 buffer ──> model.to(device)
 ~~~
 
-如果 `bias=False`，则只有：
+图里前三条箭头回答不同问题：`ModuleList` 让层成为注册子模块；线性层里的 `Parameter` 才会从 `model.parameters()` 交给 optimizer；持久 buffer 随模型保存和迁移，但不参与参数更新。若某个层藏在普通 Python list 中，forward 仍可能能调用它，却不自动进入这几条框架管理路径。
+
+这个小例子中的数字也能提炼出参数量计算方法。输入特征数为 $d_{\mathrm{in}}$、输出特征数为 $d_{\mathrm{out}}$ 的 Linear 有 $d_{\mathrm{in}}d_{\mathrm{out}}$ 个权重；若带 bias，再为每个输出特征加一个偏置：
 
 ~~~math
-N = d_{\mathrm{in}}d_{\mathrm{out}}
+N_{\mathrm{Linear}} = d_{\mathrm{in}}d_{\mathrm{out}} + d_{\mathrm{out}}
 ~~~
 
-Embedding 表为词表中的每个 token ID 保存一个长度为 $d$ 的向量；词表有 $V$ 个 token ID 时，参数量为：
+因此 `Linear(2, 1)` 有 3 个参数，`Linear(1, 1)` 有 2 个。若 `bias=False`，只保留乘积项。语言模型的 embedding 表为词表里的每个 token ID 存一个长度为 $d$ 的向量；词表大小为 $V$ 时，参数量是 $Vd$。这些公式用于核对模型规模和 trainable 参数量，前提是统计对象确实已创建并注册。
 
-~~~math
-N_{\mathrm{emb}} = Vd
-~~~
+由此再看 optimizer：它只更新自己持有的参数对象。常见写法 `optimizer = ... (model.parameters())` 会把注册参数交给它；普通 tensor 属性或未注册子模块不会自动出现在迭代器中。梯度如何算、参数如何按学习率更新已在上一章说明；本章重点是确认“该更新的那个 Parameter 是否真的在模块树和 optimizer 参数组里”。
 
-词表大小用 $V$ 表示，向量维度用 $d$ 表示。对包含两层线性层及其偏置、隐藏维度为 $d_{\mathrm{h}}$ 的 MLP，参数量常写成：
+`state_dict()` 也可以直接从小例子理解：默认返回注册参数和持久 buffer 的 key-value 映射，不是整个 Python 模型。它不保存类定义或 `forward` 代码，optimizer 状态也要另外保存。模块可通过 `get_extra_state()` / `set_extra_state()` 或 state-dict hook 加入额外值，因此字典并不保证只包含 Tensor；额外对象还需满足对应序列化要求。两个模块若共享同一 `Parameter`，遍历去重与 state dict 的 key 数也可能不同，不能把 key 数直接当成唯一参数存储数。详见 [PyTorch 2.15 `nn.Module`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Module.html)。
 
-~~~math
-N_{\mathrm{mlp}} = d_{\mathrm{in}}d_{\mathrm{h}} + d_{\mathrm{h}} + d_{\mathrm{h}}d_{\mathrm{out}} + d_{\mathrm{out}}
-~~~
-
-第二，optimizer 更新的是它拿到的 `Parameter`。设当前损失为 $L$，第 $t$ 步的参数记作 $\theta_t$，学习率为 $\eta$。该参数的梯度为：
-
-~~~math
-g_t = \frac{\partial L}{\partial \theta_t}
-~~~
-
-基础 SGD 沿着损失下降方向更新参数：
-
-~~~math
-\theta_{t+1} = \theta_t - \eta g_t
-~~~
-
-如果某个 tensor 没有注册成 `Parameter`，或者某个子模块藏在普通 list / dict 中，它即使参与 forward，也不会自动出现在 `model.parameters()` 里，optimizer 通常不会更新它。
-
-第三，默认 `state_dict` 不是保存整个 Python 对象，而是保存注册权重和持久化 buffer：
-
-~~~math
-S_{\mathrm{default}}(M) = P(M) \cup B_{\mathrm{p}}(M)
-~~~
-
-式中的模块树记作 $M$，其中注册参数集合记作 $P(M)$；持久化 buffer 集合记作 $B_{\mathrm{p}}(M)$。普通属性和临时 tensor 不会自动保存；`persistent=False` 的 buffer、`forward` 代码和 Python 类定义也不在默认模型 `state_dict` 中。模块还可以实现 `get_extra_state()` / `set_extra_state()` 或注册状态字典 hook，显式加入额外状态，所以实际字典不保证只含 tensor。额外对象必须可序列化；PyTorch 对跨版本序列化的兼容承诺主要针对 tensor，详见 [PyTorch 2.15 `nn.Module`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Module.html)。若两个模块共享同一个 `Parameter`，`state_dict` 可能为两个访问路径保留两个 key；因此 key 的数量不一定等于唯一参数存储的数量，参数统计时还要考虑别名。
-
-下表把对象所在位置与框架能管理的状态对应起来。`ModuleList` / `ModuleDict` 中的子模块按递归注册处理；普通 Python 容器不会自动注册其中的 module 或 `Parameter`。
+下表把对象位置和框架管理结果对应起来。`ModuleList` / `ModuleDict` 中的模块会递归注册；普通 Python 容器不会自动注册其中的 module 或 `Parameter`。
 
 | 对象 | `parameters()` | `buffers()` | 默认 `state_dict()` | `Module.to()` | 从 `model.parameters()` 交给 optimizer |
 | --- | --- | --- | --- | --- | --- |
@@ -135,15 +157,15 @@ S_{\mathrm{default}}(M) = P(M) \cup B_{\mathrm{p}}(M)
 
 表中的 optimizer 列说的是“通过 `model.parameters()` 取得”。优化器也能接收调用者手工传入的独立参数，但这不会让它们自动进入模型的保存、迁移或分布式注册树。
 
-第四，参数高效微调或冻结模型时，先看可训练参数比例：
+微调时还要核对可训练参数比例。设所有注册参数元素总数为 $N_{\mathrm{all}}$，其中当前设为可训练的元素总数为 $N_{\mathrm{train}}$：
 
 ~~~math
-r = \frac{\sum_{p \in P_{\mathrm{train}}} |p|}{\sum_{p \in P_{\mathrm{all}}} |p|}
+r = \frac{N_{\mathrm{train}}}{N_{\mathrm{all}}}
 ~~~
 
-其中，参数 tensor $p$ 的元素数记作 $|p|$；可训练参数集合记作 $P_{\mathrm{train}}$，全部参数集合记作 $P_{\mathrm{all}}$。后者对应 `model.parameters()` 默认去重后的结果，且前者是其子集。分母必须大于 0；如果模型没有参数，这个比例没有定义。LoRA、adapter、prompt tuning 的核心工程检查就是：应该训练的参数是否都被注册、`requires_grad=True`、进入 optimizer，并且保存时能从 `state_dict` 或 `named_parameters()` 中筛出来。
+遍历 `model.parameters()` 时通常按参数对象去重，所以这里统计的是参数元素，不是 state dict key 个数；模型没有参数时比例无定义。LoRA、adapter、prompt tuning 的检查重点是：该训练的参数是否已注册、`requires_grad=True`、进入 optimizer，并能按预期保存和恢复。
 
-第五，`train()` / `eval()` 改的是模块状态，不是梯度开关：
+`train()` / `eval()` 管另一类状态：它们改变模块的训练标志，不会替代梯度开关：
 
 ```python
 model.eval()
@@ -154,7 +176,7 @@ with torch.no_grad():
 
 `eval()` 递归设置 `training=False`，影响 Dropout、BatchNorm 等层；`no_grad()` / `inference_mode()` 关闭 autograd 记录。验证和推理通常两者都要用。
 
-最小 Module 审计清单：
+调试时可以按这个顺序审计同一个模型：
 
 1. `list(model.named_parameters())` 中是否出现目标层参数。
 2. `list(model.named_buffers())` 中是否出现固定 mask、统计量或位置编码。
@@ -275,6 +297,8 @@ out = model(torch.randn(3, 4))
 
 `nn.Parameter` 是一种特殊 tensor。它的作用是告诉 `nn.Module`：这个 tensor 是模型参数，需要被注册，应该出现在 `model.parameters()` 和 `state_dict()` 中。
 
+它与普通 Tensor 的区别不只是默认 `requires_grad` 值不同：作为属性赋给 `Module` 的 `Parameter` 会自动加入参数遍历；普通 Tensor 不会自动注册，这样临时激活或缓存才不会误成模型权重。见 [PyTorch 2.15 `Parameter` 文档](https://docs.pytorch.org/docs/2.15/generated/torch.nn.parameter.Parameter.html)。
+
 示例：
 
 ```python
@@ -337,6 +361,8 @@ print(list(bad.named_parameters()))  # []
 2. 中间激活不要定义成 `Parameter`。
 3. 不需要训练但要随模型保存的状态，用 buffer。
 4. `requires_grad=False` 的 `Parameter` 仍是参数，只是不计算梯度。
+
+回看主例：`HandCalcStack.layers` 里的两个 `nn.Linear` 各自注册 weight 和 bias，所以这 5 个标量会出现在 `model.parameters()` 中；`offset` 是 buffer，保存和迁移都跟着模型走，但不会作为可训练参数交给 optimizer。
 
 ## 3.5 子模块注册：赋值不是普通赋值
 
@@ -422,44 +448,9 @@ class GoodStack(nn.Module):
 ```
 > 代码片段，静态审阅，未运行。
 
-用一个两层小模型把注册、前向和状态大小连起来。令第一层权重为 $[2,-1]$、偏置为 $1$，第二层权重为 $2$、偏置为 $-1$，输入向量为 $[3,2]$：
+`ModuleList` 的作用不只是提供索引访问：其中的子模块会进入 `Module` 的递归遍历，因此能被 `parameters()`、`state_dict()` 和设备迁移等接口发现。见 [PyTorch 2.15 `ModuleList` 文档](https://docs.pytorch.org/docs/2.15/generated/torch.nn.ModuleList.html)。
 
-```python
-import torch
-from torch import nn
-
-
-class HandCalcStack(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.layers = nn.ModuleList([
-            nn.Linear(2, 1),
-            nn.Linear(1, 1),
-        ])
-        self.register_buffer("offset", torch.tensor(0.0))
-
-    def forward(self, x):
-        x = self.layers[0](x)
-        return self.layers[1](x) + self.offset
-
-
-model = HandCalcStack()
-with torch.no_grad():
-    model.layers[0].weight.copy_(torch.tensor([[2.0, -1.0]]))
-    model.layers[0].bias.copy_(torch.tensor([1.0]))
-    model.layers[1].weight.copy_(torch.tensor([[2.0]]))
-    model.layers[1].bias.copy_(torch.tensor([-1.0]))
-
-x = torch.tensor([[3.0, 2.0]])
-state = model.state_dict()
-print("output:", model(x).item())
-print("parameter elements:", sum(p.numel() for p in model.parameters()))
-print("state tensor elements:", sum(v.numel() for v in state.values()))
-print("state keys:", list(state))
-```
-> 代码片段，已验证（2026-11-09；Python 3.12.9、PyTorch 2.12.0+cpu，CPU）。
-
-手算第一层得到 $2\times3+(-1)\times2+1=5$；第二层得到 $2\times5-1+0=9$。第一层有两个权重和一个偏置，共 3 个参数；第二层有一个权重和一个偏置，共 2 个参数，因此模型有 5 个可训练标量。`offset` 是一个持久 buffer，不参加 optimizer，却和参数一起保存，所以 state dict 有 6 个 tensor 元素，key 为两层的 weight/bias 和 `offset`。若把 `ModuleList` 换成普通 list，前向仍可调用这些层，但这 5 个参数不会由 `model.parameters()`、`state_dict()` 或 `model.to()` 管理。
+前面定义的 `HandCalcStack` 已经展示了同一条前向和状态轨迹：输入 `[3, 2]` 得到 `9`，两层贡献 5 个可训练参数，`offset` 作为 buffer 进入状态字典。把那段代码里的 `ModuleList` 换成普通 list，层仍可能参与 forward，但它们的参数不会自动出现在模块遍历、设备迁移和状态保存中。这个对比说明：**能调用一个对象，不等于 PyTorch 已把它注册成模型的一部分。**
 
 如果是按名称组织，可以用 `nn.ModuleDict`：
 
@@ -575,7 +566,7 @@ class TaskBias(nn.Module):
 
 ## 3.8 buffer：不是参数，但属于模型状态
 
-有些 tensor 不需要训练，但仍然属于模型状态，需要随模型移动 device、保存和加载。例如：
+在主例 `HandCalcStack` 中，`offset` 不参与学习，但 forward 会读取它；因此它既不能当作临时变量丢在模块外，也不应作为可训练参数。`register_buffer` 正是用来声明这类“不是参数、但属于模型状态”的 Tensor。其他常见情况包括：
 
 1. BatchNorm 的 running mean 和 running variance。
 2. 固定的位置编码。
@@ -597,6 +588,8 @@ class PositionalEncoding(nn.Module):
         return x + self.pe[:seq_len]
 ```
 > 代码片段，静态审阅，未运行。
+
+默认持久 buffer 会进入 `state_dict`；`persistent=False` 只跳过保存，不会让它变成普通属性，也不会阻止 `model.to(device)` 迁移。见 [PyTorch 2.15 `register_buffer` 文档](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Module.html#torch.nn.Module.register_buffer)。
 
 buffer 的特点：
 
@@ -659,7 +652,7 @@ optimizer = torch.optim.AdamW([
 ```
 > 代码片段，静态审阅，未运行。
 
-为什么 LayerNorm 和 bias 常常不做 weight decay？直觉上，weight decay 更适合约束大矩阵权重，而归一化层的 scale、bias 和偏置参数承担的是平移缩放作用，强行衰减可能影响训练稳定性。这个是常见工程惯例，不是 PyTorch 的硬性规则；是否采用它取决于优化器、模型结构和实验结果。参数分组后还应检查每个参数只进入一个 group，避免重复引用或遗漏。
+为什么有些训练配置会把 LayerNorm 和 bias 放进 `weight_decay=0` 的参数组？这是一种训练配方约定，不是 PyTorch 的默认规则，也不能单靠“它们是偏置或归一化参数”就推导出一定更好。比如 Hugging Face Transformers 当前 `Trainer` 的参数分组逻辑，会按归一化层类型和名称模式把部分参数排除在 weight decay 之外；具体名单由框架实现决定。[PyTorch 的 AdamW](https://docs.pytorch.org/docs/stable/generated/torch.optim.AdamW.html) 只按参数组的 `weight_decay` 配置执行衰减，并不替你判断参数名称或层类型。项目里应先确认训练框架实际生成了哪些参数组，再用目标模型和数据验证这套配方；参数分组后还要检查每个可训练参数只进入一个 group，避免重复引用或遗漏。可对照 [Transformers `Trainer` 的参数分组实现](https://github.com/huggingface/transformers/blob/main/src/transformers/trainer.py)。
 
 冻结参数：
 
@@ -679,16 +672,13 @@ optimizer = torch.optim.AdamW(
 
 ## 3.10 state_dict 保存什么
 
-`state_dict()` 是 PyTorch 保存模型权重的标准方式。
+`state_dict()` 是 PyTorch 保存模型参数和持久状态的标准入口。官方教程也推荐先重建同结构模型，再加载权重。先回到 `HandCalcStack`：它的 key 名称能直接看出对象属于哪一层。见[官方保存与加载教程](https://docs.pytorch.org/tutorials/beginner/basics/saveloadrun_tutorial.html)。
 
 ```python
-state = model.state_dict()
-
-for key, value in state.items():
-    description = tuple(value.shape) if isinstance(value, torch.Tensor) else type(value).__name__
-    print(key, description)
+model = HandCalcStack()
+print(list(model.state_dict()))
 ```
-> 代码片段，已验证（2026-11-09；Python 3.12.9、PyTorch 2.12.0+cpu，CPU）。
+> 代码状态：代码片段，静态审阅，未运行。
 
 默认保存的是：
 
@@ -705,30 +695,14 @@ for key, value in state.items():
 
 若自定义 module 通过 `get_extra_state()` 或 state-dict hook 加入额外值，这些值也可能进入返回字典；因此不能假定每个 value 都是权重 tensor。
 
-以一个简单模型为例：
-
-```python
-model = nn.Sequential(
-    nn.Linear(4, 8),
-    nn.LayerNorm(8),
-    nn.Linear(8, 2),
-)
-
-print(model.state_dict().keys())
-```
-> 代码片段，静态审阅，未运行。
-
-可能输出：
+主例会输出这样的 key 列表：
 
 ```text
-odict_keys([
-    '0.weight', '0.bias',
-    '1.weight', '1.bias',
-    '2.weight', '2.bias'
-])
+['layers.0.weight', 'layers.0.bias', 'layers.1.weight',
+ 'layers.1.bias', 'offset']
 ```
 
-key 来自模块层级路径。大模型里的 key 可能是：
+key 由注册树上的属性路径拼成。大模型里同理会看到：
 
 ```text
 model.embed_tokens.weight
@@ -759,9 +733,12 @@ best_state = {
 
 推荐保存方式是保存 `state_dict`，而不是直接保存整个模型对象。
 
+继续使用前面定义的 `HandCalcStack`。加载权重前先重新构造相同结构；checkpoint 提供数值状态，不会替你创建 Python 类。
+
 保存：
 
 ```python
+model = HandCalcStack()
 torch.save(model.state_dict(), "model.pt")
 ```
 > 代码片段，静态审阅，未运行。
@@ -769,7 +746,7 @@ torch.save(model.state_dict(), "model.pt")
 加载：
 
 ```python
-model = MyModel(config)
+model = HandCalcStack()
 state = torch.load("model.pt", map_location="cpu", weights_only=True)
 model.load_state_dict(state)
 ```
@@ -786,7 +763,7 @@ torch.save(model, "model.pt")
 
 PyTorch 2.6 起，在未传入其他 pickle module 时，`torch.load` 默认采用 `weights_only=True`；本章显式写出该参数以便读者看清加载边界。受限加载适合 tensor、基本类型、字典等受支持对象组成的 checkpoint；自定义配置类、tensor subclass 或由 `get_extra_state()` 写入的对象可能需要审查并显式 allowlist。模型配置宜存成基本类型组成的字典，再由代码重建模型。该限制会缩小 pickle 动态反序列化的范围，但不防御所有拒绝服务或下游风险。不要对来源不可信的文件改用 `weights_only=False`；具体限制见 [PyTorch 2.15 `torch.load`](https://docs.pytorch.org/docs/2.15/generated/torch.load.html) 和[序列化说明](https://docs.pytorch.org/docs/2.15/notes/serialization.html)。
 
-完整训练 checkpoint 通常包含：
+要从中断处继续训练，checkpoint 通常还要保存 optimizer、scheduler、step 和配置等状态；混合精度、随机数、采样进度等字段取决于训练实现和你要求的恢复精度。[Lightning 的 checkpoint 指南](https://lightning.ai/docs/pytorch/stable/reference/common/checkpointing_basic) 展示了一种框架实践，但不是所有项目都必须照搬的固定清单。示例：
 
 ```python
 checkpoint = {
@@ -955,7 +932,7 @@ with torch.no_grad():
 
 ## 3.14 Module.to、device 和 dtype 管理
 
-`model.to(device)` 会递归移动模型参数和 buffer。
+`model.to(device)` 会递归移动注册参数和 buffer。主例的两层 Linear 参数和 `offset` 都在模块树上，所以会一起迁移；普通 tensor 属性不会自动跟着走。
 
 ```python
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -1600,7 +1577,7 @@ model = torch.compile(model)
 
 ## 3.27 最小可运行 Module 审计 demo
 
-下面的 demo 把本章最容易踩坑的机制放到一个小例子里：普通 list 不注册子模块、`ModuleList` 会注册子模块、`Parameter` 会进入参数表、buffer 会进入 `state_dict`、`persistent=False` buffer 不保存、`train/eval` 会递归切换、冻结参数后 optimizer 需要重新按可训练参数创建、保存加载后 eval 输出应一致。
+前面的 `HandCalcStack` 用于手工追踪注册、参数和 buffer 的去向；下面再用一个稍大的小分类器，把模块注册、训练、冻结、保存和加载放进同一组审计步骤。它的分类任务只是生成可检查状态的载体，不用于展示模型效果。
 
 ```python
 import tempfile

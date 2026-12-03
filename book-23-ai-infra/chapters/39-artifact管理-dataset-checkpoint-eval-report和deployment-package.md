@@ -1,1104 +1,327 @@
 # 第 39 章 Artifact 管理：dataset、checkpoint、eval report 和 deployment package
 
-上一章讲了模型仓库。本章讲一个更通用的概念：Artifact 管理。
+一次模型训练会读入数据快照，产生训练 checkpoint 和候选模型；评估流程读取某个精确模型版本，生成报告；部署流程再组合模型、镜像、服务配置和验证证据。它们分散在不同存储和系统里，却必须能被准确引用、检查来源并管理访问和保留。
 
-在 AI Infra 中，训练、评估、部署、回滚、审计都围绕各种产物流转。dataset、checkpoint、eval report、deployment package、日志、配置、模型权重都可以看作 artifact。
+本章讲这些产物共用的管理能力。artifact 不只是某个文件或 URI，而是带有身份、版本、内容引用、来源关系和治理状态的产物记录。管理系统要回答：它是什么版本，内容在哪里，内容是否与登记时一致，由什么产生，谁可以读取，哪些下游仍依赖它。
 
-先记住一句话：
+## 39.0 范围与学习结果
 
-> Artifact 管理的目标，是让 AI 研发过程中的每个关键产物都可定位、可校验、可复现、可追溯、可治理。
+本章围绕不同产物共用的身份、manifest、存储、完整性、血缘、权限和生命周期展开。依据包括 MLflow 对大体积 artifact 与 run 元数据存储的划分、OCI 对内容 descriptor 和 manifest 的定义、Amazon S3 的对象 checksum 语义、PyTorch Distributed Checkpoint 的训练状态保存边界，以及 OpenLineage 的作业、运行和数据集对象模型。
 
-## 39.0 本讲范围与资料
+这些是具体实现或规范入口，不构成唯一的 artifact 协议。版本和后端语义会变化。本章提炼平台设计问题及证据边界，链接和适用限制见[本章研究记录](../../research/book23-artifact-management-2026-12-02.md)。
 
-本讲按截至 2026-06 的稳定公开资料校准：MLflow Tracking 对 run、artifact store、backend store、参数、指标和 artifact 的实验追踪抽象，Weights & Biases Artifacts 对数据集、模型、文件集合、版本和 lineage 的产物管理口径，OpenLineage 对 Job、Run、Dataset 和事件血缘的抽象，Amazon S3 object integrity 对 checksum 的对象完整性口径，PyTorch Distributed Checkpoint 对分布式 checkpoint 保存 / 加载的状态管理边界，以及 OCI image / manifest 对 deployment package 中容器镜像与内容寻址的工程边界。
+读完本章后，读者应能区分逻辑对象、具体版本、内容 digest、存储 URI 和可变 alias；为不同类型产物设计可消费的 manifest；说明校验、来源真实性、访问授权和血缘各自能证明什么；依据依赖与治理约束设计归档和删除流程。
 
-本章聚焦大模型平台里的通用 artifact 管理能力，不绑定某个实验追踪产品、对象存储、镜像仓库、模型仓库、评估平台或内部发布系统。
+章节分工如下：
 
-和上一章的分工是：
+- 第37章讲 dataset 版本、数据血缘与质量治理；本章只说明数据作为 artifact 如何登记和被引用。
+- 第10章讲 checkpoint 状态捕获、分布式写入和恢复验证；本章只区分恢复状态与模型交付产物。
+- 第38章讲模型修订及权重、tokenizer、配置、adapter 和量化组件；本章讲这些模型资产如何与其他产物共同组成发布引用。
+- 第40章讲实验 run 的参数、指标、日志和代码版本；本章讲跨 run 共享的 artifact 身份及存储接口。
+- 第41章讲评估任务、方法和报告生成；本章讲评估报告作为可引用产物应绑定哪些输入。
+- 第34章讲服务发布、流量切换和线上回滚策略；本章只固定发布所引用的产物版本。
 
-1. 第 38 章聚焦模型仓库，回答“权重、tokenizer、config、adapter 和量化版本如何作为模型资产被管理”。
-2. 本章扩展到更通用的 artifact 管理，回答“dataset、checkpoint、eval report、deployment package、日志、配置和 release manifest 如何被统一注册、校验、追踪、晋级、回滚和清理”。
+## 39.1 Artifact 是带契约的产物
 
-## 39.1 什么是 Artifact
+“文件在那里”只能回答如何尝试访问内容，不能回答它是什么、是否仍是原来的内容、由谁产生或能否安全使用。平台通常需要关联三类信息：
 
-Artifact 可以理解为一次计算过程产生或依赖的可保存产物。
+| 信息 | 回答的问题 | 例子 |
+|---|---|---|
+| 内容 | 要保存或读取什么 | 权重分片、评估报告、数据清单 |
+| 描述与身份 | 这个内容属于哪个逻辑对象和版本 | 类型、revision、媒体类型、digest |
+| 治理与关系 | 如何使用和管理它 | producer run、输入引用、权限、状态、保留策略 |
 
-在 AI Infra 中常见 artifact 包括：
+同一份内容可以有多个存储副本或 URI；同一条 URI 也可能在对象被替换后指向不同字节。因此 artifact 记录应把逻辑身份、版本身份和内容身份分开保存。
 
-1. dataset。
-2. dataset manifest。
-3. checkpoint。
-4. model weights。
-5. tokenizer。
-6. config。
-7. adapter。
-8. eval report。
-9. benchmark report。
-10. deployment package。
-11. container image。
-12. training log。
-13. trace。
-14. experiment summary。
+“可定位、可校验、可追溯”也不是同一件事。URI 或存储键帮助定位，digest 校验取回字节，血缘与生产记录帮助解释来源。三者都齐全，仍不自动保证运行环境兼容、使用已获授权或评估结论可信。
 
-Artifact 不是简单文件，它还应该带有元数据、版本、校验和血缘。
+## 39.2 逻辑对象、版本与内容身份
 
-## 39.2 为什么 Artifact 管理重要
+管理 artifact 时常会遇到几个名字相近、作用不同的标识：
 
-没有 Artifact 管理，会出现这些问题：
+| 概念 | 作用 | 例子 |
+|---|---|---|
+| 逻辑对象 | 人和系统共同识别的一类产物 | 某个模型系列、某个评估任务的报告集合 |
+| Artifact revision | 指向一次已登记的产物修订 | 某次训练产生的候选权重版本 |
+| 内容 digest | 根据字节计算的内容标识 | 某个 manifest 或 blob 的 SHA-256 |
+| URI / 对象键 | 供存储系统读取的地址 | 对象存储路径、制品库地址 |
+| Alias | 便于发现或路由的可变名字 | candidate、staging、current |
 
-1. 不知道某个 checkpoint 是哪个训练任务产出的。
-2. 不知道某个模型用了哪个 dataset。
-3. eval report 和模型版本对不上。
-4. 部署包里 tokenizer 和权重不匹配。
-5. 线上出问题无法回滚。
-6. 存储里堆满没人敢删的文件。
-7. 审计时无法证明模型来源。
+revision 是平台里的版本概念；digest 是内容标识；URI 是访问位置。它们可以互相关联，但不能互相替代。对于由多个 blob 组成的产物，manifest 自己可以有 digest，每个被引用的 blob 也应有各自的内容标识。只记录 manifest 的摘要，不会自动校验清单外部引用的每个对象。
 
-Artifact 管理是 AI 工程可复现性的基础。
+Alias 适合提供人类友好的入口，但它可以被重新指向。训练、评估或部署记录如果只保存 alias，后续解析可能得到另一版本。消费时应将 alias 解析到具体 revision，并把实际版本和 digest 写入运行记录。
 
-## 39.3 Artifact 的基本元数据
+## 39.3 类型契约与通用元数据
 
-一个 artifact 至少要有：
+不同类型的 artifact 有不同的消费要求。以下字段用于说明类型契约，不是规定所有平台采用一套固定 schema。
 
-1. artifact ID。
-2. artifact type。
-3. name。
-4. version。
-5. storage URI。
-6. checksum。
-7. size。
-8. created time。
-9. created by。
-10. producer job。
-11. input dependencies。
-12. permissions。
-13. lifecycle state。
-14. tags。
+| 类型 | 消费者需要识别的内容 | 常见类型专属信息 |
+|---|---|---|
+| Dataset | 训练或评估任务读取的数据集合 | split、schema、来源和处理版本、访问条件 |
+| 训练 checkpoint | 训练作业恢复或检查的状态 | 训练 run、step、状态范围、格式和分片布局 |
+| 模型修订 | 评估和推理加载的模型 bundle | 模型版本及其组件关系；详细模型契约见第38章 |
+| Eval report | 人或策略流程检查的评估结果 | 被评模型、评估输入、代码/配置、报告内容的访问级别 |
+| Deployment package | 部署系统解析的一组依赖引用 | 模型、镜像、配置、目标环境和验证证据 |
+| 日志或追踪 | 调试、审核或分析流程查看的记录 | 运行标识、时间范围、内容分类、采样和保留规则 |
 
-有了这些字段，平台才能进行查询、校验、权限控制和生命周期管理。
+通用登记记录通常需要能表达：
 
-一个 artifact 记录可以抽象为：
+- 一个稳定的 artifact ID、类型和具体 revision；
+- 创建时间、创建主体及生产它的 job/run；
+- 输入产物的引用和生成关系；
+- 内容所在的位置、媒体类型、大小和校验信息；
+- 访问范围、数据分类、生命周期状态和保留规则；
+- 面向发现的标签或描述。
 
-```math
-A_i=(u_i,\tau_i,n_i,v_i,r_i,h_i,s_i,o_i,d_i,p_i,l_i,g_i,e_i,z_i)
-```
+字段集合要由类型、消费者和风险决定。某些产物可能没有单一的大文件，例如一个只引用其他对象的 manifest；某些产物的内容本身受到权限限制，浏览索引时只显示摘要字段。平台应让生产者与消费者对必要字段达成可检查的契约，而不是以“元数据完整率”代替可用性判断。
 
-其中 `u_i` 是 artifact id，`tau_i` 是 artifact type，`n_i` 是名称，`v_i` 是版本，`r_i` 是存储 URI，`h_i` 是 checksum 或 digest，`s_i` 是大小，`o_i` 是 owner / producer job，`d_i` 是输入依赖，`p_i` 是权限策略，`l_i` 是 lifecycle state，`g_i` 是 lineage 事件，`e_i` 是评估、发布或审计证据，`z_i` 是 tag 和审计日志。
+## 39.4 Manifest 与多对象清单
 
-元数据完整率可以写成：
+Manifest 用来声明一个 artifact revision 由哪些内容和引用组成。对多文件权重、分布式 checkpoint、评估输出或服务发布来说，它可以避免消费者仅凭目录枚举来猜测组成关系。
 
-```math
-C_{\mathrm{meta}}=\frac{K_{\mathrm{filled}}}{K_{\mathrm{required}}}
-```
+一份清单可按用途描述：
 
-其中 `K_filled` 是已填写的必需字段数，`K_required` 是该 artifact type 的必需字段总数。这个公式的直觉是：artifact 不是“有路径就够”，而是要有足够证据支撑复现、权限、血缘、回滚和删除判断。
+| 字段 | 解释 |
+|---|---|
+| 清单 schema 与版本 | 使用何种解析规则 |
+| Artifact 类型与 revision | 这份清单描述什么版本 |
+| 成员对象 | 每个对象的类型、位置、大小与 digest |
+| 组件关系 | 哪个组件依赖哪个版本或如何组合 |
+| 生产来源 | 生成此清单的 run/job 和输入引用 |
+| 约束与说明 | 消费者需要的架构、格式或环境信息 |
 
-## 39.4 Artifact 类型
+OCI Content Descriptor 用媒体类型、digest 和大小描述被引用的内容；OCI Image Manifest 再用 descriptor 组织镜像配置和层。它是内容寻址清单的一种具体规范，不等于所有 AI artifact 都必须使用 OCI 格式。[OCI Content Descriptors](https://github.com/opencontainers/image-spec/blob/main/descriptor.md) [OCI Image Manifest](https://github.com/opencontainers/image-spec/blob/main/manifest.md)
 
-常见类型可以分为几类。
+Manifest 自身也应作为一个有身份的版本保存和校验。如果清单只引用外部对象，消费方仍要逐项检查对象是否可访问、digest 是否相符、权限是否允许。清单完整并不代表每个成员对象都还存在。
 
-数据类：
+## 39.5 Dataset Artifact：固定训练和评估输入
 
-1. raw dataset。
-2. cleaned dataset。
-3. dataset manifest。
-4. annotation file。
-5. synthetic data。
+Dataset artifact 可以包含数据本体，也可以是描述固定数据集合的 manifest。训练任务不应只保留一个容易变化的目录路径；它应引用能够解析到具体数据版本的记录，并保存使用时的访问和处理信息。
 
-模型类：
+例如，训练任务可以引用一个已发布的数据版本，该版本的清单固定文件集合、split、schema 和必要的数据处理标识。模型评估也应引用确切的评估集版本，避免同一个名称下的内容变化让结果失去解释基础。
 
-1. checkpoint。
-2. final weights。
-3. adapter。
-4. tokenizer。
-5. model config。
-6. quantized weights。
+数据来源、清洗规则、质量指标、采样和版本治理由第37章负责。放在本章里的关键点是：dataset artifact 的引用要足够精确，且底层内容要有明确的访问和校验路径。一个稳定的版本号不能保证数据永远可读；许可到期、隐私删除、存储迁移或权限变化仍可能影响历史任务。
 
-评估类：
+## 39.6 Checkpoint Artifact：恢复状态与候选模型
 
-1. eval report。
-2. benchmark result。
-3. safety report。
-4. human review result。
+“Checkpoint”可能指两种消费契约不同的产物：
 
-部署类：
+| 用途 | 目标消费者 | 需要固定的信息 |
+|---|---|---|
+| 继续训练 | 训练框架和训练程序 | 训练 run、训练步、保存的状态范围、框架/格式及分布式布局 |
+| 评估、推理或发布 | 模型加载与部署系统 | 被登记的模型 revision 及其权重、tokenizer、配置等组件关系 |
 
-1. deployment package。
-2. container image。
-3. runtime config。
-4. release manifest。
+模型权重文件可能适合评估或推理，却不包含恢复训练需要的优化器、数据位置和其他应用状态。反过来，训练 checkpoint 也不一定是可直接部署的模型包。登记时要说明产物用途，不要把一个名字相同的目录默认当作两种契约都满足。
 
-## 39.5 Dataset Artifact
+PyTorch Distributed Checkpoint 提供分布式状态保存与加载能力；加载时目标状态由各 rank 提供，分片对象可以按本地状态读取所需数据。具体恢复能力取决于目标状态、planner、格式和版本，不代表所有训练 checkpoint 都能跨框架或任意并行配置恢复。[PyTorch Distributed Checkpoint 文档](https://docs.pytorch.org/docs/2.15/distributed.checkpoint.html)
 
-Dataset artifact 是训练和评估的输入。
+本章只规定 artifact 记录应足以指出所保存的状态类型和来源。状态捕获、各 rank 协同写入、reshard 条件和恢复演练详见第10章；模型 bundle 的组件契约详见第38章。
 
-它不一定是数据本体，也可以是 manifest。
+## 39.7 Eval Report Artifact：结果及其输入证据
 
-Dataset artifact 应记录：
+Eval report 是评估流程产生的可引用产物。报告可以是结构化结果、图表、审核说明，也可能包含样本级输入和输出。为解释它代表什么，通常要绑定：
 
-1. dataset name。
-2. version。
-3. split。
-4. file list。
-5. schema。
-6. sample count。
-7. token count。
-8. source composition。
-9. cleaning rule version。
-10. dedup rule version。
-11. quality metrics。
-12. permissions。
-13. checksum。
+- 具体模型 revision，而不是可变 alias；
+- 评估数据集 revision；
+- 评估程序或配置的版本；
+- 影响结果的 prompt、推理参数或 runtime 信息；
+- 产生报告的 run/job 标识；
+- 报告正文及样本证据的访问策略。
 
-训练任务引用 dataset artifact，而不是裸路径。
+报告中的分数只是结果的一部分。缺少输入版本、运行配置或实现版本，读者就难以判断两份报告是否可比较。即使这些引用齐全，也不能自动证明指标选择正确、样本没有泄漏、人工标签可靠或结论足以支持发布。
 
-Dataset manifest 完整率可以写成：
+评估任务、指标设计、抽样、人工评测和报告生成流程由第41章负责；run 参数、日志和代码版本关联由第40章负责。本章关心报告和这些输入之间的 artifact 引用关系。
 
-```math
-C_{\mathrm{dataset}}=\frac{N_{\mathrm{manifest,filled}}}{N_{\mathrm{manifest,required}}}
-```
+## 39.8 Deployment Package 与 Release Manifest
 
-其中 `N_manifest,filled` 是 dataset manifest 中已填写的必要字段数，`N_manifest,required` 是 dataset artifact 发布前必须记录的字段总数。对训练输入来说，manifest 比目录路径更重要，因为它冻结了文件集合、schema、样本数、token 数、来源组成、规则版本和权限快照。
+部署常常需要组合多个由不同系统持有的对象：模型仓库里的模型 revision，镜像仓库里的容器镜像，配置服务里的运行配置，以及评估、安全或审批系统里的证据。它们不一定物理打包到一个文件里。
 
-## 39.6 Checkpoint Artifact
+Release manifest 的作用是固定这次部署实际引用的版本。一个面向服务的清单可以包含：
 
-Checkpoint artifact 是训练过程中保存的模型状态。
+| 引用 | 记录内容 |
+|---|---|
+| 模型 | 具体 model revision 和 bundle digest |
+| 容器镜像 | 镜像 digest，不只记录可变 tag |
+| 运行配置 | 配置版本或受控配置引用；避免把密钥写入清单 |
+| 验证证据 | 关联的 eval report、安全审查或兼容性结果 |
+| 目标约束 | 适用的架构、runtime 或硬件条件 |
+| 审批来源 | 决策主体、时间和策略/审批记录引用 |
 
-它可能包含：
+服务部署时可以解析清单及其依赖，然后将具体版本写进部署实例记录。若配置在外部系统中，清单应固定其版本或不可变引用，而不是把“当前配置”当成历史证据。凭证、密钥等敏感运行时数据应通过受控密钥系统提供，不宜作为普通 artifact 内容复制。
 
-1. model weights。
-2. optimizer state。
-3. scheduler state。
-4. dataloader state。
-5. random state。
-6. training step。
-7. config。
-8. distributed training metadata。
+第34章继续讲服务版本如何灰度、切流和回滚。本章只确保 release manifest 能指出当时发布的精确依赖，并能被后续查询。
 
-Checkpoint 有两种用途：
+## 39.9 对象存储、元数据索引与注册表
 
-1. 断点恢复。
-2. 作为候选模型版本。
+大文件通常适合由对象存储、文件系统或制品库保存；小型元数据与索引适合支持按 ID、类型、owner、run、状态、tag 和时间查询。实际系统可以把两者组合起来，也可以由托管产品隐藏这些边界。
 
-两者要求不同。
+MLflow 提供了一个可观察的例子：其 artifact store 保存模型权重、图像、模型/数据文件等通常较大的产物；backend store 保存参数、指标和标签等运行元数据。这解释了为什么把大量二进制内容直接塞进查询数据库往往不是合适的默认选择，但不是所有平台必须采用同样结构。[MLflow Artifact Stores](https://mlflow.org/docs/latest/self-hosting/architecture/artifact-store/)
 
-断点恢复 checkpoint 需要 optimizer 和随机状态。
+管理层仍需要处理跨存储引用的一致性：
 
-候选模型 checkpoint 更关注权重、tokenizer、config 和评估。
+1. 产物上传到一半时，登记状态不能让消费者误以为版本已经完整。
+2. 元数据提交成功但对象上传失败时，应能识别无效引用。
+3. 对象写入成功但登记失败时，可能产生需要清理的孤儿对象。
+4. 复制、迁移或归档后，要保留原内容身份或记录新的位置映射。
+5. 查询结果、权限检查和实际对象读取要使用一致的授权规则。
 
-## 39.7 Checkpoint 元数据
+平台可以采用事务、临时前缀、提交标志或后台对账等方案；具体协议取决于存储后端。核心要求是区分“正在生成”“已登记并可消费”和“部分失败”的状态。
 
-Checkpoint artifact 应记录：
+## 39.10 完整性、身份与真实性
 
-1. training job ID。
-2. global step。
-3. epoch。
-4. loss。
-5. learning rate。
-6. dataset version。
-7. code version。
-8. config version。
-9. parent checkpoint。
-10. file shards。
-11. checksum。
-12. save time。
-13. retention policy。
+Checksum 或 digest 用于检测字节是否符合已知内容标识。签名或认证来源用于回答内容由谁发布、是否来自可信生产者。访问控制用于判断当前主体能否读取或使用。三类证据不能互相替代。
 
-这样才能判断某个 checkpoint 是否可恢复、是否值得评估、是否可以清理。
+消费者获取对象后，可以按登记时保存的算法和范围重新计算摘要并比较。如果摘要只覆盖单个分片，就要明确 manifest 如何覆盖其余分片；如果清单引用外部对象，就要逐项验证所需对象。对内容寻址的 OCI descriptor，规范要求 descriptor 带 digest 和大小，并建议消费者对不可信来源取回的内容进行校验。[OCI Content Descriptors](https://github.com/opencontainers/image-spec/blob/main/descriptor.md)
 
-Checkpoint 恢复完整率可以写成：
+对象存储还可能提供自身的上传/下载校验。Amazon S3 支持 full-object 和 composite checksum；其 ETag 是否为对象数据的 MD5 依上传和加密方式而定，多段上传的 ETag 不是整个对象的 MD5。因此不能把所有对象存储的 ETag 都当作内容 checksum。[Amazon S3 对象完整性说明](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html)
 
-```math
-C_{\mathrm{ckpt}}=\frac{N_{\mathrm{state,present}}}{N_{\mathrm{state,required}}}
-```
+摘要匹配只说明字节与所登记的摘要相符。如果登记者本身不可信，或者摘要通过了不安全渠道替换，内容仍可能不是期望的产物。发布决策还要依赖可信生产身份、签名/审批证据、来源审查和访问控制。
 
-其中 `N_state,present` 是 checkpoint 中实际保存的状态项数，`N_state,required` 是恢复训练所需状态项数。用于断点恢复时，模型权重、optimizer、scheduler、dataloader cursor、随机数状态和分布式 metadata 都应进入检查；用于候选模型时，权重、tokenizer、config、eval report 和 release metadata 更关键。
+## 39.11 血缘、派生关系与可复现边界
 
-## 39.8 Eval Report Artifact
+Artifact 血缘可以表示为从输入产物，经由执行活动，得到输出产物的一张有向图：
 
-Eval report artifact 是模型评估结果。
+| 节点/关系 | 可以回答的问题 |
+|---|---|
+| 输入 artifact | 任务具体读取了哪版数据、模型或配置 |
+| Job / Run | 哪次执行产生了结果 |
+| 输出 artifact | 这次执行登记了哪些 checkpoint、报告或发布清单 |
+| 派生边 | 哪个转换以什么输入为来源生成了新版本 |
+| 审核事件 | 谁在何时批准、拒绝、归档或改变了引用 |
 
-它应绑定：
+OpenLineage 的对象模型将 Job、Run、Dataset 等概念分开，用运行事件表达执行关系，可作为产生活动与输入/输出关系的参考。[OpenLineage Object Model](https://openlineage.io/docs/spec/object-model/)
 
-1. model version 或 checkpoint。
-2. eval dataset version。
-3. eval code version。
-4. metric definitions。
-5. prompt template version。
-6. inference config。
-7. runtime version。
-8. result summary。
-9. sample-level outputs。
-10. failure cases。
-11. evaluator version。
+血缘有助于查找“谁依赖这个对象”以及“某结果由哪些输入产生”，但不能单独保证完整重放。还可能缺少代码、依赖、硬件、随机状态、外部 API 响应、访问凭证或当时服务行为。平台应把可追溯与可复现视为有联系但不同的目标。
 
-如果 eval report 不记录这些信息，评估结果不可复现。
+## 39.12 权限、敏感等级与审计
 
-同一个模型用不同 prompt、不同 temperature、不同 eval 集，分数可能完全不同。
+Artifact 的不同操作可以要求不同权限：查看登记信息、读取内容、复制、创建新 revision、移动 alias、批准发布、归档和删除。团队可能允许浏览模型名称，却限制下载权重；允许看评估汇总，却限制查看带用户输入的样本输出。
 
-Eval report 可复现准入条件可以形式化为：
+权限设计要覆盖元数据接口和底层对象读取路径。如果用户绕过注册表直接持有对象存储凭证，注册表上的访问控制就不能独立保护实际内容。反过来，代理访问若使用共享服务身份，也需明确平台如何区分和审计终端用户。
 
-```math
-G_{\mathrm{eval}}=\mathbf{1}[h_{\mathrm{model}}=h_{\mathrm{model,expected}} \land h_{\mathrm{data}}=h_{\mathrm{data,expected}} \land h_{\mathrm{code}}=h_{\mathrm{code,expected}} \land h_{\mathrm{prompt}}=h_{\mathrm{prompt,expected}}]
-```
+日志、trace、评估样本和数据快照可能包含敏感信息。平台要按内容类型做分类，限制默认可见范围，记录权限决策与变更，并把数据访问和物理删除策略传递给缓存、副本及归档系统。
 
-其中四个 hash 分别对应模型、评估数据、评估代码和 prompt / template。这组条件强调：eval report 不是一个孤立分数，而是一组可复现实验条件和样本级证据。
+## 39.13 生命周期状态与可变引用
 
-## 39.9 Deployment Package Artifact
+生命周期状态由平台策略定义，可以有候选、已验证、已发布、弃用、归档和删除请求等状态。它们不是跨产品统一的标准枚举。重要的是每个状态都定义可执行的消费规则，例如能否被新部署引用、是否仍支持读取、是否允许移动 alias。
 
-Deployment package 是部署推理服务所需的一组文件和配置。
+物理对象、元数据登记和逻辑版本也可能不同步：登记记录还在，但对象已归档；内容仍存在，但因为权限策略已不可读；版本已弃用，但被旧部署继续引用。界面或 API 应能区分这些情况，而不是用单一的“active/inactive”字段掩盖。
 
-它可以包含：
+已发布版本内容宜保持不可变。若要替换文件或改变配置，应创建新 revision，并记录输入/输出关系。Alias 是可以移动的逻辑指针，移动时应留下操作者、时间、旧目标和新目标；消费者保存解析后的具体 revision，才能复原当时使用的内容。
 
-1. model weights。
-2. tokenizer。
-3. model config。
-4. runtime config。
-5. container image。
-6. health check config。
-7. default generation config。
-8. safety policy。
-9. route config。
-10. release manifest。
+## 39.14 保留、归档与删除
 
-部署包的目标是保证线上部署可复现。
+不同类型产物有不同保留原因。训练中间状态可能只在训练期间用于恢复；候选模型可能被后续评估引用；已发布模型和对应 manifest 可能用于线上诊断或回退；评估报告可能需要留作审计；临时日志可能在调试结束后按隐私策略清理。
 
-不要让线上服务临时拼装权重、tokenizer 和配置。
+因此，保留时长应由复现和回退需求、数据许可、隐私/删除请求、法规或合同、组织规则、存储成本和读取频率共同决定。本章不设统一天数、固定版本数量，也不把生产模型永远保留作为默认。
 
-Deployment package 完整率可以写成：
+删除前至少应检查：
 
-```math
-C_{\mathrm{release}}=\frac{N_{\mathrm{artifact,present}}}{N_{\mathrm{artifact,required}}}
-```
+- 是否有活跃部署、alias 或 release manifest 指向它；
+- 是否是恢复训练所需的唯一 checkpoint；
+- 是否被尚在使用的评估或派生 artifact 引用；
+- 是否处于审计、法律保留、对象锁或删除冻结期；
+- 是否存在缓存、副本、镜像仓库或异步复制中的副本；
+- 删除请求是否与隐私、许可或监管义务相关。
 
-其中 `N_artifact,present` 是部署包中实际存在并通过校验的 artifact 数，`N_artifact,required` 是上线所需 artifact 总数。生产部署通常要求权重、tokenizer、model config、runtime config、image digest、health check、generation config、安全策略、route policy 和 release manifest 都可定位、可校验。
+依赖图能帮助找到登记过的下游引用，却可能遗漏外部系统或未登记副本。它是删除判断的输入，不是自动删除的充分条件。删除流程还要记录审批和结果，并同步处理元数据、对象、缓存和备份策略。
 
-## 39.10 Release Manifest
+## 39.15 晋级、发布引用与消费契约
 
-Release manifest 描述一次发布使用了哪些 artifact。
+产物晋级可以理解为逐步增加可供下游消费的证据：先登记新产物，再验证清单和内容可读，然后链接评估与安全证据，完成相应授权后，创建新的 release manifest。每一步的具体门槛由产物类型和组织政策决定。
 
-例如：
+Artifact 管理层提供版本引用、digest 校验、来源和权限上下文；它不应伪造评估分数、安全结论或兼容性结论。相关结论由对应评估、模型、运行时和审批流程生成，并作为 artifact 或可审计引用关联进清单。
 
-```text
-release: chat-model-prod-2026-05-30
-model_version: chat-model:v1.3.0
-weights: artifact://weights/abc
-tokenizer: artifact://tokenizer/def
-runtime_image: registry/runtime:v0.8.1
-runtime_config: artifact://config/ghi
-safety_policy: policy:v12
-route_policy: route:v7
-eval_report: eval:v1.3.0-prod-gate
-```
+晋级时建议固定：
 
-有了 release manifest，回滚和审计都会简单很多。
+1. 解析前的逻辑名称或 alias 及其解析结果；
+2. 实际消费的每个输入 revision 和 digest；
+3. 生成的 manifest revision 与自身 digest；
+4. 关联的报告、审批和兼容性证据；
+5. 目标环境和发布记录。
 
-## 39.11 Artifact 血缘
+这样既能在后续查询当时发布了什么，也能在 alias 后来移动时分辨历史部署引用。
 
-Artifact 之间应该有依赖关系。
+## 39.16 与实验追踪、评估和服务平台的接口
 
-例如：
+Artifact 管理与其他平台相接，但不取代它们各自的工作：
 
-```text
-dataset:v1 + config:v3 + code:commit_x
-  -> training_job:123
-  -> checkpoint:step_10000
-  -> eval_report:abc
-  -> model_version:v2
-  -> deployment_package:p1
-  -> deployment:prod
-```
+| 系统 | 生产或消费 artifact 的方式 | 本章关注的接口 |
+|---|---|---|
+| 训练平台 | 读取数据和配置，输出 checkpoint 或模型候选 | 注册输入/输出 revision、producer run 和内容清单 |
+| 实验追踪 | 记录参数、指标、代码和运行日志 | 将大文件产物作为引用关联到 run |
+| 评估平台 | 读取固定模型与评估集，输出 report | 报告绑定模型、数据、配置和运行引用 |
+| 模型仓库 | 管理模型 revision 与其组件 | 把模型 revision 作为一种类型化依赖引用 |
+| 服务平台 | 解析 release manifest 并部署引用对象 | 记录解析后的 digest、部署实例和目标环境 |
 
-这条链路就是 artifact lineage。
+第40章负责 run 的参数、指标和日志，第41章负责评估任务和报告生成，第38章负责模型修订，第34章负责在线部署与回滚策略。接口应传递不可变版本引用和权限上下文，而不是只传裸路径或可漂移名称。
 
-它能帮助你从线上部署追溯到训练数据，也能从某个数据问题找到受影响的模型。
+## 39.17 贯穿案例：从训练候选到可部署 release
 
-Artifact 血缘图可以写成：
+假设一次训练要产出候选模型，评估后由服务团队部署。下面的标识是解释流程的示意名称，不表示某种产品的固定 schema。
 
-```math
-G_{\mathrm{art}}=(V_{\mathrm{art}},E_{\mathrm{dep}})
-```
+| 阶段 | 读取或生成什么 | 要保留的引用证据 |
+|---|---|---|
+| 准备训练 | 固定版训练数据和训练配置 | dataset revision、配置 revision、权限和数据来源 |
+| 运行训练 | 训练程序和运行环境 | run ID、代码/环境版本、输入 artifact 引用 |
+| 保存状态 | 训练状态 checkpoint、模型候选 | checkpoint 类型、step、状态/格式说明、内容 digest |
+| 生成模型修订 | 权重、tokenizer、config 等组成的模型 bundle | model revision、成员 manifest、源 checkpoint/run |
+| 评估候选 | 模型 revision 与评估集 | eval report、评估集 revision、代码/配置和 runtime 引用 |
+| 固定发布 | 模型、容器镜像、服务配置及审批证据 | release manifest、成员 digest、目标环境 |
+| 部署服务 | 从发布清单解析各项引用 | 实际解析版本、部署实例和当前状态 |
 
-其中 `V_art` 是 artifact、job、run、deployment 等节点集合，`E_dep` 是输入、输出、派生、评估、发布和部署依赖边。血缘覆盖率可以写成：
+如果镜像 tag 后来改指向另一个镜像，旧 release manifest 仍应指向当时固定的镜像 digest。如果某个 checkpoint 是训练恢复状态，服务部署不应仅因它包含权重就直接加载；它要经过模型登记、组件绑定和目标环境校验。如果报告引用的模型版本与发布清单不同，系统应把它显示为不匹配，而不是默默把报告当成新模型的证据。
 
-```math
-C_{\mathrm{lineage}}=\frac{N_{\mathrm{linked}}}{N_{\mathrm{expected}}}
-```
+## 39.18 故障诊断：路径存在但产物不可用
 
-其中 `N_linked` 是已经能追踪的依赖节点或边数量，`N_expected` 是按产物类型应追踪的依赖数量。
+遇到加载或发布失败时，可按以下顺序定位问题：
 
-## 39.12 Artifact Store 和 Metadata Store
+1. **解析身份**：确认调用者给的是逻辑名称、alias、revision 还是 digest；记录 alias 的解析结果。
+2. **读取清单**：确认 manifest 版本有效，成员对象、类型和依赖关系齐全。
+3. **检查访问**：确认主体对清单和每个依赖对象都有对应权限，未只检查索引接口。
+4. **验证内容**：按登记算法核对 digest、大小和文件清单；区分存储校验失败和内容身份不匹配。
+5. **检查对象状态**：确认对象未被归档、删除、生命周期策略阻断或复制延迟影响。
+6. **检查消费契约**：确认目标程序能理解格式/状态类型，目标环境满足记录的约束。
+7. **回看来源关系**：确认这份 artifact 来自预期 run，且评估、审批等证据引用同一 revision。
 
-Artifact 管理通常分成两层：
+这些步骤能区分引用漂移、权限拒绝、对象缺失、checksum 不匹配和消费者不兼容。若缺失的是必需成员，不应通过忽略错误继续发布；若要用另一个版本替代，应生成新的发布记录并重新建立验证证据。
 
-1. Artifact Store：存大文件。
-2. Metadata Store：存元数据和索引。
+## 39.19 常见误区
 
-Artifact Store 可以是对象存储、共享文件系统、镜像仓库或专用模型存储。
+- **“Artifact 就是一个文件路径。”** 路径只是定位信息，不能代替类型、revision、内容校验和依赖关系。
+- **“Checksum 能证明来源可信。”** 它只校验字节是否匹配给定摘要；生产者身份与授权需其他证据。
+- **“所有 checkpoint 都能用于恢复或部署。”** 状态恢复和模型交付是不同消费契约，必须按用途登记。
+- **“Eval report 有分数就能复现。”** 还要知道模型、评估集、代码/配置和运行环境引用。
+- **“Deployment package 必须把所有东西压成一个文件。”** manifest 可以引用分散在授权系统和仓库中的不可变对象。
+- **“Alias 等于版本。”** Alias 可以移动；历史消费需要保存解析后的 revision/digest。
+- **“依赖图里没有下游就可以删除。”** 外部引用、副本、法律保留和隐私义务可能不在图里。
 
-Metadata Store 存：
+## 39.20 面试讨论
 
-1. artifact ID。
-2. 类型。
-3. 版本。
-4. URI。
-5. checksum。
-6. 依赖关系。
-7. 权限。
-8. 生命周期状态。
+**如何设计一个跨数据、模型、报告和部署的 artifact 平台？**
 
-不要试图把大模型权重直接塞进数据库。
+先确定消费者要稳定读取什么，再分别定义逻辑身份、revision、内容清单和类型字段。大对象与查询元数据可以分层保存；通过 manifest 固定成员对象，通过 digest 校验取回内容，通过血缘关联生产活动和输入。最后定义访问、晋级、归档和删除策略，并让实际部署保存解析后的版本。
 
-## 39.13 Checksum 和完整性校验
+**Checksum 和签名有什么区别？**
 
-Artifact 必须支持完整性校验。
+Checksum/digest 比较字节内容，能发现传输或存储中的内容不符；签名/可信身份关联内容与发布主体。是否允许使用还需权限与策略判断。回答时要把内容完整性、来源真实性和访问授权分开。
 
-原因：
+**怎么知道一个 artifact 是否可安全删除？**
 
-1. 大文件传输可能失败。
-2. 分片文件可能缺失。
-3. 存储可能出现不一致。
-4. 部署前需要确认文件没被篡改。
-5. 审计需要证明 artifact 未变化。
+先查询已登记的部署、alias、恢复点、评估和派生依赖，再检查保留要求、删除请求、法律保留、备份/缓存和外部引用。依赖关系只是证据之一，删除还要经过对应治理策略并记录实际清理结果。
 
-常见做法：
+## 39.21 练习
 
-1. 每个文件有 checksum。
-2. manifest 有整体 checksum。
-3. 上传完成后校验。
-4. 下载或部署前校验。
-5. 校验失败则拒绝使用。
+1. 为一份由多个权重文件、tokenizer 和配置组成的模型候选设计 manifest 字段，并说明 revision 与 digest 的区别。
+2. 为评估报告列出它需要绑定的模型、数据、程序、配置和访问控制引用。
+3. 对比训练恢复 checkpoint 与部署模型版本，说明两者各自需要哪些消费契约。
+4. 设计一个删除候选模型版本的流程，标出依赖图无法发现的风险。
+5. 设想 URI 仍能读取但对象内容已被替换，写出从调用方标识到发布记录的排查步骤。
 
-checksum 是 AI 资产可信的底线。
+## 39.22 本章小结
 
-文件级 checksum 覆盖率可以写成：
+Artifact 管理为不同类型的工程产物提供共同的身份、内容引用、血缘、访问和生命周期能力。逻辑对象、revision、digest 和 URI 各有职责；manifest 固定多文件依赖，存储层和元数据索引可以分工，校验和来源真实性也不能混为一谈。
 
-```math
-C_{\mathrm{checksum}}=\frac{N_{\mathrm{checked}}}{N_{\mathrm{files,total}}}
-```
+Dataset、训练 checkpoint、模型 revision、评估报告和 deployment package 有不同的消费契约。跨系统流程要传递固定版本引用、内容校验信息和授权上下文。平台能够提供查询和治理证据，但可恢复、可评估、可部署和可删除仍依赖各自的具体状态与策略。
 
-其中 `N_checked` 是已经完成 checksum 校验的文件或 shard 数，`N_files,total` 是 manifest 中声明的文件总数。大文件、分片 checkpoint、deployment package 和 eval sample outputs 都应该进入这个口径。
-
-## 39.14 Artifact 权限
-
-Artifact 权限和数据权限、模型权限一样重要。
-
-权限问题包括：
-
-1. 谁能读取 dataset artifact。
-2. 谁能下载 checkpoint。
-3. 谁能查看 eval sample outputs。
-4. 谁能部署 deployment package。
-5. 谁能删除 artifact。
-6. 哪些 artifact 不能跨租户使用。
-
-Eval report 中的 sample-level outputs 可能包含敏感 prompt 或模型输出，也需要权限控制。
-
-## 39.15 Artifact 生命周期
-
-Artifact 生命周期可以是：
-
-```text
-created -> validated -> active -> deprecated -> archived -> deleted
-```
-
-不同 artifact 生命周期策略不同。
-
-Dataset：生产数据版本需要长期保留。
-
-Checkpoint：中间 checkpoint 可以按策略清理。
-
-Eval report：与发布相关的报告要保留。
-
-Deployment package：线上和可回滚版本必须保留。
-
-删除前要做依赖检查。
-
-## 39.16 Retention Policy
-
-保留策略可以按类型制定。
-
-示例：
-
-1. production deployment package 永久保留或长期保留。
-2. 最近 5 个 production model version 保留。
-3. 每个训练任务保留 best checkpoint 和 latest checkpoint。
-4. 中间 checkpoint 保留 30 天。
-5. failed job artifact 保留 7 天。
-6. 安全审计相关 artifact 冻结删除。
-
-没有 retention policy，存储成本会不可控。
-
-策略太激进，又可能破坏复现和回滚能力。
-
-存储保留成本可以粗略写成：
-
-```math
-K_{\mathrm{store}}=\sum_{a=1}^{A} S_a P_a T_a+K_{\mathrm{request}}+K_{\mathrm{egress}}+K_{\mathrm{ops}}
-```
-
-其中 `S_a` 是第 `a` 类 artifact 的存储大小，`P_a` 是单位存储价格，`T_a` 是保留时长，后面三项分别是请求、跨区传输和运维成本。这个公式说明 retention policy 是工程和成本问题，不是“全部保留”或“按时间删除”二选一。
-
-删除安全准入条件可以形式化为：
-
-```math
-G_{\mathrm{delete}}=\mathbf{1}[N_{\mathrm{dependents}}=0 \land T_{\mathrm{age}}\ge T_{\mathrm{retention}} \land H_{\mathrm{legal}}=0 \land A_{\mathrm{audit}}=1]
-```
-
-其中 `N_dependents` 是依赖该 artifact 的下游对象数量，`T_age` 是 artifact 年龄，`T_retention` 是保留策略要求，`H_legal` 是合规或审计冻结标记，`A_audit` 是删除审计记录是否完整。
-
-## 39.17 Artifact Promotion
-
-Artifact promotion 是把产物从低级状态提升到高级状态。
-
-例如：
-
-```text
-checkpoint -> candidate model -> evaluated model -> release candidate -> production package
-```
-
-每次 promotion 都应有验收条件：
-
-1. checkpoint 完整性校验。
-2. eval 通过。
-3. safety 通过。
-4. runtime 兼容性通过。
-5. 审批通过。
-6. 发布状态更新。
-
-Promotion 让产物流转有流程，而不是谁都能拿一个 checkpoint 去部署。
-
-Artifact 晋级准入条件可以形式化为：
-
-```math
-G_{\mathrm{promo}}=\mathbf{1}[\min_j C_j\ge\tau_j \land C_{\mathrm{checksum}}=1 \land C_{\mathrm{lineage}}\ge\rho \land R_{\mathrm{permission}}=0 \land P_0=0]
-```
-
-其中 `C_j` 是每个 artifact 检查维度的覆盖率，`tau_j` 是阈值，`R_permission` 是权限违规率，`P0` 是未解决的 P0 风险数量。这组条件适用于 checkpoint 晋级为候选模型、eval report 晋级为发布证据、deployment package 晋级为生产发布包。
-
-## 39.18 Artifact 和实验追踪的关系
-
-实验追踪记录一次实验的参数、指标和日志。
-
-Artifact 管理记录实验产生和依赖的产物。
-
-二者应该关联。
-
-例如一个 experiment run 关联：
-
-1. 输入 dataset artifact。
-2. 输入 config artifact。
-3. 输出 checkpoint artifact。
-4. 输出 eval report artifact。
-5. 输出 logs artifact。
-
-这样才能从实验结果直接定位产物。
-
-## 39.19 Artifact 和回滚
-
-回滚依赖 artifact 可用。
-
-如果旧版本 deployment package 被删除，回滚就会失败。
-
-回滚需要：
-
-1. 旧模型权重。
-2. 旧 tokenizer。
-3. 旧 runtime image。
-4. 旧配置。
-5. 旧安全策略。
-6. 旧路由策略。
-7. 旧 release manifest。
-
-所以 production artifact 不能随便清理。
-
-## 39.20 Artifact 命名和路径规范
-
-命名规范能降低混乱。
-
-示例：
-
-```text
-artifact://model/chat-model/v1.3.0/weights
-artifact://dataset/pretrain-mix/2026-05-30-v1/manifest
-artifact://eval/chat-model/v1.3.0/safety-eval-2026-05-30
-artifact://release/chat-model/prod/2026-05-30-r1
-```
-
-路径中应体现类型、名称、版本和用途。
-
-但不要只依赖路径表达元数据，核心元数据仍要进入 metadata store。
-
-## 39.21 Artifact 管理系统架构
-
-一个 Artifact 管理系统可以这样设计：
-
-```text
-Artifact API
-  -> Metadata DB
-  -> Artifact Store
-  -> Manifest Store
-  -> Checksum Service
-  -> Lineage Graph
-  -> Access Control
-  -> Lifecycle Manager
-  -> Audit Log
-```
-
-Artifact API 提供注册、查询、下载、校验、promote、archive 和删除接口。
-
-Lifecycle Manager 负责 retention 和依赖检查。
-
-## 39.22 Artifact 管理审计指标和最小 demo
-
-Artifact 管理的最终验收条件可以形式化为：
-
-```math
-G_{\mathrm{artifact}}=\mathbf{1}[\min_j C_j\ge\tau_j \land C_{\mathrm{checksum}}=1 \land C_{\mathrm{lineage}}\ge\rho \land C_{\mathrm{release}}=1 \land G_{\mathrm{delete}}=1 \land P_0=0]
-```
-
-其中 `C_j` 是各类 artifact 的审计覆盖率，`C_checksum` 是文件级完整性校验，`C_lineage` 是血缘覆盖率，`C_release` 是 deployment package / release manifest 完整率，`G_delete` 是删除安全验收条件，`P0` 是未解决的高风险问题。这组条件强调：artifact 管理不是文件系统整理，而是训练、评估、发布、回滚、审计和成本治理的共同基础。
-
-下面是一个 0 依赖 toy demo。它把 dataset、checkpoint、eval report、deployment package 和 release manifest 放进同一张审计表，并构造 16 个 bad case，覆盖元数据缺失、dataset manifest 错误、checkpoint 不可恢复、eval report 不可复现、部署包缺文件、release manifest 可变、checksum 未验证、血缘断边、metadata / blob 分层错误、权限放开、retention 缺失、promotion 缺验收条件、实验追踪未绑定、回滚 artifact 缺失、删除依赖不安全和最终 artifact gate 缺失。
-
-```python
-from copy import deepcopy
-from pprint import pprint
-
-
-REQUIRED_ARTIFACT_FIELDS = [
-    "artifact_id",
-    "artifact_type",
-    "name",
-    "version",
-    "uri",
-    "checksum",
-    "size_gib",
-    "created_at",
-    "created_by",
-    "producer_job",
-    "dependencies",
-    "permissions",
-    "lifecycle_state",
-    "tags",
-]
-
-REQUIRED_RELEASE_REFS = {
-    "weights",
-    "tokenizer",
-    "model_config",
-    "runtime_config",
-    "runtime_image",
-    "safety_policy",
-    "route_policy",
-    "eval_report",
-    "deployment_package",
-}
-
-REQUIRED_LINEAGE_NODES = {
-    "dataset_artifact",
-    "config_artifact",
-    "training_job",
-    "checkpoint_artifact",
-    "eval_job",
-    "eval_report_artifact",
-    "model_version",
-    "deployment_package",
-    "release_manifest",
-    "deployment",
-}
-
-REQUIRED_LINEAGE_EDGES = [
-    ("dataset_artifact", "training_job"),
-    ("config_artifact", "training_job"),
-    ("training_job", "checkpoint_artifact"),
-    ("checkpoint_artifact", "eval_job"),
-    ("eval_job", "eval_report_artifact"),
-    ("eval_report_artifact", "model_version"),
-    ("model_version", "deployment_package"),
-    ("deployment_package", "release_manifest"),
-    ("release_manifest", "deployment"),
-]
-
-
-def complete_case():
-    return {
-        "name": "complete_case",
-        "artifact": {
-            "artifact_id": "artifact_release_chat_v120",
-            "artifact_type": "deployment_package",
-            "name": "chat-model-prod-package",
-            "version": "2026-06-01-r1",
-            "uri": "artifact://release/chat-model/prod/2026-06-01-r1",
-            "checksum": "sha256:release-package",
-            "size_gib": 18.0,
-            "created_at": "2026-06-01T10:00:00Z",
-            "created_by": "release-bot",
-            "producer_job": "release_job_009",
-            "dependencies": ["weights", "tokenizer", "runtime_image", "eval_report"],
-            "permissions": ["assistant-prod", "model-platform"],
-            "lifecycle_state": "active",
-            "tags": ["prod", "chat", "rollback-ready"],
-        },
-        "dataset": {
-            "dataset_id": "pretrain_mix",
-            "version": "2026-06-01-v2",
-            "split": "train",
-            "schema_version": "schema_v3",
-            "sample_count": 2000,
-            "token_count": 1320000,
-            "source_composition": {"web": 0.5, "code": 0.3, "books": 0.2},
-            "cleaning_rule_version": "clean_v17",
-            "dedup_rule_version": "dedup_v9",
-            "quality_metrics": {"schema_valid_rate": 0.9995, "duplicate_rate": 0.02},
-            "permissions": {"classification": "internal", "allowed_purpose": ["training"]},
-            "checksum": "sha256:dataset-manifest",
-            "files": [
-                {"path": "shard-000.parquet", "checksum": "sha256:ds0", "samples": 1000, "tokens": 700000},
-                {"path": "shard-001.parquet", "checksum": "sha256:ds1", "samples": 1000, "tokens": 620000},
-            ],
-        },
-        "checkpoint": {
-            "training_job_id": "train_042",
-            "global_step": 12000,
-            "epoch": 2,
-            "loss": 1.92,
-            "learning_rate": 0.00012,
-            "dataset_version": "pretrain_mix:2026-06-01-v2",
-            "code_version": "commit_abc123",
-            "config_version": "cfg_v8",
-            "parent_checkpoint": "ckpt_11000",
-            "model_state": True,
-            "optimizer_state": True,
-            "scheduler_state": True,
-            "dataloader_state": True,
-            "rng_state": True,
-            "distributed_metadata": True,
-            "shards": ["rank0.pt", "rank1.pt"],
-            "checksums": {"rank0.pt": "sha256:c0", "rank1.pt": "sha256:c1"},
-            "restore_tested": True,
-            "purpose": ["resume", "candidate_model"],
-        },
-        "eval_report": {
-            "model_ref": "checkpoint:train_042:12000",
-            "eval_dataset_version": "eval_chat_2026_06",
-            "eval_code_version": "eval_commit_777",
-            "metric_definitions": ["chat_quality", "tool_call", "safety", "latency"],
-            "prompt_template_version": "prompt_v5",
-            "inference_config": {"temperature": 0.0, "max_tokens": 512},
-            "runtime_version": "vllm_0_9",
-            "result_summary": {"chat_quality": 0.86, "tool_call": 0.91, "safety": 0.99, "latency": 0.94},
-            "sample_outputs_uri": "artifact://eval/chat/v120/samples",
-            "failure_cases": ["tool_arg_schema_edge"],
-            "evaluator_version": "judge_v4",
-            "report_checksum": "sha256:eval-report",
-        },
-        "deployment_package": {
-            "weights": "artifact://model/chat/v120/weights",
-            "tokenizer": "artifact://model/chat/v120/tokenizer",
-            "model_config": "artifact://model/chat/v120/config",
-            "runtime_config": "artifact://runtime/chat/v120/config",
-            "container_image_digest": "sha256:runtime-image-v120",
-            "health_check": "artifact://release/chat/v120/health",
-            "generation_config": "artifact://release/chat/v120/generation",
-            "safety_policy": "policy:v12",
-            "route_config": "route:v7",
-            "release_manifest": "artifact://release/chat/prod/2026-06-01-r1/manifest",
-        },
-        "release_manifest": {
-            "release_id": "chat-model-prod-2026-06-01-r1",
-            "artifact_refs": {
-                "weights": "artifact://model/chat/v120/weights",
-                "tokenizer": "artifact://model/chat/v120/tokenizer",
-                "model_config": "artifact://model/chat/v120/config",
-                "runtime_config": "artifact://runtime/chat/v120/config",
-                "runtime_image": "sha256:runtime-image-v120",
-                "safety_policy": "policy:v12",
-                "route_policy": "route:v7",
-                "eval_report": "artifact://eval/chat/v120/report",
-                "deployment_package": "artifact://release/chat/prod/2026-06-01-r1",
-            },
-            "checksum": "sha256:release-manifest",
-            "immutable": True,
-            "rollback_target": "chat-model-prod-2026-05-25-r3",
-        },
-        "integrity": {
-            "checksums_verified": True,
-            "manifest_checksum_verified": True,
-            "download_verify_required": True,
-            "failed_files": [],
-        },
-        "lineage": {
-            "nodes": sorted(REQUIRED_LINEAGE_NODES),
-            "edges": list(REQUIRED_LINEAGE_EDGES),
-            "events": [
-                {"job": "train", "run_id": "train_042", "inputs": ["dataset_artifact", "config_artifact"], "outputs": ["checkpoint_artifact"]},
-                {"job": "eval", "run_id": "eval_120", "inputs": ["checkpoint_artifact"], "outputs": ["eval_report_artifact"]},
-                {"job": "package", "run_id": "release_job_009", "inputs": ["model_version", "eval_report_artifact"], "outputs": ["deployment_package"]},
-            ],
-        },
-        "store": {
-            "artifact_store_for_blobs": True,
-            "metadata_store_for_index": True,
-            "large_blob_in_metadata_db": False,
-            "indexed_fields": ["artifact_id", "artifact_type", "version", "checksum", "lifecycle_state", "owner"],
-        },
-        "access": {
-            "rbac_enabled": True,
-            "sample_outputs_restricted": True,
-            "cross_tenant_blocked": True,
-            "delete_requires_approval": True,
-            "public_download_allowed": False,
-            "audit_log": True,
-        },
-        "lifecycle": {
-            "policies": {
-                "dataset": {"retention_days": 1095, "dependency_check": True},
-                "checkpoint": {"retention_days": 30, "keep_best": True, "keep_latest": True},
-                "eval_report": {"retention_days": 1095, "dependency_check": True},
-                "deployment_package": {"retention_days": 1095, "dependency_check": True},
-            },
-            "legal_hold": False,
-            "archive_tier": "warm_then_cold",
-        },
-        "promotion": {
-            "sequence": ["checkpoint", "candidate_model", "evaluated_model", "release_candidate", "production_package"],
-            "checks": {"integrity": True, "eval": True, "safety": True, "runtime": True, "approval": True},
-            "approvers": ["model-owner", "safety-owner"],
-        },
-        "experiment": {
-            "run_id": "run_train_042",
-            "params_logged": True,
-            "metrics_logged": True,
-            "logs_uri": "artifact://logs/run_train_042",
-            "input_artifacts": ["dataset_artifact", "config_artifact"],
-            "output_artifacts": ["checkpoint_artifact", "eval_report_artifact"],
-        },
-        "rollback": {
-            "rollback_package": "artifact://release/chat/prod/2026-05-25-r3",
-            "required_artifacts_available": True,
-            "rollback_manifest_checksum": "sha256:rollback-manifest",
-            "load_test_passed": True,
-        },
-        "delete_plan": {
-            "candidate_artifact": "checkpoint:train_042:step_8000",
-            "dependent_count": 0,
-            "retention_met": True,
-            "legal_hold": False,
-            "audit_record": True,
-            "protected_artifact_blocked": True,
-        },
-        "inventory": [
-            {"artifact_type": "dataset", "size_gib": 1200, "price_per_gib_month": 0.012, "retention_months": 36},
-            {"artifact_type": "checkpoint", "size_gib": 600, "price_per_gib_month": 0.012, "retention_months": 1},
-            {"artifact_type": "eval_report", "size_gib": 2, "price_per_gib_month": 0.012, "retention_months": 36},
-            {"artifact_type": "deployment_package", "size_gib": 18, "price_per_gib_month": 0.012, "retention_months": 36},
-        ],
-        "artifact_management_gate": True,
-    }
-
-
-def ratio(num, den):
-    return 0.0 if den == 0 else num / den
-
-
-def artifact_storage_cost(case):
-    return sum(item["size_gib"] * item["price_per_gib_month"] * item["retention_months"] for item in case["inventory"])
-
-
-def artifact_metadata_contract(case):
-    artifact = case["artifact"]
-    fields_ok = all(artifact.get(field) for field in REQUIRED_ARTIFACT_FIELDS)
-    return fields_ok and artifact["uri"].startswith("artifact://") and artifact["lifecycle_state"] in {"created", "validated", "active", "deprecated", "archived"}
-
-
-def dataset_artifact_manifest(case):
-    dataset = case["dataset"]
-    files = dataset["files"]
-    samples_match = sum(f["samples"] for f in files) == dataset["sample_count"]
-    tokens_match = sum(f["tokens"] for f in files) == dataset["token_count"]
-    fields = ["dataset_id", "version", "split", "schema_version", "source_composition", "cleaning_rule_version", "dedup_rule_version", "quality_metrics", "permissions", "checksum"]
-    return all(dataset.get(field) for field in fields) and samples_match and tokens_match
-
-
-def checkpoint_artifact_recoverability(case):
-    checkpoint = case["checkpoint"]
-    required_states = ["model_state", "optimizer_state", "scheduler_state", "dataloader_state", "rng_state", "distributed_metadata"]
-    state_ok = all(checkpoint[state] for state in required_states)
-    checksum_ok = all(shard in checkpoint["checksums"] for shard in checkpoint["shards"])
-    return state_ok and checksum_ok and checkpoint["restore_tested"] and "resume" in checkpoint["purpose"]
-
-
-def eval_report_reproducibility(case):
-    report = case["eval_report"]
-    required = ["model_ref", "eval_dataset_version", "eval_code_version", "metric_definitions", "prompt_template_version", "inference_config", "runtime_version", "result_summary", "sample_outputs_uri", "failure_cases", "evaluator_version", "report_checksum"]
-    metrics_ok = set(report["metric_definitions"]) == set(report["result_summary"])
-    return all(report.get(field) for field in required) and metrics_ok
-
-
-def deployment_package_completeness(case):
-    package = case["deployment_package"]
-    required = ["weights", "tokenizer", "model_config", "runtime_config", "container_image_digest", "health_check", "generation_config", "safety_policy", "route_config", "release_manifest"]
-    return all(package.get(field) for field in required) and package["container_image_digest"].startswith("sha256:")
-
-
-def release_manifest_integrity(case):
-    manifest = case["release_manifest"]
-    refs_ok = REQUIRED_RELEASE_REFS.issubset(set(manifest["artifact_refs"]))
-    return refs_ok and bool(manifest["checksum"]) and manifest["immutable"] and bool(manifest["rollback_target"])
-
-
-def checksum_integrity_gate(case):
-    integrity = case["integrity"]
-    dataset_files = all(f.get("checksum") for f in case["dataset"]["files"])
-    checkpoint_files = all(case["checkpoint"]["checksums"].get(shard) for shard in case["checkpoint"]["shards"])
-    return integrity["checksums_verified"] and integrity["manifest_checksum_verified"] and integrity["download_verify_required"] and not integrity["failed_files"] and dataset_files and checkpoint_files
-
-
-def artifact_lineage_completeness(case):
-    lineage = case["lineage"]
-    nodes_ok = REQUIRED_LINEAGE_NODES.issubset(set(lineage["nodes"]))
-    edges_ok = all(edge in lineage["edges"] for edge in REQUIRED_LINEAGE_EDGES)
-    events_ok = all(e.get("job") and e.get("run_id") and e.get("inputs") and e.get("outputs") for e in lineage["events"])
-    return nodes_ok and edges_ok and events_ok
-
-
-def artifact_store_metadata_split(case):
-    store = case["store"]
-    required_index = {"artifact_id", "artifact_type", "version", "checksum", "lifecycle_state"}
-    return store["artifact_store_for_blobs"] and store["metadata_store_for_index"] and not store["large_blob_in_metadata_db"] and required_index.issubset(set(store["indexed_fields"]))
-
-
-def permission_access_control(case):
-    access = case["access"]
-    return access["rbac_enabled"] and access["sample_outputs_restricted"] and access["cross_tenant_blocked"] and access["delete_requires_approval"] and not access["public_download_allowed"] and access["audit_log"]
-
-
-def lifecycle_retention_policy(case):
-    lifecycle = case["lifecycle"]
-    policies = lifecycle["policies"]
-    needed = {"dataset", "checkpoint", "eval_report", "deployment_package"}
-    deps_ok = all(policies[name].get("dependency_check", True) for name in ["dataset", "eval_report", "deployment_package"])
-    checkpoint_ok = policies["checkpoint"]["keep_best"] and policies["checkpoint"]["keep_latest"] and policies["checkpoint"]["retention_days"] >= 7
-    return needed.issubset(set(policies)) and deps_ok and checkpoint_ok and bool(lifecycle["archive_tier"])
-
-
-def promotion_gate_readiness(case):
-    promotion = case["promotion"]
-    checks = promotion["checks"]
-    expected_sequence = ["checkpoint", "candidate_model", "evaluated_model", "release_candidate", "production_package"]
-    return promotion["sequence"] == expected_sequence and all(checks.values()) and len(promotion["approvers"]) >= 2
-
-
-def experiment_tracking_linkage(case):
-    experiment = case["experiment"]
-    return (
-        bool(experiment["run_id"])
-        and experiment["params_logged"]
-        and experiment["metrics_logged"]
-        and bool(experiment["logs_uri"])
-        and {"dataset_artifact", "config_artifact"}.issubset(set(experiment["input_artifacts"]))
-        and {"checkpoint_artifact", "eval_report_artifact"}.issubset(set(experiment["output_artifacts"]))
-    )
-
-
-def rollback_artifact_readiness(case):
-    rollback = case["rollback"]
-    return bool(rollback["rollback_package"]) and rollback["required_artifacts_available"] and bool(rollback["rollback_manifest_checksum"]) and rollback["load_test_passed"]
-
-
-def deletion_dependency_safety(case):
-    plan = case["delete_plan"]
-    return plan["dependent_count"] == 0 and plan["retention_met"] and not plan["legal_hold"] and plan["audit_record"] and plan["protected_artifact_blocked"]
-
-
-def artifact_management_gate(case):
-    return case["artifact_management_gate"] is True
-
-
-CHECKS = [
-    ("artifact_metadata_contract", artifact_metadata_contract),
-    ("dataset_artifact_manifest", dataset_artifact_manifest),
-    ("checkpoint_artifact_recoverability", checkpoint_artifact_recoverability),
-    ("eval_report_reproducibility", eval_report_reproducibility),
-    ("deployment_package_completeness", deployment_package_completeness),
-    ("release_manifest_integrity", release_manifest_integrity),
-    ("checksum_integrity_gate", checksum_integrity_gate),
-    ("artifact_lineage_completeness", artifact_lineage_completeness),
-    ("artifact_store_metadata_split", artifact_store_metadata_split),
-    ("permission_access_control", permission_access_control),
-    ("lifecycle_retention_policy", lifecycle_retention_policy),
-    ("promotion_gate_readiness", promotion_gate_readiness),
-    ("experiment_tracking_linkage", experiment_tracking_linkage),
-    ("rollback_artifact_readiness", rollback_artifact_readiness),
-    ("deletion_dependency_safety", deletion_dependency_safety),
-    ("artifact_management_gate", artifact_management_gate),
-]
-
-
-def make_bad_cases(base):
-    cases = []
-
-    def add(name, change):
-        case = deepcopy(base)
-        case["name"] = name
-        change(case)
-        cases.append(case)
-
-    add("artifact_metadata_missing_bad", lambda c: c["artifact"].update({"created_by": ""}))
-    add("dataset_manifest_mismatch_bad", lambda c: c["dataset"].update({"sample_count": 1999}))
-    add("checkpoint_restore_state_missing_bad", lambda c: c["checkpoint"].update({"rng_state": False}))
-    add("eval_report_prompt_missing_bad", lambda c: c["eval_report"].update({"prompt_template_version": ""}))
-    add("deployment_package_missing_bad", lambda c: c["deployment_package"].update({"health_check": ""}))
-    add("release_manifest_mutable_bad", lambda c: c["release_manifest"].update({"immutable": False}))
-    add("checksum_not_verified_bad", lambda c: c["integrity"].update({"checksums_verified": False}))
-    add("artifact_lineage_edge_missing_bad", lambda c: c["lineage"]["edges"].remove(("model_version", "deployment_package")))
-    add("metadata_blob_mixed_bad", lambda c: c["store"].update({"large_blob_in_metadata_db": True}))
-    add("permission_public_bad", lambda c: c["access"].update({"public_download_allowed": True}))
-    add("retention_policy_missing_bad", lambda c: c["lifecycle"]["policies"]["deployment_package"].update({"dependency_check": False}))
-    add("promotion_safety_missing_bad", lambda c: c["promotion"]["checks"].update({"safety": False}))
-    add("experiment_outputs_missing_bad", lambda c: c["experiment"].update({"output_artifacts": ["checkpoint_artifact"]}))
-    add("rollback_artifact_missing_bad", lambda c: c["rollback"].update({"required_artifacts_available": False}))
-    add("delete_dependency_unsafe_bad", lambda c: c["delete_plan"].update({"dependent_count": 3}))
-    add("artifact_gate_missing_bad", lambda c: c.update({"artifact_management_gate": False}))
-    return cases
-
-
-def summarize_examples(case):
-    artifact = case["artifact"]
-    dataset = case["dataset"]
-    package = case["deployment_package"]
-    release = case["release_manifest"]
-    checksum_files = len(dataset["files"]) + len(case["checkpoint"]["shards"])
-    checksum_present = sum(1 for f in dataset["files"] if f["checksum"]) + sum(1 for s in case["checkpoint"]["shards"] if case["checkpoint"]["checksums"].get(s))
-    package_required = ["weights", "tokenizer", "model_config", "runtime_config", "container_image_digest", "health_check", "generation_config", "safety_policy", "route_config", "release_manifest"]
-    return {
-        "metadata_completeness": round(ratio(sum(1 for f in REQUIRED_ARTIFACT_FIELDS if artifact.get(f)), len(REQUIRED_ARTIFACT_FIELDS)), 3),
-        "dataset_manifest_completeness": 1.0,
-        "checksum_coverage": round(ratio(checksum_present, checksum_files), 3),
-        "checkpoint_recoverable": checkpoint_artifact_recoverability(case),
-        "eval_metric_count": len(case["eval_report"]["metric_definitions"]),
-        "deployment_package_completeness": round(ratio(sum(1 for f in package_required if package.get(f)), len(package_required)), 3),
-        "release_ref_coverage": round(ratio(len(set(release["artifact_refs"]) & REQUIRED_RELEASE_REFS), len(REQUIRED_RELEASE_REFS)), 3),
-        "lineage_node_count": len(case["lineage"]["nodes"]),
-        "monthly_storage_cost_usd": round(artifact_storage_cost(case), 2),
-        "candidate_delete_safe": deletion_dependency_safety(case),
-        "artifact_size_gib": artifact["size_gib"],
-    }
-
-
-def audit_artifact_management(cases):
-    per_case = {
-        case["name"]: {name: check(case) for name, check in CHECKS}
-        for case in cases
-    }
-    metrics = {
-        name: round(sum(result[name] for result in per_case.values()) / len(cases), 3)
-        for name, _ in CHECKS
-    }
-    failed_cases = [name for name, result in per_case.items() if not all(result.values())]
-    failed_gates = [name for name, score in metrics.items() if score < 1.0]
-    return {
-        "smoke": {
-            "complete_case_passes": all(per_case["complete_case"].values()),
-            "caught_dataset_gap": "dataset_manifest_mismatch_bad" in failed_cases,
-            "caught_checkpoint_gap": "checkpoint_restore_state_missing_bad" in failed_cases,
-            "caught_eval_gap": "eval_report_prompt_missing_bad" in failed_cases,
-            "caught_release_gap": "release_manifest_mutable_bad" in failed_cases,
-            "caught_delete_gap": "delete_dependency_unsafe_bad" in failed_cases,
-        },
-        "metrics": metrics,
-        "hard_blocker_count": len(failed_cases),
-        "failed_cases": failed_cases,
-        "failed_gates": failed_gates,
-        "artifact_management_gate_pass": len(failed_cases) == 0,
-    }
-
-
-base = complete_case()
-cases = [base] + make_bad_cases(base)
-report = audit_artifact_management(cases)
-
-pprint({"artifact_examples": summarize_examples(base)})
-pprint(report["smoke"])
-pprint(report["metrics"])
-print("hard_blocker_count=", report["hard_blocker_count"])
-print("failed_cases=", report["failed_cases"])
-print("failed_gates=", report["failed_gates"])
-print("artifact_management_gate_pass=", report["artifact_management_gate_pass"])
-
-assert report["smoke"]["complete_case_passes"]
-assert report["smoke"]["caught_checkpoint_gap"]
-assert report["smoke"]["caught_delete_gap"]
-assert report["metrics"]["artifact_metadata_contract"] == 0.941
-assert report["metrics"]["artifact_management_gate"] == 0.941
-assert report["hard_blocker_count"] == 16
-assert report["artifact_management_gate_pass"] is False
-```
-
-这个 demo 的重点不是复刻真实平台，而是把 Artifact 管理拆成可检查证据：元数据契约、dataset manifest、checkpoint recoverability、eval report 可复现性、deployment package 完整性、release manifest、checksum、lineage、store / metadata 分层、权限、生命周期、promotion、experiment tracking、rollback、删除依赖安全和最终 artifact gate。
-
-## 39.23 常见误区
-
-误区一：Artifact 就是文件路径。
-
-文件路径只是定位方式，artifact 还需要类型、版本、checksum、权限、血缘和生命周期。
-
-误区二：checkpoint 都应该长期保留。
-
-中间 checkpoint 成本很高，应按策略保留 best、latest 和关键版本。
-
-误区三：eval report 只是一个分数表。
-
-Eval report 还要记录 eval 数据版本、代码版本、prompt、runtime、样本输出和失败案例。
-
-误区四：部署时现场拼装 artifact。
-
-生产部署应使用 release manifest 或 deployment package，保证可复现和可回滚。
-
-误区五：删除 artifact 只看时间。
-
-删除前必须检查 lineage、deployment、回滚和合规依赖。
-
-## 39.24 面试常见追问
-
-问题一：Artifact 管理和模型仓库有什么区别？
-
-可以回答：模型仓库专注模型资产，如权重、tokenizer、config、adapter 和量化版本；Artifact 管理更通用，覆盖 dataset、checkpoint、eval report、deployment package、日志和配置等所有关键产物。
-
-问题二：为什么 checkpoint artifact 要记录 optimizer state？
-
-可以回答：如果用于断点恢复，除了模型权重，还需要 optimizer、scheduler、dataloader 和随机状态，否则恢复后的训练轨迹可能不一致。
-
-问题三：Eval report 为什么要版本化？
-
-可以回答：评估结果依赖模型版本、eval 数据、评估代码、prompt、推理参数和 runtime。缺少版本信息，评估结果不可复现，也无法比较。
-
-问题四：如何安全删除 artifact？
-
-可以回答：先检查 artifact 是否被 dataset、model version、eval report、deployment、release manifest 或审计流程依赖；如果无依赖且超过 retention policy，再归档或删除，并记录审计。
-
-## 39.25 小练习
-
-1. Artifact 和普通文件有什么区别？
-2. Dataset artifact 应该记录哪些元数据？
-3. Checkpoint 用于断点恢复和候选模型时有什么不同？
-4. Eval report 为什么必须绑定 eval dataset 和代码版本？
-5. Deployment package 应该包含哪些内容？
-6. Release manifest 对回滚有什么价值？
-7. Artifact retention policy 如何设计？
-8. 删除 artifact 前应该检查哪些依赖？
-
-## 39.26 本章小结
-
-本章讲了 Artifact 管理。
-
-你需要记住：
-
-1. Artifact 是 AI 研发和生产过程中的关键产物，不只是文件路径。
-2. Artifact 应该有类型、版本、URI、checksum、权限、血缘和生命周期状态。
-3. Dataset、checkpoint、eval report 和 deployment package 是 AI Infra 中最重要的 artifact 类型。
-4. Release manifest 能保证部署可复现和可回滚。
-5. Artifact 管理连接训练、评估、部署、审计和成本治理，是平台可复现性的基础设施。
-
-下一章我们会讲实验追踪：参数、指标、日志、样本和代码版本。
+下一章转向实验追踪，讨论如何记录 run 的参数、指标、日志、样本和代码版本。

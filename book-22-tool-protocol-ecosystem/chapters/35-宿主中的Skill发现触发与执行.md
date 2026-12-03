@@ -10,7 +10,7 @@
 
 发现文件后，宿主可以先把 Skill 的名称和描述整理成候选目录，供模型或调用方判断是否相关。比如模型看到 `meeting-follow-up` 及“从会议记录中提取确认事项并起草跟进邮件”的描述后，才有线索把当前请求与它联系起来。有的环境还会给出文件路径或版本引用；有的则通过宿主 API 传递候选列表。元数据是否会进入模型上下文、何时更新、同名项怎样处理，都是具体宿主合同的一部分。
 
-Claude Code 文档列出个人、项目、嵌套目录、组织管理目录和插件等加载位置；不同位置对应不同会话范围。Responses API 的 Shell 文档则说明，它会把可用 Skill 的 `name`、`description` 和 `path` 加入用户提示上下文；Agents API 使用沙箱中的 capability directories，由 harness 搜索 `SKILL.md` 并提供已发现 Skill 的名称和描述。三者虽然都能从相似文件格式开始，候选进入运行时的路径并不相同。[Claude Code Skills 文档](https://code.claude.com/docs/en/skills)；[OpenAI API Skills 文档](https://developers.openai.com/api/docs/guides/tools-skills)
+Claude Code 文档列出个人、项目、嵌套目录、组织管理目录和插件等加载位置；不同位置对应不同会话范围。该产品还支持由 MCP Server 提供 Skill，但要求 Claude Code v2.1.331 或更高版本，支持文件通过 MCP Resources 读取。Responses API 的 Shell 文档则说明，它会把可用 Skill 的 `name`、`description` 和 `path` 加入用户提示上下文；Agents API 使用沙箱中的 capability directories，由 harness 搜索 `SKILL.md` 并提供已发现 Skill 的名称和描述。三者虽然都能从相似文件格式开始，候选进入运行时的路径并不相同。[Claude Code Skills 文档](https://code.claude.com/docs/en/skills)；[OpenAI API Skills 文档](https://developers.openai.com/api/docs/guides/tools-skills)
 
 ## 35.2 自动触发、显式调用与调用控制
 
@@ -38,15 +38,15 @@ Claude Code 文档列出个人、项目、嵌套目录、组织管理目录和�
 
 有些宿主还允许在加载指引前运行动态命令。Claude Code 的 `!` 命令注入语法会先经 Bash 或 PowerShell 执行命令，再把输出插入送给 Claude 的 Skill 内容；这是 Claude Code 的产品行为。其 MCP Skill 由服务器提供内容时，文档说明本地 Skill 的 `!` 命令不会运行。OpenAI Responses API Hosted Shell 会把所引用的 Skill 挂载到 Shell 容器；Local Shell 则要求开发者从自己控制的路径提供文件，并实现相应的本地执行适配。相同脚本在这些环境里可能因解释器、依赖或文件路径不同而无法运行。[Claude Code 动态上下文说明](https://code.claude.com/docs/en/skills)；[OpenAI API Skills 文档](https://developers.openai.com/api/docs/guides/tools-skills)
 
-还要检查权限边界。Agent Skills 开放格式不规定统一授权模型。Claude Code 有自己的 `allowed-tools` 扩展，但它遵从该产品的权限配置；MCP Skill 不会因此自动获得同样的工具授权。MCP Skills Beta 扩展进一步要求：宿主必须把服务器内容当作不可信输入并标明来源，不能让 MCP Skill 的指引或其脚本在未经逐 Skill 明确授权时触发本地代码执行，也不能仅凭远端 frontmatter 扩大工具或文件系统权限；若允许读取资源，读取范围须绑定到该 Skill 的来源服务器。Skill 名称也要按来源隔离，不能让远端同名项静默遮蔽本地 Skill。OpenAI 的产品安全指南建议审阅 Skill 内容，并对写入或高影响操作设置明确审批。无论使用哪种宿主，都要确认工具清单、运行身份、文件/网络边界、审批方式和拒绝时的处理路径；“Skill 被加载”本身不是授权信号。[Claude Code 工具控制说明](https://code.claude.com/docs/en/skills)；[OpenAI API 风险与安全说明](https://developers.openai.com/api/docs/guides/tools-skills)；[MCP Skills Extension 安全要求](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)
+还要检查权限边界。Agent Skills 开放格式不规定统一授权模型。Claude Code 有自己的 `allowed-tools` 扩展，但它遵从该产品的权限配置；MCP Skill 不会因此自动获得同样的工具授权。MCP Skills Beta 扩展进一步要求：宿主必须把服务器内容当作不可信输入并标明来源，不能让 MCP Skill 的指引或其脚本在未经逐 Skill 明确授权时触发本地代码执行，也不能仅凭远端 frontmatter 扩大工具或文件系统权限；若允许读取资源，读取范围须绑定到该 Skill 的来源服务器。Skill 名称也要按来源隔离，不能让远端同名项静默遮蔽本地 Skill。若宿主持久化某个 Skill 的用户批准，批准必须绑定用户确认时该 Skill 声明的文件资源集合（每个资源的 URI 与 digest）；集合后续变化，旧批准失效，宿主须重新征求确认。如果 `resources` 标为 `dynamic`，内容不能绑定到固定文件集合，宿主不能把已有批准视为覆盖服务器此后返回的任意内容。digest 只能核对读取内容是否与服务器清单一致，不能证明服务器或内容可信。OpenAI 的产品安全指南建议审阅 Skill 内容，并对写入或高影响操作设置明确审批。无论使用哪种宿主，都要确认工具清单、运行身份、文件/网络边界、审批方式和拒绝时的处理路径；“Skill 被加载”本身不是授权信号。[Claude Code 工具控制说明](https://code.claude.com/docs/en/skills)；[OpenAI API 风险与安全说明](https://developers.openai.com/api/docs/guides/tools-skills)；[MCP Skills Extension 安全要求](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)
 
 ## 35.5 产品实现的对照维度
 
-下表对照的是各家文档在 2026-11-30 可查到的具体接口。它展示同一类文件可以怎样进入不同运行时，并不表示这些产品共享一套调用协议。
+下表对照的是各家文档在 2026-12-01 可查到的具体接口。它展示同一类文件可以怎样进入不同运行时，并不表示这些产品共享一套调用协议。
 
 | 实现 | 如何进入运行时与触发 | 完整内容如何读取 | 程序由谁执行 |
 | --- | --- | --- | --- |
-| Claude Code | Skill 可来自个人/项目/组织目录、插件或 MCP Server；用户可用命令调用，Claude 也可按描述自动选择，具体受产品 frontmatter 和设置控制 | 调用时读取正文；MCP Skill 的支持文件通过 MCP Resources 提供 | 本地 Skill 可用 Claude Code 的动态上下文命令；正文中要求调用的工具由 Claude Code 提供并受其权限设置约束 |
+| Claude Code | Skill 可来自个人/项目/组织目录、插件；Claude Code v2.1.331 或更高版本还支持 MCP Server 提供 Skill。用户可用命令调用，Claude 也可按描述自动选择，具体受产品 frontmatter 和设置控制 | 调用时读取正文；MCP Skill 的支持文件通过 MCP Resources 提供 | 本地 Skill 可用 Claude Code 的动态上下文命令；正文中要求调用的工具由 Claude Code 提供并受其权限设置约束 |
 | Responses API：Hosted Shell | 开发者上传 Skill 并以 `skill_reference` 引用，可指定版本；可用 Skill 的名称、描述和路径进入提示上下文，模型据此决定是否读取 | 模型按路径通过 Shell 读取 `SKILL.md` 和需要的支持文件 | Hosted Shell 容器提供运行环境；具体工具和隔离由该环境配置 |
 | Responses API：Local Shell | 开发者从自己控制的运行时路径提供 Skill，不能使用 Hosted Shell 的 `skill_reference` 挂载形式 | 模型根据提示中的名称、描述和路径，通过 Shell 读取文件 | 应用开发者负责本地沙箱、命令执行适配、时限与输出限制 |
 | Agents API | Skill 目录放在沙箱中，并在会话环境注册父目录；harness 扫描后公开名称与描述，模型选择是否使用 | 模型读取完整指引和支持文件 | 沙箱及其连接的运行时执行命令；目录和安全设置须符合该 API 的要求 |

@@ -26,10 +26,9 @@ https://github.com/sgl-project/mini-sglang
 
 本章的边界也要说清：
 
-1. 本章是源码学习方法，不是完整源码逐行讲解；文件名、类名和实现细节可能随 mini-sglang 版本变化。
-2. 本章不把 mini-sglang 当生产级 SGLang。教学实现的价值是帮助建立 runtime 骨架，真实 SGLang 还包含更多模型、硬件后端、分布式、grammar backend、tool parser、speculative decoding 和生产监控细节。
-3. 本章的 demo 是源码路径审计器，用来检查阅读笔记是否覆盖模块、生命周期、资源和实验，而不是执行真实 mini-sglang。
-4. 读源码的验收标准不是“看过多少文件”，而是能把模块输入输出、状态变化、KV 生命周期、scheduler 输出和实验观察映射到 TTFT、TPOT、prefix hit、KV pressure、grammar mask 和 streaming 指标。
+4. 本章是源码学习方法，不是完整源码逐行讲解；文件名、类名和实现细节可能随 mini-sglang 版本变化。
+5. 本章不把 mini-sglang 当生产级 SGLang。教学实现的价值是帮助建立 runtime 骨架，真实 SGLang 还包含更多模型、硬件后端、分布式、grammar backend、tool parser、speculative decoding 和生产监控细节。
+6. 读源码的验收标准不是“看过多少文件”，而是能把模块输入输出、状态变化、KV 生命周期、scheduler 输出和实验观察映射到 TTFT、TPOT、prefix hit、KV pressure、grammar mask 和 streaming 指标。
 
 ## 34.1 本章目标
 
@@ -683,179 +682,7 @@ mini-sglang 是学习路线，不是完整生产系统。要知道它省略了�
 我会用几个实验验证理解，比如构造三个共享前缀请求观察 radix tree split，构造长短 prompt 混合观察 scheduler，构造 abort 请求观察 KV 是否释放。读 mini-sglang 的目标不是背类名，而是建立 SGLang Runtime 的骨架，再用这个骨架去读完整 SGLang 源码。
 ```
 
-## 34.25 源码阅读覆盖率、实验验收条件和可运行 demo
-
-为了避免“我看过源码”变成空话，可以把源码阅读笔记当成一个审计对象。设模块集合为：
-
-```math
-\mathcal{M}=\{m_1,m_2,\ldots,m_N\}
-```
-
-必读模块集合为 `M_req`，已完成笔记的模块集合为 `M_seen`，模块覆盖率是：
-
-```math
-C_{\mathrm{module}}=\frac{|M_{\mathrm{seen}}\cap M_{\mathrm{req}}|}{\max(1,|M_{\mathrm{req}}|)}
-```
-
-资源生命周期也要覆盖。设必查资源集合为 `R_req`，已在笔记中解释清楚的资源集合为 `R_seen`：
-
-```math
-C_{\mathrm{resource}}=\frac{|R_{\mathrm{seen}}\cap R_{\mathrm{req}}|}{\max(1,|R_{\mathrm{req}}|)}
-```
-
-只读不跑实验不够。设必做实验集合为 `E_req`，已完成实验集合为 `E_done`：
-
-```math
-C_{\mathrm{experiment}}=\frac{|E_{\mathrm{done}}\cap E_{\mathrm{req}}|}{\max(1,|E_{\mathrm{req}}|)}
-```
-
-源码学习准入条件可以形式化为：
-
-```math
-G_{\mathrm{source}}=G_{\mathrm{module}}G_{\mathrm{order}}G_{\mathrm{resource}}G_{\mathrm{experiment}}G_{\mathrm{signal}}G_{\mathrm{note}}
-```
-
-这些因子分别要求模块地图完整、请求生命周期顺序可见、资源 allocate / read / write / release / cache 可复盘、实验覆盖核心路径、观察信号足够、笔记能回答模块输入输出和状态变化。
-
-下面是一个 0 依赖源码路径审计 demo。它不执行真实 mini-sglang，而是检查你的阅读笔记是否覆盖了必读模块、资源生命周期和实验路径。
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass
-class ModuleNote:
-    name: str
-    lifecycle_stage: str
-    inputs: tuple
-    outputs: tuple
-    states: tuple
-    resources: tuple
-
-
-@dataclass
-class ExperimentTrace:
-    name: str
-    modules_touched: tuple
-    observed: tuple
-
-
-class ToySourcePathAuditor:
-    REQUIRED_MODULES = {
-        "api_server",
-        "tokenizer",
-        "request_state",
-        "scheduler",
-        "kv_cache",
-        "radix_cache",
-        "engine",
-        "attention_backend",
-        "sampler",
-        "detokenizer",
-        "streaming",
-        "cleanup",
-    }
-    REQUIRED_RESOURCES = {
-        "token_budget",
-        "sequence_budget",
-        "kv_allocate",
-        "kv_write",
-        "kv_read",
-        "kv_release",
-        "prefix_cache",
-    }
-    REQUIRED_EXPERIMENTS = {
-        "minimal_generate",
-        "shared_prefix",
-        "radix_split",
-        "mixed_prefill_decode",
-        "max_tokens_finish",
-        "streaming",
-        "structured_output",
-        "abort_cleanup",
-    }
-    EXPECTED_ORDER = ["api_server", "tokenizer", "request_state", "scheduler", "kv_cache", "engine", "sampler", "detokenizer"]
-
-    def __init__(self, modules, experiments):
-        self.modules = modules
-        self.experiments = experiments
-
-    def _order_score(self):
-        positions = {note.name: index for index, note in enumerate(self.modules)}
-        seen = [positions[name] for name in self.EXPECTED_ORDER if name in positions]
-        return seen == sorted(seen) and len(seen) == len(self.EXPECTED_ORDER)
-
-    def run(self):
-        module_names = {note.name for note in self.modules}
-        resource_names = {resource for note in self.modules for resource in note.resources}
-        experiment_names = {exp.name for exp in self.experiments}
-        touched_modules = {module for exp in self.experiments for module in exp.modules_touched}
-        observed_signals = {signal for exp in self.experiments for signal in exp.observed}
-        summary = {
-            "module_coverage": round(len(module_names & self.REQUIRED_MODULES) / len(self.REQUIRED_MODULES), 3),
-            "resource_coverage": round(len(resource_names & self.REQUIRED_RESOURCES) / len(self.REQUIRED_RESOURCES), 3),
-            "experiment_coverage": round(len(experiment_names & self.REQUIRED_EXPERIMENTS) / len(self.REQUIRED_EXPERIMENTS), 3),
-            "lifecycle_order_ok": self._order_score(),
-            "modules_touched_by_experiments": round(len(touched_modules & self.REQUIRED_MODULES) / len(self.REQUIRED_MODULES), 3),
-            "observed_signal_count": len(observed_signals),
-            "missing_modules": sorted(self.REQUIRED_MODULES - module_names),
-            "missing_resources": sorted(self.REQUIRED_RESOURCES - resource_names),
-            "missing_experiments": sorted(self.REQUIRED_EXPERIMENTS - experiment_names),
-        }
-        gates = {
-            "module_map_complete": summary["module_coverage"] == 1.0,
-            "lifecycle_order_visible": summary["lifecycle_order_ok"],
-            "resource_lifecycle_visible": summary["resource_coverage"] == 1.0,
-            "experiments_cover_core_paths": summary["experiment_coverage"] == 1.0,
-            "experiments_touch_runtime": summary["modules_touched_by_experiments"] >= 0.8,
-            "signals_are_observable": summary["observed_signal_count"] >= 10,
-            "source_path_notes_ready": not summary["missing_modules"] and not summary["missing_resources"],
-        }
-        gates["source_path_gate"] = all(gates.values())
-        return summary, gates
-
-
-modules = [
-    ModuleNote("api_server", "entry", ("json_request",), ("raw_prompt",), ("request_id",), ()),
-    ModuleNote("tokenizer", "entry", ("raw_prompt",), ("input_ids",), ("prompt_len",), ()),
-    ModuleNote("request_state", "runtime", ("input_ids",), ("waiting_request",), ("WAITING", "PREFILLING", "DECODING", "FINISHED"), ()),
-    ModuleNote("scheduler", "runtime", ("waiting_queue", "running_set"), ("schedule_plan",), ("phase",), ("token_budget", "sequence_budget")),
-    ModuleNote("kv_cache", "memory", ("schedule_plan",), ("slot_mapping",), ("kv_refs",), ("kv_allocate", "kv_write", "kv_read", "kv_release")),
-    ModuleNote("radix_cache", "memory", ("input_ids",), ("prefix_hit",), ("ref_count",), ("prefix_cache",)),
-    ModuleNote("engine", "compute", ("schedule_plan", "slot_mapping"), ("logits",), ("prefill", "decode"), ()),
-    ModuleNote("attention_backend", "compute", ("qkv", "slot_mapping"), ("context",), ("metadata",), ()),
-    ModuleNote("sampler", "decode", ("logits",), ("next_token",), ("sampling_params",), ()),
-    ModuleNote("detokenizer", "output", ("next_token",), ("text_delta",), ("offset",), ()),
-    ModuleNote("streaming", "output", ("text_delta",), ("event",), ("finish_reason",), ()),
-    ModuleNote("cleanup", "output", ("finish_reason",), ("released",), ("FINISHED", "ABORTED"), ("kv_release",)),
-]
-
-experiments = [
-    ExperimentTrace("minimal_generate", ("api_server", "tokenizer", "scheduler", "engine", "sampler", "detokenizer"), ("output_text", "finish_reason")),
-    ExperimentTrace("shared_prefix", ("radix_cache", "kv_cache", "scheduler"), ("prefix_hit", "saved_prefill")),
-    ExperimentTrace("radix_split", ("radix_cache",), ("node_split", "ref_count")),
-    ExperimentTrace("mixed_prefill_decode", ("scheduler", "engine", "kv_cache"), ("prefill_rows", "decode_rows")),
-    ExperimentTrace("max_tokens_finish", ("request_state", "cleanup"), ("FINISHED", "kv_release")),
-    ExperimentTrace("streaming", ("detokenizer", "streaming", "scheduler"), ("text_delta", "stream_event")),
-    ExperimentTrace("structured_output", ("sampler", "request_state"), ("grammar_mask", "valid_token")),
-    ExperimentTrace("abort_cleanup", ("request_state", "cleanup", "kv_cache"), ("ABORTED", "kv_release")),
-]
-
-summary, gates = ToySourcePathAuditor(modules, experiments).run()
-print("source_path_summary=", summary)
-print("source_path_gates=", gates)
-```
-
-运行后可以看到类似输出：
-
-```text
-source_path_summary= {'module_coverage': 1.0, 'resource_coverage': 1.0, 'experiment_coverage': 1.0, 'lifecycle_order_ok': True, 'modules_touched_by_experiments': 0.917, 'observed_signal_count': 15, 'missing_modules': [], 'missing_resources': [], 'missing_experiments': []}
-source_path_gates= {'module_map_complete': True, 'lifecycle_order_visible': True, 'resource_lifecycle_visible': True, 'experiments_cover_core_paths': True, 'experiments_touch_runtime': True, 'signals_are_observable': True, 'source_path_notes_ready': True, 'source_path_gate': True}
-```
-
-这个 demo 的用法是：你读 mini-sglang 时，可以把真实模块名、实验记录和观察到的信号填进去。如果 `resource_coverage` 或 `experiment_coverage` 不达标，说明你还没有真正看清 runtime 的资源生命周期或关键路径。
-
-## 34.26 小练习
+## 34.25 小练习
 
 1. 克隆 mini-sglang，跑通一个最小 generate 请求，并记录调用栈。
 2. 找到内部 Request 数据结构，列出 10 个关键字段。
@@ -865,7 +692,7 @@ source_path_gates= {'module_map_complete': True, 'lifecycle_order_visible': True
 6. 找出 sampler 中 temperature、top-k、top-p 或 greedy 的实现。
 7. 写一页笔记：mini-sglang 省略了完整 SGLang 的哪些生产能力。
 
-## 34.27 本章总结
+## 34.26 本章总结
 
 mini-sglang 的价值在于帮你用较小代码建立 SGLang Runtime 的骨架。
 

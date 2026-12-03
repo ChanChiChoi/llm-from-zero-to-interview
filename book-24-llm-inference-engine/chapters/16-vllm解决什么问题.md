@@ -10,23 +10,20 @@ vLLM 的价值，就是系统性解决这些 serving engine 的核心问题，�
 
 ## 16.0 本讲范围与资料
 
-本讲只解释 vLLM 为什么出现、主要解决哪些 serving engine 问题。它覆盖 naive MiniEngine 的 KV 预留浪费、连续内存约束、finished 请求释放、固定 batch decode 浪费、continuous batching 动机、PagedAttention 直觉和最小可运行问题归因 demo，但不展开 vLLM 源码细节、真实 block manager API、调度器参数全集、多卡 worker / executor、prefix caching、speculative decoding、生产部署和 OpenAI-compatible server 配置。
-
 资料校准口径：
 
 1. vLLM 论文与项目文档把 PagedAttention 作为核心机制，用 block-based KV cache 管理降低内存浪费，并支持更高吞吐 serving。
 2. vLLM optimization 文档强调调优时要同时关注并发请求数、batch tokens、KV cache 容量、preemption、chunked prefill 和 decode / prefill 平衡。
 3. vLLM metrics 文档把 running / waiting 请求数、KV cache usage、TTFT、TPOT、queue / prefill / decode 时间纳入观测，说明 vLLM 不是单个 kernel，而是一套 request scheduling + memory management + execution engine。
 4. Orca 的 iteration-level scheduling 思想是 continuous batching 的重要背景：动态请求流不应被固定 batch 生命周期锁死。
-5. 本章 demo 用 token 数模拟连续 KV 预留、paged block 分配、finished 请求释放和固定 batch / continuous batching 行数，不等同于真实 vLLM 性能。
 
 参考资料：
 
-1. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
-2. vLLM documentation：<https://docs.vllm.ai/>
-3. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization.html>
-4. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
-5. Orca iteration-level scheduling：<https://www.usenix.org/conference/osdi22/presentation/yu>
+5. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
+6. vLLM documentation：<https://docs.vllm.ai/>
+7. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization.html>
+8. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
+9. Orca iteration-level scheduling：<https://www.usenix.org/conference/osdi22/presentation/yu>
 
 ## 16.1 为什么要从 MiniEngine 过渡到 vLLM
 
@@ -101,7 +98,7 @@ vLLM 是一个面向大语言模型高吞吐推理的 serving engine。
 
 vLLM 的架构创新主要围绕前两个痛点展开：KV Cache 和动态 batching。
 
-可以先用几个简化公式看动机。设请求 `i` 的 prompt token 数为 `x_i`，最大输出 token 预算为 `m_i`，实际输出 token 数为 `y_i`。naive 连续 KV 预留 token 数可以写成：
+可以先用几个简化公式看动机。设请求 $i$ 的 prompt token 数为 $x_i$，最大输出 token 预算为 $m_i$，实际输出 token 数为 $y_i$。naive 连续 KV 预留 token 数可以写成：
 
 ```math
 C_{\mathrm{reserve}}=\sum_i (x_i+m_i)
@@ -119,7 +116,7 @@ C_{\mathrm{used}}=\sum_i (x_i+y_i)
 R_{\mathrm{naive}}=\frac{C_{\mathrm{reserve}}-C_{\mathrm{used}}}{C_{\mathrm{reserve}}}
 ```
 
-如果按 block size `S` 分块，paged KV 需要的 block 数为：
+如果按 block size $S$ 分块，paged KV 需要的 block 数为：
 
 ```math
 B_i=\left\lceil\frac{x_i+y_i}{S}\right\rceil
@@ -149,13 +146,7 @@ continuous batching 只处理仍然 active 的请求，decode 行数近似为：
 W_{\mathrm{cont}}=\sum_{t=1}^{T}A_t
 ```
 
-其中 `A_t` 是第 `t` 轮仍在 decode 的请求数。vLLM 的动机准入条件可以形式化为：
-
-```math
-G_{\mathrm{vllm}}=G_{\mathrm{kvblock}}G_{\mathrm{sched}}G_{\mathrm{reuse}}G_{\mathrm{cleanup}}G_{\mathrm{metrics}}
-```
-
-这些公式不等价于真实 vLLM 内部实现，但能解释它为什么要同时解决 KV block 管理、动态调度、block 复用、请求结束清理和指标观测。
+其中 $A_t$ 是第 $t$ 轮仍在 decode 的请求数。可以用几类问题理解 vLLM 的架构动机：KV block 如何分配和回收，scheduler 每轮选择哪些请求，兼容前缀如何复用，请求结束或失败后怎样清理状态，以及运行指标如何揭示瓶颈。这些是相互配合的设计责任，不应合成为一个没有统一定义的乘法验收分数，也不等同于某个 release 的内部实现。
 
 ## 16.4 PagedAttention 解决什么
 
@@ -369,125 +360,7 @@ TGI 是 Hugging Face 生态常见 serving 方案。
 
 例如看到 block table，就问：它是不是把逻辑 token block 映射到物理 KV block？看到 scheduler，就问：它这轮选择了哪些 prefill 和 decode？
 
-## 16.14 vLLM 动机公式、内存浪费和可运行 demo
-
-下面的 demo 不依赖外部库。它不实现真实 vLLM，而是用 toy request profiles 对比两件事：
-
-1. naive serving 为每个请求连续预留 `prompt + max_new_tokens`，如果实际输出更短，会浪费 KV token。
-2. paged KV cache 只按实际增长分配固定大小 block，finished / cancelled 请求释放 block 后可复用。
-3. 固定 batch decode 要让短请求陪长请求跑到最长输出长度，continuous batching 只处理仍 active 的请求。
-
-```python
-from dataclasses import dataclass
-from math import ceil
-
-
-@dataclass
-class RequestProfile:
-    request_id: str
-    prompt_tokens: int
-    max_new_tokens: int
-    actual_new_tokens: int
-    finished: bool = True
-
-
-def block_count(tokens, block_size):
-    return ceil(tokens / block_size)
-
-
-def run_vllm_motivation_demo():
-    block_size = 16
-    requests = [
-        RequestProfile("r_short", 127, 128, 16),
-        RequestProfile("r_chat", 513, 256, 92),
-        RequestProfile("r_long", 2049, 512, 401),
-        RequestProfile("r_cancel", 1023, 512, 34),
-    ]
-
-    rows = {}
-    next_block = 0
-    free_after_cancel = []
-    for req in requests:
-        reserved_tokens = req.prompt_tokens + req.max_new_tokens
-        used_tokens = req.prompt_tokens + req.actual_new_tokens
-        blocks = block_count(used_tokens, block_size)
-        physical_blocks = list(range(next_block, next_block + blocks))
-        next_block += blocks
-        allocated_tokens = blocks * block_size
-        rows[req.request_id] = {
-            "reserved_tokens": reserved_tokens,
-            "used_tokens": used_tokens,
-            "paged_blocks": blocks,
-            "paged_allocated_tokens": allocated_tokens,
-            "logical_to_physical_head": physical_blocks[:3],
-        }
-        if req.request_id == "r_cancel":
-            free_after_cancel = physical_blocks
-
-    new_request_blocks = free_after_cancel[: block_count(64, block_size)]
-    naive_reserved = sum(item["reserved_tokens"] for item in rows.values())
-    actual_used = sum(item["used_tokens"] for item in rows.values())
-    paged_allocated = sum(item["paged_allocated_tokens"] for item in rows.values())
-    naive_waste_ratio = round((naive_reserved - actual_used) / naive_reserved, 3)
-    paged_waste_ratio = round((paged_allocated - actual_used) / paged_allocated, 3)
-
-    max_decode_steps = max(req.actual_new_tokens for req in requests)
-    static_decode_rows = len(requests) * max_decode_steps
-    continuous_decode_rows = sum(req.actual_new_tokens for req in requests)
-    saved_rows = static_decode_rows - continuous_decode_rows
-    row_saving_ratio = round(saved_rows / static_decode_rows, 3)
-
-    memory_summary = {
-        "naive_reserved_tokens": naive_reserved,
-        "actual_used_tokens": actual_used,
-        "paged_allocated_tokens": paged_allocated,
-        "naive_waste_ratio": naive_waste_ratio,
-        "paged_waste_ratio": paged_waste_ratio,
-        "freed_blocks_after_cancel": len(free_after_cancel),
-        "new_request_reused_blocks": new_request_blocks,
-    }
-    batch_summary = {
-        "static_decode_rows": static_decode_rows,
-        "continuous_decode_rows": continuous_decode_rows,
-        "saved_rows": saved_rows,
-        "row_saving_ratio": row_saving_ratio,
-    }
-    gates = {
-        "kv_waste_reduced": paged_waste_ratio < naive_waste_ratio,
-        "block_reuse_visible": new_request_blocks == free_after_cancel[:4],
-        "continuous_saves_rows": saved_rows > 0,
-        "finished_cleanup_visible": len(free_after_cancel) == rows["r_cancel"]["paged_blocks"],
-        "motivation_classified": naive_waste_ratio > 0.1 and row_saving_ratio > 0.5,
-    }
-    gates["vllm_motivation_gate"] = all(gates.values())
-    return rows, memory_summary, batch_summary, gates
-
-
-rows, memory_summary, batch_summary, gates = run_vllm_motivation_demo()
-print("request_memory_rows=", rows)
-print("memory_summary=", memory_summary)
-print("batch_summary=", batch_summary)
-print("vllm_motivation_gates=", gates)
-```
-
-一组稳定输出：
-
-```text
-request_memory_rows= {'r_short': {'reserved_tokens': 255, 'used_tokens': 143, 'paged_blocks': 9, 'paged_allocated_tokens': 144, 'logical_to_physical_head': [0, 1, 2]}, 'r_chat': {'reserved_tokens': 769, 'used_tokens': 605, 'paged_blocks': 38, 'paged_allocated_tokens': 608, 'logical_to_physical_head': [9, 10, 11]}, 'r_long': {'reserved_tokens': 2561, 'used_tokens': 2450, 'paged_blocks': 154, 'paged_allocated_tokens': 2464, 'logical_to_physical_head': [47, 48, 49]}, 'r_cancel': {'reserved_tokens': 1535, 'used_tokens': 1057, 'paged_blocks': 67, 'paged_allocated_tokens': 1072, 'logical_to_physical_head': [201, 202, 203]}}
-memory_summary= {'naive_reserved_tokens': 5120, 'actual_used_tokens': 4255, 'paged_allocated_tokens': 4288, 'naive_waste_ratio': 0.169, 'paged_waste_ratio': 0.008, 'freed_blocks_after_cancel': 67, 'new_request_reused_blocks': [201, 202, 203, 204]}
-batch_summary= {'static_decode_rows': 1604, 'continuous_decode_rows': 543, 'saved_rows': 1061, 'row_saving_ratio': 0.661}
-vllm_motivation_gates= {'kv_waste_reduced': True, 'block_reuse_visible': True, 'continuous_saves_rows': True, 'finished_cleanup_visible': True, 'motivation_classified': True, 'vllm_motivation_gate': True}
-```
-
-这个 demo 的关键证据：
-
-1. naive 连续预留需要 `5120` 个 token 容量，实际只用了 `4255`，浪费率 `0.169`。
-2. paged block 分配只需要 `4288` 个 token 容量，块内浪费率 `0.008`。
-3. `r_cancel` 结束后释放了 `67` 个 block，新请求可以复用 `[201,202,203,204]`。
-4. 固定 batch decode 需要 `1604` 行，continuous batching 近似只需要 `543` 行。
-5. 这同时解释了为什么 vLLM 不能只理解成 PagedAttention kernel；它的动机是 KV block、调度、复用、cleanup 和 metrics 的系统组合。
-
-## 16.15 常见误区
+## 16.14 常见误区
 
 误区一：vLLM 只是比 `model.generate()` 快。
 
@@ -509,7 +382,7 @@ PagedAttention 很重要，但还要理解 scheduler、block manager、worker、
 
 vLLM 是 engine，生产还需要推理平台做路由、限流、灰度、观测、成本和多租户治理。
 
-## 16.16 面试追问
+## 16.15 面试追问
 
 1. vLLM 主要解决什么问题？
 2. 为什么 KV Cache 管理是 LLM serving 的核心？
@@ -527,7 +400,7 @@ vLLM 是 engine，生产还需要推理平台做路由、限流、灰度、观�
 3. 然后解释它解决显存碎片、并发、吞吐和动态 batch 问题。
 4. 最后补充边界：vLLM 是 engine，不等于完整平台，仍需平台和 infra 配合。
 
-## 16.17 小练习
+## 16.16 小练习
 
 1. 用一张图画出 MiniEngine 和 vLLM 在 KV Cache 管理上的差异。
 2. 解释为什么固定 decode group 会限制吞吐。
@@ -535,7 +408,7 @@ vLLM 是 engine，生产还需要推理平台做路由、限流、灰度、观�
 4. 列出 vLLM 中你最想读的 5 个模块，并说明每个模块解决什么问题。
 5. 思考如果没有 PagedAttention，高并发长上下文 serving 会遇到哪些问题。
 
-## 16.18 本章小结
+## 16.17 本章小结
 
 本章开启 vLLM 架构详解。
 

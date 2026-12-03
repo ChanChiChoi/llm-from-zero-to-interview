@@ -1,10 +1,10 @@
 # 第一章：PyTorch 张量基础
 
-PyTorch 的核心对象是 tensor。大模型工程里的输入 token、embedding、hidden states、attention scores、logits、loss mask、梯度和参数，本质上都是不同 shape、dtype、device 和 stride 的 tensor。
+假设我们要训练一个合同助手，手上有两条已经分词的请求。模型把它们补到相同长度后，查嵌入表（embedding）得到每个 token 的向量表示，计算注意力（attention），最后输出预测各候选 token 的未归一化分数（logits），再和目标 token 算损失（loss）。调试时，最常见的问题不是某个 API 的名字，而是某个环节把“两个请求、五个 token、三十二种候选”认成了别的维度，或把 padding 也算成了真实目标。
 
-很多人学 PyTorch 时只记住了几个 API，但一到真实训练或调试脚本，就会卡在更底层的问题上：为什么 `view` 报错、为什么广播后 shape 不对、为什么 `matmul` 得到的维度和预期不同、为什么 `transpose` 后要 `contiguous`、为什么同一段代码在 CPU 上能跑到 GPU 上就报 device mismatch。
+本章沿着这批输入追踪张量：shape 说明每个轴代表什么，dtype 说明数据是什么类型，device 说明数据在哪里，stride 说明如何从内存取值。遇到 `view` 报错、广播方向错误或 CPU/GPU 混用时，读者可以回到同一批数据，检查第一次偏离预期的边界。
 
-本章目标不是罗列 PyTorch API，而是建立大模型工程中最常用的 tensor 基础：shape、dtype、device、broadcast、矩阵乘法、einsum、索引、reshape、view、transpose、contiguous，以及常见调试方法。
+本章覆盖 shape、dtype、device、broadcast、矩阵乘法、einsum、索引、reshape、view、transpose、contiguous 和常见调试方法。贯穿批次会配合 shape 表、局部数值例子和完整代码；局部例子只解释它负责的机制，不把所有规则混进一个长算例。
 
 ## 1.0 本章范围与资料
 
@@ -54,9 +54,28 @@ X: [B, T, d]
 
 ### 1.1.1 语言模型的 shape contract
 
-先固定符号和索引约定：`B` 是 batch size，`T` 是序列长度，`d` 是 hidden size，`V` 是词表大小，`H` 是注意力头数，`d_h` 是每个头的维度。以下默认 batch-first，且 `B,T,d,V,H,d_h` 为正整数、`d=H d_h`。每个 `input_ids[b,t]` 是 `[0,V)` 中的整数；`labels[b,t]` 是 `[0,V)` 中的类别索引，或等于显式约定的 `ignore_index`。要产生至少一个 next-token 训练位置，还需 `T≥2`。
+我们沿同一批两条合同助手请求走一遍模型。分词后第一条有四个有效 token，第二条有三个；为了组成矩形 batch，用 token ID `0` 补到长度五：
 
-语言模型中最常见的张量主线：
+~~~text
+input_ids = [[1, 5, 9, 2, 0],
+             [1, 7, 8, 0, 0]]
+~~~
+
+这些只是教学用的 token ID。此例把 `0` 约定为 padding token，也把它作为 loss 的 `ignore_index`（不计入损失的目标值）；实际项目必须让 padding ID、label mask 和 loss 配置保持一致。下面的主线会继续使用这个输入：`B=2` 条请求，`T=5` 个位置，词表大小 `V=32`，隐藏宽度 `d=16`，注意力头数 `H=4`，每头宽度 `d_h=4`。
+
+| 阶段 | 这批输入中的张量 | Shape | 读 shape 时还要确认什么 |
+| --- | --- | --- | --- |
+| token 输入 | `input_ids` | `[2,5]` | 第一轴是请求，第二轴是 token 位置；末尾的 `0` 是补位。 |
+| 查嵌入表 | `hidden`（隐藏状态） | `[2,5,16]` | 每个 token ID 查出一个 16 维向量；`0` 对应的向量仍存在，是否参与 attention 由 mask 决定。 |
+| 拆分注意力头 | query / key / value | `[2,4,5,4]` | 四个头分别处理五个位置，每头宽度为四；头数乘每头宽度要等于隐藏宽度。 |
+| 计算注意力分数 | `scores` | `[2,4,5,5]` | 最后两轴分别是 query 位置和 key 位置；对每个 query 屏蔽 padding key 和未来 key。 |
+| 语言模型输出层（LM head） | `logits` | `[2,5,32]` | 每个输入位置对词表 32 个 token 给一个分数；最后一轴是类别轴。 |
+| 对齐 next-token 目标 | `shift_logits` / `shift_labels` | `[2,4,32]` / `[2,4]` | 第 $t$ 个位置的分数预测第 $t+1$ 个 token；padding 标签不能计入 loss。 |
+| 展平后计算 loss | logits / labels | `[8,32]` / `[8]` | 第一轴合并请求与位置；本例 8 个候选目标里只有 5 个有效。 |
+
+把这条具体路线推广时，先约定符号和索引：`B` 是 batch size，`T` 是序列长度，`d` 是 hidden size，`V` 是词表大小，`H` 是注意力头数，`d_h` 是每个头的维度。以下默认 batch-first，且 `B,T,d,V,H,d_h` 为正整数、`d=H d_h`。每个 `input_ids[b,t]` 是 `[0,V)` 中的整数；`labels[b,t]` 是 `[0,V)` 中的类别索引，或等于显式约定的 `ignore_index`。要产生至少一个 next-token 训练位置，还需 `T≥2`。注意，注意力里的 value 矩阵也常用字母 $V$ 表示；为免和词表大小混淆，下面公式将它记作 $V_{\mathrm{attn}}$。
+
+语言模型的通用 shape 主线：
 
 ~~~math
 input\_ids_{b,t} \in \{0,1,\ldots,V-1\},\qquad input\_ids \in \mathbb{Z}^{B \times T}
@@ -95,7 +114,7 @@ d = H d_h
 ~~~
 
 ~~~math
-Q,K,V \in \mathbb{R}^{B \times H \times T \times d_h}
+Q,K,V_{\mathrm{attn}} \in \mathbb{R}^{B \times H \times T \times d_h}
 ~~~
 
 attention score：
@@ -128,17 +147,7 @@ X [B,T,d_{in}] \times W [d_{in},d_{out}] \rightarrow Y [B,T,d_{out}]
 
 PyTorch 的 [`nn.Linear(d_in, d_out)`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Linear.html) 则把 `weight` 存成 `[d_out,d_in]`，前向等价于 `x @ weight.T + bias`；数学记法和参数张量的存储形状方向相反，读代码时要分开看。
 
-读下面这条主线时，同时看每步的 shape 和它要守住的语义条件。shape 相等只说明接口维度对齐，不能替代 token、类别或 mask 的含义检查。
-
-| 阶段 | 张量 shape | 需要守住的条件 |
-| --- | --- | --- |
-| 输入 | `input_ids: [B,T]` | 每个值属于词表索引范围 `[0,V)`。 |
-| embedding | `hidden: [B,T,d]` | `d` 是每个 token 对应向量的宽度。 |
-| LM head | `logits: [B,T,V]` | 类别轴是词表 `V`；`nn.Linear` 的权重存为 `[V,d]`。 |
-| next-token shift | `logits[:, :-1, :]` 与 `labels[:, 1:]` | 两边对应同一批目标位置，shape 分别是 `[B,T-1,V]`、`[B,T-1]`。 |
-| 展平并计算 loss | `[B(T-1),V]` 与 `[B(T-1)]` | `cross_entropy` 将第 1 维当类别轴；至少保留一个有效目标。 |
-
-这些 shape 还不是完整的正确性证明。`V` 必须和词表索引范围一致，`labels` 必须是整数类别索引或约定的 `ignore_index`，而 mask 的最后一维必须确实对应 key position。工程上应把这些约束转成可执行 contract，而不是只打印 shape。检查取值范围时也要注意验证位置：对 CUDA tensor 调用 `.min()`、`.max()`、`.item()` 或把结果转为 Python 布尔值会让主机等待设备；适合调试的小 batch 检查，不宜不加判断地放进每一步训练。Python 的 `assert` 在 `-O` 模式会被移除，因此生产数据校验应使用显式异常或在数据进入 GPU 前完成。`T=1` 会产生空的 next-token 目标；若全部目标都等于 `ignore_index`，平均损失没有有效分母。PyTorch 2.12.0 CPU 的本地观察是该情形返回 NaN，但 API 文档没有保证所有版本、设备都以同一种方式返回；训练前应显式检查有效 token 数量大于零。
+这条主线中，每个 shape 都有语义责任：`V` 要和词表索引范围一致，`labels` 要是整数类别索引或约定的 `ignore_index`，mask 的最后一维要对应 key position。shape 相等只说明接口维度对齐，不能证明 token、类别或 mask 的含义正确。工程上应把关键约束变成数据入口的检查，而不是只打印 shape。对 CUDA tensor 调用 `.min()`、`.max()`、`.item()` 或把结果转成 Python 布尔值会让主机等待设备，因此范围检查适合放在数据入口或抽样检查点，不宜无条件放进每一步训练。Python 的 `assert` 在 `-O` 模式会被移除，生产校验应使用显式异常。`T=1` 会产生空的 next-token 目标；若一批目标全等于 `ignore_index`，平均损失没有有效分母。PyTorch 2.12.0 CPU 的本地观察是该情形返回 NaN，但 API 文档没有保证所有版本和设备都以同一种方式返回；训练前应显式检查有效目标数量大于零。
 
 `view`、`reshape` 和 `contiguous` 的关系可以这样理解：
 
@@ -146,13 +155,13 @@ PyTorch 的 [`nn.Linear(d_in, d_out)`](https://docs.pytorch.org/docs/2.15/genera
 2. `reshape`：能返回 view 就返回 view，不行时可能创建拷贝。
 3. `transpose` / `permute`：通常只改 stride，不重排底层数据，因此结果常常不是 contiguous。
 
-这些公式不是为了背维度，而是为了形成一个调试顺序：先看 shape，再看 dtype，再看 device，再看 stride / contiguous，最后检查 mask 方向和数值稳定性。若只证明“代码能运行”，仍可能留下广播方向错、padding 被当成真实 token 或无效位置参与 loss 等语义错误。
+遇到形状错误时，可以沿刚才的批次从输入向 loss 逐站核对：轴的含义是否变了、padding 是否进入注意力或监督目标、展平后类别轴是否仍在第二维。然后再检查 dtype、device、stride 和有限值。代码能运行只说明算子接受了输入；广播方向错、padding 被当作真实 token 或无效位置参与 loss，仍会让模型学到错误的任务。
 
 ## 1.2 Shape 是第一优先级
 
 代码状态：本节局部片段静态审阅，未运行；后面的手算样例附有独立执行记录。
 
-写深度学习代码时，最重要的习惯是先看 shape，再看数值。
+回到 1.1.1 的两条请求：输入是 `[2,5]`，经过 LM head 后 logits 是 `[2,5,32]`。如果 loss 报维度错误，不要先改模型层数；先查每个轴代表什么，以及 loss 把哪一轴当类别。shape 的工作是暴露这条接口约定，数值排查要等维度和目标位置对齐以后再做。
 
 以语言模型为例，输入通常是 token id：
 
@@ -205,7 +214,7 @@ loss = torch.nn.functional.cross_entropy(
 
 也可以把类别轴移到 `dim=1`，例如 logits `[B,T,V]` 变为 `[B,V,T]`，并保留 labels `[B,T]`；两种写法都要求目标 shape 与类别轴以外的维度对齐。展平方式通常更方便与 token mask 对齐。若采用 `reduction="mean"`，应先确认至少有一个未忽略的目标；全忽略 batch 没有有效平均分母。`ignore_index` 只对类别索引目标生效。[PyTorch 2.15 的 `cross_entropy` 输入和目标形状](https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.cross_entropy.html) 有完整约定。
 
-下面用一个可以手算的极小例子把 token id、embedding、广播、线性投影和语言模型 loss 串起来。设 `B=1`、`T=2`、`d=V=2`，输入为 `[[0,1]]`，embedding 表两行为 `[1,0]`、`[0,1]`。查表后 hidden 为 `[[[1,0],[0,1]]]`；加上 bias `[0,1]` 时，右侧长度为 2 的维度对齐到 hidden 的最后一维，结果是 `[[[1,1],[0,2]]]`。令投影权重为单位矩阵，则 logits 仍是 `[[[1,1],[0,2]]]`。next-token shift 只留下位置 0 的 logits `[1,1]`，目标是位置 1 的类别 `1`。softmax 两类概率分别为 `e^1/(e^1+e^1)=1/2`，所以交叉熵为 `-ln(1/2)=ln 2≈0.6931`。注意 loss 看到的是一条 `[N,C]=[1,2]` 记录，不是直接把 `[B,T,V]` 当成 `[N,C]`。
+1.1.1 用一整批张量说明各轴怎样一路传递；现在把其中一步缩小成一个可以手算的例子，专门看清 loss 的类别轴。设 `B=1`、`T=2`、`d=V=2`，输入为 `[[0,1]]`，embedding 表两行为 `[1,0]`、`[0,1]`。查表后 hidden 为 `[[[1,0],[0,1]]]`；加上 bias `[0,1]` 时，右侧长度为 2 的维度对齐到 hidden 的最后一维，结果是 `[[[1,1],[0,2]]]`。令投影权重为单位矩阵，则 logits 仍是 `[[[1,1],[0,2]]]`。next-token shift 只留下位置 0 的 logits `[1,1]`，目标是位置 1 的类别 `1`。softmax 两类概率分别为 $e^1/(e^1+e^1)=1/2$，所以交叉熵为 $-\ln(1/2)=\ln 2\approx0.6931$。注意 loss 看到的是一条 `[N,C]=[1,2]` 记录，不是直接把 `[B,T,V]` 当成 `[N,C]`。
 
 以下代码使用同一组数值，对照手算结果；它只验证这个 CPU 教学例子，不是性能测试：
 
@@ -260,7 +269,7 @@ def check_lm_contract(input_ids, logits, labels, vocab_size, ignore_index):
 
 代码状态：本节局部片段静态审阅，未运行。
 
-Tensor 的 dtype 决定数值精度和计算性能。
+回到刚才那批输入，`input_ids` 是整数索引，才能用来查嵌入表；查表得到的隐藏状态和模型权重通常是浮点数，才能参与矩阵乘法。dtype 不只是显示格式，它还决定某个算子能否接收输入、能表示多大或多精细的数值。
 
 常见 dtype：
 
@@ -304,7 +313,7 @@ RuntimeError: expected scalar type Long but found Float
 
 代码状态：本节局部片段静态审阅，未运行。
 
-Tensor 的 device 表示它在哪个设备上。
+同一批 token IDs、模型权重和中间激活要在兼容的设备上参与运算。Tensor 的 device 表示数据当前存放在哪里；即使两个张量 shape 完全一样，只要一个在 CPU、另一个在 GPU，普通逐元素计算也可能报 device mismatch。
 
 ```python
 x = torch.randn(2, 3)
@@ -361,7 +370,7 @@ class CausalMask(torch.nn.Module):
         return self.mask[:length, :length].to(device=like.device)
 ```
 
-`register_buffer` 的要点不是“把 mask 变成参数”，而是让它跟随模块迁移到目标 device，并参与模块状态管理；它不应出现在优化器的可训练参数列表中。若 mask 的 dtype 需要与某个运算严格匹配，应在使用点明确转换，而不是依赖隐式 promotion。
+`register_buffer` 的要点不是“把 mask 变成参数”，而是让它跟随模块迁移到目标 device，并按 buffer 规则管理状态；它不应出现在优化器的可训练参数列表中。示例用 `persistent=False`，所以该 mask 不写入 `state_dict`；若希望随 checkpoint 保存，去掉这个选项。[`nn.Module.register_buffer`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Module.html#torch.nn.Module.register_buffer) 说明了 buffer 与参数、`state_dict` 的区别。若 mask 的 dtype 需要与某个运算严格匹配，应在使用点明确转换，而不是依赖隐式 promotion。
 
 ## 1.5 创建 Tensor 的常用方式
 
@@ -439,29 +448,30 @@ Broadcasting 是 PyTorch 自动对齐 shape 的规则。它允许某些不同 sh
 示例：
 
 ```python
-x = torch.randn(2, 3, 4)
-bias = torch.randn(4)
+x = torch.randn(2, 5, 16)  # 沿用 B=2、T=5、d=16 的合同助手 batch
+bias = torch.randn(16)
 y = x + bias
-print(y.shape)  # [2, 3, 4]
+print(y.shape)  # [2, 5, 16]
 ```
 
-这里 `bias: [4]` 会被看成 `[1, 1, 4]`，再广播到 `[2, 3, 4]`。
+这里 `bias: [16]` 会被看成 `[1, 1, 16]`，再广播到 `[2, 5, 16]`；batch 和 token 位置各自仍保留原值，只在最后的 hidden 维加上同一组偏置。
 
 LayerNorm 中常见类似行为：
 
 ```text
-x:      [B, T, d]
-weight: [d]
-bias:   [d]
+x:      [2, 5, 16]
+weight: [16]
+bias:   [16]
 ```
 
-`weight` 和 `bias` 会沿着 batch 和 sequence 维度广播。
+`weight` 和 `bias` 会沿着这批输入的 batch 轴和 token 轴广播；每个位置用的是同一组 hidden 维参数。
 
 Attention mask 里也经常使用 broadcasting：
 
 ```python
-scores = torch.randn(2, 4, 8, 8)      # [B, H, T, T]
-mask = torch.ones(2, 1, 1, 8).bool()  # [B, 1, 1, T]
+scores = torch.randn(2, 4, 5, 5)  # [B, H, T, T]，来自本例的四个头和五个位置
+padding_mask = torch.tensor([[1, 1, 1, 1, 0], [1, 1, 1, 0, 0]])
+mask = padding_mask[:, None, None, :].bool()  # [B, 1, 1, T]
 scores = scores.masked_fill(~mask, float("-inf"))
 ```
 
@@ -542,11 +552,11 @@ print(C.shape)  # [3, 5]
 对更高维 tensor，`torch.matmul` 会把最后两维当作矩阵维度，前面的维度按 batch 维处理并尝试 broadcast；具体规则见 [`torch.matmul`](https://docs.pytorch.org/docs/2.15/generated/torch.matmul.html)。
 
 ```python
-Q = torch.randn(2, 4, 8, 64)  # [B, H, T, d_h]
-K = torch.randn(2, 4, 8, 64)  # [B, H, T, d_h]
+Q = torch.randn(2, 4, 5, 4)  # [B, H, T, d_h]，沿用上面的合同助手 batch
+K = torch.randn(2, 4, 5, 4)  # [B, H, T, d_h]
 
 scores = Q @ K.transpose(-2, -1)
-print(scores.shape)  # [2, 4, 8, 8]
+print(scores.shape)  # [2, 4, 5, 5]
 ```
 
 这里：
@@ -604,11 +614,11 @@ print(C.shape)  # [3, 5]
 Attention score 可以写成：
 
 ```python
-Q = torch.randn(2, 4, 8, 64)  # [B, H, T, D]
-K = torch.randn(2, 4, 8, 64)  # [B, H, T, D]
+Q = torch.randn(2, 4, 5, 4)  # [B, H, T, d_h]，沿用本例的四个头和五个位置
+K = torch.randn(2, 4, 5, 4)  # [B, H, T, d_h]
 
 scores = torch.einsum("bhtd,bhsd->bhts", Q, K)
-print(scores.shape)  # [2, 4, 8, 8]
+print(scores.shape)  # [2, 4, 5, 5]
 ```
 
 这里 `t` 表示 query position，`s` 表示 key position，`d` 是被求和消掉的 head dimension。
@@ -617,10 +627,10 @@ Value 加权求和可以写成：
 
 ```python
 attn = torch.softmax(scores, dim=-1)  # [B, H, T, S]
-V = torch.randn(2, 4, 8, 64)          # [B, H, S, D]
+value = torch.randn(2, 4, 5, 4)       # [B, H, S, d_h]
 
-context = torch.einsum("bhts,bhsd->bhtd", attn, V)
-print(context.shape)  # [2, 4, 8, 64]
+context = torch.einsum("bhts,bhsd->bhtd", attn, value)
+print(context.shape)  # [2, 4, 5, 4]
 ```
 
 `einsum` 的优点是把“哪些维度保留、哪些维度求和”写在表达式里，适合教学、原型和复杂的多路收缩。它不是性能保证：字符串写错时可能得到形状正确但语义错误的结果，某些路径也可能比专门的矩阵乘法慢。使用它时至少应做两件事：用一个小尺寸输入和 `matmul` 对照数值，用 profiler 在目标设备和真实尺寸上比较耗时、显存和 kernel 行为。下标语义和支持的收缩形式见 [`torch.einsum`](https://docs.pytorch.org/docs/2.15/generated/torch.einsum.html)。
@@ -695,24 +705,24 @@ print(y.shape)  # [2, 4, 3, 5]
 多头注意力中常见维度变换：
 
 ```python
-B, T, d_model = 2, 8, 64
+B, T, d_model = 2, 5, 16  # 沿用本章主例
 num_heads = 4
 head_dim = d_model // num_heads
 
 x = torch.randn(B, T, d_model)
 q = x.reshape(B, T, num_heads, head_dim).transpose(1, 2)
 
-print(q.shape)  # [B, H, T, d_h]
+print(q.shape)  # [2, 4, 5, 4]
 ```
 
-这一步把 `[B, T, d_model]` 拆成 `[B, T, H, d_h]`，再交换维度得到 attention 更方便计算的 `[B, H, T, d_h]`。
+这一步把主例中的 `[2, 5, 16]` 拆成 `[2, 5, 4, 4]`，再交换维度得到 attention 更方便计算的 `[2, 4, 5, 4]`。shape 表中的 batch、head、token 和 head dimension 因此都能在代码里找到对应位置。
 
 计算完 attention 后，通常要变回 `[B, T, d_model]`：
 
 ```python
 context = torch.randn(B, num_heads, T, head_dim)
 out = context.transpose(1, 2).contiguous().view(B, T, d_model)
-print(out.shape)  # [B, T, d_model]
+print(out.shape)  # [2, 5, 16]
 ```
 
 这里的 `contiguous()` 很关键。`transpose` 只是改变 stride 视图，不一定重新排列底层内存。后续使用 `view` 前，常常需要先调用 `contiguous()`。
@@ -807,7 +817,7 @@ print(batch.shape)  # [4, 10]
 
 代码状态：本节局部片段静态审阅，未运行。
 
-Mask 是大模型代码里最容易出错的 tensor 之一。
+Mask 是大模型代码里最容易出错的 tensor 之一。沿用 1.1.1 的两条请求，padding mask 是 `[2,5]`：第一行屏蔽一个补位，第二行屏蔽两个补位；causal mask 则屏蔽每个 query 右侧的未来 key。前者只约束哪些 key 存在，后者约束 query 能看哪些 key，合并后仍要单独考虑 padding query 的输出策略。
 
 常见 attention scores：
 
@@ -824,10 +834,10 @@ attention_mask: [B, T]
 其中 `1` 表示有效 token，`0` 表示 padding。为了加到 scores 上，常见转换方式是：
 
 ```python
-attention_mask = torch.tensor([[1, 1, 1, 0, 0]])  # [B, T]
+attention_mask = torch.tensor([[1, 1, 1, 1, 0], [1, 1, 1, 0, 0]])  # [B, T]
 mask = attention_mask[:, None, None, :].bool()    # [B, 1, 1, T]
 
-scores = torch.randn(1, 4, 5, 5)
+scores = torch.randn(2, 4, 5, 5)
 scores = scores.masked_fill(~mask, float("-inf"))
 ```
 
@@ -923,7 +933,7 @@ print(bad.nonzero())
 
 ## 1.19 最小可运行 PyTorch 张量审计 demo
 
-下面用一段 demo 串起本章最重要的 tensor 操作：shape、dtype、device、broadcasting、matmul、einsum、mask、reshape、view、contiguous、stride、stack 和语言模型 loss reshape。
+下面的 CPU/GPU 自适应 demo 沿用 1.1.1 的两条输入 `[[1,5,9,2,0],[1,7,8,0,0]]`，把 shape 表里的对象落到实际张量上。它串起本章最重要的操作：dtype、device、broadcasting、matmul、einsum、mask、reshape、view、contiguous、stride、stack 和语言模型 loss reshape；读代码时可逐项对照前面的输入、注意力和 loss 行。
 
 代码状态：已验证；2026-11-09，Python 3.12.9、PyTorch 2.12.0+cpu，CPU 环境。完整输出中的 shape、`einsum`/`matmul` 一致性、mask 行和、layout、有限 loss 与 contract 检查均通过。
 
@@ -1151,7 +1161,7 @@ def audit_tensor(name, value):
 
 ## 1.23 本章小结
 
-PyTorch 张量基础的重点不是背 API，而是形成稳定的工程判断：
+沿着两条请求从 token ID 走到 loss，PyTorch 张量基础最终要形成这些工程判断：
 
 1. 任何模型代码先看 shape。
 2. Dtype 决定精度、性能和模块输入要求。

@@ -1,1097 +1,266 @@
 # 第 6 章 大模型任务画像：预训练、SFT、RLHF、评估、推理和 Agent
 
-前面几章讲了 AI Infra 的总览、概念边界、AI 加速器、显存带宽和训练效率指标。本章要补一个非常重要的视角：不同大模型任务，对基础设施的要求完全不同。
+AI Infra 面对的不是一种统一负载。模型预训练、微调、评估、在线生成、知识检索和工具型 Agent，会以不同阶段和输入形状使用计算、显存、网络、存储与外部服务。平台设计要先描述实际工作负载，再配置资源、队列、监控和成本口径。
 
-预训练、SFT、RLHF、评估、推理、RAG、Agent 看起来都在“用大模型”，但它们的资源画像、瓶颈、调度方式、监控指标和故障模式差异很大。
+本章把任务画像当作一份可验证的运行说明：它要写清任务由哪些阶段组成、输入和输出怎样分布、质量与时延目标是什么、资源在哪些阶段被占用、关键路径在哪里、失败时如何恢复。任务类别只提供假设，最终配置要由真实 workload 和 trace 校正。
 
-先记住一句话：
+## 6.0 范围、术语与研究依据
 
-> AI Infra 不是为“模型”服务，而是为不同 AI 工作负载服务；不同工作负载的计算、显存、网络、存储、延迟和可靠性要求完全不同。
+本章覆盖预训练、监督微调、偏好优化、评估、在线推理、RAG、Agent 和多模态任务。重点是这些任务对平台提出的不同要求，不展开分布式训练实现、推理 runtime 内部算法、数据库选型或 Agent 提示词设计。
 
-## 6.0 本讲范围与资料
+[Megatron-LM 研究](https://arxiv.org/abs/2104.04473)展示了数据并行、张量并行、流水并行和 microbatch 对大规模训练吞吐、通信和流水空泡的影响。[InstructGPT](https://arxiv.org/abs/2203.02155)与 [Constitutional AI](https://arxiv.org/abs/2212.08073)展示了两种具体的偏好对齐流程；当前 [TRL 文档](https://huggingface.co/docs/trl/index)则同时覆盖 SFT、DPO、GRPO 和 reward modeling 等 trainer，并提供[异步 GRPO 实现](https://huggingface.co/docs/trl/main/async_grpo_trainer)。这些来源用于说明流程的差异，不规定所有平台必须采用同一种算法。
 
-本章参考资料口径按“稳定工作负载画像”处理，而不是按某个厂商平台、某个云产品 SKU 或某个调度器字段来写死。预训练部分参考 Megatron-LM 等大规模语言模型训练公开资料中对数据并行、张量并行、流水并行、GPU 集群和通信瓶颈的描述；SFT / RLHF 部分参考 InstructGPT 一类对齐流程中 SFT、reward model、policy 优化和 rollout 的多阶段结构；评估部分参考 OpenAI Evals 这类把模型或系统行为做成可复现实验的开源评估框架；推理部分参考 vLLM / PagedAttention 一类推理系统中 KV cache、continuous batching 和请求级延迟的稳定工程抽象。
+在线推理部分参考 [vLLM 指标文档](https://docs.vllm.ai/en/latest/design/metrics/)和 [MLPerf Inference 规则](https://github.com/mlcommons/inference_policies/blob/master/inference_rules.adoc)：指标名称、测量点和基准条件需要明确。RAG 部分参考[检索增强生成原始研究](https://arxiv.org/abs/2005.11401)，Agent 部分参考 [Anthropic 对 workflow 与 agent 的工程分类](https://www.anthropic.com/research/building-effective-agents)。各来源都有自己的模型、实现和场景边界，不能直接推出通用资源规格或服务阈值。
 
-需要注意三点：
+## 6.1 画像要描述负载分布和端到端目标
 
-1. 本章不把某个训练框架、推理框架、Agent runtime 或向量数据库写成唯一标准，只抽象它们共同暴露出的资源、调度、观测和治理问题。
-2. RAG 和 Agent 的任务画像依赖业务链路，不能只按 LLM 推理成本估算；检索、工具、权限、trace、人工接管和失败重试都可能成为主瓶颈。
-3. 任务画像的目标不是给每类任务贴标签，而是把“该配什么资源、用什么队列、看什么指标、怎么算成本、失败后怎么恢复”变成可审计的输入。
+任务画像先回答“要完成什么工作、输入是什么、怎样算完成”，再描述资源需求。以下维度应放在同一份运行说明里：
 
-## 6.1 什么是任务画像
+| 维度 | 要记录的内容 | 为什么需要 |
+| --- | --- | --- |
+| 目标与阶段 | 训练、采样、评估、检索、生成或工具执行；阶段之间是否串行、并行或循环 | 任务标签不能说明实际调用链 |
+| 输入与输出 | token 长度、图像/音频/视频形状、样本大小、输出长度及分布 | 平均值可能掩盖长上下文和大 payload |
+| 到达与并发 | 离线批量、突发流量、请求率、并发和队列等待 | 决定批处理、容量和准入策略 |
+| 服务目标 | 有效吞吐、完成时间、延迟分位数、成功率和质量约束 | 资源使用率不能替代业务目标 |
+| 资源路径 | 加速器、CPU、主机内存、网络、存储、外部 API 或工具 | 瓶颈可能出现在模型计算之外 |
+| 失败与恢复 | 重试、检查点、可取消性、幂等性、恢复时间 | 决定失败会损失多少工作以及如何重调度 |
+| 版本与治理 | 模型、数据、代码、模板、权限、租户和审计记录 | 保障运行结果可解释且操作有边界 |
 
-任务画像就是描述一个任务对基础设施的需求特征。
+画像要保留请求级或样本级差异。推理服务的短请求和长请求可能竞争同一 KV cache；Agent 的工具步骤可能有很长尾；训练集中的序列长度也会影响 batch 与内存。容量规划至少查看有代表性的分位数和负载窗口，而不是只看一个平均值。
 
-可以从这些维度看：
+写出画像后，可以形成一组待验证假设，例如“GPU 空闲时段与数据读取等待重合”“在线尾延迟由队列而非 decode 决定”。用统一的 run、request 或 task ID 关联指标和 trace，再用端到端测量检验假设。画像不是一次填写后不变的标签。
 
-1. 任务目标：训练、微调、评估、推理还是 Agent 执行。
-2. 运行时长：分钟级、小时级、天级还是周级。
-3. 资源规模：单卡、多卡、单机多卡、多机多卡。
-4. 计算强度：矩阵计算多不多。
-5. 显存压力：参数、activation、KV cache 占用如何。
-6. 网络压力：是否需要大量跨卡通信。
-7. 存储压力：是否频繁读数据、写 checkpoint。
-8. 延迟要求：离线任务还是在线服务。
-9. 容错要求：失败能不能重试，是否允许中断。
-10. 成本敏感度：是否需要极致压低单位成本。
+## 6.2 预训练：长作业和分布式训练关键路径
 
-理解任务画像后，你才能设计合理的平台和调度策略。
+预训练的典型工作流由数据读取、前向与反向计算、优化器更新、通信、检查点和验证组成。任务运行时间可能很长，因此拓扑、节点健康、通信等待、数据供给和恢复能力都会影响有效训练进展。具体集群规模取决于模型、训练 token、并行策略和期限，不存在由“预训练”这个名称直接决定的 GPU 数量。
 
-## 6.2 预训练任务画像
+Megatron-LM 分析了数据、张量和流水并行的组合，以及 microbatch 对吞吐和流水空泡的影响；论文的实验结果对应其模型和 GPU 集群配置，不能作为今天任意集群的性能基线。[Megatron-LM](https://arxiv.org/abs/2104.04473)
 
-预训练是从大量通用数据中训练基础模型。
+平台应观察：
 
-它的特点是：
+- 训练目标是否有效推进：loss、有效 token、跳过的 step 和数值异常。
+- 稳定区间的 step wall time 与有效 token 吞吐，并说明是否包含 warmup、验证、数据等待和检查点。
+- 每 rank 的耗时分布、通信在关键路径上的暴露时间、GPU 空闲与数据加载之间的关系。
+- 检查点的生成、写出、验证和恢复结果，以及失败后需要重做的训练工作。
+- 队列等待、所需拓扑资源和训练作业占用集群的完整时间。
 
-1. 数据规模极大。
-2. 训练时间长。
-3. GPU 数量多。
-4. 分布式训练复杂。
-5. checkpoint 体积大。
-6. 成本高。
-7. 容错非常重要。
+通信、计算、数据加载和异步检查点可能重叠。各阶段的 trace span duration 不应直接相加成端到端时间；端到端耗时应以完整作业或训练窗口的 wall-clock 边界测量。
 
-### 6.2.1 资源特征
+## 6.3 SFT 与参数高效微调：实验迭代和数据可复现
 
-预训练通常需要：
+SFT（supervised fine-tuning）用示范样本训练模型遵循目标任务、对话格式或输出约束。它可能比大规模预训练短，但平台仍需处理数据质量、模板变化、配置分叉、评估和产物管理。任务较短时，启动与排队时间甚至可能占据完成时间的重要部分。
 
-1. 大规模 GPU 集群。
-2. 高速互联网络。
-3. 高吞吐数据读取。
-4. 高可靠 checkpoint 存储。
-5. 稳定的调度和运行环境。
+LoRA 等参数高效微调方式改变可训练参数和产物形态，但不会消除数据、模板、训练配置与评估的版本管理需求。平台至少要让一次实验可以追溯到：
 
-预训练任务可能连续运行几天、几周甚至更久。一次节点故障、网络抖动或存储异常，都可能造成巨大成本浪费。
+1. 基座模型、代码提交、镜像和训练依赖。
+2. 数据集版本、过滤/采样过程、训练/验证切分。
+3. tokenizer、聊天模板、序列长度、精度和超参数。
+4. adapter 或完整权重、checkpoint、验证结果与最终评估报告。
 
-### 6.2.2 主要瓶颈
+SFT 平台经常需要处理多个不同规模的实验。可以根据实测采用配额、优先级或可抢占资源池，但要观察队列等待、启动开销、资源碎片和抢占后的恢复成本。只优化单个作业的 GPU 吞吐，可能反而拉长团队完成一轮实验的总时间。
 
-预训练常见瓶颈：
+与预训练相比，SFT 的关键问题通常不是“是否需要更少资源”，而是“如何让实验更快、可比较、可复现”。具体资源需求仍由模型、数据长度、微调方法、批量和硬件决定。
 
-1. GPU 利用率低。
-2. 多机通信慢。
-3. 数据加载跟不上。
-4. checkpoint 保存慢。
-5. 节点故障导致训练中断。
-6. loss 异常或训练发散。
-7. 集群排队时间长。
+## 6.4 偏好优化、RLHF 与 RLAIF：阶段编排和 rollout 供给
 
-### 6.2.3 平台诉求
+偏好对齐不是单一固定流水线。[InstructGPT](https://arxiv.org/abs/2203.02155)描述了先用人工示范做 SFT，再训练奖励模型，最后用 PPO 优化策略的流程。[Constitutional AI](https://arxiv.org/abs/2212.08073)展示了用 AI feedback 构造偏好信号的一种 RLAIF 路径。DPO 等方法直接使用偏好数据做离线优化；GRPO 等在线方法则需要生成 rollout 并评估奖励。各算法的训练数据和服务阶段并不相同。
 
-预训练平台需要重点支持：
+| 工作流形态 | 典型阶段 | 额外的平台问题 |
+| --- | --- | --- |
+| PPO 式 RLHF | 采样、奖励评估、策略更新；实现可能还使用 reference model 或价值模型 | 不同阶段的模型版本、显存占用、样本新鲜度和更新节奏 |
+| 离线偏好优化 | 加载偏好对比样本并训练策略 | 数据版本、样本过滤和训练/评估切分 |
+| 在线 GRPO 类流程 | 策略生成多个候选、奖励计算、训练更新 | rollout 生成速度、奖励服务吞吐、队列和生成/更新资源竞争 |
+| RLAIF | 模型生成或评价反馈，再训练偏好或策略模型 | judge 模型版本、反馈质量、调用成本和评估偏差 |
 
-1. 大规模分布式启动。
-2. gang scheduling。
-3. 拓扑感知调度。
-4. checkpoint 自动保存和恢复。
-5. 节点故障检测。
-6. 训练指标和日志聚合。
-7. 数据版本和实验追踪。
-8. 成本统计。
+这些阶段不必同时驻留，也不必都在同一套 GPU 上。以 TRL 当前文档为例，AsyncGRPOTrainer 将 rollout generation 放到外部 vLLM 服务，并与训练更新重叠；这说明生成和优化可以解耦，但同时需要明确样本对应的策略版本、权重同步、队列积压和阶段故障边界。[TRL AsyncGRPO 文档](https://huggingface.co/docs/trl/main/async_grpo_trainer)
 
-预训练是 AI Infra 能力的压力测试。
+诊断这类作业时，应分别观察生成 token/s、奖励评估吞吐、训练 step 时间、策略版本滞后和有效偏好样本数。总 GPU 利用率无法区分“rollout 不够快”“奖励端排队”或“训练端更新变慢”。优化阶段时也要检查训练质量、奖励行为和独立评估，不能把生成更多 token 本身当作进展。
 
-## 6.3 SFT 任务画像
+## 6.5 评估：吞吐、质量与复现条件
 
-SFT 是 Supervised Fine-Tuning，也就是监督微调。
+评估任务可以是离线 benchmark、模型回归、LLM-as-judge、人类偏好比较、安全测试或在线实验。离线评估往往计算密集，但瓶颈也可能是 judge API、样本准备、人工标注、结果写入或多个模型版本的排队。
 
-它通常在基础模型上，用指令数据、对话数据或任务数据做微调。
+[OpenAI Evals](https://github.com/openai/evals)提供了 LLM 与 LLM 系统的评估框架和公开 eval registry，是可复用评估实现的一种例子。它不能替代对评估集覆盖面、judge 偏差或训练数据污染的判断。标准化比较也需要固定条件；[MLPerf Inference 规则](https://github.com/mlcommons/inference_policies/blob/master/inference_rules.adoc)将被测系统、数据前后处理、延迟和质量要求都纳入一次完整运行。
 
-相比预训练，SFT 通常：
+要使评估结果可解释，记录以下信息：
 
-1. 数据规模更小。
-2. 训练时间更短。
-3. 资源规模更小。
-4. 实验迭代更频繁。
-5. 更关注数据质量和效果评估。
+- 被测模型权重、adapter、推理框架和版本。
+- benchmark 与数据集版本、样本切分、提示模板和预处理规则。
+- 生成参数、随机种子或重复次数，以及 judge 模型和评分 rubric。
+- 总分以外的样本级结果、错误分类、失败样本和人工复核状态。
+- 批量大小、并发、硬件、软件、时间窗口、吞吐、排队和成本。
 
-### 6.3.1 资源特征
+比较模型时，质量、延迟、吞吐和成本需要来自相同或已说明差异的工作条件。一个 benchmark 分数不能单独代表线上用户满意度；LLM judge 也要通过抽样人工对照检查其一致性。
 
-SFT 可能使用：
+## 6.6 在线推理：prefill、decode、队列和 SLO
 
-1. 单机多卡。
-2. 少量多机。
-3. LoRA / QLoRA 等参数高效微调。
-4. 多实验并行。
+在线生成服务要描述 prompt 长度、生成长度、请求到达率、并发、模型版本和服务目标。prefill 处理输入上下文，decode 逐步产生输出；两者的计算形状和延迟贡献不同。长上下文可能增加首 token 等待和 KV cache 压力，长输出则会延长请求驻留时间并影响其他请求的排队。
 
-它不像预训练那样一定追求超大规模，但更强调快速迭代。
+以下指标需要分别看：
 
-### 6.3.2 主要瓶颈
+| 指标 | 表示什么 | 还应一起看 |
+| --- | --- | --- |
+| TTFT | 从请求发送到首个输出 token 的时间 | 服务端排队、输入长度、prefill 和首 token 发送边界 |
+| TPOT | 单请求首 token 之后的平均每输出 token 时间，具体公式依工具而定 | 输出长度、请求级分布和生成结束边界 |
+| ITL | 连续输出事件之间的间隔 | 是否一条流可能一次发送多个 token |
+| 有效吞吐 | 指定窗口内完成的输入/输出 token 或请求 | token 口径、并发、SLO 和错误/取消比例 |
+| 队列和运行数 | 等待、运行或被暂存的请求数量 | 到达率、排队延迟和调度策略 |
+| KV cache 指标 | cache 使用量、驻留或复用等实现指标 | 请求上下文长度、生成长度和运行时版本 |
 
-SFT 常见瓶颈：
+vLLM 文档分别定义 request-level TPOT、streamed output 的 ITL、TTFT 和请求队列指标；它也指出 TPOT 和 ITL 的统计方式不同。其他工具可能使用不同定义，因此比较时应报告公式与采样边界，而不只写“TPOT”或“延迟”。[vLLM Metrics](https://docs.vllm.ai/en/latest/design/metrics/) [vLLM Benchmarking](https://docs.vllm.ai/en/latest/benchmarking/cli/)
 
-1. 小实验太多，调度排队影响效率。
-2. 数据版本混乱。
-3. prompt / template 改动不可追踪。
-4. 显存不够导致 batch 很小。
-5. 多个实验结果难比较。
-6. 评估集污染或不稳定。
+服务容量不是单一 GPU utilization 目标。需要在真实请求长度和到达分布下测量吞吐、TTFT/TPOT 分位数、错误率、拒绝率与质量，并检查 KV cache、排队和弹性扩容的共同影响。continuous batching、KV cache 管理和模型并行会影响系统行为；具体机制和适用条件属于推理平台章节。
 
-### 6.3.3 平台诉求
+## 6.7 RAG：离线知识摄取与在线检索生成
 
-SFT 平台更需要：
+RAG（retrieval-augmented generation）将检索到的外部信息与生成模型结合；原始论文研究了检索组件和生成模型结合的知识密集型任务。[RAG 原始论文](https://arxiv.org/abs/2005.11401)
 
-1. 快速任务提交。
-2. 实验追踪。
-3. 数据集版本管理。
-4. 参数和配置管理。
-5. 模型 artifact 管理。
-6. 自动评估。
-7. LoRA / adapter 管理。
-8. 低优先级资源池。
+平台画像至少应把两条路径分开：
 
-SFT 的核心不是单次训练最大规模，而是高质量、高频率、可复现的迭代。
+| 路径 | 主要阶段 | 需要观测 |
+| --- | --- | --- |
+| 离线知识更新 | 文档解析、切分、embedding、索引写入与刷新 | 文档版本、更新滞后、处理吞吐、失败/重试、索引版本和成本 |
+| 在线问答 | 权限过滤、检索、rerank、上下文组装、模型生成、引用呈现 | 各阶段与端到端延迟、召回质量、来源覆盖、权限结果、token 和失败原因 |
 
-## 6.4 RLHF / RLAIF 任务画像
+检索延迟高不一定是 embedding 模型慢；生成延迟高也可能来自上下文过长或队列等待。应在一条请求 trace 中保留 query、检索候选、过滤、rerank、模型和引用等阶段的关联标识，同时遵守敏感数据的留存和访问策略。
 
-RLHF 是 Reinforcement Learning from Human Feedback，RLAIF 是 Reinforcement Learning from AI Feedback。
+RAG 的结果质量不应只用“模型答得流畅”衡量。任务需要检查检索覆盖、引用是否支持答案、权限过滤是否正确、知识更新是否及时，并根据风险定义人工复核或拒答处理。向量索引构建和在线检索可能使用不同资源池，是否分开由吞吐和隔离需求决定。
 
-它们用于偏好对齐和行为优化。
+## 6.8 Agent：动态工作流、工具和任务状态
 
-这类任务比 SFT 更复杂，因为它通常涉及多个模型和多个阶段。
+一个固定 workflow 按预先定义的步骤调用模型或服务；agent 则可能根据当前结果动态选择下一步。Anthropic 的工程指南把二者作为不同的编排模式，并讨论 routing、并行化等 workflow 结构。这个分类帮助理解执行图会怎样影响延迟和资源，但不能替代目标任务的实测。[Building Effective Agents](https://www.anthropic.com/research/building-effective-agents)
 
-例如 RLHF 可能包含：
+Agent 的请求可能包括模型生成、工具调用、检索、代码执行、外部 API、多轮重试和人工接管。相比单次推理，它还要管理：
 
-1. SFT 模型。
-2. Reward Model。
-3. Policy Model。
-4. Reference Model。
-5. 采样生成。
-6. 偏好数据。
-7. PPO、DPO 或其他优化算法。
+- 任务状态、当前步骤、截止时间、取消和恢复。
+- 每轮的模型版本、输入输出 token、工具参数、结果和 trace span。
+- 工具调用超时、限流、权限、幂等性和副作用。
+- 最大步骤或总成本预算，以及达到边界后的终止/升级策略。
+- 成功判定、失败分类、人工接管和结果复现所需的信息。
 
-### 6.4.1 资源特征
+运行分析要看端到端任务成功率与成本，并沿 trace 检查模型调用、工具服务和等待阶段。若任务含并行分支，多个 span 会重叠，不能把 span 时长直接相加当成请求耗时。重试会提高完成率，也会增加尾延迟和成本；应以任务成功和预算约束共同评估。
 
-RLHF / RLAIF 的资源画像比较特殊：
+对会修改数据、触发付款、部署或发送消息的工具，要通过权限范围、审批点和审计记录限制影响。任务预算和人工确认策略是工作流设计的一部分，不应只在模型提示中要求“谨慎”。
 
-1. 同时有训练和推理。
-2. 需要大量 rollout 或样本生成。
-3. 需要 reward 评分。
-4. 可能需要多个模型同时加载。
-5. pipeline 更复杂。
-6. 对实验追踪要求高。
+## 6.9 多模态工作负载：解码与异构数据管线
 
-和预训练相比，它不一定 GPU 总量最大，但编排复杂度更高。
+多模态任务可能混合文本、图像、音频或视频。不同模态的样本大小、预处理、序列化和质量评价方式不同，因此单看 token 数可能不能代表数据处理工作量。
 
-### 6.4.2 主要瓶颈
+画像时记录原始数据大小、分辨率或时长、采样/裁剪规则、解码和预处理配置、混合模态比例、batch 组装方式以及模型输入序列长度。图像/视频解码、音频特征提取、样本存储和模型计算都可能成为瓶颈；先测端到端阶段和 GPU 等待，再决定要优化哪一层。
 
-常见瓶颈：
+评估也需按任务选择：OCR、图文问答、语音识别、语音合成和视频理解使用的质量指标不同。数据准备时间、质量评价和失败样本要纳入与文本模型同等的复现记录。
 
-1. rollout 生成慢。
-2. reward model 评分慢。
-3. 多模型显存占用高。
-4. pipeline 中某个阶段成为瓶颈。
-5. 偏好数据质量不稳定。
-6. 训练过程指标难解释。
-7. 实验不可复现。
+## 6.10 主要任务画像对照
 
-### 6.4.3 平台诉求
+下表给出的是排查起点，不是固定资源档位。实际瓶颈会随模型、数据形状、硬件和服务目标变化。
 
-RLHF / RLAIF 平台需要：
+| 任务 | 常见工作单位 | 优先检查的关键路径 | 常见平台问题 |
+| --- | --- | --- | --- |
+| 预训练 | 有效训练 token、完成训练作业 | 数据供给、计算/通信、检查点、恢复 | 拓扑、gang 调度、长作业可靠性 |
+| SFT / 微调 | 可比较的实验与验证结果 | 数据/模板、启动、训练、评估 | 实验排队、配置和产物版本 |
+| RLHF / RLAIF | 有效 rollout、策略更新、偏好质量 | 生成、奖励、训练、样本同步 | 阶段编排、资源竞争、模型版本 |
+| 离线评估 | 完成且可复现的 benchmark 样本 | 样本准备、推理/judge、结果写入 | 多模型队列、judge 成本和回归 |
+| 在线推理 | 满足质量与 SLO 的请求 | 排队、prefill、decode、KV cache | SLO、准入、弹性和成本 |
+| RAG | 有来源支撑且权限正确的回答 | 知识更新、检索、rerank、生成 | 索引刷新、ACL、引用和检索质量 |
+| Agent | 成功完成的任务 | 模型调用、工具、等待、重试 | 状态、预算、权限和可恢复性 |
+| 多模态 | 完成任务所需的样本或请求 | 解码/预处理、数据传输、模型计算 | 异构样本、batch 组装和专用评估 |
 
-1. 多阶段 pipeline 编排。
-2. 训练和推理资源联合调度。
-3. 数据、模型、reward、policy 版本追踪。
-4. rollout 样本管理。
-5. 人工或 AI 反馈数据管理。
-6. 安全和偏好评估。
-7. 复杂实验追踪。
+## 6.11 调度策略随生命周期和 SLO 变化
 
-这类任务是 MLOps、LLMOps 和 AI Infra 的交叉区域。
+调度策略应回应任务执行形态，而不是只依据一个任务标签。
 
-## 6.5 评估任务画像
+- 需要多个 worker 同步训练的作业可能需要 gang 调度或拓扑感知放置，以减少一部分资源已分配、其余 worker 仍在等待的情况。代价是资源更难拼接，队列等待可能变长。
+- SFT 和实验作业可以按优先级、配额、可抢占性与启动开销组合调度。短作业若总是排在长作业之后，实验迭代会受影响；激进抢占则会增加恢复和重跑成本。
+- 离线评估可以批量利用空闲资源，但应避免模型版本、数据版本或 judge 配置因排队时间长而错配。
+- 在线推理需要保护延迟目标并控制准入、排队与扩缩容速度。把所有在线请求都无限排队，可能提高等待时间却不提高成功服务量。
+- RAG 可按负载和隔离要求分配索引更新与在线查询资源；更新任务若挤占在线查询，应检查是否需要隔离或限速。
+- Agent 平台要按任务而非单次模型调用管理并发、超时、重试和取消；取消任务后还需确认后台工具或子任务是否真的停止。
 
-评估任务用于判断模型是否真的变好。
+以上是候选策略，不是统一架构。上线前应通过实际队列等待、资源碎片、抢占恢复时间、请求 SLO 和失败率验证收益。
 
-评估可以分为：
+## 6.12 建立跨任务但语义明确的观测
 
-1. 离线自动评估。
-2. 人工评估。
-3. LLM-as-judge。
-4. 安全评估。
-5. 回归评估。
-6. 在线 A/B 测试。
+所有任务都应关联稳定的 run ID、request ID 或 task ID，并记录模型、数据、代码、镜像、模板、benchmark、硬件软件版本和统计窗口。随后按任务收集不同的信号：
 
-### 6.5.1 资源特征
+| 任务 | 需要先看的信号 |
+| --- | --- |
+| 预训练 | 有效 token、loss、step wall time、每 rank 时间、通信关键路径、数据等待、checkpoint 状态 |
+| SFT | 数据/模板版本、训练配置、迭代时间、验证结果、adapter/模型产物 |
+| RLHF/RLAIF | rollout 与奖励吞吐、策略/奖励版本、样本等待或滞后、更新步时间、独立评估 |
+| 评估 | benchmark/样本版本、模型与 judge 版本、样本级输出、评分分布、吞吐和成本 |
+| 在线推理 | 请求长度、队列、TTFT、request-level TPOT/ITL、吞吐、错误、KV cache 与 SLO |
+| RAG | 索引版本、文档滞后、过滤/检索/rerank/生成 span、引用支持度和端到端结果 |
+| Agent | 任务成功率、步骤数、工具类型/延迟、重试、token/费用、权限拒绝和 trace 完整性 |
+| 多模态 | 模态比例、预处理队列、样本形状、传输/解码时间、模型指标和任务质量 |
 
-评估任务通常：
+聚合成均值前要保留请求、样本、rank 或租户分布；对于在线服务，至少审视长尾和错误率。工具提供的同名字段也可能采用不同的采样窗口或统计公式。明确字段定义和版本，比单纯追求图表数量更重要。
 
-1. 推理请求多。
-2. 样本集多。
-3. 模型版本多。
-4. 并发可控。
-5. 对可复现性要求高。
-6. 对结果存储和分析要求高。
+## 6.13 以完成的有效工作单位讨论成本
 
-评估不一定需要训练级大规模 GPU，但会消耗大量推理资源。
+成本应与任务完成和质量条件绑定，而不是只用 GPU 小时、输出 token 或模型调用次数排名。
 
-### 6.5.2 主要瓶颈
+- 训练可报告每个有效训练 token 或一次可复现的训练实验成本，同时说明训练时长、失败重跑、评估和检查点存储是否计入。
+- 评估可报告完成一组满足质量与复现要求的 benchmark 样本所需成本，并单独列出 judge/API 和人工标注费用。
+- 在线服务可报告每个成功请求或每单位有效输出的成本，同时注明请求长度分布、延迟目标、拒绝率、错误和模型质量。
+- RAG 可按经过质量/权限检查的有效回答计算成本，并决定是否将 embedding 和索引构建按周期与调用量摊销。
+- Agent 可报告每个成功完成任务的成本，计入模型、工具/API、检索、失败重试和人工接管；如果只算模型 token，长链路成本会被低估。
 
-评估常见瓶颈：
+所有成本都应注明时间范围、价格版本、固定容量摊销方法、资源闲置和失败作业归属。两个系统只有在目标工作、质量、延迟、失败口径和成本边界相近时才适合比较。
 
-1. 推理成本高。
-2. 多模型评测排队。
-3. benchmark 版本混乱。
-4. 评测结果不可复现。
-5. judge 模型不稳定。
-6. 评估样本污染。
-7. 人工评估周期长。
+## 6.14 面试回答与贯穿案例
 
-### 6.5.3 平台诉求
+被问到“预训练、SFT、推理和 Agent 对基础设施有什么不同”时，可以按五步组织答案：
 
-评估平台需要：
+1. 先确认目标工作单位和质量、延迟或完成时间约束。
+2. 画出主要阶段及阶段之间的依赖、并行和重试关系。
+3. 为每个阶段标出输入形状、并发、资源路径和候选瓶颈。
+4. 选择能验证瓶颈的指标、trace 和调度策略。
+5. 以完整作业或成功请求/任务测量结果，并核对质量和成本。
 
-1. benchmark 管理。
-2. eval job 调度。
-3. 多模型批量推理。
-4. 评估结果存储。
-5. 指标对比和可视化。
-6. 样本级错误分析。
-7. 安全评估和回归测试。
-8. 成本预算控制。
+例如，设计一个带知识库检索和工具调用的企业问答服务。先把文档更新流程与在线问答流程分开，再为在线请求标记权限过滤、检索、重排、生成和工具步骤。随后收集端到端响应时间、每阶段 span、请求长度、排队、引用支持度、工具错误和任务成功率。若 trace 显示检索等待占据关键路径，就检查索引查询、权限过滤和重排；若等待主要发生在模型侧，再测 prefill、decode 和 KV cache。每次改动都要用同一类请求和质量条件复测，避免只看到某个组件变快却让端到端表现变差。
 
-评估任务的关键不是“跑完”，而是“可比较、可复现、可解释”。
+该案例没有预设根因或阈值。排查结论需要由目标系统的 trace、质量评估和负载实验支持。
 
-## 6.6 推理任务画像
+## 6.15 常见误区、面试题与练习
 
-推理是把模型服务给用户或业务系统。
+### 常见误区
 
-它和训练最大的区别是：推理通常在线服务，有明确延迟和可用性要求。
+1. **预训练一定是资源最多的任务。** 资源需求由模型形状、数据、精度、并行方式、期限和硬件共同决定；不能只凭任务名称定级。
+2. **SFT 只是较小的预训练。** SFT 常有不同的实验频率、模板、数据治理、adapter 和评估需求。
+3. **所有 RLHF 都是同一条四模型常驻流水线。** PPO、离线偏好优化、GRPO 和 RLAIF 的阶段和资源驻留方式并不相同。
+4. **高 GPU utilization 说明在线请求服务得好。** 服务还受队列、TTFT/TPOT、错误、质量和长尾影响。
+5. **RAG 的瓶颈总在 LLM。** 索引更新、权限过滤、检索和重排也可能决定端到端质量与延迟。
+6. **Agent 就是连续调用模型。** 还需要管理工具副作用、状态、预算、重试、权限和任务恢复。
+7. **把所有组件的 duration 相加就是总耗时。** 并行和异步阶段会重叠；端到端 wall-clock 和关键路径应由 trace 边界测量。
 
-### 6.6.1 资源特征
+### 面试题
 
-推理任务关注：
+**问题一：预训练与 SFT 的平台需求有什么差异？**
+可从长期分布式作业、通信/检查点/恢复，与高频实验、数据/模板版本、短任务启动和快速评估的差异说明。避免把资源规模差异当作唯一答案。
 
-1. TTFT。
-2. TPOT。
-3. QPS。
-4. 并发。
-5. KV cache。
-6. 显存带宽。
-7. batching。
-8. 自动扩缩容。
-9. 单位 token 成本。
+**问题二：为什么 RLHF/RLAIF 不能只看训练吞吐？**
+它们可能包含 rollout、奖励或 judge、策略更新与数据准备。需要查看各阶段吞吐、样本质量和版本关系，训练 token 增长不等于有效偏好优化。
 
-推理还有明显流量波动。白天和夜间、工作日和节假日、活动期间和普通期间，负载可能差异很大。
+**问题三：在线 LLM 服务应如何比较 TTFT 和 TPOT？**
+说明请求发送与首 token 的测量边界、TPOT 统计方式、输入/输出长度、并发、采样分位数和错误口径；工具间不能只凭指标名称比较。
 
-### 6.6.2 主要瓶颈
+**问题四：如何定位 RAG 或 Agent 的长尾？**
+按请求或任务 ID 关联端到端 trace，检查检索/工具/模型/队列各阶段与重试并行关系，并将延迟和任务质量、权限及成功状态一起分析。
 
-推理常见瓶颈：
+### 练习
 
-1. 队列等待时间长。
-2. TTFT 高。
-3. decode 慢。
-4. KV cache 爆显存。
-5. batch 调度不合理。
-6. 热点模型资源不足。
-7. 长上下文请求拖慢短请求。
-8. 扩容太慢。
-9. 成本过高。
+1. 为一个多机训练任务、一组短 SFT 实验和一个在线推理服务各写一份任务画像。列出阶段、工作单位、质量/延迟边界和所需 trace。
+2. 对比离线偏好优化与 rollout 驱动的 RL 任务，说明两者的数据路径、资源池、阶段指标和版本追踪差异。
+3. 设计一个 RAG 请求的观测方案，覆盖知识更新、ACL、检索、重排、生成和引用质量；说明怎样判断瓶颈是否在模型侧。
+4. 设计一个 Agent 成本指标，定义“成功任务”、费用边界、失败重试和人工接管的归属，并说明如何避免只看 token 成本。
 
-### 6.6.3 平台诉求
+## 6.16 本章小结
 
-推理平台需要：
+1. 任务画像描述阶段、输入/输出分布、质量和时延目标、资源路径、关键路径、恢复方式与治理要求。
+2. 预训练、SFT、偏好优化和评估的阶段构成不同；同一个任务名称也不能决定固定资源规格。
+3. 在线推理需要结合请求长度、队列、TTFT、TPOT/ITL、吞吐、KV cache、质量和错误观察。
+4. RAG 要分离知识摄取与在线检索生成；Agent 要管理工具、状态、权限、预算和失败恢复。
+5. 多模态任务要把解码与预处理加入测量，不能只按 token 数描述输入工作量。
+6. 调度、监控和成本都应绑定实际的有效工作单位与目标质量，组件 span duration 不能替代端到端 wall-clock。
 
-1. 模型服务 runtime。
-2. continuous batching。
-3. KV cache 管理。
-4. 模型路由。
-5. 限流、熔断和降级。
-6. 自动扩缩容。
-7. 灰度发布和回滚。
-8. 请求级 trace。
-9. 成本统计。
-10. SLO 监控。
-
-推理任务的核心是质量、延迟、吞吐、可用性和成本之间的平衡。
-
-## 6.7 RAG 任务画像
-
-RAG 是 Retrieval-Augmented Generation，检索增强生成。
-
-RAG 不只是模型推理，还包含知识库、embedding、向量检索、rerank 和上下文拼接。
-
-### 6.7.1 资源特征
-
-RAG 涉及：
-
-1. 文档解析。
-2. 文本切分。
-3. embedding 生成。
-4. 向量索引构建。
-5. 在线检索。
-6. rerank。
-7. LLM 生成。
-8. 引用和溯源。
-
-因此 RAG 的瓶颈可能不在 LLM，而在检索链路。
-
-### 6.7.2 主要瓶颈
-
-RAG 常见瓶颈：
-
-1. 文档更新延迟。
-2. embedding 生成慢。
-3. 向量索引构建慢。
-4. 检索召回差。
-5. rerank 延迟高。
-6. 上下文过长。
-7. 引用来源不准确。
-8. 权限过滤复杂。
-
-### 6.7.3 平台诉求
-
-RAG 平台需要：
-
-1. 知识库管理。
-2. 文档解析 pipeline。
-3. embedding 服务。
-4. 向量索引服务。
-5. 检索质量评估。
-6. 权限过滤。
-7. 引用追踪。
-8. RAG trace。
-9. 数据更新监控。
-
-RAG 是 LLMOps 和 Data Platform 深度交叉的典型场景。
-
-## 6.8 Agent 任务画像
-
-Agent 任务比普通推理更复杂，因为它可能包含多轮思考、工具调用、记忆读写、RAG、代码执行、浏览器操作和多 Agent 协作。
-
-### 6.8.1 资源特征
-
-Agent 任务通常：
-
-1. 请求链路长。
-2. 工具调用多。
-3. 延迟不稳定。
-4. token 消耗难预测。
-5. 需要 trace。
-6. 需要权限控制。
-7. 失败模式复杂。
-8. 可能需要人工接管。
-
-普通推理是“一次模型调用”，Agent 可能是“一串模型调用和工具调用”。
-
-### 6.8.2 主要瓶颈
-
-Agent 常见瓶颈：
-
-1. 工具调用延迟高。
-2. 多轮模型调用成本高。
-3. 上下文越来越长。
-4. 任务循环。
-5. 工具失败后不会恢复。
-6. 权限检查复杂。
-7. trace 数据量大。
-8. 结果不可复现。
-
-### 6.8.3 平台诉求
-
-Agent 平台需要：
-
-1. Agent Runtime。
-2. Tool / MCP Gateway。
-3. Memory Store。
-4. Trace Store。
-5. 权限和审计。
-6. 步数和成本预算。
-7. 任务状态机。
-8. 人工接管。
-9. Agent eval。
-
-Agent 工作负载对 AI Infra 的要求不仅是算力，还包括状态、工具、权限、trace 和治理。
-
-## 6.9 多模态任务画像
-
-多模态任务包括图像、音频、视频、文本的联合训练和推理。
-
-它的特点是数据更重、预处理更复杂、存储和带宽压力更大。
-
-常见场景：
-
-1. 图文理解。
-2. OCR。
-3. 图像生成。
-4. 视频理解。
-5. 视频生成。
-6. 语音识别。
-7. 语音合成。
-
-多模态任务的基础设施压力：
-
-1. 原始数据体积大。
-2. 解码和预处理重。
-3. 存储吞吐要求高。
-4. GPU 显存压力大。
-5. batch 组装复杂。
-6. 评估更难自动化。
-
-例如视频任务可能不是 GPU 算不动，而是视频解码、帧采样和数据读取拖慢训练。
-
-## 6.10 不同任务的资源画像对比
-
-可以用下面的表总结：
-
-| 任务 | 计算压力 | 显存压力 | 网络压力 | 存储压力 | 延迟要求 | 关键指标 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 预训练 | 很高 | 很高 | 很高 | 很高 | 低 | tokens/s、MFU、loss、checkpoint |
-| SFT | 中到高 | 中到高 | 中 | 中 | 低 | 迭代速度、eval、可复现性 |
-| RLHF/RLAIF | 高 | 高 | 中到高 | 中 | 中 | rollout 吞吐、reward 质量、稳定性 |
-| 评估 | 中 | 中 | 低到中 | 中 | 低到中 | 评测吞吐、成本、可复现性 |
-| 推理 | 中到高 | 高 | 中 | 低到中 | 很高 | TTFT、TPOT、QPS、成本 |
-| RAG | 中 | 中 | 低到中 | 高 | 高 | 检索延迟、召回、引用准确性 |
-| Agent | 不稳定 | 不稳定 | 中 | 中 | 中到高 | 成功率、步数、成本、trace |
-| 多模态 | 高 | 高 | 中 | 很高 | 视场景而定 | 数据吞吐、预处理、质量指标 |
-
-这张表不是绝对标准，但能帮助你在面试中快速建立分析框架。
-
-## 6.11 调度策略如何随任务变化
-
-不同任务应该使用不同调度策略。
-
-预训练：
-
-1. 需要大规模连续资源。
-2. 适合 gang scheduling。
-3. 需要高优先级和稳定资源。
-4. 需要拓扑感知。
-
-SFT：
-
-1. 实验多、规模小到中等。
-2. 适合队列化和配额管理。
-3. 可以使用低优先级或可抢占资源。
-4. 需要快速启动。
-
-评估：
-
-1. 可以批量排队。
-2. 可以使用低峰资源。
-3. 需要成本预算。
-4. 需要结果可复现。
-
-推理：
-
-1. 需要在线 SLO。
-2. 需要弹性扩缩容。
-3. 不能随意抢占。
-4. 需要隔离高优先级流量。
-
-Agent：
-
-1. 需要控制最大步数。
-2. 需要工具调用预算。
-3. 需要任务状态和超时。
-4. 高风险动作需要人工确认。
-
-调度系统如果不区分任务画像，很容易出现资源错配。
-
-## 6.12 监控指标如何随任务变化
-
-预训练要重点看：
-
-1. loss。
-2. tokens/s。
-3. MFU。
-4. step time。
-5. 通信占比。
-6. checkpoint 状态。
-7. 节点健康。
-
-SFT 要重点看：
-
-1. eval score。
-2. loss。
-3. 训练配置。
-4. 数据版本。
-5. 实验对比。
-
-评估要重点看：
-
-1. benchmark 版本。
-2. 模型版本。
-3. 样本级结果。
-4. 评测成本。
-5. judge 一致性。
-
-推理要重点看：
-
-1. QPS。
-2. TTFT。
-3. TPOT。
-4. p95 / p99 延迟。
-5. 错误率。
-6. 队列长度。
-7. GPU 利用率。
-8. KV cache 使用率。
-
-Agent 要重点看：
-
-1. 任务成功率。
-2. 平均步数。
-3. 工具调用次数。
-4. token 成本。
-5. 失败原因。
-6. trace 完整性。
-7. 人工接管率。
-
-指标设计必须服务于任务画像。
-
-## 6.13 成本模型如何随任务变化
-
-预训练成本主要来自：
-
-1. GPU 小时。
-2. 网络和存储。
-3. 失败重跑。
-4. checkpoint 存储。
-
-SFT 成本主要来自：
-
-1. 多实验并行。
-2. 低利用率小任务。
-3. 重复训练。
-4. 评估调用。
-
-评估成本主要来自：
-
-1. 批量推理。
-2. judge 模型调用。
-3. 人工评估。
-4. 结果存储。
-
-推理成本主要来自：
-
-1. GPU 常驻。
-2. token 生成。
-3. KV cache 显存。
-4. 峰值容量冗余。
-5. 多模型部署。
-
-Agent 成本主要来自：
-
-1. 多轮模型调用。
-2. 工具调用。
-3. RAG 检索。
-4. 长上下文。
-5. 失败重试和循环。
-
-成本治理必须按任务拆分，否则很难找到真正的浪费来源。
-
-## 6.14 面试中如何回答任务画像问题
-
-如果面试官问：
-
-```text
-预训练、SFT、推理和 Agent 对基础设施的要求有什么不同？
-```
-
-可以这样回答：
-
-```text
-我会从任务画像分析，包括计算、显存、网络、存储、延迟、容错和成本。
-
-预训练是长周期、大规模、多机多卡任务，重点是 GPU 吞吐、MFU、网络通信、数据供给、checkpoint 和容错。
-
-SFT 规模通常小一些，但实验频繁，重点是快速提交、数据版本、实验追踪、模型 artifact 和自动评估。
-
-推理是在线服务，重点是 TTFT、TPOT、QPS、KV cache、batching、自动扩缩容、限流降级和单位 token 成本。
-
-Agent 是多轮模型调用加工具调用，重点不只是算力，还包括任务状态、工具权限、trace、步数预算、成本控制和失败恢复。
-
-所以 AI Infra 不能用一种调度和监控方式服务所有任务，需要按任务画像设计资源池、调度策略、监控指标和成本模型。
-```
-
-## 6.15 大模型任务画像审计指标与最小 demo
-
-前面的章节讲的是定性画像。真实平台设计里，还要把任务画像转成可检查的数据结构，否则很容易停留在“预训练很重、推理要低延迟、Agent 很复杂”这种口号层面。
-
-可以把第 `i` 个工作负载样本写成：
-
-```math
-a_i=(w_i,s_i,r_i,c_i,m_i,n_i,d_i,l_i,o_i,g_i,z_i)
-```
-
-其中，`w_i` 是 workload type，`s_i` 是阶段，`r_i` 是运行时长或生命周期，`c_i` 是计算需求，`m_i` 是显存和内存需求，`n_i` 是网络需求，`d_i` 是数据和存储需求，`l_i` 是延迟或 SLO，`o_i` 是观测信号，`g_i` 是成本和治理，`z_i` 是风险。
-
-更工程化一点，可以把资源画像写成向量：
-
-```math
-\mathbf{v}_i=(C_i,M_i,N_i,D_i,L_i,R_i,K_i,S_i)
-```
-
-其中，`C_i` 是 compute，`M_i` 是 memory，`N_i` 是 network，`D_i` 是 data / storage，`L_i` 是 latency，`R_i` 是 reliability，`K_i` 是 cost，`S_i` 是 security / governance。
-
-离线批任务的总耗时可以粗略拆成：
-
-```math
-T_i=T_{\mathrm{queue},i}+T_{\mathrm{data},i}+T_{\mathrm{compute},i}+T_{\mathrm{comm},i}+T_{\mathrm{io},i}+T_{\mathrm{eval},i}
-```
-
-这个式子提醒你：预训练、SFT、评估这类任务不是只看 GPU compute。排队、数据读取、通信、checkpoint I/O 和自动评估都会进入端到端时间。
-
-在线推理或 Agent 链路可以用 SLO 通过率表达：
-
-```math
-R_{\mathrm{slo}}=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[TTFT_i\le \tau_{\mathrm{ttft}}\land TPOT_i\le \tau_{\mathrm{tpot}}\land E_i=0]
-```
-
-其中，`TTFT_i` 是第 `i` 个请求的首 token 延迟，`TPOT_i` 是每输出 token 延迟，`E_i` 是错误标记。只看平均延迟通常不够，最好同时看 p95 / p99、错误率、队列等待和请求 trace。
-
-成本也要按任务拆开：
-
-```math
-K_i=K_{\mathrm{gpu},i}+K_{\mathrm{storage},i}+K_{\mathrm{network},i}+K_{\mathrm{human},i}+K_{\mathrm{api},i}
-```
-
-预训练的 `K_gpu` 可能最大；评估和 RLHF 可能有 `K_human` 或 judge / reward 调用；Agent 和 RAG 可能因为工具调用、检索、长上下文和重试让 `K_api` 上升。
-
-最后，可以把任务画像验收条件写成：
-
-```math
-G_{\mathrm{task}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land R_{\mathrm{slo}}\ge \tau_{\mathrm{slo}} \land P_0=0\right]
-```
-
-其中，`C_j` 是第 `j` 个审计指标覆盖率，`tau_j` 是最低覆盖率阈值，`P_0` 是 P0 级风险数量。这组条件不是让所有任务都满足同一套资源指标，而是要求每类任务必须有匹配自己的资源、调度、监控、成本和风险说明。
-
-下面这个 0 依赖 demo 演示如何把任务画像写成可审计规则。它故意构造 1 个完整样本和 16 个坏样本，让每个审计维度各失败一次。
-
-```python
-import copy
-
-
-METRICS = [
-    "workload_type_classification",
-    "resource_shape_completeness",
-    "pretraining_profile_accuracy",
-    "sft_iteration_profile_accuracy",
-    "rlhf_pipeline_profile_accuracy",
-    "evaluation_reproducibility_profile",
-    "serving_slo_profile",
-    "rag_freshness_retrieval_profile",
-    "agent_tool_runtime_profile",
-    "multimodal_resource_profile",
-    "scheduler_policy_fit",
-    "observability_metric_fit",
-    "cost_model_fit",
-    "artifact_lineage_fit",
-    "safety_governance_fit",
-    "task_profile_gate",
-]
-
-
-def slo_pass_rate(requests, ttft_limit_ms, tpot_limit_ms):
-    passed = 0
-    for req in requests:
-        ok = (
-            req["ttft_ms"] <= ttft_limit_ms
-            and req["tpot_ms"] <= tpot_limit_ms
-            and req["errors"] == 0
-        )
-        passed += int(ok)
-    return passed / len(requests)
-
-
-def batch_job_time_s(parts):
-    return sum(parts.values())
-
-
-def request_cost_usd(prompt_tokens, output_tokens, input_per_m, output_per_m, tool_cost):
-    return (
-        prompt_tokens * input_per_m / 1_000_000
-        + output_tokens * output_per_m / 1_000_000
-        + tool_cost
-    )
-
-
-def build_profiles():
-    complete = {
-        "name": "complete",
-        "workload_type": "mixed_llm_platform",
-        "stages": ["pretraining", "sft", "rlhf", "eval", "serving", "rag", "agent"],
-        "resources": {"C": 8, "M": 8, "N": 7, "D": 8, "L": 7, "R": 8, "K": 7, "S": 8},
-        "pretraining": {
-            "tokens_per_second": 100_000,
-            "mfu": 0.45,
-            "checkpoint_minutes": 30,
-            "data_version": "pretrain-v42",
-            "topology_aware": True,
-        },
-        "sft": {
-            "dataset_version": "sft-v7",
-            "template_version": "chat-template-v4",
-            "eval_suite": "sft-regression-v3",
-            "adapter_artifacts": True,
-        },
-        "rlhf": {
-            "sft_model": "sft-ckpt-7",
-            "reward_model": "rm-3",
-            "policy_model": "policy-9",
-            "reference_model": "ref-9",
-            "rollout_samples": 50_000,
-            "preference_data_version": "pref-v5",
-            "safety_eval": True,
-        },
-        "evaluation": {
-            "benchmark_version": "eval-v12",
-            "model_version": "model-v8",
-            "sample_outputs_stored": True,
-            "judge_seed": 123,
-            "replayable": True,
-        },
-        "serving": {
-            "requests": [
-                {"ttft_ms": 420, "tpot_ms": 31, "errors": 0},
-                {"ttft_ms": 610, "tpot_ms": 42, "errors": 0},
-                {"ttft_ms": 780, "tpot_ms": 55, "errors": 0},
-                {"ttft_ms": 930, "tpot_ms": 62, "errors": 0},
-            ],
-            "ttft_limit_ms": 1_000,
-            "tpot_limit_ms": 80,
-            "min_slo_rate": 0.95,
-            "kv_cache_tracked": True,
-            "autoscaling": True,
-        },
-        "rag": {
-            "index_version": "kb-v12",
-            "embedding_model": "embed-v3",
-            "document_lag_minutes": 12,
-            "citation_trace": True,
-            "permission_filter": True,
-        },
-        "agent": {
-            "trace_id": "trace-001",
-            "max_steps": 12,
-            "tool_budget_usd": 0.05,
-            "state_machine": True,
-            "human_escalation": True,
-            "tool_spans": 5,
-        },
-        "multimodal": {
-            "modalities": ["text", "image", "audio"],
-            "max_payload_mb": 64,
-            "preprocess_queue": True,
-            "quality_eval": True,
-        },
-        "scheduler": {
-            "policy_by_workload": {
-                "pretraining": "gang",
-                "sft": "quota",
-                "eval": "batch",
-                "serving": "slo",
-                "agent": "deadline",
-            },
-            "quota": True,
-        },
-        "observability": {
-            "metrics": ["tokens/s", "mfu", "ttft", "tpot", "tool_latency", "cost"],
-            "logs": True,
-            "traces": True,
-            "events": True,
-        },
-        "cost": {"gpu": 1500, "storage": 80, "network": 35, "human": 200, "api": 120, "budget": 2200},
-        "lineage": {
-            "dataset": "dataset-v7",
-            "code": "git-sha",
-            "image": "train-image-v4",
-            "model": "model-v8",
-            "eval_report": "eval-report-v12",
-        },
-        "governance": {
-            "owner": "ai-platform",
-            "risk_review": True,
-            "pii_policy": True,
-            "access_control": True,
-        },
-        "gate": {"enabled": True},
-    }
-
-    def bad_case(name, mutator):
-        profile = copy.deepcopy(complete)
-        profile["name"] = name
-        mutator(profile)
-        return profile
-
-    bad_cases = [
-        bad_case("generic_ai_job_bad", lambda p: p.update({"workload_type": "generic"})),
-        bad_case("resource_vector_incomplete_bad", lambda p: p["resources"].pop("S")),
-        bad_case("pretraining_no_checkpoint_bad", lambda p: p["pretraining"].update({"checkpoint_minutes": None})),
-        bad_case("sft_no_dataset_version_bad", lambda p: p["sft"].update({"dataset_version": ""})),
-        bad_case("rlhf_rollout_ignored_bad", lambda p: p["rlhf"].update({"rollout_samples": 0})),
-        bad_case("eval_not_reproducible_bad", lambda p: p["evaluation"].update({"replayable": False})),
-        bad_case(
-            "serving_no_ttft_tpot_bad",
-            lambda p: p["serving"].update({"requests": [{"ttft_ms": 1400, "tpot_ms": 120, "errors": 0}]}),
-        ),
-        bad_case("rag_freshness_ignored_bad", lambda p: p["rag"].update({"document_lag_minutes": 720})),
-        bad_case("agent_tool_trace_missing_bad", lambda p: p["agent"].update({"trace_id": ""})),
-        bad_case("multimodal_payload_unbounded_bad", lambda p: p["multimodal"].update({"max_payload_mb": 2048})),
-        bad_case("scheduler_one_queue_bad", lambda p: p["scheduler"].update({"policy_by_workload": {"default": "fifo"}})),
-        bad_case("observability_generic_gpu_only_bad", lambda p: p["observability"].update({"metrics": ["gpu_utilization"]})),
-        bad_case("cost_token_only_bad", lambda p: p["cost"].pop("human")),
-        bad_case("artifact_lineage_missing_bad", lambda p: p["lineage"].update({"eval_report": ""})),
-        bad_case("safety_governance_missing_bad", lambda p: p["governance"].update({"risk_review": False})),
-        bad_case("task_profile_gate_missing_bad", lambda p: p["gate"].update({"enabled": False})),
-    ]
-    return [complete] + bad_cases
-
-
-def check_workload_type(profile):
-    allowed = {"pretraining", "sft", "rlhf", "eval", "serving", "rag", "agent", "multimodal", "mixed_llm_platform"}
-    return profile.get("workload_type") in allowed
-
-
-def check_resource_shape(profile):
-    return all(k in profile["resources"] for k in ["C", "M", "N", "D", "L", "R", "K", "S"])
-
-
-def check_pretraining(profile):
-    p = profile["pretraining"]
-    return bool(p["tokens_per_second"] > 0 and p["mfu"] > 0 and p["checkpoint_minutes"] and p["topology_aware"])
-
-
-def check_sft(profile):
-    p = profile["sft"]
-    return bool(p["dataset_version"] and p["template_version"] and p["eval_suite"] and p["adapter_artifacts"])
-
-
-def check_rlhf(profile):
-    p = profile["rlhf"]
-    required = ["sft_model", "reward_model", "policy_model", "reference_model", "preference_data_version"]
-    return all(p[k] for k in required) and p["rollout_samples"] > 0 and p["safety_eval"]
-
-
-def check_evaluation(profile):
-    p = profile["evaluation"]
-    return bool(p["benchmark_version"] and p["model_version"] and p["sample_outputs_stored"] and p["replayable"])
-
-
-def check_serving(profile):
-    p = profile["serving"]
-    rate = slo_pass_rate(p["requests"], p["ttft_limit_ms"], p["tpot_limit_ms"])
-    return rate >= p["min_slo_rate"] and p["kv_cache_tracked"] and p["autoscaling"]
-
-
-def check_rag(profile):
-    p = profile["rag"]
-    return bool(p["document_lag_minutes"] <= 60 and p["index_version"] and p["citation_trace"] and p["permission_filter"])
-
-
-def check_agent(profile):
-    p = profile["agent"]
-    return bool(p["trace_id"] and p["max_steps"] > 0 and p["tool_budget_usd"] > 0 and p["state_machine"] and p["tool_spans"] > 0)
-
-
-def check_multimodal(profile):
-    p = profile["multimodal"]
-    return bool(p["modalities"] and p["max_payload_mb"] <= 128 and p["preprocess_queue"] and p["quality_eval"])
-
-
-def check_scheduler(profile):
-    policies = profile["scheduler"]["policy_by_workload"]
-    return all(k in policies for k in ["pretraining", "sft", "eval", "serving", "agent"]) and profile["scheduler"]["quota"]
-
-
-def check_observability(profile):
-    o = profile["observability"]
-    needed = {"tokens/s", "mfu", "ttft", "tpot", "tool_latency", "cost"}
-    return needed.issubset(set(o["metrics"])) and o["logs"] and o["traces"] and o["events"]
-
-
-def check_cost(profile):
-    c = profile["cost"]
-    needed = ["gpu", "storage", "network", "human", "api", "budget"]
-    return all(k in c for k in needed) and sum(c[k] for k in needed[:-1]) <= c["budget"]
-
-
-def check_lineage(profile):
-    l = profile["lineage"]
-    return all(l[k] for k in ["dataset", "code", "image", "model", "eval_report"])
-
-
-def check_governance(profile):
-    g = profile["governance"]
-    return bool(g["owner"] and g["risk_review"] and g["pii_policy"] and g["access_control"])
-
-
-def check_gate(profile):
-    return profile["gate"]["enabled"]
-
-
-CHECKS = {
-    "workload_type_classification": check_workload_type,
-    "resource_shape_completeness": check_resource_shape,
-    "pretraining_profile_accuracy": check_pretraining,
-    "sft_iteration_profile_accuracy": check_sft,
-    "rlhf_pipeline_profile_accuracy": check_rlhf,
-    "evaluation_reproducibility_profile": check_evaluation,
-    "serving_slo_profile": check_serving,
-    "rag_freshness_retrieval_profile": check_rag,
-    "agent_tool_runtime_profile": check_agent,
-    "multimodal_resource_profile": check_multimodal,
-    "scheduler_policy_fit": check_scheduler,
-    "observability_metric_fit": check_observability,
-    "cost_model_fit": check_cost,
-    "artifact_lineage_fit": check_lineage,
-    "safety_governance_fit": check_governance,
-    "task_profile_gate": check_gate,
-}
-
-
-def audit_task_profile(profiles):
-    case_failures = {}
-    for profile in profiles:
-        failures = [name for name, check in CHECKS.items() if not check(profile)]
-        case_failures[profile["name"]] = failures
-
-    metrics = {}
-    for name, check in CHECKS.items():
-        metrics[name] = round(sum(int(check(p)) for p in profiles) / len(profiles), 3)
-
-    failed_cases = [name for name, failures in case_failures.items() if failures]
-    return {
-        "metrics": metrics,
-        "hard_blocker_count": len(failed_cases),
-        "failed_cases": failed_cases,
-        "task_profile_gate_pass": not failed_cases and min(metrics.values()) >= 0.95,
-    }
-
-
-profiles = build_profiles()
-profile_by_name = {profile["name"]: profile for profile in profiles}
-audit = audit_task_profile(profiles)
-
-task_profile_examples = {
-    "pretraining_time_h": round(batch_job_time_s({
-        "queue": 240,
-        "data": 900,
-        "compute": 3600,
-        "comm": 600,
-        "io": 180,
-        "eval": 120,
-    }) / 3600, 2),
-    "sft_time_h": round(batch_job_time_s({
-        "queue": 60,
-        "data": 180,
-        "compute": 900,
-        "comm": 60,
-        "io": 60,
-        "eval": 90,
-    }) / 3600, 2),
-    "serving_slo_pass_rate": round(slo_pass_rate([
-        {"ttft_ms": 500, "tpot_ms": 40, "errors": 0},
-        {"ttft_ms": 700, "tpot_ms": 60, "errors": 0},
-        {"ttft_ms": 1200, "tpot_ms": 70, "errors": 0},
-        {"ttft_ms": 800, "tpot_ms": 95, "errors": 0},
-    ], 1000, 80), 2),
-    "agent_cost_usd": round(request_cost_usd(12_000, 4_000, 1.5, 6.0, 0.02), 3),
-    "complete_cost_usd": sum(profile_by_name["complete"]["cost"][k] for k in ["gpu", "storage", "network", "human", "api"]),
-}
-
-smoke = {
-    "complete_case_passes": all(check(profile_by_name["complete"]) for check in CHECKS.values()),
-    "caught_pretraining_checkpoint_gap": not check_pretraining(profile_by_name["pretraining_no_checkpoint_bad"]),
-    "caught_rlhf_rollout_gap": not check_rlhf(profile_by_name["rlhf_rollout_ignored_bad"]),
-    "caught_serving_slo_gap": not check_serving(profile_by_name["serving_no_ttft_tpot_bad"]),
-    "caught_agent_trace_gap": not check_agent(profile_by_name["agent_tool_trace_missing_bad"]),
-}
-
-print(f"task_profile_examples={task_profile_examples}")
-print(f"smoke={smoke}")
-print(f"metrics={audit['metrics']}")
-print(f"hard_blocker_count={audit['hard_blocker_count']}")
-print(f"failed_cases={audit['failed_cases']}")
-print(f"task_profile_gate_pass={audit['task_profile_gate_pass']}")
-```
-
-一组典型输出是：
-
-```text
-task_profile_examples={'pretraining_time_h': 1.57, 'sft_time_h': 0.38, 'serving_slo_pass_rate': 0.5, 'agent_cost_usd': 0.062, 'complete_cost_usd': 1935}
-smoke={'complete_case_passes': True, 'caught_pretraining_checkpoint_gap': True, 'caught_rlhf_rollout_gap': True, 'caught_serving_slo_gap': True, 'caught_agent_trace_gap': True}
-metrics={'workload_type_classification': 0.941, 'resource_shape_completeness': 0.941, 'pretraining_profile_accuracy': 0.941, 'sft_iteration_profile_accuracy': 0.941, 'rlhf_pipeline_profile_accuracy': 0.941, 'evaluation_reproducibility_profile': 0.941, 'serving_slo_profile': 0.941, 'rag_freshness_retrieval_profile': 0.941, 'agent_tool_runtime_profile': 0.941, 'multimodal_resource_profile': 0.941, 'scheduler_policy_fit': 0.941, 'observability_metric_fit': 0.941, 'cost_model_fit': 0.941, 'artifact_lineage_fit': 0.941, 'safety_governance_fit': 0.941, 'task_profile_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['generic_ai_job_bad', 'resource_vector_incomplete_bad', 'pretraining_no_checkpoint_bad', 'sft_no_dataset_version_bad', 'rlhf_rollout_ignored_bad', 'eval_not_reproducible_bad', 'serving_no_ttft_tpot_bad', 'rag_freshness_ignored_bad', 'agent_tool_trace_missing_bad', 'multimodal_payload_unbounded_bad', 'scheduler_one_queue_bad', 'observability_generic_gpu_only_bad', 'cost_token_only_bad', 'artifact_lineage_missing_bad', 'safety_governance_missing_bad', 'task_profile_gate_missing_bad']
-task_profile_gate_pass=False
-```
-
-这个 demo 的重点不在规则本身，而在思维方式：平台团队要把“任务不同”落到数据结构和验收条件上。预训练缺 checkpoint 不能过；RLHF 不统计 rollout 不能过；评估不可复现不能过；推理没有 TTFT / TPOT 不能过；Agent 没 trace 不能过；成本只按 token 估算也不能过。面试中如果能把这些差异说成审计指标，而不是只背概念表，会更接近真实平台设计。
-
-## 6.16 常见误区
-
-误区一：所有大模型任务都按训练任务设计。
-
-推理和 Agent 有在线延迟、状态和权限要求，不能用纯训练平台思路解决。
-
-误区二：SFT 只是小规模预训练。
-
-SFT 更强调实验迭代、数据质量、评估和可复现性，不只是资源规模变小。
-
-误区三：评估任务不重要，可以随便跑。
-
-评估结果直接影响模型选择和上线决策，必须管理 benchmark、模型版本、结果和成本。
-
-误区四：推理只要部署模型就行。
-
-推理还要处理 batching、KV cache、限流、扩缩容、灰度、回滚、监控和成本。
-
-误区五：Agent 只是多调用几次模型。
-
-Agent 还涉及工具、权限、状态、trace、失败恢复和人工接管。
-
-## 6.17 面试题
-
-### 题 1：为什么预训练对 AI Infra 要求最高？
-
-答：预训练通常数据规模大、训练时间长、GPU 数量多、通信复杂、checkpoint 体积大、成本高。任何节点、网络、存储或数据问题都可能导致巨大损失，所以需要强调分布式调度、拓扑感知、数据供给、checkpoint 和容错。
-
-### 题 2：SFT 和预训练在平台诉求上有什么不同？
-
-答：预训练更关注大规模稳定运行和吞吐效率，SFT 更关注快速实验迭代、数据版本、配置管理、模型 artifact、自动评估和可复现性。SFT 任务规模通常较小，但数量更多、变化更快。
-
-### 题 3：推理任务为什么和训练任务的基础设施要求不同？
-
-答：推理是在线服务，关注 TTFT、TPOT、QPS、p95/p99 延迟、KV cache、batching、自动扩缩容、限流降级和可用性。训练更关注吞吐、通信、checkpoint 和收敛稳定性。
-
-### 题 4：RAG 的瓶颈为什么不一定在 LLM？
-
-答：RAG 包含文档解析、embedding、向量索引、检索、rerank、权限过滤和上下文拼接。瓶颈可能出现在文档更新、索引构建、检索延迟、rerank 延迟或引用质量，而不仅是 LLM 生成。
-
-### 题 5：Agent 工作负载为什么难以做成本治理？
-
-答：Agent 的调用链不固定，可能多轮调用模型、检索、工具、代码执行和其他 Agent。步数、上下文长度、失败重试和工具延迟都不稳定，所以需要设置最大步数、token 预算、工具调用预算、超时和 trace。
-
-## 6.18 小练习
-
-练习一：为预训练、SFT、推理、RAG、Agent 分别设计 5 个关键监控指标。
-
-练习二：给一个企业 AI 平台设计资源池。
-
-要求：至少包含预训练资源池、SFT 资源池、评估资源池、推理资源池和低优先级资源池，并说明调度策略。
-
-练习三：分析一个 Agent 成本失控问题。
-
-假设某个 Agent 平均每个任务调用模型 30 次、工具 15 次，成本过高。请从任务拆解、步数限制、模型路由、缓存、工具失败和上下文裁剪角度分析。
-
-练习四：设计一个评估平台任务画像。
-
-要求：说明它需要哪些资源、如何调度、如何记录模型版本和 benchmark 版本、如何控制成本。
-
-## 6.19 本章小结
-
-本章讲了大模型任务画像。
-
-你需要掌握：
-
-1. AI Infra 服务的是不同 AI 工作负载，而不是抽象的“模型”。
-2. 预训练是长周期、大规模、高成本任务，重点是吞吐、通信、数据供给、checkpoint 和容错。
-3. SFT 更关注高频实验、数据版本、配置管理、评估和可复现性。
-4. RLHF / RLAIF 同时包含训练、推理、reward 和 rollout，编排复杂度高。
-5. 评估任务需要可复现、可比较、可解释和成本可控。
-6. 推理任务关注在线延迟、吞吐、KV cache、扩缩容和单位 token 成本。
-7. RAG 任务把 LLM、检索、embedding、索引、权限和引用串在一起。
-8. Agent 任务关注状态、工具、权限、trace、步数预算和失败恢复。
-9. 调度策略、监控指标和成本模型都要按任务画像设计。
-
-下一章开始进入第二部分，讲 GPU 集群架构：单机多卡、多机多卡和机柜级互联。
+下一章进入 GPU 集群架构：单机多卡、多机多卡和机柜级互联，并把本章的任务画像映射到节点与网络拓扑。

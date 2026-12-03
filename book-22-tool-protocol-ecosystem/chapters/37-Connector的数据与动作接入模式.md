@@ -34,15 +34,15 @@ Microsoft Graph Connectors API 中的 `externalItem` 更新和删除操作维护
 
 同一接入点可以同时提供读取与写入能力，也可以把它们拆开。MCP 规范中的 Tool 是宿主能够发现并调用的操作接口，具体工具可查询数据库、调用 API 或执行计算；规范不规定它必须只读，也不替源服务授予业务权限。[MCP 2026-07-28 Tools 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)说明宿主如何列举和调用工具，同时建议应用为调用提供可见性与人工拒绝的机会。对应地，MCP Resource 是服务器向客户端提供上下文数据的接口，使用方式由宿主决定；它不等于一次写入动作。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
 
-在 Microsoft 365 Copilot 的联邦 Connector 中，MCP Server 可以只公开检索工具，也可以公开创建、更新或删除工具。当前联邦 Connector 详细文档说明，若提供了相应工具，部分 Copilot 体验可在用户确认后执行这些动作；源系统仍按该用户的权限授权，而 Researcher 体验目前不支持写入。[联邦 Connector 的动作与体验说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/federated-connectors-overview)。需要注意，Microsoft 的[一般 Connector 总览页](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/overview)截至 2026-11-27 仍保留“联邦 Connector 只读”的旧句子，与更新后的详细页面存在冲突。判断当前可用能力时应查看目标宿主的具体支持页和连接器暴露的工具，而不能照抄过期概括。
+在 Microsoft 365 Copilot 的联邦 Connector 中，MCP Server 可以只公开检索工具，也可以公开创建、更新或删除工具。当前联邦 Connector 详细文档说明，若提供了相应工具，支持的 Copilot 体验可在用户确认后执行这些动作；源系统仍按该用户的权限授权，而 Researcher 体验不支持写入。[联邦 Connector 的动作与体验说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/federated-connectors-overview)。需要注意，Microsoft 的[一般 Connector 总览页](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/overview)截至 2026-12-01 的复核仍在写动作计划之后保留“联邦 Connector 只读”的概括，与详细页面按宿主区分能力的说明不一致。判断当前可用能力时应查看目标宿主的具体支持页和连接器暴露的工具，而不能把总览页的旧概括推广到所有体验。
 
-用户确认、宿主策略和源系统授权解决的是不同问题。确认用于让用户审阅本次拟执行的操作；连接凭证用于证明调用主体是谁；源系统授权决定该主体能不能真的修改该记录。对于“搜索并调高优先级”的流程，合理的数据路径可以是索引先找出候选，再由一个独立的 API 或 MCP Tool 对已确认的工单执行更新，最后将操作结果返回给用户。索引搜索结果负责定位，源端操作结果负责确认副作用是否发生。
+截至 2026-12-01 的复核，该页面将写、更新和删除工具默认设为逐工具确认；用户可选择仅允许本次、允许当前会话或始终允许。服务商新增或修改写工具后，该工具会重新要求批准；读取工具不需要确认。用户可以展开确认卡片查看操作参数；在用户回应前，宿主不会把待确认操作发送到连接系统，用户取消则不执行该操作。这些是 Microsoft 宿主的产品行为，不是 MCP 规范统一规定的交互策略。用户确认、宿主策略和源系统授权解决的是不同问题：确认用于让用户审阅本次拟执行的操作，连接凭证用于证明调用主体是谁，源系统授权决定该主体能不能真的修改该记录。对于“搜索并调高优先级”的流程，合理的数据路径可以是索引先找出候选，再由一个独立的 API 或 MCP Tool 对已确认的工单执行更新，最后将操作结果返回给用户。索引搜索结果负责定位，源端操作结果负责确认副作用是否发生。
 
 ## 37.4 身份、源权限和数据生命周期
 
 接入是否安全，不能只看用户有没有在 Copilot 中看到 Connector。至少要分清三道控制：管理员是否让该连接对某些用户可用；连接向外部系统以什么身份认证；源系统如何判断该身份能读或改哪些数据。管理员启用连接并不自动让每位用户获得源系统权限；模型选中一个工具也不是授权决定。
 
-Microsoft 的 tenant-configured synced connector 由管理员配置连接和数据源凭证，连接器可使用服务凭证采集组织内容，再把源 ACL 映射到索引项，让不同用户仍只能看各自有权访问的内容。配置错误可能把索引设为组织内人人可见，造成内容过度共享；详见[同步连接权限配置](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-access-permissions)。对自助同步连接，管理员先允许连接，用户再使用自己的身份和授权；截至 2026-11-27，Microsoft 将该功能标为预览且仅向部分客户提供。该模式按用户索引内容，用户断开连接或管理员停用时会删除相应索引内容并停止同步，详见[自助同步连接说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-personal-sync-connectors)。
+Microsoft 的 tenant-configured synced connector 由管理员配置连接和数据源凭证，连接器可使用服务凭证采集组织内容，再把源 ACL 映射到索引项，让不同用户仍只能看各自有权访问的内容。配置错误可能把索引设为组织内人人可见，造成内容过度共享；详见[同步连接权限配置](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-access-permissions)。对自助同步连接，管理员先允许连接，用户再使用自己的身份和授权；截至 2026-12-01 的复核，Microsoft 仍将该功能标为预览且仅向部分客户提供。该模式按用户索引内容，用户断开连接或管理员停用时会删除相应索引内容并停止同步，详见[自助同步连接说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-personal-sync-connectors)。
 
 联邦 Connector 则由用户使用自己的凭证连接外部数据源，源系统在查询或动作执行时检查该用户的访问权。管理员可控制连接是否可用及其用户范围；用户撤销连接会影响个人接入，管理员禁用会暂停整个连接，但不等于删除外部服务中的源数据。自定义联邦 Connector 的文档区分“禁用连接”和“删除连接配置”，并指出设置变更可能需要时间传播到各 Microsoft 365 体验。[联邦连接的管理与禁用说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/set-up-custom-federated-connectors)
 

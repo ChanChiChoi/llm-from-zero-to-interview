@@ -369,19 +369,7 @@ def iter_jsonl(path: str) -> Iterator[dict[str, Any]]:
 <bos> 机器 学习 很 有趣
 ~~~
 
-在 teacher forcing 训练中，模型读到 `<bos>` 后预测“机器”，读到“机器”后预测“学习”，以此类推。若把输入 token 记为 x_0 到 x_{T-1}，训练目标是：
-
-~~~math
-\mathcal{L}(\theta)
-= - \frac{1}{|M|}
-\sum_{t=1}^{T-1}
-\mathbf{1}[t \in M]
-\log p_\theta(x_t \mid x_{<t})
-~~~
-
-其中 M 是有效目标位置集合，theta 是模型参数；这个公式要求 \(|M|>0\)。代码实现中，logits[:, 0:T-1] 对应 labels[:, 1:T]。最后一个 logits 没有被使用，是因为输入序列没有给出它之后的真实 token。若一个 batch 没有任何有效目标，工程实现可以返回带梯度的零作为显式的“无训练信号”约定，但不能把它解释成真正的平均损失。
-
-用表格看更清楚：
+在 teacher forcing 训练中，模型读到 `<bos>` 后预测“机器”，读到“机器”后预测“学习”，以此类推。若把输入 token 依次记为 $x_0$ 到 $x_{T-1}$，先把每个输入位置和它要预测的 token 对齐：
 
 | 模型读取的位置 | 它应该预测的目标 |
 | --- | --- |
@@ -391,7 +379,19 @@ def iter_jsonl(path: str) -> Iterator[dict[str, Any]]:
 | 很 | 有趣 |
 | 有趣 | 不参与本条序列的 next-token loss |
 
-用最小二分类例子核对一次损失：令序列为 `<bos>, A, B`，第一个位置的 logits 为 `[2, 0]`，目标 A 对应类别 0；第二个位置的 logits 为 `[0, 2]`，目标 B 对应类别 1。两处正确类别的概率都是 `e²/(e²+1)≈0.8808`，所以每处负对数概率是 `−log(0.8808)≈0.1269`，平均损失仍约为 0.1269。这个结果依赖输入和目标错开一位；若拿位置 0 的 logits 去对齐 `<bos>`，算出的值可能仍然有限，却对应了错误任务。
+用序列 `<bos>, A, B` 手算一次：位置 `<bos>` 的 logits 是 `[2, 0]`，目标是类别 0 的 A；位置 A 的 logits 是 `[0, 2]`，目标是类别 1 的 B。两处正确类别的概率都是 $e^2/(e^2+1)≈0.8808$，所以每处负对数概率约为 $−\log(0.8808)=0.1269$，平均损失也约为 $0.1269$。这个例子直接显示了代码里的对齐：前 $T-1$ 个 logits 预测后 $T-1$ 个 labels。最后一个 logits 没有被使用，因为输入没有提供它之后的真实 token。
+
+把刚才的对齐推广到整批序列，才需要写成损失公式：
+
+~~~math
+\mathcal{L}(\theta)
+= - \frac{1}{|M|}
+\sum_{t=1}^{T-1}
+\mathbf{1}[t \in M]
+\log p_\theta(x_t \mid x_{<t})
+~~~
+
+其中 $M$ 是有效目标位置集合，$\theta$ 是模型参数。这个平均值要求 $|M|>0$。若一个 batch 没有任何有效目标，工程实现可以返回带梯度的零，作为明确的“无训练信号”约定；但不能把它解释为真正的平均损失。代码实现中，`logits[:, :-1]` 对应 `labels[:, 1:]`；若拿位置 0 的 logits 去对齐 `<bos>`，算出的损失可能仍然有限，却对应了错误任务。
 
 如果训练数据已经单独准备好了 next-token labels，就不能再次 shift。代码本身无法猜测 labels 的约定，所以必须把“labels 是原序列还是已经错位的目标”写入接口。
 
@@ -481,11 +481,15 @@ example_loss = causal_lm_loss(example_logits, example_labels)
 
 ### 4.5.1 causal mask 的含义
 
-对长度为 T 的自回归序列，第 i 个 query 只能访问位置 j <= i 的 key。若约定 True 表示“保留”，因果 mask 是下三角矩阵：
+先看长度为 3 的序列 `A, B, C`。每个位置可以使用自己和之前的 token，不能读取后面的 token：
 
-~~~math
-C_{i,j} = \mathbf{1}[j \leq i]
-~~~
+| 当前 query | 可以读取的 key | 不能读取的 key |
+| --- | --- | --- |
+| A | A | B、C |
+| B | A、B | C |
+| C | A、B、C | 无 |
+
+若约定布尔值 `True` 表示“保留”，这张表对应的 mask 是下三角矩阵。
 
 代码如下：
 
@@ -522,7 +526,13 @@ example_mask = make_causal_mask(3)
 
 > 代码状态：静态审阅，未运行（2026-11-05）。
 
-当 T=3 且 True 表示可见时，mask 是 `[[1,0,0],[1,1,0],[1,1,1]]`：第 0 行只能看位置 0，第 1 行可以看 0 和 1，第 2 行可以看全部三个位置。若把上三角误设为 True，第一行就会读到未来 token；输出 shape 仍然正确，因此需要检查矩阵语义而不只检查 shape。
+这个结果也可以概括为：位置 $i$ 只保留位置 $j$ 不晚于 $i$ 的 key。
+
+~~~math
+C_{i,j} = \mathbf{1}[j \leq i]
+~~~
+
+矩阵第 0 行只能看位置 0，第 1 行可以看 0 和 1，第 2 行可以看全部三个位置。若把上三角误设为 True，第一行就会读到未来 token；输出 shape 仍然正确，因此需要检查矩阵语义而不只检查 shape。
 
 当 query 是带历史 cache 的新 token 时，query 的绝对位置不再是 0 到 query_len-1，因此需要把历史长度传给 past_len。比如 past_len=4、query_len=1、key_len=5 时，唯一的 query 可以访问 0 到 4 的全部 key。忽略这个 offset 会让增量解码的新 token 看不到一部分合法历史。若 key 还包含未来位置，仍需保证 key_len 与 cache 状态一致。
 
@@ -542,20 +552,27 @@ example_mask = make_causal_mask(3)
 
 ### 4.5.3 手写 attention：适合解释，不一定适合部署
 
-scaled dot-product attention 的分数和输出为：
+先只追踪一个 query。令 head dimension $d=2$，query $q=[1,0]$；两个 key 分别是 $k_1=[1,0]$、$k_2=[0,1]$，对应的 value 是 $v_1=[2,0]$、$v_2=[0,4]$，两个 key 都可见。
+
+1. $q$ 与两个 key 做点积，得到分数 $[1,0]$；这一步衡量当前 query 与每个 key 的匹配程度。
+2. 除以 $\sqrt{2}$，分数变为约 $[0.7071,0]$；维度较大时缩放可以减缓点积变大、softmax 过早变尖的趋势。
+3. 对分数做 softmax，得到约 $[0.6698,0.3302]$；两个数是分配给两个 key 的权重，和为 1。
+4. 用权重加权两个 value，输出约为 $0.6698[2,0]+0.3302[0,4]=[1.3396,1.3208]$。第一个 value 影响较大，第二个仍有贡献。
+
+这次执行可以写成对所有 query 一起处理的矩阵形式：
 
 ~~~math
-S = \frac{QK^\mathsf{T}}{\sqrt{d}}
+Z = \frac{QK^\mathsf{T}}{\sqrt{d}}
 ~~~
 
 ~~~math
 \mathrm{Attention}(Q,K,V)
-= \mathrm{softmax}(S + A)V
+= \mathrm{softmax}(Z + A)V
 ~~~
 
-Q 的形状是 [B, H, T, d]，K 和 V 的 key/value 长度可以是 S，A 是加性 mask；若使用布尔 keep mask，则被屏蔽位置在实现中填入一个足够小的值。除以 sqrt(d) 是为了抑制点积随维度增大而变得过大的趋势，使 softmax 不至于过早饱和。
+Q 的形状为 $[B,H,T,d]$，K 和 V 的形状为 $[B,H,S,d]$，其中 $T$ 是 query 长度，$S$ 是 key/value 长度，$A$ 是加性 mask；若使用布尔 keep mask，则被屏蔽位置在实现中填入一个足够小的值。这里的转置只作用于 K 的最后两个维度，所以分数矩阵 $Z$ 的形状是 $[B,H,T,S]$。对每一个 query，softmax 沿 key 长度 $S$ 归一化，再用得到的权重对 V 加权求和。原始 Transformer 论文给出这一缩放点积注意力结构；上面的输入是便于复算的教学例子，见 [Attention Is All You Need v7](https://arxiv.org/abs/1706.03762v7)。
 
-手算一个 query：令 d=2，q=[1,0]，两行 key 为 k₁=[1,0]、k₂=[0,1]，对应 value 为 v₁=[2,0]、v₂=[0,4]，且两个 key 都可见。未缩放点积为 `[1,0]`，除以 `sqrt(2)` 后分数约为 `[0.7071,0]`；softmax 权重约为 `[0.6698,0.3302]`，输出为 `0.6698·[2,0]+0.3302·[0,4]≈[1.3396,1.3208]`。权重偏向第一个 value，但第二个 value 仍贡献输出。原始 Transformer 论文给出这一缩放点积注意力结构；本例是便于复算的构造输入，见 [Attention Is All You Need v7](https://arxiv.org/abs/1706.03762v7)。
+若想对照另一份逐行展开的教学实现，可看 [The Annotated Transformer](https://nlp.seas.harvard.edu/annotated-transformer/)；其中的代码用于理解机制，具体 API 行为仍应按目标 PyTorch 版本的文档核对。
 
 下面是一个便于在白板上解释的版本。它把 softmax 的归一化放到 float32 中，减少低精度下的溢出风险；生产代码通常优先使用框架提供的 scaled dot-product attention，因为融合实现可以避免显式存储完整的 [B, H, T, S] 分数矩阵。
 
@@ -748,9 +765,11 @@ class MultiHeadAttention(nn.Module):
 
 ### 4.6.3 GQA 和 MQA 改变的是 K/V 的头数
 
-标准 MHA 使用 H 个 query head、H 个 key head 和 H 个 value head。Grouped-Query Attention 让多个 query head 共享一个 key/value head 组，Multi-Query Attention 更进一步让所有 query head 共享一个 K/V head。
+标准多头注意力（MHA）使用相同数量的 query head 和 key/value（K/V）head。分组查询注意力（GQA）让一组 query head 共用一个 K/V head；多查询注意力（MQA）则让所有 query head 共用一个 K/V head。比如有 $H=8$ 个 query head、$H_{\mathrm{kv}}=2$ 个 K/V head 时，每 4 个 query head 共用一组 K/V；若采用 MHA，就需要 8 个 K/V head。
 
-当 batch、缓存长度、层数和 head_dim 固定时，KV cache 的元素量近似为：
+先用一个小配置看缓存差异：设层数 $L=1$、同时缓存的序列数 $B=1$、缓存长度 $T=4$、每个 head 的宽度 $d=4$。GQA 使用 $H_{\mathrm{kv}}=2$ 个 K/V head 时，缓存中有 $2×1×1×4×2×4=64$ 个 K/V 数值；相同条件下，MHA 使用 $H_{\mathrm{kv}}=8$ 个 K/V head，会有 256 个数值。这个比较只计算缓存里的 K 与 V，不包含字节数、临时内存或运行时元数据。
+
+固定 batch 大小 $B$、缓存长度 $T$、层数 $L$ 和 head dimension $d$ 时，KV cache 的元素量近似为：
 
 ~~~math
 N_{\mathrm{KV}}
@@ -758,7 +777,7 @@ N_{\mathrm{KV}}
 \cdot H_{\mathrm{kv}} \cdot d
 ~~~
 
-2 来自 key 和 value，L 是层数。把 H_kv 从 H 降到较小的数，主要节省 decode 阶段的缓存和内存带宽，但可能改变质量、并行和模型结构约束。代码题中，如果只要求写 MHA，不应未经说明擅自把 k/v 复制或共享；如果要讨论 GQA，先把 H、H_kv 和每组 query 数写出来。
+其中 $2$ 来自 key 和 value，$L$ 是层数。把 $H_{\mathrm{kv}}$ 从 $H$ 降到较小的数，会按比例减少 KV cache 的元素量；在逐 token decode 中，较小的 K/V 读取量也可能降低内存带宽压力，但实际速度还取决于 kernel、硬件和并发形态。GQA 论文报告的是特定 uptraining 配方与实验中的质量和速度结果，不能据此保证任意 checkpoint 都没有质量变化。[GQA 原论文](https://aclanthology.org/2023.emnlp-main.298/) 将 GQA 定义为 MHA 与 MQA 之间的 K/V head 数量方案。代码题中，如果只要求写 MHA，不应未经说明擅自复制或共享 K/V；若讨论 GQA，先说清 query head、K/V head 和每组 query 数。
 
 ## 4.7 位置编码与增量解码：位置是 cache 契约的一部分
 
@@ -770,7 +789,9 @@ attention 本身只比较 token 表示，不知道 token 的先后顺序。位�
 
 ### 4.7.2 RoPE 的几何直觉
 
-RoPE 把 q 和 k 的二维子空间成对旋转，旋转角度随位置变化。对第 i 个位置和频率 omega，旋转矩阵可以写成：
+先看第一个二维子空间（频率索引 $j=0$）：取位置 $i=1$、head dimension $d_{\mathrm{head}}=2$、RoPE base 为 $10000$。按常见频率定义，这一维度对使用频率 $10000^0=1$，所以旋转角 $\theta_i=i\omega=1$ 弧度。向量 $q=[1,0]$ 旋转后变成 $[\cos(1),\sin(1)]$，约为 $[0.5403,0.8415]$。这是一次二维旋转的教学例子，不代表模型所有维度都使用同一个频率。
+
+一般地，RoPE 会把 q 和 k 的二维子空间成对旋转；不同位置和维度对应不同角度。在一个二维子空间中，位置 $i$ 对应的旋转角为 $\theta_i=i\omega$，其中 $\omega$ 是该子空间的频率：
 
 ~~~math
 R(\theta_i)
@@ -781,9 +802,7 @@ R(\theta_i)
 \end{bmatrix}
 ~~~
 
-它的一个重要性质是，旋转后 q 与 k 的内积包含相对位置信息，而不是简单地把一个位置向量加到 hidden 上。不同实现对偶数/奇数维的排列可能不同，代码必须和 checkpoint 的训练约定一致。
-
-取 head_dim=2、base=10000、位置 i=1，则唯一频率为 `10000^0=1`，角度是 1 弧度。向量 q=[1,0] 旋转后成为 `[cos(1), sin(1)]≈[0.5403,0.8415]`。这个数值只展示一个二维子空间的一次旋转；模型中的各维使用不同频率，实际 checkpoint 还要求配对顺序一致。RoPE 的方法定义见 [RoFormer v5](https://arxiv.org/abs/2104.09864v5)。
+旋转后，q 与 k 的点积会带上两者位置差的信息；这和把一个位置向量直接加到 hidden 上是不同的处理方式。不同实现对偶数/奇数维的配对排列可能不同，代码必须和 checkpoint 的训练约定一致。方法定义见 [RoFormer v5](https://arxiv.org/abs/2104.09864v5)。
 
 下面使用“前半维与后半维配对”的教学约定：
 
@@ -893,25 +912,27 @@ example_rotated = apply_rope(
 
 ### 4.8.1 logits、probability 和 log probability
 
-模型输出 logits [B, V]，它们不是概率，也不要求和为 1。softmax 后才得到概率：
+模型输出 logits $[B,V]$。例如 $[2,1,0]$ 表示三个候选 token 的相对分数，还不是概率；直接把它们当成概率，会发现数值相加不等于 1，而且其中的值也可能是负数。
+
+先减去最大值，得到 $[0,−1,−2]$；取指数约为 $[1,0.3679,0.1353]$；再除以总和 $1.5032$，得到概率 $[0.665,0.245,0.090]$。这三个概率相加为 1。若 temperature $\tau=2$，先把 logits 除以 2，再做同样的计算，概率约为 $[0.506,0.307,0.186]$，分布变平。temperature 越低，分布通常越集中；$\tau=0$ 在工程实现中通常作为 greedy argmax 的特殊分支，而不是实际执行除以零。
+
+log probability 是概率取对数。例如第一项的概率约为 $0.665$，它的 log probability 约为 $−0.408$。概率在 $0$ 到 $1$ 之间；log probability 通常是非正数，便于把一串 token 的条件概率相乘改写成相加。
+
+把刚才的数值过程写成通用形式，softmax 将分数转为总和为 1 的概率：
 
 ~~~math
 p_i = \frac{\exp(z_i)}{\sum_j \exp(z_j)}
 ~~~
 
-数值稳定实现会先减去每行最大值，或者直接使用框架的 softmax/log_softmax。temperature 对 logits 做缩放：
+其中 $z_i$ 是第 $i$ 个候选 token 的 logit。计算时可以先减去每行最大值，避免很大的 logits 让指数溢出。temperature 则先缩放 logits：
 
 ~~~math
-p_i(T)
+p_i(\tau)
 =
-\mathrm{softmax}(z_i / T)
+\mathrm{softmax}(z_i / \tau)
 ~~~
 
-当 T 增大，分布通常变平；当 T 减小时，分布通常更集中。T = 0 在工程实现中通常作为 greedy argmax 的特殊分支，而不是把除法真的执行。
-
-top-k 保留固定数量的候选；top-p 按排序后的累计概率保留最小候选集合。它们只筛选候选，不改变保留项之间的 logit 顺序，也不保证采出的内容真实或高质量。
-
-取 logits `[2,1,0]`，减去最大值后是 `[0,−1,−2]`，指数约为 `[1,0.3679,0.1353]`，归一化得到概率 `[0.665,0.245,0.090]`。temperature=2 时缩放 logits 得 `[1,0.5,0]`，稳定 softmax 约为 `[0.506,0.307,0.186]`，分布变平。若原分布设 top_p=0.8，首个 token 的累计概率 0.665 尚未达到阈值，前两个的累计概率 0.910 越过阈值，因此保留前两个；被保留的最后一个 token 是越过阈值的那一个。
+top-k 保留固定数量的候选；top-p 按排序后的累计概率保留最小候选集合。仍以原分布为例，$top_p=0.8$ 时，首个 token 的累计概率 $0.665$ 尚未达到阈值，前两个的累计概率 $0.910$ 越过阈值，因此保留前两个。top-k 和 top-p 都只筛选候选，不保证采出的内容真实或高质量。
 
 ### 4.8.2 一个边界明确的 top-k/top-p 实现
 
@@ -1134,7 +1155,9 @@ def generate(
 
 ### 4.9.1 序列 log probability 必须只统计目标 token
 
-对一个 completion y = (y_1, ..., y_m)，给定 prompt x，序列 log probability 是：
+假设 prompt 后要生成两个 token。第一个 token 的条件概率是 $0.8$；给定 prompt 和第一个 token 后，第二个 token 的条件概率是 $0.5$。整段 completion 的概率是两者相乘，即 $0.4$。换到 log 空间，这等于 $\ln(0.8)+\ln(0.5)=−0.9163$；按 token 取平均则是 $−0.4581$。总和描述整段 completion 的概率，平均值描述每个 token 的平均分数，不能互换解释。
+
+对一个 completion $y=(y_1,\ldots,y_m)$，给定 prompt $x$，把每个目标 token 的条件 log probability 相加，就得到整段 completion 的 log probability：
 
 ~~~math
 \log \pi_\theta(y \mid x)
@@ -1143,7 +1166,7 @@ def generate(
 \log \pi_\theta(y_t \mid x, y_{<t})
 ~~~
 
-在 batch 中，prompt、padding 和 completion 通常混在同一条 labels 序列里。最安全的做法是把不参与比较的位置设置为 -100，然后 gather 前替换成安全索引。
+在 batch 中，prompt、padding 和 completion 通常混在同一条 labels 序列里。这里要统计的是 completion 的目标 token；prompt 是条件，padding 不是真实 token。最安全的做法是把不参与比较的位置设置为 -100，然后 gather 前替换成安全索引。
 
 ~~~python
 from __future__ import annotations
@@ -1207,13 +1230,20 @@ example_logp = sequence_log_probs(example_logits, example_labels)
 
 > 代码状态：静态审阅，未运行（2026-11-05）。
 
-总 log probability 会随着 completion 变长而更负。这个现象不是实现错误，而是乘积概率在 log 空间中的自然结果。若把总和改成平均值，长度偏置会改变，但“每个 token 的平均偏好”和“整段 completion 的概率偏好”也不再是同一个目标。选择哪一种，取决于训练目标、数据构造和既有代码库约定，不能为了让数字好看而临时决定。
-
-例如两个 completion token 的条件概率分别是 0.8 和 0.5，则对应 log probability 为 `ln(0.8)≈−0.2231`、`ln(0.5)≈−0.6931`，序列总和是 `−0.9163`，按长度平均是 `−0.4581`。总和对应两个条件概率相乘后的 log 值；平均值则是每 token 的平均分数，不能互换解释。
+总 log probability 会随着 completion 变长而更负，这是把条件概率连乘后取对数的自然结果，不一定是实现错误。若把总和改成平均值，长度偏置会改变，但“每个 token 的平均分数”和“整段 completion 的 log probability”也不再是同一个目标。选择哪一种，取决于训练目标、数据构造和既有代码库约定，不能为了让数字好看而临时决定。
 
 ### 4.9.2 DPO 比较的是相对 reference 的偏好
 
-DPO 的一个常用形式把 policy 与 reference 的序列 log-ratio 进行比较：
+DPO 需要比较同一个 prompt 下的一条偏好回答（chosen）和一条较差回答（rejected），并扣除参考模型（reference）原本就存在的偏好。先看一对教学数值：
+
+| 模型 | chosen 的 log probability | rejected 的 log probability | chosen−rejected |
+| --- | ---: | ---: | ---: |
+| 当前 policy | $−1.2$ | $−2.0$ | $0.8$ |
+| reference | $−1.0$ | $−1.5$ | $0.5$ |
+
+policy 的差距是 $0.8$，reference 的差距是 $0.5$，因此 policy 相对 reference 又多拉开了 $0.3$。这个差值为正，表示当前策略比 reference 更偏向 chosen；它是一个单对样本的合成计算，不代表训练效果。
+
+为了把“当前策略相对 reference 的变化”写清，先定义每条回答的 log-ratio：
 
 ~~~math
 r_\theta(x,y)
@@ -1243,9 +1273,9 @@ r_\theta(x,y_r)
 \right]
 ~~~
 
-beta 控制相对 reference 的偏好差异进入 sigmoid 的尺度。reference 的 log probability 在计算时通常不需要梯度；它不是“一个额外的 chosen 标签”，而是提供 policy 偏移的参照。
+$\beta$ 控制相对 reference 的偏好差异进入 sigmoid 的尺度。sigmoid 把差值映射到 $0$ 到 $1$ 之间，再用对数损失推动正向偏好差继续增大。把上面的 $0.3$ 乘以 $\beta=0.1$，sigmoid 的输入是 $0.03$，单对损失为 $−\ln(\mathrm{sigmoid}(0.03))≈0.6782$，略低于没有偏好差异时的 $\ln(2)≈0.6931$。reference 的 log probability 在计算时通常不需要梯度；它不是“一个额外的 chosen 标签”，而是提供 policy 偏移的参照。
 
-这一目标来自对 KL 正则化奖励优化的重参数化推导；这里采用常见的单对偏好写法，不覆盖采样、reference 更新或偏好数据质量问题。方法推导与实验设定见 [Direct Preference Optimization v3](https://arxiv.org/abs/2305.18290v3)。作一个单对计算：policy 的 chosen/rejected logps 为 −1.2/−2.0，reference 为 −1.0/−1.5；两者 margin 分别是 0.8 和 0.5，差值 0.3。取 beta=0.1，sigmoid 输入是 0.03，损失为 `−ln(sigmoid(0.03))≈0.6782`。正 margin 差让损失略低于 `ln(2)≈0.6931`；这是单个合成样本的算术，不代表训练效果。
+这一目标来自对 KL 正则化奖励优化的重参数化推导；这里采用常见的单对偏好写法，不覆盖采样、reference 更新或偏好数据质量问题。方法推导与实验设定见 [Direct Preference Optimization v3](https://arxiv.org/abs/2305.18290v3)。
 
 ~~~python
 from __future__ import annotations
@@ -1358,7 +1388,9 @@ example_masked = mask_prompt_tokens(example_labels, example_lengths)
 
 ### 4.10.1 LayerNorm 和 RMSNorm 处理的对象不同
 
-对 hidden 维度上的向量 x，LayerNorm 会减去均值并除以标准差：
+用向量 $x=[1,3]$、缩放参数 $\gamma=[1,1]$、偏置 $\beta=[0,0]$ 做近似计算，并暂时忽略很小的 $\epsilon$。LayerNorm 先减去均值 $2$，再除以标准差 $1$，结果是 $[−1,1]$。RMSNorm 不减均值；它除以均方根 $\sqrt{(1^2+3^2)/2}=\sqrt{5}≈2.2361$，结果约为 $[0.4472,1.3416]$。同一输入得到不同结果，是因为两种方法处理均值的方式不同。
+
+现在用公式概括这两个操作。对 hidden 维度上的向量 x，LayerNorm 会减去均值并除以标准差：
 
 ~~~math
 \mathrm{LN}(x)
@@ -1379,9 +1411,7 @@ RMSNorm 不减均值，只按均方根缩放：
 \frac{x}{\sqrt{\mathrm{mean}(x^2)+\epsilon}}
 ~~~
 
-其中 mu 和 sigma^2 分别是 x 在最后一个 hidden 维度上的均值和方差，gamma 是逐通道缩放参数，beta 是 LayerNorm 的逐通道偏置，epsilon 用于避免除零。RMSNorm 不减均值的定义及其设计动机见 [RMSNorm v1](https://arxiv.org/abs/1910.07467v1)；这不表示它在所有任务和所有实现中都必然更好。归一化位置也重要，Pre-Norm 和 Post-Norm 会改变残差路径、梯度传播和稳定性。
-
-用 x=[1,3]、gamma=[1,1]、beta=[0,0] 做近似计算，并暂忽略很小的 epsilon。LayerNorm 的均值是 2、方差是 1，标准化结果为 `[-1,1]`。RMSNorm 的均方根是 `sqrt((1²+3²)/2)=sqrt(5)≈2.2361`，结果约为 `[0.4472,1.3416]`。二者输入相同，差异来自 RMSNorm 保留了非零均值；真实实现加上 epsilon 后末位会略变。
+其中 $\mu$ 和 $\sigma^2$ 分别是 $x$ 在最后一个 hidden 维度上的均值和方差，$\gamma$ 是逐通道缩放参数，$\beta$ 是 LayerNorm 的逐通道偏置，$\epsilon$ 用于避免除零。RMSNorm 不减均值的定义及其设计动机见 [RMSNorm v1](https://arxiv.org/abs/1910.07467v1)；这不表示它在所有任务和所有实现中都必然更好。归一化位置也重要，Pre-Norm 和 Post-Norm 会改变残差路径、梯度传播和稳定性。真实实现加上 epsilon 后，例子末位会略变。
 
 ~~~python
 from __future__ import annotations
@@ -1421,7 +1451,9 @@ example_output = example_norm(torch.tensor([[1.0, 3.0]]))
 
 ### 4.10.2 SwiGLU 不只是把 GELU 换成 SiLU
 
-一个常见的 gated MLP 先生成两支中间表示，一支作为门，一支作为被调制的值：
+先看一个可手算的小配置：输入 $x=[1,2]$，三个线性投影都设成二维单位矩阵。gate 支路经 SiLU 后约为 $[0.7311,1.7616]$；up 支路保留 $[1,2]$；两支逐元素相乘得到 $[0.7311,3.5232]$；down 投影仍保持这个结果。第二维大于 $\mathrm{SiLU}(2)$，是因为 gate 值还乘上了另一支的 $2$。
+
+这个执行过程说明，SwiGLU 不是把一个激活函数直接替换成 SiLU，而是两条投影支路相乘后再投影回 hidden 维度：
 
 ~~~math
 \mathrm{SwiGLU}(x)
@@ -1470,8 +1502,6 @@ example_output = example_mlp(torch.tensor([[1.0, 2.0]]))
 ~~~
 
 > 代码状态：静态审阅，未运行（2026-11-05）。
-
-取 x=[1,2]，令 gate、up、down 三个投影都是二维单位矩阵，则 `gate=SiLU(x)≈[0.7311,1.7616]`，`value=[1,2]`，逐元素相乘得到约 `[0.7311,3.5232]`，down 投影保持该结果。第二维比单独的 SiLU(2) 大一倍，是因为它还乘上 value 的 2；门控支路确实调制了另一支，而不是只替换激活函数。
 
 中间维度不是一个可以随便照抄的常数。不同模型会为了保持参数量、硬件对齐或 checkpoint 兼容而使用不同的 intermediate_size。实现时应该从配置读出它，并在初始化时检查权重形状，而不是用“hidden size 的四倍”作为所有架构的真理。
 
@@ -1608,7 +1638,9 @@ def check_training_batch(
 
 ### 4.12.1 softmax 的稳定形式
 
-直接计算 exp(x) 可能溢出。对每行减去最大值 m 不改变 softmax：
+取 logits $[1000,999,998]$。直接计算 $e^{1000}$ 会超出 float32 的表示范围。先减去最大值 $1000$，得到 $[0,−1,−2]$；指数约为 $[1,0.3679,0.1353]$，总和约为 $1.5032$，归一化后约为 $[0.665,0.245,0.090]$。分数整体平移了，概率比例没有变。
+
+对每一行分数减去该行最大值 $m$，都不改变 softmax：
 
 ~~~math
 \mathrm{softmax}(x_i)
@@ -1630,8 +1662,6 @@ def stable_log_softmax(x: torch.Tensor, dim: int = -1) -> torch.Tensor:
 ~~~
 
 > 代码状态：静态审阅，未运行（2026-11-05）。
-
-取 logits `[1000,999,998]`，直接算指数会遇到很大的中间值。减去最大值 1000 后得到 `[0,−1,−2]`，指数约为 `[1,0.3679,0.1353]`，总和 1.5032，因此 softmax 约为 `[0.665,0.245,0.090]`。平移改变了数值尺度，却没有改变概率比例；这就是稳定形式避免溢出而保持语义的原因。
 
 log_softmax 比先 softmax 再 log 更稳定，因为后者可能先把很小的概率下溢为 0，再得到 -inf。DPO、交叉熵、语言模型评分都更适合在 log 空间中计算。
 
@@ -1687,7 +1717,9 @@ autocast 可以让适合低精度的算子使用 fp16 或 bfloat16，同时让�
 
 ### 4.13.1 attention 为什么随序列长度变贵
 
-标准 self-attention 要形成 [B, H, T, T] 的 score 矩阵，因此分数计算和临时存储都随 T 的平方增长：
+先看分数矩阵会怎样变大。固定 batch、head 数和 head_dim，把序列长度从 $T=1024$ 增到 $T=2048$，矩阵的行数和列数都扩大两倍，score 元素数因此变成 $4$ 倍。训练时还要为反向传播保留中间结果，长序列的显存压力会更明显。
+
+标准 self-attention 为每个 query 和每个 key 计算分数，会形成形状为 $[B,H,T,T]$ 的 score 矩阵。因此分数计算和临时存储按以下量级增长：
 
 ~~~math
 \mathrm{work}_{\mathrm{score}}
@@ -1699,9 +1731,11 @@ autocast 可以让适合低精度的算子使用 fp16 或 bfloat16，同时让�
 \propto BHT^2
 ~~~
 
-固定 batch、head 数和 head_dim，把 T 从 1024 增到 2048，score 元素数的比例是 `(2048/1024)^2=4`；翻倍的序列长度会带来四倍的 score 矩阵规模。在训练中还要保存反向传播需要的中间结果；在推理 decode 中，query 往往只有一个新 token，主要增长的是它访问历史 K/V 的长度。FlashAttention 通过分块计算与在线归一化减少 HBM 读写和完整 score/probability 矩阵的物化；它改善的是数据移动与中间存储，不把标准全注意力的成对交互自动变成线性。方法及其 I/O 分析见 [FlashAttention 论文](https://arxiv.org/abs/2205.14135v2)。
+在推理 decode 中，query 往往只有一个新 token，主要增长的是它访问历史 K/V 的长度。FlashAttention 通过分块计算与在线归一化减少 HBM 读写和完整 score/probability 矩阵的物化；它改善的是数据移动与中间存储，不把标准全注意力的成对交互自动变成线性。方法及其 I/O 分析见 [FlashAttention 论文](https://arxiv.org/abs/2205.14135v2)。
 
 ### 4.13.2 KV cache 的估算
+
+先用一组数字估算一次完整缓存：batch 大小 $B=1$，模型有 $L=24$ 层，每条序列缓存 $T=2048$ 个 token，每层有 $H_{\mathrm{kv}}=8$ 个 K/V head，每个 head 宽度 $d=128$，每个元素占 $b=2$ 字节。每个 token、每层要保存 K 和 V 两份数值，所以缓存约为 $2×24×1×2048×8×128×2=201,326,592$ 字节，也就是 $192$ MiB。若其余条件不变，改用 $32$ 个 K/V head，缓存约为 $768$ MiB，是前者的 $4$ 倍。
 
 每一层、每一个 batch 样本、每一个缓存 token 的 K/V 元素数近似为：
 
@@ -1711,7 +1745,7 @@ N_{\mathrm{one\ token, layer}}
 2H_{\mathrm{kv}}d
 ~~~
 
-若元素占 b 字节，L 层、B 个序列、T 个缓存 token 的字节数近似为：
+若每个元素占 b 字节，L 层、B 条序列、T 个缓存 token 的字节数近似为：
 
 ~~~math
 M_{\mathrm{KV}}
@@ -1719,11 +1753,9 @@ M_{\mathrm{KV}}
 2LBTH_{\mathrm{kv}}d b
 ~~~
 
-这个估算没有包括 allocator 对齐、分页元数据、临时 workspace、beam 或并发请求的额外副本。它的用途是判断量级和比较 MHA/GQA/MQA，而不是代替实际 profile。
+其中 $H_{\mathrm{kv}}$ 是每层的 K/V head 数，$d$ 是每个 head 的宽度；$L$ 是层数，$B$ 是同时缓存的序列数，$T$ 是每条序列缓存的 token 数，$b$ 是每个元素的字节数。这个估算没有包括 allocator 对齐、分页元数据、临时 workspace、beam 或并发请求的额外副本。它的用途是判断量级和比较 MHA/GQA/MQA，而不是代替实际 profile。
 
-例如 L=24、B=1、T=2048、H_kv=8、d=128，使用每元素 2 字节，则 cache 约为 `2×24×1×2048×8×128×2=201,326,592` 字节，即 192 MiB。若改成 H_kv=32 的 MHA，其余不变，约为 805,306,368 字节，即 768 MiB。这个四倍差异只来自 K/V 头数；实际占用还要加上分页元数据和运行时 workspace。
-
-例如，从 MHA 改成 GQA 时，H_kv 变小，KV cache 和内存读写压力可能显著下降；query head 仍然可以很多，模型质量和并行方式则需要单独评估。PagedAttention 借鉴虚拟内存分页，把逻辑 KV 块映射到非连续物理块，改善动态请求下的分配和共享；它管理 cache 的放置方式，不会改变上面的原始 K/V 元素计数公式，且需要块表等额外管理。机制见 [PagedAttention 论文](https://arxiv.org/abs/2309.06180v1)。不要把“active parameters 较少”“KV head 较少”和“总模型参数较少”混成一个概念。
+例如，从 MHA 改成 GQA 时，$H_{\mathrm{kv}}$ 变小，KV cache 和内存读写压力可能下降；query head 仍然可以很多，模型质量和并行方式则需要单独评估。PagedAttention 借鉴虚拟内存分页，把逻辑 KV 块映射到非连续物理块，改善动态请求下的分配和共享；它管理 cache 的放置方式，不会改变上面的原始 K/V 元素计数公式，且需要块表等额外管理。机制见 [PagedAttention 论文](https://arxiv.org/abs/2309.06180v1)。不要把“active parameters 较少”“KV head 较少”和“总模型参数较少”混成一个概念。
 
 ### 4.13.3 不同的节省方式解决不同瓶颈
 
@@ -2059,8 +2091,10 @@ def masked_mean(
 11. Direct Preference Optimization, arXiv v3：[https://arxiv.org/abs/2305.18290v3](https://arxiv.org/abs/2305.18290v3)
 12. FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness, arXiv v2：[https://arxiv.org/abs/2205.14135v2](https://arxiv.org/abs/2205.14135v2)
 13. Efficient Memory Management for Large Language Model Serving with PagedAttention, arXiv v1：[https://arxiv.org/abs/2309.06180v1](https://arxiv.org/abs/2309.06180v1)
+14. GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints, EMNLP 2023：[https://aclanthology.org/2023.emnlp-main.298/](https://aclanthology.org/2023.emnlp-main.298/)
+15. The Annotated Transformer, Harvard NLP：[https://nlp.seas.harvard.edu/annotated-transformer/](https://nlp.seas.harvard.edu/annotated-transformer/)
 
-以上文档与论文按本次核阅的版本固定入口；核阅日期为 2026-11-05。Python 文档的版本是资料版本，不表示代码必须在 Python 3.15 运行。本章代码采用 Python 3.10+ 的类型标注语法；代码均未运行。连续复读时再次静态审阅了 `analyze_jsonl`、RMSNorm 与 `masked_mean` 三块（2026-11-06），其余未变化代码沿用原状态记录；这些状态不构成特定 PyTorch 版本、模型协议或硬件后端上的执行保证。
+Python 和 PyTorch 官方文档于 2026-12-01 复核；论文按列表中的固定版本引用。Python 文档版本是资料版本，不表示代码必须在 Python 3.15 运行。本章代码采用 Python 3.10+ 的类型标注语法；代码运行状态以每个代码块的标记为准，其中标为“已验证”的片段仅代表其注明的环境。静态审阅记录不构成特定 PyTorch 版本、模型协议或硬件后端上的执行保证。
 
 案例中的数据、损失值、长度和性能比较均为教学构造，不能当作真实项目指标。手写 attention 与融合 attention 的数值容差、低精度行为和速度，必须在目标设备、目标版本和目标模型上重新测量。公开论文的实验结果也不能直接等价为某个 checkpoint、某个服务配置或某个岗位的统一要求。
 

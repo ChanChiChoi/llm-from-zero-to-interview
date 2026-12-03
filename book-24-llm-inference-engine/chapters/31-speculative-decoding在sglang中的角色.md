@@ -21,11 +21,10 @@
 
 本章的证据边界是：
 
-1. 本章讲 SGLang-like serving runtime 中 speculative decoding 的角色，不绑定某个 SGLang 版本的内部类名、源码文件、CUDA kernel、attention backend 细节或 benchmark 数值。
-2. 本章把 EAGLE / EAGLE3 / MTP / Standalone / NGRAM 作为 draft 来源和工程路径来解释，不展开它们完整训练算法。
-3. 本章 demo 是 greedy 教学版，用来证明 draft / verify / accept / fallback / metrics / KV cleanup 的执行链路；严格保持 target sampling 分布需要论文中的 modified rejection sampling，不能把教学 demo 当成完整论文算法。
-4. 本章对 structured output 的讨论只覆盖 grammar state 如何影响 draft 候选和 accept 过程，不实现真实 XGrammar / Outlines / llguidance。
-5. 本章所有性能公式都是容量规划和面试解释用的简化模型，真实收益必须用业务 workload replay、GPU profiler、SGLang metrics 和灰度实验验证。
+5. 本章讲 SGLang-like serving runtime 中 speculative decoding 的角色，不绑定某个 SGLang 版本的内部类名、源码文件、CUDA kernel、attention backend 细节或 benchmark 数值。
+6. 本章把 EAGLE / EAGLE3 / MTP / Standalone / NGRAM 作为 draft 来源和工程路径来解释，不展开它们完整训练算法。
+7. 本章对 structured output 的讨论只覆盖 grammar state 如何影响 draft 候选和 accept 过程，不实现真实 XGrammar / Outlines / llguidance。
+8. 本章所有性能公式都是容量规划和面试解释用的简化模型，真实收益必须用业务 workload replay、GPU profiler、SGLang metrics 和灰度实验验证。
 
 ## 31.1 本章目标
 
@@ -784,7 +783,7 @@ Speculative decoding 通常更适合放在 decode pool 的优化路径中。
 4. **NEXTN**：模型或推理栈提供的多 token 候选路径，具体接口和命名以模型卡/引擎文档为准。
 5. **DSpark**：DeepSeek V4 资料中的附加 speculative decoding 模块。它不是一个新的基础 checkpoint，而是和模型解码配套的 draft/verify 能力。
 
-不同路线的核心指标仍然是接受长度 `A`、draft 成本 `C_d` 和 target 验证成本 `C_t`。一个教学化速度比可以写成：
+不同路线的核心指标仍然是接受长度 $A$、draft 成本 $C_d$ 和 target 验证成本 $C_t$。一个教学化速度比可以写成：
 
 ```math
 S\approx\frac{1+\mathbb{E}[A]}{1+C_d/C_t}
@@ -792,15 +791,7 @@ S\approx\frac{1+\mathbb{E}[A]}{1+C_d/C_t}
 
 这个公式只用于解释趋势：接受长度越长越有利，draft 越贵越会抵消收益。真实系统还要加入 batch、KV cache、scheduler、streaming、grammar mask 和通信开销。
 
-模型附加模块还带来新的兼容验收条件：
-
-```math
-G_{\mathrm{spec}}=
-\mathbf{1}[\mathrm{tokenizer\ aligned}]
-\mathbf{1}[\mathrm{template\ aligned}]
-\mathbf{1}[\mathrm{cache\ aligned}]
-\mathbf{1}[\mathrm{acceptance\ above\ threshold}]
-```
+模型附加模块需要按具体实现逐项核对兼容性：模型权重与 draft/MTP 模块是否对应；tokenizer、encoding 和输入协议是否一致；KV/cache 布局与 target verify 路径是否受当前 runtime 支持；接受长度和回退行为是否在目标模型、负载与硬件上实测。接受长度没有跨模型通用的通过阈值。
 
 如果 DeepSeek V4 使用独立 encoding 目录，或某个模型没有普通 Jinja chat template，不能把 OpenAI-compatible endpoint 当作 chat template、reasoning channel 和 speculative protocol 都兼容。压测必须记录模型 revision、encoding/template、draft 来源、accept length 分布、回退率和质量回归。
 
@@ -860,294 +851,7 @@ SGLang 支持多种 draft 来源和算法，比如 EAGLE/EAGLE3、MTP、DFLASH�
 这个优化是否有效取决于接受率和额外开销。接受率高、draft 便宜、输出较长、decode 是瓶颈时收益明显；如果接受率低、draft 太慢、显存紧张或输出很短，可能没有收益。工程上还要处理 scheduler、KV cache、streaming 和 structured output 的交互，尤其是只把 accepted tokens 提交到正式 KV 和 prefix cache，rejected speculative tokens 必须丢弃或回滚。
 ```
 
-## 31.31 Speculative Decoding 公式、runtime 验收条件和可运行 demo
-
-为了把上面的概念落到可验证链路，可以把一个请求抽象成：
-
-```math
-r_i=(X_i,Y_i,K_i,g_i)
-```
-
-其中 `X_i` 是已提交上下文，`Y_i` 是还要生成的目标 token 序列，`K_i` 是每轮最多 draft token 数，`g_i` 表示是否带 structured output grammar state。
-
-第 `i` 个请求在某轮得到 draft 候选：
-
-```math
-D_i=(d_{i,1},d_{i,2},\ldots,d_{i,K_i})
-```
-
-在 greedy 教学版中，target verify 计算同一段位置上的目标 token：
-
-```math
-Y_i^*=(y^*_{i,1},y^*_{i,2},\ldots,y^*_{i,K_i})
-```
-
-接受前缀长度可以写成：
-
-```math
-A_i=\max\{a\in\{0,\ldots,K_i\}\mid d_{i,j}=y^*_{i,j},\ 1\le j\le a\}
-```
-
-如果第 `A_i+1` 个 draft token 被拒绝，就提交前 `A_i` 个 accepted tokens，并从 target 分布产生一个 fallback / correction token。对采样版 speculative sampling，常见接受概率写成：
-
-```math
-\alpha_j=\min\left(1,\frac{p_{\mathrm{target}}(d_j\mid c_j)}{\max(\epsilon,p_{\mathrm{draft}}(d_j\mid c_j))}\right)
-```
-
-拒绝后需要从修正分布采样：
-
-```math
-r_j(x)=\frac{\max(0,p_{\mathrm{target}}(x\mid c_j)-p_{\mathrm{draft}}(x\mid c_j))}{Z_j}
-```
-
-这里 `c_j` 是当前位置上下文，`epsilon` 是避免除零的小常数，`Z_j` 是归一化常数。直觉是：draft 只是提案，target 的概率分布仍然是最终裁判。
-
-工程上至少要看这些指标：
-
-```math
-R_{\mathrm{acc}}=\frac{N_{\mathrm{accepted}}}{\max(1,N_{\mathrm{drafted}})}
-```
-
-```math
-T_{\mathrm{verify}}=\frac{N_{\mathrm{output}}}{\max(1,C_{\mathrm{target}})}
-```
-
-```math
-G_{\mathrm{call}}=\frac{C_{\mathrm{baseline}}}{\max(1,C_{\mathrm{spec}})}
-```
-
-其中 `R_acc` 是接受率，`T_verify` 是每次 target verify 平均提交多少 output tokens，`G_call` 是 target 调用次数下降倍数。粗略延迟收益可以写成：
-
-```math
-S_{\mathrm{latency}}=\frac{C_{\mathrm{baseline}}L_{\mathrm{target}}}{C_{\mathrm{spec}}L_{\mathrm{verify}}+N_{\mathrm{drafted}}L_{\mathrm{draft}}+L_{\mathrm{sched}}}
-```
-
-如果 `S_latency` 大于 1，说明简化模型里端到端延迟下降；如果小于或接近 1，draft 开销、低接受率或调度开销可能抵消收益。
-
-Speculative decoding 的上线准入条件可以形式化为：
-
-```math
-G_{\mathrm{spec}}=G_{\mathrm{draft}}G_{\mathrm{verify}}G_{\mathrm{accept}}G_{\mathrm{fallback}}G_{\mathrm{kv}}G_{\mathrm{grammar}}G_{\mathrm{metric}}
-```
-
-这些因子分别要求 draft 来源可解释、target verify 可复盘、accept length 可统计、fallback 正确、临时 KV 可清理、grammar state 不越界、指标能支持灰度和回滚。
-
-下面是一个 0 依赖教学 demo。它同时模拟三类请求：
-
-1. `code_fast`：draft 和 target 很接近，接受率高，target 调用明显下降。
-2. `creative_low_accept`：draft 经常猜错，收益很差，说明 speculative decoding 不是必然加速。
-3. `json_tool`：draft 试图产生不满足 grammar 的 token，runtime 先阻断，再由 target fallback 修正。
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass
-class ToyRequest:
-    request_id: str
-    target_tokens: list
-    draft_tokens: list
-    grammar: dict | None = None
-
-
-class ToySpeculativeDecoder:
-    def __init__(self, requests, num_steps=4, target_ms=6.0, draft_ms=0.8):
-        self.requests = requests
-        self.num_steps = num_steps
-        self.target_ms = target_ms
-        self.draft_ms = draft_ms
-
-    def _valid(self, request, pos, token):
-        if request.grammar is None:
-            return True
-        return token in request.grammar.get(pos, set())
-
-    def _draft_window(self, request, pos, metrics):
-        drafted = []
-        for offset in range(self.num_steps):
-            draft_pos = pos + offset
-            if draft_pos >= len(request.target_tokens):
-                break
-            token = request.draft_tokens[draft_pos]
-            if not self._valid(request, draft_pos, token):
-                metrics["grammar_blocked_draft"] += 1
-                break
-            drafted.append(token)
-        metrics["drafted_tokens"] += len(drafted)
-        return drafted
-
-    def baseline(self, request):
-        return list(request.target_tokens), len(request.target_tokens)
-
-    def speculative(self, request):
-        pos = 0
-        output = []
-        trace = []
-        metrics = {
-            "target_verify_calls": 0,
-            "drafted_tokens": 0,
-            "accepted_tokens": 0,
-            "rejected_tokens": 0,
-            "fallback_tokens": 0,
-            "grammar_blocked_draft": 0,
-            "temp_kv_peak": 0,
-            "discarded_temp_tokens": 0,
-        }
-        while pos < len(request.target_tokens):
-            drafted = self._draft_window(request, pos, metrics)
-            metrics["target_verify_calls"] += 1
-            metrics["temp_kv_peak"] = max(metrics["temp_kv_peak"], len(drafted))
-            if not drafted:
-                fallback = request.target_tokens[pos]
-                output.append(fallback)
-                metrics["fallback_tokens"] += 1
-                trace.append({"pos": pos, "draft": [], "accepted": [], "fallback": fallback})
-                pos += 1
-                continue
-
-            target_window = request.target_tokens[pos : pos + len(drafted)]
-            accepted = []
-            for draft_token, target_token in zip(drafted, target_window):
-                if draft_token == target_token:
-                    accepted.append(draft_token)
-                else:
-                    break
-
-            accepted_len = len(accepted)
-            output.extend(accepted)
-            metrics["accepted_tokens"] += accepted_len
-            fallback = None
-            if accepted_len < len(drafted):
-                fallback = target_window[accepted_len]
-                output.append(fallback)
-                rejected = len(drafted) - accepted_len
-                metrics["rejected_tokens"] += rejected
-                metrics["discarded_temp_tokens"] += rejected
-                metrics["fallback_tokens"] += 1
-                pos += accepted_len + 1
-            else:
-                pos += accepted_len
-            trace.append({"pos": pos, "draft": drafted, "accepted": accepted, "fallback": fallback})
-        metrics["committed_tokens"] = len(output)
-        return output, metrics, trace
-
-    def run(self):
-        rows = []
-        summary = {
-            "baseline_target_calls": 0,
-            "spec_target_calls": 0,
-            "drafted_tokens": 0,
-            "accepted_tokens": 0,
-            "rejected_tokens": 0,
-            "fallback_tokens": 0,
-            "grammar_blocked_draft": 0,
-            "discarded_temp_tokens": 0,
-            "temp_kv_peak": 0,
-        }
-        for request in self.requests:
-            baseline_tokens, baseline_calls = self.baseline(request)
-            spec_tokens, metrics, trace = self.speculative(request)
-            summary["baseline_target_calls"] += baseline_calls
-            summary["spec_target_calls"] += metrics["target_verify_calls"]
-            for key in [
-                "drafted_tokens",
-                "accepted_tokens",
-                "rejected_tokens",
-                "fallback_tokens",
-                "grammar_blocked_draft",
-                "discarded_temp_tokens",
-            ]:
-                summary[key] += metrics[key]
-            summary["temp_kv_peak"] = max(summary["temp_kv_peak"], metrics["temp_kv_peak"])
-            rows.append(
-                {
-                    "id": request.request_id,
-                    "match_target": spec_tokens == baseline_tokens,
-                    "baseline_calls": baseline_calls,
-                    "spec_calls": metrics["target_verify_calls"],
-                    "accepted": metrics["accepted_tokens"],
-                    "drafted": metrics["drafted_tokens"],
-                    "fallback": metrics["fallback_tokens"],
-                    "grammar_blocked": metrics["grammar_blocked_draft"],
-                    "trace_tail": trace[-2:],
-                }
-            )
-
-        summary["output_tokens"] = sum(len(req.target_tokens) for req in self.requests)
-        summary["acceptance_rate"] = round(summary["accepted_tokens"] / max(1, summary["drafted_tokens"]), 3)
-        summary["tokens_per_target_call"] = round(summary["output_tokens"] / max(1, summary["spec_target_calls"]), 3)
-        summary["target_call_reduction"] = round(summary["baseline_target_calls"] / max(1, summary["spec_target_calls"]), 3)
-        baseline_latency = summary["baseline_target_calls"] * self.target_ms
-        spec_latency = (
-            summary["spec_target_calls"] * self.target_ms
-            + summary["drafted_tokens"] * self.draft_ms
-            + summary["grammar_blocked_draft"] * 0.2
-            + summary["spec_target_calls"] * 0.3
-        )
-        summary["latency_speedup_est"] = round(baseline_latency / spec_latency, 3)
-
-        gates = {
-            "target_output_preserved": all(row["match_target"] for row in rows),
-            "acceptance_rate_measured": 0.0 <= summary["acceptance_rate"] <= 1.0,
-            "target_calls_reduced": summary["target_call_reduction"] > 1.0,
-            "low_accept_case_visible": any(row["accepted"] <= 1 and row["spec_calls"] >= row["baseline_calls"] for row in rows),
-            "grammar_blocks_invalid_draft": summary["grammar_blocked_draft"] > 0,
-            "temp_kv_cleanup_visible": summary["discarded_temp_tokens"] == summary["rejected_tokens"]
-            and summary["discarded_temp_tokens"] > 0,
-            "metrics_ready": summary["tokens_per_target_call"] > 1.0,
-        }
-        gates["speculative_decoding_gate"] = all(gates.values())
-        return rows, summary, gates
-
-
-requests = [
-    ToyRequest(
-        request_id="code_fast",
-        target_tokens=["def", "add", "(", "a", ",", "b", ")", ":", "return", "a", "+", "b", "<eos>"],
-        draft_tokens=["def", "add", "(", "a", ",", "b", ")", ":", "return", "a", "+", "b", "<eos>"],
-    ),
-    ToyRequest(
-        request_id="creative_low_accept",
-        target_tokens=["The", "answer", "is", "not", "obvious", "<eos>"],
-        draft_tokens=["A", "very", "different", "path", "appears", "<eos>"],
-    ),
-    ToyRequest(
-        request_id="json_tool",
-        target_tokens=["{", '"city"', ":", '"Paris"', "}"],
-        draft_tokens=["{", '"city"', ":", "Paris", "}"],
-        grammar={
-            0: {"{"},
-            1: {'"city"'},
-            2: {":"},
-            3: {'"Paris"', '"London"'},
-            4: {"}"},
-        },
-    ),
-]
-
-rows, summary, gates = ToySpeculativeDecoder(requests).run()
-print("speculative_rows=", rows)
-print("speculative_summary=", summary)
-print("speculative_gates=", gates)
-```
-
-运行后可以看到类似输出：
-
-```text
-speculative_summary= {'baseline_target_calls': 24, 'spec_target_calls': 13, 'drafted_tokens': 35, 'accepted_tokens': 18, 'rejected_tokens': 17, 'fallback_tokens': 6, 'grammar_blocked_draft': 2, 'discarded_temp_tokens': 17, 'temp_kv_peak': 4, 'output_tokens': 24, 'acceptance_rate': 0.514, 'tokens_per_target_call': 1.846, 'target_call_reduction': 1.846, 'latency_speedup_est': 1.306}
-speculative_gates= {'target_output_preserved': True, 'acceptance_rate_measured': True, 'target_calls_reduced': True, 'low_accept_case_visible': True, 'grammar_blocks_invalid_draft': True, 'temp_kv_cleanup_visible': True, 'metrics_ready': True, 'speculative_decoding_gate': True}
-```
-
-这个 demo 的关键不是把真实 SGLang 内部实现复刻出来，而是让你能复盘 speculative decoding 的工程证据链：
-
-1. target 输出没有被 draft 替代。
-2. 接受率和每次 target verify 产出 token 数可观测。
-3. 低接受率请求会暴露出来，不能只看总体平均收益。
-4. structured output 的 grammar state 会影响 draft 候选。
-5. rejected speculative token 的临时 KV 必须丢弃，不能进入正式上下文或 prefix cache。
-6. 是否值得开启，要同时看 target call reduction、draft overhead、scheduler overhead、TPOT、显存和 p99。
-
-## 31.32 小练习
+## 31.31 小练习
 
 1. 用伪代码写一个 draft/verify/accept 的 speculative decoding loop。
 2. 解释为什么 speculative decoding 主要优化 TPOT。
@@ -1157,7 +861,7 @@ speculative_gates= {'target_output_preserved': True, 'acceptance_rate_measured':
 6. 解释为什么 rejected token 不能进入 RadixAttention prefix cache。
 7. 说明 structured output 如何影响 speculative decoding 的 grammar state。
 
-## 31.33 本章总结
+## 31.32 本章总结
 
 Speculative decoding 的核心是“先猜，再验”。它通过便宜的 draft source 生成候选 token，再用 target model 并行验证，从而在接受率足够高时减少主模型 decode 轮数。
 

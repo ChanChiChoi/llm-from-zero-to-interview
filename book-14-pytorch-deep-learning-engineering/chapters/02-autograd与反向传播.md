@@ -14,107 +14,97 @@ Autograd 是 PyTorch 把数学公式变成可训练模型的核心机制。你�
 
 ## 2.1 为什么需要 Autograd
 
-训练神经网络的目标是最小化 loss。以最简单的线性模型为例：
+训练的实际问题是：模型答错以后，怎样知道每个参数该往哪个方向改、要改多少？先把一次训练缩成一个能手算的小例子：输入是 $x=2$，目标值是 $y=5$，当前线性模型参数为 $w=1,b=0$，所以预测值是 $2$，和目标相差 $3$。下面会沿着“预测—误差—梯度—参数更新”看 Autograd 做了哪一段工作。
 
-~~~math
-\hat{y}=wx+b
-~~~
-
-如果使用均方误差：
-
-~~~math
-L=(\hat{y}-y)^2
-~~~
-
-训练时需要知道：
-
-~~~math
-\frac{\partial L}{\partial w},\qquad \frac{\partial L}{\partial b}
-~~~
-
-手写小模型的梯度还可以接受，但真实大模型有 embedding、attention、MLP、layer norm、residual connection、dropout、mask、loss reshape、混合精度和分布式通信。如果每个算子都手写反向传播，几乎不可维护。
-
-Autograd 解决的是这个问题：你只写前向计算，框架自动记录前向过程，并根据链式法则自动生成反向计算。
+真实大模型把这个过程扩展到 embedding、attention、MLP、归一化和大量参数上。如果每个算子都手写反向传播，几乎不可维护。Autograd 记录实际执行的前向操作，再按链式法则计算梯度；优化器随后读取梯度并更新参数。这两步相关，但职责不同。
 
 这就是 PyTorch 训练代码通常长这样：
 
 ```python
+optimizer.zero_grad(set_to_none=True)
 logits = model(input_ids)
 loss = criterion(logits, labels)
 loss.backward()
 optimizer.step()
-optimizer.zero_grad()
 ```
 
 > **代码状态：代码片段，静态审阅，未运行。**
 
-前两行是你显式写出的前向计算，`backward()` 会触发反向传播，`optimizer.step()` 使用梯度更新参数。
+`zero_grad()` 清掉上一轮留在参数上的梯度；前两行执行前向计算，`backward()` 触发反向传播，`step()` 使用本轮梯度更新参数。实际代码通常在下一轮 forward 前清梯度；完整顺序见第 2.13 节。
 
 ### 2.1.1 计算图、局部导数与参数更新
 
-标量 loss 对参数的梯度：
+继续刚才的单样本。模型先计算预测值 $\hat y=wx+b$，再用半平方误差 $L=\frac12(\hat y-y)^2$ 衡量它离目标多远。这里的半平方误差是为了让手算更简洁的教学目标，不是声称它是所有任务的 loss。
 
-~~~math
-g_\theta = \frac{\partial L}{\partial \theta}
+| 阶段 | 代入本例 | 结果 | 这一步回答什么 |
+| --- | --- | --- | --- |
+| 前向预测 | $\hat y=1\times2+0$ | $2$ | 当前参数给出了什么预测？ |
+| 计算损失 | $L=\frac12(2-5)^2$ | $4.5$ | 预测和目标相差多少？ |
+| 损失对预测的梯度 | $\frac{\partial L}{\partial\hat y}=\hat y-y$ | $-3$ | 预测往哪边变能减小损失？ |
+| 损失对权重的梯度 | $\frac{\partial L}{\partial w}=(\hat y-y)x$ | $-6$ | 权重变化如何影响预测？ |
+| 损失对偏置的梯度 | $\frac{\partial L}{\partial b}=\hat y-y$ | $-3$ | 偏置变化如何影响预测？ |
+
+这些数不是 Autograd 的内部节点名称，而是沿这条计算链得到的局部量。图可以简写成：
+
+~~~text
+x, w ──乘法──┐
+              ├─加偏置──> 预测 y_hat ──与目标比较──> loss
+b ────────────┘
+目标 y ──────────────────────────────────────────┘
+反向：loss 的梯度依次经过平方误差、加法、乘法，回到 w 和 b
 ~~~
 
-链式法则：
+链式法则说的是：沿一条路径往回走时，把每个局部导数相乘。对权重 $w$，本例中是“损失对预测的变化”乘“权重对预测的影响”：
 
 ~~~math
-\frac{\partial L}{\partial x}
-= \frac{\partial L}{\partial y}
-\frac{\partial y}{\partial x}
+\frac{\partial L}{\partial w}
+=\frac{\partial L}{\partial\hat y}
+\frac{\partial\hat y}{\partial w}
+=(\hat y-y)x=-3\times2=-6
 ~~~
 
-多层计算图中的反向传播：
+偏置以 $1$ 倍进入预测，因此 $\partial L/\partial b=(\hat y-y)\times1=-3$。真实网络有很多层，但每个可微操作只需提供局部导数，Autograd 就能沿前向实际经过的图把它们组合起来。模型参数的梯度记为 $g_\theta=\partial L/\partial\theta$。
+
+本例两个参数的梯度都是负数。梯度下降会从参数中减去“学习率乘梯度”，所以 $w$、$b$ 都增加，预测值也随之升高并靠近目标 $5$；负号说明的是当前局部方向，不是要求参数取负值。
+
+梯度告诉优化器该往哪边走，但 `backward()` 本身不会改参数。以学习率 $\eta=0.1$ 做一次 SGD 更新：
 
 ~~~math
-x \rightarrow h_1 \rightarrow h_2 \rightarrow L
+\theta_{\mathrm{new}}=\theta-\eta g_\theta
 ~~~
 
-~~~math
-\frac{\partial L}{\partial x}
-=
-\frac{\partial L}{\partial h_2}
-\frac{\partial h_2}{\partial h_1}
-\frac{\partial h_1}{\partial x}
-~~~
+所以 $w$ 从 $1$ 变成 $1-0.1\times(-6)=1.6$，$b$ 从 $0$ 变成 $0-0.1\times(-3)=0.3$。新预测为 $1.6\times2+0.3=3.5$，半平方误差降为 $\frac12(3.5-5)^2=1.125$。这个单步变化是教学构造，只用于看清梯度如何影响参数，不是对真实模型训练效果的保证。
 
-向量输出的 `backward(gradient)` 本质是 vector-Jacobian product：
+下面的代码把同一条链交给 PyTorch：`backward()` 计算并累积梯度，`step()` 才更新参数。
 
-~~~math
-v^T J,\qquad J=\frac{\partial y}{\partial x}
-~~~
+```python
+import torch
 
-梯度累积：
+x = torch.tensor(2.0)
+target = torch.tensor(5.0)
+w = torch.tensor(1.0, requires_grad=True)
+b = torch.tensor(0.0, requires_grad=True)
+optimizer = torch.optim.SGD([w, b], lr=0.1)
 
-~~~math
-grad_t = grad_{t-1} + \frac{\partial L_t}{\partial \theta}
-~~~
+optimizer.zero_grad(set_to_none=True)
+prediction = w * x + b
+loss = 0.5 * (prediction - target).square()
+loss.backward()
+print({
+    "prediction": prediction.item(),
+    "loss": loss.item(),
+    "w_grad": w.grad.item(),
+    "b_grad": b.grad.item(),
+})
+optimizer.step()
+print({"w": w.item(), "b": b.item()})
+```
 
-梯度累积模拟大 batch 时的平均 loss（假设每个 micro-batch 的有效样本或 token 权重相同）：
+> **代码状态：代码片段，静态审阅，未运行。**
 
-~~~math
-L_{\mathrm{micro}}^{scaled} = \frac{L_{\mathrm{micro}}}{K}
-~~~
+标量 loss 对自身的初始梯度默认是 $1$。如果反向传播的输出是向量，则需要给 `backward(gradient)` 提供外部梯度；它指定要计算哪个向量-雅可比积（vector-Jacobian product，$v^TJ$），不是要求框架显式构造完整 Jacobian。第 2.5 节会用一组数字走完这类计算。
 
-参数更新必须在不建图环境中做：
-
-~~~math
-\theta \leftarrow \theta - \eta \nabla_\theta L
-~~~
-
-叶子张量与 `.grad` 的工程口径：
-
-1. 模型参数通常是 leaf tensor，`backward()` 后梯度累积到参数的 `.grad`。
-2. 中间 tensor 默认不保留 `.grad`，需要调试时用 `retain_grad()` 或 hook。
-3. `detach()` 切断某个 tensor 和当前计算图的连接。
-4. `no_grad()` / `inference_mode()` 让一段代码不记录新的 autograd 图。
-5. `retain_graph=True` 不是普通训练的默认解法，通常应该重新 forward 或重构 loss。
-
-这里有一个重要区分：Autograd 计算的是局部导数的链式组合，优化器才负责读取梯度并改变参数。`loss.backward()` 不会自动更新权重；`optimizer.step()` 也不是“再反向一次”，而是在当前 `.grad` 状态上执行更新。把这两个阶段混在一起，是排查“梯度有值但模型不变”时最常见的概念错误。
-
-先用一条两步计算链把局部导数乘起来。取 $x=2$，令 $h=x^2$、$z=3h$：前向得到 $h=4$、$z=12$；反向时，局部导数分别是 $\partial z/\partial h=3$ 和 $\partial h/\partial x=2x=4$，所以 $\partial z/\partial x=3\times4=12$。每个算子只需提供自己的局部导数，Autograd 就能沿图把它们组合起来。下一节的 `backward()` 小例子会复用同一计算链。
+普通训练中，模型参数是叶子张量，`backward()` 把梯度累积到它们的 `.grad`；中间 tensor 默认不保留 `.grad`。累积、`detach()`、梯度模式和计算图生命周期不是同一个操作，后面分别讲清：第 2.2–2.4 节看图和叶子，第 2.6 节看梯度累积，第 2.7–2.9 节看截断、关图和原地修改。
 
 ## 2.2 动态计算图：前向时构建，反向后释放
 
@@ -122,24 +112,29 @@ PyTorch 使用动态计算图，也常被称为 define-by-run。意思是：代�
 
 前向操作只有在梯度模式开启且有输入需要梯度时才会进入反向图；每次迭代都会根据本次实际运行路径重新建立图。见 [PyTorch 2.15 Autograd mechanics](https://docs.pytorch.org/docs/2.15/notes/autograd.html)。
 
-示例：
+回到上一节的线性模型。每次前向都会把乘法、加法和误差计算连成一张图；`loss.grad_fn` 可以看到 loss 是由哪个反向操作产生的，随后反向会把梯度送回 `w` 和 `b`：
 
 ```python
 import torch
 
-x = torch.tensor(2.0, requires_grad=True)
-y = x * x + 3 * x + 1
+x = torch.tensor(2.0)
+target = torch.tensor(5.0)
+w = torch.tensor(1.0, requires_grad=True)
+b = torch.tensor(0.0, requires_grad=True)
+prediction = w * x + b
+loss = 0.5 * (prediction - target).square()
 
-print(y)          # tensor(11., grad_fn=<AddBackward0>)
-print(y.grad_fn)  # 记录 y 是由什么反向函数产生的
+print(loss)          # tensor(4.5000, grad_fn=<MulBackward0>)
+print(loss.grad_fn)  # 记录 loss 由什么反向函数产生
 
-y.backward()
-print(x.grad)     # tensor(7.)，因为 dy/dx = 2x + 3 = 7
+loss.backward()
+print(w.grad)  # tensor(-6.)
+print(b.grad)  # tensor(-3.)
 ```
 
 > **代码状态：代码片段，静态审阅，未运行。**
 
-这里 `x` 是需要梯度的输入，`y` 是由一系列计算得到的结果。因为 `x.requires_grad=True`，所以 `x * x`、`3 * x`、加法这些操作会被 autograd 记录下来。
+这里输入 `x` 和目标 `target` 是常量，`w`、`b` 是需要训练的叶子张量。只要梯度模式开启且可求导操作的输入中有需要梯度的张量，相关操作就会被 Autograd 记录；`loss` 因而带有 `grad_fn`，反向后梯度落到 `w.grad` 和 `b.grad`。这就是前向图与上一节数值轨迹的一一对应。
 
 动态计算图的特点是：
 
@@ -197,18 +192,24 @@ y.backward()
 
 ## 2.3 requires_grad 决定是否跟踪梯度
 
-`requires_grad` 表示这个 tensor 是否需要参与梯度计算。
+在第 2.1 节的训练例子里，输入 `x` 和目标 `target` 是已知数据，模型参数 `w`、`b` 才是要训练的对象。给参数设置 `requires_grad=True` 后，Autograd 会记录依赖它们的可微运算；这样 loss 才能把梯度传回参数。
 
 ```python
-x = torch.randn(3, requires_grad=True)
-w = torch.randn(3, requires_grad=True)
+import torch
 
-y = (x * w).sum()
-print(y.requires_grad)  # True
+x = torch.tensor(2.0)
+target = torch.tensor(5.0)
+w = torch.tensor(1.0, requires_grad=True)
+b = torch.tensor(0.0, requires_grad=True)
 
-y.backward()
-print(x.grad)
-print(w.grad)
+prediction = w * x + b
+loss = 0.5 * (prediction - target).square()
+print(x.requires_grad, target.requires_grad)  # False False
+print(w.requires_grad, b.requires_grad)       # True True
+print(loss.requires_grad)                     # True
+
+loss.backward()
+print(w.grad, b.grad)  # tensor(-6.), tensor(-3.)
 ```
 
 > **代码状态：代码片段，静态审阅，未运行。**
@@ -250,7 +251,7 @@ for param in model.backbone.parameters():
 
 ## 2.4 叶子张量、非叶子张量和 .grad
 
-理解 `.grad` 时，必须理解叶子张量。
+沿用线性模型例子：`w` 和 `b` 是直接创建的训练参数，属于叶子张量；`prediction` 和 `loss` 是运算结果，属于非叶子张量。理解这一区别，就能看懂为什么 `backward()` 后参数有 `.grad`，而中间结果默认没有。
 
 简单说：
 
@@ -259,21 +260,24 @@ for param in model.backbone.parameters():
 3. 由计算产生的中间结果通常是非叶子张量。
 4. 默认只有叶子张量的 `.grad` 会在 `backward()` 后被保留下来。
 
-示例：
+用同一条计算链确认：
 
 ```python
-x = torch.tensor(2.0, requires_grad=True)
-y = x * 3
-z = y * y
+import torch
 
-print(x.is_leaf)  # True
-print(y.is_leaf)  # False
-print(z.is_leaf)  # False
+x = torch.tensor(2.0)
+w = torch.tensor(1.0, requires_grad=True)
+b = torch.tensor(0.0, requires_grad=True)
+prediction = w * x + b
+loss = 0.5 * (prediction - 5.0).square()
 
-z.backward()
+print(w.is_leaf, b.is_leaf)             # True True
+print(prediction.is_leaf, loss.is_leaf) # False False
 
-print(x.grad)  # 有值
-print(y.grad)  # 默认是 None，并可能出现 warning
+loss.backward()
+
+print(w.grad, b.grad)              # 有值
+print(prediction.grad)             # 默认是 None，并可能出现 warning
 ```
 
 > **代码状态：代码片段，静态审阅，未运行。**
@@ -283,14 +287,18 @@ print(y.grad)  # 默认是 None，并可能出现 warning
 如果确实想观察某个中间 tensor 的梯度，可以使用 `retain_grad()`：
 
 ```python
-x = torch.tensor(2.0, requires_grad=True)
-y = x * 3
-y.retain_grad()
-z = y * y
+import torch
 
-z.backward()
+x = torch.tensor(2.0)
+w = torch.tensor(1.0, requires_grad=True)
+b = torch.tensor(0.0, requires_grad=True)
+prediction = w * x + b
+prediction.retain_grad()
+loss = 0.5 * (prediction - 5.0).square()
 
-print(y.grad)
+loss.backward()
+
+print(prediction.grad)  # tensor(-3.)
 ```
 
 > **代码状态：代码片段，静态审阅，未运行。**
@@ -301,84 +309,76 @@ print(y.grad)
 
 ## 2.5 backward 做了什么
 
-`loss.backward()` 的本质是从 loss 对自己梯度为 1 开始，沿计算图反向应用链式法则。
+回到第 2.1 节那次线性模型训练：前向得到 `loss=4.5`，手算得到 `w` 的梯度是 `-6`、`b` 的梯度是 `-3`。`loss.backward()` 做的就是沿刚才执行过的乘法、加法和损失计算反向传递这些局部影响，并把结果累积到叶子参数的 `.grad`。它不更新 `w`、`b`，参数变化要等优化器的 `step()`。
 
-以标量函数为例：
-
-~~~math
-y=x^2,
-\qquad z=3y
-~~~
-
-那么：
-
-~~~math
-\frac{\partial z}{\partial x}
-=\frac{\partial z}{\partial y}\frac{\partial y}{\partial x}
-=3\cdot 2x
-~~~
-
-对应代码：
-
-```python
-x = torch.tensor(2.0, requires_grad=True)
-y = x * x
-z = 3 * y
-
-z.backward()
-print(x.grad)  # tensor(12.)
-```
-
-> **代码状态：代码片段，静态审阅，未运行。**
-
-当 $x=2$ 时，前向中间值是 $y=4$、$z=12$；反向先算 $\partial z/\partial y=3$，再算 $\partial y/\partial x=2x=4$，最后相乘得到 $\partial z/\partial x=12$。这正是计算图上从右向左传递梯度的过程。
-
-如果输出不是标量，就不能直接 `backward()`，除非提供外部梯度：
-
-```python
-x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
-y = x * x
-v = torch.tensor([1.0, 2.0, 3.0])
-
-# y.backward()  # RuntimeError: grad can be implicitly created only for scalar outputs
-y.backward(v)
-
-print(x.grad)  # tensor([2., 8., 18.])
-```
-
-> **代码状态：已验证（2026-11-09；Python 3.12.9、PyTorch 2.12.0+cpu；CPU）。**
-
-这里 $y=[1,4,9]$，逐元素 Jacobian 的对角线是 $[2,4,6]$。外部梯度 $v=[1,2,3]$ 指定要计算哪一个向量-雅可比积，因此结果逐项为 $[1\times2,2\times4,3\times6]=[2,8,18]$。提供外部梯度是在选择计算目标，不是在修改前向输出。
-
-为什么标量 loss 可以不传 gradient？因为默认是：
+标量 loss 可以直接调用 `backward()`，因为 PyTorch 默认从“loss 对自身的梯度为 1”开始：
 
 ~~~math
 \frac{\partial L}{\partial L}=1
 ~~~
 
-而向量输出需要告诉 autograd 你想计算哪个向量-雅可比积。PyTorch 的反向传播不是默认显式构造完整 Jacobian，而是高效计算 vector-Jacobian product。这一点在大模型里很重要，因为完整 Jacobian 可能大到不可接受。
+因此第 2.1.1 节的 `loss.backward()` 不需要额外参数。`backward()` 根据前向时创建的图完成求导；`optimizer.step()` 再读取 `.grad` 执行更新。可以把两者理解为“算出本轮改动方向”和“应用本轮改动”，不要把它们混成一个操作。
 
-`backward()` 会把得到的梯度累积到叶子张量的 `.grad`，非标量输出则需提供与输出匹配的外部梯度。见 [PyTorch 2.15 `autograd.backward` 文档](https://docs.pytorch.org/docs/2.15/generated/torch.autograd.backward.html)。
-
-## 2.6 梯度会累积，不会自动清零
-
-PyTorch 的梯度默认是累积的。
+如果反向传播的起点不是标量，而是一个向量，就要说明每个输出收到多少上游梯度。比如 `y=x.square()` 产生三个输出，向量 `upstream` 给出这三个输出各自的权重：
 
 ```python
-x = torch.tensor(1.0, requires_grad=True)
+import torch
 
-y = x * 2
-y.backward()
-print(x.grad)  # tensor(2.)
+x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
+y = x.square()
+upstream = torch.tensor([1.0, 2.0, 3.0])
 
-y = x * 3
-y.backward()
-print(x.grad)  # tensor(5.)，不是 tensor(3.)
+weighted_total = (y * upstream).sum()
+weighted_total.backward()
+print(x.grad)  # tensor([ 2.,  8., 18.])
 ```
 
 > **代码状态：代码片段，静态审阅，未运行。**
 
-这就是训练循环里每一步都要清梯度的原因：
+把三个加权输出相加得到标量，再对它求导，结果等价于直接把 `upstream` 传给 `y.backward(upstream)`。也就是说，上游梯度说明每个输出对后续目标贡献多大；它不是用来修改前向输出的数值。
+
+```python
+import torch
+
+x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
+y = x.square()
+upstream = torch.tensor([1.0, 2.0, 3.0])
+y.backward(upstream)
+print(x.grad)  # tensor([ 2.,  8., 18.])
+```
+
+> **代码状态：代码片段，静态审阅，未运行。**
+
+本例中 $y=[1,4,9]$，对各输入的局部导数是 $[2,4,6]$；逐项乘上上游梯度 $[1,2,3]$，得到 $[2,8,18]$。PyTorch 通常不显式构造完整 Jacobian，而是直接计算这个向量-雅可比积（vector-Jacobian product，$v^TJ$）。
+
+`backward()` 会把得到的梯度累积到叶子张量的 `.grad`；标量输出可以省略上游梯度，非标量输出需要提供形状匹配的梯度。见 [PyTorch 2.15 `Tensor.backward` 文档](https://docs.pytorch.org/docs/2.15/generated/torch.Tensor.backward.html)。
+
+## 2.6 梯度会累积，不会自动清零
+
+回到第 2.1 节的 `w`、`b`：第一次 `loss.backward()` 后，`.grad` 分别是 `-6` 和 `-3`。如果还没清零就对下一个样本反向，第二个样本贡献的梯度会加到第一次的结果上。这样既可能是忘记清理造成的 bug，也可以是主动把多个 micro-batch 的梯度合起来；关键是先决定自己要算“和”还是“平均”。
+
+先用两个样本看累积。两次反向都使用当前相同的参数，第二个样本的梯度会直接加到第一次的结果上：
+
+```python
+import torch
+
+w = torch.tensor(1.0, requires_grad=True)
+b = torch.tensor(0.0, requires_grad=True)
+
+input1, target1 = torch.tensor(2.0), torch.tensor(5.0)
+loss1 = 0.5 * (w * input1 + b - target1).square()
+loss1.backward()
+print(w.grad, b.grad)  # tensor(-6.), tensor(-3.)
+
+input2, target2 = torch.tensor(1.0), torch.tensor(2.0)
+loss2 = 0.5 * (w * input2 + b - target2).square()
+loss2.backward()
+print(w.grad, b.grad)  # tensor(-7.), tensor(-4.)，两次贡献相加
+```
+
+> **代码状态：代码片段，静态审阅，未运行。**
+
+这就是训练循环里要明确清梯度时机的原因：
 
 ```python
 for batch in dataloader:
@@ -393,7 +393,7 @@ for batch in dataloader:
 
 > **代码状态：代码片段，静态审阅，未运行。**
 
-如果忘记 `zero_grad()`，梯度会把多个 step 的结果加在一起，训练会变得不可控。
+如果训练循环忘记 `zero_grad()`，下一批的梯度就会叠加到上一批的梯度上，再一起用于更新参数；这变成了非预期的累积，可能改变更新方向和幅度。
 
 但梯度累积也可以被主动利用。比如显存只能放下小 batch，但想模拟大 batch：
 

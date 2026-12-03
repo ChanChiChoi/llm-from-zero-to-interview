@@ -1,1386 +1,379 @@
 # 第 46 章 推理故障定位：TTFT、TPOT、吞吐下降和错误率上升
 
-上一章讲了训练故障定位。本章讲推理故障定位。
+上一章讨论训练作业发生异常时怎样找到最早停滞的阶段。本章转到在线推理：用户报告“变慢、失败、回复中断或回答变差”时，如何把现象缩小到可验证的原因。
 
-推理服务是在线系统，用户直接感知延迟、失败和质量变化。训练任务可以排队和重试，线上推理不行。推理故障定位的关键，是把端到端请求拆成阶段，并结合模型、runtime、路由、缓存、GPU、KV cache、网络和业务流量一起分析。
+诊断主线是：先确认受影响的请求和指标边界，再切分影响范围，沿请求阶段连接服务端与客户端证据，提出可证伪的原因假设，最后用受控验证和可回退的缓解措施闭环。TTFT、TPOT、吞吐或 KV cache 使用率都是症状信号；单项指标不能独立证明根因。
 
-先记住一句话：
+本章谈的是故障定位，不提供适用于所有模型、runtime 和硬件的固定阈值。第27—34章已介绍服务运行时、调度、缓存、路由、扩缩容和发布；第43章定义 RAG/Agent 平台中的知识、工具与 trace；第44章说明跨服务可观测性；第47章处理 SLO 与值班。本章将这些知识用于推理事故诊断。
 
-> 推理故障定位不要只看 QPS 和 GPU 利用率，而要按 gateway、router、queue、prefill、decode、streaming、cache、runtime 和下游依赖逐段拆解。
+## 46.0 本章范围与测量边界
 
-## 46.0 本讲范围与资料
+推理请求从用户发出到看到结果，中间会经过客户端、网关、鉴权、预处理、路由、缓存、准入控制、调度器、模型执行、流式传输和可能的下游工具。端到端延迟变差只能说明用户等待更久，不能直接说明模型计算变慢。
 
-本章按通用大模型推理平台故障定位抽象来写，不绑定 vLLM、SGLang、TensorRT-LLM、TGI、Triton Inference Server、Kubernetes、某个云厂商网关或具体 GPU 型号。资料校准时，主要参考 vLLM production metrics 对 TTFT、TPOT、queue、prefill、decode、KV cache、prefix cache 和调度状态的指标口径，参考 Triton Inference Server metrics 对 request、failure、pending、queue、compute 和 first response 的服务端指标拆分，参考 OpenTelemetry trace / span 对跨服务阶段拆解的通用模型，并结合前文推理平台、runtime 选型、Prefill / Decode / KV 资源画像、可观测性和发布治理章节中的 trace、版本、SLO、回滚和成本约束。
+“TTFT”“首响应”“首 token”“TPOT”“ITL”“队列时间”等术语会因采集点和工具而异。vLLM 当前文档分别定义基准客户端侧和 engine/server 侧的测量；Triton 则提供自己的请求、pending、queue、backend compute 和 first-response 指标。对照不同工具的结果时，应先比较起止事件与公式，再比较字段名。可以参考 [vLLM V1 指标说明](https://docs.vllm.ai/en/latest/design/metrics/)、[vLLM 基准延迟口径](https://docs.vllm.ai/en/latest/benchmarking/cli/) 和 [Triton 指标说明](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/metrics.html)，并以实际部署的版本、配置和采集代码为准。
 
-本章重点包括：
+排障还要区分三类问题：
 
-1. 把 TTFT、TPOT、p99、吞吐下降、错误率、timeout、KV cache、模型加载、streaming、cache、route、tool 和质量异常统一成推理故障样本。
-2. 补齐端到端延迟拆分、TTFT、TPOT、尾延迟、token 吞吐、错误分类、timeout stage、KV 压力、stream abort、cache hit、tool failure 和质量漂移公式。
-3. 增加一个 0 依赖 Python demo，用 toy inference incident cases 检查推理故障定位是否有完整请求 trace、版本 diff、容量证据和应急动作。
+- **服务运行问题**：延迟、拒绝、超时、加载失败、实例不可用或流式连接异常。
+- **工作负载变化**：请求长度、模态、并发、到达方式、缓存状态或租户构成变化。
+- **生成质量问题**：模型、prompt、检索结果、工具、策略或评估数据变化导致结果不符合预期。
 
-## 46.1 推理故障的常见类型
+这几类问题可能同时发生。例如新模型既可能改变生成质量，也可能改变输出长度和 decode 时间。诊断记录应保留事实与假设的区别。
 
-推理故障常见包括：
+## 46.1 先定义请求与工作负载
 
-1. TTFT 升高。
-2. TPOT 升高。
-3. p99 延迟升高。
-4. 吞吐下降。
-5. 错误率上升。
-6. 超时率上升。
-7. OOM。
-8. KV cache 不足。
-9. 模型加载失败。
-10. streaming 中断。
-11. 路由异常。
-12. cache 命中率下降。
-13. 工具调用失败。
-14. 质量或安全指标异常。
+开始比较前，先说清“哪一类请求”。下表列出常用维度。采集范围应服务于诊断目标，并遵守隐私、访问权限和基数管理要求。
 
-推理故障不仅是系统故障，也可能是模型版本、prompt、路由或数据依赖变化导致。
+| 维度 | 需要确认的内容 | 为什么影响比较 |
+| --- | --- | --- |
+| 模型与接口 | model、模型修订、endpoint、请求协议 | 不同模型或接口可能走不同 runtime、模板和策略 |
+| 输入 | token 数、上下文长度、消息数、文本/图像/音频等模态 | 预处理和 prefill 工作量会随输入改变 |
+| 输出 | 实际输出 token 数、最大生成长度、停止原因 | 输出长度影响请求完成时间和输出 token 吞吐 |
+| 流量 | 并发、到达速率、突发形态、请求排队策略 | 同一平均速率可形成不同的瞬时竞争 |
+| 服务行为 | streaming、非 streaming、采样参数、工具调用 | 首包和完成时间的用户含义不同 |
+| 状态 | 实例冷/热、prefix cache 命中、部署阶段 | 预热或缓存复用可能改变延迟与吞吐 |
+| 调用方 | 区域、租户、SDK/代理版本、网络路径 | 有些问题只影响特定边缘路径或隔离池 |
 
-一个推理故障样本可以写成：
+请求数不是统一的工作量单位。Triton 文档区分 request count、inference count 和 execution count；启用 batching 后，这些数值可能不同。语言模型平台还要查看 input tokens/s 和 output tokens/s。比较两个时间窗口时，应同时观察请求数量、输入/输出长度分布、并发和缓存状态，避免“QPS 相同”掩盖工作负载已经变重。
 
-$$
-I_i=(q_i,s_i,t_i,k_i,m_i,r_i,c_i,e_i,u_i,d_i,p_i,z_i)
-$$
+如果质量变化是用户报告的症状，应准备一组经过权限审查的代表样本，标出期望行为、模型/提示/检索/工具版本及评估口径。不要为了诊断把任意用户 prompt 广泛复制到日志或工单中。
 
-其中 `q_i` 是请求与 token 画像，`s_i` 是影响范围切片，`t_i` 是阶段 trace，`k_i` 是 KV cache 证据，`m_i` 是模型和 runtime 证据，`r_i` 是路由证据，`c_i` 是 cache 证据，`e_i` 是错误和 timeout 证据，`u_i` 是下游工具证据，`d_i` 是发布 / 配置 diff，`p_i` 是应急动作，`z_i` 是根因和复盘结论。
+## 46.2 确认影响范围和对照基线
 
-推理故障证据覆盖率：
+先回答几件事：问题何时开始？哪些模型、区域、实例、租户或 endpoint 受影响？是所有请求、长输入、特定模态、streaming，还是某个新版本？故障是持续、周期性，还是只在流量高峰出现？
 
-$$
-C_{\mathrm{infer\_fault}}=\frac{1}{N}\sum_{i=1}^{N}I(q_i,s_i,t_i,k_i,m_i,r_i,c_i,e_i,u_i,d_i,p_i,z_i\ \mathrm{present})
-$$
+随后选择可比较的切片：
 
-## 46.2 推理请求链路回顾
+1. 选定相同服务、模型能力和请求类型。
+2. 对照异常前后的输入/输出长度、并发、缓存状态与调用方区域。
+3. 标出发布、扩缩容、路由策略、依赖、配置或流量变化的时间。
+4. 比较成功率、排队/阶段延迟分布和有效吞吐，而非只看聚合平均值。
+5. 记录数据窗口、样本量、采样方式和缺失字段。
 
-一次典型推理请求链路：
+p99 表示特定时间窗口和请求群体的高分位延迟。它不是单请求的根因，也不能自动说明有多少请求受影响。样本量太小、流量组成变化或多实例数据合并方式不一致，都可能让分位数难以解释。先确认分布的分母和边界，再判断变化是否真实。
 
-```text
-Client
-  -> API Gateway
-  -> Auth / Rate Limit
-  -> Safety Input Check
-  -> Model Router
-  -> Cache Layer
-  -> Admission Controller
-  -> Runtime Queue
-  -> Prefill
-  -> Decode
-  -> Safety Output Check
-  -> Streaming Response
-```
+建立基线时，不要为了得到“正常值”而混入不同模型、不同版本或不同缓存状态的请求。若找不到真正相同的对照组，明确记录差异，并把结论限定在已有证据范围内。
 
-故障定位时，要先判断问题发生在哪一段。
+## 46.3 把请求生命周期拆成可关联阶段
 
-端到端慢，不代表模型慢。
+一个通用在线路径可以写成：
 
-可能是网关排队、路由异常、cache miss、runtime queue 堆积、prefill 变长、decode 变慢或客户端接收慢。
+客户端发送
+→ 网关接收与协议解析
+→ 身份校验和限流
+→ 输入处理（模板、tokenizer、多模态预处理）
+→ 模型/实例路由
+→ prefix 或结果缓存查询
+→ 准入和调度排队
+→ prefill
+→ decode
+→ 结果后处理
+→ 网络传输和客户端消费
+→ 可选的检索、工具或安全检查
 
-端到端延迟可以拆成：
+这是帮助定位的阶段图，不是每个系统都严格按此顺序执行。某些阶段会并行或重叠；异步传输、流式发送和模型执行也不一定能通过简单相加还原端到端时间。trace 中的 span 时间可以重叠，缺少 span 也不代表这段工作耗时为零。
 
-$$
-T_{\mathrm{e2e}}=T_{\mathrm{gw}}+T_{\mathrm{auth}}+T_{\mathrm{router}}+T_{\mathrm{cache}}+T_{\mathrm{queue}}+T_{\mathrm{tok}}+T_{\mathrm{prefill}}+T_{\mathrm{decode}}+T_{\mathrm{stream}}+T_{\mathrm{safety}}+T_{\mathrm{down}}
-$$
+可观测信号的角色不同：
 
-故障定位时，至少要能把一次慢请求的每个阶段挂到同一个 trace id 上。
+| 信号 | 更适合回答的问题 | 诊断限制 |
+| --- | --- | --- |
+| 请求级延迟直方图 | 哪类请求的延迟分布变了 | 聚合指标不指出慢在哪个阶段 |
+| 服务状态指标 | 正在运行、等待、拒绝或缓存压力是否变化 | 关联性不能单独证明因果 |
+| 结构化日志 | 某次失败的原因、异常和组件上下文 | 日志可能被采样、截断或泄漏敏感内容 |
+| trace/span | 一次请求经过哪些阶段及其相对耗时 | 采样和埋点缺失会影响代表性 |
+| 发布/调度事件 | 哪些版本和资源变更与时间线重叠 | 时间先后关系还需要验证 |
 
-## 46.3 先看故障范围
+vLLM 当前 V1 文档提供请求级延迟以及运行/等待请求、KV 使用、拒绝、prefill/decode 等例子；文档把服务器状态看作解释请求级表现的辅助信号。Triton 的 pending 计数在 Triton core 收到请求后开始，到 backend model instance 开始执行前结束；其“pending”可能来自多个调度环节，且不包括前置 HTTP/gRPC frontend 尚未交给 Triton core 的时间。诊断时要按产品语义解释，不能把同名字段直接拼成一张跨产品通用图。
 
-排查第一步是确定影响范围。
+为关联信号，使用经过设计的 request ID、trace ID、span ID、模型/运行版本和 deployment event。高维的 prompt 内容、用户标识或完整请求 ID 通常不适合作为 metric 标签；细节应放在有权限控制和保留策略的日志或追踪系统中。
 
-要问：
+## 46.4 TTFT 与首响应时间升高
 
-1. 是所有模型还是某个模型？
-2. 是所有租户还是某个租户？
-3. 是所有地域还是某个集群？
-4. 是所有请求还是长上下文请求？
-5. 是 streaming 还是 non-streaming？
-6. 是新版本还是旧版本？
-7. 是某个 runtime 类型还是全部 runtime？
-8. 是高峰期才发生还是持续发生？
+TTFT 通常用于描述请求开始后，用户何时收到第一个流式输出。但“开始”和“第一个输出”的边界必须具体说明。vLLM 基准文档将客户端 TTFT 定义为从发送请求到收到首个流式输出；它也说明服务端 queue time 与 server TTFT 的起点不同，客户端测量还包含前端和网络等开销。Triton 的 first-response histogram 是其服务端请求到首响应时间指标，启用方式和成熟度也与 vLLM 指标不同。
 
-范围判断能快速缩小根因。
+发现 TTFT 升高后，可按下面顺序排查：
 
-如果只有某个模型版本出问题，优先看模型、runtime 配置和路由。
+1. **确认用户侧现象。** 检查客户端计时从何时开始、收到的是 token、chunk 还是协议首响应；确认 SDK、代理是否有缓冲。
+2. **按输入切片。** 比较短/长上下文、不同模态和不同模板请求。输入分布变化可能增加预处理或 prefill 工作。
+3. **看实例状态。** 区分冷启动、模型正在加载、刚扩出的实例和稳态实例；确认请求是否打到预期模型与区域。
+4. **分离等待与执行。** 检查准入、scheduler queue、prefill 或服务端首次输出阶段指标。若服务端队列上升，应继续查看并发、等待请求、拒绝和资源变化。
+5. **检查缓存与路由。** 对照 prefix cache 命中、路由决定和 fallback；缓存 miss 只能作为待验证因素，不能直接判定根因。
+6. **检查前后端边界。** 将客户端时间与 server queue/server TTFT、网关和网络证据对齐。端到端与服务端时间差扩大时，应把输入处理、模板、多模态预处理、网络传输等纳入调查。
+7. **检查首次输出策略。** 确认 safety、输出缓冲和 flush 策略是否在首个 chunk 前等待全部内容。
 
-如果全平台都慢，优先看集群、网关、存储、网络或流量突增。
+长输入与 prefill 相关，但它并不意味着每次 TTFT 增加都由 prefill 引起。若 queue time 上升、prefill 无变化，优先验证调度压力、前置处理或实例状态。若各服务端阶段稳定而客户端 TTFT 恶化，调查代理、网络和客户端消费边界。
 
-范围切片覆盖率：
+## 46.5 TPOT、ITL 与 decode 变慢
 
-$$
-C_{\mathrm{scope}}=\frac{N_{\mathrm{slice\ fields}}}{N_{\mathrm{required\ slice\ fields}}}
-$$
+TPOT（time per output token）通常是“首 token 之后，平均每个输出 token 花费的时间”。vLLM 当前文档以每个请求计算：
 
-必要切片至少包括 model、tenant、region、endpoint、runtime、streaming、input length bucket、output length bucket 和 release version。
+\[
+\mathrm{TPOT} =
+\frac{\mathrm{端到端延迟}-\mathrm{TTFT}}
+{\mathrm{输出 token 数}-1}
+\]
 
-## 46.4 TTFT 升高怎么排查
+而 ITL（inter-token latency）按相邻流式输出事件之间的时间记录。两者的统计对象不同：TPOT 是每个请求一个平均值，再跨请求聚合；ITL 是每个输出间隔一个观测值。若一个流式事件包含多个 token，它们就不再相等。短输出请求、输出分块方式、采样权重和 benchmark 的过滤规则也会造成差异。具体定义见 [vLLM 延迟指标说明](https://docs.vllm.ai/en/latest/benchmarking/cli/)。
 
-TTFT 是从请求进入到第一个 token 返回的时间。
+文档给出的示例能说明差别：基准观察到两个各 40 ms 的输出间隔，其中一个流式输出携带三个 token；若请求首 token 后剩余生成用时 80 ms、共输出 4 个后续 token，则 TPOT 是 20 ms/token，ITL 样本仍是 40 ms。一个度量按 token 平均，另一个度量按流式输出事件间隔计数。
 
-TTFT 升高可能来自：
+调查 decode 慢时：
 
-1. 网关排队。
-2. 鉴权或限流服务慢。
-3. Router 慢。
-4. Cache 查询慢或 miss。
-5. runtime queue 等待。
-6. prefill 输入变长。
-7. tokenizer 慢。
-8. KV cache 分配慢。
-9. 模型实例冷启动。
-10. safety input check 慢。
+- 先确认当前面板展示的是请求级 TPOT、流式 ITL，还是客户端 chunk 间隔。
+- 比较实际输出 token 长度、并发序列数、批次组成和流式输出分块方式。
+- 对照 runtime/model 版本、采样参数、量化、并行策略和硬件分配。
+- 查看调度和 KV 相关信号，并与同一时间段的资源与队列变化对齐。
+- 检查网络缓冲和客户端读取；客户端停读可能造成表观间隔变大或发送背压。
+- 使用同一负载和边界做受控重放，确认变化是否在服务端 decode 阶段复现。
 
-排查指标：
+GPU 利用率高可能与 decode 负载相符，但它也可能来自其他工作、采样方式或监控范围。GPU 利用率低同样不能单独说明模型闲置；请求可能在队列、CPU、数据搬运、网络或不同设备上等待。
 
-1. gateway latency。
-2. router latency。
-3. queue wait time。
-4. prefill latency。
-5. input token length。
-6. active requests。
-7. KV cache usage。
-8. cold start count。
+## 46.6 尾延迟与分布变化
 
-TTFT 是前半段链路的综合指标，必须拆阶段看。
+延迟排查要比较分布，而不是只盯住一个平均数。p50/p90/p99 可以描述同一群体在指定窗口内的分布位置，但应确认：
 
-TTFT 可以写成：
+- 指标从客户端还是服务端计时；
+- 聚合的是请求完成时间、首输出时间还是流式间隔；
+- 成功请求是否排除了超时和取消；
+- 直方图 bucket、实例集合和统计窗口是否一致；
+- 当前窗口是否有足够样本，是否混合了不同长度或模态的请求。
 
-$$
-T_{\mathrm{TTFT}}=T_{\mathrm{gw}}+T_{\mathrm{auth}}+T_{\mathrm{router}}+T_{\mathrm{cache}}+T_{\mathrm{queue}}+T_{\mathrm{tok}}+T_{\mathrm{prefill}}+T_{\mathrm{first\_decode}}+T_{\mathrm{first\_flush}}
-$$
+当 p99 上升而 p50 稳定时，先按请求长度、模型版本、实例、区域和并发分层。若慢请求集中在长上下文，可继续看输入处理、prefill 和 KV/队列证据；若集中在少数实例，可查看实例版本、硬件、冷启动和资源争用；若所有切片都慢，则调查共享依赖、流量突增或全局发布变化。
 
-如果 `T_TTFT` 升高，但 `T_prefill` 没变，根因更可能在 gateway、router、cache、queue、cold start 或 safety input check。
+trace 可以帮助解释被采到的慢请求，但不能代替分布统计。若追踪采用采样，应检查慢请求是否更容易或更不容易被采到。不要从一个特别慢的 trace 推断所有请求的体验，也不要把跨请求的 p99 直接归因于某个 span。
 
-## 46.5 TPOT 升高怎么排查
+## 46.7 吞吐下降与有效吞吐
 
-TPOT 是每生成一个输出 token 的平均耗时。
+常见吞吐口径包括：
 
-TPOT 升高通常与 decode 阶段有关。
+- **请求吞吐**：单位时间完成的请求数。
+- **输入 token 吞吐**：单位时间处理的 prompt token 数。
+- **输出 token 吞吐**：单位时间生成的 token 数。
+- **成功吞吐**：单位时间成功完成的请求或 token 数。
+- **业务有效吞吐（goodput）**：满足服务定义的成功条件、质量或延迟目标的工作量。
 
-可能原因：
+Goodput 需要由具体服务写明“合格”条件；例如可能排除被拒绝、超时或不满足质量要求的结果。它不是一个可不加定义地套用的通用字段。
 
-1. decode batch 过大。
-2. KV cache 访问变慢。
-3. 显存带宽瓶颈。
-4. GPU 负载过高。
-5. batch 中长序列过多。
-6. continuous batching 策略变化。
-7. 量化或 runtime 版本变化。
-8. streaming flush 策略变化。
-9. sampling 参数变化。
+吞吐下降可由多种变化造成：到达流量减少、实例容量减少、错误/拒绝增加、请求长度变长、批处理效率改变、缓存状态变冷、输出长度增加、下游依赖变慢或服务主动限流。应按顺序核对：
 
-排查指标：
+1. 到达率和完成率是否变化，是否有请求仍在队列或尚未完成。
+2. 请求长度和生成长度是否变化。QPS 不变时，token/s 仍可能变化。
+3. 成功、拒绝、超时和取消的分母是否一致。
+4. 并发、批次、运行实例和调度状态是否变化。
+5. prefix/result cache 的状态是否与基线一致。
+6. 输出质量或截断策略是否改变了生成长度。
+7. 客户端是否受并发上限、连接池或重试策略约束。
 
-1. decode latency。
-2. output tokens/s。
-3. active sequences。
-4. batch size。
-5. batch token count。
-6. KV cache usage。
-7. GPU memory bandwidth 相关指标。
-8. runtime version。
+vLLM 基准文档分别报告 request throughput、output token throughput 和 total token throughput，并提醒重复运行可能复用 prefix cache、抬高结果。基准压测若不控制数据、请求分布、到达模式、缓存预热和服务端版本，不能直接代表线上容量，也不能据此把某个吞吐数字解释为系统的固定能力。
 
-TPOT 高，用户会感到输出一顿一顿。
+## 46.8 错误分类与 timeout 阶段
 
-TPOT 可以写成：
+错误率的分子和分母要先说清。请求可能在客户端创建前失败、被网关拒绝、被调度器丢弃、在 backend 执行中报错、已发送部分 token 后中断，或成功返回但质量不符合要求。把它们全部记成一个“5xx”会丢失关键诊断信息。
 
-$$
-T_{\mathrm{TPOT}}=\frac{T_{\mathrm{last\ token}}-T_{\mathrm{first\ token}}}{\max(1,N_{\mathrm{out}}-1)}
-$$
+建议为每个失败或未完成请求保留以下分类信息：
 
-其中 `N_out` 是输出 token 数。TTFT 高不一定 TPOT 高；前者更多受 prefill 和排队影响，后者更多受 decode、KV cache、显存带宽和调度影响。
+| 属性 | 示例 |
+| --- | --- |
+| 发生阶段 | 网关、准入、scheduler、模型 backend、流式传输、下游工具 |
+| 结果状态 | 成功、拒绝、超时、取消、backend error、连接中断 |
+| 是否开始执行 | 未排队、排队中、已开始 prefill、已开始输出 |
+| 是否已有输出 | 无输出、部分 token/chunk、完整响应 |
+| 重试信息 | 是否可重试、重试次数、幂等键或重复风险 |
+| 版本上下文 | 模型、runtime、镜像、配置、路由策略和依赖版本 |
 
-## 46.6 p99 延迟升高
+Triton 将失败原因区分为 scheduler 拒绝、core 取消、backend 失败和其他核心错误；其 pending 与 queue 指标也有明确实现边界。它们可作为分类设计的例子，但不应未经映射就当成所有 API 错误码的标准。具体定义参考 [Triton 指标文档](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/metrics.html)。
 
-p99 升高表示尾部请求变慢。
+timeout 要定位在哪一层：客户端总 deadline、网关等待、scheduler queue timeout、backend 执行 deadline、流式 idle timeout、下游工具 timeout，或连接空闲回收。若请求已经生成并返回了一部分内容，再由代理断开，这与模型 backend 直接失败不是同一故障。对可重试请求，还要检查重试是否放大流量、重复执行工具动作或进一步压高队列。
 
-常见原因：
+## 46.9 KV cache、排队、准入与抢占
 
-1. 少量超长请求混入。
-2. 某个租户突增。
-3. 长短请求混跑。
-4. 个别实例拥塞。
-5. 某个 endpoint OOM 或重启。
-6. cache 命中率下降。
-7. downstream tool 慢。
-8. 网络抖动。
-9. autoscaling 来不及。
+KV cache 是并发 decode 和上下文驻留的重要资源，但“使用率高”本身不等于故障。某些负载会稳定地高利用而不影响用户；反过来，即使平均使用率不高，某些分配、碎片、长上下文或调度策略也可能让特定请求等待或被拒绝。
 
-排查方法：
+排查时将以下信号放在同一时间线上：
 
-1. 按模型切分 p99。
-2. 按租户切分 p99。
-3. 按 endpoint 切分 p99。
-4. 按输入长度切分 p99。
-5. 按输出长度切分 p99。
-6. 查看慢请求 trace。
+- 等待请求数、队列时间和排队分布；
+- 准入拒绝、超时、preemption/swap 等事件；
+- KV cache 使用与实例分布，若实现支持则查看 block 生命周期或 eviction；
+- 输入长度、输出长度和活跃 sequence 数；
+- 并发请求组成、模型版本、缓存命中和实例扩缩事件；
+- 用户侧 TTFT/TPOT 与成功吞吐。
 
-平均延迟正常不代表系统健康，线上更要关注尾延迟。
+vLLM 当前 V1 文档列出 KV 使用、运行/等待请求、拒绝、prefill/decode 和队列时间等指标；它们是 vLLM 自身的定义。若队列和拒绝增加，同时长上下文比例变化、cache 压力或抢占事件增多，容量/调度问题是一个值得验证的假设。若 KV 使用高但请求延迟、等待与拒绝均未变，则证据不足以判定 KV 是当前事故根因。
 
-尾延迟放大系数：
+避免把单一 KV 容量公式用于所有模型和 runtime。实际可用空间受层数、KV heads、head dimension、数据类型、并行、缓存块策略、工作负载及运行时实现影响。工程上应先核对所用 runtime 的版本文档和真实实例行为，再通过受控负载验证容量判断。
 
-$$
-A_{\mathrm{tail}}=\frac{Q_{0.99}(T_{\mathrm{e2e}})}{\max(\epsilon,Q_{0.50}(T_{\mathrm{e2e}}))}
-$$
+## 46.10 模型加载、启动与预热
 
-`A_tail` 明显升高时，优先按长上下文、租户、endpoint、region、runtime instance 和 tool call 切片找尾部请求。
+新实例接流量变慢或加载失败时，将“启动”拆成可以观察的阶段：
 
-## 46.7 吞吐下降怎么排查
+1. 获取模型 artifact，并检查权限、完整性和版本引用。
+2. 读取权重、tokenizer、processor、量化和配置文件。
+3. 初始化 runtime、kernel、通信和显存池。
+4. 创建实例并完成健康/ready 检查。
+5. 执行适合该服务的预热流量，再进入正式路由。
 
-吞吐下降可能表现为 QPS 下降或 tokens/s 下降。
+这张清单是诊断分解，不代表所有平台都有同样的 loading state。对照部署事件、日志、readiness、资源分配和首批请求时间。如果 readiness 提前于真正可服务状态，用户流量可能在初始化期间进入；如果只有首批请求慢，确认冷启动和预热边界；如果加载阶段报错，应检查 artifact、配置兼容性、权限和资源，而不是调线上 TTFT 目标。
 
-要区分：
+预热测试要明确它改变了哪些状态，例如 kernel 编译缓存、prefix cache 或模型实例状态。预热后的基准和冷启动性能是不同问题，应分别记录。
 
-1. 请求数下降。
-2. input tokens/s 下降。
-3. output tokens/s 下降。
-4. 每 GPU tokens/s 下降。
-5. 有效吞吐下降但流量没变。
+## 46.11 Streaming 中断与取消
 
-可能原因：
+流式请求既可能模型正常结束，也可能被用户取消、客户端断开、代理 idle timeout 或网络异常中止。先检查协议终止事件和应用日志，再与服务端请求状态、最后发送时间、已发送 token 数和取消传播关联。
 
-1. batch 变小。
-2. queue 策略变化。
-3. GPU 利用率下降。
-4. runtime 版本退化。
-5. 模型版本变大。
-6. 输入输出长度变化。
-7. cache 命中率下降。
-8. 实例数量减少。
-9. 某些实例不健康。
+诊断问题包括：
 
-吞吐必须按 token 看，不要只看 QPS。
+- 中断前是否已有首个 chunk/token？
+- 是客户端主动停止读取，还是连接先被中间代理关闭？
+- server 是否收到取消信号，何时停止生成并释放资源？
+- 失败计数记录的是模型错误、请求取消还是连接异常？
+- 是否仅发生在长时间无输出的请求，或特定 SDK/区域？
+- 重试后是否产生重复请求或重复工具副作用？
 
-token 吞吐可以写成：
+不要把客户端连接关闭自动等同模型 backend 故障。对已发送部分响应的请求，产品可能有不同的用户体验与计费规则；指标和业务日志应使用一致且明确的状态定义。遇到用户可见内容安全或完整性问题时，保留足够的脱敏上下文用于复盘，同时遵守数据访问与保留策略。
 
-$$
-X_{\mathrm{tok}}=\frac{N_{\mathrm{in}}+N_{\mathrm{out}}}{\Delta t}
-$$
+## 46.12 缓存命中变化与基准偏差
 
-每 GPU 输出吞吐：
+这里的缓存可能指 prefix/KV cache、完整响应缓存、embedding 或检索缓存。不同缓存作用于不同阶段，命中率下降带来的现象也不同：prefix cache 变化可能影响 prefill 工作，完整响应缓存变化会影响请求是否进入模型，检索缓存变化则影响下游检索。
 
-$$
-X_{\mathrm{out/gpu}}=\frac{N_{\mathrm{out}}}{G\Delta t}
-$$
+检查缓存时，应确认：
 
-其中 `G` 是 GPU 数。请求 QPS 不变但 `X_out/gpu` 下降，通常说明输出长度、decode、KV cache、batch 或 runtime 发生变化。
+- 缓存键是否包含模型、tokenizer、模板和策略等必要版本；
+- 不同租户、权限或安全边界是否被正确隔离；
+- 过期、淘汰、容量和部署重启是否发生变化；
+- 输入共享前缀比例或请求分布是否改变；
+- 命中率统计的请求分母和缓存层级是否一致；
+- 命中是否缩短用户时间，还是只改变服务端某个阶段。
 
-## 46.8 错误率上升怎么排查
+缓存命中率是一个统计结果，不等于用户收益。若 hit 只发生在不同长度或不同请求人群中，简单对比总体延迟会混淆缓存效应与工作负载效应。使用相似请求切片，或做受控的缓存启用/关闭对照，才能判断影响方向。
 
-错误率上升先分类错误。
+vLLM 的基准文档特别提醒重复运行可能复用 prefix cache 并提高吞吐。要比较冷启动和稳态表现，应固定缓存状态、清理或重置缓存，或在结果中明确记录缓存复用。避免因“第二轮跑得快”就宣称模型代码性能改善。
 
-常见错误类型：
+## 46.13 路由、回退与模型选择异常
 
-1. 4xx 参数错误。
-2. 401/403 权限错误。
-3. 429 限流。
-4. 5xx runtime 错误。
-5. timeout。
-6. OOM。
-7. model load failed。
-8. tokenizer error。
-9. safety blocked。
-10. tool call failed。
+当只有某些请求变慢或质量变化时，核对实际走过的路由，而不只看配置文件中声明的默认模型。排查一条请求的候选集、最终模型/实例、选择原因、区域、容量状态、熔断、回退和策略版本。
 
-不同错误对应不同处理。
+重点比较：
 
-429 上升可能是限流配置或流量突增。
+- 受影响请求与正常请求的模型/实例分布；
+- primary 与 fallback 的调用比例和结果；
+- 是否有模型 capability、region 或 tenant policy 变化；
+- 路由后是否仍命中可用容量，是否转向刚扩容或冷启动实例；
+- 请求的成本、延迟和质量约束是否与选择策略相符。
 
-OOM 上升可能是上下文变长或并发过高。
+若回退让服务恢复可用，也可能使质量、延迟、token 价格或功能表现改变。把回退作为事件保留，并测量哪些用户受影响。请求级路由决策通常适合日志或 trace；将用户、请求 ID、prompt hash 等无限变化字段做 metric 标签，会使时序数量膨胀。
 
-5xx 上升可能是 runtime、模型或依赖异常。
+## 46.14 工具、RAG 与生成质量异常
 
-按类别错误率：
+端到端助手响应可能包含检索、工具、模型生成、策略检查和后处理。工具超时或检索为空会表现为回答变差，也可能延长 TTFT 或让服务端看到模型流正常但用户请求迟迟未完成。按第43章的 trace 对象，把 run、retrieval、tool call、model request、policy 和最终响应的版本与状态关联起来。
 
-$$
-R_c=\frac{N_c}{N_{\mathrm{request}}}
-$$
+需要区分：
 
-总错误率：
+- **运行失败**：请求无法开始、模型 backend 报错、依赖不可用或响应中断。
+- **流程失败**：检索未返回可用文档、工具调用参数无效、审批未完成或 fallback 未执行。
+- **质量退化**：系统正常返回，但内容不准确、不相关、不完整或违反预期。
+- **评估偏差**：离线样本、评分规则或线上流量发生变化，导致观察到的分数难以比较。
 
-$$
-R_{\mathrm{err}}=\frac{\sum_c N_c}{N_{\mathrm{request}}}
-$$
+HTTP 200 只能说明某个协议层认为请求成功，不能证明事实正确或业务任务已完成。质量问题需要有版本关联的代表样本、评估集或人工审阅作为证据；运行指标仍有助于确认生成链路是否健康。排障时记录检索索引、工具版本、prompt 和模型版本，但不要把原始敏感内容不加限制地写进 telemetry。
 
-其中 `c` 可以是 4xx、429、5xx、timeout、OOM、model load、tool failure 或 safety block。错误率上升要先分类，再决定是限流、回滚、扩容、摘除实例还是修复依赖。
+## 46.15 发布与配置变更后的回归
 
-## 46.9 Timeout 上升
+发布时间附近出现问题时，先建立事件时间线，再对照具体变化。常见变量包括模型权重、量化、tokenizer、模板、runtime/镜像、kernel、采样参数、batch/并发、路由权重、缓存键、网关超时和依赖服务版本。
 
-Timeout 可能发生在多个阶段：
+按请求切片比较旧/新版本，确保流量类型、区域、输入长度和缓存条件可比。记录灰度分配、实例数量和观察窗口；如果有回滚或对照组，确认变化是否随之消失或复现。回滚结果受缓存、流量迁移和扩缩容影响，所以要验证实际请求确实转到了目标版本。
 
-1. 网关超时。
-2. 排队超时。
-3. prefill 超时。
-4. decode 超时。
-5. streaming idle 超时。
-6. tool call 超时。
-7. safety check 超时。
+“问题发生在发布之后”是时间相关性，不是因果证明。另一方面，若版本事件与某个特定请求切片的阶段指标变化一致，它可以帮助缩小假设。最终仍需通过回放、对照流量、单变量调整或可解释的版本回滚检验。
 
-排查时要看 timeout stage。
+## 46.16 生产排障流程
 
-如果所有 timeout 都只记录成一个错误码，就很难定位。
+生产排障可以按以下顺序推进。每一步的目标是获得能支持或削弱某个假设的证据，而不是填完固定检查表。
 
-Timeout budget 应该在 trace 中记录每个阶段消耗。
+1. **保护现场。** 记录开始时间、告警、用户症状、错误样本、请求 ID/trace ID、发布和扩缩事件。避免在未保存基线前同时改多个参数。
+2. **界定影响。** 找出受影响的模型、区域、实例、调用方、请求类型和版本；比较用户成功率、延迟分布与积压。
+3. **确认测量口径。** 写明各延迟指标的起止点、成功分母、统计窗口和采样方式。标出客户端与服务端差异。
+4. **描述负载。** 比较请求数、输入/输出长度、模态、并发、到达形态和缓存状态，确认异常是否能由工作负载变化解释。
+5. **沿阶段定位。** 先看队列、预处理、prefill、decode、传输或下游依赖中哪一段与症状同变；使用请求级 trace 或日志核对聚合指标。
+6. **提出候选原因。** 每个原因写清观察事实、缺失信息、预期会看到什么，以及什么结果会推翻它。
+7. **验证一个主要假设。** 选择回放、对照流量、隔离实例、版本回滚或小范围配置变更；尽量一次只改变能解释的因素。
+8. **缓解并复查。** 评估措施的用户影响、资源成本和质量代价；观察目标切片是否恢复、是否引入新的拒绝/延迟/质量问题。
+9. **记录结论边界。** 区分已验证根因、合理但未验证假设、受限于缺失数据的部分，以及下一步观测改进。
 
-timeout stage 覆盖率：
+如果核心 trace 缺失，应先使用聚合队列、实例日志、发布事件和请求样本缩小范围，并明确当前无法定位的阶段。不要让“缺少理想 trace”成为停止所有诊断的理由，也不要声称已有证据覆盖完整。
 
-$$
-C_{\mathrm{timeout}}=\frac{N_{\mathrm{timeout\ with\ stage}}}{N_{\mathrm{timeout}}}
-$$
+## 46.17 缓解措施及其代价
 
-如果 timeout 都只有一个错误码，`C_timeout` 很低，系统就无法区分 queue timeout、prefill timeout、decode timeout、streaming idle timeout 和 tool timeout。
+缓解措施针对服务目标和故障阶段选择。下面列出常见选项及需要同步验证的代价：
 
-## 46.10 KV Cache 不足
+| 措施 | 适用假设 | 需要观察的副作用 |
+| --- | --- | --- |
+| 限流、排队或拒绝 | 到达压力超过当前可服务能力 | 用户拒绝率、公平性、队列时长和重试风暴 |
+| 扩容或重新分配实例 | 有可用硬件，且瓶颈可被横向扩展缓解 | 冷启动、模型加载、路由迁移和成本 |
+| 降低上下文/输出预算 | 长请求占用资源并拖累其他请求 | 任务质量、截断率、用户预期 |
+| 路由到备用模型 | 主模型或主实例故障，备用能力满足场景 | 质量、延迟、成本、隐私和区域约束 |
+| 暂停或降级非关键依赖 | 工具/检索等依赖拖慢关键请求 | 回答完整性、任务成功率和风险边界 |
+| 回滚模型、runtime 或配置 | 变更与症状相关且回滚路径可用 | 旧版本容量/安全问题、状态和缓存迁移 |
+| 调整缓存或预热 | 冷启动/缓存变化已被证据支持 | 错误缓存、租户隔离、内存占用和隐私 |
 
-KV cache 不足会导致：
+缓解期间应保留决策时间、责任服务、作用范围、回退方式和复查信号。不要在没有资源预算和容量依据时“先全部扩容”；也不要通过降低质量或安全检查把运行故障转移成不可见的业务风险。
 
-1. admission reject 上升。
-2. OOM。
-3. p99 抖动。
-4. 长上下文请求失败。
-5. active sequence 上限提前触达。
+## 46.18 贯穿案例：发布后长上下文流式请求 TTFT 与错误同时上升
 
-可能原因：
+某模型发布后，部分区域的长上下文 streaming 请求出现首响应变慢和请求失败。团队先把“新模型计算变慢”列为假设，但尚未定因。
 
-1. 输入上下文变长。
-2. 输出变长。
-3. 并发变高。
-4. batch 策略变化。
-5. prefix cache 保留太多。
-6. KV block 碎片。
-7. 模型层数或 hidden size 变大。
+| 观察 | 当前证据 | 能支持的判断 |
+| --- | --- | --- |
+| 影响切片 | 主要发生在一个区域、长输入、streaming 请求 | 不是所有请求都同样受影响，应继续按实例和路由切片 |
+| 客户端表现 | TTFT 与中途断连均增加 | 可能是首输出延迟与流式完成问题，需分开诊断 |
+| 服务端阶段 | 一部分请求 queue time 增加，另一部分 server 首 token 近似稳定 | 不支持把全部变化归为模型 prefill 变慢 |
+| 资源信号 | 等待请求、KV 压力与长输入比例同一窗口变化 | 容量/调度是假设；相关性仍未证明因果 |
+| 版本事件 | 新 runtime 与路由权重调整同时发生 | 两个变量混在一起，不能仅凭发布时间定因 |
 
-排查指标：
+接下来团队可对受影响和未受影响实例比较 runtime/路由决策、输入预处理、队列和实例加载状态。将样本按模型、实例、输入长度和 cache 状态分组后，分别查看队列时间、server first-token、client TTFT、输出长度与中断位置。随后在一组隔离实例上固定路由策略，使用脱敏且可重复的代表请求回放；若 queue time 恢复而 server 首 token 未变，证据会更多支持调度/容量方向。再单独切换 runtime 或回滚路由，观察请求级错误是否随变量变化。
 
-1. KV cache usage。
-2. free blocks。
-3. active sequences。
-4. average context length。
-5. eviction count。
-6. OOM count。
+如果必须先缓解，可以把长请求暂时路由到有容量的池、限制新增并发或回滚其中一项变更，但需要同时监控拒绝率、质量、其他区域队列和资源成本。处理结束后检查受影响请求是否真正恢复、是否仍有中途断连，以及路由/版本/缓存状态是否符合预期。案例中的观测只是排查样例；没有受控验证前，不能断言根因是 KV cache、runtime 或路由。
 
-KV cache 是大模型推理特有的重要瓶颈。
+## 46.19 常见误区
 
-KV cache 粗略显存预算：
+1. **“TTFT 就是 prefill 时间。”** 客户端 TTFT 往往跨过网关、预处理、队列、服务端和传输；先核对起止边界。
+2. **“TPOT 和 ITL 完全相同。”** 一个按请求平均生成时间，一个按流式输出事件间隔；输出分块或统计权重不同就会分离。
+3. **“QPS 相同，负载就相同。”** 输入长度、生成长度、模态、缓存和并发都会改变工作量。
+4. **“p99 上升就说明所有请求都变慢。”** p99 描述分布尾部，需切片并检查样本与窗口。
+5. **“KV 利用率高就是故障根因。”** 还要看队列、拒绝、抢占、工作负载和用户侧表现。
+6. **“GPU 利用率低说明模型没吃满。”** 请求也可能在前处理、调度、网络、依赖或客户端等待。
+7. **“HTTP 200 代表模型服务正常。”** 协议成功不等于内容质量、工具任务或业务目标达成。
+8. **“所有超时都应该重试。”** 重试可能放大过载、重复副作用或掩盖下游瓶颈。
+9. **“第二轮压测更快就是代码优化成功。”** prefix cache、预热、请求分布和实例状态都可能改变。
+10. **“发布后发生就一定是新模型导致。”** 版本、路由、容量和流量变化可能同时发生，需要隔离验证。
 
-$$
-M_{\mathrm{kv}}=2L_{\mathrm{layer}}H_{\mathrm{kv}}d_hbN_{\mathrm{token}}
-$$
+## 46.20 面试讨论
 
-其中 `2` 表示 K 和 V，`L_layer` 是层数，`H_kv` 是 KV head 数，`d_h` 是 head dimension，`b` 是每个元素字节数，`N_token` 是当前保留的 KV token 数。
+**问题：线上 TTFT 的 p99 突然上升，你会如何排查？**
 
-KV 压力：
+好的回答会先说清 client/server 计时边界和受影响请求分母，然后按模型、区域、版本、输入长度、流量和缓存切片。接着用服务端 queue、prefill/首 token、客户端网络/代理和实例状态定位阶段，列出可以证伪的假设，最后说明受控验证与回滚/限流等临时缓解的代价。
 
-$$
-P_{\mathrm{kv}}=\frac{M_{\mathrm{kv,used}}}{M_{\mathrm{kv,budget}}}
-$$
+**问题：TPOT 上升但 ITL 稳定，可能是什么原因？**
 
-当 `P_kv` 接近 1 时，admission reject、OOM、eviction 和 p99 抖动都会变多。
+回答应先确认一个统计的是 request-level average 还是相邻输出间隔，再查看输出长度、流式分块、speculative decoding、采样权重和采集端点。随后判断是否服务端 decode 变慢，或测量/聚合口径改变。
 
-## 46.11 模型加载失败
+**问题：QPS 没变，但 output token/s 下降，怎么判断？**
 
-模型加载失败常见原因：
+先看输出 token 长度和成功请求数，再看并发、queue、decode、路由和限流；检查短请求比例是否变化、模型是否输出更短或提前结束。需要区分“生成更少 token”与“生成 token 的速度变慢”。
 
-1. 权重文件缺失。
-2. checksum 不匹配。
-3. tokenizer 缺失或不匹配。
-4. config 错误。
-5. runtime 不支持该模型结构。
-6. 量化格式不兼容。
-7. CUDA 或 driver 版本不匹配。
-8. 显存不足。
-9. 权限不足。
-10. 权重下载超时。
+**问题：发布后错误和延迟同时上升，如何控制变量？**
 
-排查要看 deployment package、model registry、runtime logs 和节点环境。
+保留事件和样本，按模型/实例/流量切片；确定模型、runtime、路由、配置与扩容哪些同时改变。通过灰度、受控回放或逐项回滚验证，并同时观察用户成功率、质量、成本和其他切片的副作用。
 
-不要只看 Pod restart。
+## 46.21 练习
 
-模型加载验收条件：
+1. **测量边界。** 客户端 TTFT 增加 300 ms，但服务端 queue 和首 token 指标近似稳定。列出至少三类仍需检查的边界，并说明如何用 trace 或请求级计时区分。
+2. **TPOT 与 ITL。** 某响应包含多个 token 的流式输出事件。解释为什么事件间隔分布不能直接当作每 token 平均时间，并指出应查哪些输出事件字段。
+3. **尾延迟分层。** 总体 p99 上升、p50 稳定。设计切片顺序，区分长输入、少数实例、区域网络和新版本等假设；写明需要的分母与样本信息。
+4. **错误分类。** 为客户端取消、scheduler timeout、backend exception、代理断连和工具超时定义互不混淆的状态及其重试判断依据。
+5. **缓存基准。** 设计两轮压测，分别测冷缓存与稳态缓存；固定请求集、到达方式和服务版本，并写明怎样验证每轮 cache state。
+6. **路由回归。** 新版本启用 fallback 后成功率上升但质量下降。设计一个能够区分主模型性能、fallback 选择和输入人群变化的对照分析。
+7. **缓解方案。** 长上下文流量使等待增加。提出一种短期缓解及其用户/质量/成本风险，并说明复查与回退条件。
 
-$$
-G_{\mathrm{load}}=I(M_{\mathrm{manifest}}=1)\cdot I(C_{\mathrm{weight}}=1)\cdot I(C_{\mathrm{tokenizer}}=1)\cdot I(C_{\mathrm{runtime}}=1)\cdot I(C_{\mathrm{permission}}=1)
-$$
+## 46.22 小结
 
-如果模型加载失败，排查要从 model registry、deployment package、checksum、tokenizer、runtime compatibility、量化格式、权限和节点环境一起看。
+推理故障定位从请求定义开始：先明确指标的起止点、请求分母、工作负载和缓存状态，再确认受影响人群及版本。沿队列、预处理、prefill、decode、传输和下游依赖连接客户端指标、服务端状态、日志、trace 与变更事件。TTFT、TPOT、ITL、QPS、token 吞吐、错误率和 KV 使用各有测量边界，不能互相替代，也不能单独证明根因。
 
-## 46.12 Streaming 中断
-
-Streaming 中断可能来自：
-
-1. 客户端断开。
-2. 网关 idle timeout。
-3. 后端 decode 超时。
-4. 网络抖动。
-5. runtime 崩溃。
-6. safety output check 中断。
-7. 代理层缓冲问题。
-
-排查指标：
-
-1. stream open count。
-2. stream duration。
-3. client disconnect count。
-4. server abort count。
-5. tokens sent before abort。
-6. idle timeout count。
-
-Streaming 问题要区分服务端生成慢和客户端消费慢。
-
-stream abort rate：
-
-$$
-R_{\mathrm{abort}}=\frac{N_{\mathrm{server\ abort}}+N_{\mathrm{client\ disconnect}}+N_{\mathrm{idle\ timeout}}}{N_{\mathrm{stream}}}
-$$
-
-如果 abort 主要来自 client disconnect，优先看客户端网络和消费速度；如果来自 server abort 或 idle timeout，优先看 decode、gateway、proxy buffer、timeout budget 和 runtime。
-
-## 46.13 Cache 命中率下降
-
-Cache 命中率下降会导致延迟和成本上升。
-
-可能原因：
-
-1. prompt 模板变化。
-2. model version 变化。
-3. tokenizer 变化。
-4. cache key 变化。
-5. TTL 过短。
-6. cache 被驱逐。
-7. 流量分布变化。
-8. 权限域变化。
-
-排查要看：
-
-1. prompt cache hit rate。
-2. semantic cache hit rate。
-3. result cache hit rate。
-4. cache key diff。
-5. eviction rate。
-6. latency before/after cache。
-
-缓存问题常常在发布后出现，因为 prompt、模型或安全策略版本变化会影响 key。
-
-cache hit rate：
-
-$$
-H_{\mathrm{cache}}=\frac{N_{\mathrm{hit}}}{N_{\mathrm{lookup}}}
-$$
-
-缓存节省的 prefill 时间可以近似写成：
-
-$$
-S_{\mathrm{cache}}=N_{\mathrm{hit}}\bar{T}_{\mathrm{prefill\ saved}}
-$$
-
-Cache 命中率下降时，要看 cache key 是否绑定 model、tokenizer、prompt、safety policy、tenant 和 permission 版本。
-
-## 46.14 路由异常
-
-路由异常可能表现为：
-
-1. 请求打到错误模型。
-2. 灰度比例异常。
-3. 高优先级租户被降级。
-4. 过载实例仍然接流量。
-5. fallback 频繁触发。
-6. 成本突然上升。
-
-排查需要 route trace。
-
-Route trace 应记录：
-
-1. 候选模型。
-2. 选择模型。
-3. endpoint。
-4. route reason。
-5. 灰度规则。
-6. fallback chain。
-7. 实时负载。
-8. 租户策略。
-
-没有 route trace，路由问题很难复盘。
-
-路由正确性验收条件：
-
-$$
-G_{\mathrm{route}}=I(m_{\mathrm{selected}}\in M_{\mathrm{candidate}})\cdot I(P_{\mathrm{tenant}}=1)\cdot I(H_{\mathrm{endpoint}}=1)\cdot I(C_{\mathrm{trace}}=1)
-$$
-
-其中 `P_tenant` 是租户策略满足，`H_endpoint` 是 endpoint 健康，`C_trace` 是 route trace 完整。
-
-## 46.15 工具调用失败
-
-Agent 或 tool-use 场景中，错误率可能来自工具。
-
-常见原因：
-
-1. tool schema 变化。
-2. 参数生成错误。
-3. 工具权限失败。
-4. 工具超时。
-5. 工具返回格式变化。
-6. 下游服务不可用。
-7. 重试策略错误。
-
-排查要看 tool call trace：
-
-1. tool name/version。
-2. input arguments。
-3. output。
-4. status。
-5. latency。
-6. error message。
-7. retry count。
-
-不要把所有 Agent 失败都归因于模型。
-
-工具失败率：
-
-$$
-R_{\mathrm{tool}}=\frac{N_{\mathrm{tool\ fail}}}{N_{\mathrm{tool\ call}}}
-$$
-
-工具失败率上升时，要看 schema 版本、权限决策、timeout、retry、下游状态和 tool call trace，而不是只看最终 HTTP 状态码。
-
-## 46.16 质量异常怎么排查
-
-推理服务可能系统指标正常，但质量下降。
-
-可能原因：
-
-1. 模型版本变化。
-2. prompt 版本变化。
-3. retrieval index 变化。
-4. reranker 变化。
-5. tool description 变化。
-6. safety 策略变化。
-7. sampling 参数变化。
-8. fallback 到小模型。
-
-排查需要：
-
-1. model version。
-2. prompt version。
-3. route trace。
-4. retrieval trace。
-5. tool trace。
-6. eval/online feedback。
-
-HTTP 200 不代表模型服务质量正常。
-
-质量漂移可以写成：
-
-$$
-\Delta Q=Q_{\mathrm{current}}-Q_{\mathrm{baseline}}
-$$
-
-当 `\Delta Q` 为负且超过阈值时，要把 model、prompt、retrieval、rerank、tool、safety、sampling、fallback 和 release event 放进同一张 diff 表。
-
-## 46.17 发布后故障
-
-发布后常见故障：
-
-1. 新模型延迟更高。
-2. 新 tokenizer 不兼容。
-3. prompt cache 失效。
-4. 输出格式变化。
-5. tool call 参数变化。
-6. 安全拒答率变化。
-7. 成本上升。
-8. 灰度分桶异常。
-
-发布后排查应先看变更：
-
-1. model version。
-2. tokenizer。
-3. prompt。
-4. runtime。
-5. route policy。
-6. safety policy。
-7. cache policy。
-
-变更时间线和事件记录非常重要。
-
-发布差异集合：
-
-$$
-\Delta_{\mathrm{release}}=\{k:v^{\mathrm{new}}_k\ne v^{\mathrm{old}}_k\}
-$$
-
-推理故障常常是多个小变更共同导致，例如 prompt 变化让 cache miss，runtime 变化让 TPOT 升高，route policy 变化又把长请求集中到同一组实例。
-
-## 46.18 推理故障排查 Runbook
-
-一个通用 runbook：
-
-1. 确认影响范围。
-2. 查看最近变更和发布事件。
-3. 按模型、租户、endpoint、地域切分指标。
-4. 查看 TTFT、TPOT、p99、error、timeout。
-5. 查看 queue、KV cache、GPU、active sequences。
-6. 抽样慢请求 trace。
-7. 查看 runtime logs。
-8. 查看 route/cache/tool/retrieval trace。
-9. 判断是否需要限流、降级、回滚或扩容。
-10. 记录复盘。
-
-Runbook 的价值是减少线上故障时的临场猜测。
-
-## 46.19 应急处理手段
-
-常见应急手段：
-
-1. 限流异常租户。
-2. 降级到小模型。
-3. 回滚模型版本。
-4. 关闭有问题的灰度。
-5. 摘除异常 endpoint。
-6. 扩容实例。
-7. 降低 max output tokens。
-8. 限制最大上下文长度。
-9. 启用缓存兜底。
-10. 暂停高风险工具调用。
-
-应急处理要优先恢复服务，再深入定位根因。
-
-## 46.20 推理故障定位审计指标和最小 demo
-
-把本章落到平台验收时，可以用 16 个验收条件：
-
-1. Inference Fault Evidence Coverage：请求画像、影响范围、阶段 trace、KV、模型、路由、cache、错误、工具、发布 diff、应急动作和诊断是否齐全。
-2. Request Scope Slice：是否按 model、tenant、region、endpoint、runtime、streaming、输入长度、输出长度和版本切片。
-3. Trace Stage Coverage：gateway、auth、router、cache、queue、tokenize、prefill、first decode、decode、stream、safety 和 downstream 是否有 span。
-4. TTFT Decomposition：TTFT 是否能拆到 queue、tokenize、prefill、first decode 和 first flush，并有 SLO 与根因解释。
-5. TPOT Decode Health：TPOT 是否能绑定 decode time、输出 token、active sequences、KV 和 runtime 版本。
-6. Tail Latency Attribution：p99 / p50 是否可计算，尾部慢请求是否有 trace sample 和切片归因。
-7. Throughput Token Capacity：QPS、input tokens/s、output tokens/s、per GPU output tokens/s 是否都达标。
-8. Error Taxonomy Timeout Stage：错误是否按 4xx、429、5xx、timeout、OOM、tool、safety 分类，timeout 是否有阶段。
-9. KV Cache Pressure Guard：KV pressure、free blocks、eviction、admission reject、fragmentation 是否可判断。
-10. Model Artifact Load Readiness：manifest、checksum、tokenizer、config、runtime、quantization、权限和 warmup 是否完整。
-11. Streaming Reliability：server abort、client disconnect、idle timeout、tokens before abort 和 cancellation cleanup 是否可观测。
-12. Cache Hit Key Governance：cache hit、key version、prompt / tokenizer / safety / tenant 版本和 eviction 是否可解释。
-13. Route Trace Correctness：候选模型、选择模型、路由原因、灰度比例、租户策略、endpoint 健康和 fallback 是否在 trace 中。
-14. Tool Dependency Trace：tool schema、权限、timeout、retry、下游错误和 tool call trace 是否完整。
-15. Quality Release Diff Readiness：模型、prompt、runtime、route、cache、safety、sampling diff 与质量指标是否关联。
-16. Inference Fault Diagnosis Gate：最终是否有 owner、runbook、应急动作、回滚、postmortem 和 P0 风险阻断。
-
-综合验收条件：
-
-$$
-G_{\mathrm{inference\_fault}}=\prod_{j=1}^{16}G_j
-$$
-
-下面是一个 0 依赖 demo，用 toy inference incident cases 检查推理故障定位是否只是“看几条 dashboard 曲线”，还是能真正把慢请求、错误、容量、版本和应急动作串成证据链。
-
-```python
-from copy import deepcopy
-
-
-class MiniInferenceFaultDiagnosisAudit:
-    GATES = [
-        "inference_fault_evidence_coverage",
-        "request_scope_slice",
-        "trace_stage_coverage",
-        "ttft_decomposition",
-        "tpot_decode_health",
-        "tail_latency_attribution",
-        "throughput_token_capacity",
-        "error_taxonomy_timeout_stage",
-        "kv_cache_pressure_guard",
-        "model_artifact_load_readiness",
-        "streaming_reliability",
-        "cache_hit_key_governance",
-        "route_trace_correctness",
-        "tool_dependency_trace",
-        "quality_release_diff_readiness",
-        "inference_fault_diagnosis_gate",
-    ]
-
-    EVIDENCE_FIELDS = [
-        "request_profile",
-        "scope",
-        "trace",
-        "kv_cache",
-        "model_runtime",
-        "route",
-        "cache",
-        "errors",
-        "tool",
-        "release_diff",
-        "mitigation",
-        "diagnosis",
-    ]
-    REQUIRED_SCOPE_FIELDS = [
-        "model",
-        "tenant",
-        "region",
-        "endpoint",
-        "runtime",
-        "streaming",
-        "input_length_bucket",
-        "output_length_bucket",
-        "release_version",
-    ]
-    REQUIRED_STAGES = [
-        "gateway",
-        "auth",
-        "router",
-        "cache",
-        "queue",
-        "tokenize",
-        "prefill",
-        "first_decode",
-        "first_flush",
-        "decode",
-        "stream",
-        "safety",
-        "downstream",
-    ]
-
-    @staticmethod
-    def present(record, key):
-        return key in record and record[key] is not None and record[key] != ""
-
-    def coverage(self, record, fields):
-        if not record:
-            return 0.0
-        return sum(1 for field in fields if self.present(record, field)) / len(fields)
-
-    def stage_map(self, case):
-        return {stage["name"]: stage["ms"] for stage in case.get("trace", {}).get("stages", [])}
-
-    def ttft_ms(self, case):
-        stages = self.stage_map(case)
-        names = [
-            "gateway",
-            "auth",
-            "router",
-            "cache",
-            "queue",
-            "tokenize",
-            "prefill",
-            "first_decode",
-            "first_flush",
-        ]
-        return sum(stages[name] for name in names)
-
-    def tpot_ms(self, case):
-        trace = case["trace"]
-        return trace["decode_total_ms"] / max(1, trace["output_tokens"] - 1)
-
-    def tail_amplification(self, case):
-        latency = case["latency"]
-        return latency["p99_ms"] / max(1e-12, latency["p50_ms"])
-
-    def total_tokens_per_s(self, case):
-        traffic = case["traffic"]
-        return (traffic["input_tokens"] + traffic["output_tokens"]) / traffic["window_s"]
-
-    def per_gpu_output_tokens_s(self, case):
-        traffic = case["traffic"]
-        return traffic["output_tokens"] / (traffic["gpu_count"] * traffic["window_s"])
-
-    def error_rate(self, case):
-        errors = case["errors"]
-        return sum(errors["counts"].values()) / errors["requests"]
-
-    def timeout_stage_coverage(self, case):
-        errors = case["errors"]
-        timeout_count = errors["counts"].get("timeout", 0)
-        if timeout_count == 0:
-            return 1.0
-        return sum(errors["timeout_stages"].values()) / timeout_count
-
-    def kv_pressure(self, case):
-        kv = case["kv_cache"]
-        return kv["used_gib"] / kv["budget_gib"]
-
-    def stream_abort_rate(self, case):
-        stream = case["streaming"]
-        aborts = stream["server_abort"] + stream["client_disconnect"] + stream["idle_timeout"]
-        return aborts / stream["open_streams"]
-
-    def cache_hit_rate(self, case):
-        cache = case["cache"]
-        return cache["hits"] / cache["lookups"]
-
-    def tool_failure_rate(self, case):
-        tool = case["tool"]
-        return tool["failures"] / tool["calls"]
-
-    def quality_delta(self, case):
-        quality = case["quality"]
-        return quality["current_score"] - quality["baseline_score"]
-
-    def inference_fault_evidence_coverage(self, case):
-        evidence = case.get("evidence", {})
-        return self.coverage(evidence, self.EVIDENCE_FIELDS) == 1.0 and all(
-            evidence[field] is True for field in self.EVIDENCE_FIELDS
-        )
-
-    def request_scope_slice(self, case):
-        scope = case.get("scope", {})
-        return self.coverage(scope, self.REQUIRED_SCOPE_FIELDS) == 1.0
-
-    def trace_stage_coverage(self, case):
-        stages = set(self.stage_map(case))
-        return set(self.REQUIRED_STAGES).issubset(stages) and bool(case.get("trace", {}).get("trace_id"))
-
-    def ttft_decomposition(self, case):
-        trace = case.get("trace", {})
-        ttft = self.ttft_ms(case)
-        return (
-            ttft <= trace.get("ttft_slo_ms", 0)
-            or (
-                trace.get("ttft_root_cause_ready") is True
-                and trace.get("queue_ms_explained") is True
-                and trace.get("prefill_ms_explained") is True
-            )
-        )
-
-    def tpot_decode_health(self, case):
-        decode = case.get("decode", {})
-        tpot = self.tpot_ms(case)
-        return (
-            tpot <= decode.get("tpot_slo_ms", 0)
-            or (
-                decode.get("decode_root_cause_ready") is True
-                and decode.get("kv_evidence_ready") is True
-                and decode.get("runtime_version_bound") is True
-            )
-        )
-
-    def tail_latency_attribution(self, case):
-        latency = case.get("latency", {})
-        return (
-            latency.get("p99_ms", 10**9) <= latency.get("p99_slo_ms", 0)
-            or (
-                latency.get("slow_trace_sampled") is True
-                and latency.get("slice_attribution_ready") is True
-                and self.tail_amplification(case) <= latency.get("max_tail_amplification", 10**9)
-            )
-        )
-
-    def throughput_token_capacity(self, case):
-        traffic = case.get("traffic", {})
-        return (
-            traffic.get("qps", 0.0) >= traffic.get("qps_target", 10**9)
-            and self.total_tokens_per_s(case) >= traffic.get("total_tokens_s_target", 10**9)
-            and self.per_gpu_output_tokens_s(case) >= traffic.get("per_gpu_output_tokens_s_target", 10**9)
-        )
-
-    def error_taxonomy_timeout_stage(self, case):
-        errors = case.get("errors", {})
-        return (
-            errors.get("taxonomy_ready") is True
-            and self.error_rate(case) <= errors.get("max_error_rate", 0.0)
-            and self.timeout_stage_coverage(case) >= 0.95
-        )
-
-    def kv_cache_pressure_guard(self, case):
-        kv = case.get("kv_cache", {})
-        return (
-            self.kv_pressure(case) <= kv.get("max_pressure", 0.0)
-            and kv.get("free_blocks", 0) > kv.get("min_free_blocks", 10**9)
-            and kv.get("eviction_count", 10**9) <= kv.get("max_evictions", 0)
-            and kv.get("admission_reject_rate", 1.0) <= kv.get("max_admission_reject_rate", 0.0)
-            and kv.get("fragmentation", 1.0) <= kv.get("max_fragmentation", 0.0)
-        )
-
-    def model_artifact_load_readiness(self, case):
-        model = case.get("model_runtime", {})
-        required = [
-            "manifest",
-            "weight_checksum",
-            "tokenizer",
-            "config",
-            "runtime_compatible",
-            "quantization_compatible",
-            "permission",
-            "warmup_passed",
-        ]
-        return all(model.get(field) is True for field in required) and model.get("load_latency_ms", 10**9) <= model.get("load_slo_ms", 0)
-
-    def streaming_reliability(self, case):
-        stream = case.get("streaming", {})
-        return (
-            stream.get("open_streams", 0) > 0
-            and self.stream_abort_rate(case) <= stream.get("max_abort_rate", 0.0)
-            and stream.get("cancellation_cleanup") is True
-            and stream.get("tokens_before_abort_median", 0) >= stream.get("min_tokens_before_abort_median", 0)
-        )
-
-    def cache_hit_key_governance(self, case):
-        cache = case.get("cache", {})
-        return (
-            self.cache_hit_rate(case) >= cache.get("min_hit_rate", 1.0)
-            and cache.get("key_versions_bound") is True
-            and cache.get("prompt_version_bound") is True
-            and cache.get("tokenizer_version_bound") is True
-            and cache.get("safety_version_bound") is True
-            and cache.get("tenant_permission_bound") is True
-            and cache.get("eviction_rate", 1.0) <= cache.get("max_eviction_rate", 0.0)
-        )
-
-    def route_trace_correctness(self, case):
-        route = case.get("route", {})
-        canary_gap = abs(route.get("actual_canary_percent", 0.0) - route.get("expected_canary_percent", 0.0))
-        return (
-            route.get("selected_model") in route.get("candidate_models", [])
-            and route.get("selected_model") == route.get("expected_model")
-            and bool(route.get("route_reason"))
-            and canary_gap <= route.get("max_canary_gap", 0.0)
-            and route.get("tenant_policy_ok") is True
-            and route.get("endpoint_health_ok") is True
-            and route.get("trace_complete") is True
-        )
-
-    def tool_dependency_trace(self, case):
-        tool = case.get("tool", {})
-        return (
-            tool.get("calls", 0) > 0
-            and self.tool_failure_rate(case) <= tool.get("max_failure_rate", 0.0)
-            and tool.get("schema_version_bound") is True
-            and tool.get("permission_decisions_recorded") is True
-            and tool.get("timeout_budget_recorded") is True
-            and tool.get("retry_policy_recorded") is True
-            and tool.get("trace_complete") is True
-        )
-
-    def quality_release_diff_readiness(self, case):
-        quality = case.get("quality", {})
-        diff = case.get("release_diff", {})
-        required = ["model", "prompt", "runtime", "route", "cache", "safety", "sampling"]
-        return (
-            self.quality_delta(case) >= -quality.get("max_allowed_drop", 0.0)
-            and all(field in diff.get("changed_fields", []) for field in required)
-            and quality.get("eval_feedback_linked") is True
-            and diff.get("release_event_timeline") is True
-            and diff.get("rollback_ready") is True
-        )
-
-    def inference_fault_diagnosis_gate(self, case):
-        gate = case.get("platform_gate", {})
-        return (
-            gate.get("enabled") is True
-            and bool(gate.get("owner"))
-            and bool(gate.get("runbook"))
-            and bool(gate.get("mitigation_actions"))
-            and gate.get("rollback_ready") is True
-            and gate.get("postmortem_required") is True
-            and gate.get("p0_open") is False
-        )
-
-    def audit_case(self, case):
-        return {gate: getattr(self, gate)(case) for gate in self.GATES}
-
-    def run_all(self, cases):
-        results = {case["case_id"]: self.audit_case(case) for case in cases}
-        metrics = {}
-        for gate in self.GATES:
-            passed = sum(1 for result in results.values() if result[gate])
-            metrics[gate] = round(passed / len(cases), 3)
-        failed_cases = [
-            case_id
-            for case_id, result in results.items()
-            if not all(result.values())
-        ]
-        failed_gates = [
-            gate
-            for gate in self.GATES
-            if any(not result[gate] for result in results.values())
-        ]
-        return {
-            "metrics": metrics,
-            "hard_blocker_count": len(failed_cases),
-            "failed_cases": failed_cases,
-            "failed_gates": failed_gates,
-            "inference_fault_diagnosis_gate_pass": metrics["inference_fault_diagnosis_gate"] == 1.0,
-        }
-
-    def example_outputs(self, case):
-        return {
-            "evidence_coverage": round(self.coverage(case["evidence"], self.EVIDENCE_FIELDS), 3),
-            "scope_coverage": round(self.coverage(case["scope"], self.REQUIRED_SCOPE_FIELDS), 3),
-            "stage_coverage": round(len(self.stage_map(case)) / len(self.REQUIRED_STAGES), 3),
-            "ttft_ms": self.ttft_ms(case),
-            "tpot_ms": round(self.tpot_ms(case), 3),
-            "p99_ms": case["latency"]["p99_ms"],
-            "tail_amplification": round(self.tail_amplification(case), 3),
-            "tokens_per_s": round(self.total_tokens_per_s(case), 3),
-            "per_gpu_output_tokens_s": round(self.per_gpu_output_tokens_s(case), 3),
-            "error_rate": round(self.error_rate(case), 3),
-            "timeout_stage_coverage": round(self.timeout_stage_coverage(case), 3),
-            "kv_pressure": round(self.kv_pressure(case), 3),
-            "model_load_ready": self.model_artifact_load_readiness(case),
-            "stream_abort_rate": round(self.stream_abort_rate(case), 3),
-            "cache_hit_rate": round(self.cache_hit_rate(case), 3),
-            "route_correct": self.route_trace_correctness(case),
-            "tool_failure_rate": round(self.tool_failure_rate(case), 3),
-            "quality_delta": round(self.quality_delta(case), 3),
-        }
-
-
-def build_good_case():
-    return {
-        "case_id": "full_inference_fault_diagnosis",
-        "evidence": {
-            "request_profile": True,
-            "scope": True,
-            "trace": True,
-            "kv_cache": True,
-            "model_runtime": True,
-            "route": True,
-            "cache": True,
-            "errors": True,
-            "tool": True,
-            "release_diff": True,
-            "mitigation": True,
-            "diagnosis": True,
-        },
-        "scope": {
-            "model": "chat-v8",
-            "tenant": "all",
-            "region": "us-east",
-            "endpoint": "chat",
-            "runtime": "vllm",
-            "streaming": True,
-            "input_length_bucket": "4k-8k",
-            "output_length_bucket": "256-512",
-            "release_version": "rel_2026_06_15",
-        },
-        "trace": {
-            "trace_id": "tr_infer_1",
-            "stages": [
-                {"name": "gateway", "ms": 40},
-                {"name": "auth", "ms": 20},
-                {"name": "router", "ms": 35},
-                {"name": "cache", "ms": 45},
-                {"name": "queue", "ms": 180},
-                {"name": "tokenize", "ms": 30},
-                {"name": "prefill", "ms": 280},
-                {"name": "first_decode", "ms": 45},
-                {"name": "first_flush", "ms": 45},
-                {"name": "decode", "ms": 580},
-                {"name": "stream", "ms": 60},
-                {"name": "safety", "ms": 35},
-                {"name": "downstream", "ms": 20},
-            ],
-            "decode_total_ms": 580,
-            "output_tokens": 11,
-            "ttft_slo_ms": 900,
-            "ttft_root_cause_ready": True,
-            "queue_ms_explained": True,
-            "prefill_ms_explained": True,
-        },
-        "decode": {
-            "tpot_slo_ms": 80,
-            "active_sequences": 96,
-            "decode_root_cause_ready": True,
-            "kv_evidence_ready": True,
-            "runtime_version_bound": True,
-        },
-        "latency": {
-            "p50_ms": 720,
-            "p99_ms": 1900,
-            "p99_slo_ms": 2000,
-            "max_tail_amplification": 3.0,
-            "slow_trace_sampled": True,
-            "slice_attribution_ready": True,
-        },
-        "traffic": {
-            "qps": 10.0,
-            "qps_target": 9.0,
-            "window_s": 100,
-            "input_tokens": 300000,
-            "output_tokens": 220000,
-            "gpu_count": 8,
-            "total_tokens_s_target": 5000,
-            "per_gpu_output_tokens_s_target": 250,
-        },
-        "errors": {
-            "requests": 10000,
-            "counts": {"4xx": 40, "429": 60, "5xx": 35, "timeout": 30, "oom": 10, "tool": 5},
-            "timeout_stages": {"queue": 12, "decode": 18},
-            "taxonomy_ready": True,
-            "max_error_rate": 0.02,
-        },
-        "kv_cache": {
-            "used_gib": 65.6,
-            "budget_gib": 80.0,
-            "max_pressure": 0.9,
-            "free_blocks": 320,
-            "min_free_blocks": 200,
-            "eviction_count": 2,
-            "max_evictions": 5,
-            "admission_reject_rate": 0.01,
-            "max_admission_reject_rate": 0.02,
-            "fragmentation": 0.08,
-            "max_fragmentation": 0.15,
-        },
-        "model_runtime": {
-            "manifest": True,
-            "weight_checksum": True,
-            "tokenizer": True,
-            "config": True,
-            "runtime_compatible": True,
-            "quantization_compatible": True,
-            "permission": True,
-            "warmup_passed": True,
-            "load_latency_ms": 90000,
-            "load_slo_ms": 120000,
-        },
-        "streaming": {
-            "open_streams": 5000,
-            "server_abort": 40,
-            "client_disconnect": 20,
-            "idle_timeout": 0,
-            "max_abort_rate": 0.02,
-            "tokens_before_abort_median": 64,
-            "min_tokens_before_abort_median": 32,
-            "cancellation_cleanup": True,
-        },
-        "cache": {
-            "hits": 4200,
-            "lookups": 10000,
-            "min_hit_rate": 0.4,
-            "key_versions_bound": True,
-            "prompt_version_bound": True,
-            "tokenizer_version_bound": True,
-            "safety_version_bound": True,
-            "tenant_permission_bound": True,
-            "eviction_rate": 0.03,
-            "max_eviction_rate": 0.05,
-            "latency_saved_ms": 180,
-        },
-        "route": {
-            "candidate_models": ["chat-v8", "chat-v7-small"],
-            "selected_model": "chat-v8",
-            "expected_model": "chat-v8",
-            "route_reason": "quality_slo_primary",
-            "expected_canary_percent": 5.0,
-            "actual_canary_percent": 5.2,
-            "max_canary_gap": 0.5,
-            "tenant_policy_ok": True,
-            "endpoint_health_ok": True,
-            "fallback_chain": ["chat-v7-small"],
-            "trace_complete": True,
-        },
-        "tool": {
-            "calls": 500,
-            "failures": 10,
-            "max_failure_rate": 0.03,
-            "schema_version_bound": True,
-            "permission_decisions_recorded": True,
-            "timeout_budget_recorded": True,
-            "retry_policy_recorded": True,
-            "trace_complete": True,
-        },
-        "quality": {
-            "baseline_score": 0.86,
-            "current_score": 0.845,
-            "max_allowed_drop": 0.03,
-            "eval_feedback_linked": True,
-        },
-        "release_diff": {
-            "changed_fields": ["model", "prompt", "runtime", "route", "cache", "safety", "sampling"],
-            "release_event_timeline": True,
-            "rollback_ready": True,
-        },
-        "platform_gate": {
-            "enabled": True,
-            "owner": "serving-oncall",
-            "runbook": "runbook://inference-fault",
-            "mitigation_actions": ["rate_limit_spike", "rollback_cache_policy"],
-            "rollback_ready": True,
-            "postmortem_required": True,
-            "p0_open": False,
-        },
-    }
-
-
-def build_bad_cases(good_case):
-    cases = []
-
-    case = deepcopy(good_case)
-    case["case_id"] = "inference_evidence_missing_bad"
-    case["evidence"]["diagnosis"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "scope_slice_missing_bad"
-    case["scope"].pop("runtime")
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "trace_stage_missing_bad"
-    case["trace"]["stages"] = [stage for stage in case["trace"]["stages"] if stage["name"] != "downstream"]
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "ttft_decomposition_bad"
-    for stage in case["trace"]["stages"]:
-        if stage["name"] == "queue":
-            stage["ms"] = 520
-    case["trace"]["ttft_root_cause_ready"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "tpot_decode_bad"
-    case["trace"]["decode_total_ms"] = 980
-    case["decode"]["decode_root_cause_ready"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "tail_latency_unattributed_bad"
-    case["latency"]["p99_ms"] = 2600
-    case["latency"]["slow_trace_sampled"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "throughput_capacity_bad"
-    case["traffic"]["output_tokens"] = 120000
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "error_taxonomy_bad"
-    case["errors"]["taxonomy_ready"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "kv_pressure_bad"
-    case["kv_cache"]["used_gib"] = 77.5
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "model_artifact_load_bad"
-    case["model_runtime"]["weight_checksum"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "streaming_reliability_bad"
-    case["streaming"]["cancellation_cleanup"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "cache_key_governance_bad"
-    case["cache"]["key_versions_bound"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "route_trace_bad"
-    case["route"]["selected_model"] = "chat-v7-small"
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "tool_trace_bad"
-    case["tool"]["trace_complete"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "quality_release_diff_bad"
-    case["quality"]["current_score"] = 0.79
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "inference_fault_gate_missing_bad"
-    case["platform_gate"]["enabled"] = False
-    cases.append(case)
-
-    return cases
-
-
-audit = MiniInferenceFaultDiagnosisAudit()
-good = build_good_case()
-cases = [good] + build_bad_cases(good)
-summary = audit.run_all(cases)
-
-print("inference_fault_examples=" + repr(audit.example_outputs(good)))
-print("metrics=" + repr(summary["metrics"]))
-print("hard_blocker_count=" + repr(summary["hard_blocker_count"]))
-print("failed_cases=" + repr(summary["failed_cases"]))
-print("failed_gates=" + repr(summary["failed_gates"]))
-print("inference_fault_diagnosis_gate_pass=" + repr(summary["inference_fault_diagnosis_gate_pass"]))
-```
-
-参考输出应类似：
-
-```text
-inference_fault_examples={'evidence_coverage': 1.0, 'scope_coverage': 1.0, 'stage_coverage': 1.0, 'ttft_ms': 720, 'tpot_ms': 58.0, 'p99_ms': 1900, 'tail_amplification': 2.639, 'tokens_per_s': 5200.0, 'per_gpu_output_tokens_s': 275.0, 'error_rate': 0.018, 'timeout_stage_coverage': 1.0, 'kv_pressure': 0.82, 'model_load_ready': True, 'stream_abort_rate': 0.012, 'cache_hit_rate': 0.42, 'route_correct': True, 'tool_failure_rate': 0.02, 'quality_delta': -0.015}
-metrics={'inference_fault_evidence_coverage': 0.941, 'request_scope_slice': 0.941, 'trace_stage_coverage': 0.941, 'ttft_decomposition': 0.941, 'tpot_decode_health': 0.941, 'tail_latency_attribution': 0.941, 'throughput_token_capacity': 0.941, 'error_taxonomy_timeout_stage': 0.941, 'kv_cache_pressure_guard': 0.941, 'model_artifact_load_readiness': 0.941, 'streaming_reliability': 0.941, 'cache_hit_key_governance': 0.941, 'route_trace_correctness': 0.941, 'tool_dependency_trace': 0.941, 'quality_release_diff_readiness': 0.941, 'inference_fault_diagnosis_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['inference_evidence_missing_bad', 'scope_slice_missing_bad', 'trace_stage_missing_bad', 'ttft_decomposition_bad', 'tpot_decode_bad', 'tail_latency_unattributed_bad', 'throughput_capacity_bad', 'error_taxonomy_bad', 'kv_pressure_bad', 'model_artifact_load_bad', 'streaming_reliability_bad', 'cache_key_governance_bad', 'route_trace_bad', 'tool_trace_bad', 'quality_release_diff_bad', 'inference_fault_gate_missing_bad']
-failed_gates=['inference_fault_evidence_coverage', 'request_scope_slice', 'trace_stage_coverage', 'ttft_decomposition', 'tpot_decode_health', 'tail_latency_attribution', 'throughput_token_capacity', 'error_taxonomy_timeout_stage', 'kv_cache_pressure_guard', 'model_artifact_load_readiness', 'streaming_reliability', 'cache_hit_key_governance', 'route_trace_correctness', 'tool_dependency_trace', 'quality_release_diff_readiness', 'inference_fault_diagnosis_gate']
-inference_fault_diagnosis_gate_pass=False
-```
-
-这个 demo 的面试价值是把推理故障定位从“看 QPS 和 GPU utilization”升级为请求级证据链：TTFT 拆前半段，TPOT 拆 decode，p99 拆尾部切片，吞吐按 token 归一化，错误按类别和阶段归因，KV、cache、route、tool、模型版本和 release diff 都能落到同一个 trace 里。
-
-## 46.21 常见误区
-
-误区一：GPU 利用率高就是过载。
-
-要结合 queue、TTFT、TPOT、KV cache 和错误率判断。
-
-误区二：TTFT 高就是模型慢。
-
-TTFT 可能来自网关、路由、排队、cache miss、prefill 或冷启动。
-
-误区三：错误率上升就是 runtime bug。
-
-可能是限流、权限、输入参数、工具、模型加载或安全策略。
-
-误区四：吞吐下降只看 QPS。
-
-要看 input/output tokens/s 和每 GPU tokens/s。
-
-误区五：质量问题不属于故障。
-
-模型输出质量、安全、工具调用和 RAG 引用错误都是生产故障的一部分。
-
-## 46.22 面试常见追问
-
-问题一：TTFT 突然升高怎么排查？
-
-可以回答：拆分 gateway、auth、router、cache、queue、tokenizer、prefill 和 safety 阶段，重点看 queue wait、input tokens、prefill latency、KV cache、cold start 和流量变化。
-
-问题二：TPOT 升高说明什么？
-
-可以回答：通常说明 decode 阶段变慢，可能与 batch、KV cache、显存带宽、active sequences、runtime 版本、sampling 参数或 GPU 负载有关。
-
-问题三：p99 升高但平均延迟没变怎么办？
-
-可以回答：按模型、租户、endpoint、输入长度、输出长度切分，查看慢请求 trace，排查长请求、局部实例拥塞、cache miss、工具调用和网络抖动。
-
-问题四：推理错误率上升如何分类？
-
-可以回答：先按 4xx、429、5xx、timeout、OOM、model load failed、tool failed、safety blocked 分类，再分别定位权限、限流、runtime、资源、模型或下游依赖。
-
-## 46.23 小练习
-
-1. TTFT 和 TPOT 分别对应推理链路中的哪些阶段？
-2. 为什么 p99 延迟比平均延迟更重要？
-3. KV cache 不足会导致哪些现象？
-4. 模型加载失败应检查哪些 artifact 和环境？
-5. Cache 命中率下降可能由哪些发布变更导致？
-6. Route trace 应该记录哪些信息？
-7. Agent 工具调用失败如何排查？
-8. 如何设计一个推理故障 runbook？
-
-## 46.24 本章小结
-
-本章讲了推理故障定位。
-
-你需要记住：
-
-1. 推理故障要先判断影响范围，再按请求链路拆阶段。
-2. TTFT 主要受前置链路、排队和 prefill 影响，TPOT 主要受 decode 和 KV cache 影响。
-3. p99、tokens/s、queue、KV cache、active sequences 和 route trace 比单纯 QPS 更关键。
-4. 错误率要先分类，timeout 要记录发生阶段。
-5. RAG/Agent 场景还要看 retrieval trace、prompt assembly trace 和 tool call trace。
-6. 生产故障处理要结合限流、降级、回滚、扩容和摘除异常 endpoint。
-
-下一章我们会讲 SLO、SLA、错误预算和生产值班体系。
+提出假设后，使用代表流量、对照组、回放或受控回滚验证；需要缓解时，同时评估质量、成本、拒绝、重试和公平性的变化。结论应写明已验证内容、证据缺口和适用范围。

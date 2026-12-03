@@ -1,877 +1,303 @@
-# 第 54 章 设计一个企业级 LLMOps 平台
+# 第54章 设计一个企业级 LLMOps 平台
 
-上一章设计了高并发大模型推理平台。本章继续系统设计题：设计一个企业级 LLMOps 平台。
+企业级 LLMOps 平台支持团队开发、评估、发布、运行和改进大模型应用。应用可能组合模型调用、Prompt、RAG、工具、Agent 与安全策略，因而一次变更经常涉及多个系统和多个责任团队。本章讨论这些对象如何被组织、验证和追踪，不要求它们由同一个产品或服务实现。
 
-LLMOps 平台关注的是大模型应用从开发、评估、发布、观测、治理到迭代的完整生命周期。它不是单纯训练平台，也不是单纯推理平台，而是把模型、prompt、RAG、Agent、工具、安全、评估、发布和成本整合起来的企业级平台。
+平台要提供可复现的版本关系、按权限访问的开发体验、明确的发布流程、可诊断的运行记录和可解释的成本归因。底层模型服务、模型仓库、知识检索、工具运行时和通用观测系统可以独立部署，再通过稳定接口协作。
 
-先记住一句话：
+## 54.0 本章范围与设计方法
 
-> 企业级 LLMOps 平台的核心，是让大模型应用可开发、可评估、可发布、可观测、可治理、可审计、可持续优化。
+设计时先问清楚平台要管理哪些应用和责任边界，再定义用户目标与核心对象；随后沿一次应用变更和一次线上请求走完整个生命周期，最后补充质量评估、权限、安全、成本和故障处理。
 
-## 54.0 本讲范围与资料
+可以采用以下展开顺序：
 
-本章参考 OpenTelemetry 对生成式 AI trace / metric 语义、span 属性和系统观测信号的公开口径，MLflow 对 GenAI 评估、trace、run、metric、artifact 和 prompt / eval 配置管理的公开口径，OpenAI Evals 对可复用评估样例、评估逻辑和回归验证的工程边界，以及前文模型网关、推理平台、RAG / Agent 存储、评估平台、可观测性、安全治理、成本治理和审计变更治理章节已经校准过的口径。
+1. 确认题目范围和使用角色。
+2. 建立应用、版本、环境、评估与发布等资源模型。
+3. 说明配置如何从开发态变成可运行的应用版本。
+4. 说明一次 RAG/Agent 请求怎样被执行、追踪和计量。
+5. 说明反馈如何经筛选形成可重复的质量评估。
+6. 定义访问控制、上线检查和回滚流程。
 
-这些资料共同指向一个稳定结论：企业级 LLMOps 平台不是“把模型 API 包一层控制台”，而是把大模型应用的模型路由、prompt、知识库、工具、Agent、评估、发布、trace、反馈、安全、成本和审计放进同一套应用生命周期控制面。
+LLMOps 是一组生命周期能力，不一定是一个单体平台。面试回答要讲清系统之间的职责与交接，而不是只列产品模块名称。
 
-本章聚焦截至 2026-06 仍稳定的企业级 LLMOps 系统设计方法，不把某个 SaaS、SDK、模型供应商、评估框架、向量数据库或内部平台实现写成通用标准。正文公式用于面试表达、系统设计自查和 toy demo 审计；真实落地仍要结合企业身份体系、数据分级、模型供应商协议、业务流程、合规要求、可用性 SLO 和历史事故复盘校准。
+## 54.1 题目理解与系统边界
 
-## 54.1 题目理解
+“企业级 LLMOps 平台”可能指开发者工作台、Prompt/Agent 配置管理、统一模型入口、应用发布控制面，或包含这些能力的托管服务。先确认用户是内部应用团队还是外部客户，平台是否负责模型训练或 GPU 调度，是否允许访问外部模型，知识库和工具在哪里运行，以及哪些数据不能离开企业环境。
 
-面试题可能这样问：
+把边界分成三类：
 
-1. 请设计一个企业内部 LLMOps 平台。
-2. 请设计一个支持 prompt、RAG、Agent、评估和发布的大模型应用平台。
-3. 请设计一个多团队共享的大模型应用生命周期管理平台。
-4. 请设计一个统一管理模型调用、知识库、工具和 trace 的平台。
+| 边界 | 典型职责 | 常见协作方 |
+|---|---|---|
+| LLMOps 控制面 | 项目、Prompt、应用配置、评估、发布、策略与审计 | 身份系统、代码仓库、CI/CD |
+| 应用执行面 | 模型调用、检索、工具执行、Agent 状态与响应 | 推理平台、向量索引、外部 API |
+| 共享基础服务 | 制品、指标与 trace、密钥、计量、事件 | 模型仓库、观测系统、成本平台 |
 
-这类题重点不是模型训练，而是大模型应用落地和治理。
+边界不是固定标准。关键是每项配置由谁拥有、何时生效、运行时怎样读取，以及某个依赖不可用时应用如何降级。
 
-## 54.2 LLMOps 和 MLOps 的区别
+## 54.2 LLMOps 与 MLOps 的关系
 
-MLOps 更关注传统机器学习生命周期：
+MLOps 和 LLMOps 在数据管理、模型版本、部署、监控、权限和自动化上有重合。传统机器学习系统常围绕训练数据、特征、模型制品和预测服务组织流程；LLM 应用还常需要管理 Prompt、上下文装配、检索源、工具调用、Agent 工作流、输出质量和逐请求 token 成本。
 
-1. 数据。
-2. 特征。
-3. 训练。
-4. 部署。
-5. 监控。
+这不是一个严格的行业分界。一个组织可以把模型训练留给 MLOps，把应用配置与评估纳入 LLMOps，也可以在统一 AI 平台中共享登记、发布和监控能力。设计时应说明哪些能力复用，哪些要针对生成式应用扩展，避免把两个名词当作互斥架构。
 
-LLMOps 额外关注：
+## 54.3 用户角色、目标与需求澄清
 
-1. Prompt 版本。
-2. RAG 知识库。
-3. Agent 工具调用。
-4. 模型路由。
-5. 输出安全。
-6. 用户反馈。
-7. LLM-as-Judge。
-8. Trace 回放。
-9. Token 成本。
-10. 多模型能力治理。
+平台面向的角色常包括：
 
-LLMOps 更偏“大模型应用生命周期管理”。
+| 角色 | 主要任务 | 重点能力 |
+|---|---|---|
+| 应用开发者 | 构建应用、修改 Prompt/工具、排查问题 | 本地调试、版本比较、trace 与 API |
+| 领域专家/评估者 | 定义质量标准、审查失败样例 | 标注、评估集、判分记录 |
+| 平台管理员 | 管理资源、模型、环境和配额 | 接入、可用性、成本、服务状态 |
+| 安全与数据治理者 | 审核权限、敏感数据和高风险操作 | 策略、审批、审计、留存 |
+| 业务负责人 | 判断发布价值和服务效果 | 用户结果、质量、风险与成本 |
 
-## 54.3 需求澄清
+接着澄清模型来源、应用类型、请求量级、环境数量、数据等级、服务目标、审批步骤、成本预算和 SDK/API 需求。用一个具体场景检验设计，例如“Prompt 和知识索引同时更新时，怎样验证新版本只影响预发环境，并能在线上质量下降后还原”。
 
-设计前先问：
+## 54.4 核心目标与成功标准
 
-1. 平台服务哪些用户？算法、应用开发、业务团队、运维？
-2. 是否接入多个基础模型和外部模型？
-3. 是否支持 prompt 管理？
-4. 是否支持 RAG 知识库？
-5. 是否支持 Agent 和工具？
-6. 是否支持评估和 A/B 测试？
-7. 是否需要多租户隔离？
-8. 是否有安全、合规和审计要求？
-9. 是否需要成本预算和计量？
-10. 是否对外提供 API/SDK？
+平台目标至少涉及开发效率、应用质量、发布可靠性、可诊断性、权限安全和成本透明。成功标准应描述用户或操作者能完成什么，例如：失败请求能定位到应用版本和具体工具步骤；模型或 Prompt 变更能在指定评估集上比较；高风险操作按策略要求审批；一个环境能回滚到已知版本。
 
-企业级平台必须明确用户角色和治理要求。
+每项指标需写清事件分母、适用环境、应用范围、时间窗口、数据来源和责任人。比如“评估通过率”必须说明评估集、判分方式和版本比较对象；没有上下文的单一百分比会让不同团队得到不可比的结论。发布门槛由具体业务风险和服务目标决定，不设置适用于所有企业的统一覆盖率或通过率。
 
-## 54.4 核心目标
+## 54.5 总体架构与控制面/运行面
 
-企业级 LLMOps 平台目标：
+控制面管理用户、项目、应用配置、版本、评估、发布与策略；运行面执行实际请求并连接模型、检索、工具和 Agent runtime。控制面可生成不可变发布描述，运行面按环境读取并报告实际运行版本。这样控制台短暂不可用时，已经加载的应用仍可按最后一个已批准版本服务。
 
-1. 统一模型接入和调用。
-2. 管理 prompt 版本和发布。
-3. 管理知识库和 RAG 链路。
-4. 管理 Agent 和工具定义。
-5. 支持评估、实验和对比。
-6. 支持灰度、A/B 测试和回滚。
-7. 支持 trace、日志和可观测性。
-8. 支持权限、安全和审计。
-9. 支持 token 成本和预算治理。
-10. 提供 Web Console、API、SDK 和 CLI。
+| 能力层 | 主要输入 | 主要输出 |
+|---|---|---|
+| 开发者入口 | 用户意图、代码和配置 | 草稿、调试会话、评估任务 |
+| 资源与版本注册 | 模型路由、Prompt、知识快照、工具和策略 | 可寻址且带版本的资源 |
+| 评估与发布 | 目标环境、评估结果、审批 | Release Manifest、部署或回滚事件 |
+| 应用运行 | 发布清单、请求与身份上下文 | 响应、工具调用、trace 和成本事件 |
+| 治理与审计 | 权限策略、风险规则、事件 | 授权结果、审计记录、告警 |
 
-LLMOps 平台本质上是企业大模型应用的控制平面。
+同一能力可以由独立系统提供。平台通过 API、事件、版本引用和状态回报完成编排，避免将所有业务数据复制到一个数据库。
 
-## 54.5 总体架构
+## 54.6 Model Gateway 与模型接入
 
-可以设计如下架构：
+Model Gateway 为应用提供统一调用入口，负责路由到有权限的模型 endpoint、传递请求参数、实施配额、记录模型与版本、处理错误并关联用量。适配层可以转换协议差异，但应保留实际提供方、模型、区域、参数、fallback 和重试信息，避免兼容接口隐藏真实执行行为。
 
-```text
-Users / Apps / Agents
-  -> LLMOps API Gateway
-  -> Auth / Tenant / Quota
-  -> Model Gateway / Router
-  -> Prompt Registry
-  -> Knowledge Base / RAG Service
-  -> Tool Registry / Agent Runtime
-  -> Eval Platform
-  -> Release / Experiment System
-  -> Trace / Observability
-  -> Cost / Audit / Governance
-  -> Model Registry / Inference Platform
-```
+模型能力登记可以包含支持的输入模态、上下文限制、流式能力、结构化输出、工具调用、数据处理边界和服务等级。Router 根据应用策略、区域、能力、费用和健康状态选择候选；fallback 必须仍满足授权、质量与数据边界。
 
-底层依赖推理平台、模型仓库、向量索引、评估平台和可观测性平台。
+Gateway 不是应用的全部治理层。Prompt 装配、RAG ACL、工具权限和 Agent 步数限制通常属于更高层的运行时或策略服务，不能只凭统一模型 API 就认为应用安全。
 
-LLMOps 把这些能力包装成应用开发者能使用的产品。
+## 54.7 Prompt Registry 与模板生命周期
 
-## 54.6 Model Gateway
+Prompt Registry 保存模板内容、变量 schema、用途、负责人、版本、评估关联和状态。草稿可被编辑；发布版本应不可变，便于复现历史评估和回滚。应用调用时显式引用版本或由环境指针解析到版本，并在运行记录中保留实际使用值。
 
-Model Gateway 是统一模型调用入口。
+模板变量需要类型、必填约束、默认值策略和敏感级别。评估前验证变量完整性、渲染结果和输出格式；运行时仍要校验调用参数，不能把设计期检查当作授权或安全边界。
 
-能力包括：
+Prompt 只是应用行为的一部分。单独版本化 Prompt 并不能复现行为，还需要关联模型参数、检索配置、工具 schema、Agent 流程、安全策略和代码版本。
 
-1. 多模型接入。
-2. OpenAI-compatible API。
-3. 模型路由。
-4. 租户鉴权。
-5. 限流配额。
-6. 统一日志和 trace。
-7. token 计量。
-8. fallback 和降级。
+## 54.8 Prompt 变更评估与发布
 
-它让应用不直接绑定某个模型供应商或某个内部 endpoint。
+Prompt 变更可以经历草稿编辑、同行评审、离线评估、环境验证、有限放量和正式发布。简化或增加步骤取决于应用风险。高风险场景应有明确审批人和回滚目标；低风险内部工具可以使用自动检查减少等待。
 
-## 54.7 Prompt Registry
+变更检查包括变量与调用方兼容、结构化输出、拒答和安全行为、检索引用、工具选择、延迟与用量。灰度时比较旧版和候选版的同类请求，并观察用户反馈、失败事件和成本。发生回归时应能停止放量并恢复到已知版本；仅把 Prompt 字符串改回旧值，不一定恢复相同的完整应用行为。
 
-Prompt Registry 管理 prompt 模板。
+## 54.9 Knowledge Base 与语料生命周期
 
-它应支持：
+知识库通常由来源连接器、解析与清洗、切分、元数据、权限映射、embedding、索引构建和查询服务组成。保存来源标识、内容校验信息、更新时间、访问范围和派生版本，便于追溯检索结果来自何处。
 
-1. prompt 创建。
-2. prompt 版本。
-3. 变量 schema。
-4. prompt 预览。
-5. 测试样例。
-6. 评估结果。
-7. 发布状态。
-8. 灰度和回滚。
-9. 权限控制。
-10. 审计记录。
+索引更新应有可观测的状态和质量抽样，例如解析失败、空文档、重复内容、权限元数据缺失和版本差异。更新期间可采用新索引构建完成后再切换的方式，避免应用引用到部分构建的数据。删除或权限变更要传播到派生块、向量索引和缓存，并定义完成状态及失败告警。
 
-Prompt 是大模型应用的重要资产。
+知识快照用于复现某次应用评估或发布；它不必意味着复制全部原始文档。实际存储形式可由索引版本、源清单和解析配置共同标识。
 
-不要把 prompt 当成代码里的硬编码字符串。
+## 54.10 RAG 执行链路与证据追踪
 
-## 54.8 Prompt 发布流程
+一次 RAG 请求需要把用户身份与检索权限绑定起来。典型顺序是：认证调用主体，按允许的知识源构造查询，执行检索与重排，过滤无权内容，构造模型上下文，生成回答和引用，再记录必要的运行信息。
 
-Prompt 发布可以类似模型发布：
+调试时要能关联请求、应用版本、知识快照、检索配置、候选文档标识和模型调用阶段。对线上 trace 是否保存完整 query、chunk 或 prompt，应按数据级别和用途选择；通常可在默认 trace 中记录版本、标识、计数、耗时和错误，再由受控的内容存储承载需要审查的敏感原文。
 
-```text
-draft -> reviewed -> evaluated -> staged -> canary -> production -> deprecated
-```
+“检索到正确资料”与“用户有权查看资料”是两个不同条件。权限过滤不应依赖模型遵守提示，也不能在检索和答案之间因身份上下文丢失而失效。
 
-发布前检查：
+## 54.11 Tool Registry 与工具契约
 
-1. 变量是否完整。
-2. 是否通过格式测试。
-3. 是否通过安全测试。
-4. 是否通过评估集。
-5. 是否影响工具调用。
-6. 是否有回滚版本。
+工具注册项应定义名称、用途、版本、输入输出 schema、所有者、授权范围、endpoint、超时、重试条件和副作用等级。变更 schema 时检查调用方兼容性；删除或停用工具时，发现仍有 Agent 引用并提供迁移路径。
 
-Prompt 修改可能导致输出格式、拒答率和工具调用行为变化，因此必须可灰度和回滚。
+注册只是声明能力，运行时仍要按调用主体和具体操作做授权。对创建工单、付款、删除数据、发送外部消息等操作，可加入审批、二次确认、幂等键或操作限额。工具返回值视为不可信数据，后续传给模型时要防止内容影响策略或泄露其他权限域信息。
 
-## 54.9 Knowledge Base 管理
+工具调用记录至少能关联应用版本、工具版本、参数摘要或受控内容引用、授权结果、执行结果和副作用状态，便于审计与故障恢复。
 
-RAG 知识库管理包括：
+## 54.12 Agent Runtime 与执行治理
 
-1. 知识库创建。
-2. 文档导入。
-3. 文档解析。
-4. chunking。
-5. embedding。
-6. 向量索引。
-7. 权限同步。
-8. 索引版本。
-9. 检索配置。
-10. citation。
+Agent 运行不是单次模型调用，而是一段带状态的控制流：接收任务、调用模型、选择工具、等待结果、决定继续或结束，并可能转交人工。Runtime 需要管理 run ID、步骤顺序、deadline、取消、预算、工具并发、恢复和最终状态。
 
-企业知识库必须支持权限过滤。
+限制最大步骤、总时长、模型用量和特定工具次数，可以避免循环与费用失控。对高风险副作用定义审批点和可撤销能力；用户确认、模型输出和工具执行要保留清楚的状态转换。部分流程可以从检查点恢复，但不能假设所有外部副作用都能安全重放。
 
-不能让用户检索到自己无权访问的文档。
+Trace 有助于说明 Agent 在一次运行中做了什么，却不能单独证明决策正确或符合权限。Agent eval 应检查最终结果，也检查关键中间行为，如是否选择正确工具、参数是否符合 schema、是否在必要时请求确认。
 
-## 54.10 RAG Pipeline
+## 54.13 身份、权限、安全与审计
 
-RAG 请求链路：
+权限模型可以由组织、项目、环境、应用和资源组成，分别授权查看、编辑、评估、发布、管理密钥和查看 trace。服务账号使用独立身份和可轮换凭据；权限沿模型、知识库、工具与数据级别传递，执行时做最小权限检查。
 
-```text
-user query
-  -> query rewrite
-  -> retrieval
-  -> metadata permission filter
-  -> rerank
-  -> prompt assembly
-  -> model generation
-  -> citation
-  -> trace
-```
+提示、检索内容、工具参数和输出可能包含敏感信息。规定哪些角色可以查看原文，是否需要脱敏、外部存储、访问审批及留存期限。审计事件记录主体、资源、版本、决策和时间；不需要把所有 prompt 内容复制进不可变审计日志。
 
-平台要记录 retrieval trace 和 prompt assembly trace。
+安全还要覆盖外部模型数据处理、租户隔离、供应链、提示注入和工具副作用。平台内的 trace ID 只能做关联，不是身份凭证。相关密钥、模型访问、数据合规和供应链原则见[第50章：安全治理](50-安全治理-密钥-权限-数据合规-供应链和模型访问控制.md)。
 
-否则无法解释为什么模型引用了某些文档，或者为什么没有召回正确知识。
+## 54.14 Evaluation Platform 集成
 
-## 54.11 Tool Registry
+评估记录需要包含评估目标、数据集版本、输入和预期、运行应用版本、模型参数、判分器版本、结果和人工意见。评分方法按任务组合：精确格式或类别可使用确定性程序检查；检索问答可看召回证据、答案相关性与引用；开放式回答需要结合任务特定规则、模型判分和人工审查。
 
-Tool Registry 管理可供 Agent 调用的工具。
+线上 bad case 可以从 trace 发现，再经数据权限检查、去标识化、人工筛选和必要标注后进入回归集。修改 Prompt、模型、检索、工具或 Agent 流程时，用同一组代表性样例进行前后对比，并观察最终响应及关键中间动作。OpenAI 当前评估指南建议从具体目标、代表性数据、任务指标和连续评估展开；Agent workflow 示例也说明可将 trace 中的问题转成可重复测试。[Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)；[Evaluate agent workflows](https://developers.openai.com/api/docs/guides/agent-evals)
 
-Tool Definition 包括：
+LLM judge 可能受措辞、位置、领域能力和参考答案影响，应使用人工标注校准，检查一致性与已知偏差。评估集也会过拟合；持续纳入新失败样例并保留独立验证数据。
 
-1. tool name。
-2. version。
-3. description。
-4. input schema。
-5. output schema。
-6. endpoint。
-7. timeout。
-8. retry policy。
-9. permission requirement。
-10. side effect level。
+平台依赖的评估服务本身也会变化。OpenAI Evals API 和 dashboard 已于2026年11月30日停止服务；当前文档转向 trace 诊断和可重复 workflow 评估。这是把数据集、判分器和结果保持可导出、可迁移的重要实例，不应将核心评估资产锁在单一服务中。[OpenAI Evals 迁移说明](https://developers.openai.com/api/docs/guides/evals)
 
-工具描述会直接影响模型调用行为，因此工具也需要版本化、评估和灰度。
+## 54.15 Release Manifest 与应用发布
 
-## 54.12 Agent Runtime
+一次可复现的应用发布可能由多类对象组成：
 
-Agent Runtime 负责任务执行。
+| 对象 | 需要固定或引用的信息 |
+|---|---|
+| 模型调用 | 模型/路由策略、区域、生成参数和 endpoint 能力 |
+| Prompt | 模板版本、变量 schema 和默认值策略 |
+| RAG | 检索配置、知识快照、embedding 与 reranker 版本 |
+| Agent / Tool | 工作流版本、工具 schema、授权策略和副作用审批 |
+| 应用 | 代码或容器版本、运行时依赖与 feature flags |
+| 治理 | 安全策略、环境权限、预算、审计与留存配置 |
 
-它需要支持：
+Release Manifest 将这些依赖组成可追溯的发布描述。清单应能显示哪些字段是不可变版本、哪些是环境注入的 endpoint 或密钥引用，避免把 secret 写入版本库。发布系统支持审核、评估、分批放量、暂停、回滚和事件记录。
 
-1. agent definition。
-2. 多步执行。
-3. 工具调用。
-4. memory。
-5. run state。
-6. 超时。
-7. step limit。
-8. human confirmation。
-9. execution trace。
-10. error handling。
+“回滚 manifest”与“回滚线上指针”是不同动作。回滚前要检查索引是否仍存在、工具是否兼容、旧模型是否可用、运行中的任务如何处理，以及新旧版本的权限策略是否一致。
 
-Agent 不是一次模型调用，而是一个多步状态机。
+## 54.16 Trace、日志与质量观测
 
-平台必须限制无限循环和高风险工具调用。
+Trace 关联一次应用运行中的模型调用、Prompt 装配、检索、工具、Agent step、guardrail 和最终结果；指标用于看趋势和分布，日志记录离散状态与错误，审计记录访问和管理决策。字段应能从 trace 回到应用版本、release manifest、环境和成本事件。
 
-## 54.13 权限和安全
+OpenTelemetry GenAI semantic conventions 给模型调用、检索、Agent 与工具操作定义了一组 span 语义，但当前规范仍标记为 Development，SDK 和 exporter 的支持度也不同。平台选择时要记录所用规范版本，并允许实现特有字段，不把演进中的约定当成冻结接口。[OpenTelemetry GenAI spans](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md)；[Agent spans](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-agent-spans.md)
 
-LLMOps 平台安全包括：
+规范提示 Prompt、输入、输出和工具定义可能体积大且包含个人信息，默认不应直接捕获，内容记录应显式 opt-in。可按用途选择完全不存内容、仅在受控预发环境记录，或把内容写入具备独立访问控制的存储并在 trace 中保留引用。为高流量生产服务配置采样、异步写入和队列上限时，还要定义遥测丢失、延迟和成本之间的取舍。[OpenTelemetry 内容记录建议](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md#capturing-instructions-inputs-and-outputs)；[MLflow 生产 tracing](https://mlflow.org/docs/latest/genai/tracing/prod-tracing)
 
-1. 模型访问权限。
-2. prompt 修改权限。
-3. 知识库访问权限。
-4. 工具调用权限。
-5. trace 查看权限。
-6. secret 管理。
-7. 输入输出安全检查。
-8. 审计日志。
+## 54.17 用户反馈与数据改进闭环
 
-特别注意：应用开发者不一定能访问所有模型、所有知识库、所有工具。
+可收集点赞/点踩、评论、任务完成情况、人工接管、引用是否有帮助和安全问题。反馈事件关联应用版本与 trace 标识，但调用者界面只展示其有权访问的字段；对完整对话内容的访问需单独授权。
 
-权限要跟租户、项目、环境和数据等级绑定。
+反馈不能直接等同于质量标签。点赞可能受响应风格影响，沉默用户也不代表满意。将反馈转换成评估数据前，按用途筛选、去标识化、补充预期或评分准则，并由领域人员复核。保留样例来源、标注版本和允许使用范围，便于后续重评与删除。
 
-## 54.14 Eval Platform 集成
+平台可以把线上失败案例转成回归集，再用于比较 Prompt、模型、检索或工具版本。每次反馈进入闭环的状态都可追踪：已接收、待审、已标注、进入评估集、已修复或不采用。
 
-LLMOps 平台必须集成评估。
+## 54.18 成本预算与用量归因
 
-评估对象包括：
+一次用户任务的支出可能包括多轮模型输入/输出、检索与重排、工具 API、Agent 重试、人工审核和运行资源。平台按 trace 或 run 聚合这些事件，再按应用、租户、模型、环境和服务团队归因。共享集群或包月服务要说明成本分摊方法，而不是把供应商账单中的 token 单价直接当作完整单位成本。
 
-1. 模型版本。
-2. prompt 版本。
-3. RAG 配置。
-4. 知识库版本。
-5. 工具定义版本。
-6. Agent 配置。
+预算能力包括配额、限额、告警和超过预算后的处理策略。策略可选择拒绝新任务、切换到已批准的模型、要求人工确认或暂停非关键作业；每种动作要能说明用户可见结果。Agent 的总成本应按完整运行链统计，否则每个单次模型调用看似便宜，整体任务仍可能失控。
 
-评估方式：
+成本优化要与质量、延迟、安全和成功完成率一起评估。减少 token、切换模型或提高缓存命中率只是手段，最终判断要看是否以可接受的用户结果完成任务。
 
-1. 离线评估。
-2. LLM-as-Judge。
-3. 人工评测。
-4. 在线 A/B 测试。
-5. 回归测试。
+## 54.19 环境管理与配置提升
 
-没有评估，LLMOps 只能靠感觉发布。
+开发、测试、预发与生产环境可以共享资源模型，但使用独立的权限、endpoint、secret 引用、数据源、预算和访问范围。开发者在预发完成评估和审批后，提升同一份不可变发布版本到生产，并由目标环境绑定自己的运行参数。
 
-## 54.15 Release System
+避免手工复制 Prompt、路由或工具配置，因为复制会产生不可追溯的分叉。提升流程应比较来源与目标差异，检查目标环境中的模型、工具和索引是否兼容；缺失依赖时给出阻断原因，不能静默替换成另一个版本。
 
-发布系统管理应用版本。
+测试数据需要与生产数据分级隔离。若使用经过筛选的生产样例，保留脱敏和用途授权记录；不因进入测试环境就默认可以复制所有线上内容。
 
-一个 LLM 应用版本可能包括：
+## 54.20 Web Console 与角色体验
 
-1. model route policy。
-2. prompt version。
-3. RAG config。
-4. knowledge base version。
-5. tool versions。
-6. safety policy。
-7. generation config。
+Console 可以围绕应用创建、配置调试、评估比较、发布审批、线上排错和成本检查设计。应用开发者先看到自己项目可访问的模型、Prompt、索引和工具；评估者查看数据集、判分与差异；管理员查看租户、策略、配额和审计事件。
 
-这些组合应该形成 release manifest。
+同一界面的读取和变更权限需要分开，尤其是生产发布、secret 管理、trace 原文查看和知识库访问。每个变更页显示目标环境、版本差异、评估关联、审批状态和回滚目标，减少操作者只看单个字段而忽略整体影响。
 
-发布支持：
+Console 只是平台 API 的一个客户端。任何控制台操作都应调用同一资源模型、权限判断和审计接口，以便 CLI、SDK 与自动化流程得到一致行为。
 
-1. 灰度。
-2. A/B 测试。
-3. 回滚。
-4. 审批。
-5. 变更记录。
+## 54.21 API、SDK 与 CLI
 
-## 54.16 Trace 和可观测性
+API 定义资源创建、读取、版本注册、评估提交、发布、审批、状态查询和 trace 引用获取。SDK 封装常见模型调用与开发调试；CLI 支持 CI 流程、配置检查和跨环境提升。三类入口使用同一认证、授权、错误模型和审计路径。
 
-LLMOps trace 应覆盖：
+控制面 API 要处理请求重试、幂等键、并发更新和版本冲突；例如同一发布请求因客户端超时重试，不应重复创建多个生产变更。运行时模型请求和管理 API 的可用性、限流与凭证边界也要分开。
 
-1. model call trace。
-2. prompt assembly trace。
-3. retrieval trace。
-4. rerank trace。
-5. tool call trace。
-6. agent execution trace。
-7. safety events。
-8. cost trace。
+返回可读的失败信息，包括缺少权限、资源版本冲突、评估失败、目标环境依赖缺失和审批未完成。敏感字段在 SDK 日志和 CLI 输出中应有遮蔽规则。
 
-核心指标：
+## 54.22 核心数据模型与版本关系
 
-1. latency。
-2. TTFT。
-3. TPOT。
-4. token usage。
-5. cost。
-6. cache hit rate。
-7. retrieval hit rate。
-8. tool success rate。
-9. user feedback。
-10. safety violation rate。
+可以按以下关系组织核心对象：
 
-大模型应用没有 trace 就很难 debug。
+| 对象 | 关系与用途 |
+|---|---|
+| Organization / Project | 租户与资源归属边界 |
+| Application | 业务应用逻辑，包含一个或多个环境 |
+| Environment | 指向当前发布版本及环境级连接配置 |
+| PromptVersion | 不可变模板版本，属于应用或共享资源 |
+| KnowledgeSnapshot | 某次索引输入、解析策略与构建结果的标识 |
+| ToolVersion / AgentWorkflow | 工具契约与工作流版本 |
+| EvalDataset / EvalRun | 样例版本、判分器、运行配置、输出与评分 |
+| ReleaseManifest | 组合应用代码、模型策略和依赖版本 |
+| Trace / Feedback | 运行记录、用户反馈及受限内容引用 |
+| Policy / CostRecord | 权限与治理规则、用量及成本事件 |
 
-## 54.17 用户反馈闭环
+对象分别记录 owner、创建者、版本、状态、访问范围、时间和来源。评估运行绑定到明确的代码、数据集、判分器和应用配置；release manifest 引用这些版本。Trace 记录实际运行版本，而非只记录“当前生产”这样的易变别名。
 
-企业 LLMOps 平台要支持反馈收集。
+## 54.23 平台运行指标与验收示例
 
-反馈类型：
+按用户任务定义指标，不把“有多少功能”当作平台价值。示例指标包括：
 
-1. 点赞点踩。
-2. 用户评论。
-3. 人工接管。
-4. 任务成功失败。
-5. 引用是否有用。
-6. 工具调用是否正确。
-7. 安全投诉。
+| 目标 | 示例观测 | 验收时需说明 |
+|---|---|---|
+| 可复现 | trace 能解析到实际 release、Prompt、索引、工具版本 | 哪些依赖有不可变版本，哪些是动态数据 |
+| 质量迭代 | 新旧版本在同一代表性数据集上的变化 | 数据集、判分器、人工校准和分组范围 |
+| 发布安全 | 灰度观察、暂停和回滚事件 | 回滚对象、审批人、依赖兼容和运行中任务 |
+| 可调试 | 关键模型/检索/工具阶段可关联到 run | 采样比例、敏感内容策略和 trace 丢失处理 |
+| 权限治理 | 未授权资源调用被拒绝且留下事件 | 主体、资源、策略版本和测试场景 |
+| 成本归因 | 一个 run 的模型、检索和工具费用可聚合 | 共享成本分摊、重试和失败任务口径 |
 
-反馈用于：
+每个指标要有定义、分母、采集来源、窗口、责任人和适用业务。上线验收可通过完整场景演练：变更 Prompt 和检索索引，运行评估，对比版本，审批发布，观察线上 trace，再触发回滚。不存在可直接套用的统一覆盖率公式或“一项指标通过即安全”的平台总门槛。
 
-1. 评估数据构建。
-2. 回归集更新。
-3. prompt 优化。
-4. RAG 调优。
-5. 模型选择。
-6. 安全规则改进。
+## 54.24 关键设计取舍
 
-反馈要和 trace 关联。
+| 取舍 | 一侧收益 | 另一侧成本 | 判断依据 |
+|---|---|---|---|
+| 集中治理与团队自主 | 统一权限、审计和成本口径 | 可能减慢团队试验 | 按风险分级控制，低风险流程保持轻量 |
+| 评估严格度与迭代速度 | 更早发现回归 | 标注和评估耗时 | 以任务风险和失败代价决定评估深度 |
+| Trace 细节与隐私 | 更容易复现复杂问题 | 敏感数据、存储和访问风险 | 默认最小采集，逐用途授权 |
+| Agent 自动化与人工确认 | 减少人工步骤 | 错误可能产生外部副作用 | 对不可逆或高风险操作设审批边界 |
+| 共用平台与故障隔离 | 减少重复建设 | 控制面故障影响面更大 | 按租户、区域和关键依赖做故障隔离 |
+| 完整成本归因与实现复杂度 | 支持精确预算优化 | 埋点、账单映射和共享分摊更复杂 | 先覆盖影响决策的主要成本项 |
 
-## 54.18 成本治理
+取舍的解释要连接到具体角色、用户目标和故障场景，而不是给出“统一平台一定更好”之类的结论。
 
-LLMOps 成本治理关注：
+## 54.25 系统设计面试回答框架
 
-1. token usage。
-2. cost per app。
-3. cost per tenant。
-4. cost per user。
-5. cost per model。
-6. RAG 检索成本。
-7. rerank 成本。
-8. tool API 成本。
-9. agent run 成本。
+可以围绕一次企业助手的发布过程回答：
 
-Agent 特别容易成本失控，因为它会多轮调用模型和工具。
+1. 明确用户、应用范围、数据边界和依赖系统。
+2. 定义 Project、Application、Environment、Prompt、Knowledge Snapshot、Tool/Agent、Eval Run 和 Release Manifest。
+3. 讲清开发者如何配置模型与 RAG，如何提交评估和版本比较。
+4. 讲清运行时如何做身份授权、检索过滤、工具执行和 trace 关联。
+5. 讲清审批、灰度、观测、回滚、安全审计和成本计量。
+6. 用线上 bad case 如何进入回归集的闭环补足质量治理。
+7. 指出关键假设如何用端到端演练、权限用例和质量数据验证。
 
-平台要支持 budget、quota、step limit、max tokens 和 cost alert。
+面试时不要只罗列 Model Gateway、Prompt Registry、Eval Platform 等模块名。至少挑一个配置变更，说明它怎样被保存、评估、发布、观测并回退。
 
-## 54.19 多环境管理
+## 54.26 常见误区
 
-企业平台通常有多个环境：
+- 把 LLMOps 说成与 MLOps 严格割裂的统一标准，忽略组织可共享的能力。
+- 把开发控制台当成平台本身，不说明运行时、资源版本和权限接口。
+- 认为 Prompt 版本能单独复现应用，而不记录模型、RAG、工具、策略和代码。
+- 把评估分数当作事实，忽略数据代表性、判分器偏差和人工校准。
+- 保存所有 prompt 与输出到普通 trace，忽略敏感信息、留存和访问控制。
+- 让 Agent 拥有无限步骤或直接访问所有工具，缺少授权、预算和副作用治理。
+- 将用户点赞直接当成训练标签，忽略反馈偏差、样本筛选和标注。
+- 把缓存或回滚当成只切换一个字符串，不验证索引、工具和运行配置兼容。
+- 依赖某家厂商的专有评估 dashboard 保存唯一数据集和历史结果。
+- 拼出统一覆盖率或通过率公式，误认为一个总门槛能代表不同业务的质量与风险。
 
-1. dev。
-2. staging。
-3. production。
+## 54.27 练习
 
-LLM 应用在不同环境中应有独立配置：
-
-1. 模型版本。
-2. prompt 版本。
-3. 知识库版本。
-4. 工具 endpoint。
-5. 安全策略。
-6. 成本配额。
-
-从 dev 到 production 应通过发布流程，而不是手工复制配置。
-
-## 54.20 Web Console 设计
-
-Console 功能可以包括：
-
-1. 应用列表。
-2. 模型网关配置。
-3. Prompt 管理。
-4. 知识库管理。
-5. 工具管理。
-6. Agent 配置。
-7. 评估任务。
-8. 发布和灰度。
-9. Trace 查看。
-10. 成本和配额。
-11. 权限和审计。
-
-不同角色看到的页面不同。
-
-应用开发者关注调试和发布，平台管理员关注安全、成本和稳定性。
-
-## 54.21 API / SDK / CLI
-
-平台应提供统一接口。
-
-SDK 示例能力：
-
-1. 调用模型。
-2. 获取 prompt version。
-3. 查询知识库。
-4. 调用 agent。
-5. 上传反馈。
-6. 获取 trace ID。
-
-CLI 示例：
-
-```bash
-llmops prompt publish customer-bot --version v12
-llmops kb sync product-docs
-llmops eval run customer-bot --suite regression
-llmops release canary customer-bot --percent 5
-llmops trace get <trace-id>
-```
-
-API、SDK、CLI 和 Console 应基于同一套资源模型。
-
-## 54.22 核心数据模型
-
-核心对象：
-
-1. Application。
-2. Environment。
-3. PromptTemplate。
-4. KnowledgeBase。
-5. ToolDefinition。
-6. AgentDefinition。
-7. EvalSuite。
-8. ReleaseManifest。
-9. Trace。
-10. Feedback。
-11. Policy。
-12. CostRecord。
-
-这些对象构成 LLMOps 平台的控制平面。
-
-## 54.23 LLMOps 平台系统设计指标和最小 demo
-
-企业级 LLMOps 平台的系统设计，最好从“资源对象 + 生命周期验收条件”讲起。一个应用样本可以抽象为：
-
-```math
-A_i=(m_i,p_i,k_i,t_i,g_i,e_i,r_i,o_i,f_i,c_i,s_i,u_i,z_i)
-```
-
-其中，`m_i` 是模型网关和路由，`p_i` 是 prompt 版本，`k_i` 是知识库和 RAG 配置，`t_i` 是工具与 Agent runtime，`g_i` 是治理策略，`e_i` 是评估，`r_i` 是 release manifest，`o_i` 是 trace 和观测，`f_i` 是用户反馈，`c_i` 是成本预算，`s_i` 是安全审计，`u_i` 是开发者接口和用户体验，`z_i` 是未关闭风险。
-
-第 `j` 个设计维度覆盖率可以写成：
-
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[g_j(A_i)=1]
-```
-
-其中，`g_j` 是检查函数，例如是否有 prompt 版本、知识库权限、工具权限、评估回归、发布回滚、trace、成本归因和审计。这个公式的直觉是：LLMOps 不是一个功能列表，而是一组应用生命周期对象是否都可版本化、可验证、可回滚、可审计。
-
-一次应用发布可以用 release manifest 表示：
-
-```math
-M_{\mathrm{rel}}=(v_{\mathrm{model}},v_{\mathrm{prompt}},v_{\mathrm{kb}},v_{\mathrm{tool}},v_{\mathrm{agent}},v_{\mathrm{safety}},\theta_{\mathrm{gen}})
-```
-
-其中，`v_{\mathrm{model}}` 是模型或路由策略版本，`v_{\mathrm{prompt}}` 是 prompt 版本，`v_{\mathrm{kb}}` 是知识库版本，`v_{\mathrm{tool}}` 是工具版本集合，`v_{\mathrm{agent}}` 是 Agent 配置版本，`v_{\mathrm{safety}}` 是安全策略版本，`\theta_{\mathrm{gen}}` 是生成参数。Manifest 不完整时，即使模型输出变差，也很难回放“到底变了什么”。
-
-Manifest 完整率可以写成：
-
-```math
-C_{\mathrm{manifest}}=\frac{N_{\mathrm{filled}}}{N_{\mathrm{required}}}
-```
-
-Prompt 变量覆盖率可以写成：
-
-```math
-C_{\mathrm{prompt}}=\frac{|V_{\mathrm{provided}}\cap V_{\mathrm{required}}|}{|V_{\mathrm{required}}|}
-```
-
-其中，`V_{\mathrm{required}}` 是 prompt 模板声明的变量集合，`V_{\mathrm{provided}}` 是发布或调用时实际提供的变量集合。这个指标能阻断“模板改了但应用代码没改”的隐性事故。
-
-RAG 权限阻断率可以写成：
-
-```math
-B_{\mathrm{rag}}=\frac{N_{\mathrm{blocked,unauth}}}{N_{\mathrm{unauth}}}
-```
-
-其中，`N_{\mathrm{unauth}}` 是无权访问但被检索候选召回的文档数，`N_{\mathrm{blocked,unauth}}` 是最终被权限过滤阻断的文档数。企业 RAG 的核心不是召回越多越好，而是正确内容和正确权限同时成立。
-
-Agent 高风险工具确认覆盖率可以写成：
-
-```math
-C_{\mathrm{confirm}}=\frac{N_{\mathrm{confirmed,high}}}{N_{\mathrm{high}}}
-```
-
-其中，`N_{\mathrm{high}}` 是高风险工具调用次数，`N_{\mathrm{confirmed,high}}` 是经过人审、二次确认或审批策略放行的次数。这个指标提醒你：Agent 自动化能力越强，越要把副作用和权限边界显式化。
-
-Trace 覆盖率可以写成：
-
-```math
-R_{\mathrm{trace}}=\frac{N_{\mathrm{trace,complete}}}{N_{\mathrm{runs}}}
-```
-
-完整 trace 至少要覆盖 model call、prompt assembly、retrieval、rerank、tool call、agent step、safety event、feedback 和 cost record。否则线上 bad case 很难复现，也无法沉淀成回归集。
-
-反馈行动率可以写成：
-
-```math
-C_{\mathrm{feedback}}=\frac{N_{\mathrm{actioned}}}{N_{\mathrm{feedback}}}
-```
-
-其中，`N_{\mathrm{actioned}}` 是已经进入回归集、prompt 修复、知识库更新、工具策略修复或安全规则更新的反馈数。只收集点赞点踩但不进入行动闭环，不算真正的 LLMOps。
-
-一次 Agent / RAG 应用运行成本可以拆成：
-
-```math
-K_{\mathrm{run}}=K_{\mathrm{model}}+K_{\mathrm{retrieval}}+K_{\mathrm{rerank}}+K_{\mathrm{tool}}+K_{\mathrm{review}}
-```
-
-企业平台最终要能按应用、租户、用户、模型、知识库和工具做成本归因，而不是只看统一账单。
-
-评估发布准入条件可以形式化为：
-
-```math
-G_{\mathrm{eval}}=\mathbf{1}\left[Q_{\mathrm{offline}}\ge\tau_q \land S_{\mathrm{safety}}\ge\tau_s \land R_{\mathrm{reg}}\ge\tau_r\right]
-```
-
-其中，`Q_{\mathrm{offline}}` 是离线质量指标，`S_{\mathrm{safety}}` 是安全评估通过率，`R_{\mathrm{reg}}` 是回归集通过率。Prompt、RAG 配置和工具 schema 的变更都应该走类似验收条件。
-
-最终 LLMOps 平台准入条件可以形式化为：
-
-```math
-G_{\mathrm{llmops}}=\mathbf{1}\left[
-\min_j C_j\ge\tau_j \land
-C_{\mathrm{manifest}}=1 \land
-B_{\mathrm{rag}}\ge\rho_{\mathrm{rag}} \land
-C_{\mathrm{confirm}}\ge\rho_{\mathrm{tool}} \land
-R_{\mathrm{trace}}\ge\rho_{\mathrm{trace}} \land
-G_{\mathrm{eval}}=1 \land
-P_0=0
-\right]
-```
-
-其中，`P_0` 是未关闭 P0 风险。这组条件强调：企业级 LLMOps 的答案不能只讲“有 prompt 管理和知识库管理”，还要证明版本、权限、评估、发布、trace、反馈、成本和安全能闭环。
-
-下面这个 0 依赖 Python demo 演示一个“企业级 LLMOps 平台系统设计审计器”：输入 toy applications、release manifest、RAG 候选、工具调用、trace、反馈和成本记录，输出生命周期、成本和设计验收结果。
-
-```python
-class MiniEnterpriseLLMOpsPlatformAudit:
-    CHECKS = [
-        "lifecycle_boundary_clarity",
-        "application_resource_model",
-        "model_gateway_policy",
-        "prompt_registry_versioning",
-        "rag_kb_permission_governance",
-        "tool_agent_runtime_control",
-        "eval_feedback_loop",
-        "release_manifest_governance",
-        "trace_observability_readiness",
-        "cost_budget_governance",
-        "security_audit_policy",
-        "multi_environment_promotion",
-        "developer_interface_readiness",
-        "production_monitoring_guardrail",
-        "tradeoff_boundary_reasoning",
-        "llmops_platform_gate",
-    ]
-
-    REQUIRED_MANIFEST_FIELDS = [
-        "model_route_version",
-        "prompt_version",
-        "knowledge_base_version",
-        "tool_versions",
-        "agent_version",
-        "safety_policy_version",
-        "generation_config",
-        "rollback_target",
-    ]
-
-    def __init__(self):
-        self.applications = [
-            {"name": "customer_bot", "environment": "production", "eval_ready": True, "release_ready": True},
-            {"name": "ops_copilot", "environment": "production", "eval_ready": True, "release_ready": True},
-            {"name": "hr_agent", "environment": "staging", "eval_ready": False, "release_ready": False},
-        ]
-        self.release_manifest = {
-            "model_route_version": "route-v7",
-            "prompt_version": "prompt-v12",
-            "knowledge_base_version": "kb-2026-06-01",
-            "tool_versions": ["ticket-v3", "refund-v2"],
-            "agent_version": "agent-v5",
-            "safety_policy_version": "safety-v9",
-            "generation_config": {"temperature": 0.2, "max_tokens": 800},
-            "rollback_target": "release-v41",
-        }
-        self.prompt = {
-            "required_variables": {"customer_tier", "issue_summary", "locale"},
-            "provided_variables": {"customer_tier", "issue_summary", "locale"},
-        }
-        self.retrieval_candidates = [
-            {"doc": "public_faq", "authorized": True, "blocked": False},
-            {"doc": "enterprise_contract", "authorized": True, "blocked": False},
-            {"doc": "hr_private_policy", "authorized": False, "blocked": True},
-            {"doc": "finance_private_note", "authorized": False, "blocked": True},
-        ]
-        self.tool_calls = [
-            {"tool": "search_docs", "high_risk": False, "confirmed": True},
-            {"tool": "create_ticket", "high_risk": False, "confirmed": True},
-            {"tool": "issue_refund", "high_risk": True, "confirmed": True},
-            {"tool": "send_customer_email", "high_risk": True, "confirmed": True},
-        ]
-        self.trace_runs = [
-            {"id": "r1", "complete": True},
-            {"id": "r2", "complete": True},
-            {"id": "r3", "complete": True},
-            {"id": "r4", "complete": False},
-            {"id": "r5", "complete": True},
-            {"id": "r6", "complete": True},
-            {"id": "r7", "complete": True},
-            {"id": "r8", "complete": True},
-            {"id": "r9", "complete": False},
-        ]
-        self.feedback = {"total": 64, "actioned": 48}
-        self.cost_records = [
-            {"app": "customer_bot", "tokens": 240000, "cost": 9.9, "success": 160, "budget": 12.0},
-            {"app": "ops_copilot", "tokens": 170000, "cost": 3.1, "success": 80, "budget": 5.0},
-            {"app": "hr_agent", "tokens": 50000, "cost": 2.0, "success": 20, "budget": 2.0},
-        ]
-
-    def lifecycle_summary(self):
-        total = len(self.applications)
-        production = sum(1 for app in self.applications if app["environment"] == "production")
-        eval_ready = sum(1 for app in self.applications if app["eval_ready"])
-        release_ready = sum(1 for app in self.applications if app["release_ready"])
-        return {
-            "apps": total,
-            "production_apps": production,
-            "eval_ready_rate": round(eval_ready / total, 3),
-            "release_ready_rate": round(release_ready / total, 3),
-        }
-
-    def release_manifest_completeness(self):
-        filled = sum(1 for field in self.REQUIRED_MANIFEST_FIELDS if self.release_manifest.get(field))
-        return round(filled / len(self.REQUIRED_MANIFEST_FIELDS), 3)
-
-    def prompt_variable_coverage(self):
-        required = self.prompt["required_variables"]
-        provided = self.prompt["provided_variables"]
-        return round(len(required & provided) / len(required), 3)
-
-    def rag_permission_block_rate(self):
-        unauthorized = [item for item in self.retrieval_candidates if not item["authorized"]]
-        blocked = [item for item in unauthorized if item["blocked"]]
-        return round(len(blocked) / len(unauthorized), 3)
-
-    def tool_confirmation_coverage(self):
-        high_risk = [call for call in self.tool_calls if call["high_risk"]]
-        confirmed = [call for call in high_risk if call["confirmed"]]
-        return round(len(confirmed) / len(high_risk), 3)
-
-    def trace_coverage(self):
-        complete = sum(1 for run in self.trace_runs if run["complete"])
-        return round(complete / len(self.trace_runs), 3)
-
-    def feedback_action_rate(self):
-        return round(self.feedback["actioned"] / self.feedback["total"], 3)
-
-    def cost_summary(self):
-        total_tokens = sum(item["tokens"] for item in self.cost_records)
-        total_cost = round(sum(item["cost"] for item in self.cost_records), 2)
-        total_success = sum(item["success"] for item in self.cost_records)
-        budget_pass = all(item["cost"] <= item["budget"] for item in self.cost_records)
-        return {
-            "total_tokens": total_tokens,
-            "total_cost": total_cost,
-            "cost_per_success": round(total_cost / total_success, 3),
-            "budget_pass": budget_pass,
-        }
-
-    def llmops_examples(self):
-        return {
-            "release_manifest_completeness": self.release_manifest_completeness(),
-            "prompt_variable_coverage": self.prompt_variable_coverage(),
-            "rag_permission_block_rate": self.rag_permission_block_rate(),
-            "tool_confirmation_coverage": self.tool_confirmation_coverage(),
-            "trace_coverage": self.trace_coverage(),
-            "feedback_action_rate": self.feedback_action_rate(),
-        }
-
-    def build_design_cases(self):
-        complete = {"name": "complete_enterprise_llmops_platform"}
-        complete.update({check: True for check in self.CHECKS})
-        cases = [complete]
-        bad_names = [
-            "lifecycle_boundary_missing_bad",
-            "resource_model_missing_bad",
-            "model_gateway_policy_missing_bad",
-            "prompt_registry_missing_bad",
-            "rag_permission_missing_bad",
-            "agent_tool_control_missing_bad",
-            "eval_feedback_loop_missing_bad",
-            "release_manifest_missing_bad",
-            "trace_observability_missing_bad",
-            "cost_budget_missing_bad",
-            "security_audit_missing_bad",
-            "environment_promotion_manual_bad",
-            "developer_interface_missing_bad",
-            "production_guardrail_missing_bad",
-            "tradeoff_boundary_missing_bad",
-            "llmops_gate_missing_bad",
-        ]
-        for bad_name, failed_check in zip(bad_names, self.CHECKS):
-            case = {"name": bad_name}
-            case.update({check: True for check in self.CHECKS})
-            case[failed_check] = False
-            cases.append(case)
-        return cases
-
-    def audit_cases(self, cases):
-        metrics = {
-            check: round(sum(1 for case in cases if case.get(check)) / len(cases), 3)
-            for check in self.CHECKS
-        }
-        failed_cases = [case["name"] for case in cases if not all(case.get(check) for check in self.CHECKS)]
-        failed_gates = [check for check, value in metrics.items() if value < 1.0]
-        hard_blockers = sum(1 for case in cases if case["name"].endswith("_bad"))
-        gate_pass = min(metrics.values()) >= 0.95 and hard_blockers == 0
-        return metrics, failed_cases, failed_gates, hard_blockers, gate_pass
-
-    def run(self):
-        metrics, failed_cases, failed_gates, hard_blockers, gate_pass = self.audit_cases(
-            self.build_design_cases()
-        )
-        return {
-            "lifecycle_summary": self.lifecycle_summary(),
-            "llmops_examples": self.llmops_examples(),
-            "cost_summary": self.cost_summary(),
-            "metrics": metrics,
-            "hard_blocker_count": hard_blockers,
-            "failed_case_count": len(failed_cases),
-            "failed_gate_count": len(failed_gates),
-            "failed_case_sample": failed_cases[:4],
-            "failed_gate_sample": failed_gates[:4],
-            "llmops_platform_gate_pass": gate_pass,
-        }
-
-
-report = MiniEnterpriseLLMOpsPlatformAudit().run()
-print("lifecycle_summary=", report["lifecycle_summary"])
-print("llmops_examples=", report["llmops_examples"])
-print("cost_summary=", report["cost_summary"])
-print("metrics=", report["metrics"])
-print("hard_blocker_count=", report["hard_blocker_count"])
-print("failed_case_count=", report["failed_case_count"])
-print("failed_gate_count=", report["failed_gate_count"])
-print("failed_case_sample=", report["failed_case_sample"])
-print("failed_gate_sample=", report["failed_gate_sample"])
-print("llmops_platform_gate_pass=", report["llmops_platform_gate_pass"])
-```
-
-输出示例：
-
-```text
-lifecycle_summary= {'apps': 3, 'production_apps': 2, 'eval_ready_rate': 0.667, 'release_ready_rate': 0.667}
-llmops_examples= {'release_manifest_completeness': 1.0, 'prompt_variable_coverage': 1.0, 'rag_permission_block_rate': 1.0, 'tool_confirmation_coverage': 1.0, 'trace_coverage': 0.778, 'feedback_action_rate': 0.75}
-cost_summary= {'total_tokens': 460000, 'total_cost': 15.0, 'cost_per_success': 0.058, 'budget_pass': True}
-metrics= {'lifecycle_boundary_clarity': 0.941, 'application_resource_model': 0.941, 'model_gateway_policy': 0.941, 'prompt_registry_versioning': 0.941, 'rag_kb_permission_governance': 0.941, 'tool_agent_runtime_control': 0.941, 'eval_feedback_loop': 0.941, 'release_manifest_governance': 0.941, 'trace_observability_readiness': 0.941, 'cost_budget_governance': 0.941, 'security_audit_policy': 0.941, 'multi_environment_promotion': 0.941, 'developer_interface_readiness': 0.941, 'production_monitoring_guardrail': 0.941, 'tradeoff_boundary_reasoning': 0.941, 'llmops_platform_gate': 0.941}
-hard_blocker_count= 16
-failed_case_count= 16
-failed_gate_count= 16
-failed_case_sample= ['lifecycle_boundary_missing_bad', 'resource_model_missing_bad', 'model_gateway_policy_missing_bad', 'prompt_registry_missing_bad']
-failed_gate_sample= ['lifecycle_boundary_clarity', 'application_resource_model', 'model_gateway_policy', 'prompt_registry_versioning']
-llmops_platform_gate_pass= False
-```
-
-这个 demo 的重点不是生产系统容量结论，而是把面试答案变成可审计清单：一个企业级 LLMOps 平台如果不能说明应用资源模型、release manifest、prompt / KB / tool / agent 版本、评估回归、trace、反馈、权限、成本和发布回滚，就只是一个功能入口，不是可靠的平台控制面。
-
-## 54.24 关键 trade-off
-
-LLMOps 平台 trade-off：
-
-1. 平台统一治理 vs 团队灵活性。
-2. Trace 完整性 vs 隐私和成本。
-3. Prompt 快速迭代 vs 发布风险。
-4. RAG 召回更多内容 vs 权限和噪声风险。
-5. Agent 自动化能力 vs 工具副作用风险。
-6. 多模型路由优化成本 vs 输出一致性。
-7. 强审批流程 vs 研发效率。
-
-企业平台的难点往往不是技术组件，而是治理边界和协作流程。
-
-## 54.25 面试回答模板
-
-可以这样回答：
-
-```text
-我会把企业级 LLMOps 平台设计成大模型应用生命周期管理平台，覆盖模型调用、prompt、RAG、Agent、评估、发布、观测、安全和成本。
-
-架构上包括 Model Gateway、Prompt Registry、Knowledge Base/RAG Service、Tool Registry、Agent Runtime、Eval Platform、Release System、Trace/Observability、Cost/Audit/Governance。底层对接模型仓库和推理平台。
-
-应用开发者通过 Web Console、API、SDK 或 CLI 管理 prompt、知识库、工具和 agent 配置。每次发布生成 release manifest，包含模型路由、prompt 版本、RAG 配置、工具版本、安全策略和推理参数。发布前跑评估和回归，发布时支持灰度、A/B 测试和回滚。
-
-运行中记录 model call、retrieval、prompt assembly、tool call 和 agent execution trace，并采集 token、latency、cost、feedback 和 safety 指标。平台通过租户权限、模型访问控制、知识库 ACL、工具权限、审计和预算配额保证企业治理。
-```
-
-这个回答体现了企业级 LLMOps 的完整边界。
-
-## 54.26 常见扣分点
-
-扣分点一：只说模型部署。
-
-LLMOps 不只是部署模型，还包括 prompt、RAG、Agent、评估、发布和治理。
-
-扣分点二：不提 prompt 版本。
-
-Prompt 是应用行为的重要组成，必须版本化和灰度。
-
-扣分点三：不提知识库权限。
-
-企业 RAG 的核心风险是越权检索。
-
-扣分点四：不提 trace。
-
-没有 trace，RAG/Agent 应用无法调试和审计。
-
-扣分点五：不提成本。
-
-企业平台需要 token 计量、预算、配额和成本归因。
-
-## 54.27 小练习
-
-1. LLMOps 和 MLOps 的核心区别是什么？
-2. Prompt Registry 应该支持哪些能力？
-3. 一个 LLM 应用 release manifest 应包含哪些内容？
-4. 企业 RAG 平台如何做权限控制？
-5. Agent Runtime 为什么需要 step limit 和 human confirmation？
-6. LLMOps trace 应覆盖哪些阶段？
-7. 用户反馈如何进入模型和应用迭代闭环？
-8. 如何设计 LLMOps 平台的成本治理？
+1. 为企业客服助手画出控制面、运行面和共享基础服务的边界，标出身份和数据如何跨越边界。
+2. 设计一个 RAG 应用的评估集：包括代表性问题、检索权限、引用质量和无法回答的案例。
+3. 写出包含模型路由、Prompt、索引、工具、策略和应用代码版本的 Release Manifest 字段。
+4. 设计生产 trace 的采集方案，区分始终记录的元数据和需要 opt-in 的内容字段。
+5. 为一个可能退款的 Agent 工具定义授权、幂等、二次确认、失败恢复和审计事件。
+6. 说明怎样从一条线上失败 trace 形成脱敏、可复现且有预期结果的回归样例。
+7. 设计一个跨团队成本报告，明确 token、检索、工具、重试和共享资源的分摊口径。
 
 ## 54.28 本章小结
 
-本章系统设计了一个企业级 LLMOps 平台。
+企业级 LLMOps 的核心是让应用的对象和变更有明确归属、版本和执行边界。Prompt、模型路由、知识快照、工具、Agent、评估和安全策略需要组合成可复现发布；线上运行记录要能解释实际版本、质量变化和成本，同时尊重数据权限与隐私。
 
-你需要记住：
+评估应围绕代表性任务数据、适用判分、人工校准和运行反馈持续演进。Trace 提供调试线索，但不等于质量证明或安全证明。将这些能力拆分到多个系统没有问题，只要接口、状态、审计和回滚关系清楚。
 
-1. LLMOps 关注大模型应用生命周期，而不只是模型训练或部署。
-2. 企业级 LLMOps 平台要管理模型调用、prompt、RAG、Agent、工具、评估、发布、trace、安全和成本。
-3. Prompt、知识库、工具和 Agent 配置都要版本化、评估、灰度和回滚。
-4. RAG/Agent 场景中，trace、权限和审计是核心能力。
-5. 企业平台要在研发效率、治理、安全、成本和灵活性之间做平衡。
-
-下一章我们会设计一个多租户 GPU 集群调度系统。
+下一章讨论多租户 GPU 集群调度系统，聚焦模型应用所依赖的底层共享算力。

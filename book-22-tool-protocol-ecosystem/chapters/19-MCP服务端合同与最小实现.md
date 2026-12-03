@@ -72,7 +72,8 @@ function createServer(): McpServer {
       inputSchema: z.object({ term: z.string().min(1).describe('The term to look up.') })
     },
     async ({ term }) => {
-      const entry = entries[term.toLowerCase()];
+      const key = term.toLowerCase();
+      const entry = Object.hasOwn(entries, key) ? entries[key] : undefined;
       if (!entry) {
         return { content: [{ type: 'text', text: `No glossary entry for "${term}".` }], isError: true };
       }
@@ -114,9 +115,11 @@ void serveStdio(createServer);
 console.error('glossary MCP server is ready on stdio');
 ```
 
+查询先将术语转换成小写，再只接受词条表自身列出的键；这样 `constructor` 等继承属性不会被误认成词条。命中时返回标题和摘要，未命中时则返回带 `isError` 的工具结果。[ECMAScript `Object.hasOwn`](https://tc39.es/ecma262/2026/multipage/fundamental-objects.html#sec-object.hasown)
+
 此实现沿用官方 SDK v2 的 `registerTool`、`registerResource`、`registerPrompt` 和 `serveStdio` API。运行命令是 `npx tsx src/index.ts`。通过 Inspector 或兼容 Client 检查时，预期能发现 `lookup-entry`、`book://glossary/index` 和 `explain-term`；对 `mcp` 调用 Tool 会返回标题与摘要，读取 Resource 会返回完整目录，获取 Prompt 会得到带术语参数的 user message。SDK 的 Zod schema 会生成并校验工具输入；SDK 的注册函数与 callback 返回形状见[官方首个 Server 教程](https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server.html)、[Resources 教程](https://ts.sdk.modelcontextprotocol.io/v2/servers/resources)和[Prompts 教程](https://ts.sdk.modelcontextprotocol.io/v2/servers/prompts)。
 
-代码状态：**静态审阅，未运行**。样例依赖 Node.js 20+、ESM、`@modelcontextprotocol/server`、`zod` 与 `tsx`；stdout 专供协议消息，普通日志写入 stderr。该例只有本地合成数据，展示 API 形态，不包含远端 API、身份认证或真实业务授权。
+代码状态：**待验证**。安装命令和 Server 启动流程已在 Node.js 20.20.2 环境执行；Tool、Resource 与 Prompt 的发现及调用/读取结果尚未完成逐项核验。示例依赖 Node.js 20+、ESM、`@modelcontextprotocol/server`、`zod` 与 `tsx`；stdout 专供协议消息，普通日志写入 stderr。该例只有本地合成数据，展示 API 形态，不包含远端 API、身份认证或真实业务授权。
 
 ## 19.3 Tool 输入、结果内容与协议错误
 
@@ -150,4 +153,4 @@ Tool 的 `inputSchema` 是 Client 发现工具时看到的输入合同；在 MCP
 
 因此，同一个能力合同要在目标传输上逐项确认。stdio 检查时确认 Client 能启动子进程、stdout 没有调试文本、discover/list 与调用往返正常；HTTP 检查时确认 endpoint、请求头与版本一致，JSON/SSE 响应都能被目标 Client 处理，并确认流关闭时的取消行为符合当前 revision。stdio 与 Streamable HTTP 的准确 framing、元数据和取消规则见[stdio 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)及[Streamable HTTP 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)。
 
-开发期可用官方 [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) 连接本地或远端 Server，先查看能力列表，再分别对 Tool 执行、Resource 读取和 Prompt 获取发出请求。还要在目标 Client 与目标协议版本上核对同一组操作，因为 Inspector 的成功只说明它与当前服务的一次交互可用，不是对所有 Host 的兼容认证，也不代替业务授权或结果正确性检查。本章代码样例经静态审阅，尚未在本地运行；因而这些是读者可执行的互操作检查步骤，不是本轮已完成的实测结果。
+开发期可用官方 [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) 连接本地或远端 Server，先查看能力列表，再分别对 Tool 执行、Resource 读取和 Prompt 获取发出请求。还要在目标 Client 与目标协议版本上核对同一组操作，因为 Inspector 的成功只说明它与当前服务的一次交互可用，不是对所有 Host 的兼容认证，也不代替业务授权或结果正确性检查。本章示例已完成进程启动检查，但尚未完成上述协议操作的逐项核验。

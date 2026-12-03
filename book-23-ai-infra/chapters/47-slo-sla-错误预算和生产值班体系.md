@@ -1,1331 +1,388 @@
 # 第 47 章 SLO、SLA、错误预算和生产值班体系
 
-上一章讲了推理故障定位。本章继续讲可靠性治理中的核心概念：SLO、SLA、错误预算和生产值班体系。
+上一章沿一次推理请求定位延迟、吞吐和失败。本章把视角从“怎么排查”转向“服务团队如何约定什么算可靠、怎样及时发现用户影响、谁来响应，以及事故之后如何改进”。
 
-AI Infra 不只是把训练和推理跑起来，还要稳定地服务研发和线上业务。稳定性不能只靠救火，而要通过目标、指标、预算、告警、值班和复盘形成体系。
+可靠性治理不是把所有内部指标都设成目标，也不是要求系统永不失败。它需要一套可解释的 SLI 定义、可执行的 SLO 与错误预算政策、面向用户影响的告警和值班响应，再把事故结论转成系统改进。在线推理、长时训练和数据管道的服务对象与故障单位不同，不能用一套请求成功率覆盖所有工作负载。
 
-先记住一句话：
+本章采用 Google SRE Book 和 Workbook 的概念与实践作为主要依据。相关资料中的目标、窗口和告警参数是来源团队的示例；实际团队需结合服务边界、产品承诺、负载和成本作出自己的约定。参见 [SLI/SLO 实施指南](https://sre.google/workbook/implementing-slos/)、[SLO 告警指南](https://sre.google/workbook/alerting-on-slos/) 和 [事故响应指南](https://sre.google/workbook/incident-response/)。
 
-> 可靠性治理的核心，不是追求永不失败，而是明确什么程度的失败可接受，并围绕这个目标组织工程、发布和值班。
+## 47.0 本章范围与可靠性治理边界
 
-## 47.0 本讲范围与资料
+本章处理服务目标、错误预算、告警、值班、发布策略和复盘。第44章介绍如何测量和关联 signals，第46章介绍推理事故诊断，第45章介绍训练故障定位；本章依赖这些证据能力，但不替代具体故障分析。
 
-本章按通用 AI Infra 生产可靠性治理来写，不绑定某个云厂商、监控系统、告警平台、工单系统、Kubernetes 发行版或内部 SRE 组织形态。资料校准时，主要参考 Google SRE Book 对 SLI、SLO、SLA、用户体验指标、错误预算和“不追求 100% SLO”的定义，参考 Google SRE Workbook 对 burn rate、多窗口多 burn rate 告警、on-call、incident response 和 postmortem action item 的实践口径，并结合前文可观测性、训练故障定位、推理故障定位、发布治理、回滚降级、成本治理和事故复盘章节。
+可靠性目标可能面向不同对象：
 
-本章重点包括：
+- 使用推理 API 的终端用户或业务团队；
+- 等待调度并运行训练作业的研究/训练团队；
+- 消费数据、评估或检索结果的下游服务；
+- 对外承担合同承诺的客户或合作方。
 
-1. 把 SLI / SLO / SLA、错误预算、burn rate、告警、值班、runbook、事故分级、变更、复盘和成本取舍统一成可审计的可靠性治理样本。
-2. 补齐 availability、latency pass rate、平台失败率、数据构建 SLO、错误预算、预算消耗、burn rate、告警可行动率、MTTA / MTTR、事故影响、runbook 覆盖、变更关联、行动项关闭率和 SLO 成本收益公式。
-3. 增加一个 0 依赖 Python demo，用 toy SLO / on-call cases 检查生产值班体系是否只是“有人收告警”，还是能真正把用户体验、错误预算、告警路由、止损权限、复盘行动项和发布策略串成闭环。
+目标写作前，要先说明谁是用户、服务提供什么，以及失败会如何影响用户。资源健康指标和平台内部运维指标仍然重要，但它们主要帮助诊断与容量规划，不一定直接构成用户体验目标。
 
-## 47.1 SLI、SLO、SLA 的区别
+## 47.1 SLI、SLO 与 SLA
 
-先区分三个概念。
+**SLI（Service Level Indicator）** 是描述服务表现的测量，例如在目标时间内完成的请求比例。
 
-SLI 是 Service Level Indicator，服务水平指标。
+**SLO（Service Level Objective）** 是团队选择的服务目标，例如“在指定窗口内，至少某比例的符合条件请求在目标延迟内收到首个输出”。
 
-它是实际观测到的指标。
+**SLA（Service Level Agreement）** 是面向客户或业务方的服务承诺，通常包含责任边界以及未达成时的约定后果。后果可能是服务额度、补救流程或其他合同条款，需依据具体协议。内部 SLO 可以帮助管理 SLA 风险，但两者不自动相同。
 
-例如：
+写 SLO 时，至少能回答：测量什么对象、什么算好/坏、统计哪个群体和窗口、目标由谁负责、触发后采取什么行动。缺少这些内容时，一个百分比数字不能指导团队决策。
 
-1. 推理请求成功率。
-2. p99 latency。
-3. TTFT p95。
-4. 训练任务成功率。
-5. checkpoint 恢复成功率。
+Google SRE 的目标实践建议把用户可感知的服务行为写成 SLI，并通过明确目标和预算来管理可靠性与变更速度。来源对 100% 目标的提醒是：零失败目标可能要求昂贵的冗余并限制改进空间；目标应服务于具体用户需求和业务取舍，而非追求最大数字。[来源：Service Level Objectives](https://sre.google/sre-book/service-level-objectives/)。
 
-SLO 是 Service Level Objective，服务水平目标。
+## 47.2 用户目标与内部诊断指标
 
-它是内部设定的目标。
+一个服务可以同时有用户级 SLI 和内部诊断指标，但它们回答的问题不同。
 
-例如：
+| 指标类别 | 示例 | 主要用途 |
+| --- | --- | --- |
+| 用户体验 SLI | 请求成功率、首输出时间、任务按时完成率、数据新鲜度 | 判断服务对用户是否达到约定水平 |
+| 质量/正确性信号 | 评估集通过率、检索覆盖、输出安全性 | 判断结果是否符合服务或产品要求 |
+| 诊断指标 | queue depth、GPU 利用率、KV cache 使用、节点重启 | 解释某个 SLI 为何变化、定位原因 |
+| 组织响应指标 | 告警确认时间、事故恢复时间、复盘行动项进展 | 观察值班与改进流程是否有效 |
 
-```text
-99.9% 推理请求在 3 秒内返回首 token
-```
+GPU 利用率高可能是吞吐良好的表现，低也可能意味着前处理或调度瓶颈；单独看它并不能代表用户是否获得可用服务。队列长度和 KV 使用率也可辅助定位，但只有在定义了清晰的用户/服务结果关系时，才适合作为 SLI 的组成部分。
 
-SLA 是 Service Level Agreement，服务水平协议。
+质量和安全需要独立定义测量方式、样本及责任。生成服务返回 HTTP 200 不意味着答案正确；反过来，某一评估集的分数也不代表所有用户体验。把质量 guardrail 与运行可用性分开记录，再说明两者如何共同影响发布或业务决策。
 
-它是对客户或业务承诺的协议，通常有赔偿或约束。
+## 47.3 写清 SLI 的事件、分子、分母和边界
 
-简单说：SLI 是指标，SLO 是目标，SLA 是承诺。
+Google SRE Workbook 常用 good events / total eligible events 来表达比例型 SLI。这样可以明确分母，并把“什么算好事件”放到定义中。来源列举成功请求比例、低于延迟阈值的请求比例、数据新鲜度和批处理覆盖等类别。[来源：Implementing SLOs](https://sre.google/workbook/implementing-slos/)。
 
-一个可靠性治理样本可以抽象成：
+例如，推理延迟 SLI 可以定义为：
 
 $$
-R_i=(s_i,o_i,a_i,b_i,g_i,p_i,r_i,c_i,m_i,z_i)
+\mathrm{Latency\ SLI} =
+\frac{\text{符合条件且在目标时间内完成的请求}}
+{\text{符合条件的请求总数}}
 $$
 
-其中 `s_i` 是 SLI 定义，`o_i` 是 SLO 目标，`a_i` 是 SLA 或业务承诺边界，`b_i` 是错误预算，`g_i` 是告警和 burn rate 规则，`p_i` 是值班排班和升级路径，`r_i` 是 runbook，`c_i` 是变更事件，`m_i` 是止损 / 回滚 / 降级动作，`z_i` 是复盘和行动项。
+这要求在指标契约里写清：
 
-这组变量的核心要求是“可测量、可行动、可归责、可复盘”。如果一个 SLO 不能落到实际观测数据和明确动作，就只是口号。
+- **对象**：请求、对话、训练作业、数据构建、评估任务，还是用户操作。
+- **合格分母**：哪些调用计入，重试是否单独计数，客户端取消如何处理。
+- **好事件规则**：成功、延迟阈值、完整性、质量或新鲜度条件。
+- **测量点**：用户客户端、网关、服务端 runtime、worker，或离线管道。
+- **统计窗口**：滚动窗口或按月/周对齐的日历窗口。
+- **责任范围**：哪些失败归服务平台、调用方、数据源或外部依赖。
+- **排除项**：维护、压测、内部调用、未受支持的请求等，是否以及如何排除。
+- **维护信息**：数据来源、查询定义、owner、版本和变更历史。
 
-## 47.2 为什么 AI Infra 需要 SLO
+排除项不应为了让数字好看而事后添加。若合同或用户体验包含客户端网络，单测 server metrics 可能低估用户故障；若平台目标只承诺服务端处理，则需明确入口和出口。两种口径都可能有用，但名称和责任不能混淆。
 
-没有 SLO，平台团队很难回答：
+SLO 也要避免只陈列 p99 而不说明分母。p99 是延迟分布统计，不自动等于“99% 请求低于某阈值”的目标定义。对延迟目标，使用阈值通过率可以直接解释坏事件预算；也可监控多个分位数作为诊断面板，但要说明统计口径。
 
-1. 推理慢到什么程度算故障？
-2. 训练任务失败率多少可接受？
-3. 评估平台排队多久算异常？
-4. GPU 集群利用率低是否要处理？
-5. 发布导致 p99 上升多少必须回滚？
-6. 成本上升多少需要告警？
+## 47.4 AI Infra 工作负载的 SLI 候选
 
-SLO 给工程决策提供边界。
+不同基础设施服务应从用户需要出发选择目标，而不是将列表里的所有项目都设成正式 SLO。
 
-没有目标，所有问题都变成“看情况”。
+| 服务类型 | 可考虑的用户级 SLI | 需要单独说明的边界 |
+| --- | --- | --- |
+| 在线推理 | 请求成功比例、TTFT/首响应通过率、端到端延迟、流式完整性 | 请求类别、输出长度、取消、模型/区域、是否包含前端网络 |
+| 训练平台 | 提交校验成功、排队等待、平台责任失败、恢复成功、作业按期完成 | 区分用户代码/资源声明错误与平台故障；定义作业成功状态 |
+| 数据管道 | 数据新鲜度、构建及时率、正确性、读取可用性、manifest 可访问 | 定义预期更新时间、输入数据范围和质量校验责任 |
+| 评估平台 | 评估作业完成率、报告交付时延、结果可复现性 | 指定评估版本、样本集、计算资源排队边界 |
+| RAG/Agent 服务 | 检索成功、工具可用性、端到端任务完成、来源可追溯 | 任务定义、工具失败后的降级行为及质量评估方案 |
 
-SLO 的控制闭环可以写成：
+训练任务失败时，区分调度器/节点/网络/平台 launcher 故障与用户代码异常；把用户失败也计入平台失败 SLI 会让分母和责任失真。数据管道的“API 能查询”与“训练团队获得了新鲜、正确的数据”不是同一目标。在线推理的 token 延迟与批处理任务的完成时间也不应混为一类。
 
-$$
-G_{\mathrm{slo}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land B_{\mathrm{remain}}>0 \land P_0=0\right]
-$$
-
-其中 `C_j` 是第 `j` 个关键 SLO 或治理验收覆盖率，`\tau_j` 是最低阈值，`B_{\mathrm{remain}}` 是剩余错误预算比例，`P_0` 是未关闭的最高优先级可靠性阻断项数量。这个式子表达的是：SLO 不是单个 dashboard 数字，而是目标、预算和阻断项共同组成的上线控制条件。
-
-## 47.3 AI Infra 常见 SLI
-
-训练平台 SLI：
-
-1. 任务提交成功率。
-2. 任务调度等待时间。
-3. 训练任务成功率。
-4. 节点失败恢复时间。
-5. checkpoint 保存成功率。
-6. checkpoint 恢复成功率。
-7. GPU 利用率。
-
-推理平台 SLI：
-
-1. 请求成功率。
-2. TTFT。
-3. TPOT。
-4. p95 / p99 延迟。
-5. timeout rate。
-6. error rate。
-7. admission reject rate。
-
-数据和评估平台 SLI：
-
-1. dataset 构建成功率。
-2. 数据质量检查通过率。
-3. eval job 成功率。
-4. eval report 生成时延。
-
-RAG/Agent SLI：
-
-1. retrieval success rate。
-2. tool call success rate。
-3. agent run success rate。
-4. citation available rate。
-
-统一的 SLI 覆盖率可以写成：
-
-$$
-C_{\mathrm{sli}}=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[s_i\ \mathrm{defined}\land s_i\ \mathrm{measured}\land s_i\ \mathrm{owned}]
-$$
-
-其中 `N` 是关键服务或关键工作流数量。这个指标要求每个重要工作流不仅有指标名，还要有采集口径、时间窗口、owner 和对应动作。
-
-## 47.4 推理 SLO 示例
-
-推理平台可以定义：
-
-```text
-Availability SLO:
-99.9% 请求返回非 5xx 和非 timeout
-
-Latency SLO:
-95% 请求 TTFT < 1s
-99% 请求 end-to-end latency < 10s
-
-Streaming SLO:
-95% 请求 TPOT < 80ms
-
-Quality Guardrail:
-线上安全违规率低于阈值
-```
-
-注意：推理 SLO 不只看可用性，还要看 TTFT、TPOT 和质量 guardrail。
-
-大模型服务如果 100% 返回但全部很慢，用户仍然认为不可用。
-
-可用性可以定义为好请求占有效请求的比例：
-
-$$
-A=\frac{N_{\mathrm{good}}}{N_{\mathrm{valid}}}
-$$
-
-其中 `N_{\mathrm{good}}` 是非 5xx、非 timeout、非平台拒绝且满足基本响应契约的请求数，`N_{\mathrm{valid}}` 是纳入 SLO 统计的有效请求数。
-
-延迟 SLO 常用通过率，而不是只看平均值：
-
-$$
-C_{\mathrm{lat}}(\tau)=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[T_i\le \tau]
-$$
-
-其中 `T_i` 可以是 TTFT、TPOT 或 end-to-end latency，`\tau` 是目标阈值。推理平台的上线准入条件可以形式化为：
-
-$$
-G_{\mathrm{infer\_slo}}=\mathbf{1}\left[A\ge a_0 \land C_{\mathrm{ttft}}(\tau_f)\ge c_f \land C_{\mathrm{tpot}}(\tau_p)\ge c_p \land R_{\mathrm{err}}\le r_0 \land Q_{\mathrm{guard}}\ge q_0\right]
-$$
-
-其中 `a_0` 是可用性目标，`c_f` 是 TTFT 通过率目标，`c_p` 是 TPOT 通过率目标，`R_{\mathrm{err}}` 是错误率，`Q_{\mathrm{guard}}` 是质量 / 安全 guardrail 得分。这组条件能防止“请求都返回了，但慢、错或不安全”的假可用。
-
-## 47.5 训练 SLO 示例
-
-训练平台可以定义：
-
-```text
-Submission SLO:
-99.5% 训练任务提交请求在 5s 内完成校验
-
-Scheduling SLO:
-高优先级任务 95% 在 10 分钟内开始运行
-
-Reliability SLO:
-训练任务因平台原因失败率 < 1%
-
-Checkpoint SLO:
-99% checkpoint 保存成功，恢复成功率 > 99%
-```
-
-训练平台 SLO 和推理平台不同。
-
-训练任务本身可能因为用户代码失败，这不一定算平台错误。
-
-因此要区分用户错误和平台错误。
-
-平台原因失败率可以写成：
-
-$$
-R_{\mathrm{platform\_fail}}=\frac{N_{\mathrm{platform\_fail}}}{N_{\mathrm{train\_job}}}
-$$
-
-其中 `N_{\mathrm{platform\_fail}}` 只统计调度、节点、镜像、存储、网络、权限、checkpoint、平台 launcher 等平台责任导致的失败，用户代码、用户数据格式错误和显式超配资源不应直接算进平台失败率。
-
-训练平台的可靠性准入条件可以形式化为：
-
-$$
-G_{\mathrm{train\_slo}}=\mathbf{1}\left[R_{\mathrm{platform\_fail}}\le r_t \land C_{\mathrm{submit}}\ge c_s \land C_{\mathrm{schedule}}\ge c_q \land C_{\mathrm{ckpt}}\ge c_k\right]
-$$
-
-其中 `C_{\mathrm{submit}}` 是提交校验通过率，`C_{\mathrm{schedule}}` 是调度等待时间达标率，`C_{\mathrm{ckpt}}` 是 checkpoint 保存 / 恢复达标率。
-
-## 47.6 数据平台 SLO 示例
-
-数据平台可以定义：
-
-```text
-Dataset Build SLO:
-95% dataset build 在预期时间内完成
-
-Data Quality SLO:
-生产 dataset 必须通过质量验收条件
-
-Access SLO:
-99.9% dataset manifest 查询成功
-
-Serving SLO:
-训练数据读取吞吐满足任务声明需求
-```
-
-数据平台 SLO 不只是 API 可用，还要看数据质量和训练供给能力。
-
-数据构建 SLO 可以写成：
-
-$$
-C_{\mathrm{build}}=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[T_{\mathrm{build},i}\le \tau_i \land Q_i\ge q_i \land M_i=1]
-$$
-
-其中 `T_{\mathrm{build},i}` 是第 `i` 个 dataset build 的耗时，`\tau_i` 是预期完成时间，`Q_i` 是数据质量验收条件得分，`M_i` 表示 manifest、checksum、lineage 和权限记录是否完整。这个定义提醒面试时不要把数据平台 SLO 讲成“API 还能访问”，而要包含数据是否可训练、可追溯、可治理。
-
-## 47.7 错误预算是什么
-
-错误预算是 SLO 允许的失败空间。
-
-例如 SLO 是 99.9% 可用性，那么一个周期内允许 0.1% 请求失败。
-
-如果一个月有 1000 万请求：
+SLI 类型要保持少而关键。Google SRE Workbook 建议选择能代表关键用户功能的一小组 SLI 类型，并举例使用五种或更少的类型作为实践方向；这不是每个团队必须遵守的固定上限。[来源：Implementing SLOs](https://sre.google/workbook/implementing-slos/)。
 
-```text
-允许失败请求 = 1000 万 * 0.1% = 1 万
-```
+## 47.5 设定目标与统计窗口
 
-这 1 万就是错误预算。
+目标可以从用户需求、合同、历史表现和业务风险共同推导。先测出系统当前表现，再讨论用户需要的水平、工程上可达到的服务范围和为此付出的资源成本。当前均值不是用户承诺，历史最好成绩也不是必须维持的 SLO。
 
-错误预算用来平衡稳定性和迭代速度。
+统计窗口会改变预算解释：
 
-如果 SLO 目标是 `S_{\mathrm{slo}}`，错误预算比例是：
+- **滚动窗口**持续反映最近一段时间的用户体验。一次月末事故不会因为日历翻页就立刻从统计中消失。
+- **日历窗口**便于月度业务报告、合同结算和跨团队对齐，但边界会造成预算在周期切换时重置。
+- **多个窗口**可以服务不同决策，例如短期告警和月度目标，但各窗口的定义需保持可解释。
 
-$$
-B=1-S_{\mathrm{slo}}
-$$
-
-给定统计窗口内有效请求数 `N_{\mathrm{valid}}`，允许的坏事件数是：
-
-$$
-N_{\mathrm{bad,allowed}}=N_{\mathrm{valid}}B
-$$
-
-如果统计对象不是请求，也可以把 `N_{\mathrm{valid}}` 换成训练任务数、dataset build 数、eval job 数或 agent run 数。关键是先定义“什么算坏事件”，再谈预算。
-
-## 47.8 错误预算怎么用
-
-错误预算可以指导决策：
-
-1. 预算充足，可以正常发布新功能。
-2. 预算消耗过快，减少高风险发布。
-3. 预算耗尽，进入稳定性优先模式。
-4. 某个模型持续消耗预算，必须修复或降级。
-5. 某个租户异常消耗预算，可能需要限流或隔离。
-
-错误预算不是财务预算，而是可靠性预算。
-
-它让发布速度和稳定性之间有量化边界。
-
-预算已使用比例和剩余比例可以写成：
-
-$$
-U_{\mathrm{budget}}=\frac{N_{\mathrm{bad}}}{\max(1,N_{\mathrm{bad,allowed}})}
-$$
-
-$$
-B_{\mathrm{remain}}=\max(0,1-U_{\mathrm{budget}})
-$$
-
-其中 `N_{\mathrm{bad}}` 是当前窗口已经发生的坏事件数。发布策略可以由 `B_{\mathrm{remain}}` 驱动：剩余预算高时允许常规灰度，剩余预算低时减速或冻结高风险发布，预算耗尽时只允许可靠性修复。
-
-## 47.9 Burn Rate
-
-Burn rate 是错误预算消耗速度。
-
-如果一天就消耗了一个月 50% 的错误预算，说明问题很严重。
-
-常见告警方式：
-
-1. 快速 burn rate 告警：短时间内大量消耗预算。
-2. 慢速 burn rate 告警：长期小幅超标。
-
-快速 burn 适合发现事故。
-
-慢速 burn 适合发现慢性退化。
+Google 的实施指南讨论了滚动窗口与日历对齐窗口各自的用户和管理取舍；具体选择应与团队预算政策及 SLA 周期一致。[来源：Implementing SLOs](https://sre.google/workbook/implementing-slos/)。
 
-AI Infra 中，p99 慢性上升、成本慢性上涨、某个模型错误率小幅升高，都可能是慢速 burn。
+工作负载差异大时，可拆成多个用户可理解的类别，例如交互式短请求和长上下文请求、交互式推理和批量生成、高优先级训练与可延后训练。拆分的目的应是呈现真实用户体验差异或责任差异，而不是为每个实例创建一个目标，稀释总体责任。
 
-某个时间窗口 `w` 的 burn rate 可以写成：
+## 47.6 错误预算的含义与计算
 
-$$
-\beta_w=\frac{R_{\mathrm{bad},w}}{B}
-$$
+当一个比例型 SLO 的目标为 \(S\)，允许的坏事件比例为其补数：
 
-其中 `R_{\mathrm{bad},w}` 是窗口内坏事件比例，`B` 是错误预算比例。若 99.9% SLO 的预算比例是 0.1%，窗口内错误率是 0.6%，则 `\beta_w=6`，意味着当前错误消耗速度是预算允许速度的 6 倍。
-
-多窗口告警通常同时看快窗口和慢窗口：
-
 $$
-G_{\mathrm{burn}}=\mathbf{1}\left[(\beta_{\mathrm{1h}}\ge \beta_f \land \beta_{\mathrm{5m}}\ge \beta_f)\lor(\beta_{\mathrm{6h}}\ge \beta_s \land \beta_{\mathrm{30m}}\ge \beta_s)\right]
+B = 1 - S
 $$
-
-其中 `\beta_f` 是快速 burn 阈值，`\beta_s` 是慢速 burn 阈值。这样既能发现突发事故，也能降低已经恢复后的告警残留。
-
-## 47.10 SLO 不能太多
-
-很多团队会定义几十个 SLO，最后没人看。
-
-好的 SLO 应该：
-
-1. 反映用户体验。
-2. 可测量。
-3. 可行动。
-4. 能区分平台责任和用户责任。
-5. 数量有限。
-
-例如推理平台优先选择：
 
-1. Availability。
-2. TTFT。
-3. TPOT。
-4. p99 latency。
-5. timeout rate。
+在窗口内有 \(N\) 个合格事件时，预算允许的坏事件数为：
 
-不要把所有内部指标都升级成 SLO。
-
-SLO 数量本身也可以治理：
-
 $$
-G_{\mathrm{slo\_set}}=\mathbf{1}\left[N_{\mathrm{slo}}\le n_0 \land C_{\mathrm{user}}\ge c_u \land C_{\mathrm{action}}\ge c_a \land C_{\mathrm{owner}}\ge c_o\right]
+N_{\mathrm{bad, allowed}} = N \times B
 $$
-
-其中 `N_{\mathrm{slo}}` 是某个服务的正式 SLO 数量，`C_{\mathrm{user}}` 是用户体验相关覆盖率，`C_{\mathrm{action}}` 是 SLO 触发后有明确动作的比例，`C_{\mathrm{owner}}` 是有 owner 的比例。这组条件的直觉是：SLO 太多会稀释注意力，SLO 太虚会无法驱动工程动作。
-
-## 47.11 告警和 SLO 的关系
 
-告警应围绕 SLO 和用户影响设计。
+例如，目标为 99.9%，窗口内有 1,000,000 个合格请求，则按该比例预算约为 1,000 个坏事件。这里的关键不是这个示例数字，而是目标、分母和坏事件定义必须一致。Google SRE Workbook 也以比例型 SLI 推导错误预算，并说明目标越严格，预算越少。[来源：Implementing SLOs](https://sre.google/workbook/implementing-slos/)。
 
-不好的告警：
+若延迟 SLO 是“99% 请求在 1 秒内收到首输出”，超过阈值的请求会消耗这项延迟目标的预算；它和 availability 预算不是同一个分子。一个请求也可能同时违反多个目标。团队应明确是分别展示各预算、制定优先级，还是定义一个有业务含义的组合状态。不要把一串异构 SLO 条件相乘成所谓通用可靠性分数。
 
-```text
-GPU utilization > 90%
-```
+预算窗口、纳入范围和排除规则若发生变化，应留下版本记录。否则同一条曲线前后可能实际代表不同的统计对象。
 
-因为 GPU 高利用率可能是正常高吞吐。
+## 47.7 错误预算政策与责任边界
 
-更好的告警：
+错误预算是服务团队用来讨论可靠性和变更速度的共同依据，不是独立的财务账户，也不会自动决定所有操作。服务 owner 和产品/业务负责人需要约定预算消耗后的政策，例如：
 
-```text
-TTFT p95 超过 SLO 且 queue wait 持续上升
-```
+- 保持常规发布、降低灰度速度，或暂停特定高风险变更；
+- 哪些可靠性修复、紧急安全修复仍可继续；
+- 外部依赖、全局网络故障、范围外流量怎样归因；
+- 谁能解释分母或责任争议，怎样升级处理；
+- 预算重新恢复后，发布政策何时解除。
 
-告警要告诉值班人员：用户体验是否受影响，可能原因是什么，下一步看哪里。
+Google SRE 公开的预算政策中包含超预算后暂停部分发布、聚焦可靠性工作的例子，也规定了紧急修复和外部责任等情境；这说明“预算策略”是需要团队写清的组织规则，并非所有组织都必须照搬。[来源：Error Budget Policy](https://sre.google/workbook/error-budget-policy/)。
 
-告警可行动率可以写成：
+策略不应通过随意排除故障来“补回预算”。若外部依赖不在服务责任内，仍可另外记录用户影响和依赖风险；内部平台对依赖的选择、fallback 或超时策略也可能属于自身责任。
 
-$$
-A_{\mathrm{action}}=\frac{N_{\mathrm{actionable}}}{N_{\mathrm{alert}}}
-$$
+## 47.8 Burn rate 与预算消耗速度
 
-告警噪音率可以写成：
+Burn rate 用当前坏事件比例与目标允许的坏事件比例相比，描述预算消耗的相对速度：
 
 $$
-R_{\mathrm{noise}}=\frac{N_{\mathrm{no\_action}}+N_{\mathrm{duplicate}}}{N_{\mathrm{alert}}}
+\mathrm{Burn\ rate} =
+\frac{\text{窗口内的坏事件比例}}
+{\text{SLO 允许的坏事件比例}}
 $$
-
-其中 `N_{\mathrm{actionable}}` 是触发明确排查、止损、回滚、扩容、限流或修复动作的告警数，`N_{\mathrm{no\_action}}` 是无人需要处理的告警数，`N_{\mathrm{duplicate}}` 是重复告警数。好的告警体系应提高 `A_{\mathrm{action}}`，降低 `R_{\mathrm{noise}}`。
-
-## 47.12 生产值班体系
-
-生产值班是保障线上系统的组织机制。
 
-值班体系至少包括：
+比如 99.9% 的比例目标允许 0.1% 坏事件；如果当前窗口坏事件率为 1%，burn rate 是 10。它表示消耗速度相对预算速度为十倍，不是“还剩 10% 预算”。
 
-1. 值班排班。
-2. 告警路由。
-3. 升级机制。
-4. Runbook。
-5. 事故分级。
-6. 状态页或内部通报。
-7. 事故复盘。
-8. 后续行动项跟踪。
+预计耗尽时间还与预算周期有关。持续的同一 burn rate 越高，耗尽越快；但瞬时 burn rate 不能直接替代剩余预算或最终用户影响。窗口、分母和 SLI 定义不一致时，burn rate 也不可直接比较。
 
-没有值班体系，再好的监控也没人处理。
+多项目标应分别观察它们的预算消耗。可用性 burn rate 很低，并不意味着延迟或质量预算也健康。
 
-值班响应的两个基本指标是 MTTA 和 MTTR：
+## 47.9 SLO 告警与多窗口策略
 
-$$
-\mathrm{MTTA}=\frac{1}{N}\sum_{i=1}^{N}(t_{\mathrm{ack},i}-t_{\mathrm{detect},i})
-$$
-
-$$
-\mathrm{MTTR}=\frac{1}{N}\sum_{i=1}^{N}(t_{\mathrm{recover},i}-t_{\mathrm{detect},i})
-$$
+用户影响告警应从 SLI 或与 SLO 绑定的预算消耗触发；内部 GPU、队列、磁盘和网络指标更适合提供原因线索，除非它们本身构成用户承诺。告警要让值班者知道影响对象、严重程度、首次发现时间和下一步证据入口。
 
-其中 `t_{\mathrm{detect},i}` 是第 `i` 个事故被检测到的时间，`t_{\mathrm{ack},i}` 是值班确认时间，`t_{\mathrm{recover},i}` 是用户影响恢复时间。MTTR 不等于根因完全修复时间，线上事故通常先止损恢复，再做完整根因修复。
+单一长窗口能表达持续影响，但对短时严重事故可能反应慢。单一短窗口则更快，但容易受短暂噪声影响。Google SRE Workbook 介绍了多窗口、多 burn-rate 告警：长窗口判断累积预算影响，短窗口确认告警时故障仍在持续，从而减少恢复后仍触发的告警。它还讨论仅用固定持续时长的局限，例如严重短时错误可能在持续时间条件满足前已消耗大量预算。[来源：Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)。
 
-## 47.13 事故分级
+该 Workbook 为 99.9% SLO 给出过 page/ticket 的起始参数示例，例如较短长窗口与短确认窗口组合，以及相应 burn rate 和预算消耗比例。这些数字属于该来源的配置示例；其他服务要根据预算周期、延迟容忍、值班响应能力和告警成本重新校准。多参数配置也会增加维护负担。
 
-事故可以分级。
+一个可行动告警还应包含：
 
-示例：
+- 指向本次 SLI/窗口的 dashboard 或查询；
+- 受影响服务、请求类别、版本和时间范围；
+- 相关 runbook、日志和 trace 查询入口；
+- 已知缓解与回滚动作的权限边界；
+- 恢复确认条件、升级联系人和告警去重信息。
 
-1. SEV1：核心推理服务大面积不可用。
-2. SEV2：关键租户或关键模型严重受影响。
-3. SEV3：部分功能退化，有降级方案。
-4. SEV4：低影响问题或内部平台异常。
+不要只把资源阈值告警改名为 SLO 告警。告警触发之后没有明确动作、owner 或用户影响说明时，值班会被噪声淹没。
 
-分级决定响应速度、通知范围和复盘要求。
+## 47.10 SLO 数量、冲突与目标维护
 
-AI Infra 中，训练平台大面积不可用和线上推理不可用影响不同，分级要结合业务场景。
+正式 SLO 应能被产品、工程和 on-call 共同理解，并且触发时有可解释的决策。目标太多会分散注意力；目标太少又可能漏掉重要用户体验。按关键用户旅程选择少量指标，再把其他内部信号保留为诊断指标。
 
-事故影响分数可以写成：
+两个目标也可能互相牵制。例如，扩大缓存或批处理可以降低成本、提高吞吐，但会影响某些请求的首响应；更激进的 fallback 可以提高 API 成功率，却降低部分请求的输出质量。目标冲突应由业务优先级、用户承诺和风险共同决策，不通过“全部必须 100%”规避选择。
 
-$$
-S_{\mathrm{incident}}=w_uU+w_dD+w_sS+w_rR
-$$
+对正式 SLO 做定期复核：
 
-其中 `U` 是受影响用户或租户比例，`D` 是持续时间，`S` 是服务重要性权重，`R` 是风险权重，例如安全、隐私、收入、合规或关键客户影响。事故分级不应只看错误率，还要结合业务影响和风险。
+1. 用户群体、产品接口或业务承诺是否变化；
+2. SLI 的代码、数据源、分母、过滤和窗口是否仍准确；
+3. 目标是否已远高于或低于真实用户需要；
+4. 目标触发时团队是否能采取行动；
+5. 相关预算政策和排除项是否一致；
+6. 是否需要对新负载类别分别设目标。
 
-## 47.14 On-call Runbook
+指标定义修改应记录时间和版本，否则趋势比较会失去意义。
 
-Runbook 是值班手册。
+## 47.11 生产值班的职责与组织
 
-一个好的 runbook 包括：
+值班机制要确保有人能识别用户影响、协调响应、做授权范围内的止损，并让其他相关团队获得状态。基本组成通常包括：
 
-1. 告警含义。
-2. 影响范围判断。
-3. 需要查看的 dashboard。
-4. 常见根因。
-5. 应急处理步骤。
-6. 回滚或降级方法。
-7. 升级联系人。
-8. 复盘记录模板。
+- 值班排班、主/备响应和交接；
+- 告警路由、升级联系人及跨团队协作方式；
+- 服务级别的 dashboard、runbook、日志和追踪查询；
+- 事故沟通渠道、影响状态和恢复确认责任；
+- 值班权限、紧急授权和操作审计；
+- 事故后复盘与行动项跟踪。
 
-Runbook 要实际可执行，不是概念文档。
+值班效率不应仅用“告警发出到点击确认的时间”评判。还要知道检测是否覆盖用户影响、是否快速稳定了服务、恢复是否真实影响用户，以及响应负荷是否可持续。MTTA、MTTR 等缩写在不同组织可能有不同起止定义，若用于分析，应明确端点；它们不是自动适用于所有服务的目标。
 
-Runbook 覆盖率可以写成：
+排班需要考虑跨时区、主备休息、重复告警和团队长期负担。把所有责任集中在少数个人身上并不能形成可靠的值班体系。
 
-$$
-C_{\mathrm{runbook}}=\frac{N_{\mathrm{alert\_with\_runbook}}}{N_{\mathrm{critical\_alert}}}
-$$
+## 47.12 事故指挥、沟通与执行角色
 
-执行就绪准入条件可以形式化为：
+事故扩大后，单个工程师同时排查、分配任务和向各方汇报容易丢失信息。Google SRE Workbook 的事故响应体系将协调响应、沟通、控制响应作为关键职责，并以 Incident Commander、Communications Lead、Operations Lead 举例说明分工。[来源：Incident Response](https://sre.google/workbook/incident-response/)。
 
-$$
-G_{\mathrm{runbook}}=\mathbf{1}\left[C_{\mathrm{runbook}}\ge c_r \land C_{\mathrm{step}}\ge c_s \land C_{\mathrm{rollback}}\ge c_b \land C_{\mathrm{owner}}\ge c_o\right]
-$$
+这些角色可以映射为：
 
-其中 `C_{\mathrm{step}}` 是 runbook 步骤可执行覆盖率，`C_{\mathrm{rollback}}` 是回滚 / 降级动作覆盖率，`C_{\mathrm{owner}}` 是升级联系人覆盖率。
+- **事件协调人**：确认事故范围和优先级，分派工作，避免互相冲突的操作。
+- **沟通负责人**：维护时间线和状态更新，对内外同步影响与下一次更新时间。
+- **技术处置负责人**：收集证据、执行获批的缓解和恢复操作。
 
-## 47.15 推理事故处理流程
+角色可以由同一人兼任，特别是在小团队或低影响事故中；职责的清晰比岗位名称更重要。事故扩大时及时增加角色，能让技术排查和状态沟通同时进行。Google 的 [incident management guide](https://sre.google/resources/practices-and-processes/incident-management-guide/) 还强调清晰的沟通渠道和层级协调。
 
-推理事故可以这样处理：
+## 47.13 事故严重度与升级
 
-```text
-1. 确认告警和影响范围
-2. 查看是否有发布或流量事件
-3. 按模型、租户、endpoint、地域切分指标
-4. 查看 TTFT、TPOT、queue、KV cache、error、timeout
-5. 决定是否限流、降级、摘除实例、扩容或回滚
-6. 恢复服务后定位根因
-7. 记录复盘和行动项
-```
+严重度应反映真实影响与风险，而非某个单一资源数值。分级时查看：
 
-线上事故中，先恢复服务，再做完整根因分析。
+- 用户、租户、区域和关键业务流程受影响范围；
+- 持续时间、是否继续扩大、是否有可用降级路径；
+- 服务重要性、合同/合规/安全/隐私风险；
+- 影响类型：请求失败、延迟、训练阻塞、数据过期或质量下降；
+- 当前团队是否具备权限和能力恢复。
 
-推理事故的止损准入条件可以形式化为：
+SEV1/2/3/4 是常见标签示例，不存在适用于每家公司的统一阈值。分级策略要写清每级响应速度、通知对象、事故协调要求和复盘要求，并允许根据证据调整级别。不要用未经校准的加权公式将用户比例、分钟数和风险等级混为一个“客观分数”。
 
-$$
-G_{\mathrm{mitigation}}=\mathbf{1}\left[M_{\mathrm{rate}}\lor M_{\mathrm{degrade}}\lor M_{\mathrm{rollback}}\lor M_{\mathrm{scale}}\lor M_{\mathrm{isolate}}\right]
-$$
+如果影响或风险不确定，可以按较高风险升级并尽快查明；如果证据显示影响小且已被隔离，再降级。记录分级理由和变化，便于复盘。
 
-其中 `M_{\mathrm{rate}}` 是限流，`M_{\mathrm{degrade}}` 是降级，`M_{\mathrm{rollback}}` 是回滚，`M_{\mathrm{scale}}` 是扩容，`M_{\mathrm{isolate}}` 是摘除异常实例、租户、模型或路由。这个公式不是说所有动作都要做，而是要求至少存在一条已验证的止损路径。
+## 47.14 Runbook 与值班准备
 
-## 47.16 训练事故处理流程
+Runbook 是值班时可按步骤执行的操作手册。好的 runbook 应包括：
 
-训练事故可以这样处理：
+1. 告警触发条件及其 SLI、窗口和服务责任边界；
+2. 确认用户影响的查询、维度和数据入口；
+3. 需要查看的 dashboard、日志、trace 和最近变更；
+4. 常见原因及如何区分假设的分支；
+5. 安全的限流、隔离、降级或回滚流程；
+6. 操作所需权限、批准方式和审计记录；
+7. 恢复条件、可能副作用和回退步骤；
+8. 升级对象、状态更新方式和事故结束后的检查。
 
-```text
-1. 判断是单任务失败还是平台级故障
-2. 区分用户代码错误和平台错误
-3. 查看调度、节点、镜像、数据、通信和存储事件
-4. 如果影响多个任务，暂停相关队列或迁移资源
-5. 恢复 checkpoint 或重试任务
-6. 修复根因并补充检测
-```
+文档存在不代表它可以使用。通过演练、桌面推演或真实事故复盘检查链接、权限、指令和升级联系人是否有效。发布、路由或架构变化后同步更新 runbook。
 
-训练平台要避免某个节点、存储或网络问题影响大量任务。
+运行手册若要求值班人员执行高风险操作，应明确授权边界和风险，不要让复制粘贴命令成为未审查的变更通道。
 
-训练事故造成的丢失 GPU 小时可以写成：
+## 47.15 事故响应闭环
 
-$$
-K_{\mathrm{lost}}=\sum_{j=1}^{J}G_jT_j
-$$
+事故响应可按以下阶段推进：
 
-其中 `G_j` 是第 `j` 个受影响训练任务占用的 GPU 数，`T_j` 是从故障发生到恢复或重试成功之间损失的小时数。这个指标能把“训练任务失败”转成资源浪费和调度影响，便于决定是否要升级事故级别。
+1. **检测与确认**：确认告警有效、服务范围、开始时间和用户影响。
+2. **组织响应**：确定协调人、技术负责人和沟通渠道；必要时升级更多团队。
+3. **保存证据**：记录请求群体、错误样本、时间线和近期变更，避免止损时覆盖现场。
+4. **止损与恢复**：按预先约定的权限限流、隔离、降级、扩容或回滚。
+5. **确认用户恢复**：回看 SLI、错误预算消耗和受影响切片，确认不再扩大。
+6. **查明根因与促成条件**：分别记录直接原因、促成因素和失效防线。
+7. **沟通与结束**：明确影响结束时间、残余风险和后续工作。
+8. **复盘与跟踪**：指定行动项 owner、期限和验证方式。
 
-## 47.17 值班中的权限
+“服务恢复”和“根因已经修复”不是同一状态。临时回滚可以先恢复用户，但还需要调查变更为什么进入生产、为何未被检测，以及如何防止回归。
 
-值班人员需要足够权限处理事故，但权限不能无限大。
+## 47.16 推理、训练、数据与评估平台的响应差异
 
-常见值班权限：
+**推理服务**通常优先确认当前请求是否成功、首响应/端到端延迟和受影响切片。可考虑路由备用实例、限流、回滚、调整请求类别或暂停非关键下游路径。第46章提供了更具体的阶段诊断。
 
-1. 查看 dashboard。
-2. 查看脱敏日志。
-3. 摘除 endpoint。
-4. 触发回滚。
-5. 修改限流配置。
-6. 暂停队列。
-7. 扩缩容。
+**训练平台**需要确认影响是单个用户任务还是队列/节点/存储级故障。识别用户代码失败和平台责任失败，评估是否可从 checkpoint 恢复，是否要暂停队列或迁移任务。第45章提供了故障定位路径。
 
-高风险操作要有审计，必要时需要双人确认。
+**数据与评估平台**要判断数据是否过期、构建是否部分成功、manifest/checksum 是否有效，以及下游训练/发布是否正在消费受影响版本。恢复 API 可用不代表旧数据已经补齐；必要时暂停下游或标记数据质量状态。
 
-值班权限准入条件可以形式化为：
+**RAG/Agent 工作流**可能涉及检索索引、工具、模型、策略和最终响应。将流程运行成功与回答质量分开观察，确认失败工具是否触发 fallback，以及审计/隐私边界是否受影响。
 
-$$
-G_{\mathrm{oncall\_perm}}=\mathbf{1}\left[C_{\mathrm{least}}\ge c_l \land C_{\mathrm{audit}}\ge c_a \land C_{\mathrm{breakglass}}\ge c_b \land H_{\mathrm{confirm}}=1\right]
-$$
+每种工作负载的恢复目标、业务分母、回滚动作和恢复验收都不同。跨团队值班时，SLO 文档应注明谁负责上游、谁负责平台、谁负责用户策略。
 
-其中 `C_{\mathrm{least}}` 是最小权限覆盖率，`C_{\mathrm{audit}}` 是操作审计覆盖率，`C_{\mathrm{breakglass}}` 是紧急授权流程覆盖率，`H_{\mathrm{confirm}}` 表示高风险动作是否需要确认或审批。值班权限的目标不是让人“什么都不能做”，而是让值班能止损，同时让高风险动作可追踪、可回放、可复盘。
+## 47.17 值班权限、审计和变更关联
 
-## 47.18 变更管理
+值班人员应有足以执行已批准止损动作的权限，同时避免扩大不必要的长期访问。常见措施包括：
 
-很多事故来自变更。
+- 按服务和环境授予最小必要权限；
+- 紧急访问采用有期限的授权并保留审计记录；
+- 回滚、限流、隔离等操作要有明确 owner 和验证方式；
+- 删除数据、改变安全策略或扩大用户影响等高风险动作设置审批或双人复核；
+- 事故后检查紧急权限是否按时回收。
 
-变更包括：
+事故时间线上可以关联模型、prompt、tokenizer、runtime、镜像、路由、数据、集群、缓存、依赖和 owner 变更。这让排查能找到变更候选，但“事故后刚好有变更”不是根因证明。仍需按第46章的方式比较切片和阶段证据，并通过回滚、重放或对照验证。
 
-1. 模型版本发布。
-2. prompt 变更。
-3. runtime 升级。
-4. 路由规则变更。
-5. 数据版本变更。
-6. 安全策略变更。
-7. 集群配置变更。
-8. 网络或存储升级。
+## 47.18 发布与错误预算的关系
 
-值班系统应该能看到最近变更时间线。
+预算状态可作为发布风险输入，而不是唯一发布控制器。团队可以约定：
 
-排查事故时，第一问题通常是：最近变了什么？
+- 预算健康且 SLI 稳定时，执行常规灰度；
+- burn rate 加速或已有用户影响时，降低非紧急变更风险；
+- 预算耗尽时，优先处理可靠性问题，按政策限制高风险发布；
+- 安全修复、止损回滚和必要可靠性修复保留明确通道；
+- 放行时记录批准人、依据、范围、监测和回退条件。
 
-变更关联覆盖率可以写成：
+Google SRE 的政策示例通过预算状态影响发布，并针对原因、范围和紧急修复定义例外。服务团队可选择不同策略，但要能说明谁有决定权、策略作用于哪些变更、预算如何恢复和争议如何升级。
 
-$$
-C_{\mathrm{change}}=\frac{N_{\mathrm{incident\_with\_change\_timeline}}}{N_{\mathrm{incident}}}
-$$
+上线条件还要考虑指标数据的完整性和范围。如果分母或告警查询近期改过、观察窗口样本不足或新服务没有历史基线，单看剩余预算不一定足以判断风险。
 
-一次 AI Infra 事故至少应能关联 `model`、`prompt`、`runtime`、`route`、`data`、`cluster`、`cache`、`safety` 和 `owner` 等字段。没有变更时间线，事故排查会退化为猜测。
+## 47.19 事故复盘与组织学习
 
-## 47.19 事故复盘
+复盘应帮助团队理解系统为何允许事故发生、为何未更早发现、响应为何如此，以及如何减少下一次影响。通常记录：
 
-事故复盘不是追责，而是改进系统。
+- 用户和业务影响、受影响时间及恢复时间；
+- 关键事件时间线、发现方式和响应过程；
+- 直接原因、促成条件和失效/缺失的防线；
+- 哪些措施有效、哪些动作延误或增加风险；
+- 行动项、负责人、期限、优先级和验证证据；
+- 相关 runbook、告警、测试、发布或权限变更。
 
-复盘应包括：
+Google SRE 资料强调复盘是识别改进措施的重要环节，并以无责文化减少隐瞒系统问题；无责并不意味着不记录决策和责任，而是不把个人责备当作系统改进的替代品。行动项完成后，要验证指标、回归测试、演练或告警是否真正改变。
 
-1. 时间线。
-2. 影响范围。
-3. 用户影响。
-4. 检测方式。
-5. 响应过程。
-6. 根因。
-7. 哪些防线失效。
-8. 修复措施。
-9. 后续行动项。
-10. 负责人和截止时间。
+不要用“行动项关闭率”单独衡量复盘质量。大量低价值任务被标记完成，并不能证明相同事故更难发生或更容易恢复。
 
-AI Infra 复盘还应包括：模型、数据、runtime、GPU、路由、缓存、成本和安全是否相关。
+## 47.20 SLO 目标与成本取舍
 
-行动项关闭率可以写成：
+目标越严格，通常越需要更多冗余容量、预热实例、跨区部署、持续演练、低延迟路线或更多值班覆盖。这些投入是否合理，取决于用户价值、业务风险、服务类别和可接受的发布速度。
 
-$$
-C_{\mathrm{action}}=\frac{N_{\mathrm{action\_closed}}}{N_{\mathrm{action\_total}}}
-$$
+讨论目标时可对照：
 
-复盘质量准入条件可以形式化为：
+- 哪些用户或工作流会从目标改善中受益；
+- 当前失效是否造成收入、任务延误、安全或信任风险；
+- 增加容量和冗余后的边际成本；
+- 需要新增的运维和事故响应负担；
+- 是否可以通过隔离关键工作负载或分级服务降低成本；
+- 目标变严后，功能发布、模型升级和实验速度会怎样变化。
 
-$$
-G_{\mathrm{postmortem}}=\mathbf{1}\left[C_{\mathrm{timeline}}\ge c_t \land C_{\mathrm{impact}}\ge c_i \land C_{\mathrm{root}}\ge c_r \land C_{\mathrm{action}}\ge c_a \land C_{\mathrm{regression}}\ge c_g\right]
-$$
+目标不是越高越好，也不是为了省钱就应容忍所有失败。决策应说明服务价值和成本依据，按用户群体做取舍；避免把不同单位的用户收益、风险和硬件费用放进一个未经验证的统一评分公式。
 
-其中 `C_{\mathrm{timeline}}` 是时间线完整率，`C_{\mathrm{impact}}` 是影响量化覆盖率，`C_{\mathrm{root}}` 是根因分类覆盖率，`C_{\mathrm{regression}}` 是修复后回归验证覆盖率。复盘的价值不在于文档写完，而在于行动项真正关闭并转成监控、回归、runbook 或上线条件。
+## 47.21 贯穿场景：推理错误预算快速消耗并触发发布争议
 
-## 47.20 错误预算和发布策略
+一个在线模型服务在某次发布后，按首输出时间计算的 SLI 下降，超时比例升高。发布负责人希望继续扩大灰度，因为总体 API 成功率仍接近目标；值班人员认为用户体验已恶化，要求暂停。
 
-错误预算可以影响发布策略。
+团队先核对 SLI 契约：指标从客户端发请求到首 chunk，统计指定区域的交互请求，过滤规则和窗口没有在发布时改变。随后查看窗口 burn rate 和剩余预算，确认延迟 SLI 的预算快速消耗；API availability 的预算消耗较少，两者呈现不同问题，因此不把“请求仍返回”当作灰度放行的充分条件。
 
-例如：
+事故协调人指定一名工程师看模型/实例阶段 trace，一名工程师比较路由和发布切片，沟通负责人向相关业务团队说明影响范围与下一次更新时间。证据显示新版本实例在某类长请求上排队增加，而其他输入类别变化较小；同时路由权重变化导致更多长请求进入新池。团队先停止扩大这组灰度，并将受影响流量切回已验证实例，确认客户端 SLI 和队列恢复后再结束事故响应。
 
-1. 预算充足：正常灰度发布。
-2. 预算消耗较快：降低灰度速度。
-3. 预算接近耗尽：冻结高风险发布。
-4. 预算耗尽：只允许修复稳定性问题。
+后续验证在固定请求类别、缓存状态与到达速率的隔离环境分别切换版本和路由权重，以判断哪项变化造成影响。复盘补充长请求灰度切片、SLO 告警链接和回滚验证步骤，并给每项行动安排 owner 和完成验证。该场景说明预算能提供共同决策依据，但不能替代分母检查、阶段证据、响应分工和受控验证。
 
-对 AI 平台来说，模型发布、runtime 升级和路由策略变更都应该受错误预算约束。
+## 47.22 常见误区
 
-基于错误预算的发布准入条件可以形式化为：
+1. **“SLI、SLO、SLA 是同义词。”** 指标、内部目标和对外承诺的责任与后果不同。
+2. **“服务目标越高越可靠。”** 过高目标可能带来不成比例的容量成本和发布限制。
+3. **“预算耗尽后所有变更都必须冻结。”** 冻结范围和例外需要团队政策明确。
+4. **“GPU 利用率就是用户 SLO。”** 它通常是诊断信号，不直接表达请求或任务是否成功。
+5. **“所有服务都用同样的 burn-rate 窗口。”** 工作负载、预算周期和响应能力不同，参数要校准。
+6. **“低平均延迟证明用户体验健康。”** 长尾、失败和不同用户群体可能被平均值掩盖。
+7. **“SEV 等级能由公式自动算准。”** 事故分级要结合业务语境、风险和缓解能力。
+8. **“有 runbook 链接就能值班。”** 步骤、权限、数据入口和回滚方式需要演练验证。
+9. **“复盘不追责就是不追究责任。”** 无责复盘记录系统条件与行动 owner，避免以个人归咎替代改进。
+10. **“事故恢复等于根因已修复。”** 临时止损和长期修复是不同阶段。
 
-$$
-G_{\mathrm{release\_by\_budget}}=\mathbf{1}\left[B_{\mathrm{remain}}\ge b_0 \land \beta_{\mathrm{fast}}<\beta_f \land \beta_{\mathrm{slow}}<\beta_s \land R_{\mathrm{rollback}}=1\right]
-$$
+## 47.23 面试讨论
 
-其中 `b_0` 是发布所需的最低剩余预算，`\beta_{\mathrm{fast}}` 和 `\beta_{\mathrm{slow}}` 是快慢窗口 burn rate，`R_{\mathrm{rollback}}` 表示是否有可执行回滚。这组条件能把“最近稳定吗”转成可执行发布条件。
+**问题：如何为一个在线大模型推理 API 设计 SLO？**
 
-## 47.21 SLO 和成本的关系
+先明确用户、请求范围和端到端测量点，再定义成功、延迟和质量/安全 SLI。写清分母、窗口、排除项和 owner，结合用户需求选目标；说明错误预算怎样触发告警、灰度减速或可靠性工作。
 
-更高 SLO 通常意味着更高成本。
+**问题：错误预算耗尽后是否应停止发布？**
 
-例如：
+回答应说明预算政策是组织约定，而非数学自动给出的命令。区分高风险功能、可靠性修复、安全修复、外部依赖故障和范围外流量，并说明决策 owner、升级路径和恢复条件。
 
-1. 更低 TTFT 需要更多 warm pool。
-2. 更低 p99 需要更多冗余。
-3. 更高可用性需要多地域容灾。
-4. 更快训练调度需要预留 GPU。
+**问题：如何设计一个 burn-rate 告警？**
 
-所以 SLO 不是越高越好。
+先定义 SLI 的错误预算率与窗口，再结合影响程度选择长窗口与短窗口，说明 burn rate 是相对预算消耗速度。对照值班响应时间、告警成本和服务风险校准参数，并提供链接和下一步操作。
 
-要根据业务价值设定合理目标。
+**问题：大模型平台事故如何组织响应？**
 
-对低优先级批处理任务，99.99% 可用性可能没有意义。
+说明影响确认、事件协调、技术处置和状态沟通如何分工；结合服务类别选择限流、路由、恢复 checkpoint 或暂停下游；最后验证用户恢复并把根因与行动项纳入复盘。
 
-SLO 提升的价值 / 成本比可以粗略写成：
+## 47.24 练习
 
-$$
-V_{\mathrm{slo}}=\frac{\Delta U_{\mathrm{user}}+\Delta R_{\mathrm{risk}}}{\Delta K_{\mathrm{infra}}+\Delta K_{\mathrm{ops}}}
-$$
+1. **推理延迟 SLI。** 定义一个“请求在目标时间内收到首 chunk”的 SLI，写出分子、分母、测量点、窗口和排除项。
+2. **预算计算。** 若一个窗口目标为 99.9%，有 1,000,000 个合格事件，计算预算允许的坏事件数；说明请求重试和客户端取消如何影响分母。
+3. **Burn rate。** 允许坏事件率为 0.1%，观测窗口错误率为 0.5%。计算 burn rate，并解释为什么还需要看窗口长度和剩余预算。
+4. **训练平台 SLO。** 设计一个区分用户代码失败与平台责任失败的训练任务 SLI，并说明如何处理用户取消。
+5. **数据管道目标。** 为数据新鲜度设计 SLI，明确测量的是发布时间、可读取时间，还是被下游实际消费的时间。
+6. **告警审查。** 某 GPU 使用率告警每天触发但几乎没有用户影响。说明如何把它改造成可行动的用户影响告警或诊断信号。
+7. **事故分工。** 对一次跨区域推理故障，分配事件协调、技术处置和沟通工作；写出需要升级的条件。
+8. **复盘闭环。** 为一次回滚恢复的模型发布事故拟定三条行动项，并指定如何验证它们有效。
 
-其中 `\Delta U_{\mathrm{user}}` 是用户体验或业务收益提升，`\Delta R_{\mathrm{risk}}` 是风险降低收益，`\Delta K_{\mathrm{infra}}` 是额外基础设施成本，`\Delta K_{\mathrm{ops}}` 是额外运维和值班成本。面试中要能说明：99.99% 并不天然比 99.9% 更好，只有当价值 / 成本比足够高时才值得追求。
-
-## 47.22 SLO 值班体系审计指标和最小 demo
-
-把本章落到平台验收时，可以用 16 个验收条件：
-
-1. SLI Contract Completeness：关键服务的 SLI 是否有定义、采集、窗口、owner 和坏事件口径。
-2. SLO Target Measurability：SLO 是否可测量、可回放、可解释，并能对应具体用户体验。
-3. SLA Boundary Clarity：对外承诺、内部目标、赔偿或业务责任边界是否清楚。
-4. Inference SLO Coverage：推理是否覆盖 availability、TTFT、TPOT、p99、error、timeout 和质量 / 安全 guardrail。
-5. Training SLO Coverage：训练是否区分用户错误和平台错误，并覆盖提交、调度、平台失败、checkpoint 和恢复。
-6. Data Eval SLO Coverage：数据、评估、RAG / Agent 是否覆盖 build、manifest、质量、eval report、retrieval / tool / run success。
-7. Error Budget Accounting：错误预算是否按窗口、坏事件和服务维度计算，并能驱动发布策略。
-8. Burn Rate Alerting：是否有快慢窗口 burn rate 告警，并能减少恢复后的告警残留。
-9. Alert Actionability：告警是否可行动、低噪音、有 owner、有 runbook、有下一步。
-10. Oncall Ownership Escalation：值班排班、升级链路、ACK SLO、负责人和状态沟通是否完整。
-11. Incident Severity Routing：事故分级是否结合用户影响、持续时间、服务重要性和风险。
-12. Runbook Executability：runbook 是否包含影响判断、dashboard、根因路径、止损步骤、回滚和升级联系人。
-13. Change Event Linkage：事故系统是否能关联模型、prompt、runtime、route、data、cluster、cache 和 owner 变更。
-14. Mitigation Rollback Authority：值班是否有可审计的限流、降级、扩容、摘除、回滚和暂停队列权限。
-15. Postmortem Action Closure：复盘是否包含时间线、影响、根因、防线失效、行动项 owner、截止时间和回归验证。
-16. SLO Cost Tradeoff Gate：SLO 目标是否经过用户价值、风险降低、基础设施成本和值班成本取舍。
-
-综合验收条件：
+## 47.25 小结
 
-$$
-G_{\mathrm{slo\_oncall}}=\prod_{j=1}^{16}G_j
-$$
+可靠性治理从明确用户与服务边界开始：为关键工作流定义 SLI 的对象、分母、好事件、窗口和责任，再选择有业务依据的 SLO。错误预算表达目标下允许的坏事件空间；burn rate 描述窗口内预算消耗速度，可帮助触发值班响应和发布政策。
 
-下面是一个 0 依赖 demo，用 toy SLO / on-call cases 检查生产可靠性治理是否只是“有人收告警”，还是能真正把 SLI、SLO、SLA、错误预算、burn rate、值班、runbook、变更、止损和复盘行动项串成闭环。
-
-```python
-from copy import deepcopy
-
-
-class MiniSLOOncallAudit:
-    GATES = [
-        "sli_contract_completeness",
-        "slo_target_measurability",
-        "sla_boundary_clarity",
-        "inference_slo_coverage",
-        "training_slo_coverage",
-        "data_eval_slo_coverage",
-        "error_budget_accounting",
-        "burn_rate_alerting",
-        "alert_actionability",
-        "oncall_ownership_escalation",
-        "incident_severity_routing",
-        "runbook_executability",
-        "change_event_linkage",
-        "mitigation_rollback_authority",
-        "postmortem_action_closure",
-        "slo_cost_tradeoff_gate",
-    ]
-
-    SLI_FIELDS = ["name", "definition", "source", "window", "owner", "bad_event_rule"]
-    SLO_FIELDS = ["target", "window", "threshold", "query", "business_reason", "action"]
-    SLA_FIELDS = ["customer_scope", "promise", "exclusion", "remedy", "owner"]
-    INFERENCE_FIELDS = ["availability", "ttft", "tpot", "p99", "error", "timeout", "quality_guardrail"]
-    TRAINING_FIELDS = ["submission", "scheduling", "platform_fail", "checkpoint_save", "checkpoint_restore"]
-    DATA_EVAL_FIELDS = ["dataset_build", "manifest_access", "quality_gate", "eval_report", "rag_agent_success"]
-    CHANGE_FIELDS = ["model", "prompt", "runtime", "route", "data", "cluster", "cache", "owner"]
-    RUNBOOK_FIELDS = ["meaning", "impact", "dashboards", "root_causes", "mitigation", "rollback", "escalation"]
-    POSTMORTEM_FIELDS = ["timeline", "impact", "detection", "response", "root_cause", "failed_defenses", "actions", "regression"]
-
-    @staticmethod
-    def present(record, key):
-        return key in record and record[key] is not None and record[key] != ""
-
-    def coverage(self, record, fields):
-        if not record:
-            return 0.0
-        return sum(1 for field in fields if self.present(record, field)) / len(fields)
-
-    def availability(self, case):
-        infer = case["inference"]
-        return infer["good_requests"] / infer["valid_requests"]
-
-    def latency_pass_rate(self, case):
-        infer = case["inference"]
-        return infer["latency_pass"] / infer["valid_requests"]
-
-    def bad_allowed(self, case):
-        budget = case["error_budget"]
-        return int(round(case["inference"]["valid_requests"] * (1.0 - budget["slo_target"])))
-
-    def budget_used(self, case):
-        budget = case["error_budget"]
-        return budget["bad_events"] / max(1, self.bad_allowed(case))
-
-    def budget_remaining(self, case):
-        return max(0.0, 1.0 - self.budget_used(case))
-
-    def burn_rate(self, case, key):
-        budget = case["error_budget"]
-        return budget[key] / max(1e-12, 1.0 - budget["slo_target"])
-
-    def actionability(self, case):
-        alerts = case["alerts"]
-        return alerts["actionable"] / alerts["total"]
-
-    def noise_rate(self, case):
-        alerts = case["alerts"]
-        return (alerts["no_action"] + alerts["duplicate"]) / alerts["total"]
-
-    def mtta_minutes(self, case):
-        oncall = case["oncall"]
-        return oncall["ack_minutes_total"] / oncall["incidents"]
-
-    def action_item_closure(self, case):
-        postmortem = case["postmortem"]
-        return postmortem["action_closed"] / postmortem["action_total"]
-
-    def value_cost_ratio(self, case):
-        tradeoff = case["cost_tradeoff"]
-        value = tradeoff["user_value_delta"] + tradeoff["risk_reduction_value"]
-        cost = tradeoff["infra_cost_delta"] + tradeoff["ops_cost_delta"]
-        return value / cost
-
-    def sli_contract_completeness(self, case):
-        return self.coverage(case.get("sli_contract", {}), self.SLI_FIELDS) == 1.0
-
-    def slo_target_measurability(self, case):
-        slo = case.get("slo_target", {})
-        return (
-            self.coverage(slo, self.SLO_FIELDS) == 1.0
-            and slo.get("replayable") is True
-            and slo.get("user_visible") is True
-        )
-
-    def sla_boundary_clarity(self, case):
-        return self.coverage(case.get("sla_boundary", {}), self.SLA_FIELDS) == 1.0
-
-    def inference_slo_coverage(self, case):
-        infer = case.get("inference", {})
-        return (
-            self.coverage(infer.get("slo_fields", {}), self.INFERENCE_FIELDS) == 1.0
-            and self.availability(case) >= infer.get("availability_target", 1.0)
-            and self.latency_pass_rate(case) >= infer.get("latency_pass_target", 1.0)
-            and infer.get("quality_guardrail_pass") is True
-        )
-
-    def training_slo_coverage(self, case):
-        train = case.get("training", {})
-        return (
-            self.coverage(train.get("slo_fields", {}), self.TRAINING_FIELDS) == 1.0
-            and train.get("user_platform_error_split") is True
-            and train.get("platform_fail_rate", 1.0) <= train.get("max_platform_fail_rate", 0.0)
-            and train.get("checkpoint_restore_success", 0.0) >= train.get("checkpoint_restore_target", 1.0)
-        )
-
-    def data_eval_slo_coverage(self, case):
-        data_eval = case.get("data_eval", {})
-        return (
-            self.coverage(data_eval.get("slo_fields", {}), self.DATA_EVAL_FIELDS) == 1.0
-            and data_eval.get("build_success_rate", 0.0) >= data_eval.get("build_target", 1.0)
-            and data_eval.get("eval_report_latency_pass", 0.0) >= data_eval.get("eval_report_target", 1.0)
-        )
-
-    def error_budget_accounting(self, case):
-        budget = case.get("error_budget", {})
-        return (
-            budget.get("window_days", 0) > 0
-            and budget.get("bad_event_rule") is True
-            and budget.get("service_dimension") is True
-            and self.budget_used(case) <= budget.get("max_budget_used", 0.0)
-            and budget.get("release_policy_bound") is True
-        )
-
-    def burn_rate_alerting(self, case):
-        burn = case.get("burn_alerts", {})
-        return (
-            self.burn_rate(case, "fast_window_bad_rate") <= burn.get("fast_threshold", 0.0)
-            and self.burn_rate(case, "slow_window_bad_rate") <= burn.get("slow_threshold", 0.0)
-            and burn.get("multi_window") is True
-            and burn.get("recovery_suppression") is True
-        )
-
-    def alert_actionability(self, case):
-        alerts = case.get("alerts", {})
-        return (
-            self.actionability(case) >= alerts.get("min_actionability", 1.0)
-            and self.noise_rate(case) <= alerts.get("max_noise_rate", 0.0)
-            and alerts.get("owner") is True
-            and alerts.get("runbook") is True
-            and alerts.get("next_step") is True
-        )
-
-    def oncall_ownership_escalation(self, case):
-        oncall = case.get("oncall", {})
-        return (
-            oncall.get("schedule") is True
-            and oncall.get("primary") is True
-            and oncall.get("secondary") is True
-            and oncall.get("escalation_policy") is True
-            and self.mtta_minutes(case) <= oncall.get("ack_slo_minutes", 0.0)
-            and oncall.get("status_comms") is True
-        )
-
-    def incident_severity_routing(self, case):
-        severity = case.get("severity", {})
-        score = (
-            severity["user_impact"] * severity["w_user"]
-            + severity["duration_minutes"] * severity["w_duration"]
-            + severity["service_weight"] * severity["w_service"]
-            + severity["risk_weight"] * severity["w_risk"]
-        )
-        return (
-            score >= severity.get("sev_threshold", 10**9)
-            and severity.get("sev_level") == severity.get("expected_sev")
-            and severity.get("notification_scope") is True
-            and severity.get("review_required") is True
-        )
-
-    def runbook_executability(self, case):
-        runbook = case.get("runbook", {})
-        return (
-            self.coverage(runbook, self.RUNBOOK_FIELDS) == 1.0
-            and runbook.get("last_drill_days", 10**9) <= runbook.get("max_drill_age_days", 0)
-            and runbook.get("tested_by_oncall") is True
-        )
-
-    def change_event_linkage(self, case):
-        change = case.get("change_events", {})
-        return (
-            self.coverage(change.get("fields", {}), self.CHANGE_FIELDS) == 1.0
-            and change.get("timeline_linked") is True
-            and change.get("diff_ready") is True
-            and change.get("owner_present") is True
-        )
-
-    def mitigation_rollback_authority(self, case):
-        mitigation = case.get("mitigation", {})
-        required = ["rate_limit", "degrade", "scale", "isolate", "rollback", "pause_queue"]
-        return (
-            all(mitigation.get(field) is True for field in required)
-            and mitigation.get("audit_log") is True
-            and mitigation.get("high_risk_confirmed") is True
-            and mitigation.get("rollback_tested") is True
-        )
-
-    def postmortem_action_closure(self, case):
-        postmortem = case.get("postmortem", {})
-        return (
-            self.coverage(postmortem.get("fields", {}), self.POSTMORTEM_FIELDS) == 1.0
-            and self.action_item_closure(case) >= postmortem.get("min_action_closure", 1.0)
-            and postmortem.get("owners_and_due_dates") is True
-            and postmortem.get("regression_verified") is True
-        )
-
-    def slo_cost_tradeoff_gate(self, case):
-        tradeoff = case.get("cost_tradeoff", {})
-        return (
-            self.value_cost_ratio(case) >= tradeoff.get("min_value_cost_ratio", 1.0)
-            and tradeoff.get("business_priority_bound") is True
-            and tradeoff.get("capacity_plan_ready") is True
-            and tradeoff.get("ops_load_accepted") is True
-        )
-
-    def audit_case(self, case):
-        return {gate: getattr(self, gate)(case) for gate in self.GATES}
-
-    def run_all(self, cases):
-        results = {case["case_id"]: self.audit_case(case) for case in cases}
-        metrics = {}
-        for gate in self.GATES:
-            passed = sum(1 for result in results.values() if result[gate])
-            metrics[gate] = round(passed / len(cases), 3)
-        failed_cases = [
-            case_id
-            for case_id, result in results.items()
-            if not all(result.values())
-        ]
-        failed_gates = [
-            gate
-            for gate in self.GATES
-            if any(not result[gate] for result in results.values())
-        ]
-        return {
-            "metrics": metrics,
-            "hard_blocker_count": len(failed_cases),
-            "failed_cases": failed_cases,
-            "failed_gates": failed_gates,
-            "slo_oncall_gate_pass": metrics["slo_cost_tradeoff_gate"] == 1.0,
-        }
-
-    def example_outputs(self, case):
-        return {
-            "availability": round(self.availability(case), 4),
-            "latency_pass_rate": round(self.latency_pass_rate(case), 4),
-            "bad_allowed": self.bad_allowed(case),
-            "budget_used": round(self.budget_used(case), 3),
-            "budget_remaining": round(self.budget_remaining(case), 3),
-            "fast_burn": round(self.burn_rate(case, "fast_window_bad_rate"), 3),
-            "slow_burn": round(self.burn_rate(case, "slow_window_bad_rate"), 3),
-            "actionable_alerts": case["alerts"]["actionable"],
-            "ack_slo_minutes": case["oncall"]["ack_slo_minutes"],
-            "sev1_response_minutes": case["oncall"]["sev1_response_minutes"],
-            "runbook_count": case["runbook"]["count"],
-            "change_fields": sorted(case["change_events"]["fields"]),
-            "mitigation_ready": self.mitigation_rollback_authority(case),
-            "action_item_closure": round(self.action_item_closure(case), 3),
-            "value_cost_ratio": round(self.value_cost_ratio(case), 3),
-        }
-
-
-def build_good_case():
-    return {
-        "case_id": "full_slo_oncall_system",
-        "sli_contract": {
-            "name": "chat_availability",
-            "definition": "non_5xx_non_timeout",
-            "source": "request_metrics",
-            "window": "30d",
-            "owner": "serving-sre",
-            "bad_event_rule": "5xx_or_timeout_or_contract_violation",
-        },
-        "slo_target": {
-            "target": "99.9 availability and 95 TTFT under 1s",
-            "window": "30d",
-            "threshold": 0.999,
-            "query": "slo_query",
-            "business_reason": "interactive chat user experience",
-            "action": "release_freeze_or_rollback",
-            "replayable": True,
-            "user_visible": True,
-        },
-        "sla_boundary": {
-            "customer_scope": "paid_enterprise_chat",
-            "promise": "monthly_availability_commitment",
-            "exclusion": "customer_code_and_policy_blocks",
-            "remedy": "service_credit",
-            "owner": "platform-owner",
-        },
-        "inference": {
-            "slo_fields": {
-                "availability": True,
-                "ttft": True,
-                "tpot": True,
-                "p99": True,
-                "error": True,
-                "timeout": True,
-                "quality_guardrail": True,
-            },
-            "good_requests": 9992,
-            "valid_requests": 10000,
-            "latency_pass": 9700,
-            "availability_target": 0.999,
-            "latency_pass_target": 0.95,
-            "quality_guardrail_pass": True,
-        },
-        "training": {
-            "slo_fields": {
-                "submission": True,
-                "scheduling": True,
-                "platform_fail": True,
-                "checkpoint_save": True,
-                "checkpoint_restore": True,
-            },
-            "user_platform_error_split": True,
-            "platform_fail_rate": 0.006,
-            "max_platform_fail_rate": 0.01,
-            "checkpoint_restore_success": 0.995,
-            "checkpoint_restore_target": 0.99,
-        },
-        "data_eval": {
-            "slo_fields": {
-                "dataset_build": True,
-                "manifest_access": True,
-                "quality_gate": True,
-                "eval_report": True,
-                "rag_agent_success": True,
-            },
-            "build_success_rate": 0.97,
-            "build_target": 0.95,
-            "eval_report_latency_pass": 0.96,
-            "eval_report_target": 0.95,
-        },
-        "error_budget": {
-            "slo_target": 0.9,
-            "bad_events": 800,
-            "window_days": 30,
-            "bad_event_rule": True,
-            "service_dimension": True,
-            "max_budget_used": 0.85,
-            "release_policy_bound": True,
-            "fast_window_bad_rate": 0.6,
-            "slow_window_bad_rate": 0.15,
-        },
-        "burn_alerts": {
-            "fast_threshold": 10.0,
-            "slow_threshold": 2.0,
-            "multi_window": True,
-            "recovery_suppression": True,
-        },
-        "alerts": {
-            "total": 4,
-            "actionable": 3,
-            "no_action": 0,
-            "duplicate": 1,
-            "min_actionability": 0.7,
-            "max_noise_rate": 0.3,
-            "owner": True,
-            "runbook": True,
-            "next_step": True,
-        },
-        "oncall": {
-            "schedule": True,
-            "primary": True,
-            "secondary": True,
-            "escalation_policy": True,
-            "ack_minutes_total": 15,
-            "incidents": 3,
-            "ack_slo_minutes": 5,
-            "sev1_response_minutes": 5,
-            "status_comms": True,
-        },
-        "severity": {
-            "user_impact": 0.65,
-            "duration_minutes": 30,
-            "service_weight": 4,
-            "risk_weight": 5,
-            "w_user": 10,
-            "w_duration": 0.1,
-            "w_service": 2,
-            "w_risk": 2,
-            "sev_threshold": 20,
-            "sev_level": "SEV1",
-            "expected_sev": "SEV1",
-            "notification_scope": True,
-            "review_required": True,
-        },
-        "runbook": {
-            "meaning": True,
-            "impact": True,
-            "dashboards": True,
-            "root_causes": True,
-            "mitigation": True,
-            "rollback": True,
-            "escalation": True,
-            "last_drill_days": 20,
-            "max_drill_age_days": 90,
-            "tested_by_oncall": True,
-            "count": 1,
-        },
-        "change_events": {
-            "fields": {
-                "model": True,
-                "prompt": True,
-                "runtime": True,
-                "route": True,
-                "data": True,
-                "cluster": True,
-                "cache": True,
-                "owner": True,
-            },
-            "timeline_linked": True,
-            "diff_ready": True,
-            "owner_present": True,
-        },
-        "mitigation": {
-            "rate_limit": True,
-            "degrade": True,
-            "scale": True,
-            "isolate": True,
-            "rollback": True,
-            "pause_queue": True,
-            "audit_log": True,
-            "high_risk_confirmed": True,
-            "rollback_tested": True,
-        },
-        "postmortem": {
-            "fields": {
-                "timeline": True,
-                "impact": True,
-                "detection": True,
-                "response": True,
-                "root_cause": True,
-                "failed_defenses": True,
-                "actions": True,
-                "regression": True,
-            },
-            "action_closed": 9,
-            "action_total": 10,
-            "min_action_closure": 0.85,
-            "owners_and_due_dates": True,
-            "regression_verified": True,
-        },
-        "cost_tradeoff": {
-            "user_value_delta": 160,
-            "risk_reduction_value": 110,
-            "infra_cost_delta": 70,
-            "ops_cost_delta": 30,
-            "min_value_cost_ratio": 2.0,
-            "business_priority_bound": True,
-            "capacity_plan_ready": True,
-            "ops_load_accepted": True,
-        },
-    }
-
-
-def build_bad_cases(good_case):
-    cases = []
-
-    case = deepcopy(good_case)
-    case["case_id"] = "sli_contract_missing_bad"
-    case["sli_contract"].pop("bad_event_rule")
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "slo_target_unmeasurable_bad"
-    case["slo_target"]["query"] = ""
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "sla_boundary_unclear_bad"
-    case["sla_boundary"].pop("remedy")
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "inference_slo_missing_bad"
-    case["inference"]["slo_fields"]["tpot"] = None
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "training_slo_missing_bad"
-    case["training"]["user_platform_error_split"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "data_eval_slo_missing_bad"
-    case["data_eval"]["slo_fields"].pop("eval_report")
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "error_budget_exhausted_bad"
-    case["error_budget"]["bad_events"] = 1100
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "burn_rate_alerting_bad"
-    case["burn_alerts"]["multi_window"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "alert_actionability_bad"
-    case["alerts"]["actionable"] = 1
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "oncall_escalation_bad"
-    case["oncall"]["secondary"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "severity_routing_bad"
-    case["severity"]["sev_level"] = "SEV3"
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "runbook_executability_bad"
-    case["runbook"]["rollback"] = None
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "change_event_linkage_bad"
-    case["change_events"]["fields"].pop("runtime")
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "mitigation_rollback_bad"
-    case["mitigation"]["rollback"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "postmortem_action_bad"
-    case["postmortem"]["action_closed"] = 5
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "slo_cost_tradeoff_bad"
-    case["cost_tradeoff"]["infra_cost_delta"] = 250
-    cases.append(case)
-
-    return cases
-
-
-audit = MiniSLOOncallAudit()
-good = build_good_case()
-cases = [good] + build_bad_cases(good)
-summary = audit.run_all(cases)
-
-print("slo_oncall_examples=" + repr(audit.example_outputs(good)))
-print("metrics=" + repr(summary["metrics"]))
-print("hard_blocker_count=" + repr(summary["hard_blocker_count"]))
-print("failed_cases=" + repr(summary["failed_cases"]))
-print("failed_gates=" + repr(summary["failed_gates"]))
-print("slo_oncall_gate_pass=" + repr(summary["slo_oncall_gate_pass"]))
-```
-
-参考输出应类似：
-
-```text
-slo_oncall_examples={'availability': 0.9992, 'latency_pass_rate': 0.97, 'bad_allowed': 1000, 'budget_used': 0.8, 'budget_remaining': 0.2, 'fast_burn': 6.0, 'slow_burn': 1.5, 'actionable_alerts': 3, 'ack_slo_minutes': 5, 'sev1_response_minutes': 5, 'runbook_count': 1, 'change_fields': ['cache', 'cluster', 'data', 'model', 'owner', 'prompt', 'route', 'runtime'], 'mitigation_ready': True, 'action_item_closure': 0.9, 'value_cost_ratio': 2.7}
-metrics={'sli_contract_completeness': 0.941, 'slo_target_measurability': 0.941, 'sla_boundary_clarity': 0.941, 'inference_slo_coverage': 0.941, 'training_slo_coverage': 0.941, 'data_eval_slo_coverage': 0.941, 'error_budget_accounting': 0.941, 'burn_rate_alerting': 0.941, 'alert_actionability': 0.941, 'oncall_ownership_escalation': 0.941, 'incident_severity_routing': 0.941, 'runbook_executability': 0.941, 'change_event_linkage': 0.941, 'mitigation_rollback_authority': 0.941, 'postmortem_action_closure': 0.941, 'slo_cost_tradeoff_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['sli_contract_missing_bad', 'slo_target_unmeasurable_bad', 'sla_boundary_unclear_bad', 'inference_slo_missing_bad', 'training_slo_missing_bad', 'data_eval_slo_missing_bad', 'error_budget_exhausted_bad', 'burn_rate_alerting_bad', 'alert_actionability_bad', 'oncall_escalation_bad', 'severity_routing_bad', 'runbook_executability_bad', 'change_event_linkage_bad', 'mitigation_rollback_bad', 'postmortem_action_bad', 'slo_cost_tradeoff_bad']
-failed_gates=['sli_contract_completeness', 'slo_target_measurability', 'sla_boundary_clarity', 'inference_slo_coverage', 'training_slo_coverage', 'data_eval_slo_coverage', 'error_budget_accounting', 'burn_rate_alerting', 'alert_actionability', 'oncall_ownership_escalation', 'incident_severity_routing', 'runbook_executability', 'change_event_linkage', 'mitigation_rollback_authority', 'postmortem_action_closure', 'slo_cost_tradeoff_gate']
-slo_oncall_gate_pass=False
-```
-
-这个 demo 的面试价值是把 SLO 和值班体系从“定义几个百分比指标”升级为生产可靠性治理闭环：SLI 必须有契约，SLO 必须可测量，SLA 边界必须清楚，推理、训练、数据和评估要各自有用户体验指标，错误预算要能影响发布，burn rate 告警要可行动，值班要能升级和止损，事故复盘要把失败转成行动项、回归样本、runbook 和下一次发布条件。
-
-## 47.23 常见误区
-
-误区一：SLA、SLO、SLI 是一回事。
-
-SLI 是指标，SLO 是目标，SLA 是对外承诺。
-
-误区二：SLO 越高越好。
-
-更高 SLO 需要更高成本和更慢发布速度，要和业务价值匹配。
-
-误区三：错误预算只是 SRE 概念，AI 平台不用。
-
-AI 平台同样需要平衡模型迭代、runtime 升级和线上稳定性。
-
-误区四：告警越多越安全。
-
-告警太多会造成疲劳。告警应该围绕用户影响和 SLO。
-
-误区五：事故复盘就是找人背锅。
-
-复盘目标是改进系统防线、检测能力和响应流程。
-
-## 47.24 面试常见追问
-
-问题一：SLI、SLO、SLA 有什么区别？
-
-可以回答：SLI 是实际观测指标，SLO 是内部服务目标，SLA 是对客户或业务承诺的协议，通常带有责任或赔偿。
-
-问题二：推理平台如何定义 SLO？
-
-可以回答：可以定义请求成功率、TTFT、TPOT、p99 延迟、timeout rate、错误率，并结合安全和质量 guardrail。SLO 要反映用户体验。
-
-问题三：错误预算有什么用？
-
-可以回答：错误预算量化了 SLO 允许的失败空间，用来平衡稳定性和迭代速度。预算消耗过快时应降低发布风险或优先修复可靠性问题。
-
-问题四：AI Infra 值班体系应该包含什么？
-
-可以回答：包括告警、排班、事故分级、runbook、升级机制、回滚/降级权限、变更时间线、事故复盘和行动项跟踪。
-
-## 47.25 小练习
-
-1. 为什么 SLO 不能只看平均延迟？
-2. 为推理服务设计 3 个 SLI 和 3 个 SLO。
-3. 为训练平台设计一个 checkpoint SLO。
-4. 错误预算耗尽后应该如何调整发布策略？
-5. Burn rate 告警有什么价值？
-6. 一个推理 p99 告警的 runbook 应包含什么？
-7. 为什么值班操作需要审计？
-8. 事故复盘应该记录哪些内容？
-
-## 47.26 本章小结
-
-本章讲了 SLO、SLA、错误预算和生产值班体系。
-
-你需要记住：
-
-1. SLI 是指标，SLO 是目标，SLA 是承诺。
-2. AI Infra 的 SLO 要覆盖推理、训练、数据、评估、RAG/Agent 和成本相关体验。
-3. 错误预算用于平衡稳定性和迭代速度，不是追求零故障。
-4. 告警应围绕 SLO 和用户影响设计，避免噪音。
-5. 生产值班体系需要告警、runbook、事故分级、权限、变更管理和复盘机制。
-6. 更高可靠性通常意味着更高成本，SLO 要和业务价值匹配。
-
-下一章我们会讲成本治理：GPU 成本、存储成本、网络成本和推理成本。
+告警应对应用户影响并提供诊断入口，值班机制要有明确角色、沟通路径、权限和可执行 runbook。事故响应先保护用户、再恢复服务并验证影响；复盘把经验变成可验证的工程行动。Google SRE 的定义和示例提供了实践起点，具体阈值、政策与组织角色仍需依据工作负载、用户承诺、风险和成本决定。

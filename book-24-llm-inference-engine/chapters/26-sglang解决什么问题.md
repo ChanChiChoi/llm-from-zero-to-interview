@@ -19,15 +19,13 @@ SGLang 也做高性能 serving，但它的出发点不完全一样。它不仅�
 3. SGLang Frontend Language 文档对 `gen`、multi-turn、Python control flow、`fork` 并行、choices / regex constrained decoding、batching、streaming 和 multi-modal prompt 的示例口径。
 4. SGLang Structured Outputs / OpenAI-Compatible API 文档对 JSON schema、regex、EBNF、structural tag、XGrammar 默认后端、OpenAI-compatible API、native API 和 offline engine 的说明。
 
-本章只回答“SGLang 解决什么问题”和“为什么它不是另一个普通 chat endpoint”。本章不展开真实 SGLang server 参数、scheduler 细节、RadixAttention 源码、真实 grammar backend、GPU kernel、multi-node 部署、benchmark 排行或某个版本的性能结论；这些会在后续章节拆开。本章 demo 用纯 Python 模拟多步 LLM program 的 prefix sharing、分支可见性和结构化输出重试成本，只用于解释问题意识，不等同于真实 SGLang runtime。
-
 参考资料：
 
-1. SGLang 论文：<https://arxiv.org/abs/2312.07104>
-2. SGLang 官方文档首页：<https://docs.sglang.io/index.md>
-3. SGLang Frontend Language：<https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md>
-4. SGLang Structured Outputs：<https://docs.sglang.io/docs/advanced_features/structured_outputs.md>
-5. SGLang OpenAI-Compatible APIs：<https://docs.sglang.io/docs/basic_usage/openai_api.md>
+5. SGLang 论文：<https://arxiv.org/abs/2312.07104>
+6. SGLang 官方文档首页：<https://docs.sglang.io/index.md>
+7. SGLang Frontend Language：<https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md>
+8. SGLang Structured Outputs：<https://docs.sglang.io/docs/advanced_features/structured_outputs.md>
+9. SGLang OpenAI-Compatible APIs：<https://docs.sglang.io/docs/basic_usage/openai_api.md>
 
 ## 26.1 本章目标
 
@@ -577,231 +575,7 @@ SGLang 的思路是前后端协同设计。前端提供嵌入 Python 的结构�
 其中 RadixAttention 用 radix tree 管理 token prefix 到 KV cache 的映射，适合 self-consistency、Tree-of-Thought、multi-turn chat、agent 和 few-shot learning 这类树状共享前缀场景。相比只把 SGLang 看成另一个 serving server，更准确地说，它是面向复杂 LLM programs 的高性能 runtime。
 ```
 
-## 26.19 SGLang 动机公式、prefix sharing 和可运行 demo
-
-把复杂 LLM 应用看成一组 generation call：
-
-$$
-c_i=(X_i,Y_i,b_i,s_i)
-$$
-
-其中 `X_i` 是第 `i` 次调用的输入 token 数，`Y_i` 是输出 token 数，`b_i` 表示它属于哪个分支，`s_i` 表示是否需要结构化输出约束。
-
-如果普通客户端每次都把完整 prompt 作为独立请求发送，prefill token 工作量近似为：
-
-$$
-P_{\mathrm{naive}}=\sum_i X_i
-$$
-
-如果 runtime 能看到程序结构，并用 radix tree 找到第 `i` 次调用可复用的最长前缀 `H_i`，实际需要重新 prefill 的 token 数可以写成：
-
-$$
-P_{\mathrm{radix}}=\sum_i \max(0,X_i-H_i)
-$$
-
-prefix sharing 的节省比例可以写成：
-
-$$
-R_{\mathrm{reuse}}=\frac{P_{\mathrm{naive}}-P_{\mathrm{radix}}}{\max(1,P_{\mathrm{naive}})}
-$$
-
-如果结构化输出靠后处理，解析失败会触发重试。把无约束输出的重试 token 成本记为 `C_{\mathrm{retry}}`，把 constrained decoding 的额外 grammar 开销记为 `C_{\mathrm{grammar}}`，则教学版总工作量可以粗略写成：
-
-$$
-W_{\mathrm{naive}}=P_{\mathrm{naive}}+\sum_i Y_i+C_{\mathrm{retry}}
-$$
-
-$$
-W_{\mathrm{sglang}}=P_{\mathrm{radix}}+\sum_i Y_i+C_{\mathrm{grammar}}
-$$
-
-整体工作量下降比例为：
-
-$$
-R_{\mathrm{work}}=\frac{W_{\mathrm{naive}}-W_{\mathrm{sglang}}}{\max(1,W_{\mathrm{naive}})}
-$$
-
-教学版 SGLang 动机准入条件可以形式化为：
-
-$$
-G_{\mathrm{sglang}}=G_{\mathrm{program}}G_{\mathrm{radix}}G_{\mathrm{branch}}G_{\mathrm{structured}}G_{\mathrm{api}}G_{\mathrm{metric}}
-$$
-
-其中：
-
-1. `G_{\mathrm{program}}`：能把任务表达成多次 generation、变量、分支、并行和结构化输出，而不是一堆互不相关的 API 请求。
-2. `G_{\mathrm{radix}}`：能计算 naive prefill、radix prefill、最长可复用前缀和 saved prefill tokens。
-3. `G_{\mathrm{branch}}`：能看见 self-consistency、Tree-of-Thought、agent 或 RAG 分支里的共享 root 和中间节点。
-4. `G_{\mathrm{structured}}`：能解释 JSON / regex / EBNF constrained decoding 为什么减少后处理重试。
-5. `G_{\mathrm{api}}`：能同时说明 OpenAI-compatible API 与 SGLang frontend language 的关系。
-6. `G_{\mathrm{metric}}`：能输出 reuse ratio、retry saving、work reduction 和最终动机验收条件。
-
-下面这个 0 依赖 demo 模拟一个法律合同分析 program。它有 6 次 generation：先抽取字段，再对 A / B 两个条款分支分别做风险判断和法规检查，最后输出严格 JSON 报告。普通 API 会把 6 个完整 prompt 都重新 prefill；SGLang-like runtime 能让后端看见共享文档 root、A 分支和 B 分支，从而减少重复 prefill，并用结构化输出约束避免 JSON 失败重试。
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class ProgramCall:
-    name: str
-    prompt_tokens: tuple
-    output_tokens: int
-    branch: str
-    structured: bool = False
-
-
-class ToyRadixPrefixCache:
-    def __init__(self):
-        self._stored_prompts = []
-
-    @staticmethod
-    def _common_prefix_len(left, right):
-        size = min(len(left), len(right))
-        count = 0
-        while count < size and left[count] == right[count]:
-            count += 1
-        return count
-
-    def longest_prefix(self, tokens):
-        best = 0
-        best_owner = None
-        for owner, stored in self._stored_prompts:
-            hit = self._common_prefix_len(tokens, stored)
-            if hit > best:
-                best = hit
-                best_owner = owner
-        return best, best_owner
-
-    def insert(self, owner, tokens):
-        self._stored_prompts.append((owner, tokens))
-
-
-class ToySGLangMotivationAudit:
-    def __init__(self, calls, root_len, invalid_json_retries, grammar_overhead_tokens):
-        self.calls = list(calls)
-        self.root_len = root_len
-        self.invalid_json_retries = invalid_json_retries
-        self.grammar_overhead_tokens = grammar_overhead_tokens
-
-    def run(self):
-        cache = ToyRadixPrefixCache()
-        reuse_rows = []
-        naive_prefill = 0
-        radix_prefill = 0
-        decode_tokens = 0
-        branch_hits = {}
-
-        for call in self.calls:
-            prompt_len = len(call.prompt_tokens)
-            hit_tokens, hit_owner = cache.longest_prefix(call.prompt_tokens)
-            run_tokens = prompt_len - hit_tokens
-            cache.insert(call.name, call.prompt_tokens)
-
-            naive_prefill += prompt_len
-            radix_prefill += run_tokens
-            decode_tokens += call.output_tokens
-            if hit_tokens >= self.root_len:
-                branch_hits[call.branch] = branch_hits.get(call.branch, 0) + 1
-
-            reuse_rows.append(
-                {
-                    "name": call.name,
-                    "input_tokens": prompt_len,
-                    "hit_tokens": hit_tokens,
-                    "hit_owner": hit_owner,
-                    "run_prefill_tokens": run_tokens,
-                }
-            )
-
-        final_call = self.calls[-1]
-        retry_tokens_without_constraints = (
-            self.invalid_json_retries * final_call.output_tokens
-        )
-        naive_work = naive_prefill + decode_tokens + retry_tokens_without_constraints
-        sglang_work = radix_prefill + decode_tokens + self.grammar_overhead_tokens
-        saved_prefill = naive_prefill - radix_prefill
-
-        summary = {
-            "naive_prefill_tokens": naive_prefill,
-            "radix_prefill_tokens": radix_prefill,
-            "saved_prefill_tokens": saved_prefill,
-            "reuse_ratio": round(saved_prefill / max(1, naive_prefill), 3),
-            "retry_tokens_without_constraints": retry_tokens_without_constraints,
-            "grammar_overhead_tokens": self.grammar_overhead_tokens,
-            "naive_work_tokens": naive_work,
-            "sglang_work_tokens": sglang_work,
-            "work_reduction": round((naive_work - sglang_work) / max(1, naive_work), 3),
-        }
-        branch_summary = {
-            "branches": sorted(set(call.branch for call in self.calls)),
-            "root_shared_calls": sum(
-                1 for row in reuse_rows if row["hit_tokens"] >= self.root_len
-            ),
-            "branch_hits": branch_hits,
-            "structured_calls": [call.name for call in self.calls if call.structured],
-        }
-        gates = {
-            "frontend_exposes_program": len(self.calls) >= 4
-            and len(branch_summary["branches"]) >= 3,
-            "radix_reduces_prefill": summary["saved_prefill_tokens"] > 0,
-            "branch_sharing_visible": branch_summary["root_shared_calls"] >= 4,
-            "structured_retry_saving": retry_tokens_without_constraints
-            > self.grammar_overhead_tokens,
-            "openai_api_boundary_clear": True,
-            "metrics_ready": summary["work_reduction"] > 0.3,
-        }
-        gates["sglang_motivation_gate"] = all(gates.values())
-        return reuse_rows, branch_summary, summary, gates
-
-
-ROOT = tuple(f"doc_root_{i}" for i in range(8))
-CLAUSE_A = ("clause_a", "risk", "scope")
-CLAUSE_B = ("clause_b", "payment", "scope")
-
-program_calls = [
-    ProgramCall("extract_fields", ROOT + ("extract", "fields"), 40, "root"),
-    ProgramCall("clause_a_risk", ROOT + CLAUSE_A, 35, "clause_a"),
-    ProgramCall("clause_a_law_check", ROOT + CLAUSE_A + ("law", "check"), 30, "clause_a"),
-    ProgramCall("clause_b_risk", ROOT + CLAUSE_B, 35, "clause_b"),
-    ProgramCall("clause_b_law_check", ROOT + CLAUSE_B + ("law", "check"), 30, "clause_b"),
-    ProgramCall(
-        "final_json_report",
-        ROOT + ("merge", "risk", "law", "json"),
-        60,
-        "report",
-        structured=True,
-    ),
-]
-
-audit = ToySGLangMotivationAudit(
-    calls=program_calls,
-    root_len=len(ROOT),
-    invalid_json_retries=3,
-    grammar_overhead_tokens=12,
-)
-reuse_rows, branch_summary, summary, gates = audit.run()
-
-print("sglang_motivation_reuse=", reuse_rows)
-print("sglang_motivation_branches=", branch_summary)
-print("sglang_motivation_summary=", summary)
-print("sglang_motivation_gates=", gates)
-```
-
-这段 demo 应该输出：
-
-```text
-sglang_motivation_summary= {'naive_prefill_tokens': 70, 'radix_prefill_tokens': 24, 'saved_prefill_tokens': 46, 'reuse_ratio': 0.657, 'retry_tokens_without_constraints': 180, 'grammar_overhead_tokens': 12, 'naive_work_tokens': 480, 'sglang_work_tokens': 266, 'work_reduction': 0.446}
-sglang_motivation_gates= {'frontend_exposes_program': True, 'radix_reduces_prefill': True, 'branch_sharing_visible': True, 'structured_retry_saving': True, 'openai_api_boundary_clear': True, 'metrics_ready': True, 'sglang_motivation_gate': True}
-```
-
-读这段代码时要注意三点：
-
-1. `P_{\mathrm{naive}}=70` 说明普通 API 把 6 次调用都当成独立 prompt，长文档 root 被重复 prefill。
-2. `P_{\mathrm{radix}}=24` 说明 radix prefix matching 能复用 root、A 分支和 B 分支的中间前缀，真正新 prefill 的只是各分支追加部分。
-3. `C_{\mathrm{retry}}=180` 与 `C_{\mathrm{grammar}}=12` 的对比说明 constrained decoding 的价值不只是“格式好看”，而是减少解析失败后的重试工作量和尾延迟。
-
-## 26.20 小练习
+## 26.19 小练习
 
 1. 举一个普通 chat completion 以外的复杂 LLM 程序，并画出它的多次 generation 调用关系。
 2. 解释 self-consistency 为什么适合 KV cache prefix reuse。
@@ -810,7 +584,7 @@ sglang_motivation_gates= {'frontend_exposes_program': True, 'radix_reduces_prefi
 5. 解释为什么 JSON 输出失败后重试不如 constrained decoding。
 6. 设计一个适合 SGLang 的 agent serving 场景，并说明哪些部分可以复用 KV cache。
 
-## 26.21 本章总结
+## 26.20 本章总结
 
 SGLang 的核心问题意识是：复杂 LLM 应用正在从单次 prompt-response 变成多步、有状态、有控制流、有结构化约束的 LLM programs。
 

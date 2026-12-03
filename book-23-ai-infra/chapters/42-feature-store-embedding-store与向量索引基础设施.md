@@ -1,1331 +1,334 @@
-# 第 42 章 Feature Store、Embedding Store 与向量索引基础设施
+# 第42章 Feature Store、Embedding Store 与向量索引基础设施
 
-上一章讲了评估平台。本章讲 Feature Store、Embedding Store 与向量索引基础设施。
+训练数据和线上请求常常需要访问两类不同的表示：一类是跟实体和时间有关的结构化特征，例如用户过去一段时间的活跃度；另一类是由文本、图片或其他内容编码得到的向量，用来查找相似内容。前者更关心实体键、时间语义和在线读取，后者更关心向量空间、候选搜索和来源回溯。
 
-这些系统在推荐、搜索、RAG、Agent、风控和个性化模型中都很常见。它们的共同点是：把模型需要的特征、向量和索引从临时计算变成可管理、可复用、可服务化的基础设施。
+Feature Store、Embedding Store 和向量数据库这些名称容易让人以为系统必然由三种独立产品组成。实际产品可能把数据、元数据和索引放在同一个服务里，也可能把历史仓库、在线 KV 存储、向量索引和来源文件拆开。先分清它们承载的对象与接口，再讨论部署形态。
 
-先记住一句话：
+## 42.0 本章范围：让特征与向量可以被训练和服务可靠复用
 
-> Feature Store 管结构化特征，Embedding Store 管向量资产，向量索引负责高效相似度检索；三者共同支撑在线智能系统的数据访问层。
+本章讨论特征和向量从生成到查询的基础设施职责。读完后，应能区分历史特征、在线特征值、embedding 记录和 ANN 索引，解释时间正确性和近似搜索的基本机制，并说明更新、删除、权限与版本切换怎样影响最终结果。
 
-## 42.0 本讲范围与资料
+本章关注资源、数据和查询路径，不完整展开特征工程、embedding 模型训练或 RAG/Agent 编排。第43章继续讨论知识库、工具和 trace 的存储与管理；本章提供理解其检索底座所需的概念。
 
-本讲按通用 AI Infra 数据访问层来写，不绑定某个 Feature Store、向量数据库、RAG 框架、搜索引擎、对象存储或内部平台实现。
+## 42.1 三种对象：业务特征、embedding 记录与 ANN 索引
 
-资料校准时参考的公开口径包括：Feast 对 entity、feature view、offline store、online store、historical feature retrieval 和 point-in-time join 的抽象；Faiss 对相似度搜索、IVF、PQ、HNSW 等索引类型的公开说明；Milvus / Qdrant / Weaviate / Pinecone 等向量数据库文档对 ANN、metadata filter、payload、collection、多租户和索引参数的工程口径；以及前文数据版本、artifact、实验追踪和评估平台章节对版本、血缘、验收条件和可观测性的要求。
+先看一个用户请求。模型可能读取用户的账户等级和最近行为计数，同时从产品手册中检索与问题相近的段落。三个对象都可以参与同一次预测，但它们并不是同一种数据：
 
-本章重点不是介绍某个产品 API，而是把 Feature Store、Embedding Store 和 Vector Index 抽象成可审计基础设施：
+| 对象 | 典型内容 | 主要查找条件 | 典型生命周期 |
+| --- | --- | --- | --- |
+| 结构化特征 | 用户等级、过去一周交易数、商品库存 | 实体键、业务时间或最新值 | 随事件和计算窗口更新；通常同时需要历史与当前读路径 |
+| Embedding 记录 | 文档片段的向量、来源 ID、版本和访问元数据 | 向量相似度，常与标量过滤结合 | 随来源内容、解析和编码配置变化而新增、替换或删除 |
+| ANN 索引 | 图边、粗分区、量化码等搜索结构 | 查询向量和索引参数 | 从向量记录派生，可重建、切换版本并逐步清理 |
 
-1. 用稳定数学符号描述特征定义、训练线上一致性、point-in-time correctness、embedding 版本、chunk 血缘、ANN 召回、过滤、索引切换、成本和最终验收条件。
-2. 增加一个 0 依赖 `MiniFeatureEmbeddingIndexAudit` demo，用 toy case 检查 16 个关键治理维度。
-3. 同步第四册百科、题库、练习、术语表、项目任务和知识图谱，让本章和 RAG / Agent 平台章节自然衔接。
+Feature Store 通常围绕业务实体及其可复用特征定义。Embedding 记录保存某个源对象在某个编码配置下形成的向量和可追溯元数据。ANN 索引则是为加速近邻查找而建立的派生结构；它一般不应成为唯一的来源事实。
 
-## 42.1 为什么需要这些基础设施
+“Embedding Store”没有一套所有厂商都采用的严格边界。有的团队把向量、元数据和 ANN 索引统称为向量数据库，有的把原始内容、向量记录和索引分别放在不同系统中。设计时应问清对象身份、查询语义和更新责任，而不是只看产品名称。
 
-在小实验中，特征和 embedding 可能直接存在一个文件里：
+## 42.2 Feature Store 提供的逻辑接口
 
-```text
-features.csv
-embeddings.npy
-```
+Feature Store 的目标是让不同模型和任务能够按统一定义访问特征。一个常见逻辑模型包含：
 
-但生产系统需要面对：
+- **Entity**：特征描述的对象，例如 user、account 或 item。实体键用于把同一对象的特征记录关联起来。
+- **Feature definition**：特征名、类型、来源、变换逻辑、窗口、默认值和时间语义等约定。
+- **Feature view**：围绕实体、来源和一组相关特征形成的读取单元。不同系统对此的命名和组织不同。
+- **Registry**：特征定义及引用关系的目录，供训练、物化和线上服务发现需要的特征。
+- **Retrieval API**：按实体和时间读取历史数据，或按实体读取线上可服务值。
 
-1. 特征来源多。
-2. 特征更新频率不同。
-3. 训练和线上特征要一致。
-4. embedding 规模巨大。
-5. 向量检索要低延迟。
-6. 索引需要定期更新。
-7. 多租户和权限隔离。
-8. 特征和向量版本要可追溯。
+以 Feast 为例，feature view 描述一组来源特征，feature service 可以将某个模型需要的特征集合固定为一个逻辑引用。官方文档特别指出，feature service 本身并不等于部署了一个独立网络服务。这个例子展示的是一种接口设计，不是所有系统必须照搬的对象模型。[Feast feature retrieval](https://docs.feast.dev/getting-started/concepts/feature-retrieval)
 
-没有基础设施，系统会变成各业务自己造一套特征和向量管道，难以治理。
+Feature Store 可以帮助团队复用定义、发现数据和组织读取路径，但它不会自动证明上游计算正确，也不会自动保证训练与服务读到完全相同的值。时间语义、缺失值、刷新延迟和特征质量仍需要系统明确并验证。
 
-可以把本章讨论的基础设施抽象成一条数据访问链：
+## 42.3 Offline Store 与 Online Store 的数据路径
 
-```math
-A_i=(f_i,e_i,c_i,v_i,s_i,r_i,p_i,l_i,z_i)
-```
+离线存储和在线存储服务于不同的读取任务：
 
-其中 `f_i` 是 feature definition，`e_i` 是 embedding record，`c_i` 是 chunk / object metadata，`v_i` 是 vector index，`s_i` 是 serving request，`r_i` 是 retrieval result，`p_i` 是 permission context，`l_i` 是 lineage，`z_i` 是当前状态。
+| 维度 | Offline Store | Online Store |
+| --- | --- | --- |
+| 主要问题 | 训练或批处理在过去某个时点应读到什么 | 当前请求按实体键需要快速取得什么 |
+| 常见内容 | 历史特征行、时间戳、来源与训练标签的关联 | 面向实体的当前或近期可服务值 |
+| 典型工作 | 历史查询、训练集生成、批量打分、向在线侧物化 | 在线推理的低延迟读取 |
+| 主要关注 | 时间正确性、历史覆盖、扫描与计算成本 | 读取延迟、数据新鲜度、缺失和服务可用性 |
 
-基础设施能力覆盖率可以写成：
+离线侧常常使用已经存在的数据仓库或数据湖，并由 Feature Store 组织查询方式。Feast 的官方说明也明确把 Offline Store 定义为访问历史时间序列特征的接口，后端可以是不同的存储和计算引擎。[Feast Offline Store](https://docs.feast.dev/getting-started/components/offline-store)
 
-```math
-C_{\mathrm{infra}}=\frac{1}{N_{\mathrm{cap}}}\sum_{j=1}^{N_{\mathrm{cap}}}\mathbf{1}[a_j\ \mathrm{ready}]
-```
+在线侧通常保留更适合低延迟查询的数据形态。以 Feast 文档当前描述为例，特征通过 materialization 从数据源装入在线存储，在线存储按 entity key 保存最新特征值而不保留完整历史；这只是该实现的常见语义，其他系统也可能支持其他保留或查询方式。[Feast Online Store](https://docs.feast.dev/getting-started/components/online-store)
 
-如果只存了 `embeddings.npy`，但没有版本、权限、索引状态、trace 和回滚，`C_infra` 会很低。
+物化意味着把离线来源中的特征值写入在线侧，不等于此刻两边完全同步。批量刷新频率、流式更新、失败重试和存储可见性会造成延迟。线上服务需要知道哪些特征允许陈旧到什么程度，以及缺失时应拒答、使用默认值还是走降级路径。
 
-## 42.2 Feature Store 是什么
+## 42.4 Point-in-Time Correctness：重建预测时刻可见的特征
 
-Feature Store 是特征管理系统。
+训练样本不应使用预测时刻之后才产生或可用的信息。假设某账户的标签对应星期一上午10点的一次预测：
 
-它负责：
+| 记录 | 业务事件发生时间 | 进入可服务数据的时间 | 训练样本时是否可见 |
+| --- | --- | --- | --- |
+| 行为计数从 4 增至 5 | 09:50 | 09:52 | 可见 |
+| 一笔迟到订单的修正 | 09:40 | 10:10 | 不可见 |
+| 10:05 的新行为 | 10:05 | 10:06 | 不可见 |
 
-1. 定义特征。
-2. 计算特征。
-3. 存储特征。
-4. 版本化特征。
-5. 在线服务特征。
-6. 离线训练读取特征。
-7. 保证训练和线上一致。
-8. 记录特征血缘。
+如果只看事件发生时间，迟到订单的修正似乎早于10点，训练查询就可能把它加入样本；但这条记录在10点时还没有进入服务路径。为了复现当时模型真正能读到的状态，需要区分“业务事件何时发生”和“值何时产生或可被服务”。第二个时间只有在数据管线真实记录它时才有意义，不能用写作时刻代替。
 
-Feature Store 最初常见于推荐、排序、风控等机器学习系统。
+Feast 的 point-in-time 文档说明，其历史连接默认约束 feature event timestamp；若数据源配置 created timestamp，可以额外选择不晚于样本时间创建的记录。该选项并非所有 offline store 都支持。Feast 还说明 TTL 是相对于每条 entity dataframe 记录的事件时刻计算，而不是相对于查询执行时刻。[Feast point-in-time joins](https://github.com/feast-dev/feast/blob/master/docs/getting-started/concepts/point-in-time-joins.md)
 
-在大模型时代，它仍然重要，尤其在个性化、用户画像、工具路由、Agent 记忆和检索增强中。
+因此，正确的历史连接至少要回答：同一实体如何匹配？样本时刻是什么？特征事件时间代表什么？回填何时变得可用？多条相同事件时间记录如何择一？缺值和 TTL 如何处理？时区和迟到数据如何定义？把这些问题交给一个只按实体键做的普通 join，会产生时间泄漏。
 
-一个特征定义可以写成：
+## 42.5 Training-Serving Skew：相同定义不等于相同数值
 
-```math
-F_j=(n_j,v_j,k_j,s_j,t_j,w_j,\tau_j,o_j,p_j)
-```
+Training-serving skew 指模型训练时使用的特征数据与服务时读到的特征不一致。偏差不只来自两份代码写得不一样，还可能来自：
 
-其中 `n_j` 是 feature name，`v_j` 是 definition version，`k_j` 是 entity key，`s_j` 是 source，`t_j` 是 transform version，`w_j` 是时间窗口，`\tau_j` 是 TTL 或 freshness SLA，`o_j` 是 owner，`p_j` 是 permission policy。
+- 训练集使用历史快照，线上读取更新更快或更慢。
+- 训练和服务对窗口起止、时区或事件时间的解释不同。
+- 一边将缺失值填成默认值，另一边保留空值或使用另一个默认值。
+- 回填重算了过去的特征，训练样本因此看见当时不可用的值。
+- 在线物化落后，线上读取到的特征年龄与离线构造样本时不同。
+- 特征定义改过，但模型、训练集与服务没有绑定同一版本。
 
-特征定义完整率可以写成：
+共享变换逻辑能减少两条代码路径各自实现时的差异，但只共享公式或名字仍不够。若线上读的是最新状态，而训练样本要重建的是过去状态，两者本来就可以是不同值；关键是它们是否符合各自的时间语义。
 
-```math
-C_{\mathrm{feature}}=\frac{1}{N_{\mathrm{feature}}}\sum_{j=1}^{N_{\mathrm{feature}}}\mathbf{1}[F_j\ \mathrm{complete}]
-```
+一种可检验的排查方式是记录真实服务请求中模型实际读取的特征值、版本和时间戳，再用相同实体、请求时刻与定义版本重放历史读取。先确认两边的类型、默认值和窗口规则，再比较值和缺失状态。这样能将计算差异与数据更新延迟分开，而不是只看到线上指标下降后猜测“模型漂移”。
 
-面试里不要只说“有特征表”，要能说清每个特征的定义、版本、实体键、窗口、刷新频率和线上读取方式。
+## 42.6 Embedding 记录：向量、元数据与来源身份
 
-## 42.3 什么是特征
+Embedding 是编码器针对输入对象生成的数值表示。对检索基础设施而言，单独保存这串数值通常不够：查询结果还需要知道它对应的文档、版本、片段位置、权限和编码配置。
 
-特征是模型或业务逻辑使用的结构化信号。
+一条逻辑记录常需要关联这些信息：
 
-例如：
+- 稳定的来源 ID 和来源修订版，能指回权威文本或对象存储。
+- chunk ID、片段顺序或内容哈希，用来定位和去重。
+- 编码器/模型及其修订标识、向量维度、归一化方式和适用的距离度量。
+- 解析器与分块策略版本，必要时包括语言、模态或数据类型。
+- 租户、访问标签、文档状态与删除标记。
+- 创建、写入或索引可见时间，用于诊断新鲜度和回填。
 
-1. 用户最近 7 天活跃次数。
-2. 商品点击率。
-3. 文档热度。
-4. 用户等级。
-5. 历史购买次数。
-6. 风险评分。
-7. 会话长度。
-8. 工具调用成功率。
-9. 模型响应满意度。
+这些字段不一定全部塞进向量数据库。可以把向量与少量过滤字段放在检索服务，将完整正文和权限权威记录放在文档服务，再通过稳定 ID 关联。关键是结果可以回溯到来源，而不是只返回一个分数和无法解释的向量主键。
 
-特征可以用于：
+不同编码器即便输出维度相同，也不意味着向量坐标可以直接混合比较。除非模型提供方明确定义了跨版本兼容性，并且检索评估确认这种比较成立，否则应将 embedding 版本当作不同的检索空间处理。
 
-1. 训练传统 ML 模型。
-2. 训练排序模型。
-3. 做模型路由。
-4. 做个性化 prompt。
-5. 做风控和安全策略。
-6. 做实验分层。
+## 42.7 从原文到向量：解析、分块与 embedding 生成
 
-## 42.4 Offline Store 和 Online Store
+一个知识片段变成可搜索向量，至少经过以下阶段：
 
-Feature Store 通常分为两层：
+1. **读取来源**：发现文档的当前版本，并记录来源身份、租户和访问标签。
+2. **解析内容**：抽取正文、标题、表格或页面结构。扫描文件还可能需要 OCR。解析失败与空内容不应静默变成“已成功索引”。
+3. **划分检索单元**：按任务把内容切成 chunk，并保留来源位置。chunk 太大，单次检索可能带回很多无关内容；太小则可能丢失指代、表格上下文或定义范围。
+4. **生成向量**：用确定的文档编码器及输入约定编码各 chunk。某些模型把查询侧和文档侧编码配置区分开，服务必须匹配训练/产品文档规定的调用方式。
+5. **写入记录**：将 chunk、向量、元数据和版本身份写入目标存储。
+6. **建立或刷新索引**：让新记录进入查询使用的 ANN 结构，并确认它们已达到预期可见状态。
 
-1. Offline Store。
-2. Online Store。
+这条链的每一步都可能改变检索结果。解析器升级会改变文本，分块规则改变向量所代表的单元，模型或提示模板改变嵌入空间；因此每轮处理应能追溯到相应输入和配置。重试要使用稳定身份或幂等策略，避免一次重试产生重复 chunk；乱序更新则要防止旧版本覆盖新版本。
 
-Offline Store 用于训练和分析，通常存放历史特征，支持大规模扫描。
+## 42.8 向量相似度、精确搜索与 ANN 近似
 
-Online Store 用于线上实时服务，要求低延迟读取。
+向量检索先定义“近”是什么。L2 距离比较坐标差，内积比较投影大小，余弦相似度关注方向。若向量经过单位归一化，内积与余弦排序可以对应；若没有这个条件，就不能把它们当作相同度量。查询编码与文档编码也要使用兼容的表示和度量设置。
 
-例如：
+Flat 或穷举检索会计算查询与候选集合中每个向量的距离，因此在给定数据、向量和度量下可以提供精确近邻基线，但数据很大时比较成本可能过高。ANN 索引利用图、分区或压缩代码减少要访问的对象，换取查询速度或内存使用；代价是它可能没有访问真正最近的点。
 
-```text
-Offline Store: Hive / Iceberg / Parquet / Data Lake
-Online Store: Redis / RocksDB / Cassandra / DynamoDB / HBase
-```
+比较索引的算法召回时，可以先对同一查询、同一过滤集合和同一距离度量运行精确搜索，再看近似搜索是否找回精确 top-k 的邻居。这个 ANN recall 回答的是“索引是否找到了按度量定义的近邻”，并不回答“这些内容是否对用户的问题有帮助”。后者需要用相关性标注或下游任务指标另行评估。
 
-训练读 Offline Store，推理读 Online Store。
+Faiss 的选型说明也把精确结果作为近似索引的比较基线，并提醒索引选择需要结合查询次数、精确性和内存条件。[Faiss index selection](https://github.com/facebookresearch/faiss/wiki/guidelines-to-choose-an-index)
 
-关键是两者特征定义要一致。
+## 42.9 HNSW：从稀疏高层导航到底层候选
 
-offline / online 一致性可以按同一批实体抽样检查：
+HNSW 把向量组织成多层邻接图。每个节点代表一个向量；各层通过边连接可能相近的节点。所有节点都在最底层，只有一部分节点被随机抽到更高层，所以高层节点更少，能帮助搜索跨越较远区域。论文的核心思路是用上层长距离导航与下层局部邻接结合，缩短实际搜索路径；它提供近似搜索，不承诺对所有数据分布都找到真实最近邻。[HNSW original paper](https://arxiv.org/abs/1603.09320) [SIGMOD 2024 vector database tutorial](https://dbgroup.cs.tsinghua.edu.cn/ligl/papers/vdbms-tutorial-clean.pdf)
 
-```math
-R_{\mathrm{skew}}=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}\left[|x^{\mathrm{off}}_i-x^{\mathrm{on}}_i|>\epsilon_i\right]
-```
+一次查询可以按下面过程理解：
 
-其中 `x_off` 是离线训练读取到的特征值，`x_on` 是同一实体线上读取到的特征值，`\epsilon_i` 是允许的数值误差。`R_skew` 越高，说明训练和线上逻辑越不一致。
+1. 从图的入口节点开始，在最高可用层比较当前节点与它的邻居。若某个邻居离查询更近，就把当前位置移动到该邻居。
+2. 继续在本层寻找更近的节点，直到当前节点附近没有更优的前进方向。
+3. 将当前较好的节点带到下一层，重复局部导航。较低层节点更密，能围绕查询点做更细搜索。
+4. 到达底层后，不再只沿一条贪心路径前进。搜索维护一组已发现候选，并继续展开其中较有希望节点的邻居，直到搜索预算或停止条件触发。
+5. 从检查过的候选里按度量排序并返回前 k 个。未访问区域里的真实近邻仍可能被漏掉。
 
-## 42.5 Training-Serving Skew
+想象查询点 q 从高层入口 E 开始：在顶层，E 的近邻范围稀疏，搜索迅速靠近 q 所在区域；下沉一层后，候选点更多，当前位置 F 可能通向更接近的 G。底层的搜索不只保留“目前最近的点”，还维护待扩展候选和当前保留结果。用一个简化的状态轨迹看：
 
-Training-serving skew 指训练时用的特征和线上服务时用的特征不一致。
+| 阶段 | 待探索候选 | 当前保留集合 | 动作与结果 |
+| --- | --- | --- | --- |
+| 高层贪心导航 | 当前点 E | E | 检查 E 的邻居，若 F 更接近 q，就移动到 F；在该层找不到更近点时下降 |
+| 进入底层 | F | F | 从上一层得到的较好节点成为底层搜索入口 |
+| 扩展 F | F 的邻居 G、H | F 及尚未达到容量的候选 | 将未访问且有希望的节点加入候选；候选集合满后，较差候选可能被舍弃 |
+| 扩展更近候选 | G 及其新发现邻居 | 按距离保留的较好候选 | 继续向更接近区域扩展，同时更新当前结果集合 |
+| 终止 | 已没有能改善当前集合的候选，或达到搜索预算 | 已访问范围内的较好候选 | 从保留集合中选 top-k；未访问区域仍可能藏有更近点 |
 
-例如：
+表中的点和连接是教学用示意，实际图由索引构建产生；候选维护、终止条件和参数名称依实现而异。候选宽度越大，通常会多做距离计算，也可能提高召回；如果预算太小，图的路径和局部最优选择更容易让某些候选未被看见。图结构与参数共同影响这种取舍。
 
-1. 训练用 7 天点击率，线上用 3 天点击率。
-2. 训练特征有延迟，线上实时更新。
-3. 训练时缺失值填 0，线上填 -1。
-4. 特征计算代码不同。
-5. 时间窗口切错导致未来信息泄漏。
+构建时，插入向量会取得层级，在它出现的每一层搜索已有邻居并建立连接；连接数量受到 M 等参数限制，还可能经过邻居选择和修剪。以 hnswlib 为例，文档将 ef_construction 描述为建图质量与耗时的取舍参数；查询候选宽度参数在不同实现中可能叫 ef 或 efSearch。更大的图连接规模通常要占更多内存，扩展候选也会增加查询和构建工作量；必须在目标数据、过滤与并发负载上测，而不是照搬默认值。[hnswlib algorithm parameters](https://github.com/nmslib/hnswlib/blob/master/ALGO_PARAMS.md) [Faiss HNSW indexes](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes)
 
-Feature Store 的核心价值之一就是减少 training-serving skew。
+索引更新和删除同样是实现问题。Faiss 的 HNSW 文档记录其实现不支持直接删除向量，因为删除会破坏图结构；其他产品可能采用标记删除、重建或不同的数据布局。这个边界说明 HNSW 的“搜索机制相同”不等于产品生命周期操作相同。
 
-它通过统一特征定义、版本和计算逻辑来保证一致性。
+## 42.10 IVF：先选粗粒度分区，再搜索候选列表
 
-训练线上一致准入条件可以形式化为：
+IVF（倒排文件索引）先把向量空间切成多个区域。构建索引时，系统用一批代表向量学习粗分区中心，再把每个向量放入距离最近的中心对应的倒排列表。这里的训练是索引分区训练，不是训练业务模型或 embedding 编码器。
 
-```math
-G_{\mathrm{skew}}=\mathbf{1}[R_{\mathrm{skew}}\le\rho \land C_{\mathrm{transform}}=1 \land C_{\mathrm{default}}=1]
-```
+收到查询向量后，系统先比较查询与各分区中心，挑选若干个最接近的分区，再只访问这些倒排列表中的向量。于是搜索不必扫描全库。但若真正最近的向量落在一个没有被选中的分区，查询阶段就看不到它。
 
-其中 `C_transform` 表示离线和线上使用同一份或等价的 transform 版本，`C_default` 表示缺失值、截断、类型转换和默认值策略一致。
+例如，把语料分在 A、B、C 三个粗分区，查询 q 离 B 的中心最近、离 C 的中心第二近。如果只探测一个分区，系统只扫描 B；即使真实最近的文档因为局部数据分布落在 C，也不会进入候选。把探测数增加到两个会扫描 B 和 C，可能找回该文档，但也要多读一份倒排列表。这个例子说明 nprobe 控制的是访问范围，不能保证按比例增加召回。
 
-## 42.6 Point-in-Time Correctness
+提高探测分区数通常会扩大候选集，增加计算和内存访问，也可能提高召回。实际列表长度未必均匀；数据分布改变后，原来学到的分区可能不再合适。Faiss 文档将 IVF 的查询成本与候选列表数量联系起来，并以 nprobe 作为控制被访问分区数的参数。该说明能帮助理解机制，具体参数和速度仍须按实现测量。[Faiss IVF index documentation](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes)
 
-特征训练中必须注意 point-in-time correctness。
+IVF 适合与压缩结构组合：先用粗分区减少需要访问的候选，再用紧凑表示降低每个候选的存储或距离计算成本。组合并不是“两个开关叠加就必然更好”，因为分区错误和压缩误差会共同影响候选排序。
 
-意思是：训练样本在某个时间点，只能使用那个时间点之前可获得的特征。
+## 42.11 PQ：拆分子空间，用短码近似距离
 
-如果使用未来信息，就会数据泄漏。
+Product Quantization（PQ）把高维向量拆成若干段，对每个位置分别学习一组代表子向量的码本。入库时，每段只保存最接近码本中心的编号；原来需要保存大量浮点数的向量，就变成多个短编号组成的码。
 
-例如预测用户明天是否购买，不能用明天之后的点击数据。
+查询时，系统先计算查询向量每一段与相应码本中心的距离，形成查找表。对某条已压缩向量，读取其各段编号，从表中查出对应距离并求和，得到近似距离。这样可以很快给许多候选做排序，却没有保留每个原始坐标的精确信息，因此近似排序可能与真实距离排序不同。
 
-Feature Store 要支持按时间回放历史特征。
+用一个小例子追踪编码和查询：假设一个向量被拆成四段，每段各自有一套码本。某条原始向量在四段中分别选中编号 2、0、3、1，写入索引的是这四个短编号，而不是原始浮点坐标。查询 q 到来后，系统分别算出 q 的四段到各自码本中心的距离表；再按 2、0、3、1 取出四个局部距离并合并成这条记录的近似距离。由于每段被码本中心替代，合并值可能与原始向量的真实距离不同。这里的段数和编号仅用于说明，不代表任何产品默认配置。
 
-这对推荐、风控和在线学习非常关键。
+D2L 的检索章节用分段码本和查表说明了这一过程；原始 PQ 论文提出用乘积空间量化表示以支持大规模近邻搜索。[D2L: sparse, dense and approximate retrieval](https://d2l.ai/chapter_lm-encoders/retrieval.html) [Jégou, Douze & Schmid, Product Quantization](https://doi.org/10.1109/TPAMI.2010.57)
 
-Point-in-time correctness 的核心约束是：
+PQ 码本需要用代表性向量拟合。若线上向量分布变化，旧码本对新分布的近似质量可能变差；需要测量量化误差对近邻排序的影响。另一种常见组合 IVF-PQ 先筛掉大部分分区，再对剩余向量使用 PQ 码比较，节省空间并减少扫描量，但会同时承担“没探测到正确分区”和“压缩改变排名”两类召回风险。
 
-```math
-t_{\mathrm{feature\_available}}(i,j)\le t_{\mathrm{event}}(i)
-```
+若系统仍保留原始向量，可以对初筛后的候选重新计算精确距离或做业务重排。这通常需要多存数据或额外读取，代价要纳入容量与延迟评估。别把 PQ 码本的训练与 embedding 模型训练混为一谈：前者学习向量的压缩表示，后者学习如何把输入映射到检索空间。
 
-也就是训练样本 `i` 在事件时间 `t_event` 上，只能使用当时已经可获得的第 `j` 个特征。
+## 42.12 元数据过滤：先筛选还是边检索边筛选
 
-泄漏率可以写成：
+检索请求通常不只是“找最近的向量”，还会带上文档类型、产品、地区、时间范围或授权条件。向量分数只决定候选相似度，元数据过滤决定哪些记录有资格参与或返回。
 
-```math
-R_{\mathrm{pit\_leak}}=\frac{1}{N_{\mathrm{join}}}\sum_{i,j}\mathbf{1}[t_{\mathrm{feature\_available}}(i,j)>t_{\mathrm{event}}(i)]
-```
+一种路径是先按标量条件筛出允许集合，再在其上做向量搜索。它能清楚表达“只在这批文档中找近邻”，但过滤本身若复杂或筛选选择性很高，执行可能更贵。另一种路径是先找向量候选，再逐批对候选应用标量条件，直到得到足够结果；这会让候选扩展和过滤延迟彼此影响。Milvus 当前文档将标准过滤与迭代过滤列为不同执行路径，并提示复杂过滤可能带来较高延迟。[Milvus filtered search](https://milvus.io/docs/filtered-search.md)
 
-`R_pit_leak` 必须接近 0，否则离线训练指标会被未来信息污染。
+过滤后的 top-k 需要按真实过滤条件重新定义评估集合。若用全库精确搜索结果作基线，却没有套用同一租户和文档状态条件，计算出的 ANN recall 就不能说明该请求实际可见集合的召回情况。
 
-## 42.7 Embedding Store 是什么
+授权过滤也不能被视为一个只影响相关性的可选参数。若一个请求只能访问客户 A 的文档，就必须确保客户 B 的文本不会因过量召回、缓存复用、重排或引用读取而进入回答链。过滤表达式应基于可信身份和权限状态形成，并验证权限撤销后各级索引和缓存的传播速度。
 
-Embedding Store 是向量资产管理系统。
+## 42.13 写入、更新、删除与索引可见性
 
-它存储对象的 embedding，例如：
+数据进入系统并不代表它立即能被每个查询副本看到。典型写入路径可能包括验证字段、写入记录、更新索引段、刷新副本、构建压缩结构和更新缓存。系统应让运营方区分“请求已接收”“数据持久化”“索引可查”和“所有目标副本已看到”这些状态。
 
-1. 文档 embedding。
-2. 段落 embedding。
-3. 图片 embedding。
-4. 商品 embedding。
-5. 用户 embedding。
-6. 工具 embedding。
-7. API embedding。
-8. 代码片段 embedding。
+更新策略也要明确。原位替换、追加新版本并废弃旧记录、写时复制或异步重建都可能出现。以 Milvus 当前文档为例，其 override 模式 upsert 将新记录插入和旧记录删除组合在一起；这说明产品 API 名称背后仍有具体语义，不能据此假设其他产品也按相同方式更新。[Milvus upsert entities](https://milvus.io/docs/upsert-entities.md)
 
-Embedding Store 关心的不只是向量本身，还包括：
+删除需要沿来源、向量记录、ANN 索引、缓存和副本完整传播。逻辑删除标记可能立即阻止返回，但物理空间回收或压缩另有延迟；若业务要求删除数据不能被检索，就要确认查询过滤已经尊重删除状态，而不是只检查后台是否收到 delete 请求。测试应覆盖同 ID 多版本、乱序重试、重复写入、索引滞后和权限撤销。
 
-1. embedding model version。
-2. 生成时间。
-3. 原始对象 ID。
-4. 元数据。
-5. 权限。
-6. 版本。
-7. 索引状态。
+## 42.14 重嵌入与重建索引：版本不能混用
 
-一个 embedding 记录可以写成：
+重嵌入意味着按新的解析、分块或编码配置重新生成向量；重建索引则意味着对一批既有向量重新生成搜索结构。它们可以同时发生，也可以只发生其一。例如改变 HNSW 的建图参数可能需要新索引但不需要重新调用 embedding 模型；改变 embedding 模型则通常会生成不同坐标空间中的新向量，至少要保证查询向量和文档向量遵循兼容配置。
 
-```math
-E_i=(o_i,m_i,v_i,d_i,c_i,g_i,u_i,h_i,z_i)
-```
+为了让结果可重放，每批索引数据要能关联到来源修订、解析器/分块版本、文档和查询编码器配置、维度、归一化和度量，以及索引类型和构建参数。不要通过覆写一个永远叫“latest”的单一标签丢掉模型版本与语料快照之间的对应关系。
 
-其中 `o_i` 是原始对象，`m_i` 是 embedding model，`v_i` 是 model version，`d_i` 是 dimension，`c_i` 是 chunking version，`g_i` 是生成时间，`u_i` 是权限和租户，`h_i` 是向量或源内容 checksum，`z_i` 是索引状态。
+旧数据删除、租户权限调整和源文档撤回也会触发索引更新。回滚到旧索引前，应确认旧版本没有保留本应删除或已失去授权的数据。
 
-Embedding Store 的价值在于能回答：这个向量由哪个对象、哪个 chunk、哪个模型、哪个预处理和哪个权限上下文生成。
+## 42.15 影子构建与索引切换
 
-## 42.8 Embedding 为什么要版本化
+直接在唯一生产索引上重建，会让构建失败、质量下降或版本不兼容都变成线上事故。一个可控的切换过程通常先在隔离的候选版本上完成构建：
 
-Embedding 是由模型生成的。
+1. 固定一份源数据快照，并记录文档、分块、编码和索引配置版本。
+2. 在新索引中全量构建向量记录；期间的新增、修改和删除另存变更日志或通过可证明的双写方式补齐。
+3. 追平变更后，比较记录数、来源覆盖、过滤条件、ANN recall、相关性和服务延迟。
+4. 在影子流量或有限流量中核对返回结果和错误；确认授权与删除行为符合预期。
+5. 将读流量切到新版本，观察运行状态，并保留可回滚的旧版本和数据范围。
+6. 回滚窗口结束后再清理旧数据，确认清理不会误删仍被服务使用的来源。
 
-如果 embedding model 变了，同一个文本的向量也会变。
+有些系统提供集合别名或路由配置来隐藏底层索引名称；例如 Milvus collection alias 可以作为访问集合的别名。别名只是切换接口之一，并不自动保证双写追平、原子切换、权限传播或回滚正确。[Milvus collection aliases](https://milvus.io/docs/manage-collections.md)
 
-因此必须记录：
+切换计划必须具体到数据一致性：若新旧索引在构建期间同时有写入，怎样证明新索引追平？若删除恰好发生在追平边界，是否可能复活？若模型版本切换后结果变化，如何识别变化来自空间变化还是索引变化？这些问题比“新索引构建成功”更能说明迁移是否可控。
 
-1. embedding model name。
-2. embedding model version。
-3. pooling 方法。
-4. normalize 策略。
-5. dimension。
-6. chunking 策略。
-7. preprocessing 规则。
+## 42.16 Retrieval Service：查询向量如何变成可追踪证据
 
-不同版本的 embedding 通常不能混在同一个索引里直接比较。
+向量检索服务通常接收用户请求、实体上下文或已经生成的查询向量，然后按一条可解释的路径返回候选来源：
 
-否则检索结果会不可控。
+- 认证请求，并从可信身份取得租户和授权上下文。
+- 用与目标索引兼容的查询编码方式生成向量；若服务接收向量，也要验证维度和模型版本。
+- 构造授权、状态、类型和时间等过滤条件。
+- 执行 ANN 检索，记录过滤集合、索引版本、度量与候选分数。
+- 按需要做精确距离重算或第二阶段重排。
+- 从权威内容服务取回片段及其来源定位，再检查权限和文档状态。
+- 返回候选内容、来源 ID、版本和可用于下游引用的定位信息。
 
-embedding 版本准入条件可以形式化为：
+返回结果应能解释“为什么这条片段被选中、它来自哪个版本、当前请求为什么有权读取”。没有这些关联，分数虽然能用于排序，却难以用于排障、审计和质量复现。本章不展开生成阶段如何把片段放进模型上下文；第43章会讨论知识库与 Agent trace 的上层组织。
 
-```math
-G_{\mathrm{emb}}=\mathbf{1}[C_{\mathrm{model}}=1 \land C_{\mathrm{dim}}=1 \land C_{\mathrm{chunk}}=1 \land C_{\mathrm{norm}}=1]
-```
+## 42.17 质量与容量：召回率、相关性、延迟与新鲜度
 
-其中 `C_model`、`C_dim`、`C_chunk`、`C_norm` 分别表示 embedding 模型版本、向量维度、chunking 版本和 normalize 策略一致。只要其中一项变化，就要重新评估是否需要新索引或双索引切换。
+索引和服务要同时观察几种不同的问题：
 
-## 42.9 向量索引是什么
+| 观测维度 | 代表性问题 | 例子 |
+| --- | --- | --- |
+| ANN 近邻质量 | 相对精确基线漏掉多少近邻 | 按真实过滤集合对照 exact top-k 与 ANN top-k |
+| 检索相关性 | 返回的内容是否对问题有用 | HitRate@k 看前 k 条是否命中；MRR 看首个相关结果的排名；NDCG 可利用不同相关等级评价排序，或由人工判断 |
+| 服务成本 | 响应时间和资源消耗如何变化 | 延迟分位、吞吐、CPU/内存、索引构建时间 |
+| 数据新鲜度 | 新增、修正或删除多久可见 | source-to-index lag、失败写入、待处理队列 |
+| 特征一致性 | 训练回放和线上读数差在哪里 | 值缺失、默认值、时间戳年龄与版本差异 |
+| 安全边界 | 不同身份是否看到许可范围内的结果 | 按租户、文档 ACL 与撤权事件验证 |
 
-向量索引用于高效相似度检索。
+ANN recall 不等于检索相关性：精确近邻本身也可能不相关；相反，一个业务相关结果也可能不是该距离度量下的前 k 名。检索质量需要人工或任务标注，索引质量需要相同距离和过滤集合下的精确基线，服务质量则需要真实并发和负载。
 
-给定 query embedding，找到最相似的 top-k 向量。
+所有指标都要注明分母、数据版本、查询集合、过滤条件、并发、硬件、索引类型和模型配置。不存在适用于所有知识库、特征表和硬件的统一最低 recall 或 p95 阈值；它们应由产品任务、错误预算和成本目标决定。第41章评估平台介绍的离线、人评和线上证据链可以复用到检索服务评估中。
 
-常见应用：
+## 42.18 多租户、授权过滤与向量隐私
 
-1. RAG 文档召回。
-2. 相似问题匹配。
-3. 图片检索。
-4. 推荐召回。
-5. 工具选择。
-6. 代码搜索。
-7. 语义缓存。
+多租户隔离不只是给每条向量增加 tenant_id。请求身份如何验证、过滤条件由谁生成、权限修改多久生效、缓存如何按权限切分、检索结果如何取回原文，都属于端到端安全边界。物理分库、分集合或共享索引加逻辑过滤都是可能的设计，选择要看隔离要求、查询规模、运维与成本；共享过滤必须在服务层强制执行，不能信任客户端自报的租户字段。
 
-如果向量数量很少，可以暴力计算相似度。
+Embedding 也不能默认视为匿名。EMNLP 2023 的一项研究在特定文本、模型和攻击设置中演示了 embedding inversion，并报告能从一些短文本向量中恢复原文、从临床笔记向量中恢复姓名。这个结果说明威胁模型需要认真评估；它不能推出任何 embedding 都能被普遍还原。[Text Embeddings Reveal (Almost) As Much As Text](https://aclanthology.org/2023.emnlp-main.765/)
 
-如果有百万、千万、十亿级向量，就需要索引。
+因此，源文本的分类和保留策略应延伸到向量记录、备份和日志；最小权限、加密、隔离和删除流程也应覆盖 embedding。召回结果还要经过权限确认，不能因为一个向量“相似”就让其关联的敏感文本进入模型上下文。
 
-暴力检索的计算量可以粗略写成：
+## 42.19 贯穿场景：线上特征与知识库检索如何共存
 
-```math
-T_{\mathrm{brute}}\propto N d
-```
+设想一个售后助手需要回答关于设备故障的问题。它会读取客户是否有有效保修、设备近期故障计数等结构化特征，同时从授权的维修手册和服务公告中找出相关片段。
 
-其中 `N` 是向量数，`d` 是向量维度。`N` 很大时，即使用矩阵乘法优化，也会遇到延迟、内存带宽和成本压力。
+客户上午10点提交请求。线上路径使用该时刻可查到的保修和故障计数，并用请求内容生成查询向量；检索服务先按客户可访问的产品线和文档权限过滤，再搜索手册片段。返回结果携带手册版本、片段位置、索引版本和相关分数，后续组件才决定怎样组织回答。
 
-常见余弦相似度写成：
+若用历史请求训练预测升级概率，标签对应上午10点时，就必须重建当时已可用的特征。若下午才到达的设备事件带有上午9点的业务事件时间，不能仅凭事件时间把它加入上午10点的训练样本。若维修手册更新，则应生成新文档版本的片段和向量，在索引切换后确认线上查询可见，再按删除和保留政策处理旧版。
 
-```math
-\mathrm{cos}(q,x)=\frac{q^\top x}{\lVert q\rVert_2\lVert x\rVert_2}
-```
+同一个请求入口可以协调特征读取与知识检索，但二者不因此合并成一个语义：特征读取按实体和时间选择值，知识检索按向量相似度与授权条件筛候选。
 
-如果向量已经归一化，余弦相似度等价于点积排序。
+## 42.20 组合架构与设计取舍
 
-## 42.10 ANN 检索
+选择架构时，从读写模式和数据责任开始，而不是从产品分类开始：
 
-ANN 是 Approximate Nearest Neighbor，近似最近邻检索。
+| 需求 | 需要回答的问题 | 可能的简化方向 |
+| --- | --- | --- |
+| 在线结构化特征 | 是否要让同一组特征同时支持历史回放和低延迟读取？谁负责计算与刷新？ | 若问题很简单，现有数据仓库加受控在线缓存可能已够用；重复使用和一致性复杂时再评估 Feature Store |
+| 向量检索 | 向量、原文、元数据和权限分别由谁拥有？更新与删除需要多快可见？ | 若数据量和负载适中，可先评估已有数据库的向量能力；若索引和检索成为主要负载，再评估独立服务 |
+| ANN 结构 | 精确性、延迟、内存、建图时间、写入速度和过滤模式谁最重要？ | Flat 可作小规模或精确基线；HNSW、IVF、PQ 等候选需按目标语料和实际过滤测试 |
+| 多租户安全 | 权限边界要求共享物理存储还是强隔离？撤权和删除多久必须生效？ | 先决定安全契约和验证方法，再选逻辑过滤、分区、独立索引或更强隔离 |
 
-它牺牲一点召回精度，换取更快查询。
+Feature Store 不会自动让所有团队都受益，独立向量数据库也不是任何 embedding 检索的前提。系统组件的价值取决于它是否减少了重复计算、历史回放困难、权限漏洞或服务延迟，并且这些收益是否大于同步链路、元数据治理和运维复杂度。
 
-常见索引类型：
+## 42.21 失效诊断与常见误区
 
-1. HNSW。
-2. IVF。
-3. PQ。
-4. ScaNN。
-5. DiskANN。
-6. Faiss 索引。
+| 症状 | 优先检查的原因 | 能帮助区分原因的证据 |
+| --- | --- | --- |
+| 离线效果明显好于线上 | 未来信息泄漏、回填、窗口边界不同或线上特征陈旧 | 样本时间、event/availability timestamp、在线实际读取值和离线重放结果 |
+| ANN recall 下降 | 候选搜索预算、索引构建版本、数据分布或度量配置变化 | 同一过滤集合下 exact baseline 与 ANN 结果、索引元数据和查询参数 |
+| ANN recall 尚可但答案引用不对 | 相关性目标、chunk 内容、解析质量、查询编码或重排问题 | 标注的相关片段、来源版本、查询向量配置和候选排序 |
+| 过滤后经常返回不足 k 条 | 过滤选择性太高、后过滤候选预算小或有很多无效/已删除记录 | 过滤前后候选数量、每租户数据分布、删除传播状态 |
+| 更新后仍搜到旧文本 | 新索引未可见、旧版本未删除、缓存或副本仍有旧值 | source revision、写入状态、索引可见版本、缓存键和删除确认 |
+| 某些租户结果混入其他客户文档 | 可信身份绑定或过滤/缓存隔离失效 | 请求身份、服务端实际过滤、日志采样和跨租户负向测试 |
 
-选型要考虑：
+几个需要避免的误区：
 
-1. 数据规模。
-2. 向量维度。
-3. 查询延迟。
-4. 召回率。
-5. 内存成本。
-6. 更新频率。
-7. 是否支持过滤。
+- Feature Store 提供接口和组织方式，不保证每个特征计算都正确，也不自动让历史与线上结果相同。
+- Event timestamp 表示的业务时间不一定等于数据真正可用时间；回填会让这一区别变得重要。
+- Embedding 记录和 ANN 索引不是同一对象；索引可重建，来源记录需要能追溯。
+- 向量相似度不等于内容相关性；先把度量与准确基线对齐，再看任务质量。
+- HNSW、IVF 和 PQ 有不同的资源与召回行为，没有脱离负载和硬件的普遍最优参数。
+- metadata filter 只在产品正确执行并贯穿取回和缓存路径时才构成访问边界。
+- “索引已构建”只说明一种状态，不等于新增、删除、权限更新或回滚都已达到服务要求。
 
-向量索引是性能、成本和召回率之间的 trade-off。
+## 42.22 面试讨论
 
-ANN 质量通常用召回率对比精确检索：
+面试时可以围绕以下问题展开，并说明适用条件和证据：
 
-```math
-R@k=\frac{|S_{\mathrm{ann}}(k)\cap S_{\mathrm{exact}}(k)|}{|S_{\mathrm{exact}}(k)|}
-```
+1. 一个模型训练时用历史特征、在线时读最新值，怎样保证两条路径具有可解释的一致性？
+2. 某条特征的事件时间早于训练标签，但它在标签之后才完成回填，应该怎样构造样本？
+3. HNSW 从查询到返回 top-k 经历了哪些阶段？增加查询候选宽度会改变什么成本和风险？
+4. IVF 和 PQ 分别减少了哪部分工作？组合后，召回损失可能来自哪些环节？
+5. 新 embedding 模型上线时，怎样避免旧查询向量与新文档向量落入不兼容空间？
+6. 一个带文档 ACL 的向量检索服务怎样防止越权候选通过缓存、重排或来源读取泄漏？
+7. 新索引在后台构建期间持续有文档更新和删除，怎样证明切换时它追平了生产状态？
 
-其中 `S_ann(k)` 是 ANN 返回的 top-k 集合，`S_exact(k)` 是暴力精确检索 top-k 集合。ANN 不是“结果随便近似”，而是在明确召回阈值下换取延迟和成本收益。
+好的回答会沿着请求和数据状态说明输入、时间、版本、候选、过滤与输出，并交代评估基线、运维代价和回滚方式。固定的索引名、参数或吞吐数字无法替代这些推理。
 
-## 42.11 HNSW 的直觉
+## 42.23 练习
 
-HNSW 可以直观理解为多层图索引。
+1. **检查一次时间泄漏**：给一组带 entity、event time、available time 和 label time 的合成记录，逐行列出训练样本可见的最新值。再对比只按 event time 连接时哪些记录会被错误纳入。
+2. **比较候选索引**：为一个有明确内存和更新约束的检索负载列出 Flat、HNSW、IVF 与 IVF-PQ 的候选。写明每种方案需要测哪些指标，以及用什么精确结果构造 ANN recall 基线。
+3. **设计一次版本迁移**：为文档解析、chunker、embedding 模型和索引类型分别分配版本标识，列出全量构建、并发变更追平、权限过滤验证、灰度切换、回滚和旧版本清理的完成信号。
+4. **排查过滤后低召回**：构造多个租户与文档类别的查询集，区分索引搜索漏召回、过滤选择性造成候选不足、以及标注相关性不足这三种情况。
 
-高层图用于快速跳转到大致区域，底层图用于精细搜索。
+## 42.24 小结
 
-优点：
+结构化特征与 embedding 向量服务于不同的读取语义：前者需要实体键和时间正确的历史/在线访问，后者需要明确的向量空间、来源身份、近邻搜索和元数据过滤。Feature Store 与向量数据库可以协调这些路径，但组件名称本身并不提供质量、时间或安全保证。
 
-1. 查询速度快。
-2. 召回率高。
-3. 适合内存索引。
-4. 支持增量插入。
+ANN 索引是从向量数据派生的候选搜索结构。HNSW 用分层邻接图导航，IVF 用粗分区缩小扫描范围，PQ 用子空间码近似存储和距离计算；每种方法都要在真实过滤、数据分布、更新频率和硬件上测召回、相关性、延迟与成本。
 
-缺点：
-
-1. 内存占用较高。
-2. 构建成本不低。
-3. 删除和压缩复杂。
-
-HNSW 常用于中大规模低延迟向量检索。
-
-HNSW 的内存可以粗略理解为向量本体加图边：
-
-```math
-M_{\mathrm{hnsw}}\approx Ndb + NM b_{\mathrm{id}}+M_{\mathrm{overhead}}
-```
-
-其中 `N` 是向量数，`d` 是维度，`b` 是每个向量元素字节数，`M` 是每个节点近邻连接数，`b_id` 是邻居 id 字节数。HNSW 召回高、延迟低，但内存通常比压缩索引更贵。
-
-## 42.12 IVF 和 PQ 的直觉
-
-IVF 是先把向量聚类到多个桶里，查询时只搜索部分桶。
-
-PQ 是 Product Quantization，用压缩表示降低存储和计算成本。
-
-IVF/PQ 更适合大规模向量和成本敏感场景。
-
-代价是：
-
-1. 召回率可能下降。
-2. 参数调优复杂。
-3. 构建和重建需要成本。
-
-大规模向量系统常常在内存、磁盘、召回率和延迟之间做组合优化。
-
-IVF 查询只扫描部分桶，扫描比例可以写成：
-
-```math
-R_{\mathrm{scan}}=\frac{n_{\mathrm{probe}}}{n_{\mathrm{list}}}
-```
-
-其中 `n_probe` 是查询时探测的桶数，`n_list` 是总桶数。`n_probe` 越大，召回通常越高，延迟也越高。
-
-PQ 压缩后的存储可以粗略写成：
-
-```math
-M_{\mathrm{pq}}\approx \frac{Nm b_{\mathrm{code}}}{8}+M_{\mathrm{codebook}}
-```
-
-其中 `m` 是子向量段数，`b_code` 是每段编码 bit 数。PQ 适合降低存储和内存成本，但需要接受量化误差。
-
-## 42.13 向量索引的元数据过滤
-
-实际检索往往不只是向量相似。
-
-还要按元数据过滤：
-
-1. 租户。
-2. 权限。
-3. 文档类型。
-4. 时间范围。
-5. 语言。
-6. 产品线。
-7. 安全等级。
-
-例如企业 RAG 中，用户只能检索自己有权限的文档。
-
-如果只做向量相似而不做权限过滤，会造成数据泄露。
-
-过滤选择率可以写成：
-
-```math
-R_{\mathrm{filter}}=\frac{N_{\mathrm{after}}}{N_{\mathrm{before}}}
-```
-
-其中 `N_before` 是向量相似召回候选数，`N_after` 是 metadata / permission filter 后的候选数。企业 RAG 中，过滤不是可选优化，而是安全边界。
-
-权限泄露率可以写成：
-
-```math
-R_{\mathrm{leak}}=\frac{N_{\mathrm{unauth\_returned}}}{N_{\mathrm{returned}}}
-```
-
-这个指标必须为 0。
-
-## 42.14 Chunking 和 Embedding
-
-文档通常不能整体做 embedding，需要切 chunk。
-
-Chunking 策略会影响检索质量。
-
-常见策略：
-
-1. 固定长度切分。
-2. 按段落切分。
-3. 按标题结构切分。
-4. sliding window。
-5. 语义切分。
-6. 代码按函数或类切分。
-
-需要记录：
-
-1. chunking 规则版本。
-2. chunk size。
-3. overlap。
-4. 原文档 ID。
-5. chunk offset。
-
-否则检索结果无法复现和调优。
-
-固定长度 sliding window 的 chunk 数可以粗略写成：
-
-```math
-N_{\mathrm{chunk}}=\left\lceil \frac{\max(0,L-s)}{s-o}\right\rceil+1
-```
-
-其中 `L` 是文档 token 长度，`s` 是 chunk size，`o` 是 overlap。增大 overlap 可能提升跨段召回，但也会增加 embedding 成本、索引规模和重复召回。
-
-## 42.15 Re-indexing
-
-当 embedding 模型、chunking 策略或数据更新后，需要重新建索引。
-
-触发原因：
-
-1. 文档新增。
-2. 文档删除。
-3. 文档更新。
-4. embedding model 升级。
-5. chunking 策略变化。
-6. 索引参数变化。
-
-Re-indexing 要考虑：
-
-1. 增量更新还是全量重建。
-2. 旧索引和新索引切换。
-3. 查询一致性。
-4. 回滚。
-5. 构建成本。
-
-大规模索引重建可能需要数小时甚至更久。
-
-索引重建成本可以拆成：
-
-```math
-T_{\mathrm{reindex}}=T_{\mathrm{extract}}+T_{\mathrm{embed}}+T_{\mathrm{build}}+T_{\mathrm{validate}}+T_{\mathrm{switch}}
-```
-
-向量重建成本可以粗略写成：
-
-```math
-K_{\mathrm{embed}}=N_{\mathrm{chunk}}K_{\mathrm{per\_chunk}}
-```
-
-其中 `N_chunk` 是需要重新 embedding 的 chunk 数，`K_per_chunk` 是单 chunk embedding 成本。embedding model 或 chunking 变更通常比单纯新增文档更贵，因为可能触发全量重建。
-
-## 42.16 双索引切换
-
-为了降低索引更新风险，可以使用双索引切换。
-
-流程：
-
-```text
-active index: v1
-build shadow index: v2
-validate v2
-canary traffic to v2
-switch active to v2
-keep v1 for rollback
-```
-
-这样可以避免直接在生产索引上修改导致不可控风险。
-
-向量索引也需要灰度和回滚。
-
-双索引切换准入条件可以形式化为：
-
-```math
-G_{\mathrm{switch}}=\mathbf{1}[C_{\mathrm{shadow}}=1 \land R@k\ge\tau_R \land L_{\mathrm{p95}}\le\tau_L \land C_{\mathrm{filter}}=1 \land C_{\mathrm{rollback}}=1]
-```
-
-其中 `C_shadow` 表示 shadow index 构建完成，`R@k` 是召回率，`L_p95` 是检索 P95 延迟，`C_filter` 表示权限过滤一致，`C_rollback` 表示旧索引仍可回滚。
-
-## 42.17 Embedding Pipeline
-
-一个 embedding 生产链路：
-
-```text
-Raw Object
-  -> Preprocess
-  -> Chunking
-  -> Embedding Model
-  -> Embedding Store
-  -> Index Builder
-  -> Vector Index
-  -> Retrieval Service
-```
-
-每一步都要记录版本和状态。
-
-如果检索效果变差，要能判断是文档变了、chunking 变了、embedding 模型变了，还是索引参数变了。
-
-Embedding pipeline 的版本指纹可以写成：
-
-```math
-h_{\mathrm{pipe}}=H(d_{\mathrm{src}},v_{\mathrm{prep}},v_{\mathrm{chunk}},v_{\mathrm{emb}},v_{\mathrm{index}})
-```
-
-其中 `H` 是稳定 hash。只要原始数据、预处理、chunking、embedding model 或索引参数变化，指纹就应该变化，避免把新旧产物混在一起。
-
-## 42.18 Retrieval Service
-
-Retrieval Service 对外提供检索接口。
-
-请求可能包括：
-
-1. query text。
-2. query embedding。
-3. top-k。
-4. filters。
-5. rerank 配置。
-6. tenant。
-7. permission context。
-
-返回包括：
-
-1. object ID。
-2. chunk ID。
-3. score。
-4. metadata。
-5. source pointer。
-6. index version。
-
-服务必须记录 trace，方便排查“为什么召回了这些文档”。
-
-一次检索请求可以写成：
-
-```math
-Q_i=(u_i,t_i,q_i,k_i,\phi_i,\rho_i,\eta_i,z_i)
-```
-
-其中 `u_i` 是用户或租户，`t_i` 是时间，`q_i` 是 query，`k_i` 是 top-k，`\phi_i` 是 metadata filter，`\rho_i` 是 rerank 配置，`\eta_i` 是权限上下文，`z_i` 是 trace id。
-
-检索 trace 完整率可以写成：
-
-```math
-C_{\mathrm{trace}}=\frac{1}{N_{\mathrm{trace}}}\sum_{j=1}^{N_{\mathrm{trace}}}\mathbf{1}[\sigma_j\ \mathrm{captured}]
-```
-
-`sigma_j` 可以包括 query hash、embedding model、index version、filters、candidate ids、scores、rerank ids、permission decision、latency 和 source pointers。
-
-## 42.19 向量检索质量指标
-
-常见指标：
-
-1. recall@k。
-2. precision@k。
-3. MRR。
-4. NDCG。
-5. hit rate。
-6. latency p95/p99。
-7. index build time。
-8. index size。
-9. filter selectivity。
-10. empty result rate。
-
-RAG 场景还要看：
-
-1. answer correctness。
-2. citation correctness。
-3. groundedness。
-4. hallucination rate。
-
-检索质量不能只看向量相似分数。
-
-常见排序指标可以写成：
-
-```math
-\mathrm{precision@k}=\frac{N_{\mathrm{relevant@k}}}{k}
-```
-
-```math
-\mathrm{MRR}=\frac{1}{N}\sum_{i=1}^{N}\frac{1}{\mathrm{rank}_i}
-```
-
-```math
-\mathrm{NDCG@k}=\frac{\mathrm{DCG@k}}{\mathrm{IDCG@k}}
-```
-
-上线条件通常要同时看召回、排序、权限、延迟、空结果、引用支持和最终回答质量。
-
-## 42.20 Feature / Embedding 血缘
-
-Feature 和 embedding 都需要血缘。
-
-Feature 血缘：
-
-```text
-raw event -> feature transform -> feature version -> model training / online serving
-```
-
-Embedding 血缘：
-
-```text
-document -> chunk -> embedding model version -> embedding version -> index version -> retrieval result
-```
-
-血缘可以帮助定位线上效果变化。
-
-例如 RAG 变差，可能是索引版本变化，而不是大模型退化。
-
-Feature / embedding 血缘图可以写成：
-
-```math
-G_{\mathrm{fe}}=(V,E)
-```
-
-其中节点包括 raw event、feature transform、feature version、document、chunk、embedding model、embedding record、index version、retrieval request、retrieval result、RAG answer；边表示“生成、读取、索引、检索、引用、服务”。这张图能把线上 bad case 追到具体数据和索引版本。
-
-## 42.21 多租户和权限
-
-向量和特征基础设施必须支持权限隔离。
-
-风险包括：
-
-1. A 租户检索到 B 租户文档。
-2. 用户检索到无权限知识库。
-3. embedding 泄露敏感语义。
-4. 特征被越权读取。
-5. 索引构建时混入私有数据。
-
-治理方式：
-
-1. tenant ID 进入 metadata。
-2. 检索时强制权限过滤。
-3. index 按租户隔离或逻辑隔离。
-4. 敏感数据单独索引。
-5. 访问日志和审计。
-
-不要把向量看成“不可还原所以不敏感”。embedding 仍然可能泄露信息。
-
-多租户隔离准入条件可以形式化为：
-
-```math
-G_{\mathrm{tenant}}=\mathbf{1}[C_{\mathrm{tenant}}=1 \land C_{\mathrm{acl}}=1 \land R_{\mathrm{leak}}=0 \land C_{\mathrm{audit}}=1]
-```
-
-其中 `C_tenant` 表示 tenant metadata 必填，`C_acl` 表示检索时强制 ACL 过滤，`R_leak` 是无权返回率，`C_audit` 表示访问日志和审计 trace 完整。
-
-## 42.22 Feature Store、Embedding Store 和 RAG
-
-RAG 系统通常依赖：
-
-1. 文档存储。
-2. chunk 存储。
-3. embedding store。
-4. vector index。
-5. metadata filter。
-6. reranker。
-7. retrieval trace。
-
-Feature Store 也可能参与 RAG：
-
-1. 用户画像特征影响检索策略。
-2. 文档热度特征影响排序。
-3. 权限特征影响过滤。
-4. 历史反馈特征影响 rerank。
-
-RAG 不只是一个向量数据库，而是一条完整检索和治理链路。
-
-RAG 检索准入条件可以形式化为：
-
-```math
-G_{\mathrm{rag\_retrieval}}=\mathbf{1}[R@k\ge\tau_R \land C_{\mathrm{citation}}\ge\tau_C \land R_{\mathrm{leak}}=0 \land L_{\mathrm{p95}}\le\tau_L]
-```
-
-这里 `C_citation` 是引用能否追到 source pointer、chunk id、doc version 和权限范围的覆盖率。RAG / Agent 平台如果丢了这些元数据，就很难解释答案来源。
-
-## 42.23 常见系统架构
-
-一个基础设施架构：
-
-```text
-Data Sources
-  -> Feature Pipeline / Embedding Pipeline
-  -> Offline Store / Embedding Store
-  -> Online Store / Vector Index
-  -> Feature Serving / Retrieval Service
-  -> Model Serving / RAG / Agent
-  -> Monitoring / Lineage / Access Control
-```
-
-关键是把 batch 构建、在线服务、版本管理、权限和监控打通。
-
-## 42.24 特征向量基础设施审计指标和最小 demo
-
-把本章内容合在一起，可以用 16 个维度审计 Feature Store、Embedding Store 和 Vector Index：
-
-1. feature definition contract：特征名称、版本、实体键、来源、transform、窗口、TTL、owner 和权限是否完整。
-2. offline online consistency：offline store 和 online store 是否使用同一特征定义、transform、默认值和类型策略。
-3. point in time correctness：离线训练样本是否只读取当时已经可获得的历史特征。
-4. embedding version contract：embedding model、版本、维度、pooling、normalize、预处理和 chunking 版本是否记录。
-5. chunk embedding lineage：文档、chunk、offset、checksum、embedding record 和权限元数据是否可追踪。
-6. vector index build readiness：索引版本、维度、metric、参数、构建状态、构建输入和 shadow index 是否完整。
-7. ANN quality latency gate：ANN recall@k、P95/P99 延迟、空结果率和过滤选择率是否达标。
-8. metadata permission filter：tenant、ACL、数据等级和敏感索引隔离是否在检索阶段强制执行。
-9. shadow index switch readiness：双索引构建、验证、canary、切换和回滚是否完整。
-10. retrieval trace completeness：query、embedding model、index version、filters、candidate ids、scores、rerank、权限决策和 source pointer 是否进入 trace。
-11. feature embedding lineage graph：feature、document、chunk、embedding、index、retrieval、RAG answer 是否可双向追踪。
-12. multi tenant isolation：租户元数据、配额、物理或逻辑隔离、跨租户命中阻断和审计是否完整。
-13. quality monitoring metrics：recall、precision、latency、stale feature、skew、permission leak 和 empty result 是否监控。
-14. cost capacity governance：向量内存、索引构建成本、embedding 成本、查询成本、预算和 owner 是否可治理。
-15. RAG Agent integration：retrieval trace、rerank、citation、Agent memory scope 和 permission context 是否打通。
-16. feature embedding index gate：最终验收条件是否能证明覆盖率达标、无 P0 风险、可回滚、可观测、可审计。
-
-下面的 demo 不依赖外部库。它用一个完整样本和 16 个单点坏样本说明：这类基础设施不能只看“能查向量”，而要同时证明特征、embedding、chunk、索引、过滤、trace、血缘、租户和 RAG / Agent 集成都可信。
-
-```python
-from math import sqrt
-
-
-class MiniFeatureEmbeddingIndexAudit:
-    REQUIRED_FEATURE_FIELDS = {
-        "name",
-        "version",
-        "owner",
-        "entity_key",
-        "source",
-        "transform_version",
-        "dtype",
-        "window",
-        "ttl_minutes",
-        "permission",
-    }
-
-    REQUIRED_EMBEDDING_MODEL_FIELDS = {
-        "model_name",
-        "model_version",
-        "dimension",
-        "pooling",
-        "normalize",
-        "preprocess_version",
-        "chunking_version",
-    }
-
-    REQUIRED_TRACE_SIGNALS = {
-        "query_hash",
-        "embedding_model_version",
-        "index_version",
-        "filters",
-        "candidate_ids",
-        "scores",
-        "rerank_ids",
-        "permission_decision",
-        "latency_ms",
-        "source_pointers",
-    }
-
-    REQUIRED_QUALITY_METRICS = {
-        "recall_at_10",
-        "precision_at_5",
-        "p95_ms",
-        "empty_result_rate",
-        "stale_feature_rate",
-        "skew_rate",
-        "permission_leak_rate",
-    }
-
-    def __init__(self, cases):
-        self.cases = cases
-        self.checks = [
-            ("feature_definition_contract", self.feature_definition_contract),
-            ("offline_online_consistency", self.offline_online_consistency),
-            ("point_in_time_correctness", self.point_in_time_correctness),
-            ("embedding_version_contract", self.embedding_version_contract),
-            ("chunk_embedding_lineage", self.chunk_embedding_lineage),
-            ("vector_index_build_readiness", self.vector_index_build_readiness),
-            ("ann_quality_latency_gate", self.ann_quality_latency_gate),
-            ("metadata_permission_filter", self.metadata_permission_filter),
-            ("shadow_index_switch_readiness", self.shadow_index_switch_readiness),
-            ("retrieval_trace_completeness", self.retrieval_trace_completeness),
-            ("feature_embedding_lineage_graph", self.feature_embedding_lineage_graph),
-            ("multi_tenant_isolation", self.multi_tenant_isolation),
-            ("quality_monitoring_metrics", self.quality_monitoring_metrics),
-            ("cost_capacity_governance", self.cost_capacity_governance),
-            ("rag_agent_integration", self.rag_agent_integration),
-            ("feature_embedding_index_gate", self.feature_embedding_index_gate),
-        ]
-
-    def feature_definition_contract(self, case):
-        features = case["features"]
-        return bool(features) and all(self.REQUIRED_FEATURE_FIELDS <= set(item) and item["ttl_minutes"] > 0 for item in features)
-
-    def offline_online_consistency(self, case):
-        consistency = case["offline_online"]
-        offline = consistency["offline_values"]
-        online = consistency["online_values"]
-        if not consistency.get("same_transform_version") or not consistency.get("same_default_policy"):
-            return False
-        return all(abs(offline[name] - online.get(name, float("inf"))) <= 1e-9 for name in offline)
-
-    def point_in_time_correctness(self, case):
-        if not case["point_in_time"].get("point_in_time_join"):
-            return False
-        return all(item["feature_available_ts"] <= item["event_ts"] for item in case["point_in_time"]["training_rows"])
-
-    def embedding_version_contract(self, case):
-        model = case["embedding_model"]
-        if not self.REQUIRED_EMBEDDING_MODEL_FIELDS <= set(model):
-            return False
-        dimension = model["dimension"]
-        vectors = case["embedding_records"]
-        if any(len(item["vector"]) != dimension for item in vectors):
-            return False
-        if model["normalize"]:
-            return all(abs(vector_norm(item["vector"]) - 1.0) <= 1e-3 for item in vectors)
-        return True
-
-    def chunk_embedding_lineage(self, case):
-        embedding_ids = {item["embedding_id"] for item in case["embedding_records"]}
-        for chunk in case["chunks"]:
-            required = {"doc_id", "chunk_id", "offset_start", "offset_end", "chunking_version", "embedding_id", "checksum", "tenant", "acl"}
-            if not required <= set(chunk):
-                return False
-            if chunk["offset_start"] >= chunk["offset_end"] or chunk["embedding_id"] not in embedding_ids:
-                return False
-        return True
-
-    def vector_index_build_readiness(self, case):
-        index = case["index"]
-        required = {"index_id", "version", "dimension", "metric", "index_type", "build_status", "index_params", "embedding_model_version", "chunking_version"}
-        return required <= set(index) and index["build_status"] == "ready" and index["dimension"] == case["embedding_model"]["dimension"]
-
-    def ann_quality_latency_gate(self, case):
-        ann = case["ann_quality"]
-        return (
-            ann["recall_at_10"] >= 0.9
-            and ann["p95_ms"] <= 50
-            and ann["p99_ms"] <= 100
-            and ann["empty_result_rate"] <= 0.05
-        )
-
-    def metadata_permission_filter(self, case):
-        filt = case["permission_filter"]
-        return (
-            filt.get("tenant_filter")
-            and filt.get("acl_filter")
-            and filt.get("data_classification_filter")
-            and filt.get("unauthorized_returned") == 0
-            and filt.get("audit_log")
-        )
-
-    def shadow_index_switch_readiness(self, case):
-        switch = case["shadow_switch"]
-        return (
-            switch.get("shadow_built")
-            and switch.get("shadow_validated")
-            and switch.get("canary_passed")
-            and bool(switch.get("rollback_index"))
-            and bool(switch.get("switch_plan"))
-        )
-
-    def retrieval_trace_completeness(self, case):
-        return self.REQUIRED_TRACE_SIGNALS <= case["trace"].get("signals", set())
-
-    def feature_embedding_lineage_graph(self, case):
-        lineage = case["lineage"]
-        required_nodes = {"feature", "document", "chunk", "embedding", "index", "retrieval", "rag_answer"}
-        return required_nodes <= set(lineage["nodes"]) and len(lineage["edges"]) >= 9
-
-    def multi_tenant_isolation(self, case):
-        tenant = case["multi_tenant"]
-        return (
-            tenant.get("tenant_key_in_metadata")
-            and tenant.get("per_tenant_quota")
-            and tenant.get("sensitive_index_isolated")
-            and tenant.get("no_cross_tenant_hits")
-            and tenant.get("audit_ready")
-        )
-
-    def quality_monitoring_metrics(self, case):
-        metrics = case["quality_monitoring"]["metrics"]
-        return (
-            self.REQUIRED_QUALITY_METRICS <= set(metrics)
-            and metrics["recall_at_10"] >= 0.9
-            and metrics["p95_ms"] <= 50
-            and metrics["skew_rate"] <= 0.01
-            and metrics["permission_leak_rate"] == 0
-        )
-
-    def cost_capacity_governance(self, case):
-        cost = case["cost"]
-        return (
-            cost.get("owner")
-            and cost["memory_gib"] <= cost["memory_budget_gib"]
-            and cost["build_cost_usd"] <= cost["build_budget_usd"]
-            and cost["query_cost_per_1k"] <= cost["query_budget_per_1k"]
-        )
-
-    def rag_agent_integration(self, case):
-        integration = case["rag_agent"]
-        required = {"retrieval_trace", "rerank_linked", "citation_source_pointers", "agent_memory_scope", "permission_context"}
-        return required <= set(integration) and all(integration[name] for name in required)
-
-    def feature_embedding_index_gate(self, case):
-        gate = case["gate"]
-        return gate.get("enabled") and gate.get("min_coverage", 0.0) >= 0.95 and gate.get("p0_risks", 1) == 0
-
-    def metric_scores(self):
-        total = len(self.cases)
-        return {
-            name: round(sum(1 for case in self.cases if check(case)) / total, 3)
-            for name, check in self.checks
-        }
-
-    def failed_cases(self):
-        failures = []
-        for case in self.cases:
-            failed = [name for name, check in self.checks if not check(case)]
-            if failed:
-                failures.append((case["case_id"], failed))
-        return failures
-
-    def examples(self):
-        case = self.cases[0]
-        offline = case["offline_online"]["offline_values"]
-        online = case["offline_online"]["online_values"]
-        skew_rate = sum(1 for name in offline if abs(offline[name] - online[name]) > 1e-9) / len(offline)
-        pit_rows = case["point_in_time"]["training_rows"]
-        pit_leak_rate = sum(1 for row in pit_rows if row["feature_available_ts"] > row["event_ts"]) / len(pit_rows)
-        chunk_embedding_coverage = sum(1 for chunk in case["chunks"] if chunk.get("embedding_id")) / len(case["chunks"])
-        brute_force = brute_force_search(
-            query=case["query"]["vector"],
-            records=case["embedding_records"],
-            top_k=3,
-            tenant=None,
-            role=None,
-        )
-        filtered = brute_force_search(
-            query=case["query"]["vector"],
-            records=case["embedding_records"],
-            top_k=3,
-            tenant=case["query"]["tenant"],
-            role=case["query"]["role"],
-        )
-        vector_bytes = case["index"]["vector_count"] * case["index"]["dimension"] * case["index"]["dtype_bytes"]
-        vector_memory_gib = vector_bytes / (1024 ** 3)
-        return {
-            "feature_contract_coverage": round(sum(1 for item in case["features"] if self.REQUIRED_FEATURE_FIELDS <= set(item)) / len(case["features"]), 3),
-            "offline_online_skew_rate": round(skew_rate, 3),
-            "point_in_time_leak_rate": round(pit_leak_rate, 3),
-            "embedding_dimension": case["embedding_model"]["dimension"],
-            "embedding_norm_ok": self.embedding_version_contract(case),
-            "chunk_embedding_coverage": round(chunk_embedding_coverage, 3),
-            "bruteforce_top3": [item["chunk_id"] for item in brute_force],
-            "permission_filtered_top3": [item["chunk_id"] for item in filtered],
-            "cross_tenant_blocked": all(item["tenant"] == case["query"]["tenant"] for item in filtered),
-            "ann_recall_at_10": case["ann_quality"]["recall_at_10"],
-            "retrieval_p95_ms": case["ann_quality"]["p95_ms"],
-            "vector_memory_gib": round(vector_memory_gib, 2),
-            "shadow_index_ready": self.shadow_index_switch_readiness(case),
-            "lineage_edge_count": len(case["lineage"]["edges"]),
-            "estimated_build_cost_usd": case["cost"]["build_cost_usd"],
-        }
-
-
-def vector_norm(vector):
-    return sqrt(sum(value * value for value in vector))
-
-
-def dot(a, b):
-    return sum(x * y for x, y in zip(a, b))
-
-
-def brute_force_search(query, records, top_k, tenant=None, role=None):
-    candidates = []
-    for record in records:
-        if tenant is not None and record["tenant"] != tenant:
-            continue
-        if role is not None and role not in record["acl"]:
-            continue
-        candidates.append((dot(query, record["vector"]), record))
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    return [record for _, record in candidates[:top_k]]
-
-
-def complete_case():
-    return {
-        "case_id": "complete_feature_embedding_index_ok",
-        "features": [
-            {
-                "name": "user_activity_7d",
-                "version": "v3",
-                "owner": "growth",
-                "entity_key": "user_id",
-                "source": "events.daily_user_activity",
-                "transform_version": "tx-activity-v3",
-                "dtype": "float",
-                "window": "7d",
-                "ttl_minutes": 120,
-                "permission": "tenant_private",
-            },
-            {
-                "name": "doc_hotness",
-                "version": "v2",
-                "owner": "search",
-                "entity_key": "doc_id",
-                "source": "logs.doc_views",
-                "transform_version": "tx-doc-hotness-v2",
-                "dtype": "float",
-                "window": "1d",
-                "ttl_minutes": 60,
-                "permission": "tenant_private",
-            },
-            {
-                "name": "tool_success_rate",
-                "version": "v5",
-                "owner": "agent-platform",
-                "entity_key": "tool_id",
-                "source": "agent.tool_calls",
-                "transform_version": "tx-tool-success-v5",
-                "dtype": "float",
-                "window": "30d",
-                "ttl_minutes": 180,
-                "permission": "platform_internal",
-            },
-        ],
-        "offline_online": {
-            "same_transform_version": True,
-            "same_default_policy": True,
-            "offline_values": {"user_activity_7d": 12.0, "doc_hotness": 0.82, "tool_success_rate": 0.91},
-            "online_values": {"user_activity_7d": 12.0, "doc_hotness": 0.82, "tool_success_rate": 0.91},
-        },
-        "point_in_time": {
-            "point_in_time_join": True,
-            "training_rows": [
-                {"entity": "user_1", "event_ts": 100, "feature_available_ts": 94},
-                {"entity": "user_2", "event_ts": 130, "feature_available_ts": 125},
-                {"entity": "doc_8", "event_ts": 180, "feature_available_ts": 170},
-            ],
-        },
-        "embedding_model": {
-            "model_name": "text-embedder",
-            "model_version": "embed-v4",
-            "dimension": 4,
-            "pooling": "mean",
-            "normalize": True,
-            "preprocess_version": "prep-v2",
-            "chunking_version": "chunk-v6",
-        },
-        "embedding_records": [
-            {"embedding_id": "emb_policy", "chunk_id": "chunk_policy", "tenant": "acme", "acl": {"analyst"}, "vector": [1.0, 0.0, 0.0, 0.0]},
-            {"embedding_id": "emb_pricing", "chunk_id": "chunk_pricing", "tenant": "acme", "acl": {"analyst"}, "vector": [0.8, 0.6, 0.0, 0.0]},
-            {"embedding_id": "emb_beta", "chunk_id": "chunk_beta_private", "tenant": "beta", "acl": {"admin"}, "vector": [0.9487, 0.3162, 0.0, 0.0]},
-            {"embedding_id": "emb_sensitive", "chunk_id": "chunk_sensitive", "tenant": "acme", "acl": {"security"}, "vector": [0.7, 0.0, 0.7141, 0.0]},
-        ],
-        "chunks": [
-            {"doc_id": "doc_policy", "chunk_id": "chunk_policy", "offset_start": 0, "offset_end": 480, "chunking_version": "chunk-v6", "embedding_id": "emb_policy", "checksum": "sha256:p1", "tenant": "acme", "acl": {"analyst"}},
-            {"doc_id": "doc_pricing", "chunk_id": "chunk_pricing", "offset_start": 480, "offset_end": 960, "chunking_version": "chunk-v6", "embedding_id": "emb_pricing", "checksum": "sha256:p2", "tenant": "acme", "acl": {"analyst"}},
-            {"doc_id": "doc_beta", "chunk_id": "chunk_beta_private", "offset_start": 0, "offset_end": 420, "chunking_version": "chunk-v6", "embedding_id": "emb_beta", "checksum": "sha256:b1", "tenant": "beta", "acl": {"admin"}},
-            {"doc_id": "doc_sensitive", "chunk_id": "chunk_sensitive", "offset_start": 0, "offset_end": 390, "chunking_version": "chunk-v6", "embedding_id": "emb_sensitive", "checksum": "sha256:s1", "tenant": "acme", "acl": {"security"}},
-        ],
-        "index": {
-            "index_id": "kb-acme-shadow",
-            "version": "index-v12",
-            "dimension": 4,
-            "metric": "cosine",
-            "index_type": "hnsw",
-            "build_status": "ready",
-            "index_params": {"M": 32, "ef_search": 128},
-            "embedding_model_version": "embed-v4",
-            "chunking_version": "chunk-v6",
-            "vector_count": 20_000_000,
-            "dtype_bytes": 2,
-        },
-        "ann_quality": {"recall_at_10": 0.93, "p95_ms": 35, "p99_ms": 78, "empty_result_rate": 0.018},
-        "permission_filter": {
-            "tenant_filter": True,
-            "acl_filter": True,
-            "data_classification_filter": True,
-            "unauthorized_returned": 0,
-            "audit_log": True,
-        },
-        "shadow_switch": {
-            "active_index": "index-v11",
-            "shadow_index": "index-v12",
-            "shadow_built": True,
-            "shadow_validated": True,
-            "canary_passed": True,
-            "rollback_index": "index-v11",
-            "switch_plan": "canary-then-promote",
-        },
-        "trace": {
-            "signals": {
-                "query_hash",
-                "embedding_model_version",
-                "index_version",
-                "filters",
-                "candidate_ids",
-                "scores",
-                "rerank_ids",
-                "permission_decision",
-                "latency_ms",
-                "source_pointers",
-            }
-        },
-        "lineage": {
-            "nodes": {"feature", "document", "chunk", "embedding", "index", "retrieval", "rag_answer"},
-            "edges": [
-                ("raw_event", "feature"),
-                ("document", "chunk"),
-                ("chunk", "embedding"),
-                ("embedding", "index"),
-                ("index", "retrieval"),
-                ("feature", "retrieval"),
-                ("retrieval", "rag_answer"),
-                ("permission", "retrieval"),
-                ("rag_answer", "evaluation"),
-            ],
-        },
-        "multi_tenant": {
-            "tenant_key_in_metadata": True,
-            "per_tenant_quota": True,
-            "sensitive_index_isolated": True,
-            "no_cross_tenant_hits": True,
-            "audit_ready": True,
-        },
-        "quality_monitoring": {
-            "metrics": {
-                "recall_at_10": 0.93,
-                "precision_at_5": 0.82,
-                "p95_ms": 35,
-                "empty_result_rate": 0.018,
-                "stale_feature_rate": 0.004,
-                "skew_rate": 0.0,
-                "permission_leak_rate": 0,
-            }
-        },
-        "cost": {
-            "owner": "retrieval-platform",
-            "memory_gib": 24.0,
-            "memory_budget_gib": 64.0,
-            "build_cost_usd": 780.0,
-            "build_budget_usd": 1200.0,
-            "query_cost_per_1k": 0.19,
-            "query_budget_per_1k": 0.3,
-        },
-        "rag_agent": {
-            "retrieval_trace": True,
-            "rerank_linked": True,
-            "citation_source_pointers": True,
-            "agent_memory_scope": True,
-            "permission_context": True,
-        },
-        "gate": {"enabled": True, "min_coverage": 0.96, "p0_risks": 0},
-        "query": {"tenant": "acme", "role": "analyst", "vector": [1.0, 0.0, 0.0, 0.0]},
-    }
-
-
-def make_bad_case(case_id, mutate):
-    case = complete_case()
-    case["case_id"] = case_id
-    mutate(case)
-    return case
-
-
-cases = [
-    complete_case(),
-    make_bad_case("feature_definition_missing_bad", lambda c: c["features"][0].pop("version")),
-    make_bad_case("offline_online_skew_bad", lambda c: c["offline_online"]["online_values"].update({"doc_hotness": 0.61})),
-    make_bad_case("point_in_time_leak_bad", lambda c: c["point_in_time"]["training_rows"][0].update({"feature_available_ts": 108})),
-    make_bad_case("embedding_version_missing_bad", lambda c: c["embedding_model"].pop("model_version")),
-    make_bad_case("chunk_lineage_missing_bad", lambda c: c["chunks"][0].pop("embedding_id")),
-    make_bad_case("index_not_ready_bad", lambda c: c["index"].update({"build_status": "building"})),
-    make_bad_case("ann_recall_low_bad", lambda c: c["ann_quality"].update({"recall_at_10": 0.82})),
-    make_bad_case("permission_filter_missing_bad", lambda c: c["permission_filter"].update({"acl_filter": False})),
-    make_bad_case("shadow_switch_missing_bad", lambda c: c["shadow_switch"].update({"rollback_index": None})),
-    make_bad_case("retrieval_trace_missing_bad", lambda c: c["trace"]["signals"].remove("index_version")),
-    make_bad_case("lineage_edge_missing_bad", lambda c: c["lineage"]["edges"].pop()),
-    make_bad_case("multi_tenant_isolation_bad", lambda c: c["multi_tenant"].update({"no_cross_tenant_hits": False})),
-    make_bad_case("quality_monitoring_missing_bad", lambda c: c["quality_monitoring"]["metrics"].pop("permission_leak_rate")),
-    make_bad_case("cost_capacity_unbounded_bad", lambda c: c["cost"].update({"build_cost_usd": 1800.0})),
-    make_bad_case("rag_agent_trace_missing_bad", lambda c: c["rag_agent"].update({"citation_source_pointers": False})),
-    make_bad_case("infrastructure_gate_missing_bad", lambda c: c["gate"].update({"enabled": False})),
-]
-
-audit = MiniFeatureEmbeddingIndexAudit(cases)
-examples = audit.examples()
-failures = audit.failed_cases()
-failed_cases = [case_id for case_id, _ in failures]
-failed_gates = [gates[0] for _, gates in failures]
-
-print("feature_embedding_index_examples=" + repr(examples))
-print("metrics=" + repr(audit.metric_scores()))
-print("hard_blocker_count=" + str(len(failures)))
-print("failed_cases=" + repr(failed_cases))
-print("failed_gates=" + repr(failed_gates))
-print("feature_embedding_index_gate_pass=" + str(not failures))
-```
-
-参考输出：
-
-```text
-feature_embedding_index_examples={'feature_contract_coverage': 1.0, 'offline_online_skew_rate': 0.0, 'point_in_time_leak_rate': 0.0, 'embedding_dimension': 4, 'embedding_norm_ok': True, 'chunk_embedding_coverage': 1.0, 'bruteforce_top3': ['chunk_policy', 'chunk_beta_private', 'chunk_pricing'], 'permission_filtered_top3': ['chunk_policy', 'chunk_pricing'], 'cross_tenant_blocked': True, 'ann_recall_at_10': 0.93, 'retrieval_p95_ms': 35, 'vector_memory_gib': 0.15, 'shadow_index_ready': True, 'lineage_edge_count': 9, 'estimated_build_cost_usd': 780.0}
-metrics={'feature_definition_contract': 0.941, 'offline_online_consistency': 0.941, 'point_in_time_correctness': 0.941, 'embedding_version_contract': 0.941, 'chunk_embedding_lineage': 0.941, 'vector_index_build_readiness': 0.941, 'ann_quality_latency_gate': 0.941, 'metadata_permission_filter': 0.941, 'shadow_index_switch_readiness': 0.941, 'retrieval_trace_completeness': 0.941, 'feature_embedding_lineage_graph': 0.941, 'multi_tenant_isolation': 0.941, 'quality_monitoring_metrics': 0.941, 'cost_capacity_governance': 0.941, 'rag_agent_integration': 0.941, 'feature_embedding_index_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['feature_definition_missing_bad', 'offline_online_skew_bad', 'point_in_time_leak_bad', 'embedding_version_missing_bad', 'chunk_lineage_missing_bad', 'index_not_ready_bad', 'ann_recall_low_bad', 'permission_filter_missing_bad', 'shadow_switch_missing_bad', 'retrieval_trace_missing_bad', 'lineage_edge_missing_bad', 'multi_tenant_isolation_bad', 'quality_monitoring_missing_bad', 'cost_capacity_unbounded_bad', 'rag_agent_trace_missing_bad', 'infrastructure_gate_missing_bad']
-failed_gates=['feature_definition_contract', 'offline_online_consistency', 'point_in_time_correctness', 'embedding_version_contract', 'chunk_embedding_lineage', 'vector_index_build_readiness', 'ann_quality_latency_gate', 'metadata_permission_filter', 'shadow_index_switch_readiness', 'retrieval_trace_completeness', 'feature_embedding_lineage_graph', 'multi_tenant_isolation', 'quality_monitoring_metrics', 'cost_capacity_governance', 'rag_agent_integration', 'feature_embedding_index_gate']
-feature_embedding_index_gate_pass=False
-```
-
-这段 demo 的重点不是模拟真实 HNSW 或 IVF，而是把平台可审计字段讲清楚。真实生产中可以把 `brute_force_search` 换成 Faiss、Milvus、Qdrant、OpenSearch、pgvector 或自研服务，但版本、权限、trace、lineage、质量和回滚验收条件不能省。
-
-## 42.25 常见误区
-
-误区一：向量数据库等于 RAG。
-
-向量数据库只是检索组件，RAG 还需要文档处理、chunking、embedding、权限、rerank、prompt 组装和 trace。
-
-误区二：embedding 不需要版本化。
-
-embedding 强依赖模型版本、预处理和 chunking，不版本化会导致检索不可复现。
-
-误区三：训练和线上特征分别算就行。
-
-这会带来 training-serving skew，应该统一特征定义和版本。
-
-误区四：向量相似度高就一定相关。
-
-相似度只是召回信号，还需要 rerank、metadata filter 和任务评估。
-
-误区五：embedding 不敏感。
-
-embedding 可能泄露语义和私有信息，必须做权限和审计。
-
-## 42.26 面试常见追问
-
-问题一：Feature Store 解决什么问题？
-
-可以回答：它统一特征定义、计算、存储、版本和在线服务，减少训练和线上特征不一致，支持特征复用、血缘和权限治理。
-
-问题二：Embedding Store 和向量索引有什么区别？
-
-可以回答：Embedding Store 管向量资产及其元数据、版本、来源和权限；向量索引负责高效相似度检索。前者偏资产管理，后者偏检索性能。
-
-问题三：为什么 embedding 要版本化？
-
-可以回答：embedding 依赖 embedding model、预处理、chunking、pooling 和 normalize 策略。版本变了，向量空间也可能变，不能混用。
-
-问题四：如何保证企业 RAG 不越权？
-
-可以回答：文档、chunk、embedding 和索引都记录租户和权限元数据，检索时强制权限过滤，敏感数据可独立索引，并记录 retrieval trace 和审计日志。
-
-问题五：为什么向量索引也要像模型发布一样做 shadow index、canary 和 rollback？
-
-可以回答：embedding model、chunking、索引参数、metadata filter 或数据更新都会改变召回集合。直接替换生产索引可能导致召回退化、权限过滤失效、延迟上涨或空结果率升高。shadow index 先构建和评估，canary 小流量验证，保留旧索引回滚，才能把检索基础设施当成可治理生产系统。
-
-## 42.27 小练习
-
-1. Feature Store 的 offline store 和 online store 有什么区别？
-2. 什么是 training-serving skew？
-3. Point-in-time correctness 为什么重要？
-4. Embedding Store 应记录哪些元数据？
-5. HNSW、IVF、PQ 分别适合什么场景？
-6. Chunking 策略如何影响 RAG 质量？
-7. 为什么向量索引更新需要灰度和回滚？
-8. 如何设计一个支持权限过滤的企业向量检索服务？
-9. 写一个 0 依赖脚本，检查 embedding model version、chunking version、index version 和 retrieval trace 是否完整。
-10. 扩展本章 demo，加入一个“旧索引 metadata filter 漏掉 tenant”的 bad case，并让它触发 metadata permission filter。
-
-## 42.28 本章小结
-
-本章讲了 Feature Store、Embedding Store 与向量索引基础设施。
-
-你需要记住：
-
-1. Feature Store 管理结构化特征，核心价值是复用、版本、训练线上一致和血缘。
-2. Embedding Store 管理向量资产，必须记录 embedding model、chunking、预处理、版本和权限。
-3. 向量索引负责高效 ANN 检索，需要在召回、延迟、成本和更新复杂度之间权衡。
-4. RAG 不是向量数据库本身，而是文档处理、embedding、索引、过滤、rerank、prompt 和 trace 的完整链路。
-5. 特征和向量基础设施必须支持多租户、权限控制、版本化、血缘和质量监控。
-6. 生产级特征和向量平台必须有 point-in-time、training-serving skew、embedding 版本、shadow index、permission filter、retrieval trace、lineage、成本和回滚验收条件。
-
-下一章我们会讲 RAG/Agent 平台中的知识库、工具和 trace 存储。
+可靠的生产检索链路还必须把来源版本、特征可用时间、文档权限、删除传播和索引切换纳入观测与审计。只要能追踪“哪个数据版本在什么时刻、以何种度量和权限条件被哪个索引返回”，就能为后续知识库和 Agent 平台的设计提供坚实基础。

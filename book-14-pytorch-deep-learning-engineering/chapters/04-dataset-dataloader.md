@@ -32,23 +32,55 @@ Dataset 和 DataLoader 是 PyTorch 里把“原始数据”变成“可训练 ba
 2. batch 组装逻辑统一。
 3. 变长输入可处理。
 4. 顺序控制可复现。
-5. 分布式场景不重复、不漏样。
+5. 分布式场景的补样或丢尾策略符合训练目标，且覆盖结果可核对。
 6. 尽量减少 CPU 成为瓶颈。
 
 ### 4.1.1 样本、batch 和有效监督的约束
 
-第一，对于有限的 map-style 数据集，可以把样本访问写成从 key 到样本的映射：
+先拿两个 token 序列检查一批数据里“模型看到了什么、实际要预测什么”。这里的数字是教学用 token id，不代表任何 tokenizer 的真实编码。假设样本 A 是 `[11, 12, 13, 14]`，样本 B 是 `[21, 22]`，两条样本分别独立计算 causal LM loss；pad id 设为 `0`，并在右侧补齐。
+
+原始 Dataset 中，每个 key 只取回一条样本：
+
+```text
+key=0  input_ids=[11, 12, 13, 14]  labels=[11, 12, 13, 14]
+key=1  input_ids=[21, 22]          labels=[21, 22]
+```
+
+DataLoader 取到这两条样本后，`collate_fn` 把它们整理成同样宽度的张量：
+
+```text
+input_ids     = [[11,   12,   13,   14],
+                 [21,   22,    0,    0]]
+attention_mask= [[ 1,    1,    1,    1],
+                 [ 1,    1,    0,    0]]
+labels        = [[11,   12,   13,   14],
+                 [21,   22, -100, -100]]
+```
+
+三组值回答不同问题：`input_ids` 是模型输入，`attention_mask` 标记哪些位置是实际 token，`labels=-100` 让交叉熵忽略补出来的目标位置。实际 pad id 应取 tokenizer 的配置。标签 shift 由哪个组件负责也要核对目标模型的接口：例如 [Transformers 的 GPT-2 文档](https://huggingface.co/docs/transformers/main/model_doc/gpt2) 说明它在模型内部 shift labels，因此可直接传 `labels=input_ids`；这不是所有 PyTorch 模型都自动遵守的约定。
+
+再看 next-token 对齐。假设模型为每个输入位置输出一个词表分数向量，手动计算 next-token loss 时，常见做法是丢掉最后一个预测位置，并把 labels 向左取一位：
+
+```text
+logits[:, :-1, :] 对齐 labels[:, 1:]
+目标标签：[[12, 13, 14],
+          [22, -100, -100]]
+```
+
+第一行有 3 个有效预测目标，第二行有 1 个；合计是 4 个目标 token。输入里虽然有 6 个真实 token，但每条独立样本的最后一个 token 在本样本内没有“下一个 token”可供监督。padding 位置的两个零在 `attention_mask` 中标为 0，shift 后对应的两个标签则是 `-100`。这两个 mask 数量在此例相等只是巧合：attention mask 控制模型按其实现如何处理 padding 位置，label ignore index 决定哪些预测目标进入 loss，二者不能互相替代。
+
+现在可以把这个过程推广成通用 contract。有限的 map-style Dataset 把 key 映射到样本：
 
 ~~~math
-\mathcal{D}:\mathcal{I}\rightarrow \mathcal{S},\qquad s_k=\mathcal{D}(k),\quad k\in\mathcal{I}
+\mathcal{D}:\mathcal{I}\rightarrow\mathcal{S},\qquad s_k=\mathcal{D}(k),\quad k\in\mathcal{I}
 ~~~
 
-其中 `I` 是一组可访问的 key，`s_k` 是 key `k` 对应的样本。有限、连续编号的数据集常用 `I={0,...,N-1}`；但 map-style key 不一定是整数。`__getitem__(key)` 是取样协议，有限数据集通常还实现 `__len__()`，因为常用 sampler 和 `len(dataloader)` 需要知道数据量。PyTorch 2.15 也允许 Dataset 可选实现 `__getitems__(keys)`，让 DataLoader 一次请求一批 key；它适合能合并磁盘读取、数据库查询或向量化预处理的场景，见 [PyTorch 2.15 Dataset API](https://docs.pytorch.org/docs/2.15/data.html#torch.utils.data.Dataset)。空数据集本身可以存在，但不能产出训练 batch，训练循环必须明确定义跳过或报错策略。
+其中 $\mathcal{I}$ 是可访问的 key 集合，$s_k$ 是 key $k$ 对应的样本。常见 key 是从 $0$ 到 $N-1$ 的整数，但不要求所有 map-style Dataset 只能使用整数。`__getitem__(key)` 是取样协议；有限 Dataset 通常也实现 `__len__()`，因为常用 sampler 和 `len(dataloader)` 需要知道数据量。PyTorch 2.15 还允许 Dataset 可选实现 `__getitems__(keys)`，让 DataLoader 一次请求一批 key；它适合能合并磁盘读取、数据库查询或向量化预处理的场景，见 [PyTorch 2.15 Dataset API](https://docs.pytorch.org/docs/2.15/data.html#torch.utils.data.Dataset)。空 Dataset 本身可以存在，但不能产出训练 batch；训练循环必须明确定义跳过还是报错。
 
-第二，`collate_fn` 是从样本列表到 batch 的函数：
+`collate_fn` 则把样本列表变成 batch：
 
 ~~~math
-C(\{s_1,\ldots,s_B\})=(X,Y,M)
+C([s_1,\ldots,s_B])=(X,Y,M)
 ~~~
 
 在 causal LM 训练中，常见 batch shape 是：
@@ -59,45 +91,43 @@ Y\in\mathbb{Z}^{B\times T_b},\qquad
 M\in\{0,1\}^{B\times T_b}
 ~~~
 
-其中 `B` 是 batch size，`T_b` 是当前 batch 内 padding 后长度，`X` 是 `input_ids`，`Y` 是 `labels`，`M` 是 `attention_mask`。
+其中 $B$ 是 batch size，$T_b$ 是当前 batch 内 padding 后长度，$X$ 是 `input_ids`，$Y$ 是 `labels`，$M$ 是 `attention_mask`。
 
-第三，变长序列 padding 后的长度通常是当前 batch 内最长样本：
+两条样本的 padding 后长度是 4；一般情况下，变长序列 padding 后的宽度取当前 batch 的最长样本：
 
 ~~~math
 T_b=\max_{1\le i\le B} l_i
 ~~~
 
-其中 `l_i` 是第 `i` 个样本的真实 token 长度，且本式假定 `B>0`、每个样本长度为正。padding token 利用率可以粗略写成：
+其中 $l_i$ 是第 $i$ 个样本的真实 token 长度；本式假定 $B>0$，且每个样本长度为正。padding token 利用率可以粗略写成：
 
 ~~~math
 R_{\mathrm{valid}}=\frac{\sum_{i=1}^{B} l_i}{B T_b},\qquad
 R_{\mathrm{pad}}=1-R_{\mathrm{valid}}
 ~~~
 
-`R_valid` 越低，说明 batch 里浪费在 padding 上的计算越多。length bucket 的目标就是让同一个 batch 内的 `l_i` 更接近，从而降低 `R_pad`。如果 batch 为空，或所有样本都是空序列，分母为零，不能把利用率当成 0；应在 collate 或数据预处理阶段拒绝这类输入，或者单独定义跳过策略。
+$R_{\mathrm{valid}}$ 越低，说明 batch 中 padding 槽位越多；若模型按完整 padding 后的矩阵计算，这通常也意味着更多无效计算。使用变长 attention kernel 等跳过 padding 的实现时，实际计算浪费不会与这个比例完全相同。length bucket 的目标是让同一 batch 内的 $l_i$ 更接近，从而降低 $R_{\mathrm{pad}}$。如果 batch 为空，或所有样本都是空序列，分母为零，不能把利用率当成 $0$；应在 collate 或数据预处理阶段拒绝这类输入，或者单独定义跳过策略。
 
-第四，causal LM 的 loss 通常使用右移后的 logits 和 labels：
+causal LM 只在有效目标上计算 loss。手动 shift 时，logits 和 labels 的常见 shape 为：
 
 ~~~math
 \mathrm{logits}_{\mathrm{shift}}\in\mathbb{R}^{B\times (T_b-1)\times V},\qquad
 Y_{\mathrm{shift}}\in\mathbb{Z}^{B\times (T_b-1)}
 ~~~
 
-其中 `V` 是词表大小。padding 位置的 label 通常设为 `-100`，让 `CrossEntropyLoss(ignore_index=-100)` 忽略它们。`attention_mask` 和 label 的 ignore mask 服务于不同位置：前者按模型约定控制注意力可见性，后者决定哪些预测目标进入 loss；某些模型还需要 position ids 或专门的 document boundary mask。
+其中 $V$ 是词表大小。padding 位置的 label 通常设为 `-100`，让 [`CrossEntropyLoss(ignore_index=-100)`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.modules.loss.CrossEntropyLoss.html) 忽略这些目标。`attention_mask` 和 label ignore mask 服务于不同位置：前者按模型约定控制注意力可见性，后者决定哪些预测目标进入 loss；某些模型还需要 position ids 或专门的 document boundary mask。若模型在内部 shift labels，就不要在数据管线或训练循环重复 shift。
 
-第五，分布式采样器要把样本索引分给不同 rank。理想情况下：
+上面按有效目标数解释分母，假设没有给交叉熵传 class weight。若传入类别权重，PyTorch 的 `mean` 分母会按未忽略目标对应的类别权重求和；手动累计 loss 时也要复现这一口径，不能仍然只除以 token 数。
+
+分布式 map-style 采样要把样本 key 分给不同 rank。没有补样或丢样时，期望不同 rank 的 key 集合不重叠：
 
 ~~~math
 S_r\cap S_q=\varnothing,\qquad r\ne q
 ~~~
 
-其中 `S_r` 是第 `r` 个 rank 在一个 epoch 中看到的索引集合。实际 PyTorch `DistributedSampler` 为了让每个 rank 样本数一致，可能在数据量不能整除时补样本；所以要理解 `drop_last`、样本数和重复样本之间的取舍。
+其中 $S_r$ 是 rank $r$ 在一个 epoch 中拿到的 key 集合。PyTorch 的 `DistributedSampler` 为了让各 rank 样本数相同，可能补入重复 key，也可以按配置丢掉尾部；4.12 节会把这两种行为和 DataLoader 自己的 `drop_last` 分开手算。
 
-这里的“batch 正确”至少有三层含义：shape 能进入模型，mask 与 padding 语义一致，loss 的分母和样本权重符合训练目标。前两层通过而第三层错误时，训练仍然可以正常运行，却在优化一个不同的目标。
-
-用两条 causal LM 样本把这些量手算一次。令 A=`[11,12,13,14]`、B=`[21,22]`，本例假设 pad id 为 0，padding 放在右侧。当前最长长度 `T_b=max(4,2)=4`，所以 `input_ids` 为 `[[11,12,13,14],[21,22,0,0]]`，`attention_mask` 为 `[[1,1,1,1],[1,1,0,0]]`。一共 6 个真实 token、8 个 batch 槽位，故有效 token 利用率为 `6/8=0.75`，padding 比例为 `1-0.75=0.25`。
-
-若 labels 在模型前向前与输入位置对齐并把 padding 写成 `-100`，则未 shift 的 labels 是 `[[11,12,13,14],[21,22,-100,-100]]`。next-token loss 使用 `logits[:, :-1, :]` 对 `labels[:, 1:]`，目标变成 `[[12,13,14],[22,-100,-100]]`，实际参与监督的是 4 个目标 token。此处 padding 后的 input mask 有 2 个零，但被忽略的 shifted labels 有 2 个 `-100`；两者数值恰好相等只是这个例子的结果，不能据此把 attention mask 直接当 label mask。只要输入、标签、shift 和分母逐项对齐，读者就能从 batch 输出判断模型到底在预测哪些 token。
+因此，判断 batch 是否正确至少要看三件事：shape 能进入模型，mask 与 padding 语义一致，loss 的有效目标和归一化口径符合训练目标。前两件看起来正常，第三件出错时，训练仍可能运行，却在优化另一个目标。后面会继续用这组两样本 batch 解释 padding 和 loss，再把它扩成六条样本来检查长度分桶和分布式采样。
 
 ## 4.2 Dataset 的两种基本范式
 
@@ -204,7 +234,7 @@ class ShardedRange(IterableDataset):
 
 这段代码只解决单进程内的 worker 分片；多 rank 流式读取还需要把 rank/world size 加入分片函数，例如把全局槽位按 `global_worker_id = rank * worker_count + worker_id` 重新计算。对于远程流，必须进一步考虑连接重试、样本边界、断点和 epoch 长度，不能把 `IterableDataset` 当成自动去重的分布式 sampler。
 
-例如 `total=8`、两个 worker 时，worker 0 读取 `0,2,4,6`，worker 1 读取 `1,3,5,7`；样本集合的并集是原范围且交集为空。扩展到分布式时，若每个 rank 有 `W` 个 worker，先定义全局 worker 数 `R×W` 和唯一的全局 worker id，再按该 id 分配 shard；只使用本地 worker id 会让每个 rank 都重复读取相同分片。流式数据的 shard 若不是等长，训练前还要检查每个 rank 的 batch/step 数是否一致。
+例如总范围为 $8$ 个整数、两个 worker 时，worker 0 读取 `0,2,4,6`，worker 1 读取 `1,3,5,7`；样本集合的并集是原范围且交集为空。扩展到分布式时，若每个 rank 有 $W$ 个 worker、rank 数为 $R$，先定义全局 worker 数 $R\times W$ 和唯一的全局 worker id，再按该 id 分配 shard；只使用本地 worker id 会让每个 rank 都重复读取相同分片。流式数据的 shard 若不是等长，训练前还要检查每个 rank 的 batch/step 数是否一致。
 
 ## 4.3 一个最小可训练文本 Dataset
 
@@ -410,7 +440,7 @@ def pad_labels(seqs, pad_value=-100):
 ```
 代码片段，已验证（2026-11-09；Python 3.12.9、PyTorch 2.12.0+cpu，CPU）。
 
-`-100` 是 PyTorch 交叉熵里常见的 ignore index。这样 padding 位置不会计入 loss。
+`-100` 是 PyTorch `CrossEntropyLoss` 默认的 ignore index。对 class-index target，处于该值的位置不会贡献 loss 或输入梯度；若传入类别权重，mean reduction 的分母也要按权重计算，见 [PyTorch 2.15 API](https://docs.pytorch.org/docs/2.15/generated/torch.nn.modules.loss.CrossEntropyLoss.html)。
 
 ### 4.6.3 一个更完整的 collate_fn
 
@@ -447,17 +477,19 @@ def collate_fn(samples):
 
 这就是很多语言模型训练脚本里最核心的数据拼 batch 逻辑。但 `-100` 只是标签层面的 ignore index；它不会自动让 attention 屏蔽同一个位置，也不会修复已经错位的 shift。input mask、label mask 和 loss reduction 必须分别验证。
 
-在 causal LM 中，还要注意 padding 出现在 shift 前还是 shift 后。若 `labels` 的有效 token 数为 `N_valid`，loss 的有效分母应与 `N_valid` 的定义一致：
+在 causal LM 中，还要注意 padding 出现在 shift 前还是 shift 后。若 `labels` 的有效目标数记作 $N_{\mathrm{valid}}$，且 $N_{\mathrm{valid}}>0$，手动按有效目标平均时应使用：
 
 ~~~math
 L_{\mathrm{token}}=
-\frac{\sum_{b,t} M^{label}_{b,t}\,\ell_{b,t}}
-{\max\left(1,\sum_{b,t}M^{label}_{b,t}\right)}
+\frac{\sum_{b,t} M^{\mathrm{label}}_{b,t}\,\ell_{b,t}}
+{\sum_{b,t}M^{\mathrm{label}}_{b,t}}
 ~~~
 
-其中 `M^{label}` 表示真正参与监督的 label mask。用普通 `mean` 时，框架会按照它的 `ignore_index` 语义处理；如果手动做 token 加权或跨 micro-batch 累积，就要自己维护分子和分母，避免全 padding batch 产生除零或把短样本权重放大。
+其中 $M^{\mathrm{label}}$ 表示真正参与监督的 label mask。如果 $N_{\mathrm{valid}}=0$，这个平均没有定义；训练循环应明确跳过该 batch 或报错，不能把它当普通训练步。手动做 token 加权或跨 micro-batch 累积时，要对齐全窗口的损失分子和有效目标分母，避免把短样本权重放大。
 
-回到前面的 A、B 样本，padding 在右侧时，`labels[:, 1:]` 的第二行是 `[22,-100,-100]`，因此这个 batch 的目标数是 `3+1=4`，不是输入的 6 个有效 token。若训练代码的标签已提前右移，或模型 `forward` 内部会 shift labels，就不能再在外部重复 shift。无论 API 把 shift 放在哪一层，都应从一个具体位置核对“输入位置 t 预测标签位置 t+1”，并把 ignore mask 放在实际参与交叉熵的标签张量上。
+这个式子假设没有给 `CrossEntropyLoss` 设置 class weight。若有类别权重，PyTorch 的 mean reduction 会把未忽略目标对应的类别权重之和作为分母；手动累积时要按同一口径累计权重，不能直接用目标 token 数代替。
+
+回到前面的 A、B 样本，padding 在右侧时，`labels[:, 1:]` 的第二行是 `[22,-100,-100]`，因此这个 batch 的目标数是 $3+1=4$，不是输入的 $6$ 个有效 token。若训练代码的标签已提前右移，或模型 `forward` 内部会 shift labels，就不能再在外部重复 shift。无论 API 把 shift 放在哪一层，都应从一个具体位置核对“输入位置 $t$ 预测标签位置 $t+1$”，并把 ignore mask 放在实际参与交叉熵的标签张量上。
 
 ## 4.7 padding 的方向和坑
 
@@ -505,15 +537,7 @@ padding 不只是“补零”，还要注意方向。
 
 如果 batch 中很多样本都很短，单纯 padding 会浪费大量计算。
 
-例如：
-
-```text
-样本 A: 20 tokens
-样本 B: 18 tokens
-样本 C: 22 tokens
-```
-
-如果都 pad 到 22，浪费不大；但如果一个 batch 中长度分布很散，浪费会很明显。
+例如，一个 batch 中三条样本长度分别是 $20$、$18$ 和 $22$ 个 token。如果都 pad 到 $22$，浪费不大；但如果一个 batch 中长度分布很散，浪费会很明显。
 
 packing 的思路是把多个短样本拼接到同一个固定长度序列里，减少 padding 浪费。
 
@@ -641,7 +665,16 @@ def bucket_by_length(samples, bucket_size=4):
 
 长度分桶还会改变随机性结构。一个常见折中是先在较大的窗口内随机打乱，再在窗口内按长度组成 batch，而不是对全数据做完全排序。评估吞吐时，应同时报告有效 token/s、padding ratio 和样本顺序策略；只报告 wall-clock batch/s 可能把更小的有效工作量误认为更快。
 
-用审计 demo 中的六条长度 `[4,2,6,3,5,3]` 手算一次。按原顺序以 3 条组成两批：第一批长度 `[4,2,6]` 需要 `3×6=18` 个槽位，其中 12 个有效，浪费 6 个；第二批 `[3,5,3]` 需要 `3×5=15` 个槽位，其中 11 个有效，浪费 4 个。合计 23 个真实 token 占 33 个槽位，padding waste 是 `(33-23)/33≈0.303`。先按长度排列为 `[2,3,3]` 和 `[4,5,6]` 后，两批共需 `9+18=27` 个槽位，仍有 23 个真实 token，浪费 `(27-23)/27≈0.148`。节省来自更短的 batch 最大长度，不是减少训练目标 token；实际 wall-clock 是否变快仍取决于读取、计算和 kernel 形状。
+用审计 demo 的六条长度 $[4,2,6,3,5,3]$ 手算一次。每批取 $3$ 条时，按原顺序会组成长度 $[4,2,6]$ 和 $[3,5,3]$ 两批；分桶后组成 $[2,3,3]$ 和 $[4,5,6]$：
+
+| 分组方式 | 每批长度 | 总槽位 | 真实 token | padding 槽位 |
+| --- | --- | ---: | ---: | ---: |
+| 原顺序，第 1 批 | $[4,2,6]$ | $3\times6=18$ | $12$ | $6$ |
+| 原顺序，第 2 批 | $[3,5,3]$ | $3\times5=15$ | $11$ | $4$ |
+| 长度分桶，第 1 批 | $[2,3,3]$ | $3\times3=9$ | $8$ | $1$ |
+| 长度分桶，第 2 批 | $[4,5,6]$ | $3\times6=18$ | $15$ | $3$ |
+
+两种分组都处理 $23$ 个真实 token。原顺序占 $33$ 个槽位，padding 比例为 $10/33\approx0.303$；分桶后占 $27$ 个槽位，padding 比例为 $4/27\approx0.148$。节省的是 padding 槽位，不是训练目标 token；实际 wall-clock 是否变快仍取决于读取、计算和 kernel 形状。
 
 ## 4.11 DataLoader 的性能参数
 
@@ -732,9 +765,9 @@ for batch in loader:
 
 如果数据集读取慢，可以通过预取隐藏一部分 IO 延迟；但太大也会增加内存占用。
 
-例如 4 个 worker、`prefetch_factor=2` 时，队列最多预取约 `4×2=8` 个 batch。若每个 collated batch 约 64 MiB，单是这些队列就可能占用约 `8×64=512 MiB`，还未计入 Dataset 副本、解码临时对象、共享内存和主进程当前 batch。这个是容量估算而非精确峰值；实际队列深度和 batch 大小会变化。调参时同时观察 batch 等待时间、内存、有效 token/s 和 GPU 空闲区间。
+例如有 $4$ 个 worker、`prefetch_factor=2` 时，队列最多预取约 $4\times2=8$ 个 batch。若每个 collated batch 约 $64\,\mathrm{MiB}$，单是这些队列就可能占用约 $8\times64=512\,\mathrm{MiB}$，还未计入 Dataset 副本、解码临时对象、共享内存和主进程当前 batch。这个是容量估算而非精确峰值；实际队列深度和 batch 大小会变化。调参时同时观察 batch 等待时间、内存、有效 token/s 和 GPU 空闲区间。
 
-PyTorch 2.15 的 `DataLoader` 还提供 `in_order`。默认 `True` 会按 sampler 顺序返回 batch；`False` 允许先返回先完成的 batch，可能减轻慢 worker 造成的队头阻塞，但不保证提高平均吞吐，还会削弱可复现顺序；当样本类别与读取耗时相关时，先完成的 batch 可能短时偏向某类，造成训练数据分布偏斜。除非测量出队头阻塞且评估过分布风险，不应只为“更快”默认关闭顺序约束；参数与警告见 [PyTorch 2.15 DataLoader API](https://docs.pytorch.org/docs/2.15/data.html#torch.utils.data.DataLoader)。
+PyTorch 2.15 的 `DataLoader` 还提供 `in_order`。在多 worker 模式下，默认 `True` 会按 sampler 顺序返回 batch；`False` 允许先返回先完成的 batch，可能减轻慢 worker 造成的队头阻塞，但不保证提高平均吞吐，还会削弱可复现顺序；当样本类别与读取耗时相关时，先完成的 batch 可能短时偏向某类，造成训练数据分布偏斜。除非测量出队头阻塞且评估过分布风险，不应只为“更快”默认关闭顺序约束；参数与警告见 [PyTorch 2.15 DataLoader API](https://docs.pytorch.org/docs/2.15/data.html#torch.utils.data.DataLoader)。
 
 数据加载性能应通过时间线测量，而不是凭参数名称猜测。至少分别记录：取 batch 的等待时间、CPU collate 时间、CPU 到 device 的拷贝时间和 GPU 计算时间。`pin_memory=True` 只有在实际存在 CPU 到 CUDA 的拷贝且目标后端支持时才可能带来收益；在 CPU 训练、极小 batch 或 collate 已经成为瓶颈的场景，开启它可能只是增加内存压力。`persistent_workers=True` 还要求 `num_workers>0`，否则没有可持久化的 worker。
 
@@ -775,20 +808,20 @@ N_{\mathrm{sampled}}=\left\lceil\frac{N}{R}\right\rceil R,
 N_{\mathrm{pad}}=N_{\mathrm{sampled}}-N
 ~~~
 
-多出来的 `N_pad` 个位置由已有索引补齐，所以全局索引列表可能包含重复样本。设置 `drop_last=True` 时，通常只保留
+多出来的 $N_{\mathrm{pad}}$ 个位置由已有索引补齐，所以全局索引列表可能包含重复样本。设置 `drop_last=True` 时，通常只保留
 
 ~~~math
 N_{\mathrm{sampled}}=\left\lfloor\frac{N}{R}\right\rfloor R
 ~~~
 
-个位置，尾部最多丢弃 `N mod R` 个样本。这里的 `drop_last` 是 `DistributedSampler` 自己的参数，它在 rank 分片前处理数据集尾部。`DataLoader(drop_last=...)` 是另一个参数，在每个 rank 已取得自己的索引序列后，决定是否丢弃不足一个 batch 的尾批；两者可以分别设置，不能把它们的丢弃数量混为一谈。
+个位置，尾部最多丢弃 $N \bmod R$ 个样本。这里的 `drop_last` 是 `DistributedSampler` 自己的参数，它在 rank 分片前处理数据集尾部。`DataLoader(drop_last=...)` 是另一个参数，在每个 rank 已取得自己的索引序列后，决定是否丢弃不足一个 batch 的尾批；两者可以分别设置，不能把它们的丢弃数量混为一谈。
 
 | `drop_last` 所属对象 | 处理阶段 | `False` | `True` |
 | --- | --- | --- | --- |
 | `DistributedSampler` | rank 切分前 | 补索引，使各 rank 样本数相等；可能重复 | 截掉数据集尾部，使总数可被 rank 数整除 |
 | `DataLoader` | 每个 rank 已拿到 sampler 序列后 | 保留不满 batch 的尾批 | 丢弃每个 rank 的不完整尾批 |
 
-用 `N=10`、`R=3`、`shuffle=False` 手算。sampler 默认补齐时，目标总数是 `ceil(10/3)×3=12`，把索引 `0,1` 复制到尾部得到 `[0,1,2,3,4,5,6,7,8,9,0,1]`。按 rank 交错取位后，rank 0 得 `[0,3,6,9]`，rank 1 得 `[1,4,7,0]`，rank 2 得 `[2,5,8,1]`；每 rank 4 条、step 数相同，但有两个重复位置。设置 `DistributedSampler(drop_last=True)` 则只保留 9 条，三个 rank 分别得到 `[0,3,6]`、`[1,4,7]`、`[2,5,8]`，丢弃索引 9。若再设置 `DataLoader(batch_size=2, drop_last=True)`，每 rank 的 3 条又各自少一个尾样本；这是第二次、按 batch 发生的丢弃。
+用数据集大小 $N=10$、rank 数 $R=3$、`shuffle=False` 手算。sampler 默认补齐时，目标总数是 $\lceil 10/3 \rceil\times3=12$，把索引 `0,1` 复制到尾部得到 `[0,1,2,3,4,5,6,7,8,9,0,1]`。按 rank 交错取位后，rank 0 得 `[0,3,6,9]`，rank 1 得 `[1,4,7,0]`，rank 2 得 `[2,5,8,1]`；每个 rank 有 $4$ 条、step 数相同，但全局索引中出现两个重复位置。设置 `DistributedSampler(drop_last=True)` 则只保留 $9$ 条，三个 rank 分别得到 `[0,3,6]`、`[1,4,7]`、`[2,5,8]`，丢弃索引 `9`。若再设置 `DataLoader(batch_size=2, drop_last=True)`，每 rank 的 $3$ 条又各自少一个尾样本；这是第二次、按 batch 发生的丢弃。
 
 对 IterableDataset，不能用 `DistributedSampler`，也不能从 `len(dataloader)` 推出精确覆盖数。每个 worker 是独立的 Dataset 副本，程序必须把 rank 和 worker id 一起映射到全局 shard；此外，多 worker 下 DataLoader 的 `drop_last=True` 会对每个 worker 副本分别丢弃不满 batch 的尾部，累积丢失量可能大于全局最后一个 batch。若 IterableDataset 实现了 `__len__()`，框架给 iterable loader 的长度仍只是基于 `len(dataset)/batch_size` 的估计，多 worker 分片时尤其需要直接记录实际消费的 sample/shard id。
 
@@ -808,77 +841,17 @@ for epoch in range(num_epochs):
 
 ## 4.13 一个完整的数据管线例子
 
-下面把 Dataset、collate_fn 和 DataLoader 串起来。
+把 A、B 两条样本沿着程序的调用顺序走一遍，能看到每个组件负责什么。前文的矩阵给出了最终 batch；这里补上 key、采样和训练循环之间的关系。
 
-```python
-import torch
-from torch.utils.data import Dataset, DataLoader
+| 阶段 | 这个例子里发生什么 | 该阶段负责什么 |
+| --- | --- | --- |
+| Dataset | key `0` 返回样本 A，key `1` 返回样本 B | 读取单条记录；不决定 batch 宽度 |
+| sampler | 顺序读取时产出 `[0,1]`；随机读取时可能产出 `[1,0]` | 决定本轮访问哪些 key 以及访问顺序 |
+| DataLoader 取样 | 按 `batch_size=2` 把两条记录交给 collate | 管理迭代、分批和可选 worker |
+| `collate_fn` | 把 B 的末尾补到长度 4，并生成 mask 与 ignore label | 处理样本之间的字段和长度差异 |
+| 训练循环 | 将 batch 搬到目标 device，调用模型并计算 loss | 执行前向、损失和更新；核对具体模型是否内部 shift labels |
 
-
-class ToyTextDataset(Dataset):
-    def __init__(self, texts, tokenizer):
-        self.texts = texts
-        self.tokenizer = tokenizer
-
-    def __len__(self):
-        return len(self.texts)
-
-    def __getitem__(self, idx):
-        ids = self.tokenizer(self.texts[idx])
-        return {"input_ids": ids, "labels": ids.copy()}
-
-
-def collate_fn(samples):
-    if not samples:
-        raise ValueError("cannot collate an empty sample list")
-    max_len = max(len(s["input_ids"]) for s in samples)
-    input_ids, labels, attention_mask = [], [], []
-
-    for s in samples:
-        ids = s["input_ids"]
-        lab = s["labels"]
-        if not ids:
-            raise ValueError("empty input_ids needs an explicit filtering policy")
-        if len(lab) != len(ids):
-            raise ValueError("labels and input_ids must have the same length")
-        pad_len = max_len - len(ids)
-
-        input_ids.append(ids + [0] * pad_len)
-        labels.append(lab + [-100] * pad_len)
-        attention_mask.append([1] * len(ids) + [0] * pad_len)
-
-    return {
-        "input_ids": torch.tensor(input_ids, dtype=torch.long),
-        "labels": torch.tensor(labels, dtype=torch.long),
-        "attention_mask": torch.tensor(attention_mask, dtype=torch.bool),
-    }
-
-
-texts = ["hello world", "tiny dataset", "pytorch"]
-
-
-def tokenizer(s):
-    return [ord(c) % 100 for c in s][:8]
-
-dataset = ToyTextDataset(texts, tokenizer)
-loader = DataLoader(
-    dataset,
-    batch_size=2,
-    shuffle=True,
-    collate_fn=collate_fn,
-)
-
-for batch in loader:
-    print(batch["input_ids"].shape)
-    print(batch["attention_mask"])
-```
-代码片段，已验证（2026-11-09；Python 3.12.9、PyTorch 2.12.0+cpu，CPU）。
-
-这个例子虽然简单，但结构已经接近真实训练脚本：
-
-1. Dataset 负责单样本读取。
-2. collate_fn 负责 batch 组装和 padding。
-3. DataLoader 负责批量加载和打乱。
+`shuffle=True` 只改变 map-style key 的读取顺序，不会打乱单条 token 序列，也不会替你修正 labels。相同字段和 key 顺序下，collate 应生成符合前文 contract 的结构；接到模型后，再分别检查 attention mask、label shift 和有效目标分母。完整代码审计 demo 会把这组样本扩成六条，用同一数据检查 padding、length bucket 和分布式切分。
 
 ## 4.14 常见 bug 与排查顺序
 
@@ -932,7 +905,7 @@ for batch in loader:
 
 ## 4.15 最小可运行 DataLoader 审计 demo
 
-下面这个 demo 把本章核心点串起来：Dataset 只返回单样本，`collate_fn` 负责 padding、`labels=-100` 和 `attention_mask`，DataLoader 用固定 `generator` 做可复现 shuffle，最后用 `DistributedSampler` 模拟两个 rank 的数据切分。
+下面把 4.1.1 的 A、B 样本扩展为六条变长序列：前两条仍是 `[11,12,13,14]` 和 `[21,22]`，其余四条用于展示长度分桶和 rank 切分。Dataset 只返回单样本，`collate_fn` 负责 padding 与两个 mask；DataLoader 生成 batch，`DistributedSampler` 则在单独的审计步骤中模拟两个 rank。每一项检查都能回到同一批合成数据，不需要另学一套 token 编码例子。
 
 ```python
 import torch
@@ -1103,10 +1076,10 @@ nondivisible_drop_last_indices= [[0, 2], [1, 3]]
 
 这段输出要检查几件事：
 
-1. `input_ids` 是 `[B,T_b]`，本例为 `[3,6]`。
+1. `input_ids` 的 shape 是 $[B,T_b]$，本例为 $[3,6]$。
 2. `attention_mask=0` 的位置，`labels` 必须是 `-100`。
-3. next-token loss 使用 `T_b-1` 个位置，因此 shift 后 shape 是 `[B,T_b-1,V]` 和 `[B,T_b-1]`。
-4. length bucket 把 padding waste 从 `0.303` 降到 `0.148`，说明长度相近的样本放在一起能减少浪费。
+3. next-token loss 使用 $T_b-1$ 个位置，因此 shift 后 shape 是 $[B,T_b-1,V]$ 和 $[B,T_b-1]$。
+4. length bucket 把 padding waste 从 $0.303$ 降到 $0.148$，说明长度相近的样本放在一起能减少浪费。
 5. 两个 rank 的索引无交集，说明这个 toy 场景下没有重复样本。
 
 ## 4.16 从数据异常反推管线问题
@@ -1158,9 +1131,9 @@ nondivisible_drop_last_indices= [[0, 2], [1, 3]]
 6. 写一个简单的 length bucket 函数，比较 bucket 前后 batch 的平均 padding 比例。
 
 7. 实现一个 `IterableDataset`，用 `get_worker_info()` 把整数范围分给多个 worker，验证同一 epoch 内没有重复值；再把 rank 与 worker 合成全局 shard id。
-8. 令 `N=10`、`world_size=3`、`shuffle=False`，逐步写出 `DistributedSampler` 在补齐和 `drop_last=True` 下三个 rank 的索引；再设每 rank `batch_size=2`，解释 DataLoader 的 `drop_last` 还会丢掉什么。
+8. 令 $N=10$、`world_size=3`、`shuffle=False`，逐步写出 `DistributedSampler` 在补齐和 `drop_last=True` 下三个 rank 的索引；再设每 rank `batch_size=2`，解释 DataLoader 的 `drop_last` 还会丢掉什么。
 9. 构造两个有效 token 数差异很大的 micro-batch，比较“每个 batch 的 mean loss 再平均”和“按有效 token 总数归一化”的梯度权重。
-10. 对一个 DataLoader 记录 batch 等待时间、有效 token/s、padding ratio 和 GPU 计算时间；以 4 workers、`prefetch_factor=2`、每批 64 MiB 估算排队 batch 的数据量，再判断瓶颈在读取、collate、搬运还是模型。
+10. 对一个 DataLoader 记录 batch 等待时间、有效 token/s、padding ratio 和 GPU 计算时间；以 $4$ 个 workers、`prefetch_factor=2`、每批约 $64\,\mathrm{MiB}$ 估算排队 batch 的数据量，再判断瓶颈在读取、collate、搬运还是模型。
 11. 把多个样本 packing 到固定长度，设计 document boundary mask，使后一个样本不能看到前一个样本；说明只加入 `eos_id` 为什么不够。
 
 ## 4.19 资料与证据边界
@@ -1174,6 +1147,8 @@ nondivisible_drop_last_indices= [[0, 2], [1, 3]]
 5. [`DistributedSampler`](https://docs.pytorch.org/docs/2.15/data.html#torch.utils.data.distributed.DistributedSampler)
 6. [`get_worker_info`](https://docs.pytorch.org/docs/2.15/data.html#torch.utils.data.get_worker_info)
 7. [PyTorch 2.15 数据加载优化教程](https://docs.pytorch.org/tutorials/intermediate/intermediate_data_loading_tutorial.html)，用于核对 `in_order`、`__getitems__` 和测量边界；其速度数字仅对应教程环境。
+8. [`CrossEntropyLoss` 的 `ignore_index` 与 reduction](https://docs.pytorch.org/docs/2.15/generated/torch.nn.modules.loss.CrossEntropyLoss.html)。
+9. [Transformers GPT-2 labels 接口](https://huggingface.co/docs/transformers/main/model_doc/gpt2)，用于说明模型内部 shift 是具体模型约定；安装版本和实际模型需单独确认。
 
 文档说明的 DataLoader 参数不保证在所有系统上的性能收益。IterableDataset 多 worker 时 `drop_last` 会作用于每个 worker 副本，`len(dataloader)` 只是估算；`in_order=False` 可能损害可复现性并在不平衡数据上造成顺序偏斜。目标数据源上的重复率、吞吐、内存和随机性仍须另测。padding ratio 是教学指标，effective tokens/s 必须明确有效 token 的定义；packing 的跨样本注意力隔离取决于模型和 mask 实现，不由 DataLoader 自动完成。
 

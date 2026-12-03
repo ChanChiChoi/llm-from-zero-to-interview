@@ -19,14 +19,12 @@
 3. SGLang Attention Backend 文档对 attention backend、page size、KV cache dtype、prefill / decode forward 和 prefix cache 完整页命中约束的说明。
 4. 前面第 23 章 vLLM prefix caching 校准过的 full block / parent hash / extra hash / cache salt / LoRA / 多模态隔离口径，用来对比 RadixAttention 和普通 block-hash prefix cache 的边界。
 
-本章讨论 RadixAttention 的教学版机制：token prefix、radix tree、longest prefix match、split、insert、ref count、leaf eviction、page size 与 scheduler cost。它不绑定某个 SGLang 版本的真实类名、源码路径、GPU memory layout、真实 page table、CUDA kernel、HiCache、distributed KV cache、PD 分离、MoE 路由或生产级 eviction 策略。本章 demo 用纯 Python 模拟 radix tree 元数据和 KV token 计数，不读写真实 KV tensor。
-
 参考资料：
 
-1. SGLang 论文：<https://arxiv.org/abs/2312.07104>
-2. SGLang 官方文档首页：<https://docs.sglang.io/index.md>
-3. SGLang Attention Backend：<https://docs.sglang.io/docs/advanced_features/attention_backend.md>
-4. SGLang Runtime 总览相关文档：<https://docs.sglang.io/llms.txt>
+5. SGLang 论文：<https://arxiv.org/abs/2312.07104>
+6. SGLang 官方文档首页：<https://docs.sglang.io/index.md>
+7. SGLang Attention Backend：<https://docs.sglang.io/docs/advanced_features/attention_backend.md>
+8. SGLang Runtime 总览相关文档：<https://docs.sglang.io/llms.txt>
 
 ## 28.1 本章目标
 
@@ -191,7 +189,7 @@ S
 cache[full_prompt] = KV
 ```
 
-那么 `S`、`S+A`、`S+B` 这些中间共享段很难被自然表达。
+那么 $S$、`S+A`、`S+B` 这些中间共享段很难被自然表达。
 
 如果用 block hash，可以复用线性前缀上的 full blocks，但仍然需要额外的数据结构和调度策略来更系统地表达多分支、多层级的共享结构。
 
@@ -553,7 +551,7 @@ root
       -> [question 3 answer 3]
 ```
 
-`P` 越长，RadixAttention 的收益越明显。
+$P$ 越长，RadixAttention 的收益越明显。
 
 这类 workload 的特点是：
 
@@ -590,9 +588,9 @@ root
       -> [sample 4]
 ```
 
-如果没有 cache reuse，`P` 会被 prefill 多次。
+如果没有 cache reuse，$P$ 会被 prefill 多次。
 
-有 RadixAttention 后，`P` 只需要计算一次，后续分支从同一个 KV prefix 开始 decode。
+有 RadixAttention 后，$P$ 只需要计算一次，后续分支从同一个 KV prefix 开始 decode。
 
 这也是 SGLang 论文和博客中强调复杂 prompting workload 的原因：这些 workload 的共享前缀不是偶然现象，而是算法结构本身带来的。
 
@@ -1092,323 +1090,7 @@ RadixAttention 的做法是：请求 tokenize 后，runtime 在 radix tree 中�
 它的主要收益是减少 prefill 计算、降低 TTFT，并提升复杂 LLM program 的吞吐。它特别适合 few-shot、self-consistency、Tree-of-Thought、多轮对话、agent 和共享长文档 RAG 等场景。但它匹配的是 token prefix 完全一致，不是语义相似；如果 prompt 模板不稳定、共享前缀短或瓶颈在 decode，收益就会有限。
 ```
 
-## 28.33 RadixAttention 公式、split / eviction 验收条件和可运行 demo
-
-把第 `i` 个请求的 token 序列记为：
-
-$$
-X_i=(x_{i,1},x_{i,2},\ldots,x_{i,L_i})
-$$
-
-RadixAttention 在树中找到的最长 token prefix 命中长度记为 `H_i`。如果底层 KV cache 以 page / block 为粒度，page size 为 `S`，则 page 对齐后真正可复用的 token 数可以写成：
-
-$$
-H_i^{\mathrm{page}}=S\left\lfloor \frac{H_i}{S}\right\rfloor
-$$
-
-当 page size 为 1 时，`H_i^{\mathrm{page}}=H_i`，也就是 token-level prefix reuse。page size 更大时，只有完整 page 可以进入 prefix cache；这也是为什么短 prompt 或不足一页的 suffix 可能无法被缓存命中。
-
-实际需要 prefill 的 token 数为：
-
-$$
-P_i^{\mathrm{run}}=L_i-H_i^{\mathrm{page}}
-$$
-
-总 saved prefill tokens 为：
-
-$$
-S_{\mathrm{save}}=\sum_i H_i^{\mathrm{page}}
-$$
-
-复用比例为：
-
-$$
-R_{\mathrm{reuse}}=\frac{S_{\mathrm{save}}}{\max(1,\sum_i L_i)}
-$$
-
-如果 radix tree 中每个节点 `v` 关联一段 token segment，节点占用 KV token 数记为 `m_v`，当前缓存 token 数可以写成：
-
-$$
-M_{\mathrm{cache}}=\sum_{v\in \mathcal{T}}m_v
-$$
-
-Eviction 只能选择没有 active request 引用的节点：
-
-$$
-E=\{v\mid \mathrm{ref}_v=0,\ v\ \mathrm{is\ leaf}\}
-$$
-
-教学版 RadixAttention 准入条件可以形式化为：
-
-$$
-G_{\mathrm{radix}}=G_{\mathrm{match}}G_{\mathrm{split}}G_{\mathrm{page}}G_{\mathrm{ref}}G_{\mathrm{evict}}G_{\mathrm{schedule}}G_{\mathrm{metric}}
-$$
-
-其中：
-
-1. `G_{\mathrm{match}}`：能做 longest prefix match，并输出 hit tokens。
-2. `G_{\mathrm{split}}`：新路径在旧边中间分叉时，能 split 出共享中间节点。
-3. `G_{\mathrm{page}}`：能说明 page size / block size 对完整页命中的影响。
-4. `G_{\mathrm{ref}}`：active request 正在用的节点不能被淘汰。
-5. `G_{\mathrm{evict}}`：显存紧张时优先淘汰 ref count 为 0 的叶子节点。
-6. `G_{\mathrm{schedule}}`：scheduler 使用 `P_i^{\mathrm{run}}` 而不是原始 prompt 长度估算 prefill 成本。
-7. `G_{\mathrm{metric}}`：能输出 saved prefill tokens、reuse ratio、split count、cached tokens 和 eviction list。
-
-下面这个 0 依赖 demo 用压缩 radix tree 模拟 4 条请求：第一条长 prompt 建树，第二条和第一条共享 root 后分叉，第三条在第二条边中间分叉并触发 split，第四条沿第一条路径继续变深。随后 demo pin 住第四条路径，执行 leaf LRU eviction，证明 active path 不会被淘汰。
-
-```python
-from dataclasses import dataclass, field
-
-
-@dataclass
-class RadixNode:
-    segment: tuple
-    name: str
-    parent: object = None
-    children: dict = field(default_factory=dict)
-    ref_count: int = 0
-    last_access: int = 0
-    kv_tokens: int = 0
-
-    def is_leaf(self):
-        return not self.children
-
-
-class ToyRadixAttentionCache:
-    def __init__(self, page_size=1, capacity_tokens=18):
-        self.root = RadixNode((), "root")
-        self.page_size = page_size
-        self.capacity_tokens = capacity_tokens
-        self.clock = 0
-        self.split_count = 0
-        self.evicted_nodes = []
-
-    @staticmethod
-    def common_prefix_len(left, right):
-        count = 0
-        limit = min(len(left), len(right))
-        while count < limit and left[count] == right[count]:
-            count += 1
-        return count
-
-    def _touch(self, node):
-        self.clock += 1
-        node.last_access = self.clock
-
-    def _walk(self):
-        stack = list(self.root.children.values())
-        while stack:
-            node = stack.pop()
-            yield node
-            stack.extend(node.children.values())
-
-    def node_count(self):
-        return sum(1 for _ in self._walk())
-
-    def cached_tokens(self):
-        return sum(node.kv_tokens for node in self._walk())
-
-    def lookup(self, tokens):
-        node = self.root
-        pos = 0
-        owner = ""
-        while pos < len(tokens):
-            child = node.children.get(tokens[pos])
-            if child is None:
-                break
-            hit = self.common_prefix_len(tokens[pos:], child.segment)
-            if hit == 0:
-                break
-            pos += hit
-            owner = child.name
-            if hit < len(child.segment):
-                break
-            node = child
-        page_hit = self.page_size * (pos // self.page_size)
-        return pos, page_hit, owner
-
-    def insert(self, tokens, name):
-        node = self.root
-        pos = 0
-        while pos < len(tokens):
-            child = node.children.get(tokens[pos])
-            if child is None:
-                suffix = tokens[pos:]
-                node.children[suffix[0]] = RadixNode(
-                    suffix, name, parent=node, kv_tokens=len(suffix)
-                )
-                self._touch(node.children[suffix[0]])
-                return len(suffix)
-
-            hit = self.common_prefix_len(tokens[pos:], child.segment)
-            if hit == len(child.segment):
-                self._touch(child)
-                node = child
-                pos += hit
-                continue
-
-            self.split_count += 1
-            old_suffix = child.segment[hit:]
-            old_child = RadixNode(
-                old_suffix,
-                child.name + "_tail",
-                parent=child,
-                children=child.children,
-                ref_count=child.ref_count,
-                last_access=child.last_access,
-                kv_tokens=len(old_suffix),
-            )
-            for grandchild in old_child.children.values():
-                grandchild.parent = old_child
-
-            child.segment = child.segment[:hit]
-            child.name = child.name + "_shared"
-            child.children = {old_suffix[0]: old_child}
-            child.ref_count = 0
-            child.kv_tokens = len(child.segment)
-            pos += hit
-
-            if pos == len(tokens):
-                self._touch(child)
-                return 0
-
-            new_suffix = tokens[pos:]
-            new_child = RadixNode(
-                new_suffix, name, parent=child, kv_tokens=len(new_suffix)
-            )
-            child.children[new_suffix[0]] = new_child
-            self._touch(child)
-            self._touch(new_child)
-            return len(new_suffix)
-
-        self._touch(node)
-        return 0
-
-    def pin_path(self, tokens):
-        node = self.root
-        pos = 0
-        pinned = []
-        while pos < len(tokens):
-            child = node.children.get(tokens[pos])
-            if child is None:
-                break
-            hit = self.common_prefix_len(tokens[pos:], child.segment)
-            if hit != len(child.segment):
-                break
-            child.ref_count += 1
-            pinned.append(child.name)
-            pos += hit
-            node = child
-        return pinned
-
-    def evict_until_fit(self):
-        while self.cached_tokens() > self.capacity_tokens:
-            leaves = [
-                node for node in self._walk()
-                if node.is_leaf() and node.ref_count == 0
-            ]
-            if not leaves:
-                break
-            victim = min(leaves, key=lambda node: node.last_access)
-            del victim.parent.children[victim.segment[0]]
-            self.evicted_nodes.append(victim.name)
-        return list(self.evicted_nodes)
-
-
-ROOT = tuple(f"root_{i}" for i in range(8))
-A = ("clause_a", "risk", "draft", "tail")
-B = ("clause_b", "risk", "draft", "tail")
-C = ("clause_b", "risk", "law", "tail")
-D = ("deep", "followup", "json", "tail")
-
-requests = [
-    ("prompt_a", ROOT + A),
-    ("prompt_b", ROOT + B),
-    ("prompt_c", ROOT + C),
-    ("prompt_d", ROOT + A + D),
-]
-
-cache = ToyRadixAttentionCache(page_size=1, capacity_tokens=18)
-rows = []
-for name, tokens in requests:
-    token_hit, page_hit, owner = cache.lookup(tokens)
-    new_tokens = cache.insert(tokens, name)
-    rows.append(
-        {
-            "name": name,
-            "input_tokens": len(tokens),
-            "token_hit": token_hit,
-            "page_hit": page_hit,
-            "hit_owner": owner,
-            "run_prefill_tokens": len(tokens) - page_hit,
-            "new_cached_tokens": new_tokens,
-        }
-    )
-
-pinned_nodes = cache.pin_path(ROOT + A + D)
-before_evict = {
-    "node_count": cache.node_count(),
-    "cached_tokens": cache.cached_tokens(),
-    "split_count": cache.split_count,
-}
-evicted = cache.evict_until_fit()
-after_evict = {
-    "node_count": cache.node_count(),
-    "cached_tokens": cache.cached_tokens(),
-    "evicted_nodes": evicted,
-}
-
-naive_prefill = sum(row["input_tokens"] for row in rows)
-radix_prefill = sum(row["run_prefill_tokens"] for row in rows)
-saved_prefill = naive_prefill - radix_prefill
-page_examples = {
-    "page_size": 4,
-    "three_tokens_cacheable": 4 * (3 // 4),
-    "nine_tokens_cacheable": 4 * (9 // 4),
-    "ten_token_hit_reusable": 4 * (10 // 4),
-}
-summary = {
-    "naive_prefill_tokens": naive_prefill,
-    "radix_prefill_tokens": radix_prefill,
-    "saved_prefill_tokens": saved_prefill,
-    "reuse_ratio": round(saved_prefill / max(1, naive_prefill), 3),
-    "before_evict": before_evict,
-    "after_evict": after_evict,
-    "pinned_nodes": pinned_nodes,
-    "page_examples": page_examples,
-}
-gates = {
-    "longest_prefix_match": rows[2]["token_hit"] == 10,
-    "split_visible": before_evict["split_count"] == 2,
-    "page_boundary_checked": page_examples["ten_token_hit_reusable"] == 8,
-    "ref_count_blocks_active_path": "prompt_d" not in evicted,
-    "leaf_eviction_visible": evicted == ["prompt_b_tail", "prompt_c"],
-    "scheduler_uses_suffix_cost": rows[3]["run_prefill_tokens"] == 4,
-    "metrics_ready": summary["reuse_ratio"] > 0.5,
-}
-gates["radix_attention_gate"] = all(gates.values())
-
-print("radix_attention_rows=", rows)
-print("radix_attention_summary=", summary)
-print("radix_attention_gates=", gates)
-```
-
-这段 demo 应该输出：
-
-```text
-radix_attention_summary= {'naive_prefill_tokens': 52, 'radix_prefill_tokens': 22, 'saved_prefill_tokens': 30, 'reuse_ratio': 0.577, 'before_evict': {'node_count': 6, 'cached_tokens': 22, 'split_count': 2}, 'after_evict': {'node_count': 4, 'cached_tokens': 18, 'evicted_nodes': ['prompt_b_tail', 'prompt_c']}, 'pinned_nodes': ['prompt_a_shared', 'prompt_a_tail', 'prompt_d'], 'page_examples': {'page_size': 4, 'three_tokens_cacheable': 0, 'nine_tokens_cacheable': 8, 'ten_token_hit_reusable': 8}}
-radix_attention_gates= {'longest_prefix_match': True, 'split_visible': True, 'page_boundary_checked': True, 'ref_count_blocks_active_path': True, 'leaf_eviction_visible': True, 'scheduler_uses_suffix_cost': True, 'metrics_ready': True, 'radix_attention_gate': True}
-```
-
-读这段代码时要注意：
-
-1. `prompt_c` 的 `token_hit=10` 说明 radix tree 能在边中间发现共享 prefix，并通过 split 把中间共享段变成节点。
-2. `radix_prefill_tokens=22` 而不是 `52`，说明 scheduler 应该按未命中的 suffix 估算 prefill 成本。
-3. `page_examples` 说明 page size 为 4 时，3 个 token 不足一页不能作为完整 page 命中，10 个 token 的命中也只能按 8 个完整 page tokens 复用。
-4. `prompt_d` 被 pin 后没有被 eviction，说明 ref count 是正确性边界，不是性能优化选项。
-5. eviction 只删掉 ref count 为 0 的叶子，避免破坏共享内部节点和 active path。
-
-## 28.34 小练习
+## 28.33 小练习
 
 1. 给定三条 token 序列 `[A B C D]`、`[A B E F]`、`[A B E G]`，画出 trie 和 radix tree。
 2. 解释 RadixAttention 为什么需要 split 节点。
@@ -1418,7 +1100,7 @@ radix_attention_gates= {'longest_prefix_match': True, 'split_visible': True, 'pa
 6. 列出会导致 token prefix 无法命中的 5 个工程原因。
 7. 设计一个 RadixAttention dashboard，至少包含 hit length、saved tokens、eviction 和 TTFT。
 
-## 28.35 本章总结
+## 28.34 本章总结
 
 RadixAttention 的核心不是改变 Transformer attention 的计算公式，而是在 serving runtime 中自动管理 prefix sharing。
 

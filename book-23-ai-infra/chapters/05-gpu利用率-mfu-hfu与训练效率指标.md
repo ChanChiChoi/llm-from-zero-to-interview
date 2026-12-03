@@ -1,761 +1,199 @@
 # 第 5 章 GPU 利用率、MFU、HFU 与训练效率指标
 
-前面我们讲了 GPU、显存、HBM、PCIe、NVLink 和 NVSwitch。接下来要回答一个非常工程化的问题：怎么判断一套训练系统跑得好不好？
+训练平台要回答的不只是“GPU 忙不忙”，还要知道训练是否按预期推进、硬件活动是否转化成有效模型计算、停顿发生在哪里，以及不同规模下的吞吐变化是否值得付出更多资源。单项指标只能回答其中一个问题，必须和工作负载、统计窗口、模型质量一起解释。
 
-很多人第一反应是看 GPU 利用率。GPU 利用率当然重要，但它不是唯一指标，也不是最准确的训练效率指标。大模型训练里还经常讨论 MFU、HFU、tokens/s、step time、吞吐、扩展效率、通信占比和 I/O 占比。
+## 5.0 本章范围与资料
 
-先记住一句话：
+本章讨论训练效率的测量口径，不设通用 MFU 目标或 GPU 利用率门槛。GPU 利用率、显存活动、SM 活动、MFU、HFU 和 wall-clock goodput 不是同一个量；监控字段会随硬件、驱动、工具版本、采样窗口和统计层级变化。
 
-> GPU 利用率告诉你 GPU 忙不忙，MFU/HFU 更接近告诉你模型训练到底用了多少理论算力，训练效率要结合吞吐、通信、I/O、显存和稳定性一起看。
+[NVIDIA NVML](https://docs.nvidia.com/deploy/nvml-api/620/api/structnvmlUtilization__t.html)定义了该工具 GPU 与 memory utilization 字段的采样含义；[NVIDIA DCGM](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html)列出 SM、Tensor Core、设备内存、NVLink 与 PCIe 等不同 profiling 指标。[PaLM 论文](https://www.jmlr.org/beta/papers/v24/22-1144.html)给出 MFU 定义，并解释 HFU 的局限；[PyTorch Profiler](https://docs.pytorch.org/tutorials/recipes/recipes/profiler_recipe)和 [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)展示如何观察 CPU、GPU、kernel 与系统活动。以上是特定工具或论文的口径，实际报告应标明版本和测量方法。
 
-## 5.0 本讲范围与资料
+## 5.1 先区分训练结果、有效计算与设备活动
 
-本章讨论训练效率指标的稳定工程口径，不把某个监控面板字段、某个 GPU 型号、某个 profiler 的事件名或某篇论文里的具体数值写成通用标准。
+| 问题 | 可观察的量 | 它不能单独证明什么 |
+| --- | --- | --- |
+| 训练是否有进展且结果正确？ | 有效训练 token、loss/验证指标、跳过的 optimizer step、训练稳定性 | GPU 忙不代表 loss 正常或模型确实在学习 |
+| 训练每单位时间推进多快？ | tokens/s、每小时或每天处理的有效 token、完整训练时间 | 吞吐数字不说明模型质量、token 口径或资源成本 |
+| 计算有多少对应模型需要的运算？ | MFU 及其 FLOPs/token 和硬件峰值来源 | MFU 不是 GPU 硬件计数器，也不是训练质量指标 |
+| 设备当前在做什么？ | GPU/kernel 活动、SM/Tensor Core 活动、显存读写、PCIe/NVLink 流量 | 设备活动不能直接指出等待原因或端到端瓶颈 |
+| 多卡扩展是否合算？ | strong/weak scaling 效率、rank 时间分布、通信关键路径 | 单卡和多卡吞吐只有在工作量和配置口径明确时才可比较 |
 
-本章参考资料按官方和论文公开材料校准：NVIDIA DCGM / Nsight Systems 代表了 GPU 利用率、显存、SM、带宽、kernel timeline 和系统级 trace 的常见观测入口；PyTorch profiler 代表了框架层 CPU / CUDA activity、算子耗时、shape、memory 和 trace 的观测入口；Megatron-LM 和 PaLM 等大模型训练论文常用 MFU / FLOPs utilization 说明大规模训练有效算力利用情况；前文带宽瓶颈章节已经说明 GPU utilization 需要和 HBM、PCIe、NVLink / NVSwitch、网络、存储和 checkpoint 一起解释。
+分析时先声明要回答哪一行的问题，再选相应指标。把所有数字合成一个“训练效率分数”会丢失指标之间的差异，也容易让人误把设备活动当成训练进展。
 
-因此，本章聚焦四类稳定结论：
+## 5.2 GPU 利用率具体测量什么
 
-1. GPU utilization 是入口指标，不能单独证明训练效率高。
-2. tokens/s、step time 和 loss 曲线是端到端训练是否快且正确的基础证据。
-3. MFU / HFU 需要明确 FLOPs 估算口径、硬件峰值口径和统计窗口。
-4. 训练效率排查必须同时看通信、I/O、checkpoint、rank skew、padding、重计算、kernel 和扩展效率。
+以 NVIDIA NVML 为例，GPU utilization 表示采样周期中有一个或多个 kernel 在 GPU 上执行的时间比例。NVML 说明采样周期会依产品在约 1/6 秒到 1 秒之间变化。[NVML API Reference](https://docs.nvidia.com/deploy/nvml-api/620/api/structnvmlUtilization__t.html)
 
-## 5.1 为什么只看 GPU 利用率不够
+这个百分比不能解释为 SM 或 Tensor Core 达到了同等比例的计算能力。一个 kernel 可能只使用部分计算单元，或以较低效率运行；采样窗口也可能把短时空档平均掉。因此，较高的 GPU utilization 说明采样窗口内有 kernel 在执行，不等于这些 kernel 快、有效或接近硬件峰值。
 
-GPU 利用率通常表示一段时间内 GPU 是否有 kernel 在运行。
+还要区分以下几个常被混为一谈的字段：
 
-例如你看到：
+| 指标 | 典型含义 | 容易产生的误读 |
+| --- | --- | --- |
+| GPU utilization | 采样周期内至少一个 kernel 执行的时间比例 | 把它当成 SM/计算吞吐达到峰值的比例 |
+| Memory utilization（NVML） | 采样周期内设备全局内存发生读写的时间比例 | 把它当成已使用显存容量比例 |
+| Memory used / framebuffer used | 当前已分配或占用的设备内存容量 | 把容量占用当成显存带宽利用率 |
+| SM / Tensor activity（DCGM） | 指定时间窗口内相关计算管线的活动计数或比例 | 不注明管线、设备和统计窗口就横向比较百分比 |
+| Device memory bandwidth activity（DCGM） | 设备内存读写活动的 profiling 指标 | 仅凭该值就推断 kernel 的端到端性能 |
 
-```text
-GPU Utilization: 95%
-```
+DCGM 将 SM 活动、Tensor Core 活动和 DRAM 活动分别列出，且说明这些值是某段时间内的平均量。[DCGM Feature Overview](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html) 因而，“GPU 利用率 90%”只是一条线索。要了解设备在忙什么，需对照具体活动指标和时间线。
 
-这说明 GPU 大部分时间都在执行任务。但这不等于训练效率一定高。
+## 5.3 tokens/s、step time 与 wall-clock goodput
 
-原因有几个：
-
-1. GPU 忙，不代表算子高效。
-2. 可能运行的是低效 kernel。
-3. 可能计算单元忙，但显存带宽成为瓶颈。
-4. 可能有大量小 kernel，调度开销很大。
-5. 可能通信和计算没有充分重叠。
-6. 可能 batch 太小，吞吐仍然低。
-7. 可能有些 rank 很慢，整体被 straggler 拖住。
-
-反过来，GPU 利用率低也不一定是模型代码错了，可能是数据加载、checkpoint、网络通信或调度问题。
-
-所以 GPU 利用率是入口指标，不是结论。
-
-## 5.2 常见训练效率指标
-
-大模型训练常见指标包括：
-
-1. GPU utilization：GPU 忙碌程度。
-2. memory utilization：显存占用比例。
-3. memory bandwidth utilization：显存带宽利用情况。
-4. step time：每个训练 step 耗时。
-5. tokens/s：每秒处理 token 数。
-6. samples/s：每秒处理样本数。
-7. TFLOPS/GPU：每张 GPU 实际计算吞吐。
-8. MFU：Model FLOPs Utilization。
-9. HFU：Hardware FLOPs Utilization。
-10. scaling efficiency：多卡扩展效率。
-11. communication overhead：通信占比。
-12. dataloader time：数据加载耗时。
-13. checkpoint time：checkpoint 保存耗时。
-
-这些指标要结合起来看。
-
-例如：
-
-1. GPU utilization 高，但 tokens/s 低，可能是 kernel 低效或 batch 太小。
-2. tokens/s 高，但 loss 异常，说明快但可能不对。
-3. MFU 低，但 GPU utilization 高，可能是大量非有效模型计算。
-4. step time 抖动大，可能是 I/O、网络或集群干扰。
-
-## 5.3 tokens/s 和 samples/s
-
-在大模型训练中，tokens/s 通常比 samples/s 更有意义。
-
-因为不同样本长度可能差异很大。一个样本可以是 100 token，也可以是 4096 token。
-
-tokens/s 表示每秒处理多少 token。
-
-常见口径：
-
-```text
-global_tokens_per_second = global_batch_size * sequence_length / step_time
-```
-
-如果使用 packed sequence 或动态长度，计算会更复杂，需要按实际 token 数统计。
-
-samples/s 表示每秒处理多少样本。
-
-它适合样本长度相对稳定的任务，但在 LLM 训练中不如 tokens/s 稳定。
-
-面试里可以说：
-
-```text
-LLM 训练通常更关注 tokens/s，因为模型计算量主要和 token 数、序列长度、模型大小有关，samples/s 容易被样本长度差异误导。
-```
-
-## 5.4 step time
-
-step time 是一个训练 step 的耗时。
-
-一个 step 通常包括：
-
-1. 数据读取和预处理。
-2. CPU 到 GPU 数据拷贝。
-3. forward。
-4. loss 计算。
-5. backward。
-6. 梯度同步。
-7. optimizer step。
-8. 日志记录。
-9. checkpoint 或 eval，如果该 step 触发。
-
-分析 step time 时，不能只看总时间，要拆分。
-
-例如：
-
-```text
-step_time = dataloader + h2d_copy + forward + backward + communication + optimizer + logging + checkpoint
-```
-
-如果总 step time 是 2 秒，其中通信 0.8 秒，说明通信是大头。如果 dataloader 0.6 秒，说明数据供给可能拖慢训练。
-
-## 5.5 MFU 是什么
-
-MFU 是 Model FLOPs Utilization，模型 FLOPs 利用率。
-
-它想回答：模型训练实际完成的有效计算，占硬件理论峰值算力的比例是多少。
-
-粗略公式：
-
-```text
-MFU = actual_model_flops_per_second / theoretical_peak_flops
-```
-
-其中 actual_model_flops_per_second 通常根据模型结构、参数量、token 数和 step time 估算。
-
-MFU 越高，说明模型有效计算越接近硬件理论上限。
-
-MFU 的价值：
-
-1. 比 GPU utilization 更接近有效训练计算。
-2. 可以比较不同训练配置的效率。
-3. 可以判断硬件是否被模型计算充分利用。
-4. 可以帮助定位瓶颈是否在通信、I/O 或 kernel。
-
-但 MFU 也不是绝对准确，因为 FLOPs 估算依赖模型结构和统计口径。
-
-## 5.6 HFU 是什么
-
-HFU 是 Hardware FLOPs Utilization，硬件 FLOPs 利用率。
-
-它更关注硬件实际执行了多少 FLOPs，占理论峰值的比例。
-
-可以粗略理解：
-
-```text
-HFU = hardware_executed_flops_per_second / theoretical_peak_flops
-```
-
-MFU 和 HFU 的区别在于：
-
-1. MFU 更关注模型有效计算。
-2. HFU 更关注硬件实际执行计算。
-3. HFU 可能包含一些对模型训练不直接有用的额外计算。
-4. MFU 更适合衡量训练算法和系统整体效率。
-
-如果 HFU 高但 MFU 低，可能说明硬件在忙，但有很多开销不转化为有效模型训练。
-
-例如：
-
-1. 重计算过多。
-2. padding 太多。
-3. 低效 kernel。
-4. 不必要的数据格式转换。
-5. 额外同步和通信导致有效计算比例低。
-
-## 5.7 MFU 和 GPU 利用率的区别
-
-GPU utilization 回答：GPU 有没有在干活？
-
-MFU 回答：GPU 干的活里，有多少是有效模型计算，而且接近理论峰值多少？
-
-举个例子：
-
-```text
-场景 A：GPU 利用率 95%，MFU 25%。
-场景 B：GPU 利用率 90%，MFU 45%。
-```
-
-场景 B 可能更好，因为它把更多硬件能力转化成了有效模型计算。
-
-GPU 利用率高但 MFU 低的常见原因：
-
-1. 小 kernel 太多。
-2. kernel fusion 不充分。
-3. padding 浪费严重。
-4. 通信等待多。
-5. activation recompute 过多。
-6. batch 或 sequence 配置不合适。
-7. attention kernel 不高效。
-
-## 5.8 扩展效率 Scaling Efficiency
-
-扩展效率衡量多卡训练是否真的带来接近线性的加速。
-
-假设单卡 tokens/s 是 1000，8 卡理想情况应该是 8000 tokens/s。
-
-如果实际只有 5600 tokens/s，那么扩展效率是：
-
-```text
-scaling_efficiency = actual_throughput / ideal_throughput
-                   = 5600 / 8000
-                   = 70%
-```
-
-扩展效率下降的常见原因：
-
-1. 梯度同步成本增加。
-2. 张量并行通信成本高。
-3. pipeline bubble。
-4. 数据加载跟不上。
-5. 网络拥塞。
-6. 拓扑不合理。
-7. rank 间负载不均。
-8. checkpoint 同步阻塞。
-
-多卡训练不是卡越多越快。超过一定规模后，如果通信和调度没有优化，收益会递减。
-
-## 5.9 通信占比
-
-分布式训练中，通信占比非常关键。
-
-常见通信包括：
-
-1. 数据并行 AllReduce。
-2. FSDP / ZeRO 的 AllGather 和 ReduceScatter。
-3. 张量并行的 AllReduce / AllGather。
-4. pipeline 并行的 activation 传输。
-5. 参数广播。
-
-通信占比可以这样理解：
-
-```text
-communication_ratio = communication_time / step_time
-```
-
-如果通信占比很高，优化方向可能是：
-
-1. 调整并行策略。
-2. 增大计算粒度。
-3. 通信计算重叠。
-4. 拓扑感知分组。
-5. 减少跨机通信。
-6. 优化 NCCL 配置。
-
-面试中要强调：分布式训练性能很大程度取决于通信效率，而不是单卡算力。
-
-## 5.10 数据加载和 I/O 指标
-
-训练慢也可能是数据供给慢。
-
-需要关注：
-
-1. dataloader time。
-2. CPU preprocessing time。
-3. storage read throughput。
-4. cache hit rate。
-5. CPU 到 GPU 拷贝时间。
-6. batch 组装耗时。
-7. tokenizer 或解码耗时。
-
-如果 dataloader 慢，可能出现：
-
-1. GPU 利用率周期性下降。
-2. step time 抖动。
-3. CPU 使用率高。
-4. 存储吞吐打满。
-5. 某些 worker 成为瓶颈。
-
-常见优化：
-
-1. 预处理离线化。
-2. 数据分片。
-3. 本地缓存。
-4. 提高 dataloader worker 数。
-5. 使用 streaming dataset。
-6. 减少训练时动态解析。
-7. 使用 pinned memory 和异步拷贝。
-
-## 5.11 Checkpoint 对效率的影响
-
-Checkpoint 是训练可靠性的保障，但也会影响效率。
-
-如果每隔一段时间保存 checkpoint，可能出现：
-
-1. step time 周期性尖刺。
-2. GPU 等待 I/O。
-3. 存储带宽被打满。
-4. 多个训练任务同时保存，造成拥塞。
-5. checkpoint 文件过多，管理成本上升。
-
-常见指标：
-
-1. checkpoint save time。
-2. checkpoint load time。
-3. checkpoint size。
-4. checkpoint frequency。
-5. checkpoint failure rate。
-6. storage write throughput。
-
-优化方向：
-
-1. 异步 checkpoint。
-2. 分片 checkpoint。
-3. 降低保存频率。
-4. 只保留关键版本。
-5. 使用更高吞吐存储。
-6. 避免全量任务同时保存。
-
-## 5.12 训练效率分析方法
-
-分析训练效率，可以按这个顺序：
-
-1. 看端到端吞吐：tokens/s、step time。
-2. 看 GPU 利用率和显存占用。
-3. 看 MFU / HFU。
-4. 看 step time 分解。
-5. 看通信占比。
-6. 看数据加载和 I/O。
-7. 看 checkpoint 影响。
-8. 看 rank 间差异。
-9. 看扩展效率。
-10. 看 loss 是否正常。
-
-为什么最后还要看 loss？
-
-因为训练快但训练错没有意义。
-
-例如混合精度配置错误可能让训练速度很快，但 loss 不稳定。数据 pipeline 有 bug 也可能让吞吐很好，但模型学不到东西。
-
-## 5.13 常见诊断场景
-
-### 5.13.1 GPU 利用率低
-
-可能原因：
-
-1. 数据加载慢。
-2. CPU 预处理慢。
-3. CPU 到 GPU 拷贝慢。
-4. batch 太小。
-5. checkpoint 阻塞。
-6. 通信等待。
-7. rank 间负载不均。
-8. 调度系统导致资源干扰。
-
-### 5.13.2 GPU 利用率高但 MFU 低
-
-可能原因：
-
-1. kernel 低效。
-2. 小算子太多。
-3. padding 浪费。
-4. attention 实现低效。
-5. 重计算开销过高。
-6. 数据类型转换过多。
-7. 计算不是主要瓶颈。
-
-### 5.13.3 单卡快，多卡慢
-
-可能原因：
-
-1. 通信占比高。
-2. 网络带宽不足。
-3. 拓扑不合理。
-4. 并行策略不合适。
-5. NCCL 配置问题。
-6. 某些 rank 数据加载慢。
-7. checkpoint 或日志同步阻塞。
-
-### 5.13.4 step time 抖动大
-
-可能原因：
-
-1. 数据读取不稳定。
-2. 共享存储抖动。
-3. 网络拥塞。
-4. 周期性 checkpoint。
-5. 其他任务资源干扰。
-6. 动态 padding 导致 batch 计算量变化。
-7. 垃圾回收或日志写入阻塞。
-
-## 5.14 一个训练效率面板应该有什么
-
-成熟训练平台应该提供训练效率面板。
-
-至少包含：
-
-1. loss 曲线。
-2. learning rate 曲线。
-3. tokens/s。
-4. step time。
-5. GPU utilization。
-6. 显存占用。
-7. 显存带宽利用。
-8. MFU / HFU。
-9. 通信时间。
-10. dataloader time。
-11. checkpoint time。
-12. rank 间 step time 分布。
-13. 网络吞吐。
-14. 存储吞吐。
-15. 错误和重试事件。
-
-如果面板只有 loss 和 GPU utilization，定位问题会非常困难。
-
-## 5.15 面试中如何回答训练效率问题
-
-如果面试官问：
-
-```text
-一个大模型训练任务 GPU 利用率只有 40%，你怎么排查？
-```
-
-可以这样答：
-
-```text
-我不会只看 GPU utilization 一个指标，会先看 step time 分解和 tokens/s。
-
-第一步看数据加载是否慢，包括 dataloader time、CPU 预处理、存储读取和 CPU 到 GPU 拷贝。
-
-第二步看通信是否慢，包括 NCCL 时间、AllReduce/AllGather 占比、rank 间 step time 差异和网络带宽。
-
-第三步看显存和 kernel，包括 batch 是否太小、padding 是否严重、attention kernel 是否高效、是否有大量小 kernel。
-
-第四步看 checkpoint、日志和评估是否周期性阻塞。
-
-最后结合 MFU/HFU、扩展效率和 loss 曲线判断是系统瓶颈、配置问题还是模型训练本身的问题。
-```
-
-如果面试官问：
-
-```text
-GPU 利用率 95%，是否说明训练效率很好？
-```
-
-可以回答：
-
-```text
-不一定。GPU utilization 只说明 GPU 大部分时间有 kernel 在跑，不代表这些计算都是有效模型计算。还要看 tokens/s、MFU、HFU、step time、通信占比、I/O、padding 浪费和 loss 是否正常。GPU 利用率高但 MFU 低，可能说明硬件忙于低效 kernel、重计算、padding 或其他开销。
-```
-
-## 5.16 训练效率审计指标与最小 demo
-
-训练效率题不能只说“GPU 利用率 95%”。你需要能把吞吐、FLOPs、step time、通信、I/O、checkpoint、rank skew 和 loss 正确性放进同一个审计表。
-
-先定义一个训练效率审计样本：
+对一个明确的测量窗口，训练吞吐可写成：
 
 ```math
-e_i=(u_i,t_i,f_i,h_i,c_i,d_i,r_i,p_i,l_i,z_i)
+Q_{\mathrm{tokens}}=\frac{N_{\mathrm{valid}}}{T_{\mathrm{wall}}}
 ```
 
-其中，`u_i` 是 GPU / memory / bandwidth utilization，`t_i` 是 tokens/s、samples/s 和 step time，`f_i` 是模型 FLOPs 估算，`h_i` 是硬件峰值和实际执行 FLOPs，`c_i` 是通信时间和通信量，`d_i` 是 dataloader、存储、H2D 和 checkpoint I/O，`r_i` 是 rank 间差异，`p_i` 是 padding、重计算和 kernel 效率，`l_i` 是 loss / grad / numerics 正确性，`z_i` 是风险标签。
+其中，$N_{\mathrm{valid}}$ 是该窗口实际参与训练目标的 token 数，$T_{\mathrm{wall}}$ 是同一边界内的墙钟时间。报告时需注明统计的是全局还是单卡吞吐、是否扣除 padding token、是否包括 warmup、数据等待、评估和 checkpoint。部分系统统计被执行的 token 位置，另一些按非 padding token 统计；没有 token 口径的 tokens/s 不适合直接比较。
 
-端到端吞吐可以写成：
+step time 可用指定窗口的墙钟耗时除以完成的训练步数估算，但要说明窗口从何时开始、何时结束、是否包含启动和同步。数据预取、通信计算重叠、异步 checkpoint 等会让不同阶段同时发生，组件耗时不能不加区分地相加：
+
+```mermaid
+sequenceDiagram
+    participant H as 主机
+    participant G as GPU
+    participant C as 通信
+    participant S as 存储
+    par 数据预取
+        H->>H: 准备下一批数据
+    and GPU 计算
+        G->>G: 前向与反向计算
+    and 梯度通信
+        G->>C: 交换梯度或分片
+    end
+    par 后台保存
+        G->>S: checkpoint 异步写出
+    and 后续训练
+        G->>G: 继续执行后续计算
+    end
+```
+
+图只表示时间阶段可能重叠，不是特定任务的实测结果。要找端到端耗时，应测量完整训练窗口；要找停顿位置，则在 profiler 时间线上找关键路径和等待区间。不能把每个 rank、每个 stream 或后台任务的 duration 简单求和，因为它们可能并行。
+
+还可以把 step 内效率和整段作业的有效进展分开。若 $Q_{\mathrm{active}}$ 是训练正在推进时测得的吞吐，且 $g$ 是 wall-clock 中实际用于推进训练的比例，可粗略写成：
 
 ```math
-Q_{\mathrm{tok}}=\frac{B_{\mathrm{global}}S_{\mathrm{eff}}}{T_{\mathrm{step}}}
+Q_{\mathrm{wall}} \approx g \times Q_{\mathrm{active}}
 ```
 
-其中，`B_global` 是 global batch size，`S_eff` 是每个样本实际参与训练的有效 token 数，`T_step` 是 step time。如果使用 packing 或动态长度，`B_global S_eff` 应替换成真实非 padding token 数。
+课程资料常把 $g$ 称为 goodput，用来表示数据等待、checkpoint、评估、失败重启或调度等对墙钟时间的影响。[UC Berkeley Scalable AI Fall 2026](https://scalable-ai.eecs.berkeley.edu/F2026/assets/lecture_slides/lecture8.pdf)采用了这类分解。各系统需明确“训练推进时间”的边界；如果 tokens/s 已按包含这些停顿的完整墙钟窗口计算，就不要再乘一次 goodput。
 
-step time 分解可以写成：
+## 5.4 MFU：估算模型有效 FLOPs 相对硬件峰值
+
+MFU（Model FLOPs Utilization）衡量实测 token 吞吐对应的模型有效 FLOPs，相对于同一组加速器理论峰值 FLOPs 的比例。对于集群级吞吐，可写成：
 
 ```math
-T_{\mathrm{step}}=T_{\mathrm{data}}+T_{\mathrm{h2d}}+T_{\mathrm{fwd}}+T_{\mathrm{bwd}}+T_{\mathrm{comm}}+T_{\mathrm{opt}}+T_{\mathrm{ckpt}}+T_{\mathrm{misc}}
+\mathrm{MFU} =
+\frac{Q_{\mathrm{tokens}}\times F_{\mathrm{model/token}}}
+{G\times P_{\mathrm{peak}}}
 ```
 
-MFU 可以写成：
+- $Q_{\mathrm{tokens}}$：明确窗口内的全局训练 token/s。
+- $F_{\mathrm{model/token}}$：模型完成一个有效 token 的前向与反向所需 FLOPs 估算。
+- $G$：参与统计的加速器数量。
+- $P_{\mathrm{peak}}$：每个加速器在所选精度和计算路径下的峰值 FLOPs/s。
+
+PaLM 论文对 dense decoder-only Transformer 给出约 $6N$ matmul FLOPs/token 的简化估算，其中 $N$ 是参数量；论文也说明可以增加随层数、头数、head dimension 和序列长度变化的 self-attention FLOPs 项。[PaLM Appendix B](https://www.jmlr.org/beta/papers/v24/22-1144.html) 因此 $6N$ 是量级近似，不是所有 Transformer、MoE、稀疏或多模态模型的精确公式。应说明模型结构、attention 是否计入、有效 token 如何计数、是否排除重计算，以及峰值规格对应的 precision 和 operation type。
+
+MFU 是由公式和吞吐估算出来的指标，不是“GPU 上直接读到的 FLOPs 百分比”。如果 FLOPs/token、dtype 峰值、GPU 数或时间窗口不一致，结果就不可比。MFU 高不证明 loss 正常；MFU 低也不能单独指出原因。检查异常值时先核对单位、token 计数、模型 FLOPs 和峰值来源，而不是套用统一门槛。
+
+## 5.5 HFU：术语、估算方式与可比性限制
+
+HFU（Hardware FLOPs Utilization）在一些论文里表示硬件实际执行的 FLOPs 相对理论峰值的比例。若采用这种约定，可写作：
 
 ```math
-U_{\mathrm{mfu}}=\frac{F_{\mathrm{model}}/T_{\mathrm{step}}}{N_{\mathrm{gpu}}F_{\mathrm{peak}}}
+\mathrm{HFU} =
+\frac{Q_{\mathrm{tokens}}\times F_{\mathrm{executed/token}}}
+{G\times P_{\mathrm{peak}}}
 ```
 
-其中，`F_model` 是一个 step 的模型有效 FLOPs，`N_gpu` 是 GPU 数量，`F_peak` 是单 GPU 理论峰值 FLOPs/s。粗略 decoder-only 训练估算常用 `F_model \approx 6NT`，其中 `N` 是参数量，`T` 是 step 内有效 token 数。这个估算适合快速量级判断，不应替代 profiler 和模型结构级 FLOPs 统计。
+此处 $F_{\mathrm{executed/token}}$ 可能包含 activation rematerialization（为节省显存而重算前向激活）等实现额外运算。它可以通过解析估算或硬件计数器得到；这两种方法的边界也可能不同。
 
-HFU 可以写成：
+PaLM 作者指出，硬件实际执行多少 FLOPs 会随模型实现、编译器和计数方法变化；重计算会增加硬件 FLOPs，却不保证训练吞吐更高。因此论文认为 HFU 不适合作为一致的 LLM 训练效率比较指标，并以不计重计算的 MFU 作为更便于跨系统比较的口径。[PaLM Section 4.1](https://www.jmlr.org/beta/papers/v24/22-1144.html)
 
-```math
-U_{\mathrm{hfu}}=\frac{F_{\mathrm{hw}}/T_{\mathrm{step}}}{N_{\mathrm{gpu}}F_{\mathrm{peak}}}
-```
+所以读到 HFU 数字时，先问分子由什么得到、是否包括重计算、使用分析还是硬件计数、分母采用哪种精度的峰值。高 HFU 可能表示设备执行了更多运算，并不自动意味着训练更快或更有效；优化目标应回到有效 token 吞吐、训练质量和总墙钟时间。
 
-其中，`F_hw` 是硬件实际执行 FLOPs。若 `U_hfu` 明显高于 `U_mfu`，说明硬件做了不少非模型有效计算，例如 padding、重计算、低效 kernel、格式转换或额外同步。
+## 5.6 多卡扩展效率与通信暴露
 
-通信、I/O 和扩展效率可以分别写成：
+扩展效率必须先说明工作量怎样随 GPU 数变化：
 
-```math
-R_{\mathrm{comm}}=\frac{T_{\mathrm{comm}}}{T_{\mathrm{step}}}
-```
+- **Strong scaling：**固定总模型工作量或 global batch，把它分给更多 GPU。可用 $E_{\mathrm{strong}}=T_1/(nT_n)$ 描述理想线性加速的比例，其中 $T_1$ 与 $T_n$ 分别为 1 卡和 $n$ 卡完成相同工作量的耗时。
+- **Weak scaling：**保持每卡工作量近似不变，增加 GPU 时也扩大总 batch 或总工作量。可用 $E_{\mathrm{weak}}=Q_n/(nQ_1)$ 比较吞吐是否随 GPU 数接近线性增长，其中 $Q_n$ 与 $Q_1$ 是相同每卡工作量下的全局吞吐。
 
-```math
-R_{\mathrm{io}}=\frac{T_{\mathrm{data}}+T_{\mathrm{h2d}}+T_{\mathrm{ckpt}}}{T_{\mathrm{step}}}
-```
+strong scaling 和 weak scaling 回答不同问题。weak scaling 扩大 global batch 可能改变优化轨迹和收敛行为；strong scaling 会减少每卡工作量，并可能让 kernel 粒度或通信比例变化。比较时要报告模型、精度、token 量、global/per-GPU batch、并行方式与软件版本。Megatron-LM 的研究展示了通信、microbatch 和并行配置都会改变大模型训练吞吐，不存在脱离工作负载的单一扩展效率值。[Megatron-LM SC 2021](https://arxiv.org/abs/2104.04473)
 
-```math
-E_n=\frac{Q_n}{nQ_1}
-```
+多卡通信也要看暴露在关键路径上的等待，而不是把所有 rank 的通信事件时长相加。若能按 timeline 识别 step 中未被计算隐藏的通信时间，可计算相对于 step wall time 的比例；否则应直接报告通信事件和 timeline，不要把粗略的 $T_{\mathrm{comm}}/T_{\mathrm{step}}$ 当精确总开销。分布式同步时还应看 rank 耗时分布，因为慢 rank 可能拖住其他 rank。
 
-其中，`Q_n` 是 `n` 卡吞吐，`Q_1` 是单卡吞吐。`E_n` 低时，要优先看通信、I/O、拓扑、batch 粒度和 rank skew。
+## 5.7 把数据供给、checkpoint 和 rank 差异纳入分析
 
-最后可以定义训练效率验收条件：
+| 现象 | 可收集的证据 | 判读时要注意 |
+| --- | --- | --- |
+| GPU 周期性空闲 | dataloader 等待、CPU 预处理、host-device 复制的时间线 | 预取可能隐藏一部分数据准备时间；看实际暴露在 GPU 关键路径上的等待 |
+| GPU 有 kernel 活动，但吞吐低 | operator/kernel 时间、shape、memory 和 SM/Tensor/DRAM activity | 小 kernel、访存受限或 launch 开销是待验证假设，不是由利用率直接得出的根因 |
+| 多卡同步时整体变慢 | 每个 rank 的 step 时间分布、通信 timeline、并行组和拓扑 | 集体通信的跨 rank 汇总 duration 不等于墙钟阻塞时间 |
+| step time 周期性变长 | checkpoint/eval 区间、存储写出、后台 I/O 和训练暂停时间 | 区分应用暂停与异步写入完成时间；降低保存频率会影响可恢复点和失败后的重训量 |
+| 高吞吐伴随 loss 或数值异常 | loss、梯度范数、跳过的 step、数据与精度配置 | 性能指标需与训练有效性一起判断 |
+| MFU 与 HFU 差距较大 | 重计算策略、padding、硬件 FLOPs 计数/估算方式 | 额外硬件 FLOPs 不等于有效训练进展 |
 
-```math
-G_{\mathrm{eff}}=\mathbf{1}\left[U_{\mathrm{mfu}}\ge \tau_{\mathrm{mfu}} \land E_n\ge \tau_{\mathrm{scale}} \land R_{\mathrm{comm}}\le \rho_{\mathrm{comm}} \land R_{\mathrm{io}}\le \rho_{\mathrm{io}} \land P_0=0\right]
-```
+测量到原因后再选择干预。例如，数据阶段落后可能需要数据局部性或缓存；通信暴露可能需要调整并行策略或重叠；checkpoint 暂停可能要优化保存路径和频率。每项改变都可能增加内存、通信、恢复复杂度或影响收敛，需在相同训练目标下复测。
 
-下面是一个 0 依赖 Python demo。它用 toy step profile 计算 tokens/s、MFU、HFU、通信占比、I/O 占比、rank skew 和扩展效率，并用 bad case 检查训练效率验收条件。
-
-```python
-METRICS = [
-    "tokens_throughput_accounting",
-    "step_time_breakdown_coverage",
-    "gpu_utilization_interpretation",
-    "mfu_estimation",
-    "hfu_estimation",
-    "model_flops_accounting",
-    "hardware_peak_accounting",
-    "communication_ratio_tracking",
-    "io_dataloader_tracking",
-    "checkpoint_overhead_tracking",
-    "rank_skew_detection",
-    "scaling_efficiency_tracking",
-    "padding_waste_awareness",
-    "recompute_overhead_awareness",
-    "loss_correctness_coupling",
-    "efficiency_gate",
-]
-
-
-def peta_flops(flops):
-    return round(flops / 1_000_000_000_000_000, 3)
-
-
-def model_flops(params_billion, tokens):
-    return 6 * params_billion * 1_000_000_000 * tokens
-
-
-def utilization(flops, step_time_s, gpu_count, peak_tflops_per_gpu):
-    peak_flops_per_s = gpu_count * peak_tflops_per_gpu * 1_000_000_000_000
-    return round((flops / step_time_s) / peak_flops_per_s, 3)
-
-
-def step_total(parts):
-    return round(sum(parts.values()), 3)
-
-
-def ratio(value, total):
-    return round(value / total, 3)
-
-
-def rank_skew(rank_step_times):
-    avg = sum(rank_step_times) / len(rank_step_times)
-    return {
-        "min": min(rank_step_times),
-        "max": max(rank_step_times),
-        "avg": round(avg, 3),
-        "skew_ratio": round((max(rank_step_times) - min(rank_step_times)) / avg, 3),
-    }
-
-
-def scaling_efficiency(single_gpu_tps, multi_gpu_tps, gpu_count):
-    return round(multi_gpu_tps / (single_gpu_tps * gpu_count), 3)
-
-
-def make_case(name, failed_metric=None, p0=False):
-    flags = {metric: True for metric in METRICS}
-    if failed_metric is not None:
-        flags[failed_metric] = False
-    return {"name": name, "flags": flags, "p0": p0}
-
-
-def build_cases():
-    bad_cases = [
-        ("tokens_per_second_missing_bad", "tokens_throughput_accounting"),
-        ("no_step_breakdown_bad", "step_time_breakdown_coverage"),
-        ("gpu_utilization_as_final_answer_bad", "gpu_utilization_interpretation"),
-        ("mfu_not_estimated_bad", "mfu_estimation"),
-        ("hfu_not_separated_bad", "hfu_estimation"),
-        ("model_flops_wrong_bad", "model_flops_accounting"),
-        ("peak_flops_unknown_bad", "hardware_peak_accounting"),
-        ("communication_ratio_missing_bad", "communication_ratio_tracking"),
-        ("dataloader_io_unmeasured_bad", "io_dataloader_tracking"),
-        ("checkpoint_spike_ignored_bad", "checkpoint_overhead_tracking"),
-        ("rank_skew_hidden_bad", "rank_skew_detection"),
-        ("scaling_efficiency_missing_bad", "scaling_efficiency_tracking"),
-        ("padding_waste_ignored_bad", "padding_waste_awareness"),
-        ("recompute_overhead_ignored_bad", "recompute_overhead_awareness"),
-        ("fast_but_loss_wrong_bad", "loss_correctness_coupling"),
-        ("no_efficiency_gate_bad", "efficiency_gate"),
-    ]
-    cases = [make_case("complete_training_efficiency_plan")]
-    cases.extend(make_case(name, metric, p0=True) for name, metric in bad_cases)
-    return cases
-
-
-def audit_efficiency(cases, threshold=0.95):
-    metrics = {}
-    for metric in METRICS:
-        passed = sum(1 for case in cases if case["flags"][metric])
-        metrics[metric] = round(passed / len(cases), 3)
-
-    failed_cases = [
-        case["name"]
-        for case in cases
-        if case["p0"] or any(not case["flags"][metric] for metric in METRICS)
-    ]
-    failed_gates = [
-        metric for metric, score in metrics.items() if score < threshold
-    ]
-    hard_blocker_count = sum(1 for case in cases if case["p0"])
-    gate_pass = not failed_gates and hard_blocker_count == 0
-    return {
-        "metrics": metrics,
-        "hard_blocker_count": hard_blocker_count,
-        "failed_cases": failed_cases,
-        "failed_gates": failed_gates,
-        "efficiency_gate_pass": gate_pass,
-    }
-
-
-global_tokens = 262_144
-step_parts = {
-    "dataloader": 0.25,
-    "h2d_copy": 0.08,
-    "forward": 0.75,
-    "backward": 1.05,
-    "communication": 0.45,
-    "optimizer": 0.25,
-    "checkpoint": 0.12,
-    "misc": 0.05,
-}
-step_time = step_total(step_parts)
-model_step_flops = model_flops(params_billion=7, tokens=global_tokens)
-hardware_step_flops = 14_640_000_000_000_000
-tokens_per_second = round(global_tokens / step_time)
+## 5.8 建立可解释的训练效率观测面板
 
-efficiency_examples = {
-    "step_time_s": step_time,
-    "tokens_per_second": tokens_per_second,
-    "model_step_pflops": peta_flops(model_step_flops),
-    "mfu": utilization(model_step_flops, step_time, gpu_count=8, peak_tflops_per_gpu=1000),
-    "hfu": utilization(hardware_step_flops, step_time, gpu_count=8, peak_tflops_per_gpu=1000),
-    "communication_ratio": ratio(step_parts["communication"], step_time),
-    "io_ratio": ratio(step_parts["dataloader"] + step_parts["h2d_copy"] + step_parts["checkpoint"], step_time),
-    "rank_skew": rank_skew([2.85, 2.9, 2.98, 3.0, 3.05, 3.1, 3.3, 3.42]),
-    "scaling_efficiency_8gpu": scaling_efficiency(12_000, tokens_per_second, 8),
-}
+面板按“问题—指标—口径”组织，比堆满图表更有用：
 
-cases = build_cases()
-report = audit_efficiency(cases)
-smoke = {
-    "complete_case_passes": "complete_training_efficiency_plan" not in report["failed_cases"],
-    "caught_gpu_util_only": "gpu_utilization_as_final_answer_bad" in report["failed_cases"],
-    "caught_mfu_missing": "mfu_not_estimated_bad" in report["failed_cases"],
-    "caught_rank_skew": "rank_skew_hidden_bad" in report["failed_cases"],
-    "caught_fast_wrong_loss": "fast_but_loss_wrong_bad" in report["failed_cases"],
-}
+| 问题 | 面板内容 | 记录口径 |
+| --- | --- | --- |
+| 训练是否在有效推进 | loss/验证指标、有效 token 数、tokens/s、跳过的 step | 训练 run、数据版本、token 计数规则和全局/单卡范围 |
+| step 为什么变长 | step wall time、CPU/GPU timeline、kernel、复制、通信和 checkpoint 区间 | warmup、记录步数、同步点和包含的阶段 |
+| GPU 正在做什么 | NVML utilization、SM/Tensor/DRAM activity、显存容量、PCIe/NVLink 流量 | 工具版本、设备类型、指标定义和采样周期 |
+| 多卡为何没有扩展 | strong/weak scaling、每 rank step time、通信关键路径 | 固定或明确 global batch、每卡 batch、token 数与并行方式 |
+| 某次配置能否复现 | MFU 公式、FLOPs/token、峰值来源、模型/框架/驱动版本 | 记录 MFU 是否计 attention、padding、重计算及测量窗口 |
 
-print("efficiency_examples=", efficiency_examples)
-print("smoke=", smoke)
-print("metrics=", report["metrics"])
-print("hard_blocker_count=", report["hard_blocker_count"])
-print("failed_cases=", report["failed_cases"])
-print("failed_gates=", report["failed_gates"])
-print("efficiency_gate_pass=", report["efficiency_gate_pass"])
-```
+PyTorch Profiler 可查看 CPU/CUDA activity、operator 时间、shape、memory 与 trace；Nsight Systems 可观察系统级时间线；DCGM/NVML 提供硬件字段；Megatron Core 的当前文档列出 step duration、tokens/s、TFLOP/s/GPU、loss、grad norm 和 skipped iterations 等实现指标。[Megatron Core Metrics](https://docs.nvidia.com/megatron/metrics)明确这些字段属于 Megatron 的项目命名空间，并按 log interval 在 export rank 发布；训练指标没有统一的行业字段标准。使用任何面板，都应保存指标定义、run ID、版本和统计窗口。
 
-这段 demo 故意让 16 个 bad case 分别打穿 16 个审计维度，因此每个维度覆盖率都是 `16/17=0.941`。`efficiency_examples` 里的 `mfu` 低于 `hfu`，说明硬件执行 FLOPs 里有一部分没有变成模型有效 FLOPs；`communication_ratio`、`io_ratio`、`rank_skew` 和 `scaling_efficiency_8gpu` 则帮助你判断瓶颈更像通信、I/O、负载不均还是扩展效率不足。
+## 5.9 案例：GPU 利用率高，训练有效吞吐却偏低
 
-## 5.17 常见误区
+假设监控显示 GPU utilization 较高，但有效 tokens/s 没达到团队对该模型的预期。单看这两个值无法判断问题出在计算、内存、通信、padding 还是测量口径。
 
-误区一：GPU 利用率越高越好。
+先核对 workload、global batch、有效 token 规则和统计窗口，并确认 loss 与 skipped-step 状态正常。然后从端到端窗口和稳定训练 step 分别看 tokens/s，确认是否有较长的启动、评估、checkpoint 或故障恢复时间。再用 PyTorch Profiler 或 Nsight Systems 观察 GPU kernels、CPU launch、数据复制、通信和后台活动的时间关系。
 
-高利用率是好信号，但不是充分条件。还要看有效吞吐和 MFU。
+如果时间线显示 kernel 在执行，继续结合 operator 形状、SM/Tensor/DRAM activity 和 MFU 估算判断计算管线或数据访问是否匹配预期；如果同步阶段落在关键路径上，则对照 rank 分布、通信组和拓扑；如果窗口里出现间歇性空档，则检查数据等待、checkpoint 和调度事件。每个解释都应形成“证据—假设—单项改动—同口径复测”的闭环。此案例不给通用的高低阈值，也不预设某一种根因。
 
-误区二：tokens/s 高就一定好。
+## 5.10 面试问题与练习
 
-如果 loss 异常、数据错误或训练不稳定，tokens/s 再高也没意义。
+### 问题一：GPU utilization 和 MFU 有什么区别？
 
-误区三：MFU 是精确真理。
+回答应说明，NVML GPU utilization 是采样窗口内至少一个 kernel 执行的时间比例；MFU 是用模型所需 FLOPs、有效 token 吞吐和对应硬件峰值计算出的比值。前者是设备活动字段，后者是有明确公式假设的效率估算，两者不能互相替代。
 
-MFU 依赖 FLOPs 估算口径，不同模型和实现可能有差异。它适合比较和诊断，但不能脱离上下文。
+### 问题二：为什么 HFU 高不一定代表训练更有效？
 
-误区四：多卡扩展效率低一定是网络问题。
+解释 HFU 在一些论文中会计入硬件实际执行的额外运算，例如重计算；这些运算可能节省显存，却不增加有效 token。PaLM 还指出 HFU 对实现和计数方式敏感，因此要先说明口径，并回看吞吐、MFU 和训练正确性。
 
-也可能是并行策略、batch 太小、rank 不均、checkpoint、数据加载或代码同步问题。
+### 问题三：怎样比较 1 卡和多卡训练的扩展效率？
 
-误区五：训练效率只归平台团队负责。
+先声明固定的是总工作量还是每卡工作量，再选择 strong 或 weak scaling 的公式。接着固定模型、精度、global/per-GPU batch、数据与软件配置，报告耗时/吞吐、rank 分布、通信暴露和 loss 变化。
 
-训练效率同时受模型结构、数据 pipeline、并行策略、kernel、硬件、网络、存储和调度影响，需要算法和平台一起优化。
+### 练习一：为一个训练任务计算 MFU
 
-## 5.18 面试题
+列出模型 FLOPs/token 的来源、有效 tokens/s、GPU 数和对应精度的 peak FLOPs/s。注明是否计入 attention、padding token 或重计算；最后写出至少两种会使计算结果不可比的条件。
 
-### 题 1：GPU utilization 和 MFU 有什么区别？
+### 练习二：设计一次训练变慢排查
 
-答：GPU utilization 表示 GPU 是否忙，通常看一段时间内是否有 kernel 运行。MFU 表示模型有效 FLOPs 占硬件理论峰值 FLOPs 的比例，更接近训练有效计算效率。GPU utilization 高不代表 MFU 高。
+从完整 wall-clock tokens、稳定 step time、GPU/SM/DRAM 活动、CPU/CUDA timeline、通信关键路径、rank 差异和 checkpoint 事件中选择所需指标。对每个假设标出证据来源与反证，不以 GPU utilization 直接判定根因。
 
-### 题 2：HFU 和 MFU 的区别是什么？
+### 练习三：比较 Strong 与 Weak Scaling
 
-答：HFU 更关注硬件实际执行 FLOPs 占峰值的比例，MFU 更关注模型有效计算 FLOPs 占峰值的比例。HFU 高但 MFU 低，可能说明硬件在忙，但有不少计算没有转化为有效模型训练。
+给出固定总 token 工作量和固定每卡 token 工作量两种试验计划。说明它们对应的公式、global batch 变化、需要记录的训练质量指标，以及为什么不能把两种结果放在同一条效率曲线上直接比较。
 
-### 题 3：为什么 LLM 训练更常用 tokens/s，而不是 samples/s？
+## 5.11 本章小结
 
-答：LLM 样本长度差异很大，samples/s 容易误导。tokens/s 更直接反映模型处理的 token 数和计算量，适合比较训练吞吐。
+1. GPU utilization 是带采样周期的设备活动字段，不是计算吞吐、MFU 或训练正确性的同义词。
+2. tokens/s 和 step time 必须写清有效 token、统计范围与墙钟窗口；异步或重叠阶段不能无条件相加。
+3. MFU 由模型 FLOPs、token 吞吐和对应精度的硬件峰值估算；6N 只适用于特定 dense decoder-only 近似。
+4. HFU 的计数口径依实现而变，可能把重计算计入分子；不应把它当作通用排名或独立优化目标。
+5. 多卡扩展要区分 strong/weak scaling，并把 rank skew、通信暴露、数据供给、checkpoint 与 loss 一起看。
+6. 运行效率面板要记录指标定义、工具版本、时间窗口和工作负载条件。
 
-### 题 4：多机训练扩展效率低怎么办？
-
-答：先计算 scaling efficiency，再看 step time 分解。重点检查通信占比、NCCL 时间、rank 间差异、网络带宽、拓扑、并行策略、batch size、数据加载和 checkpoint。优化方向包括拓扑感知分组、通信计算重叠、调整并行策略、减少跨机通信和优化 I/O。
-
-### 题 5：训练速度很快但 loss 不正常，应该怎么看？
-
-答：说明性能指标不能脱离训练正确性。需要检查数据 pipeline、label、mask、loss 计算、混合精度、梯度裁剪、学习率、分布式同步和 checkpoint resume 是否正确。
-
-## 5.19 小练习
-
-练习一：设计一个训练效率 dashboard。
-
-要求：包含 tokens/s、step time、GPU utilization、MFU、通信占比、dataloader time、checkpoint time、rank 差异和 loss 曲线。
-
-练习二：分析一个 GPU 利用率低的问题。
-
-假设 64 卡训练 GPU 利用率只有 45%，请写出从数据、通信、显存、kernel、checkpoint 和调度六个角度的排查清单。
-
-练习三：计算扩展效率。
-
-单卡吞吐 1200 tokens/s，8 卡实际吞吐 7200 tokens/s，计算扩展效率，并解释可能瓶颈。
-
-练习四：比较两个训练配置。
-
-配置 A：GPU utilization 96%，MFU 28%，tokens/s 10k。配置 B：GPU utilization 88%，MFU 42%，tokens/s 14k。你认为哪个更好？为什么？
-
-## 5.20 本章小结
-
-本章讲了 GPU 利用率、MFU、HFU 与训练效率指标。
-
-你需要掌握：
-
-1. GPU utilization 只说明 GPU 忙不忙，不等于训练效率高。
-2. tokens/s 比 samples/s 更适合衡量 LLM 训练吞吐。
-3. step time 要拆成数据加载、forward、backward、通信、优化器、checkpoint 等部分。
-4. MFU 衡量模型有效 FLOPs 利用率，HFU 衡量硬件 FLOPs 利用率。
-5. GPU utilization 高但 MFU 低，说明可能存在低效 kernel、padding、重计算或非有效开销。
-6. 多卡训练要看扩展效率和通信占比。
-7. 训练效率排查要同时看吞吐、显存、通信、I/O、checkpoint、rank 差异和 loss。
-
-下一章我们会讲大模型任务画像：预训练、SFT、RLHF、评估、推理和 Agent，帮助你理解不同任务对 AI Infra 的资源需求差异。
+下一章转向任务画像，比较预训练、SFT、RLHF、评估、推理和 Agent 的资源路径与平台需求。

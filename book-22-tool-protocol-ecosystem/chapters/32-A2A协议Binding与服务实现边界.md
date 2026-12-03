@@ -23,7 +23,7 @@ A2A 将规范数据模型、抽象操作和传输 binding 分开。协议 v1.0.1
 
 | 方面 | JSON-RPC | gRPC | HTTP+JSON/REST |
 | --- | --- | --- | --- |
-| 普通请求 | JSON-RPC 2.0 over HTTP(S)，内容类型为 `application/json`；method 写 `SendMessage`，params 放 A2A 请求对象 | 通过 HTTP/2+TLS 调用 `A2AService.SendMessage`，请求体使用 Protocol Buffers 3 消息 | `POST /message:send`，JSON 请求体放 A2A 请求对象；建议使用 `application/a2a+json` 内容类型 |
+| 普通请求 | JSON-RPC 2.0 over HTTP(S)，内容类型为 `application/json`；method 写 `SendMessage`，params 放 A2A 请求对象 | 通过 HTTP/2 调用 `A2AService.SendMessage`，请求体使用 Protocol Buffers 3 消息；生产部署必须使用 TLS | `POST /message:send`，JSON 请求体放 A2A 请求对象；建议使用 `application/a2a+json` 内容类型 |
 | 参数与协议元数据 | 请求对象放在 JSON-RPC params；`A2A-Version` 等服务参数放 HTTP 请求头 | 业务字段在 Protobuf 请求消息中；`A2A-Version` 等服务参数通过 gRPC metadata 携带 | 业务字段在 JSON 请求体、资源标识在路径或查询参数；服务参数放 HTTP 请求头 |
 | 流式更新 | 使用 Server-Sent Events（SSE） | 使用服务端流式 RPC | 使用 SSE |
 | 错误外壳 | JSON-RPC error 对象含数值 code、可读 message 和结构化 data | gRPC 状态码及 `google.rpc.Status` 的 details | HTTP 状态码及 `google.rpc.Status` JSON；A2A 错误类型放在 `ErrorInfo` 等 details 中 |
@@ -34,13 +34,13 @@ A2A 将规范数据模型、抽象操作和传输 binding 分开。协议 v1.0.1
 
 错误也要分两层理解。服务端可能都在表达“找不到任务”，但 JSON-RPC 以 `error.code` 等字段编码，gRPC 映射到 gRPC 状态及结构化 details，REST 则映射到 HTTP 状态及错误 JSON。客户端不应只看 HTTP 400 或 gRPC FAILED_PRECONDITION 就推断具体原因，而要从 A2A 错误类型及其细节恢复语义。规范要求多 binding 实现对同一请求返回语义等价结果、以各自原生格式一致映射错误，并支持卡片中声明的认证方案；这并不承诺各 binding 的延迟、吞吐或部署成本完全相同。[规范第 5、9–11 章](https://a2a-protocol.org/v1.0.1/specification/)和 [Agentic AI Foundation 的 v1.0 builder guide](https://aaif.io/blog/a2a-v1-0-a-builder-s-guide-part-2-migration-security-and-production)都用同一操作的跨 binding 映射展示了这种差别。
 
-如果实现者另加 WebSocket 等自定义 binding，必须支持核心操作并保持数据和语义等价，同时写明对象编码、服务参数传递、错误映射和认证方式；若该 binding 支持流式操作，还须说明事件顺序、断线后的恢复和流结束信号。自定义 binding 在 AgentCard 的 `supportedInterfaces` 中应以 URI 标识，破坏兼容的 binding 版本须使用新 URI。这样客户端才能判断一次取消、断线或版本错误在该 binding 下代表什么。完整要求可对照[A2A 官方 Custom Protocol Bindings 指南](https://a2a-protocol.org/v1.0.1/topics/custom-protocol-bindings/)。
+如果实现者另加 WebSocket 等自定义 binding，必须支持核心操作并保持数据和语义等价，同时写明对象编码、服务参数传递、错误映射和认证方式。若服务不支持流式操作，应在 AgentCard 中声明这一限制，让客户端改用轮询等受支持的更新方式；若支持流式操作，binding 还须说明事件顺序、断线后的恢复和流结束信号。自定义 binding 在 AgentCard 的 `supportedInterfaces` 中应以 URI 标识，破坏兼容的 binding 版本须使用新 URI。这样客户端才能判断一次取消、断线或版本错误在该 binding 下代表什么。完整要求可对照[A2A 官方 Custom Protocol Bindings 指南](https://a2a-protocol.org/v1.0.1/topics/custom-protocol-bindings/)。
 
 ## 32.3 AgentCard 的接口声明与协议兼容
 
 客户端在发送请求前要知道服务在哪个 URL 接受哪种 binding、理解哪个 A2A 协议版本。`AgentCard.supportedInterfaces` 按优先顺序列出这些接口；每项包含 URL、`protocolBinding` 与 `protocolVersion`。例如供应商审核 Agent 可以把 JSON-RPC 列为首选，再列 HTTP+JSON。客户端从前向后选择自身同时支持的 binding 和协议版本，并使用被选中条目的 URL；“排在第一”代表服务偏好，不意味着所有客户端都能调用它。
 
-这里有两个容易混淆的版本字段：`AgentCard.version` 是 Agent 本身的版本，`AgentInterface.protocolVersion` 才是该接口采用的 A2A 版本。客户端还要在每个请求中用所选 binding 支持的服务参数机制声明协议版本：HTTP binding 通过 `A2A-Version` 请求头，gRPC 通过 metadata。A2A 版本按 `Major.Minor` 协商。因此，依据 v1.0.1 规范实现时，请求值应为 `1.0`；`1.0.1` 是规范文档的补丁版本号，不能作为接口的协议协商值。若接口不支持请求的版本，服务应返回 `VersionNotSupportedError`。如果调用方依赖新版本功能，也不应让客户端静默退回到旧协议版本。
+这里有两个容易混淆的版本字段：`AgentCard.version` 是 Agent 本身的版本，`AgentInterface.protocolVersion` 才是该接口采用的 A2A 版本。客户端还要在每个请求中用所选 binding 支持的服务参数机制声明协议版本：HTTP binding 通过 `A2A-Version` 请求头，gRPC 通过 metadata。A2A 版本按 `Major.Minor` 协商。因此，依据 v1.0.1 规范实现时，请求值应为 `1.0`；`1.0.1` 是规范文档的补丁版本号，不能作为接口的协议协商值。若接口不支持请求的版本，服务必须返回 `VersionNotSupportedError`。如果调用方依赖新版本功能，也不应让客户端静默退回到旧协议版本。
 
 接口声明、Agent 自身版本与协议版本解决的是不同问题。服务发布新 Agent 能力时可以更新 Agent 版本；只要 A2A wire contract 仍兼容，协议版本无需随之改变。协议语义发生不兼容变化时，服务需要明确公布可用的协议版本接口并制订迁移策略，而不是用 `latest` 猜测客户端与服务端会如何解释请求。A2A v1.0.1 规范第 3.6、8.3 节分别规定版本协商和接口选择；`AgentCard.version` 与 `AgentInterface.protocolVersion` 的字段含义也分别列在数据模型中。
 

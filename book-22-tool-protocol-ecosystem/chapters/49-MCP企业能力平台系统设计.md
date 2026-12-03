@@ -25,7 +25,7 @@ MCP 规范把 Host 定义为发起连接的 LLM 应用、Client 定义为 Host �
 
 接入过程可以从服务所有者提交元数据开始，依次核验来源和依赖、协议/transport 兼容性、工具与资源 schema、凭据要求、网络路径、数据处理说明和负责团队，再进入隔离测试、预发布与受限范围上线。把“登记”“技术可用”“完成安全审核”“租户已启用”和“当前用户可调用”分成不同状态。健康探测只能说明端点在探测时有响应，不能证明权限、业务正确性或数据新鲜度。
 
-组织自己的目录也不能与官方 MCP Registry 混为一谈。截至 2026-11-26，官方 Registry 文档仍将服务标为 preview；它是面向公开可访问 Server 的元数据仓库，发布 `server.json` 中的名称、位置和安装信息。它可以帮助发现候选，但没有替企业完成私有 Server 的租户准入、内部风险审批或业务数据授权。[官方 MCP Registry 说明](https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/about.mdx)
+组织自己的目录也不能与官方 MCP Registry 混为一谈。截至 2026-12-01，官方 Registry 文档仍将服务标为 preview；它是面向公开可访问 Server 的元数据仓库，发布 `server.json` 中的名称、位置和安装信息。它可以帮助发现候选，但没有替企业完成私有 Server 的租户准入、内部风险审批或业务数据授权。[官方 MCP Registry 说明](https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/about.mdx)
 
 目录中的版本信息和 Host 实际收到的工具列表也不是一回事。MCP Server 通过 `tools/list` 返回当前对请求方可用的工具；规范允许这个集合随时间变化，也允许它依据每个请求所带的授权而不同。若 Server 声明 `listChanged`，并且客户端订阅了相应通知，变化时可通知客户端；这不是所有 Server 都承诺的实时更新机制。因此，Host 或 Gateway 缓存工具快照时，需要考虑主体/租户可见性、Server revision、schema 内容和缓存时效，失效通知不可用时还要有重新拉取或过期策略。[MCP Tools 与列表变化](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 
@@ -61,7 +61,9 @@ MCP Authorization 规定的是受保护 HTTP transport 的授权机制，基于 
 6. 模型结合已纳入的结果，向用户展示退款预览。只有用户确认与业务授权都有效时，Host 才请求提交；Server 再次验证当前订单状态与批准信息，并执行后端副作用。
 7. 结果回到用户后，平台保存必要的调用状态、决策和来源关联。完整工具输入/输出可能含个人信息或商业数据，应按最小必要原则控制记录和保留。
 
-本章参照的 `2026-07-28` core 是无会话的、自包含请求合同；当前 Streamable HTTP 每条消息通过 POST 发送，响应可以是 JSON 或 request-scoped SSE。服务器不主动发起 JSON-RPC 请求，客户端也不发送 JSON-RPC 响应。若某个长任务需要跨请求状态，Server 应显式返回句柄或采用双方支持的可选扩展，不能假设旧版 session affinity 仍是协议必需。[MCP Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[MCP Tools 的有状态工具说明](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+本章参照的 `2026-07-28` core 采用无连接会话的自包含请求模型，不要求旧版初始化握手或 session affinity。Streamable HTTP 将每条 JSON-RPC 请求作为独立 POST 发送，响应可以是 JSON，也可以是只承载该请求消息的 SSE 流；Server 不会独立发起 JSON-RPC 请求，Client 也不会发送 JSON-RPC 响应。请求体的 `_meta` 携带协议版本、Client 信息与能力；HTTP transport 还要求在请求头中镜像协议版本和方法，并在适用时镜像工具名或资源 URI。Gateway 可以用这些头预路由或观察请求；接收 Server 必须校验头体一致，企业 Gateway 若据此路由也应做一致性检查，消息体仍是协议事实来源。[MCP Transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)、[Streamable HTTP 请求元数据](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+
+无连接会话不等于没有长连接通知：Client 可显式发送 `subscriptions/listen`，打开独立的 SSE 响应流以接收工具或资源变更通知；它不是旧式连接会话。若 `tools/call` 需要异步执行，双方也可使用 MCP Tasks 扩展：Client 按请求声明支持，Server 决定是否返回任务句柄。该扩展当前单独发布且仍标为 Draft，不能当成所有 Server 都实现的 core 能力。[Streamable HTTP 通知订阅](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)、[MCP Tasks 扩展](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)
 
 ## 49.5 发布控制、兼容与执行隔离
 
@@ -88,7 +90,7 @@ Cloudflare 工程团队记录的一种内部实践是：由中央团队管理远
 
 当前 Tools 规范区分标准 JSON-RPC 协议错误与 Tool 执行错误：前者包括未知工具、格式错误或 Server 错误，后者可包括 API 失败、输入校验和业务逻辑错误；执行错误在 Tool 结果中表达，客户端应避免把它们混成“可重试网络错误”。对会造成副作用的操作，HTTP 方法是否幂等也不能代替后端业务幂等合同；只有在已确认安全或具备去重机制时才重试。[MCP Tool 错误模型](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)、[RFC 9110：安全与幂等方法](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2)
 
-一次工具调用的追踪记录可关联租户/主体、Host 或 Agent、Server 与 revision、tool 名称和 schema revision、JSON-RPC 请求 ID、策略版本、授权结果、开始/结束时间、错误分类以及是否有副作用回执。参数和结果可能含敏感数据，不应默认全文落盘；OpenTelemetry 的 GenAI Execute Tool 语义约定也将输入和输出属性作为需谨慎处理的可选观测字段。[OpenTelemetry Execute Tool 约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md)
+一次工具调用的追踪记录可关联租户/主体、Host 或 Agent、Server 与 revision、tool 名称和 schema revision、JSON-RPC 请求 ID、策略版本、授权结果、开始/结束时间、错误分类以及是否有副作用回执。参数和结果可能含敏感数据，不应默认全文落盘。OpenTelemetry 的 GenAI Execute Tool 语义约定目前仍标为 Development；其中工具参数和结果属性为 Opt-In，并明确提醒可能包含敏感信息。平台应按诊断需要决定是否记录，并限制脱敏、访问和保留范围。[OpenTelemetry Execute Tool 约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md)
 
 区分三种用途：Trace 帮助重建一次请求的调用路径；Audit 回答谁在何时基于哪条策略做了什么；Metrics 汇总错误、延迟和容量变化。三者都不能单独证明最终答案正确。工具任务结果和安全属性要用独立任务与评分方法验证，参见[工具与 Agent 基准的设计](46-工具与Agent基准的设计.md)。
 

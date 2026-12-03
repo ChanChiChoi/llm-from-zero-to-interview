@@ -1,6 +1,6 @@
 # 第七章：Stable Diffusion 与 DALL·E——把扩散公式组织成文生图系统
 
-上一章讲的是 diffusion 的数学骨架：如何加噪，如何预测噪声或 velocity，如何用 scheduler 从噪声走回数据。本章把这套骨架放进真实的文生图 pipeline，回答“一个 prompt 到底经过了哪些模块，哪些模块承担什么责任”。
+上一章讲了怎样给样本加噪、训练 denoiser 预测目标，以及 scheduler 怎样把状态逐步更新。本章沿用这些概念，追踪一张横向机器人海报怎样从 prompt 变成图像：文字先变成条件，denoiser 在 latent 中反复更新，VAE 最后解码，系统再检查标题和构图是否达标。
 
 Stable Diffusion 和 DALL·E 经常被放在同一个句子里，但它们不是同一条工程路线：
 
@@ -56,6 +56,7 @@ prompt
 | DALL·E、DALL·E 2 和 SDXL 论文 | 公开论文中的离散 token、CLIP latent prior/decoder 和 SDXL 设计 | 后续闭源产品的私有结构或所有 checkpoint 的组件 |
 | ControlNet 原始论文 | 冻结主干、zero convolution 与结构条件分支的研究设计 | 任意控制模型的兼容性 |
 | Diffusers v0.35.1 官方文档 | 指定版本的 pipeline、scheduler、img2img、inpainting、ControlNet 和 LoRA 接口 | API 默认值就是最佳质量，也不代表其他版本行为 |
+| Diffusers v0.43.0 官方发布与当前接口文档 | 查询截至 2026-12-02 的公开组件和接口行为 | 所有模型家族都使用相同的组件组合或参数语义 |
 | Stable Diffusion 3 论文 | 论文设置下的 rectified-flow 与 MM-DiT 设计 | Stable Diffusion 全系列或产品内部结构 |
 | 开源 Stable Diffusion 仓库 | 特定 commit 的代码和配置 | 当前所有社区 checkpoint 的行为 |
 | T2I-CompBench、GenEval、CLIPScore 等论文 | 公开评估任务和指标背景 | 一个指标等于人类整体偏好 |
@@ -65,24 +66,23 @@ prompt
 
 ### 0.3 初学者和专家的两种地图
 
-初学者可以把 Stable Diffusion 想成四步：
+先看一条具体请求：“横向水彩海报，红色机器人在花园里读书，黄色小屋在右侧，标题写‘周末阅读’。”同一条请求经过四步：
 
-1. 把 prompt 变成条件；
-2. 从随机 latent 开始；
-3. 反复去噪；
-4. 把 latent 解码成图片。
+1. tokenizer 把文字切成 token ID，text encoder 再把它们变成一串条件向量；这里要确认标题没有被截断。
+2. 生成从随机 latent 开始。它是压缩空间里的多通道张量，不是已经画好的低清图片。
+3. 每个采样步，denoiser 读取当前 latent、时间步和文字条件，输出模型训练时约定的预测；scheduler 按时间表把状态更新到下一步。CFG 可以加强文字条件，ControlNet 可以额外提供小屋位置或轮廓。
+4. 最后 VAE 把 latent 解码成像素。系统还要检查中文标题是否可读、小屋是否在右侧，以及是否通过内容安全规则。
 
-专家需要进一步记录：
+初学者先沿这四步说清“谁接收什么、做什么、交给谁”。做工程审查时，再把同一条路径补成可排查的契约：
 
-- 图像归一化范围；
-- VAE latent 的通道和 scaling；
-- 文本最大长度和截断方式；
-- 正向、负向条件是否共享 encoder；
-- CFG 每一步需要几次 denoiser forward；
-- scheduler 接受 epsilon、x0 还是 v；
-- img2img 的 strength 如何映射到时间步；
-- ControlNet 条件是在像素空间还是 latent 对齐；
-- checkpoint、精度、seed 和硬件版本。
+| 检查位置 | 要记录的字段 | 出错时先问什么 |
+| --- | --- | --- |
+| 文本条件 | tokenizer、encoder、token 长度、截断位置 | “周末阅读”是否完整进入 encoder？正负条件如何组成 batch？ |
+| latent | checkpoint、VAE、通道数、归一化与 scaling | denoiser 收到的状态分布是否与训练配置匹配？ |
+| 采样循环 | prediction type、scheduler、时间网格、步数、seed、精度 | scheduler 是否按该 checkpoint 的输出解释预测？变更后比较是否公平？ |
+| 控制与交付 | ControlNet 类型、预处理、mask 语义、后处理和安全版本 | 控制图是否与图像对齐？输出检查能否发现文字和结构错误？ |
+
+这两层地图描述的是同一条执行路径：先理解端到端过程，再在每个接口上补足能复现和定位问题的字段。
 
 ### 0.4 本章不做的承诺
 
@@ -92,13 +92,13 @@ prompt
 
 ### 1.1 条件分布与系统输出
 
-给定 prompt c，文生图系统希望从条件分布采样：
+对“红色机器人读书”这条 prompt，系统可能生成不同的姿势、花园和光线；它不负责找回唯一一张原图，而是从符合条件的候选中生成一个样本。prompt 经过 tokenizer 和 text encoder 后才成为模型使用的条件表示。把最终图像记为 $x$、这个条件记为 $c$，系统的目标可以写成：
 
 ~~~math
 x\sim p_\theta(x\mid c).
 ~~~
 
-x 是最终图片，c 不一定是原始字符串，而是经过 tokenizer 和 text encoder 后的条件表示。若还有结构控制 C、输入图片 x_in 或 mask m，可以写成：
+如果请求还带着位置草图 $C$、待编辑图片 $x_{\mathrm{in}}$ 或重绘区域 mask $m$，模型要处理的条件就更多：
 
 ~~~math
 x\sim p_\theta(x\mid c,C,x_{\mathrm{in}},m).
@@ -175,11 +175,13 @@ clean latent z0_hat
 image
 ~~~
 
-VAE、text encoder、denoiser 和 scheduler 不是互相替代的组件。VAE 不负责理解 prompt，text encoder 不负责恢复像素，scheduler 不负责学习语义，denoiser 也不能绕过 VAE 的信息损失。
+沿着机器人海报走一遍：prompt 变成条件表示，随机 latent 进入 denoiser；denoiser 的预测交给 scheduler 更新 latent，循环到设定的终点后，VAE 才把最终 latent 解码成图片。若最终标题不对，先判断文字是否被 tokenizer 截断或被 denoiser 忽略；若颜色和细节整体异常，再检查 VAE、latent scaling 和解码范围。VAE、text encoder、denoiser 和 scheduler 因此承担不同责任，替换其中一个时要复查它与前后模块的接口。
 
 ### 2.2 VAE encoder 和 decoder
 
-设输入图片为 x，VAE encoder 和 decoder 分别为 E_phi、D_psi：
+先看一张 $512\times512$ RGB 输入。一个常见的 Stable Diffusion v1 配置会把它编码为 $4\times64\times64$ 的 latent：像素有 $512\times512\times3=786{,}432$ 个数，latent 有 $4\times64\times64=16{,}384$ 个数。去噪器在这个更小的状态上工作，最后再由 decoder 还原出近似图像。这个压缩减少状态规模，但不是无损压缩，小字、细线和纹理可能无法原样还原。
+
+把编码器记为 $E_\phi$，解码器记为 $D_\psi$，输入图片为 $x$，得到的 latent 和重建图像可以写成：
 
 ~~~math
 z=E_\phi(x),
@@ -187,14 +189,14 @@ z=E_\phi(x),
 \hat{x}=D_\psi(z).
 ~~~
 
-如果 batch 为 B，VAE scale factor 为 f，latent channel 为 C_z，输入尺寸为 H×W，常见形状近似为：
+若 batch 大小为 $B$，空间压缩倍率为 $f$，latent 通道数为 $C_z$，输入尺寸为 $H\times W$，常见输出形状近似为：
 
 ~~~math
 z\in
 \mathbb{R}^{B\times C_z\times H/f\times W/f}.
 ~~~
 
-H 和 W 如果不能整除 f，实际实现可能先 resize、pad 或使用卷积边界规则，不能只用整数除法猜最终 shape。
+$H$ 和 $W$ 如果不能整除 $f$，实际实现可能先 resize、pad 或使用卷积边界规则，不能只用整数除法猜最终 shape。
 
 VAE 的责任是把像素表示转换成便于扩散的连续状态，并尽量保留生成任务需要的视觉信息。它不是无损压缩：
 
@@ -208,13 +210,15 @@ latent diffusion 的核心动机正是先通过感知压缩降低扩散状态的
 
 ### 2.3 latent scaling 是接口的一部分
 
-很多 latent diffusion 实现会在送入 denoiser 前使用缩放因子 s_z：
+VAE 给出的 latent 还要按 checkpoint 约定缩放后才能送入 denoiser。以 CompVis 的 Stable Diffusion v1 推理配置为例，`scale_factor` 是 `0.18215`；若换 VAE、漏掉这个缩放或重复缩放，denoiser 接到的数值分布就会偏离训练时的输入。这个数值只属于该配置，不是 latent diffusion 的通用常数（[CompVis v1 inference config](https://github.com/CompVis/stable-diffusion/blob/main/configs/stable-diffusion/v1-inference.yaml)）。
+
+一般地，把 VAE 编码结果记为 $z_{\mathrm{vae}}$，送入 denoiser 的模型 latent 记为 $z_{\mathrm{model}}$，缩放关系是：
 
 ~~~math
 z_{\mathrm{model}}=s_z z_{\mathrm{vae}}.
 ~~~
 
-解码前需要使用匹配的逆变换：
+解码前用同一缩放因子做逆变换：
 
 ~~~math
 \hat{x}
@@ -225,7 +229,7 @@ D_\psi
 \right).
 ~~~
 
-这里的 s_z 不是可以随意省略的装饰。如果训练时 denoiser 看到的 latent 方差与推理时不同，采样轨迹会偏离训练分布，可能表现为黑图、过曝、细节异常或 prompt 遵循下降。
+因此，$s_z$ 是组件接口的一部分，不是可以随意省略的装饰。如果训练时 denoiser 看到的 latent 方差与推理时不同，采样轨迹会偏离训练分布，可能表现为黑图、过曝、细节异常或 prompt 遵循下降。
 
 检查 checkpoint 时要把 VAE、scaling factor、像素归一化范围、dtype 和 decoder 后处理一起记录。
 
@@ -253,7 +257,9 @@ denoiser 可能接收整个 text hidden sequence，而不是一个简单的平�
 
 ### 2.5 Denoiser 的责任
 
-denoiser 接收 noisy latent、时间步和条件，输出训练约定的参数化：
+在海报采样的某一步，denoiser 输入当前 noisy latent、时间步和 text hidden states。它不会直接返回最终图像，而是返回训练时约定的去噪预测；scheduler 再把这份预测解释成一步状态更新。若 checkpoint 用 epsilon 训练，就按 epsilon 解读；若用 v prediction，就不能只因张量 shape 相同而把输出当成 epsilon。
+
+例如输出可能是噪声预测：
 
 ~~~math
 \hat{\epsilon}
@@ -261,7 +267,7 @@ denoiser 接收 noisy latent、时间步和条件，输出训练约定的参数�
 \epsilon_\theta(z_t,t,E_c),
 ~~~
 
-或：
+也可能是 velocity 预测：
 
 ~~~math
 \hat{v}
@@ -273,7 +279,7 @@ v_\theta(z_t,t,E_c).
 
 ### 2.6 Scheduler 的责任
 
-scheduler 负责把 denoiser 输出变成下一状态。它可能管理：
+scheduler 接过 denoiser 的预测后，结合当前 latent 和时间步，算出下一状态。即使 denoiser 不变，换成另一种更新规则也可能改变海报的细节、构图和采样成本。它可能管理：
 
 - alpha、sigma 和时间步；
 - prediction type；
@@ -288,7 +294,9 @@ scheduler 负责把 denoiser 输出变成下一状态。它可能管理：
 
 ### 3.1 空间 cell 的压缩比
 
-像素空间的空间位置数量为 H W，若 VAE 在高宽方向都压缩 f 倍，latent 空间位置数量约为：
+先用海报尺寸估一个比例：若输出为 $512\times512$，VAE 在高、宽方向各压缩 $8$ 倍，latent 网格就是 $64\times64=4{,}096$ 个位置，像素网格则有 $262{,}144$ 个位置，空间位置约为原来的 $1/64$。若 latent 有 $4$ 个通道、RGB 有 $3$ 个通道，元素数量约为原来的 $1/48$。这是状态元素数的比较，不表示端到端延迟也缩短 $48$ 倍。
+
+一般地，图像宽高为 $H\times W$，VAE 在两个空间方向都压缩 $f$ 倍，latent 空间位置的比例为：
 
 ~~~math
 R_{\mathrm{spatial}}
@@ -298,7 +306,7 @@ R_{\mathrm{spatial}}
 \frac{1}{f^2}.
 ~~~
 
-若同时考虑 RGB 通道和 latent channel：
+若同时考虑 RGB 的 $3$ 个通道和 latent 的 $C_z$ 个通道，元素数量比例为：
 
 ~~~math
 R_{\mathrm{element}}
@@ -309,7 +317,7 @@ R_{\mathrm{element}}
 \frac{C_z}{3f^2}.
 ~~~
 
-例如 f=8、C_z=4：
+例如取 $f=8$、$C_z=4$，元素比例是：
 
 ~~~math
 R_{\mathrm{element}}
@@ -324,13 +332,13 @@ R_{\mathrm{element}}
 
 ### 3.2 具体形状例子
 
-以 B=1、H=W=512、f=8、C_z=4 为例：
+以 $B=1$、$H=W=512$、$f=8$、$C_z=4$ 为例：
 
 ~~~math
 z\in\mathbb{R}^{1\times4\times64\times64}.
 ~~~
 
-latent 空间位置为 4096，而 RGB 像素位置为 262144。若把 latent 展平成 DiT patch token，patch size P=2，则 token 数是：
+latent 空间有 $4{,}096$ 个位置，RGB 图像有 $262{,}144$ 个像素位置。若把 latent 展平成 DiT patch token，patch size 取 $P=2$，则 token 数是：
 
 ~~~math
 N_z
@@ -340,11 +348,11 @@ N_z
 1024.
 ~~~
 
-如果 P=1，则 token 数为 4096，attention 成本可能明显上升。latent 压缩和 patch 化是两个不同层次的降维，不能只记录其中一个。
+如果 $P=1$，token 数为 $4{,}096$，attention 成本可能明显上升。latent 压缩和 patch 化是两个不同层次的降维，不能只记录其中一个。
 
 ### 3.3 分辨率不整除的处理
 
-若 H/f 或 W/f 不是整数，系统可能：
+若 $H/f$ 或 $W/f$ 不是整数，系统可能：
 
 - resize 到可整除尺寸；
 - pad 后编码；
@@ -352,13 +360,15 @@ N_z
 - 使用卷积输出的 floor/ceil 规则；
 - 在 decoder 后再裁回目标尺寸。
 
-输入 513×512 和 512×512 不一定只差一个像素的成本，它们可能进入不同的 latent shape。生产 pipeline 要把原始尺寸、预处理尺寸、latent 尺寸和最终裁剪记录在一起。
+输入 $513\times512$ 和 $512\times512$ 不一定只差一个像素的成本，它们可能进入不同的 latent shape。生产 pipeline 要把原始尺寸、预处理尺寸、latent 尺寸和最终裁剪记录在一起。
 
 ## 4. Text condition 与 cross-attention
 
 ### 4.1 文本 token 如何进入 denoiser
 
-设 latent hidden states 为 H_z，文本 hidden states 为 E_c：
+对“红色机器人在花园里读书”这条条件，每个去噪步里，latent 的图像特征会从文本特征中取用与当前状态有关的信息：latent 特征形成 query，文本 token 的特征形成 key 和 value；匹配分数决定哪些文本信息进入哪些 latent 位置。这是模型内部的加权信息混合，不表示 `robot` 这个词被硬绑定到某块最终像素区域。
+
+把 latent hidden states 记为 $H_z$，文本 hidden states 记为 $E_c$，它们各自投影成 query、key 和 value：
 
 ~~~math
 Q=H_z W_Q,
@@ -368,7 +378,7 @@ K=E_c W_K,
 V=E_c W_V.
 ~~~
 
-cross-attention 为：
+模型用 query-key 分数加权 value，得到 cross-attention 输出：
 
 ~~~math
 \mathrm{Attn}(H_z,E_c)
@@ -379,7 +389,9 @@ cross-attention 为：
 \right)V.
 ~~~
 
-设一次请求的样本批量为 B，采样步数为 K，采用 cross-attention 的层数为 L；第 ℓ 层有 H_{a,\ell} 个 head 和 N_{z,\ell} 个 latent query，第 j 个条件分支包含 N_{c,j} 个文本 token。每个分支、每层、每个 head 都会形成 N_{z,\ell}×N_{c,j} 个逻辑 score 位置，因此累计逻辑 score-cell 数可估为：
+沿用 $64\times64$ 的 latent 网格和 $77$ 个文本 token，一个 head、一个 layer、一个正向条件分支在一个采样步会形成 $4{,}096\times77=315{,}392$ 个逻辑 score 位置。若 CFG 同时算正向和负向条件，这类位置数要乘二；这只是逻辑配对数，融合 attention 可能不会把整张 score 矩阵存下来。
+
+推广到批量、多个采样步和多层网络，设请求批量为 $B$、采样步数为 $K$、使用 cross-attention 的层数为 $L$；第 $\ell$ 层有 $H_{a,\ell}$ 个 head 和 $N_{z,\ell}$ 个 latent query，第 $j$ 个条件分支有 $N_{c,j}$ 个文本 token。每个分支、每层、每个 head 会形成 $N_{z,\ell}\times N_{c,j}$ 个逻辑 score 位置，因此累计计数可估为：
 
 ~~~math
 C_{\mathrm{score}}
@@ -393,7 +405,7 @@ H_{a,\ell}N_{z,\ell}
 如果只想看一个 head、一个 layer 在完整 latent 网格上的累计数，则：
 
 ~~~math
-C_{\mathrm{score}}^{(1\ head,\ell)}
+C_{\mathrm{score},\ell}^{(1\ \mathrm{head})}
 =
 B K N_{z,\ell}
 \sum_{j\in\mathcal{B}}N_{c,j}.
@@ -430,11 +442,11 @@ SDXL 是“文本条件不一定只有一路”的具体例子。Diffusers v0.35
 
 ### 5.1 Prompt 是条件，不是程序
 
-prompt 可以提供对象、属性、关系、风格和构图意图，例如：
+同一条海报请求可以把对象、属性、关系、风格和构图写清楚，例如：
 
 ~~~text
-a watercolor illustration of a red bicycle beside a yellow house,
-soft morning light, wide composition
+横向水彩海报：红色机器人在花园里读书，黄色小屋在右侧，
+标题为“周末阅读”，光线柔和，顶部留出文字空间。
 ~~~
 
 但 prompt 通常不是严格执行的程序。模型可能：
@@ -449,7 +461,7 @@ soft morning light, wide composition
 
 ### 5.2 Negative prompt 的真实边界
 
-negative prompt 常被作为负条件 c_neg 输入 CFG。它更接近“沿着一个条件方向远离另一种条件”，而不是一个逻辑上的禁止集合。它可能帮助降低模糊、低质量或某类常见伪影，但不保证：
+negative prompt 常被作为负条件 $c_{\mathrm{neg}}$ 输入 CFG。它更接近“沿一个条件方向远离另一种条件”，不是逻辑上的禁止集合。它可能帮助降低模糊、低质量或某类常见伪影，但不保证：
 
 - 目标对象永不出现；
 - 结构错误一定消失；
@@ -460,7 +472,9 @@ negative prompt 的效果受 text encoder、训练数据、CFG scale、scheduler
 
 ### 5.3 CFG 的公式和成本
 
-设 positive condition 为 c_pos，negative 或空 condition 为 c_neg。若两次 denoiser 预测分别为 epsilon_pos 和 epsilon_neg，常见公式是：
+用一个标量看 CFG 怎样放大条件差异：假设负条件分支预测 $0.2$、正条件分支预测 $0.6$，guidance scale 为 $3$，合成结果是 $0.2+3(0.6-0.2)=1.4$。结果超过正条件的 $0.6$，因为 CFG 沿着“负到正”的方向继续外推；这些数只说明运算关系，不是图像质量或真实模型输出。
+
+设 positive condition 为 $c_{\mathrm{pos}}$，negative 或空 condition 为 $c_{\mathrm{neg}}$。对应的预测记为 $\epsilon_{\mathrm{pos}}$ 和 $\epsilon_{\mathrm{neg}}$，常见组合式为：
 
 ~~~math
 \hat{\epsilon}_{\mathrm{guided}}
@@ -475,11 +489,11 @@ s
 \right).
 ~~~
 
-这里 s 是 guidance scale。按这一约定：
+这里 $s$ 是 guidance scale。按这一公式的约定：
 
-- s=0 是负条件预测；
-- s=1 等于正条件预测；
-- s>1 放大从负条件到正条件的方向。
+- $s=0$ 是负条件预测；
+- $s=1$ 等于正条件预测；
+- $s>1$ 放大从负条件到正条件的方向。
 
 某些库的参数名和内部约定不同，不能只看变量名。CFG 通常使每个采样步至少需要正负两次 denoiser 计算；实现也可以把两种条件拼成一个 batch 来提高硬件利用率，但数学上的 forward 数仍应如实记录。[Classifier-Free Guidance 论文 v1](https://arxiv.org/abs/2207.12598v1)；[Diffusers v0.35.1 Stable Diffusion 固定源码](https://github.com/huggingface/diffusers/blob/v0.35.1/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion.py)
 
@@ -499,7 +513,7 @@ s 较低时，样本可能更有多样性，但 prompt 遵循较弱；s 较高�
 
 ### 6.1 seed 控制的是什么
 
-seed 通常影响初始噪声和采样过程中的随机项：
+可以把同一条海报请求用固定 seed 跑两次；若模型、scheduler 和硬件等条件也相同，初始噪声通常相同，结果才有机会复现。seed 通常影响初始噪声和采样过程中的随机项：
 
 ~~~text
 seed
@@ -508,7 +522,7 @@ seed
     -> generated image
 ~~~
 
-在相同 checkpoint、VAE、text encoder、scheduler、精度、硬件和后处理下，相同 seed 往往能得到相同或接近的结果。它不是跨框架、跨版本的全局内容 id。
+在相同 checkpoint、VAE、text encoder、scheduler、精度、硬件和后处理下，相同 seed 往往能得到相同或接近的结果。只要换了 scheduler 或精度，即使 seed 不变，latent 的后续轨迹也可能改变。它不是跨框架、跨版本的全局内容 id。
 
 ### 6.2 为什么相同 seed 仍可能改变
 
@@ -546,7 +560,7 @@ seed
 
 ### 7.1 Image-to-Image
 
-Image-to-image 先把输入图片编码到 latent，再按某个噪声强度得到 z_t：
+假设海报已经有了一张粗略草图：机器人和小屋位置基本正确，但颜色和背景还要重画。Image-to-image 会先把草图编码成 latent，再按设定强度加噪；强度越大，原来的构图越容易被改写。对同一 latent $z_0$，在时间步 $t$ 得到带噪状态的关系是：
 
 ~~~math
 z_t
@@ -558,7 +572,7 @@ z_t
 
 然后从这个中间状态开始反向采样。denoising strength 通常决定 t 或时间步起点，但不同 pipeline 的参数映射可能不同。
 
-做一个可复算的离散索引例子：假设总步数为 30、strength 为 0.55，本文的教学映射先算活动步数 $\min(\lfloor30\times0.55\rfloor,30)=16$，再算起始索引 $\max(30-16,0)=14$。这里的 14 是教学用列表索引，不是 scheduler 的真实 timestep。Diffusers v0.35.1 文档说明 strength 在 0 到 1 之间、越高加噪越多且 strength=1 会走满设定步数；具体 timestep 列表仍由 pipeline 和 scheduler 决定。[Diffusers v0.35.1 img2img API](https://huggingface.co/docs/diffusers/v0.35.1/api/pipelines/stable_diffusion/img2img)
+做一个可复算的离散索引例子：假设总步数为 $30$、strength 为 $0.55$，本文的教学映射先算活动步数 $\min(\lfloor30\times0.55\rfloor,30)=16$，再算起始索引 $\max(30-16,0)=14$。这里的 $14$ 是教学用列表索引，不是 scheduler 的真实 timestep。Diffusers v0.43.0 文档说明 strength 越高，加入的噪声步数越多；具体 timestep 列表仍由 pipeline 和 scheduler 决定（[Diffusers v0.43.0 img2img 文档](https://huggingface.co/docs/diffusers/v0.43.0/using-diffusers/img2img)）。旧版固定接口也可用于比较版本行为（[Diffusers v0.35.1 img2img API](https://huggingface.co/docs/diffusers/v0.35.1/api/pipelines/stable_diffusion/img2img)）。
 
 强度低：
 
@@ -576,7 +590,9 @@ z_t
 
 ### 7.2 Inpainting 的 mask 语义
 
-设 m=1 表示需要重绘的区域，m=0 表示保留的区域，一个简化的混合状态可以写成：
+继续编辑这张海报：设两个 latent 位置分别代表标题区和机器人区，$m=[1,0]$ 表示重绘标题位置、保留机器人位置。新生成状态是 $z_t^{\mathrm{new}}=[0.9,0.3]$，原海报在同一噪声时间步的状态是 $z_t^{\mathrm{orig}}=[0.4,0.8]$；逐位置混合后得到 $[0.9,0.8]$。这里 $z_t^{\mathrm{orig}}$ 是已按同一 $t$ 加噪的原图 latent，不是干净的 $z_0$。
+
+使用 $m=1$ 表示重绘、$m=0$ 表示保留时，简化的混合关系为：
 
 ~~~math
 z_t^{\mathrm{mix}}
@@ -586,9 +602,7 @@ m\odot z_t^{\mathrm{new}}
 (1-m)\odot z_t^{\mathrm{orig}}.
 ~~~
 
-真实实现可能在像素空间、latent 空间或不同时间步混合，也可能对边界做额外处理。必须先确认 mask 的 0/1 语义，否则会把保留区域和重绘区域反过来。
-
-以两个 latent 位置手算：取 $m=[1,0]$、新生成状态 $z_t^{\mathrm{new}}=[0.9,0.3]$、原图在同一噪声时间步的状态 $z_t^{\mathrm{orig}}=[0.4,0.8]$，逐位置混合得到 $z_t^{\mathrm{mix}}=[0.9,0.8]$。第二个位置被保留。这里的 $z_t^{\mathrm{orig}}$ 是按同一个 $t$ 加噪后的原图 latent，不是干净的 $z_0$；真实 pipeline 的 mask 下采样、像素/latent 混合和边界策略各有实现差异。[Diffusers v0.35.1 inpainting 文档](https://huggingface.co/docs/diffusers/v0.35.1/en/using-diffusers/inpaint)
+真实实现可能在像素空间、latent 空间或不同时间步混合，也可能对边界做额外处理。Diffusers 文档中白色表示重绘、黑色表示保留；进入本文公式前需先把图像 mask 转换成一致的 $0/1$ 语义。其他工具也可能采用相反约定，不能凭颜色猜测（[Diffusers inpainting 文档](https://huggingface.co/docs/diffusers/using-diffusers/inpaint)）。
 
 Inpainting 的难点包括：
 
@@ -613,7 +627,7 @@ Outpainting 把画布扩大，在新增区域生成内容，同时保持原区�
 
 ### 8.1 ControlNet 解决什么问题
 
-prompt 适合表达“画什么”，但很难精确表达一个姿态骨架、边缘轮廓或深度布局。ControlNet 类方法引入额外结构条件 C，例如：
+prompt 适合表达“画什么”，但很难精确表达一个姿态骨架、边缘轮廓或深度布局。ControlNet 类方法引入额外结构条件 $C$，例如：
 
 - canny edge；
 - depth；
@@ -626,7 +640,9 @@ prompt 适合表达“画什么”，但很难精确表达一个姿态骨架、�
 
 ### 8.2 残差注入的抽象
 
-设 base denoiser 第 l 层的 hidden state 为 h_l，控制分支输出残差 r_l(C)，可以抽象为：
+假设基础 denoiser 某一层的特征是 $[0.2,0.8]$，结构控制分支根据草图给出残差 $[-0.2,0.4]$，控制强度取 $0.5$，加权后这一层得到 $[0.1,1.0]$。这个玩具计算只说明“控制分支产生的改变量会加回主干特征”；原始 ControlNet 还包含多层复制网络和零初始化卷积，不能缩成一个加法式子。
+
+把基础网络第 $l$ 层的 hidden state 记为 $h_l^{\mathrm{base}}$，控制分支输出记为 $r_l(C)$，抽象的残差注入关系是：
 
 ~~~math
 h_l^{\mathrm{out}}
@@ -636,9 +652,7 @@ h_l^{\mathrm{base}}
 \lambda_l r_l(C).
 ~~~
 
-lambda_l 是控制强度或层级系数。真实实现还包含零初始化、复制 block、卷积和多尺度特征等细节，不能用一个加法式子替代完整代码。
-
-一个二维玩具例子能看出控制强度的作用：若 $h^{\mathrm{base}}=[0.2,0.8]$、$r(C)=[-0.2,0.4]$、$\lambda=0.5$，则 $h^{\mathrm{out}}=[0.2,0.8]+0.5\times[-0.2,0.4]=[0.1,1.0]$。这只是逐元素残差加法的示例，不是 ControlNet 的实测输出。原始 ControlNet 将预训练主干冻结，并在可训练分支与主干间使用零初始化卷积；训练开始时零卷积输出为零，从而让控制支路起步时不改变原有主干输出，之后再学习注入控制特征。[ControlNet 论文 v1](https://arxiv.org/abs/2302.05543v1)
+这里 $\lambda_l$ 控制某层注入多少残差。原始 ControlNet 将预训练主干冻结，并在可训练分支与主干间使用零初始化卷积；训练开始时零卷积输出为零，因此控制支路起步时不改变原有主干输出，之后再学习注入控制特征。上面的算例不是论文或模型的实测输出（[ControlNet 论文 v1](https://arxiv.org/abs/2302.05543v1)）。
 
 ### 8.3 结构条件的预处理契约
 
@@ -652,7 +666,7 @@ ControlNet 的条件图不是任意图片。要记录：
 - 条件与原图是否对齐；
 - control scale 和注入层。
 
-边缘图错位一个 crop，模型可能仍然生成一张“合理图片”，但姿态和结构已经不再对应输入。
+边缘图错位一个 crop，模型可能仍然生成一张“合理图片”，但姿态和结构已经不再对应输入。当前 Diffusers 控制指南要求把条件图 resize 到 pipeline 的图像尺寸；实际任务还要固定预处理器和裁剪方式（[Diffusers v0.43.0 ControlNet 文档](https://huggingface.co/docs/diffusers/v0.43.0/using-diffusers/controlnet)）。
 
 ### 8.4 prompt 与 ControlNet 的责任分工
 
@@ -669,7 +683,9 @@ ControlNet 的条件图不是任意图片。要记录：
 
 ### 9.1 LoRA 的参数化
 
-对一个冻结权重 W，LoRA 用低秩更新表示：
+看一个投影矩阵的参数量：若基础权重是 $4096\times4096$，完整矩阵有 $16{,}777{,}216$ 个参数。rank 为 $8$ 时，LoRA 只需两个小矩阵，形状分别为 $8\times4096$ 和 $4096\times8$，合计 $65{,}536$ 个可训练参数，约占这个矩阵的 $0.39\%$。这比较的是单个矩阵的可训练参数，不是整次训练的显存或算力比例。
+
+LoRA 冻结原权重 $W$，训练一个低秩增量并加回原权重：
 
 ~~~math
 W'
@@ -681,9 +697,7 @@ W+\frac{\alpha}{r}BA,
 
 若原矩阵 $W\in\mathbb{R}^{d_{out}\times d_{in}}$，一个常见约定是 $A\in\mathbb{R}^{r\times d_{in}}$、$B\in\mathbb{R}^{d_{out}\times r}$，并要求 $1\leq r\leq\min(d_{in},d_{out})$。在这个约定下，LoRA 新增的可训练参数量为 $r(d_{in}+d_{out})$；alpha 只改变更新的缩放，不改变参数量。不同库可能交换 A/B 的命名，因此计算参数量时要以实际矩阵 shape 为准。低秩更新的核心形式是冻结 $W$ 并训练分解矩阵 $A,B$；矩阵方向和缩放需按具体实现定义。[LoRA 原论文 v2](https://arxiv.org/abs/2106.09685v2)
 
-取一个纯教学矩阵 $d_{\mathrm{in}}=d_{\mathrm{out}}=4096$、rank $r=8$，则 LoRA 参数量是 $8\times(4096+4096)=65{,}536$；完整矩阵有 $4096\times4096=16{,}777{,}216$ 个参数，前者占 $65{,}536/16{,}777{,}216=0.00390625$，即 $0.390625\%$。这个比例只比较一个权重矩阵的可训练更新参数，不代表整次训练显存或算力按相同比例下降。
-
-在 diffusion 系统中，LoRA 可能插入 text encoder、denoiser attention、projection 或其他模块。插入位置决定它更可能改变语言条件、风格、角色特征还是局部结构。
+在 Stable Diffusion/SDXL 中，LoRA 可以加载到 U-Net，也可以加载到 text encoder；DiT 类模型的去噪主干通常是 Transformer，LoRA 的目标模块随架构改变。选择哪个模块，会影响它更可能改变语言条件、风格、角色特征还是局部结构（[Diffusers v0.43.0 LoRA 文档](https://huggingface.co/docs/diffusers/v0.43.0/en/tutorials/using_peft_for_inference)）。
 
 ### 9.2 为什么个性化便宜
 
@@ -714,7 +728,7 @@ DreamBooth 与 LoRA 处在不同概念层次。DreamBooth 是用少量主体图�
 
 ### 10.1 早期 DALL·E：离散 image token 自回归
 
-早期 DALL·E 路线先用离散图像 tokenizer 把图片变成 image tokens，再让 Transformer 建模文本和图像 token：
+先看一个只有三个图像 token 的教学序列：模型根据文字先生成 $y_1$，再看文字和 $y_1$ 生成 $y_2$，最后看文字及前两个 token 生成 $y_3$。早期 DALL·E 把这条自回归路径扩展到更长的离散 image token 序列：
 
 ~~~text
 image
@@ -725,22 +739,22 @@ text + previous image tokens
     -> next image token
 ~~~
 
-若文本 token 为 u，图像 token 为 y_1 到 y_M，条件分布为：
+若文本 token 序列为 $u$，图像 token 序列为 $y_1,\ldots,y_M$，整张图像的条件概率按每一步的 next-token 概率相乘：
 
 ~~~math
 p(y_{1:M}\mid u)
 =
 \prod_{m=1}^{M}
-p_\theta(y_m\mid u,y_{<m}).
+p_\theta(y_m\mid u,y_{1:m-1}).
 ~~~
 
-训练目标是 next-token negative log likelihood：
+训练时最大化这些 next-token 概率，等价于最小化负对数似然：
 
 ~~~math
 \mathcal{L}_{\mathrm{AR}}
 =
 -\sum_{m=1}^{M}
-\log p_\theta(y_m\mid u,y_{<m}).
+\log p_\theta(y_m\mid u,y_{1:m-1}).
 ~~~
 
 优点是与语言模型训练形式统一，文本和图像 token 可以放进同一自回归框架；代价是高分辨率会带来很长的图像 token 序列，生成延迟和 tokenizer 质量都很关键。
@@ -748,13 +762,13 @@ p_\theta(y_m\mid u,y_{<m}).
 
 ### 10.2 token 成本的手算
 
-如果图像 tokenizer 输出 G×G 个 image tokens，图像部分长度为：
+一个 $32\times32$ 的离散图像 token 网格已经有 $1{,}024$ 个图像 token；如果再加 $16$ 个文本 token 和少量特殊 token，Transformer 需要处理的序列会超过 $1{,}040$ 个位置。一般地，若网格宽高均为 $G$，图像 token 数量为：
 
 ~~~math
 M=G^2.
 ~~~
 
-如果文本长度为 T_text，总序列长度近似为：
+文本序列长度为 $T_{\mathrm{text}}$、特殊 token 数为 $T_{\mathrm{special}}$ 时，总长度近似为：
 
 ~~~math
 T_{\mathrm{AR}}
@@ -766,7 +780,7 @@ T_{\mathrm{text}}+G^2+T_{\mathrm{special}}.
 
 ### 10.3 DALL·E 2：CLIP image latent prior 与 decoder
 
-DALL·E 2 论文描述的路线可以抽象为两阶段：
+DALL·E 2 把“理解文字应该对应什么图像表示”和“根据该表示画出像素”分成两段。第一段 prior 根据 caption 预测 CLIP image embedding；第二段 diffusion decoder 再根据这个图像表示（可选结合文字）生成图片：
 
 ~~~text
 text
@@ -777,7 +791,7 @@ text
     -> image
 ~~~
 
-用概率表示：
+若把 caption 记为 $y$、中间的图像表示记为 $z_{\mathrm{img}}$，两段条件关系可写成：
 
 ~~~math
 z_{\mathrm{img}}
@@ -791,7 +805,7 @@ x
 P_\psi(x\mid z_{\mathrm{img}},y).
 ~~~
 
-这里 y 是 caption；论文还允许 prior 使用由 y 确定的 CLIP text embedding，decoder 也可选用 caption 条件。第一阶段 prior 预测 CLIP image embedding，第二阶段 decoder 根据该 image embedding（以及可选的 caption 条件）生成图片。论文报告保留 decoder 的文本条件路径，但发现它对其研究的某些能力帮助有限。它和 Stable Diffusion 的主要区别不只是“一个用了 CLIP、一个用了 VAE”，而是条件在系统中的位置不同：[DALL·E 2 论文 v1](https://arxiv.org/abs/2204.06125v1)
+这里 $y$ 是 caption；论文还允许 prior 使用由 $y$ 确定的 CLIP text embedding，decoder 也可选用 caption 条件。第一阶段 prior 预测 CLIP image embedding，第二阶段 decoder 根据该 image embedding（以及可选的 caption 条件）生成图片。论文报告保留 decoder 的文本条件路径，但发现它对其研究的某些能力帮助有限。它和 Stable Diffusion 的主要区别不只是“一个用了 CLIP、一个用了 VAE”，而是条件在系统中的位置不同：[DALL·E 2 论文 v1](https://arxiv.org/abs/2204.06125v1)
 
 - Stable Diffusion 类系统通常直接用 text encoder hidden states 条件化 latent denoiser；
 - DALL·E 2 的公开论文路线先预测 CLIP image representation，再由 decoder 生成图片。
@@ -839,7 +853,7 @@ OpenAI 的 DALL·E 3 System Card（2023-10-03）提供了一个产品编排层�
 
 ### 11.2 FID 的适用边界
 
-FID 在特征空间中比较真实图像和生成图像的均值与协方差。常见形式为：
+先看一维特征的玩具比较：真实集合的均值为 $\mu_r=1$、生成集合的均值为 $\mu_g=2$，方差分别为 $\Sigma_r=4$、$\Sigma_g=1$。均值项是 $(1-2)^2=1$，协方差项是 $4+1-2\sqrt{4\times1}=1$，总距离为 $2$。FID 把这个计算推广到所选图像特征空间里的高维均值和协方差：
 
 ~~~math
 \mathrm{FID}
@@ -853,9 +867,7 @@ FID 在特征空间中比较真实图像和生成图像的均值与协方差。�
 \right).
 ~~~
 
-用一维高斯做一个可复算的玩具例子：设真实特征均值 $mu_r=1$、生成特征均值 $mu_g=2$，方差分别为 $Sigma_r=4$ 和 $Sigma_g=1$。均值项为 $(1-2)^2=1$；协方差项为 $4+1-2\sqrt{2\times1\times2}=5-4=1$；所以这个一维例子的 FID 为 2。它只演示公式如何代入，不是图像集评测分数；真实 FID 使用高维图像特征与样本估计。
-
-其中均值和协方差来自所选图像特征表示。FID 是指定特征提取器、预处理和样本集合上的总体分布距离，不直接回答“图片是否遵循这个 prompt”；样本量与实现口径也要固定。一个模型可能有不错的 FID，却漏掉 prompt 中的第二个对象。[Heusel et al., FID 原论文 v6](https://arxiv.org/abs/1706.08500v6)
+这个数只演示公式代入，不是图像集评测分数。真实计算中的均值和协方差来自指定特征提取器、图像预处理和样本集合；迹 $\mathrm{Tr}$ 把矩阵对角线元素相加。FID 衡量的是这些特征上的总体分布距离，不直接回答图片是否遵循 prompt；样本量与实现口径也要固定。一个模型可能有不错的 FID，却漏掉 prompt 中的第二个对象。[Heusel et al., FID 原论文 v6](https://arxiv.org/abs/1706.08500v6)
 
 ### 11.3 CLIPScore 与语义对齐
 
@@ -871,12 +883,12 @@ CLIPScore 原论文研究的是图像描述评估；在文生图中把图像和 
 
 ### 11.4 组合关系与 prompt benchmark
 
-复杂 prompt 应拆成可核验的 claims，例如：
+复杂 prompt 应拆成可核验的 claims，例如检查机器人颜色、手里是否有书、小屋是否在右侧，以及标题是否出现在顶部：
 
-- 有一个红色自行车；
-- 自行车在黄色房子旁边；
-- 画面中有两只鸟；
-- 文字出现在招牌上。
+- 机器人是红色；
+- 机器人正在读书；
+- 黄色小屋位于画面右侧；
+- “周末阅读”出现在顶部且可读。
 
 GenEval、T2I-CompBench 等公开研究可以作为组合、属性和关系评估的入口，但具体 benchmark 的覆盖、图像分布和判定器有边界。GenEval 以对象为中心检查数量、颜色、位置和属性绑定；T2I-CompBench 分析属性绑定、对象关系和复杂组合。它们应作为覆盖不同问题的评测入口，而非单一总分的通用能力证明。目标业务应建立自己的 prompt suite，并记录每个 claim 的成功事件。[GenEval v1](https://arxiv.org/abs/2310.11513v1)；[T2I-CompBench 会议版 v2](https://arxiv.org/abs/2307.06350v2)
 
@@ -910,7 +922,9 @@ image-to-image、inpainting 和 outpainting 要同时看：
 
 人工评估要固定 rubric、样本、随机化和盲测条件，至少区分质量、遵循、关系、文字、安全和偏好。不要让评审者只看一张图就给整体分。
 
-生产还要计算单位成功任务成本。若第 i 个请求成本为 C_i，支持业务目标的成功事件为 S_i，则：
+假设三次合成请求分别花费 $0.02$、$0.03$、$0.05$ 美元；两张通过了预先定义的标题和版式检查，总成本是 $0.10$ 美元，单位成功任务成本就是 $0.05$ 美元。失败请求仍计入成本，只是不进入成功数分母。这些金额只是教学输入，不是服务报价。
+
+推广到一批请求：令第 $i$ 个请求成本为 $C_i$，$S_i=1$ 表示该结果通过支持业务目标的验收，否则为 $0$。单位成功任务成本为：
 
 ~~~math
 C_{\mathrm{per\ success}}
@@ -920,8 +934,6 @@ C_{\mathrm{per\ success}}
 ~~~
 
 要求成功事件分母大于零；评估窗口内没有一个满足业务目标的结果时，单位成功任务成本未定义，不能用零或无穷大掩盖“尚无成功证据”。如果任务要求“生成含正确文字的海报”，只有通过文字和版式检查的样本才能进入成功分母。只以“返回一张图片”计成功，会使成本数字失真。
-
-例如三次合成请求分别花费 0.02、0.03、0.05 美元，其中两张通过既定文字与版式 rubric，则总成本是 0.10 美元，成功数是 2，单位成功任务成本为 $0.10/2=0.05$ 美元。失败请求仍计入总成本，只是不进入成功数分母；这些金额仅为教学输入，不是任何服务报价。
 
 ## 12. 安全、版权与 provenance
 
@@ -981,18 +993,18 @@ LoRA、文本 embedding 和 prompt 组合可以放大这种风险。训练和部
 5. OCR 和版式检测验证“周末阅读”；
 6. 失败时重新生成文字区域，而不是只提高 guidance。
 
-如果模型对中文文字不稳定，直接要求 denoiser 一次性生成标题可能成本低却成功率差。分层 pipeline 可能多一次编辑和 OCR，但单位成功任务成本反而更低。
+如果模型对中文文字不稳定，直接要求 denoiser 一次性生成标题看起来步骤更少，却可能频繁失败。分层 pipeline 会增加编辑和 OCR 开销；只有在固定标题验收条件下测得成功率提升足以抵消这笔开销，单位成功任务成本才会下降。
 
 ### 13.3 形状和成本
 
-假设输出 768×512，VAE scale=8，latent channel=4：
+把这张海报输出设为 $768\times512$，VAE 每个空间方向压缩 $8$ 倍、latent 有 $4$ 个通道，batch 为 $1$。所以 latent 的高宽是 $96\times64$，张量形状为：
 
 ~~~math
 z\in
 \mathbb{R}^{1\times4\times96\times64}.
 ~~~
 
-latent 空间位置为 6144。若每步 CFG 需要正负两条条件分支，30 步的逐分支 denoiser forward-equivalents 为：
+latent 空间有 $96\times64=6{,}144$ 个位置。若每步 CFG 分别计算正负两条条件分支，$30$ 步就要计算 $30\times2=60$ 个逐分支 denoiser forward-equivalents：
 
 ~~~math
 N_{\mathrm{denoiser\_forward\_equiv}}
@@ -1404,9 +1416,9 @@ all_checks_passed=True
 ## 15. 练习：从组件到系统判断
 
 1. 画出 Stable Diffusion 类系统的训练和推理数据流，并标明 VAE、text encoder、denoiser 和 scheduler 的责任。
-2. 对 1024×768、VAE scale=8、latent channel=4 的输入计算 latent shape 和元素比例。
+2. 对 $1024\times768$、VAE scale 为 $8$、latent channel 为 $4$ 的输入，计算 latent shape 和元素比例。
 3. 解释 latent scaling 为什么是 checkpoint 契约，而不是可有可无的常数。
-4. 计算 latent token 数为 4096、文本 token 数为 77、cross-attention 层数为 8、采样步数为 30 时的累计 score cell 数。
+4. 计算 latent token 数为 $4{,}096$、文本 token 数为 $77$、cross-attention 层数为 $8$、采样步数为 $30$ 时的累计 score-cell 数。
 5. 推导 CFG 公式，并说明 positive、negative 和 empty condition 的差别。
 6. 设计一个实验区分 text encoder 截断和 denoiser 不遵循 prompt。
 7. 说明为什么相同 seed 跨 VAE、scheduler 或精度版本不一定可复现。
@@ -1436,6 +1448,11 @@ all_checks_passed=True
 12. Huang et al., T2I-CompBench 会议版 v2：<https://arxiv.org/abs/2307.06350v2>；Ghosh et al., GenEval v1：<https://arxiv.org/abs/2310.11513v1>。分别提供组合属性/关系与对象级 prompt 对齐评估入口，具体分数绑定各自评估器和协议；T2I-CompBench++ 是后续不同版本，不在此处混称。
 13. Ho and Salimans, Classifier-Free Diffusion Guidance v1：<https://arxiv.org/abs/2207.12598v1>。支持 CFG 的论文公式及训练条件丢弃机制；实现参数映射仍需按具体 pipeline 版本核对。
 14. C2PA Technical Specification 2.5：<https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html>。§1.2–1.3 支持签名声明、内容绑定和防篡改验证的范围，并明确该规范不判断 provenance assertions 的价值或真实性。
+15. Hugging Face Diffusers v0.43.0 release：<https://github.com/huggingface/diffusers/releases>，发布于 2026-11-12。本章以它确认查询时的当前版本；release notes 是版本入口，不是所有 pipeline 的共同架构说明。
+16. Hugging Face Diffusers v0.43.0 当前接口文档：img2img <https://huggingface.co/docs/diffusers/v0.43.0/using-diffusers/img2img>、ControlNet <https://huggingface.co/docs/diffusers/v0.43.0/using-diffusers/controlnet>、LoRA <https://huggingface.co/docs/diffusers/v0.43.0/en/tutorials/using_peft_for_inference>。支持对应版本所公开的接口及示例行为；旧版固定源码引用仍用于解释其特定参数基线。
+17. Hugging Face Diffusers [inpainting guide](https://huggingface.co/docs/diffusers/using-diffusers/inpaint)，访问日期 2026-12-02。该动态文档给出其 mask 的白色重绘、黑色保留约定；部署时应检查目标安装版本与 pipeline。
+18. Hugging Face [Diffusion Course: Stable Diffusion pipeline components](https://huggingface.co/learn/diffusion-course/en/unit3/2)，以及 [Stable Diffusion engineering tutorial](https://huggingface.co/blog/stable_diffusion)。用于参考“先追组件、再组装 pipeline”的教学路径，不作为已证明的学习效果。
+19. CompVis Stable Diffusion v1 inference configuration：<https://github.com/CompVis/stable-diffusion/blob/main/configs/stable-diffusion/v1-inference.yaml>。该配置显示 v1 的 `scale_factor=0.18215`、4 个 latent 通道和 cross-attention 条件；它只支持该仓库配置的例子，不是所有 checkpoint 的通用设置。
 
 原始论文支持方法与论文实验，官方文档支持版本化 API，仓库支持特定 commit，指标论文支持评估设计。本章的 pipeline demo 只支持 shape、token 和成本算术，不能证明真实图像质量、prompt 遵循、版权合规或安全效果。
 

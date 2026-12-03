@@ -17,12 +17,11 @@
 1. vLLM 的公开优化文档把调度和 KV 空间联系起来：当 KV cache 空间不足时，系统可能 preempt request；调参会涉及 `max_num_seqs`、`max_num_batched_tokens`、GPU cache 空间和并行策略。
 2. vLLM V1 的 chunked prefill 说明强调 decode 优先：先安排 pending decode，再用剩余 `max_num_batched_tokens` 预算安排 prefill；长 prefill 放不下时可以切成 chunk。
 3. Orca 的 iteration-level scheduling 思路说明 LLM serving 不能只用静态 batch，而要在每个迭代动态加入和移除请求。
-4. 本讲 demo 用纯 Python 模拟调度，不绑定 vLLM、SGLang、TGI 或 TensorRT-LLM 的内部实现；真实系统的 admission control 还要看 KV block、水位线、并发、优先级、取消和超时。
 
 参考资料：
 
-1. vLLM Optimization and Tuning：<https://docs.vllm.ai/en/latest/configuration/optimization.html>
-2. Orca: A Distributed Serving System for Transformer-Based Generative Models：<https://www.usenix.org/conference/osdi22/presentation/yu>
+4. vLLM Optimization and Tuning：<https://docs.vllm.ai/en/latest/configuration/optimization.html>
+5. Orca: A Distributed Serving System for Transformer-Based Generative Models：<https://www.usenix.org/conference/osdi22/presentation/yu>
 
 ## 12.1 为什么需要 scheduler
 
@@ -73,7 +72,6 @@ WAITING -> PREFILLING -> DECODING -> FINISHED
 ```python
 from collections import deque
 
-
 waiting_queue = deque()
 running_requests = []
 finished_requests = []
@@ -83,7 +81,7 @@ finished_requests = []
 
 ## 12.3 调度指标公式
 
-假设请求 `i` 的到达时间是 `a_i`，开始 prefill 的时间是 `p_i`，首 token 可返回的时间是 `f_i`，完成时间是 `e_i`。
+假设请求 $i$ 的到达时间是 $a_i$，开始 prefill 的时间是 $p_i$，首 token 可返回的时间是 $f_i$，完成时间是 $e_i$。
 
 队列等待时间：
 
@@ -103,19 +101,19 @@ T_{\mathrm{ttft},i} = f_i - a_i
 T_{\mathrm{e2e},i} = e_i - a_i
 ```
 
-第 `t` 轮的活跃序列数：
+第 $t$ 轮的活跃序列数：
 
 ```math
 A_t = |\mathcal{R}_t|
 ```
 
-如果教学版要求最多同时运行 `S_{\max}` 条序列，则：
+如果教学版要求最多同时运行 $S_{\max}$ 条序列，则：
 
 ```math
 A_t \le S_{\max}
 ```
 
-如果本轮 decode 请求数是 `D_t`，被选中 prefill 的请求集合是 `P_t`，其中请求 `i` 的 prompt token 数是 `L_i`，本轮 token budget 是 `B_{\mathrm{tok}}`，则：
+如果本轮 decode 请求数是 $D_t$，被选中 prefill 的请求集合是 $P_t$，其中请求 $i$ 的 prompt token 数是 $L_i$，本轮 token budget 是 $B_{\mathrm{tok}}$，则：
 
 ```math
 D_t + \sum_{i\in P_t} L_i \le B_{\mathrm{tok}}
@@ -281,6 +279,8 @@ batch B: 4 个长 prompt，每个 4096 tokens，总 prefill 16384 tokens
 ## 12.9 Engine 主循环
 
 现在可以写最小 engine loop。
+
+> 代码状态：教学示例，未运行；依赖本章定义的教学接口与运行条件。
 
 ```python
 class MiniEngine:
@@ -495,260 +495,7 @@ def cleanup_finished(self):
 
 在真实系统中，cleanup 必须释放 cache，否则显存会泄漏。
 
-## 12.16 Scheduler 公式、队列指标和可运行 demo
-
-下面的 demo 不依赖外部库。它模拟 4 个请求动态到达，scheduler 每轮先安排 decode，再用剩余 `max_batched_tokens` 预算安排 prefill。它验证：
-
-1. FIFO waiting queue。
-2. running set 最大并发约束。
-3. prefill token budget。
-4. queue wait 和 TTFT 统计。
-5. 资源不足时 deferred。
-6. 所有请求最终进入 finished set。
-
-```python
-from collections import deque
-from dataclasses import dataclass, field
-
-
-@dataclass
-class RequestState:
-    request_id: str
-    arrival_time: int
-    prompt_tokens: int
-    planned_tokens: list
-    max_new_tokens: int
-    status: str = "CREATED"
-    output_tokens: list = field(default_factory=list)
-    prefill_start_time: int | None = None
-    first_token_time: int | None = None
-    finished_time: int | None = None
-    finish_reason: str | None = None
-
-    def emit(self, token, now):
-        self.output_tokens.append(token)
-        if self.first_token_time is None:
-            self.first_token_time = now
-        if token == "<eos>":
-            self.finish("eos", now)
-        elif len(self.output_tokens) >= self.max_new_tokens:
-            self.finish("length", now)
-
-    def finish(self, reason, now):
-        self.status = "FINISHED"
-        self.finish_reason = reason
-        self.finished_time = now
-
-    @property
-    def finished(self):
-        return self.status == "FINISHED"
-
-
-class RequestQueue:
-    def __init__(self):
-        self.queue = deque()
-
-    def push(self, request):
-        request.status = "WAITING"
-        self.queue.append(request)
-
-    def pop_admissible(self, free_slots, token_budget, max_prefill_requests):
-        selected = []
-        deferred = []
-        used_tokens = 0
-        while self.queue and len(selected) < max_prefill_requests and len(selected) < free_slots:
-            request = self.queue[0]
-            if used_tokens + request.prompt_tokens > token_budget:
-                deferred.append((request.request_id, "prefill_token_budget"))
-                break
-            selected.append(self.queue.popleft())
-            used_tokens += request.prompt_tokens
-        return selected, used_tokens, deferred
-
-    def __len__(self):
-        return len(self.queue)
-
-    def ids(self):
-        return [r.request_id for r in self.queue]
-
-
-class SimpleScheduler:
-    def __init__(self, max_running_requests=2, max_prefill_requests=2, max_batched_tokens=8):
-        self.max_running_requests = max_running_requests
-        self.max_prefill_requests = max_prefill_requests
-        self.max_batched_tokens = max_batched_tokens
-
-    def schedule(self, waiting_queue, running_requests):
-        decode_requests = [r for r in running_requests if not r.finished]
-        decode_tokens = len(decode_requests)
-        free_slots = max(0, self.max_running_requests - len(decode_requests))
-        prefill_budget = max(0, self.max_batched_tokens - decode_tokens)
-        prefill_requests, prefill_tokens, deferred = waiting_queue.pop_admissible(
-            free_slots=free_slots,
-            token_budget=prefill_budget,
-            max_prefill_requests=self.max_prefill_requests,
-        )
-        return {
-            "decode": decode_requests,
-            "prefill": prefill_requests,
-            "decode_tokens": decode_tokens,
-            "prefill_tokens": prefill_tokens,
-            "scheduled_tokens": decode_tokens + prefill_tokens,
-            "deferred": deferred,
-        }
-
-
-class ToyEngine:
-    def __init__(self, requests, scheduler):
-        self.arrivals = sorted(requests, key=lambda r: r.arrival_time)
-        self.scheduler = scheduler
-        self.waiting = RequestQueue()
-        self.running = []
-        self.finished = []
-        self.trace = []
-        self.budget_trace = []
-        self.max_running_observed = 0
-        self.deferred_count = 0
-
-    def add_arrivals(self, now):
-        arrived = []
-        while self.arrivals and self.arrivals[0].arrival_time <= now:
-            request = self.arrivals.pop(0)
-            self.waiting.push(request)
-            arrived.append(request.request_id)
-        return arrived
-
-    def run_prefill(self, requests, now):
-        emitted = []
-        for request in requests:
-            request.status = "PREFILLING"
-            request.prefill_start_time = now
-            token = request.planned_tokens[0]
-            request.emit(token, now)
-            if not request.finished:
-                request.status = "DECODING"
-                self.running.append(request)
-            else:
-                self.finished.append(request)
-            emitted.append((request.request_id, token))
-        return emitted
-
-    def run_decode(self, requests, now):
-        emitted = []
-        for request in requests:
-            next_index = len(request.output_tokens)
-            token = request.planned_tokens[next_index]
-            request.emit(token, now)
-            emitted.append((request.request_id, token))
-        return emitted
-
-    def cleanup(self):
-        still_running = []
-        for request in self.running:
-            if request.finished:
-                self.finished.append(request)
-            else:
-                still_running.append(request)
-        self.running = still_running
-
-    def step(self, now):
-        arrived = self.add_arrivals(now)
-        plan = self.scheduler.schedule(self.waiting, self.running)
-        decoded = self.run_decode(plan["decode"], now)
-        prefilled = self.run_prefill(plan["prefill"], now)
-        self.cleanup()
-        self.max_running_observed = max(self.max_running_observed, len(self.running))
-        self.deferred_count += len(plan["deferred"])
-        self.budget_trace.append((now, plan["scheduled_tokens"]))
-        self.trace.append({
-            "t": now,
-            "arrived": arrived,
-            "decode": [r.request_id for r in plan["decode"]],
-            "prefill": [r.request_id for r in plan["prefill"]],
-            "tokens": plan["scheduled_tokens"],
-            "waiting": self.waiting.ids(),
-            "running": [r.request_id for r in self.running],
-            "deferred": plan["deferred"],
-            "emitted": decoded + prefilled,
-        })
-
-    def run(self):
-        now = 0
-        while self.arrivals or len(self.waiting) or self.running:
-            self.step(now)
-            now += 1
-        return self
-
-
-requests = [
-    RequestState("r1", arrival_time=0, prompt_tokens=4, planned_tokens=["A", "B", "<eos>"], max_new_tokens=4),
-    RequestState("r2", arrival_time=0, prompt_tokens=7, planned_tokens=["C", "<eos>"], max_new_tokens=4),
-    RequestState("r3", arrival_time=1, prompt_tokens=3, planned_tokens=["D", "E", "F", "<eos>"], max_new_tokens=5),
-    RequestState("r4", arrival_time=2, prompt_tokens=6, planned_tokens=["<eos>"], max_new_tokens=1),
-]
-
-engine = ToyEngine(requests, SimpleScheduler()).run()
-finished_by_id = {r.request_id: r for r in engine.finished}
-request_ids = sorted(finished_by_id)
-queue_wait = {
-    rid: finished_by_id[rid].prefill_start_time - finished_by_id[rid].arrival_time
-    for rid in request_ids
-}
-ttft_steps = {
-    rid: finished_by_id[rid].first_token_time - finished_by_id[rid].arrival_time + 1
-    for rid in request_ids
-}
-finish_reasons = {rid: finished_by_id[rid].finish_reason for rid in request_ids}
-
-budget_ok = all(tokens <= engine.scheduler.max_batched_tokens for _, tokens in engine.budget_trace)
-all_finished = not engine.arrivals and len(engine.waiting) == 0 and len(engine.running) == 0
-metrics_complete = all(
-    r.first_token_time is not None and r.finished_time is not None
-    for r in finished_by_id.values()
-)
-scheduler_gate = all([
-    all_finished,
-    engine.max_running_observed <= engine.scheduler.max_running_requests,
-    budget_ok,
-    engine.deferred_count >= 1,
-    metrics_complete,
-])
-
-print("finished_order=", [r.request_id for r in engine.finished])
-print("queue_wait=", queue_wait)
-print("ttft_steps=", ttft_steps)
-print("finish_reasons=", finish_reasons)
-print("budget_trace=", engine.budget_trace)
-print("max_running=", engine.max_running_observed)
-print("deferred_count=", engine.deferred_count)
-print("trace_tail=", engine.trace[-3:])
-print("scheduler_gate=", scheduler_gate)
-```
-
-一组稳定输出：
-
-```text
-finished_order= ['r1', 'r2', 'r4', 'r3']
-queue_wait= {'r1': 0, 'r2': 1, 'r3': 2, 'r4': 2}
-ttft_steps= {'r1': 1, 'r2': 2, 'r3': 3, 'r4': 3}
-finish_reasons= {'r1': 'eos', 'r2': 'eos', 'r3': 'eos', 'r4': 'eos'}
-budget_trace= [(0, 4), (1, 8), (2, 2), (3, 3), (4, 7), (5, 1), (6, 1)]
-max_running= 2
-deferred_count= 2
-trace_tail= [{'t': 4, 'arrived': [], 'decode': ['r3'], 'prefill': ['r4'], 'tokens': 7, 'waiting': [], 'running': ['r3'], 'deferred': [], 'emitted': [('r3', 'E'), ('r4', '<eos>')]}, {'t': 5, 'arrived': [], 'decode': ['r3'], 'prefill': [], 'tokens': 1, 'waiting': [], 'running': ['r3'], 'deferred': [], 'emitted': [('r3', 'F')]}, {'t': 6, 'arrived': [], 'decode': ['r3'], 'prefill': [], 'tokens': 1, 'waiting': [], 'running': [], 'deferred': [], 'emitted': [('r3', '<eos>')]}]
-scheduler_gate= True
-```
-
-这个 demo 的关键不是 token 内容，而是调度证据：
-
-1. `r2` 在 `t=0` 没有和 `r1` 一起 prefill，因为 `4 + 7 > 8`。
-2. `r3` 到达较晚，但 prompt 短；在 `r2` 之后进入 prefill，仍满足 FIFO 前缀约束。
-3. `r4` 的 prompt token 数为 6，在 `t=4` 与 `r3` decode 共享本轮 token budget。
-4. 每轮 `budget_trace` 都不超过 8。
-5. `max_running` 没超过 2。
-6. `queue_wait` 和 `ttft_steps` 能解释用户体验。
-
-## 12.17 最小调度循环示例
+## 12.16 最小调度循环示例
 
 一个简化运行方式：
 
@@ -773,7 +520,7 @@ for request in engine.finished_requests:
 4. decode 逐步生成。
 5. 请求结束后清理。
 
-## 12.18 简单 scheduler 的局限
+## 12.17 简单 scheduler 的局限
 
 本章 scheduler 很简单，因此有明显局限：
 
@@ -788,7 +535,7 @@ for request in engine.finished_requests:
 
 但它已经让系统从固定 batch 变成请求流调度，这是 serving engine 的关键一步。
 
-## 12.19 从简单 scheduler 到 continuous batching
+## 12.18 从简单 scheduler 到 continuous batching
 
 continuous batching 的核心升级是：每一轮都重新组织 batch。
 
@@ -811,7 +558,7 @@ iteration 4: decode r2, r3; prefill r4
 
 本章的 waiting queue、running set 和 scheduler，就是 continuous batching 的骨架。
 
-## 12.20 调度策略的 trade-off
+## 12.19 调度策略的 trade-off
 
 调度策略会直接影响用户体验和成本。
 
@@ -837,7 +584,7 @@ iteration 4: decode r2, r3; prefill r4
 
 所以 scheduler 是 serving engine 的核心，而不是简单 FIFO 队列。
 
-## 12.21 常见误区
+## 12.20 常见误区
 
 误区一：scheduler 就是队列 pop。
 
@@ -859,7 +606,7 @@ LLM serving 更应该按 token、KV Cache block 和显存预算限制。
 
 真实 scheduler 要处理 continuous batching、PagedAttention、抢占、prefix cache、chunked prefill 和多 worker。
 
-## 12.22 面试追问
+## 12.21 面试追问
 
 1. 为什么 LLM serving 需要 scheduler？
 2. waiting queue、running set、finished set 分别是什么？
@@ -880,7 +627,7 @@ LLM serving 更应该按 token、KV Cache block 和显存预算限制。
 4. 接着讲队列指标：queue wait、TTFT、TPOT、active sequences、scheduled tokens 和 deferred count。
 5. 最后讲 trade-off：prefill 影响 TTFT，decode 影响 TPOT，scheduler 在两者之间平衡。
 
-## 12.23 小练习
+## 12.22 小练习
 
 1. 实现一个 FIFO RequestQueue。
 2. 给 SimpleScheduler 增加 `max_prefill_tokens` 限制。
@@ -890,7 +637,7 @@ LLM serving 更应该按 token、KV Cache block 和显存预算限制。
 6. 思考如何把新请求加入已有 running batch，而不是创建新的 decode group。
 7. 扩展本章 demo：把长 prompt 切成多个 prefill chunk。
 
-## 12.24 本章小结
+## 12.23 本章小结
 
 本章实现了最小请求队列和简单 scheduler。
 

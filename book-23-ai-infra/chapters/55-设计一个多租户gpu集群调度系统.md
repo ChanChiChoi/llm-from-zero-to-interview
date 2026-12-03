@@ -1,794 +1,262 @@
-# 第 55 章 设计一个多租户 GPU 集群调度系统
+# 第55章 设计一个多租户 GPU 集群调度系统
 
-上一章设计了企业级 LLMOps 平台。本章继续系统设计题：设计一个多租户 GPU 集群调度系统。
+多租户 GPU 调度系统在共享集群上接收训练、推理、评估和数据任务，决定任务何时进入资源池、需要哪类资源、放到哪些节点，以及资源不足时如何排队或回收。系统既要兼顾资源利用，也要维护租户边界、任务可恢复性和在线服务目标。
 
-GPU 集群调度是 AI Infra 的核心难题之一。大模型训练需要多机多卡、推理需要低延迟和弹性、评估和数据处理也会抢资源。多租户共享集群时，还要处理公平性、优先级、配额、抢占、碎片和成本。
+回答这类系统设计题时，首先区分几个阶段：任务提交与授权、队列及 quota admission、资源 flavor 与拓扑选择、具体 Pod placement、运行期间设备使用和任务恢复。每个阶段的输入和责任不同。Kubernetes、Kueue 和 Volcano 是不同层面的实现示例，功能要结合目标版本和配置说明。
 
-先记住一句话：
+## 55.0 本章范围与设计方法
 
-> 多租户 GPU 调度系统的核心，是在有限 GPU 资源下，同时满足公平性、优先级、拓扑约束、任务完整性、利用率和 SLO。
+本章从一组用户任务出发，建立资源和队列模型，再讨论配额、公平、gang、拓扑、placement、碎片、抢占、推理隔离、设备异构、观测和成本。按“策略决定是否准入”和“集群决定在哪里运行”分开讲，避免把一个 scheduler 说成包办所有控制。
 
-## 55.0 本讲范围与资料
+一个清晰的设计顺序是：
 
-本章按“稳定调度抽象 + 主流开源实现口径”校准，不绑定某个公司内部平台或某个 Kubernetes 发行版。
+1. 了解任务的资源形状、等待容忍度和恢复能力。
+2. 定义 GPU flavor、节点容量、配额和租户归属。
+3. 说明公平、优先级、借用、gang 与 topology 策略。
+4. 说明节点放置、碎片、抢占和恢复行为。
+5. 建立 pending 原因、队列、实际运行和成本的观测。
+6. 用训练、推理、故障和混部场景验证设计。
 
-参考口径包括：
+## 55.1 题目理解与系统边界
 
-1. Kubernetes 的 ResourceQuota、Device Plugin / Extended Resource、PriorityClass 和 Pod preemption，用来校准资源声明、命名空间配额、设备暴露和优先级抢占边界。
-2. Kueue 的 ClusterQueue、LocalQueue、cohort 借用 / 出借、preemption 和 topology-aware scheduling，用来校准队列、配额借用、准入控制和拓扑感知调度边界。
-3. Volcano 的 Queue、PodGroup、gang scheduling、priority 和 preemption，用来校准批训练任务整体调度、队列治理和抢占口径。
-4. Dominant Resource Fairness 的 dominant share 思想，用来解释为什么多租户公平不能只看 GPU 数，还要同时看 CPU、内存、网络、存储和稀缺 GPU 型号。
+题目可能要求一个集群级 GPU scheduler、共享集群队列平台、组织级资源配额控制面，或者支持训练和推理的一体化平台。要先确认用户要管理的是 Kubernetes Pod、批作业、长期运行服务，还是多种 workload；集群由 Kubernetes 管理，还是平台还负责节点供给和驱动部署。
 
-本章的目标不是教你背某个调度器参数，而是把面试题回答成可验证的系统设计：任务资源画像清楚，队列和配额可解释，借用可回收，gang scheduling 能防止半启动，拓扑放置能减少通信损耗，抢占和 checkpoint 有耦合，低优先级资源可回收，推理服务有 SLO 隔离，异构 GPU 有成本策略，调度事件能解释“为什么还没跑”。
+系统可能依赖身份和租户目录、作业 API/controller、Kubernetes scheduler、device plugin、GPU 驱动与运行时、checkpoint 存储和监控系统。设计要明确：哪个组件认定任务有资格运行，哪个组件选择 GPU 节点，哪个组件处理失败后的恢复，以及用户如何查询当前状态。
 
-## 55.1 题目理解
+## 55.2 工作负载与需求澄清
 
-面试题可能这样问：
+不同任务的等待容忍度、资源形状和恢复方式差异很大：
 
-1. 请设计一个公司内部多租户 GPU 集群调度系统。
-2. 请设计一个支持大模型训练和推理的 GPU 调度平台。
-3. 如何设计支持队列、配额、抢占和 gang scheduling 的调度系统？
-4. 如何提高 GPU 集群利用率并保证公平性？
+| 任务类型 | 资源与调度重点 | 可恢复性/服务要求 |
+|---|---|---|
+| 分布式训练 | 多机多卡、通信拓扑、gang 和长时资源占用 | 依赖 checkpoint；整组启动和故障恢复重要 |
+| 在线推理 | 常驻副本、延迟、可用性、扩缩和滚动发布 | 通常避免任意驱逐，需控制服务 SLO |
+| 批量推理/评估 | 可并行吞吐、模型加载和队列等待 | 往往可分片、延迟运行或重试 |
+| 数据处理/embedding | CPU、存储、网络和可能的 GPU | 部分任务可低优先级、可抢占 |
+| 交互式开发 | 启动时延、会话连续性、GPU 型号 | 常需空闲资源快速回收策略 |
 
-这类题考的是资源调度和平台治理能力，不只是 Kubernetes 使用经验。
+再澄清集群规模与 GPU 类型、节点/机架网络、单任务规模、队列服务等级、租户隔离、突发、checkpoint 频率、配额借用规则和成本归因。设计不能只按“总共有多少 GPU”决定策略。
 
-## 55.2 需求澄清
+## 55.3 服务目标与调度结果
 
-先问：
+调度目标应反映用户等待和任务产出，而不只是设备忙碌。可观察的结果包括提交到准入的等待时间、准入到 Pod 启动的时间、各队列任务完成率、训练作业有效进度、抢占恢复时间、租户资源份额、资源闲置和失败重跑成本。
 
-1. 集群规模多大？多少节点、多少 GPU？
-2. GPU 是否异构？A100、H100、L40、国产加速器？
-3. 任务类型有哪些？训练、推理、评估、embedding、数据处理？
-4. 是否多机多卡？是否需要 gang scheduling？
-5. 是否多租户？租户之间如何隔离？
-6. 是否有队列和优先级？
-7. 是否允许抢占？
-8. 是否需要拓扑感知？
-9. 是否支持低优先级队列？
-10. 目标是低等待时间、高利用率还是公平性？
+每个目标要定义观察范围和分母。例如队列等待时间按工作负载类型与 GPU flavor 分组；完成率要说明超时、用户取消和被抢占作业如何计数；公平份额要说明按分配 GPU-hours、准入 quota 还是实际设备时间衡量。不同租户、任务类型与服务等级可能采用不同目标，不设置通用等待时限或利用率阈值。
 
-不同目标会导向不同调度策略。
+公平、吞吐、低延迟、拓扑紧凑和成本之间会相互影响。面试中可以先让用户确定业务优先级，再按场景解释调度策略如何取舍。
 
-## 55.3 核心目标
+## 55.4 总体架构与决策阶段
 
-GPU 调度系统目标：
+| 阶段 | 决策问题 | 典型负责组件 |
+|---|---|---|
+| 请求与授权 | 谁提交了什么任务，有权使用哪些资源？ | API、身份系统、策略校验 |
+| 队列与 quota admission | 当前队列是否能承载该 workload？能否借用？ | Queue manager、配额控制器 |
+| Flavor 与拓扑选择 | 哪种 GPU 资源池与 topology domain 合适？ | admission/topology 控制器 |
+| Node placement | 具体 Pod 放在哪个健康节点？ | Kubernetes 或专用 scheduler |
+| 运行与恢复 | 设备是否健康？任务如何失败、checkpoint、重试？ | 作业控制器、节点 agent、应用 |
+| 观测与计量 | 为什么排队、分配了什么、实际运行多久？ | 事件、指标、成本与审计系统 |
 
-1. 支持多租户队列和配额。
-2. 支持不同 GPU 类型。
-3. 支持训练 gang scheduling。
-4. 支持拓扑感知调度。
-5. 支持优先级和抢占。
-6. 支持低优先级任务填充空闲资源。
-7. 减少资源碎片。
-8. 提高 GPU 有效利用率。
-9. 支持公平性和成本归因。
-10. 支持可观测性和审计。
+资源视图可能存在延迟，准入控制器作出决策后，物理节点状态仍可能变化。因此需要 reservation、绑定、失败释放和重试流程，避免 quota 已记账但 workload 长期没有可用节点。
 
-系统设计要同时讲调度算法、资源模型和治理机制。
+## 55.5 GPU 与集群资源模型
 
-## 55.4 总体架构
+GPU 不是唯一资源。任务还要声明 CPU、内存、本地盘、网络能力和可能的数据局部性；集群视图还要记录节点、区域、驱动/runtime 兼容性、健康状态和互联拓扑。对训练 workload，8 张卡能否构成同一节点或合适的多机通信域，往往比总空闲卡数更关键。
 
-可以设计如下架构：
+资源模型至少要区分：
 
-```text
-Job Submission
-  -> Auth / Quota Check
-  -> Queue Manager
-  -> Scheduler
-      -> Resource Snapshot
-      -> Policy Engine
-      -> Placement Engine
-      -> Preemption Engine
-  -> Kubernetes / Cluster Manager
-  -> Node / GPU Runtime
-  -> Observability / Cost / Audit
-```
+- **物理设备容量**：节点上实际可用的 GPU 或其他 accelerator。
+- **资源 flavor**：型号、分区、区域、网络等级或价格类别。
+- **任务请求**：Pod/job 声明的资源及最小并行要求。
+- **逻辑 quota**：某队列可被准入的资源份额或借用上限。
+- **设备使用模式**：独占、硬件分区或软件 time-slicing 等实际配置。
 
-核心模块：
+Kubernetes device plugin 可以发布扩展资源；这类扩展资源按整数计量且不可 overcommit。设备分区或共享由设备插件和硬件/软件方案另行实现，不能因为 GPU 以一个资源名出现，就假设不同分享模式有相同隔离和性能。[Kubernetes Device Plugins](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/)
 
-1. Queue Manager：管理队列、优先级、等待任务。
-2. Resource Snapshot：维护集群资源视图。
-3. Policy Engine：处理配额、公平性、优先级。
-4. Placement Engine：做具体放置决策。
-5. Preemption Engine：处理抢占。
-6. Observability：提供调度事件和资源指标。
+## 55.6 Workload 与作业契约
 
-## 55.5 资源模型
+提交对象应包括 tenant/project、queue、任务类型、容器或模型版本、GPU flavor、GPU 数、CPU/内存、并行 worker 数、拓扑偏好、优先级、deadline、可抢占性、checkpoint 和重试策略。服务类工作负载还要说明副本、发布策略、健康检查和可接受的中断方式。
 
-资源模型要表示：
+把状态分为用户声明、准入结果、调度状态和运行状态。例如用户声明 8 个 worker，控制面可能已批准 8 个 worker 的 quota，但节点 placement 尚未完成；某个 Pod 已运行也不表示整个 gang 已达到应用要求的并行度。
 
-1. GPU 类型。
-2. GPU 数量。
-3. GPU 显存。
-4. CPU。
-5. 内存。
-6. 本地 NVMe。
-7. 网络拓扑。
-8. 节点标签。
-9. 可用区。
-10. 设备健康状态。
+任务契约还应声明失败语义。控制器要能识别超时、用户取消、抢占、设备故障和容器错误，以选择重新排队、恢复 checkpoint、减少 worker 或终止任务。
 
-大模型训练不能只看 GPU 数量。
+## 55.7 租户队列与服务等级
 
-同样 8 张 GPU，如果跨 NUMA、跨节点或网络慢，性能差别很大。
+队列可按组织、团队、项目、任务类型、环境或资源 flavor 划分。粒度过粗会让租户难以隔离和归因，过细则产生大量低利用率配额和配置管理负担。队列对象可配置 nominal quota、最大并发、权重、优先级、借出上限、资源范围和可抢占规则。
 
-## 55.6 任务模型
+常见两级模式是团队在 namespace 或本地队列提交 workload，集群级队列掌握资源池、flavor 与配额。Kueue 使用 LocalQueue 将命名空间中的 workload 指向 ClusterQueue；不同系统名称不同，但都要回答“用户提交到哪里”和“集群从哪个共享池分配”。
 
-任务要声明：
+在线推理、关键训练和可延迟批任务可使用不同服务等级。优先级不自动等于长期配额；若只有优先级而没有份额、公平或饥饿控制，低级队列可能一直得不到资源。
 
-1. job type。
-2. tenant。
-3. queue。
-4. priority。
-5. GPU type。
-6. nodes。
-7. gpus per node。
-8. CPU / memory。
-9. storage。
-10. expected duration。
-11. preemptible。
-12. checkpoint support。
-13. topology requirement。
+## 55.8 Quota、借用与资源归还
 
-训练任务、推理服务和评估任务的调度需求不同。
+区分名义份额、可借额度、可借出上限、突发额度和实际物理容量。队列尚未使用的份额可以允许其他队列暂时借用，但需要说明谁能借、借多少、何时归还、回收哪些任务以及借用任务是否能 checkpoint。
 
-调度系统要理解任务类型，而不是只看 Pod spec。
+Kueue 的 ClusterQueue 以资源 flavor、nominal quota 和 borrowing/lending limits 管理 workload admission。它在配额账本中批准 workload，并不等于物理 GPU 已专用地预留给该队列，更不保证后续 Pod 一定绑定成功。需把 admission 结果、拓扑分配和 node placement 状态一同观测。[Kueue ClusterQueue](https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/)；[Kueue Cohort](https://kueue.sigs.k8s.io/docs/concepts/cohort/)
 
-## 55.7 多租户队列
+借用回收策略可按同一队列内优先级、跨队列 cohort、借用状态、等待时长和任务恢复成本决定。应给借用方提供可解释的回收事件和时间策略，而不是将“可借用”理解成“随时无损归还”。
 
-队列可以按：
+## 55.9 多资源公平与饥饿控制
 
-1. 团队。
-2. 项目。
-3. 优先级。
-4. 任务类型。
-5. GPU 类型。
-6. 生产/实验环境。
+若只按 GPU 数量比较租户，CPU、内存或特定 GPU 型号的稀缺可能被忽略。Dominant Resource Fairness（DRF）的直觉是比较每个主体在各资源类型中的最大归一化份额，即 dominant share；它是多资源公平的一种模型，不是对所有集群都成立的开箱即用算法。[Ghodsi 等，Dominant Resource Fairness](https://www.usenix.org/conference/nsdi11/dominant-resource-fairness-fair-allocation-multiple-resource-types)
 
-划分。
+在 GPU 集群中，资源 flavor 不完全可替代：H100 和 L40、单机 NVLink 域和跨机网络、可切片与独占设备不能简单合并成同一个容量比例。公平策略要说明在哪个可比资源池和时间窗口内计算份额，再结合加权份额、排队时间、优先级与任务可行性。
 
-队列属性包括：
+优先级可能导致低级任务饥饿。可以对等待时间补偿、限制高优先级并发、按周期重新评估份额，或保留可延迟任务的最低服务保障。具体策略需用租户间混合负载验证，避免“平均公平”掩盖某类 GPU flavor 长期不可用。
 
-1. quota。
-2. priority weight。
-3. max running jobs。
-4. max GPUs。
-5. preemptible。
-6. allowed GPU types。
+## 55.10 Gang Scheduling 与最小并行规模
 
-队列是多租户公平性的基本单位。
+分布式训练通常要求一组 worker 同时或至少按给定最小数量启动。若部分 Pod 长期占住 GPU 却无法形成有效通信组，集群会出现空耗。Gang scheduling 让调度器把 PodGroup 或 Workload 作为整体，按 all-or-nothing 或 minCount 约束决定初始放置。
 
-## 55.8 配额设计
+截至当前 Kubernetes 文档，原生 gang scheduling 在 v1.37 标为 Beta，默认关闭，并要求相关组件启用 GenericWorkload feature gate。PodGroup 可设 minCount；后续 Pod 被驱逐或删除后，实际运行数量仍可能低于 minCount，控制器需要处理应用层降级或恢复。[Kubernetes Gang Scheduling](https://kubernetes.io/docs/concepts/scheduling-eviction/gang-scheduling/)
 
-配额分为：
-
-1. guaranteed quota。
-2. burst quota。
-3. borrowed quota。
-
-Guaranteed quota 是保证资源。
-
-Burst quota 是允许短期超过。
-
-Borrowed quota 是借用别人暂时不用的资源。
-
-借用能提高利用率，但必须可回收。
-
-当原 owner 需要资源时，借用方低优先级任务可能被抢占。
-
-## 55.9 公平性策略
-
-常见公平性策略：
-
-1. FIFO。
-2. weighted fair sharing。
-3. dominant resource fairness。
-4. priority scheduling。
-5. quota-based scheduling。
-
-FIFO 简单但不公平。
-
-Priority scheduling 能保证高优先级任务，但可能饿死低优先级任务。
-
-Weighted fair sharing 适合多团队共享。
-
-实际系统通常组合使用。
-
-## 55.10 Gang Scheduling
-
-Gang scheduling 是分布式训练核心需求。
-
-一个 64 卡训练任务需要所有 worker 同时启动。
-
-如果只调度了一部分 worker，任务无法正常运行，还会占住资源。
-
-Gang scheduling 要求：
-
-1. 资源够才整体调度。
-2. 资源不够就继续排队。
-3. 启动失败要整体回滚。
-4. 运行中 worker 故障要整体处理。
-
-没有 gang scheduling，多机多卡训练会非常不稳定。
+Volcano 也提供基于 PodGroup/Job 最小并行规模的 Gang 插件；Kueue 则在 workload 准入、quota、拓扑与作业集成等阶段提供相应能力。它们的 API 和控制阶段不同，选型时应验证：组约束在哪一阶段生效、部分 Pod 是否会创建、失败后怎样释放 quota、运行期 worker 减少后由谁恢复。[Volcano Gang plugin](https://volcano.sh/docs/v1.16.0/scheduler/plugins/gang/)
 
 ## 55.11 拓扑感知调度
 
-拓扑感知要考虑：
+拓扑可以从单机内 GPU/NUMA/NVLink 域扩展到主机、机架、网络域和可用区。训练任务希望 worker 间通信路径满足性能需求；推理服务可能希望副本跨故障域分布。拓扑 label、设备健康和网络域信息必须与真实硬件布线相符，并保持更新。
 
-1. 单机内 GPU 互联。
-2. NVLink / NVSwitch。
-3. PCIe 拓扑。
-4. NUMA。
-5. 跨节点网络。
-6. 机架位置。
-7. IB/RoCE 网络域。
+区分硬性要求与偏好：required topology 表示必须放入一个满足约束的域；preferred topology 在目标域无法满足时允许退到更大的域；unconstrained placement 则可填充零散空隙。放置偏好改变碎片与网络成本，不能默认“越紧凑越好”。
 
-目标是让通信密集型任务尽量放在通信更好的拓扑中。
+Kueue 的 Topology-Aware Scheduling 文档将 TAS 标记为 Beta，支持 preferred/required topology 及 topology slices 等策略。Kueue 的 TAS 与 Kubernetes 节点最终绑定仍是不同阶段，部署前应核对拓扑层级、feature gate 和 scheduler 集成。[Kueue Topology-Aware Scheduling](https://kueue.sigs.k8s.io/docs/concepts/topology_aware_scheduling/)
 
-例如优先满足单机 8 卡，再考虑跨机多卡。
+## 55.12 Placement、资源 flavor 与节点选择
 
-## 55.12 Placement 策略
+Placement 先筛选能够满足请求的 flavor、节点标签、GPU 健康、驱动/runtime 兼容和拓扑条件，再从候选中选择放置方案。Scheduler 需要同时考虑 Pod 的 CPU/内存与 GPU 请求、亲和规则、taint、可用盘和网络约束。
 
-Placement 要决定任务放到哪些节点。
+Pack 将资源尽量放在较少节点上，可能便于释放整块节点或满足通信域要求；spread 将副本分散，有助于故障隔离。对于训练、推理、临时评估和数据任务，选择可以不同。优化目标由任务契约和服务目标决定。
 
-常见策略：
+资源视图与真实节点在决策后可能变化，导致并发竞争或绑定失败。系统需要记录 placement 计划、失败原因、预留释放和重试次数，避免把一次失败误报成任务无资源可用。
 
-1. pack：尽量紧凑放置，减少碎片。
-2. spread：分散放置，提高容错。
-3. topology-aware pack。
-4. data-locality-aware placement。
-5. reserved placement。
+## 55.13 碎片与集群可运行性
 
-训练任务通常偏向拓扑感知 pack。
+碎片并非“没有空闲 GPU”，而是空闲资源无法拼成某个 workload 所需的资源形状。例如有若干零散 GPU，但没有一个满足 8 卡训练任务的节点组或拓扑域。不同型号、拓扑、显存规格和任务并行度会形成不同的碎片视图。
 
-推理服务可能需要 spread，提高可用性。
+按常见 workload class 显示可运行容量：单卡小任务、单机多卡、跨机 gang、特定 flavor 在线推理等。分析 queue head 是否有可用放置、哪些节点/拓扑域造成限制、若释放哪些可抢占作业可满足请求。总空闲 GPU 数只回答数量，不回答可调度性。
 
-不同任务类型策略不同。
+治理方式包括队列整形、短任务回填、限制长占用交互任务、拓扑感知 pack、对可恢复低优先级作业做有限抢占或扩充特定 flavor。整合碎片会影响现有任务稳定性，应由代价评估和恢复能力决定。
 
-## 55.13 资源碎片治理
+## 55.14 Priority、抢占与恢复
 
-碎片导致“总资源够，但任务调度不了”。
+抢占链路包括选择可中断任务、发出终止信号、等待宽限期、保存 checkpoint、释放设备、重新排队并恢复执行。victim 候选可看优先级、是否借用、checkpoint 新鲜度、已完成进度、恢复成本、释放资源形状和租户公平。
 
-治理方法：
+Kubernetes PriorityClass 与 Pod preemption 让高优先级 Pod 可能驱逐低优先级 Pod，但它本身不会为训练自动保存进度。Kueue 的 workload-level preemption 可以基于 queue/cohort 借用或 Fair Sharing 策略决定回收候选，仍需运行层和作业控制器完成 eviction/checkpoint/restart。[Kubernetes Priority and Preemption](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption)；[Kueue Preemption](https://kueue.sigs.k8s.io/docs/concepts/preemption/)
 
-1. bin packing。
-2. 大任务预留。
-3. 小任务避开整机资源。
-4. 低优先级任务可抢占。
-5. 队列重排。
-6. 调度模拟。
-7. defragmentation。
+抢占策略要防止反复震荡：限制频率、留出足够恢复时间、避免同一作业连续被选为 victim，并显示预计损失与恢复状态。没有 checkpoint 的任务可以选择不抢占、延迟结束或允许重做，需由用户和服务等级共同决定。
 
-调度器需要可观测碎片情况。
+## 55.15 低优先级与机会式任务
 
-例如显示有多少空闲 GPU 无法组成 8 卡节点。
+可抢占队列适合可延迟的探索实验、批量评估、embedding 和数据处理任务。用户需要知道任务可能等待多久、运行多久后可能被回收、checkpoint 存在哪里、失败后是否自动重试以及费用如何计量。
 
-## 55.14 抢占机制
+机会式任务不是“免费 GPU”。它仍会占用网络、存储、CPU、显存和故障恢复容量；过多低优先级长作业可能填满碎片，让高优先级 gang 长时间无法成形。可以限制此类任务的单次资源规模或运行时长，并允许在更适合的空闲窗口填充。
 
-抢占用于让高优先级任务拿到资源。
+## 55.16 在线推理与训练资源隔离
 
-设计要点：
+在线推理侧重持续可用、延迟 SLO、扩缩和发布；训练侧重多卡吞吐、gang、长时占用与 checkpoint。若共享设备池，需要明确哪个任务能被中断、延迟目标如何保护、推理扩容如何获得资源、训练回收后如何恢复。
 
-1. 抢占规则。
-2. 候选 victim 选择。
-3. graceful termination。
-4. checkpoint 保存。
-5. 重新入队。
-6. 抢占次数限制。
-7. 抢占审计。
-8. 用户通知。
+隔离可通过物理分池、不同 GPU flavor、资源配额、优先级与调度策略共同实现。物理分池减少互相影响，但可能出现一边空闲、一边排队；逻辑混部提高共享效率，却需要实测设备干扰、显存、网络和故障行为。是否共享应由 workload 兼容和服务目标决定。
 
-选择 victim 时要考虑：
+## 55.17 异构 GPU 与设备共享策略
 
-1. 优先级低。
-2. 可抢占。
-3. 已运行时间。
-4. checkpoint 状态。
-5. 释放资源是否足够。
+资源 flavor 可以区分 GPU 型号、显存大小、算力能力、区域、驱动/runtime 兼容、拓扑、价格或分区模式。调度器按任务最低要求筛选候选；如果允许用户选择“高性能”或“低成本”，平台要把抽象服务等级映射到实际 flavor，并记录最终选中的设备。
 
-## 55.15 低优先级队列
+设备共享有不同语义：整卡独占、硬件切分、时间片共享或其他插件实现。不同模式在隔离、显存上限、性能波动和故障处理上不同，不能只用“0.5 张 GPU”代表相同资源。运行后还需采集设备利用、显存、错误和任务有效进度，识别申请过多、设备空转或多租户互相干扰。
 
-低优先级队列用于填充空闲资源。
+## 55.18 调度状态、事件与可解释性
 
-适合：
+每个 workload 保存提交者、队列、请求资源、quota decision、flavor、拓扑选择、候选节点、绑定结果、运行状态、抢占和恢复事件。关键决策要带原因码和关联 ID，便于用户排查等待、拒绝、驱逐和失败。
 
-1. 探索实验。
-2. 批量评估。
-3. embedding 生成。
-4. 数据处理。
-5. 可恢复训练。
+“为什么还没运行”不应只显示 Pending。可以说明当前阶段是等 quota、等某个 flavor、等 gang 数量、找不到满足 topology 的节点，还是 Pod placement 被约束挡住；同时指出可由用户修改的条件与需管理员处理的部分。原因解释要尊重多租户权限，避免泄露其他项目的任务或资源策略。
 
-特点：
+控制面应能展示逻辑配额与物理状态的差异，例如 queue 已获准但 Pod 还未绑定、节点被标为 unhealthy、拓扑分配失效或资源快照过旧。用户可见状态和后台审计事件都要使用一致的状态转换。
 
-1. 不保证启动时间。
-2. 可被抢占。
-3. 成本更低。
-4. 利用闲置 GPU。
+## 55.19 成本、占用与有效利用
 
-低优先级队列是提高利用率的重要手段。
+至少区分以下概念：
 
-## 55.16 推理服务调度
+| 指标 | 能说明什么 | 不能单独说明什么 |
+|---|---|---|
+| 已分配 GPU 时间 | 资源被 workload 占用多久 | 设备是否实际执行有用工作 |
+| 设备忙碌/显存使用 | 硬件负载或内存状态 | 作业是否按目标取得进度 |
+| 有效作业进度 | 训练 step、请求完成或处理条目变化 | 资源费用如何归属 |
+| 队列等待与拒绝 | 需求是否被满足以及延迟 | 集群是否高效利用 |
+| 抢占和失败重跑 | 中断带来的资源与用户成本 | 策略是否满足公平或业务价值 |
 
-推理服务调度不同于训练。
+成本按租户、项目、模型/任务、GPU flavor、实际分配时长、借用和抢占事件归因。报告应说明共享节点、空闲保留、失败重跑和平台服务如何分摊。高设备忙碌率若伴随低任务进度或持续高队列等待，可能代表资源紧张，而不是调度优化成功。
 
-关注：
+## 55.20 与 Kubernetes、Kueue 和 Volcano 的关系
 
-1. 长期运行。
-2. 低延迟。
-3. 自动扩缩容。
-4. 多副本分散。
-5. warm pool。
-6. 滚动发布。
-7. SLO guardrail。
+| 组件/能力 | 主要职责 | 设计时要确认 |
+|---|---|---|
+| Kubernetes device plugin 与扩展资源 | 将设备数量发布到节点资源模型 | 设备类型、分区/共享方式和插件配置 |
+| Kubernetes scheduler | 为 Pod 选择节点并绑定 | 节点约束、资源请求、亲和与 feature gate |
+| Kubernetes PriorityClass | 表达 Pod 优先级和可否抢占 | Pod 级抢占不能代替 checkpoint |
+| Kueue LocalQueue/ClusterQueue | workload 排队、资源 flavor 与配额准入 | quota 借用、cohort、公平和 admission-check 配置 |
+| Kueue TAS | 按层级拓扑对 workload 提供 placement 约束或偏好 | 当前文档为 Beta；拓扑标签与 scheduler 集成 |
+| Volcano Queue/PodGroup/Gang | 任务队列、资源划分和组调度 | Job/PodGroup API、minAvailable、抢占插件与版本 |
+| Kubernetes 原生 Gang | 以 PodGroup 做 all-or-nothing/minCount 调度 | v1.37 Beta 且默认关闭，需启用 GenericWorkload |
 
-推理服务通常不适合被随意抢占。
+这些能力可以组合，但语义不能互换。Kueue 的配额准入不等于节点绑定；Kubernetes 的普通 Pod Priority 不等于训练作业 gang；Volcano 的队列和 Job 也有自己的 API。实现选择应覆盖提交、准入、放置、运行恢复和监控的完整链路。
 
-可以把推理和训练放在不同资源池，或设置严格优先级和隔离策略。
+## 55.21 指标与上线验收
 
-## 55.17 异构 GPU 调度
+验收不从一个统一利用率数字开始，而是挑选代表性 workload class 和租户组合，验证目标行为：
 
-集群可能有不同 GPU。
+1. **配额与借用**：一个队列有空闲 nominal quota 时，其他队列如何借用；owner 需要资源时，回收范围是否符合策略。
+2. **Gang 与拓扑**：8 卡单机任务、跨机训练和 minCount workload 在资源不足及节点故障时如何等待或恢复。
+3. **公平与饥饿**：长时间混合流量下，低优先级队列是否仍有进展，稀缺 flavor 是否被单一租户长期占用。
+4. **抢占与恢复**：victim 收到信号后能否 checkpoint、释放资源、重新入队并从预期位置恢复。
+5. **推理隔离**：训练突发或节点故障时，在线服务是否仍满足已定义的延迟和可用性目标。
+6. **可解释性**：模拟 quota 不足、缺少 topology、device unhealthy 和绑定冲突，确认用户看到的 pending reason 准确。
+7. **计量与成本**：对齐调度事件、设备时间、失败重跑、借用和租户账单。
 
-调度要支持：
+每个测试场景记录集群版本、feature gate、device plugin、资源 flavor、流量形状、调度策略和观察窗口。Kubernetes v1.37 gang、Kueue TAS 和抢占配置都有版本及功能状态，切换版本时需重新验证。
 
-1. GPU 型号选择。
-2. 显存需求。
-3. compute capability。
-4. driver / CUDA 兼容。
-5. 价格差异。
-6. 任务适配性。
+## 55.22 关键取舍
 
-例如训练 70B 模型可能需要 H100，embedding 批处理可以使用较低规格 GPU。
-
-异构调度可以提高成本效率。
-
-## 55.18 调度事件和可观测性
-
-调度系统必须可观测。
-
-需要记录：
-
-1. 为什么任务排队。
-2. 为什么任务无法调度。
-3. 选择了哪些节点。
-4. 为什么抢占某个任务。
-5. 资源碎片情况。
-6. 队列等待时间。
-7. 配额使用情况。
-8. pending job 数。
-9. 调度决策耗时。
-
-用户最常问的问题是：我的任务为什么还没跑？
-
-调度系统必须能解释。
-
-## 55.19 成本和利用率
-
-调度系统要输出成本和利用率指标：
-
-1. GPU allocation rate。
-2. GPU utilization。
-3. idle GPU hours。
-4. queue wait time。
-5. failed job GPU hours。
-6. preempted GPU hours。
-7. per-tenant GPU hours。
-8. borrowed quota usage。
-9. low-priority queue usage。
-
-调度不仅要让任务跑，还要让平台负责人知道资源怎么被使用。
-
-## 55.20 与 Kubernetes 的关系
-
-可以基于 Kubernetes，但需要扩展。
-
-K8s 提供：
-
-1. Pod 调度。
-2. 节点管理。
-3. 资源声明。
-4. 控制器机制。
-
-AI 调度需要补充：
-
-1. gang scheduling。
-2. queue。
-3. quota。
-4. topology-aware scheduling。
-5. preemption policy。
-6. GPU health。
-7. cost attribution。
-8. TrainingJob 语义。
-
-所以答案可以说“基于 K8s 扩展”，但不能止步于 K8s。
-
-## 55.21 多租户 GPU 调度系统设计指标和最小 demo
-
-系统设计题里，最容易失分的地方是只画出 Scheduler、Queue 和 Kubernetes，却没有说明怎样验收调度系统真的公平、可回收、可解释、可审计。可以把多租户 GPU 调度样本写成：
-
-```math
-S_i=(t_i,q_i,r_i,p_i,g_i,n_i,h_i,b_i,f_i,o_i,c_i,z_i)
-```
-
-其中 `t_i` 是 tenant，`q_i` 是 queue，`r_i` 是任务资源画像，`p_i` 是优先级，`g_i` 是 gang 需求，`n_i` 是拓扑需求，`h_i` 是异构 GPU 约束，`b_i` 是借用策略，`f_i` 是公平性状态，`o_i` 是可观测事件，`c_i` 是成本标签，`z_i` 是最终调度状态。
-
-统一覆盖率可以写成：
-
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}\left[g_j(S_i)=1\right]
-```
-
-其中 `g_j` 是第 `j` 个审计条件，例如队列契约、配额借用、gang、拓扑、抢占、推理 SLO 或成本归因。
-
-队列配额占用率可以写成：
-
-```math
-U_q=\frac{G_{\mathrm{used},q}}{G_{\mathrm{quota},q}}
-```
-
-借用 GPU 数可以写成：
-
-```math
-B_q=\max\left(0,G_{\mathrm{used},q}-G_{\mathrm{guaranteed},q}\right)
-```
-
-多资源公平可以用 dominant share 表达：
-
-```math
-D_q=\max_{r\in\mathcal{R}}\frac{u_{q,r}}{c_r}
-```
-
-其中 `u_{q,r}` 是队列 `q` 在资源 `r` 上的使用量，`c_r` 是集群总容量。带权公平偏差可以写成：
-
-```math
-H_q=\frac{D_q}{w_q},\qquad \Delta_{\mathrm{fair}}=\max_q H_q-\min_q H_q
-```
-
-其中 `w_q` 是队列权重。`Delta_fair` 越大，说明同权重归一化后的 dominant share 越不均衡。
-
-Gang scheduling 可行性可以写成：
-
-```math
-G_{\mathrm{gang}}=\mathbf{1}\left[\sum_{n=1}^{N}\left\lfloor\frac{a_n}{g_{\mathrm{pernode}}}\right\rfloor \ge n_{\mathrm{worker}}\right]
-```
-
-其中 `a_n` 是节点 `n` 的可用 GPU 数，`g_pernode` 是每个 worker 需要的 GPU 数，`n_worker` 是需要同时启动的 worker 数。
-
-拓扑得分可以写成：
-
-```math
-S_{\mathrm{topo}}=w_1C_{\mathrm{block}}+w_2C_{\mathrm{rack}}+w_3C_{\mathrm{nic}}+w_4C_{\mathrm{health}}
-```
-
-其中 `C_block`、`C_rack`、`C_nic` 和 `C_health` 分别表示是否处在更好的 GPU / 网络拓扑域、机架域、GPU-NIC 亲和域和健康节点集合中。
-
-碎片率可以写成：
-
-```math
-R_{\mathrm{frag}}=1-\frac{\sum_n \left\lfloor a_n/g_{\mathrm{job}}\right\rfloor g_{\mathrm{job}}}{\sum_n a_n}
-```
-
-其中 `g_job` 是典型大任务每节点需要的 GPU 数。总空闲 GPU 很多但 `R_frag` 很高，说明资源形状不适合大任务。
-
-抢占损失可以写成：
-
-```math
-L_{\mathrm{preempt}}=\sum_{v\in\mathcal{V}}G_v\Delta t_v
-```
-
-其中 `V` 是被抢占任务集合，`G_v` 是 victim 占用 GPU 数，`\Delta t_v` 是距离最近 checkpoint 的分钟数。这个量表示最坏丢失 GPU-minutes。
-
-有效利用率可以写成：
-
-```math
-U_{\mathrm{eff}}=\frac{H_{\mathrm{alloc}}-H_{\mathrm{idle}}-H_{\mathrm{failed}}-H_{\mathrm{blocked}}}{H_{\mathrm{alloc}}}
-```
-
-这里 `H_alloc` 是已分配 GPU-hours，`H_idle` 是分配但空闲，`H_failed` 是失败重跑浪费，`H_blocked` 是碎片或错误调度导致的无效占用。它比普通 GPU utilization 更接近“真实有效产出”。
-
-最终验收条件可以形式化为：
-
-```math
-G_{\mathrm{mtgpu}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land \Delta_{\mathrm{fair}}\le \delta \land R_{\mathrm{frag}}\le \rho \land L_{\mathrm{preempt}}\le \lambda \land P_0=0\right]
-```
-
-其中 `P_0` 是 P0 级硬阻断数量。这组条件提醒你：多租户 GPU 调度不是单个算法，而是队列、配额、公平、gang、拓扑、抢占、低优先级、推理 SLO、异构成本和可观测性的综合治理。
-
-下面是一个 0 依赖 demo。它不实现真实调度器，而是模拟面试中应具备的“系统设计审计表”：给定 toy 队列、节点和设计样本，输出配额占用、借用、dominant share、gang 可行性、拓扑得分、碎片率、抢占损失、有效利用率，并检查 16 个系统设计验收条件。
-
-```python
-from math import floor
-
-
-class MiniMultiTenantGPUSchedulerDesignAudit:
-    def __init__(self):
-        self.capacity = {"gpu": 80, "cpu": 960, "memory_gib": 4096}
-        self.queues = {
-            "research": {
-                "guaranteed_gpus": 16,
-                "quota_gpus": 32,
-                "weight": 0.50,
-                "usage": {"gpu": 24, "cpu": 160, "memory_gib": 900},
-            },
-            "product": {
-                "guaranteed_gpus": 16,
-                "quota_gpus": 24,
-                "weight": 0.30,
-                "usage": {"gpu": 14, "cpu": 120, "memory_gib": 512},
-            },
-            "eval": {
-                "guaranteed_gpus": 8,
-                "quota_gpus": 16,
-                "weight": 0.20,
-                "usage": {"gpu": 10, "cpu": 96, "memory_gib": 256},
-            },
-        }
-        self.nodes = [
-            {"id": "node-a1", "free_gpus": 8, "block": "nv-a", "rack": "rack-1", "nic": "ib-a", "healthy": True},
-            {"id": "node-a2", "free_gpus": 8, "block": "nv-a", "rack": "rack-1", "nic": "ib-a", "healthy": True},
-            {"id": "node-b1", "free_gpus": 8, "block": "nv-b", "rack": "rack-2", "nic": "ib-b", "healthy": True},
-            {"id": "node-b2", "free_gpus": 4, "block": "nv-b", "rack": "rack-2", "nic": "ib-b", "healthy": True},
-            {"id": "node-c1", "free_gpus": 2, "block": "pcie-c", "rack": "rack-3", "nic": "eth-c", "healthy": True},
-        ]
-        self.gates = [
-            "tenant_queue_contract",
-            "quota_borrowing_policy",
-            "dominant_fairness_accounting",
-            "gang_scheduling_fit",
-            "topology_aware_placement",
-            "fragmentation_control",
-            "preemption_checkpoint_safety",
-            "low_priority_reclaim",
-            "inference_slo_isolation",
-            "heterogeneous_gpu_policy",
-            "resource_snapshot_health",
-            "placement_explainability",
-            "cost_utilization_attribution",
-            "scheduler_observability_audit",
-            "tradeoff_boundary_reasoning",
-            "multi_tenant_gpu_scheduler_gate",
-        ]
-
-    def quota_usage(self):
-        result = {}
-        for name, queue in self.queues.items():
-            result[name] = round(queue["usage"]["gpu"] / queue["quota_gpus"], 3)
-        return result
-
-    def borrowed_gpus(self):
-        result = {}
-        for name, queue in self.queues.items():
-            borrowed = queue["usage"]["gpu"] - queue["guaranteed_gpus"]
-            result[name] = max(0, borrowed)
-        return result
-
-    def dominant_shares(self):
-        shares = {}
-        for name, queue in self.queues.items():
-            dominant = 0.0
-            for resource, capacity in self.capacity.items():
-                dominant = max(dominant, queue["usage"][resource] / capacity)
-            shares[name] = round(dominant, 3)
-        return shares
-
-    def fairness_gap(self):
-        shares = self.dominant_shares()
-        normalized = []
-        for name, share in shares.items():
-            normalized.append(share / self.queues[name]["weight"])
-        return round(max(normalized) - min(normalized), 3)
-
-    def gang_feasible(self, worker_count, gpus_per_worker):
-        fit_nodes = 0
-        for node in self.nodes:
-            fit_nodes += floor(node["free_gpus"] / gpus_per_worker)
-        return fit_nodes >= worker_count
-
-    def topology_score(self, selected_node_ids):
-        selected = [node for node in self.nodes if node["id"] in selected_node_ids]
-        if not selected:
-            return 0.0
-        same_block = int(len({node["block"] for node in selected}) == 1)
-        same_rack = int(len({node["rack"] for node in selected}) == 1)
-        same_nic = int(len({node["nic"] for node in selected}) == 1)
-        all_healthy = int(all(node["healthy"] for node in selected))
-        score = 0.35 * same_block + 0.25 * same_rack + 0.20 * same_nic + 0.20 * all_healthy
-        return round(score, 3)
-
-    def fragmentation_ratio(self, gpus_per_job):
-        free_total = sum(node["free_gpus"] for node in self.nodes)
-        if free_total == 0:
-            return 0.0
-        packable = sum(floor(node["free_gpus"] / gpus_per_job) * gpus_per_job for node in self.nodes)
-        return round(1 - packable / free_total, 3)
-
-    def preemption_loss_gpu_minutes(self):
-        victims = [
-            {"job": "low-priority-train", "gpus": 8, "minutes_since_checkpoint": 12},
-            {"job": "batch-eval", "gpus": 4, "minutes_since_checkpoint": 5},
-        ]
-        return sum(victim["gpus"] * victim["minutes_since_checkpoint"] for victim in victims)
-
-    def effective_utilization(self):
-        allocated = 1000
-        idle = 90
-        failed = 20
-        blocked = 30
-        return round((allocated - idle - failed - blocked) / allocated, 3)
-
-    def scheduler_examples(self):
-        return {
-            "quota_usage": self.quota_usage(),
-            "borrowed_gpus": self.borrowed_gpus(),
-            "dominant_shares": self.dominant_shares(),
-            "fairness_gap": self.fairness_gap(),
-            "gang_feasible": self.gang_feasible(worker_count=3, gpus_per_worker=8),
-            "topology_score": self.topology_score(["node-a1", "node-a2"]),
-            "fragmentation_ratio": self.fragmentation_ratio(gpus_per_job=8),
-            "preemption_loss_gpu_min": self.preemption_loss_gpu_minutes(),
-            "effective_utilization": self.effective_utilization(),
-        }
-
-    def design_cases(self):
-        complete = {gate: True for gate in self.gates}
-        bad_specs = [
-            ("tenant_queue_missing_bad", "tenant_queue_contract"),
-            ("quota_borrowing_unbounded_bad", "quota_borrowing_policy"),
-            ("dominant_fairness_missing_bad", "dominant_fairness_accounting"),
-            ("gang_partial_start_bad", "gang_scheduling_fit"),
-            ("topology_ignored_bad", "topology_aware_placement"),
-            ("fragmentation_uncontrolled_bad", "fragmentation_control"),
-            ("preemption_without_checkpoint_bad", "preemption_checkpoint_safety"),
-            ("low_priority_not_reclaimable_bad", "low_priority_reclaim"),
-            ("inference_slo_mixed_with_training_bad", "inference_slo_isolation"),
-            ("heterogeneous_gpu_no_policy_bad", "heterogeneous_gpu_policy"),
-            ("resource_snapshot_stale_bad", "resource_snapshot_health"),
-            ("placement_reason_missing_bad", "placement_explainability"),
-            ("cost_utilization_unattributed_bad", "cost_utilization_attribution"),
-            ("scheduler_observability_missing_bad", "scheduler_observability_audit"),
-            ("tradeoff_boundary_missing_bad", "tradeoff_boundary_reasoning"),
-            ("scheduler_gate_missing_bad", "multi_tenant_gpu_scheduler_gate"),
-        ]
-        cases = [{"name": "complete_scheduler_design", "checks": complete}]
-        for name, failed_gate in bad_specs:
-            checks = {gate: True for gate in self.gates}
-            checks[failed_gate] = False
-            cases.append({"name": name, "checks": checks})
-        return cases
-
-    def evaluate_cases(self):
-        cases = self.design_cases()
-        metrics = {}
-        failed_cases = []
-        failed_gates = set()
-        for gate in self.gates:
-            passed = sum(1 for case in cases if case["checks"][gate])
-            metrics[gate] = round(passed / len(cases), 3)
-        for case in cases:
-            missing = [gate for gate, ok in case["checks"].items() if not ok]
-            if missing:
-                failed_cases.append(case["name"])
-                failed_gates.update(missing)
-        return {
-            "metrics": metrics,
-            "failed_cases": failed_cases,
-            "failed_gates": sorted(failed_gates),
-            "hard_blocker_count": len(failed_cases),
-            "gate_pass": len(failed_cases) == 0,
-        }
-
-    def run(self):
-        evaluated = self.evaluate_cases()
-        return {
-            "scheduler_examples": self.scheduler_examples(),
-            "metrics": evaluated["metrics"],
-            "hard_blocker_count": evaluated["hard_blocker_count"],
-            "failed_case_count": len(evaluated["failed_cases"]),
-            "failed_gate_count": len(evaluated["failed_gates"]),
-            "multi_tenant_gpu_scheduler_gate_pass": evaluated["gate_pass"],
-        }
-
-
-if __name__ == "__main__":
-    audit = MiniMultiTenantGPUSchedulerDesignAudit()
-    result = audit.run()
-    print("scheduler_examples=" + str(result["scheduler_examples"]))
-    print("metrics=" + str(result["metrics"]))
-    print("hard_blocker_count=" + str(result["hard_blocker_count"]))
-    print("failed_case_count=" + str(result["failed_case_count"]))
-    print("failed_gate_count=" + str(result["failed_gate_count"]))
-    print("multi_tenant_gpu_scheduler_gate_pass=" + str(result["multi_tenant_gpu_scheduler_gate_pass"]))
-```
-
-一组典型输出如下：
-
-```text
-scheduler_examples={'quota_usage': {'research': 0.75, 'product': 0.583, 'eval': 0.625}, 'borrowed_gpus': {'research': 8, 'product': 0, 'eval': 2}, 'dominant_shares': {'research': 0.3, 'product': 0.175, 'eval': 0.125}, 'fairness_gap': 0.042, 'gang_feasible': True, 'topology_score': 1.0, 'fragmentation_ratio': 0.2, 'preemption_loss_gpu_min': 116, 'effective_utilization': 0.86}
-metrics={'tenant_queue_contract': 0.941, 'quota_borrowing_policy': 0.941, 'dominant_fairness_accounting': 0.941, 'gang_scheduling_fit': 0.941, 'topology_aware_placement': 0.941, 'fragmentation_control': 0.941, 'preemption_checkpoint_safety': 0.941, 'low_priority_reclaim': 0.941, 'inference_slo_isolation': 0.941, 'heterogeneous_gpu_policy': 0.941, 'resource_snapshot_health': 0.941, 'placement_explainability': 0.941, 'cost_utilization_attribution': 0.941, 'scheduler_observability_audit': 0.941, 'tradeoff_boundary_reasoning': 0.941, 'multi_tenant_gpu_scheduler_gate': 0.941}
-hard_blocker_count=16
-failed_case_count=16
-failed_gate_count=16
-multi_tenant_gpu_scheduler_gate_pass=False
-```
-
-这里的重点不是 `0.941` 这个 toy 分数，而是审计思路：每个 bad case 只破坏一个设计条件，因此每个条件都能被独立解释。真实平台中，这张表可以接入调度事件、队列状态、GPU 资源快照、checkpoint metadata、推理 SLO、成本标签和审计日志，成为“为什么这个任务没跑、为什么这个任务被抢占、为什么这个队列能借用资源”的统一解释层。
-
-## 55.22 关键 trade-off
-
-调度系统 trade-off：
-
-1. 公平性 vs 利用率。
-2. 高优先级保障 vs 低优先级饥饿。
-3. 紧凑放置 vs 容错。
-4. 抢占效率 vs 浪费已完成进度。
-5. 资源预留 vs 空闲成本。
-6. 调度复杂度 vs 可解释性。
-7. 异构成本优化 vs 用户体验复杂度。
-
-系统设计题中一定要讲这些权衡。
-
-## 55.23 面试回答模板
-
-可以这样回答：
-
-```text
-我会把多租户 GPU 调度系统设计成基于队列、配额和拓扑感知的调度控制平面。用户提交 TrainingJob 或 InferenceDeployment 后，平台先做身份、权限、队列和配额校验，再进入 Queue Manager。
-
-Scheduler 维护集群 Resource Snapshot，包括 GPU 类型、数量、健康状态、拓扑、CPU、内存、网络和本地盘。调度时 Policy Engine 先根据租户配额、优先级、公平性和任务类型筛选候选任务，Placement Engine 再根据 gang scheduling、拓扑、资源碎片和数据本地性选择节点。
-
-对于高优先级任务，如果资源不足，可以通过 Preemption Engine 抢占低优先级、可恢复任务，抢占前保存 checkpoint，任务重新入队。低优先级队列用于填充空闲 GPU，提高利用率。
-
-系统同时提供调度事件、队列等待、配额使用、资源碎片、GPU 利用率、idle GPU hours、preemption 和成本归因的可观测性，让用户知道任务为什么没跑，让平台负责人知道资源如何使用。
-```
-
-这个回答覆盖资源模型、队列、调度、拓扑、抢占、可观测性和成本。
-
-## 55.24 常见扣分点
-
-扣分点一：只说 Kubernetes scheduler。
-
-问题：没有讲 gang scheduling、队列、配额、拓扑和抢占。
-
-扣分点二：不提多租户公平性。
-
-问题：内部平台一定需要公平性和配额。
-
-扣分点三：不提资源碎片。
-
-问题：GPU 集群常见问题就是总资源够但无法满足大任务。
-
-扣分点四：抢占只说 kill 任务。
-
-问题：生产抢占要考虑 checkpoint、重新入队、通知和审计。
-
-扣分点五：不提可观测性。
-
-问题：调度系统必须解释任务为什么排队和为什么被抢占。
-
-## 55.25 小练习
-
-1. 为什么大模型训练需要 gang scheduling？
-2. GPU 资源碎片是什么？如何缓解？
-3. Guaranteed quota、burst quota 和 borrowed quota 有什么区别？
-4. 拓扑感知调度要考虑哪些因素？
-5. 抢占 victim 选择时应考虑哪些指标？
-6. 推理服务和训练任务调度有什么不同？
-7. 如何设计“我的任务为什么没跑”的解释功能？
-8. 如何用低优先级队列提高 GPU 利用率？
-9. 如何用 dominant share 解释多租户 GPU、CPU 和内存的公平性？
-10. 如何把抢占损失从“kill 一个任务”量化成 GPU-minutes 损失？
+| 取舍 | 一侧收益 | 另一侧代价 | 适用判断 |
+|---|---|---|---|
+| 租户公平与任务优先级 | 高优先级响应快 | 低级队列可能饥饿 | 采用可审计权重、份额和等待补偿 |
+| 高利用率与短等待 | 减少空闲资源 | 队列可能更长、可恢复空间变少 | 按在线与批任务目标分池或整形 |
+| Gang 与资源碎片 | 避免半启动无效占卡 | 大任务可能等待更久 | 用最小 worker 语义和拓扑域验证 |
+| Pack 与故障隔离 | 节省节点、利于紧凑互联 | 单节点故障影响更多副本 | 训练和推理使用不同放置偏好 |
+| 抢占与已完成进度 | 高优先级任务获得资源 | checkpoint、重算和通知成本 | 结合 checkpoint 成本和恢复目标 |
+| 设备共享与隔离 | 提高设备利用与租户密度 | 性能波动和边界复杂 | 验证插件语义、显存与互扰 |
+
+## 55.23 系统设计面试回答框架
+
+回答时先问集群、租户和任务类型，再说明任务资源模型和配额层级。随后分别解释 workload admission、GPU flavor/拓扑选择、Pod placement、gang、抢占恢复和调度观测。
+
+可以用两个场景检查设计是否完整：一个跨机 8 卡训练任务需要 gang 和高速互联；一个生产推理服务需要多副本、低延迟和滚动发布。说明当资源不足时两者分别等待、扩缩、抢占或降级的方式，再讲如何验证公平和有效利用。
+
+不要只说“基于 Kubernetes 扩展”。要指出普通 Kubernetes scheduler 能做什么、队列与 quota 由谁提供、gang 是否启用、硬件拓扑怎样暴露、作业 checkpoint 由谁负责。
+
+## 55.24 常见误区
+
+- 只用总 GPU 数判断能否运行，忽略 flavor、节点、拓扑和并行形状。
+- 把 quota 当成专属物理卡，忽略 admission 与 placement 的阶段差异。
+- 把 Kubernetes PriorityClass 当成 workload gang 或任务恢复方案。
+- 认为 scheduler 抢占会自动写 checkpoint；实际需控制器与训练程序配合。
+- 把 DRF 当作所有异构 GPU、SLO 和任务不可分场景下的公平保证。
+- 只看空闲 GPU 总量，不看是否能组成目标任务所需的节点组和 topology domain。
+- 用 GPU busy rate 代表任务有效进度或资源效率。
+- 把 Kueue、Volcano 和 Kubernetes API 里的相似名词当成同一调度语义。
+- 给出没有窗口、分母和 workload 分组的公平率、碎片率或 utilization 门槛。
+
+## 55.25 练习
+
+1. 把 32 卡训练任务从提交、quota admission、topology assignment 到 Pod binding 画成状态图。
+2. 设计两个队列共享两类 GPU 的 nominal quota、borrow 和 reclaim 规则，并说明谁能抢占谁。
+3. 用一组 GPU、CPU、内存资源份额计算 DRF dominant share，再指出 GPU 型号差异如何影响公平比较。
+4. 对比 Kubernetes v1.37 原生 gang、Kueue admission 与 Volcano PodGroup 的责任阶段和启用条件。
+5. 设计 checkpoint-aware victim 选择流程，说明失败恢复、通知和审计字段。
+6. 为“总空闲 GPU 足够但跨机 gang 无法启动”设计 pending reason 与排查指标。
+7. 混部推理与训练后，设计验证推理 SLO 和训练有效进度的压测与故障演练。
 
 ## 55.26 本章小结
 
-本章系统设计了一个多租户 GPU 集群调度系统。
+多租户 GPU 调度不是挑一个算法，而是把 workload 契约、资源 flavor、队列与 quota、公平、gang、拓扑、placement、碎片、抢占恢复、推理隔离和成本观测组合起来。Quota admission、Pod placement 和运行期恢复属于不同决策阶段，系统要把它们串成用户可理解的状态链。
 
-你需要记住：
+Kubernetes、Kueue 与 Volcano 的能力随版本和配置变化。实际容量、公平性和恢复结论要绑定硬件、device plugin、feature gate、拓扑和真实 workload 验证。
 
-1. 多租户 GPU 调度要同时考虑公平性、优先级、配额、拓扑、碎片、抢占和利用率。
-2. 大模型训练需要 gang scheduling，推理服务需要低延迟和高可用，两者调度目标不同。
-3. 队列和配额是多租户治理基础，借用和低优先级队列能提高利用率。
-4. 拓扑感知和资源碎片治理是 GPU 集群调度的核心难点。
-5. 调度系统必须可解释、可观测、可审计，否则用户和平台团队都无法信任它。
-6. 本章补充的公式和 demo 可以把配额占用、借用、dominant share、gang 可行性、拓扑得分、碎片率、抢占损失和有效利用率统一成可验收的系统设计验收条件。
-
-下一章我们会设计一个大模型评估与实验平台。
+下一章讨论大模型评估与实验平台，继续看平台如何比较模型和应用变更的效果。

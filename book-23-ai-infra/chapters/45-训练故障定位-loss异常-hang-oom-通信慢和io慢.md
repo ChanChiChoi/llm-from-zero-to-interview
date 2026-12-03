@@ -1,1281 +1,254 @@
 # 第 45 章 训练故障定位：loss 异常、hang、OOM、通信慢和 I/O 慢
 
-上一章讲了 AI Infra 可观测性总览。本章进入具体故障定位：训练任务出问题时，如何系统排查。
+上一章建立了可观测性的共同语言。本章沿训练作业从排队到保存、恢复的生命周期，说明如何从异常现象逐步找出根因。训练问题可能同时涉及模型、数据、优化器、设备、通信、存储和平台状态；单条报错通常只显示了故障链的最后一环。
 
-大模型训练任务通常运行时间长、成本高、节点多、依赖复杂。一次训练故障可能浪费数百张 GPU 数小时。因此，训练故障定位是 AI Infra 工程师必须掌握的能力。
+排查的核心动作是先保存现场，再按时间、rank、step 和版本缩小范围，最后用受控实验验证假设。训练容错和 checkpoint 的基础机制见第21、22章；这里关注出故障时怎样诊断和确认恢复状态。
 
-先记住一句话：
+## 45.0 本章范围：从训练症状到可验证的根因
 
-> 训练故障定位不要先猜模型或框架，而要按数据、代码、配置、资源、通信、存储和平台链路逐层排查。
+常见症状包括 loss 波动或不下降、NaN/Inf、作业不再推进、显存或主机内存耗尽、通信异常、step 变慢、数据供给停顿，以及 checkpoint 保存或恢复失败。
 
-## 45.0 本讲范围与资料
+同一症状可能由不同层引起。例如 GPU 利用率下降可能来自数据加载、通信等待、CPU preprocessing、同步或作业负载本身；NCCL timeout 也可能是另一个 rank 先退出后的后果。诊断先区分观察到的事实和对根因的解释，再设计验证动作。
 
-本章按通用大模型训练平台故障定位抽象来写，不绑定 PyTorch DDP、FSDP、DeepSpeed、Megatron、Kubernetes、Slurm、NCCL 具体版本、GPU 型号或云厂商平台实现。资料校准时，主要参考 PyTorch autograd anomaly detection、CUDA memory management、PyTorch profiler 对算子 / CPU / CUDA 耗时定位的口径，参考 NVIDIA NCCL troubleshooting 对通信、环境变量、网络和异步错误排查的工程边界，也结合前文训练可观测性、checkpoint、数据供给和实验追踪章节中的版本、manifest、rank 日志和事件时间线要求。
+## 45.1 建立故障时间线与证据基线
 
-本章重点包括：
+故障排查先定位“最后一次已知正常进展”。训练作业常有多个 rank、节点和 worker；它们的时钟、日志缓冲和报告延迟不一定一致。按事件时间和接收时间建立时间线，记录每个 rank 的最后 step、最后操作和最近心跳。
 
-1. 把 loss 异常、NaN、hang、OOM、通信慢、I/O 慢、checkpoint 和 resume 问题统一成故障样本。
-2. 补齐 step time、loss spike、NaN / Inf、gradient health、显存预算、通信占比、data wait、checkpoint 完整性和最小复现公式。
-3. 增加一个 0 依赖 Python demo，用 toy training incident cases 检查训练故障定位是否有足够证据链。
+| 证据 | 排查时需要记录 |
+| --- | --- |
+| 作业身份 | job/run ID、提交时间、队列、重试序号和当前状态 |
+| 运行版本 | 代码 commit、镜像/依赖、模型与数据版本、配置和启动参数 |
+| 分布式布局 | world size、rank 到 node/GPU 的映射、并行策略和网络拓扑 |
+| 进展 | 最后成功 step、样本或 token 计数、checkpoint 和恢复点 |
+| 异常线索 | 各 rank 日志、节点/容器事件、资源水位、设备和存储错误 |
+| 现场完整性 | 日志是否缓冲、指标是否采样、任务是否自动重启或清理 |
 
-## 45.1 训练故障的常见类型
+在重启、改环境变量或降低 batch 之前，先保存异常 step、各 rank 的最近日志、对应 batch 或数据引用、配置快照和平台事件。运行中现场可能在重试后消失；改动多个条件也会让后续结果难以归因。
 
-大模型训练常见故障包括：
+还要检查测量口径是否变化。比如恢复到新代码后 loss 分母改成有效 token 数，或评估样本被替换，曲线变化不能直接解释为模型训练异常。
 
-1. loss 异常。
-2. loss 不下降。
-3. loss 突然 NaN。
-4. 训练 hang 住。
-5. OOM。
-6. 节点失败。
-7. NCCL 通信错误。
-8. step time 变慢。
-9. 数据读取慢。
-10. checkpoint 保存失败。
-11. 任务反复重试。
-12. GPU 利用率低。
+## 45.2 Loss spike 与训练质量退化
 
-这些问题可能互相影响。
+训练 loss 由模型、数据、目标函数、mask、优化器和统计口径共同决定。偶发 batch 波动和持续趋势退化所需证据不同。先确认异常发生在哪个 step、数据 shard、rank 和训练阶段，再比较相同配置下的前后曲线。
 
-例如数据读取慢会导致 GPU 利用率低，通信慢会导致 step time 变长，OOM 可能来自 batch、sequence length 或显存碎片。
+排查时依次核对：
 
-一个训练故障样本可以写成：
+1. loss 是按样本数、有效 token 数还是其他分母聚合？
+2. 异常 batch 是否有空样本、超长样本、标签错位或异常 token？
+3. 目标、attention mask、padding 和 ignore-index 是否与当前任务一致？
+4. 学习率、有效 batch、优化器状态和训练阶段是否改变？
+5. train loss 与 eval loss 是否采用相同的数据版本和计算流程？
+6. 变化是否与 checkpoint 恢复、模型/词表版本或配置发布重合？
 
-$$
-F_i=(j_i,e_i,r_i,l_i,g_i,m_i,c_i,d_i,k_i,\Delta_i,p_i,z_i)
-$$
+Loss 的短期起伏可能来自 batch 内容和随机采样。不要仅凭单个高点改变学习率或跳过 batch；先查异常 batch 的样本和 loss 分母。若 train loss 正常而 eval 变差，检查数据分布、评估器、样本版本和过拟合迹象；若两者一起变化，再检查更新链路和数值稳定性。
 
-其中 `j_i` 是 TrainingJob，`e_i` 是生命周期事件，`r_i` 是 rank 日志，`l_i` 是 loss / eval 曲线，`g_i` 是梯度和 optimizer 证据，`m_i` 是显存与 OOM 证据，`c_i` 是通信证据，`d_i` 是数据和 I/O 证据，`k_i` 是 checkpoint / resume 证据，`\Delta_i` 是代码 / 配置 / 数据版本 diff，`p_i` 是最小复现证据，`z_i` 是最终根因和修复记录。
+## 45.3 NaN/Inf 与数值异常
 
-故障定位证据覆盖率：
+定位非有限值时，目标是找到第一个出现它的位置：输入、模型中间值、logits、loss、梯度，还是 optimizer 更新之后。只看最终的 loss=NaN 往往太晚，因为多个后续张量可能已经受到污染。
 
-$$
-C_{\mathrm{fault}}=\frac{1}{N}\sum_{i=1}^{N}I(e_i,r_i,l_i,g_i,m_i,c_i,d_i,k_i,\Delta_i,p_i,z_i\ \mathrm{present})
-$$
+可以在可控的小范围复现中逐层加入 finite 检查，并保留异常 step 的输入和关键状态。需要同时查看精度模式、动态 loss scaling 的 scale 变化、梯度裁剪是否在正确位置执行、自定义算子和除法/对数等数值边界。
 
-## 45.2 排查总原则
+PyTorch 的 autograd anomaly detection 可在 backward 抛错时关联产生相应 backward function 的 forward traceback，并可对 backward 产生的 NaN 报错。官方提醒该功能会显著降低速度，应仅在调试阶段使用：[PyTorch anomaly detection](https://docs.pytorch.org/docs/stable/autograd.html)。
 
-训练故障排查可以遵循这个顺序：
+若使用 FP16 GradScaler，要记录 scale 和 optimizer step。PyTorch 文档说明，检测到 inf/NaN 梯度时 scaler 可以跳过该次 optimizer step；因此全局 step 增长不一定意味着参数实际更新。[PyTorch AMP examples](https://docs.pytorch.org/docs/stable/notes/amp_examples.html)。
 
-1. 看任务状态。
-2. 看最近事件。
-3. 看错误日志。
-4. 看训练指标。
-5. 看系统资源。
-6. 看数据读取。
-7. 看分布式通信。
-8. 看 checkpoint。
-9. 看代码和配置变更。
-10. 看数据版本变更。
+观察到 NaN 后不应只把异常 batch 跳过或持续压低学习率。先确认触发条件；若数值策略是暂时跳过更新，也要将跳过次数、scale 状态和样本记录下来，判断它是否改变了训练进程。
 
-不要只盯着最后一行报错。
+## 45.4 Loss 不下降与参数未更新
 
-分布式训练中，真正原因可能出现在另一个 rank、另一个节点或更早的事件里。
+Loss 长时间不变时，先确认训练循环确实执行了预期更新。需要核对：
 
-排查优先级可以写成：
+- 当前 batch 是否有有效监督 token，loss 是否被正确归一化；
+- 预期训练的参数是否参与计算图，梯度是否存在且有限；
+- optimizer 是否对这些参数执行 step，参数是否实际变化；
+- 学习率与 scheduler 是否进入预期阶段；
+- 冻结层、LoRA target、梯度清零和累积逻辑是否符合配置；
+- checkpoint 是否恢复了 optimizer 和 scheduler 状态。
 
-$$
-\mathrm{priority}(s)=w_tT_s+w_iI_s+w_rR_s+w_cC_s
-$$
+梯度为零可能是正确行为，例如参数被冻结或该 batch 没有有效标签。要结合参数分组和模型设置解释，不要把“每个参数都必须有非零梯度”作为通用条件。
 
-其中 `T_s` 是时间上是否更早，`I_s` 是影响面，`R_s` 是是否可复现，`C_s` 是证据可信度。训练事故不要只看最后一个报错，而要优先看最早、影响最大、可复现且证据最完整的线索。
+小样本 overfit 测试可以验证数据、forward、loss 和更新路径是否存在明显错误。固定数据和配置后，如果仍无法降低 loss，再检查标签、mask、可训练参数和 optimizer 链路；如果小样本通过，生产训练仍停滞，就继续比较分布式行为、数据切片和大规模资源路径。这个测试用于缩小范围，不证明整套训练正确。
 
-## 45.3 先看任务生命周期事件
+## 45.5 Hang、straggler 与最早异常 rank
 
-训练平台应该记录事件：
+Hang 表示作业状态仍在运行，但关键进度停止，例如 step、样本计数或 checkpoint 长时间不更新。先并排比较每个 rank 的最后 heartbeat、step、最近操作和节点状态：
 
-1. Job submitted。
-2. Job scheduled。
-3. Pods created。
-4. Image pulled。
-5. Dataset mounted。
-6. Training started。
-7. Checkpoint saved。
-8. Node lost。
-9. Pod restarted。
-10. Job failed。
+| rank 状态 | 常见观察 | 下一步检查 |
+| --- | --- | --- |
+| 某 rank 先停止更新 | 心跳变旧、step 落后、无新日志 | 进程状态、GPU、CPU、worker、节点事件 |
+| 多个 rank 等待 collective | 日志停在同一通信调用附近 | 各 rank collective 顺序、shape、是否有 rank 先退出 |
+| 一个 rank 等数据，其他 rank 等待 | 该 rank 的数据队列耗尽或 worker 无响应 | 读取/转换日志、存储和共享内存状态 |
+| 所有 rank 都在推进但很慢 | step 仍增长，耗时逐步变长 | 计算、通信、I/O 和资源竞争 |
 
-这些事件能快速判断问题发生在哪个阶段。
+最后打印 timeout 的 rank 往往只是报告者。故障原因可能更早出现在另一个 rank、data worker 或节点；日志时间戳也可能受缓冲影响。对齐 event time、step 和 heartbeat，再找最早无法继续的位置。
 
-如果任务连训练都没开始，就不要先看模型代码，应该看调度、镜像、权限和数据挂载。
+PyTorch Distributed 的 TORCH_DISTRIBUTED_DEBUG=DETAIL 可增加 collective 同步与一致性检查，在某些不匹配场景下报告 rank 或 tensor shape；详细检查可能影响性能，应在诊断窗口使用。实际行为依赖 PyTorch 版本和所用 process group。[PyTorch distributed debugging](https://docs.pytorch.org/docs/stable/distributed.html)。
 
-## 45.4 Loss 异常怎么排查
+## 45.6 OOM：先分内存域和发生阶段
 
-Loss 异常包括：
+收到 OOM 后先确认失败的是哪类内存：
 
-1. loss 不下降。
-2. loss 波动异常。
-3. loss 突然升高。
-4. loss 变 NaN。
-5. eval loss 和 train loss 背离。
+- GPU device memory；
+- CPU 主机内存或 pinned memory；
+- 容器共享内存；
+- dataloader worker 占用；
+- checkpoint staging 或目标存储容量；
+- 其他进程或外部库使用的设备内存。
 
-排查维度：
+再确定故障发生在 forward、backward、optimizer、评估、collective 或保存阶段。不同阶段的张量存活范围和临时缓冲不同，修复选择也不同。显存预算会受参数、梯度、优化器状态、激活和临时工作区影响；完整结构取决于精度、并行策略、算子和模型实现。
 
-1. 数据是否变化。
-2. 学习率是否过大。
-3. batch size 是否变化。
-4. mixed precision 是否稳定。
-5. loss scale 是否异常。
-6. 标签或 mask 是否错误。
-7. tokenizer 是否匹配。
-8. padding 和 attention mask 是否正确。
-9. 梯度是否爆炸。
-10. checkpoint resume 是否正确。
+PyTorch 提供 allocator 指标和 memory snapshot 来分析受其管理的显存。需要注意，memory_allocated 与 memory_reserved 含义不同；nvidia-smi 展示的进程占用还可能包括 allocator 缓存。直接由 CUDA API、第三方库或 NCCL 分配的显存，也不一定出现在 PyTorch allocator snapshot 中。[PyTorch CUDA memory debugging](https://docs.pytorch.org/docs/stable/torch_cuda_memory)。
 
-Loss 是模型、数据和训练配置共同作用的结果。
+因此若 nvidia-smi 与 PyTorch snapshot 对不上，应继续查外部库、其他进程、NCCL、CUDA graph 或其他 allocator，而不是马上认定为 PyTorch 显存碎片。Snapshot 记录本身也要按调试工具的开销和文件大小管理。
 
-loss spike 可以用相对变化衡量：
+修复前先绑定故障阶段和分配来源：调整 micro batch、序列长度、激活重算、分片策略或评估行为分别针对不同内存压力。改变 batch 也会改变梯度统计和有效学习率；若通过梯度累积维持总 batch，仍要确认训练循环和通信模式符合预期。针对 CPU、shared memory 或 checkpoint 存储的 OOM，则应从对应的 worker/容器/存储资源调查。
 
-$$
-S_t=\frac{L_t-\mathrm{median}(L_{t-w:t-1})}{\max(\epsilon,\mathrm{median}(L_{t-w:t-1}))}
-$$
+## 45.7 通信慢与 collective 故障
 
-当 `S_t` 超过阈值时，再结合数据 batch、学习率、梯度、precision 和 resume 证据判断根因。
+先区分“通信时间变长”和“collective 没有完成”。前者是性能问题，后者可能是 rank 失步、进程退出或网络/拓扑故障。检查同一 step 的 rank 时间、各 rank 是否进入相同 collective、操作类型和 tensor shape 是否一致，以及最早的进程或网络错误。
 
-## 45.5 Loss NaN
+排查可以分层推进：
 
-Loss NaN 是常见严重问题。
+1. 对齐 rank、node、GPU、NIC 和 collective 序列。
+2. 比较 rank 级 step 时间，确认是单个 straggler 还是普遍变慢。
+3. 核对 GPU/NIC 拓扑、网卡选择、容器暴露的设备和驱动状态。
+4. 查看 NCCL 和网络日志，确认是否有链路、重传、初始化或通信异常。
+5. 在运行环境允许时，使用对应版本的 NCCL 诊断功能验证数据路径。
+6. 基础状态确认后，再评估调优参数，并以相同拓扑和负载对照。
 
-可能原因：
+NCCL 2.32 用户指南把故障排查分为 diagnostics、GPU/topology、network、runtime/MPI、performance tuning、logging 和 RAS。指南建议先缩小系统问题范围，再考虑修改 NCCL 设置；不同版本的选项和诊断能力可能不同。[NCCL troubleshooting](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html)。
 
-1. learning rate 过大。
-2. 梯度爆炸。
-3. FP16 溢出。
-4. loss scale 不合适。
-5. 输入数据包含异常值。
-6. labels 全是 ignore index 或异常。
-7. logits 出现 inf。
-8. 自定义 loss 有除零。
-9. resume checkpoint 状态损坏。
+通信耗时需要与计算重叠、同步点和 rank 进度一起解释。某个 collective 看起来耗时很长，可能是此前 kernel、数据等待或设备同步造成的排队。若测量方式强行同步设备，也会改变原有执行时间；应使用受控 profiler 窗口，并对照无 profiler 的作业级吞吐。
 
-排查方法：
+## 45.8 慢 step 与 GPU 利用率低
 
-1. 查看 NaN 出现的 step。
-2. 查看该 step 数据 batch。
-3. 查看 gradient norm。
-4. 降低学习率。
-5. 开启 gradient clipping。
-6. 切换 BF16 或调整 precision。
-7. 检查 loss scale 日志。
-8. 单卡复现最小 batch。
+Step time 变长时，先查看一段对齐的执行时间线，而不是把不同来源的计时值直接相加。数据读取、CPU preprocessing、GPU kernel、通信和检查点保存可能互相重叠；某些计时包含等待，另一些只统计设备活动。
 
-NaN 不要只靠跳过 batch 掩盖，必须找到触发条件。
+诊断时可观察：
 
-NaN / Inf 命中率：
+- dataloader 下一批数据何时就绪；
+- CPU 算子与 GPU kernel 的开始、结束和等待关系；
+- 计算与 collective 是否重叠；
+- 是否出现同步点、长尾 rank 或周期性评估/保存；
+- profiler 记录期间吞吐是否与正常训练明显不同。
 
-$$
-R_{\mathrm{nan}}=\frac{N_{\mathrm{nan\ loss}}+N_{\mathrm{inf\ logit}}+N_{\mathrm{nan\ grad}}}{N_{\mathrm{checked}}}
-$$
+PyTorch Profiler 可以同时采集 CPU 与 CUDA activity，查看算子、设备 kernel、输入形状和执行 trace。开启 shape/stack 等细粒度信息会增加开销，应只覆盖代表性 step 并注明采集配置。[PyTorch Profiler](https://docs.pytorch.org/docs/stable/profiler.html)。
 
-`R_nan>0` 时，至少要保存触发 batch、loss scale、precision、gradient norm、logits finite check 和最小复现配置。
+GPU 利用率低只是资源状态线索。数据未就绪、CPU 调度受限、collective 等待、batch 变小或工作负载阶段切换都可能让 GPU 空闲；也可能是设备统计频率和采样口径造成表象。用 timeline 和 rank 对照确定空闲发生在哪个阶段，再决定需要调整数据、CPU、并行布局还是 kernel。
 
-## 45.6 Loss 不下降
+## 45.9 数据与 I/O 慢
 
-Loss 不下降可能原因：
+数据管线可以细分为读取、解压/解码、tokenize/转换、collate、worker 排队和 host-to-device copy。只看 GPU 利用率或存储吞吐难以定位瓶颈；需要确认训练主进程具体在等哪一段，以及每个 rank 是否处理相同分布和工作量。
 
-1. 学习率太小。
-2. 数据标签错误。
-3. 模型参数没有更新。
-4. optimizer 没有正确加载。
-5. 训练样本被 mask 掉。
-6. tokenizer 不匹配。
-7. 数据重复或质量差。
-8. 冻结了不该冻结的层。
-9. LoRA target modules 配置错误。
-10. 梯度为 0。
+| 观察 | 候选原因 | 验证方式 |
+| --- | --- | --- |
+| 多个 rank 同时等 batch | 共享存储、远端数据或预处理资源 | 查看读取延迟、存储队列、网络和 CPU 使用 |
+| 少数 rank 等得更久 | 数据分片不均、样本长度差异、局部 worker 问题 | 比较 rank 的 batch 大小、token 数和 worker 日志 |
+| worker queue 经常变空 | 转换慢、worker 不足或数据突发 | 对齐 batch-ready 时间与 CPU 处理阶段 |
+| shared memory 或主机内存增长 | 多 worker、prefetch 或样本缓存占用 | 观察容器内存、共享内存和进程数 |
+| 读盘速度稳定但 GPU 仍空 | CPU decode/tokenize、同步拷贝或上游逻辑 | 分别计时 transformation 和设备传输 |
 
-排查方法：
+增加 DataLoader worker 只有在读取/转换能并行且 CPU/内存允许时才可能提升吞吐。PyTorch 官方教程指出 worker 数应根据 workload、CPU、GPU 和数据位置调优；共享内存和 worker 自身占用也需观察。[PyTorch Data Loading Optimization](https://docs.pytorch.org/tutorials/intermediate/intermediate_data_loading_tutorial.html)。
 
-1. 看参数梯度是否非零。
-2. 看 optimizer step 是否执行。
-3. 看 learning rate 曲线。
-4. 看有效 token 数。
-5. 看样本和标签是否合理。
-6. 小数据集 overfit 测试。
+如果使用对象存储或共享文件系统，比较文件大小分布、请求延迟、重试、缓存命中和每 rank 的数据量。小文件问题、解压 CPU 瓶颈和存储带宽不足需要不同处理；把所有数据慢都归为“存储不够快”会错过 CPU 与 worker 侧原因。
 
-如果模型连小数据集都无法 overfit，通常是训练代码或配置问题。
+## 45.10 Checkpoint 与恢复后异常
 
-梯度更新健康度：
+保存异常时，要拆开状态生成、rank 写出、临时文件完成、校验、manifest/完成标记和持久化确认。目录里出现部分文件不代表 checkpoint 已可恢复。发生异步保存时，还需确认 stage 与上传两个阶段都已完成。
 
-$$
-G_{\mathrm{update}}=I(R_{\mathrm{nonzero\_grad}}\ge\tau_g)\cdot I(N_{\mathrm{optimizer\_step}}>0)\cdot I(\mathrm{lr}_t>0)
-$$
+恢复异常时，核对：
 
-其中 `R_nonzero_grad` 是非零梯度参数占比。loss 不下降时，先确认模型真的在更新。
+- model 和 optimizer 状态；
+- scheduler、global step、precision/loss scaler；
+- RNG 状态、sampler 和数据游标；
+- 并行策略、rank 布局、模型/数据/配置版本；
+- checkpoint 的提交标记、校验结果和恢复日志。
 
-## 45.7 Hang 住怎么排查
+恢复后 loss 不必与中断前最后一个 batch 完全相等，因为采样、dropout 和 batch 顺序可能不同。应验证状态是否按预期继续，例如 step/scheduler 进度、参数更新、数据游标和同版本验证集表现，而不是用一个 loss 跳变阈值判定正确性。
 
-训练 hang 指任务没有退出，但 step 不再推进。
+PyTorch Distributed Checkpoint 支持多 rank 保存/加载，也可以在特定实现中进行 resharding；其官方文档明确指出不同 PyTorch 版本之间不保证 state_dict 向后兼容。记录格式和软件版本，并按照实际训练框架验证恢复路径：[PyTorch Distributed Checkpoint](https://docs.pytorch.org/docs/stable/distributed.checkpoint.html)。本节与第21章的 checkpoint 策略和断点恢复机制配合阅读。
 
-常见原因：
+## 45.11 比较代码、配置、数据与环境
 
-1. 某个 rank 卡在 dataloader。
-2. 某个 rank OOM 或崩溃但其他 rank 等待。
-3. NCCL collective 不一致。
-4. 数据读取阻塞。
-5. checkpoint 保存阻塞。
-6. 节点网络异常。
-7. barrier 使用不当。
-8. 死锁。
+出现回归时，要和一个确实可比的正常 run 对照。比较项应包括代码 commit、镜像与依赖、模型和 tokenizer、数据版本与抽样策略、学习率与 batch、精度与并行策略、GPU/NIC 拓扑和 checkpoint 版本。
 
-排查方法：
+差异表至少注明差异、首次出现时间、影响对象和验证状态：
 
-1. 看所有 rank 最后一条日志。
-2. 看 step 是否停止增长。
-3. 看 GPU 利用率是否为 0 或部分为 0。
-4. 看 dataloader worker 状态。
-5. 看 NCCL 日志。
-6. 看节点网络和存储指标。
-7. 看是否有一个 rank 先失败。
+| 变化 | 可能影响 | 需要对齐的证据 |
+| --- | --- | --- |
+| 训练数据或 tokenizer | loss 分布、有效 token 数、样本长度 | 数据修订、batch 样本、token 统计 |
+| 精度或优化器设置 | 数值稳定、更新步、显存 | scaler 状态、gradient、参数更新 |
+| world size/并行策略 | 梯度聚合、通信量、显存分配 | rank 布局、collective、吞吐 |
+| 镜像、驱动或库 | kernel、通信和设备行为 | 版本清单、节点分布、错误时间线 |
+| checkpoint 格式/状态 | 恢复连续性与状态映射 | manifest、state schema、加载日志 |
+| 评估代码或样本 | eval 曲线口径与分数 | evaluator、数据集和版本差异 |
 
-分布式训练 hang 往往不是所有 rank 同时出错，而是一个 rank 出问题拖住所有 rank。
+先找“异常开始之前刚变化的内容”，再用受控试验验证。时间关联能排优先级，不能单独证明因果。若数据或评估定义也变化，应先恢复可比口径。
 
-hang 判定可以写成：
+## 45.12 最小复现与受控实验
 
-$$
-G_{\mathrm{hang}}=I(\Delta \mathrm{step}=0)\cdot I(\Delta t>\tau)\cdot I(\mathrm{job\ status}=\mathrm{running})
-$$
+最小复现是逐步减少故障所需的条件，并保留能再次触发问题的证据。可以从完整作业缩到一个 step、一份 batch、少量 rank 或局部节点，但每一步都要记录删去了什么条件。
 
-如果某些 rank GPU 利用率为 0、某些 rank 还在等待 collective，优先找最早停止推进的 rank。
+建议固定：
 
-## 45.8 OOM 怎么排查
+1. 代码、配置和依赖版本；
+2. 异常 batch 或数据修订；
+3. 随机状态与训练起点；
+4. 并行布局和设备环境；
+5. 故障出现的阶段、rank 和触发步骤。
 
-OOM 可以发生在：
+每轮只改变一个可解释因素，比如先固定数据，再改变 worker 配置；或先复现单机，再扩大到多机。若问题只在多机出现，候选范围包括通信、资源竞争、拓扑和分布式时序；这并不能自动证明模型代码正确。若单机可以复现，也仍需确认生产环境的驱动、精度和数据是否相同。
 
-1. GPU 显存。
-2. CPU 内存。
-3. shared memory。
-4. dataloader worker。
-5. checkpoint 保存阶段。
+## 45.13 贯穿场景：一个 rank 卡在数据供给，其他 rank 等待 collective
 
-GPU OOM 常见原因：
+某个多机训练作业停止推进，之后出现 NCCL timeout。先保存各 rank 日志、作业事件和最后 step。事件时间线显示 rank 3 在读取一批远端数据后没有 heartbeat 更新；其他 rank 的日志显示它们后来进入梯度 collective 并等待。
 
-1. batch size 太大。
-2. sequence length 太长。
-3. activation 占用过高。
-4. optimizer state 过大。
-5. ZeRO 配置不当。
-6. gradient checkpointing 未开启。
-7. flash attention 未生效。
-8. 显存碎片。
-9. eval 阶段未关闭缓存或梯度。
+| 证据 | 观察到的事实 | 诊断含义 |
+| --- | --- | --- |
+| Job 状态 | 平台仍报告 running，但 step 未推进 | 说明作业没有完成，不说明所有进程健康 |
+| Rank heartbeat | rank 3 最早停止更新 | 优先检查其进程、worker 和节点状态 |
+| 其他 rank 日志 | 停在 collective 等待 | 可能是上游 rank 未到达同一 collective |
+| DataLoader/存储 | rank 3 有长时间未完成的读取 | 支持数据供给假设，仍需排除进程/网络问题 |
+| NCCL 日志 | timeout 在后续阶段出现 | 可能是结果症状，不足以证明网络是根因 |
 
-OOM 排查要看发生阶段：forward、backward、optimizer step、eval、checkpoint。
+下一步检查 rank 3 的 worker 状态、数据请求和节点网络；若故障能被相同 shard 或挂载路径重现，再做受控重试或存储诊断。修复后验证所有 rank 能继续推进、checkpoint 状态一致且数据游标符合预期。不能仅凭更改网络参数后某次成功就认定网络是原因，因为重试也可能改变了数据和时序。
 
-不同阶段对应不同优化。
+## 45.14 常见误区
 
-训练显存可以粗略拆成：
+- **把最后报错的 rank 当作根因。** 它可能只是最晚报告超时的参与者。
+- **GPU 利用率低就增加 batch。** 数据等待、通信和 CPU 调度问题不会因此自动消失，显存压力还可能变大。
+- **OOM 只需减小 batch。** 需要先区分内存域和发生阶段，再选择策略。
+- **NCCL timeout 必然由网络造成。** rank 退出、collective 不一致和数据等待都可能让通信端最终超时。
+- **单机训练通过就证明多机代码无误。** 分布式时序和拓扑问题需要对应规模的证据。
+- **恢复后只看 loss 是否连续。** 随机 batch 可以改变 loss；更关键的是 optimizer、scheduler、数据游标和全局进度状态。
+- **GPU memory snapshot 等于整卡显存账本。** PyTorch allocator 外的分配可能不可见。
+- **为了诊断长期打开详细 profiler/anomaly/debug。** 这些工具会增加开销，可能改变现场。
 
-$$
-M_{\mathrm{train}}=M_{\mathrm{param}}+M_{\mathrm{grad}}+M_{\mathrm{optim}}+M_{\mathrm{act}}+M_{\mathrm{temp}}+M_{\mathrm{fragment}}
-$$
+## 45.15 面试讨论
 
-OOM 阶段验收条件：
+给定一个多节点训练作业，出现 loss 突升、部分 rank 停止推进和 NCCL timeout。请说明：
 
-$$
-G_{\mathrm{oom\_phase}}=I(\mathrm{phase}\in\{\mathrm{forward},\mathrm{backward},\mathrm{optimizer},\mathrm{eval},\mathrm{checkpoint}\})\cdot I(M_{\mathrm{peak}}\ \mathrm{recorded})
-$$
+1. 你会先保存哪些现场，怎样确定时间线？
+2. 怎样判断 loss 变化与 hang 是否来自同一原因？
+3. 如何找出最早停止推进的 rank？
+4. 哪些证据可以区分 DataLoader 等待、进程退出与 collective 不匹配？
+5. 如果观察到 OOM，怎样区分 PyTorch allocator、NCCL 和其他进程占用？
+6. 恢复作业后如何验证训练状态确实连续？
+7. 哪些调试工具可能改变运行性能？
 
-不知道 OOM 发生阶段，就很难选择正确修复策略。
+回答先列事实和时间线，再提出可区分的假设，最后设计最小验证步骤。不要把某一条 error message 直接当作最终根因。
 
-## 45.9 GPU OOM 的常见解决方案
+## 45.16 练习
 
-解决方案包括：
+1. 一次 loss spike 只出现在某个 step。列出要关联的 batch、有效 token 数、数据/模型版本、精度和梯度证据。
+2. 一个 rank 的 heartbeat 过期，其他 rank 在 all-reduce 等待。画出要读取的时间线，说明怎样判断 rank 的最早异常。
+3. nvidia-smi 显示的进程显存高于 PyTorch allocator snapshot。列出至少三类需要继续检查的分配来源。
+4. 某作业增加 DataLoader worker 后更慢且 shared memory 上升。设计下一轮只改变一个因素的测试。
+5. checkpoint 恢复后 loss 曲线不同。列出哪些状态需要验证，哪些差异可能来自随机 batch。
+6. 为通信变慢设计对照实验，保持 GPU 数量、拓扑、数据和训练配置一致，并说明 profiler 如何影响测量。
 
-1. 降低 micro batch size。
-2. 使用 gradient accumulation 保持 global batch。
-3. 降低 sequence length。
-4. 开启 activation checkpointing。
-5. 使用 ZeRO/FSDP。
-6. 使用 BF16/FP16。
-7. 使用 flash attention。
-8. 优化 optimizer state。
-9. eval 时使用 no_grad。
-10. 清理不必要缓存。
+## 45.17 小结
 
-不要盲目降低 global batch size，否则训练动态也会变化。
+训练故障定位从保存现场开始：确认作业状态、版本、时间线和各 rank 的最后进展。之后按症状检查模型数值、优化更新、内存域、通信、计算时间线、数据供给和 checkpoint 状态，逐步缩小原因。
 
-优先区分 micro batch 和 global batch。
-
-## 45.10 通信慢怎么排查
-
-分布式训练中，通信慢会导致 step time 变长。
-
-常见原因：
-
-1. 网络带宽不足。
-2. IB/RoCE 配置错误。
-3. NCCL 参数不合适。
-4. 拓扑不佳。
-5. 跨机通信过多。
-6. 某个节点慢。
-7. 网卡错误。
-8. all-reduce 数据量过大。
-
-排查指标：
-
-1. step time。
-2. compute time。
-3. communication time。
-4. NCCL all-reduce latency。
-5. 网络吞吐。
-6. 重传和错误包。
-7. GPU 等待时间。
-
-通信慢通常需要结合 profiler、NCCL 日志和网络指标。
-
-通信占比：
-
-$$
-R_{\mathrm{comm}}=\frac{T_{\mathrm{comm}}}{T_{\mathrm{step}}}
-$$
-
-straggler 比例：
-
-$$
-R_{\mathrm{straggle}}=\frac{\max_r T_r-\mathrm{median}_r(T_r)}{\max(\epsilon,\mathrm{median}_r(T_r))}
-$$
-
-通信慢要同时看 `R_comm`、rank 间 step time 分布、NCCL 日志和网络错误。
-
-## 45.11 NCCL 错误
-
-NCCL 错误常见表现：
-
-1. timeout。
-2. unhandled system error。
-3. connection refused。
-4. rank mismatch。
-5. collective hang。
-
-可能原因：
-
-1. 某个 rank 崩溃。
-2. 节点网络不通。
-3. 端口冲突。
-4. 环境变量错误。
-5. world size 配置错误。
-6. GPU 拓扑问题。
-7. IB/RoCE 驱动问题。
-
-排查时要找到最早报错的 rank。
-
-最后报 NCCL timeout 的 rank 未必是根因。
-
-## 45.12 I/O 慢怎么排查
-
-训练 I/O 慢会导致 GPU 等数据。
-
-常见原因：
-
-1. 对象存储吞吐不足。
-2. 小文件过多。
-3. 网络带宽不足。
-4. 解压缩 CPU 瓶颈。
-5. tokenizer 在线计算慢。
-6. shuffle buffer 太小或太大。
-7. dataloader worker 不足。
-8. 本地缓存未命中。
-9. 共享文件系统抖动。
-
-排查指标：
-
-1. dataloader time。
-2. batch ready time。
-3. GPU idle time。
-4. storage read throughput。
-5. cache hit rate。
-6. CPU utilization。
-7. worker queue length。
-
-I/O 慢往往表现为 GPU 利用率周期性下降。
-
-data wait 比例：
-
-$$
-R_{\mathrm{data}}=\frac{T_{\mathrm{data}}}{T_{\mathrm{step}}}
-$$
-
-缓存命中率：
-
-$$
-H_{\mathrm{cache}}=\frac{N_{\mathrm{cache\ hit}}}{N_{\mathrm{read}}}
-$$
-
-`R_data` 高且 `H_cache` 低时，优先排查对象存储、小文件、预处理、worker 和本地缓存。
-
-## 45.13 GPU 利用率低
-
-GPU 利用率低不一定是 GPU 问题。
-
-可能原因：
-
-1. 数据读取慢。
-2. CPU preprocessing 慢。
-3. batch 太小。
-4. 通信等待。
-5. checkpoint 太频繁。
-6. evaluation 太频繁。
-7. 负载不均衡。
-8. kernel 效率低。
-9. dataloader hang。
-
-排查要拆分 step time：
-
-```text
-step time = data time + forward + backward + optimizer + communication + checkpoint overhead
-```
-
-只有知道哪一段慢，才能优化。
-
-更正式地写：
-
-$$
-T_{\mathrm{step}}=T_{\mathrm{data}}+T_{\mathrm{fwd}}+T_{\mathrm{bwd}}+T_{\mathrm{optim}}+T_{\mathrm{comm}}+T_{\mathrm{ckpt}}+T_{\mathrm{other}}
-$$
-
-GPU 利用率低的根因应该落到上面某一项，而不是直接归因成“GPU 有问题”。
-
-## 45.14 Checkpoint 故障
-
-Checkpoint 相关故障包括：
-
-1. 保存失败。
-2. 保存太慢。
-3. 文件不完整。
-4. 恢复失败。
-5. 状态不一致。
-6. 存储空间不足。
-7. 多 rank 写入冲突。
-
-排查维度：
-
-1. checkpoint 大小。
-2. 保存频率。
-3. 存储吞吐。
-4. rank 写入策略。
-5. manifest 是否完整。
-6. checksum 是否通过。
-7. optimizer state 是否保存。
-8. resume 配置是否匹配。
-
-Checkpoint 是训练容错基础，不能只靠“目录里看起来有文件”。
-
-checkpoint 完整性验收条件：
-
-$$
-G_{\mathrm{ckpt}}=I(M_{\mathrm{manifest}}=1)\cdot I(C_{\mathrm{checksum}}=1)\cdot I(S_{\mathrm{model}}=1)\cdot I(S_{\mathrm{optim}}=1)\cdot I(S_{\mathrm{sched}}=1)\cdot I(S_{\mathrm{rng}}=1)
-$$
-
-## 45.15 Resume 后异常
-
-从 checkpoint 恢复后可能出现：
-
-1. loss 突然跳变。
-2. learning rate 不连续。
-3. optimizer 状态丢失。
-4. dataloader 重复或漏读。
-5. random seed 不一致。
-6. global step 错误。
-7. 分布式状态不一致。
-
-恢复时要校验：
-
-1. model state。
-2. optimizer state。
-3. scheduler state。
-4. global step。
-5. random state。
-6. dataloader state。
-7. config 是否一致。
-
-只加载模型权重，不等于完整恢复训练。
-
-resume 连续性：
-
-$$
-G_{\mathrm{resume}}=I(\Delta \mathrm{step}=1)\cdot I(|\mathrm{lr}_{t+1}-\mathrm{lr}^{\mathrm{expected}}_{t+1}|\le\epsilon)\cdot I(|L_{t+1}-L_t|\le\rho)
-$$
-
-## 45.16 数据问题导致的训练异常
-
-数据问题包括：
-
-1. 空样本。
-2. 超长样本。
-3. 非法 JSON。
-4. 标签错位。
-5. tokenizer 结果异常。
-6. 特殊 token 错误。
-7. 重复样本过多。
-8. 数据分布变化。
-9. train/eval 泄漏。
-10. 敏感数据混入。
-
-排查方法：
-
-1. 保存触发异常的 batch。
-2. 打印样本 token 长度分布。
-3. 校验 schema。
-4. 对比 dataset diff report。
-5. 回滚数据版本验证。
-
-数据问题是训练异常中最容易被低估的一类。
-
-数据异常率：
-
-$$
-R_{\mathrm{data\_fault}}=\frac{N_{\mathrm{empty}}+N_{\mathrm{too\_long}}+N_{\mathrm{schema\_bad}}+N_{\mathrm{label\_bad}}+N_{\mathrm{tokenizer\_bad}}}{N_{\mathrm{sample}}}
-$$
-
-## 45.17 配置变更排查
-
-训练异常常来自配置变更。
-
-需要对比：
-
-1. learning rate。
-2. batch size。
-3. sequence length。
-4. precision。
-5. ZeRO/FSDP config。
-6. tokenizer。
-7. data config。
-8. model config。
-9. checkpoint config。
-10. distributed config。
-
-实验追踪系统应该能显示两个 run 的 config diff。
-
-没有 config diff，排查会非常低效。
-
-配置差异集合：
-
-$$
-\Delta_{\mathrm{cfg}}=\{k: \mathrm{cfg}^{(a)}_k\ne \mathrm{cfg}^{(b)}_k\}
-$$
-
-排查时要把 `Delta_cfg` 和 dataset diff、code commit diff、environment diff 放在同一张证据表里。
-
-## 45.18 最小复现
-
-复杂故障要尽量最小复现。
-
-方法：
-
-1. 从多机多卡缩到单机多卡。
-2. 从大数据缩到小数据。
-3. 固定 seed。
-4. 固定某个异常 batch。
-5. 关闭不必要优化。
-6. 简化配置。
-
-如果单卡小数据能复现，多半是代码、数据或配置问题。
-
-如果只有多机才复现，更可能是通信、调度或环境问题。
-
-最小复现就绪验收条件：
-
-$$
-G_{\mathrm{repro}}=I(\mathrm{seed\ fixed})\cdot I(\mathrm{batch\ saved})\cdot I(\mathrm{config\ frozen})\cdot I(\mathrm{data\ version\ frozen})\cdot I(\mathrm{single\ node\ trial\ recorded})
-$$
-
-## 45.19 故障定位需要的工具
-
-常用工具和能力：
-
-1. 训练指标 dashboard。
-2. GPU metrics。
-3. NCCL logs。
-4. profiler。
-5. dataloader timing。
-6. config diff。
-7. dataset diff。
-8. checkpoint manifest。
-9. per-rank logs。
-10. event timeline。
-
-平台应把这些整合到 TrainingJob 页面，而不是让工程师到处找。
-
-## 45.20 故障复盘
-
-训练故障修复后要复盘。
-
-复盘应记录：
-
-1. 故障现象。
-2. 影响范围。
-3. 根因。
-4. 发现方式。
-5. 修复方式。
-6. 是否可提前告警。
-7. 是否需要平台自动防护。
-8. 是否需要文档或 runbook。
-
-成熟平台会把常见故障变成自动检测和 runbook。
-
-## 45.21 训练故障定位审计指标和最小 demo
-
-把本章落到平台验收时，可以用 16 个验收条件：
-
-1. Training Fault Evidence Coverage：事件、rank 日志、loss、梯度、显存、通信、数据 I/O、checkpoint、配置 diff、最小复现和诊断结论是否齐全。
-2. Lifecycle Event Timeline：任务提交、调度、启动、最后推进、异常检测等事件是否按时间线记录。
-3. Rank Log Completeness：所有 rank 是否都有 node、last step、last event、status 和 heartbeat。
-4. Loss Anomaly Diagnosis：loss spike 是否绑定触发 step、异常 batch、学习率、precision、梯度和 tokenizer 证据。
-5. NaN Inf Guard：loss、logits、gradient 的非有限值检查是否覆盖，并且能在触发时停止或回滚。
-6. Update Health Check：非零梯度比例、optimizer step、learning rate 和参数更新是否证明训练真的在更新。
-7. Hang Straggler Detection：step 停止推进、rank heartbeat、collective wait、dataloader 状态和可疑 rank 是否定位清楚。
-8. OOM Phase Memory Evidence：OOM 阶段、显存峰值、显存上限、显存拆分和修复建议是否完整。
-9. Communication Bottleneck Diagnosis：通信占比、rank step time 分布、NCCL 日志、网络指标和首个错误 rank 是否齐全。
-10. IO Data Bottleneck Diagnosis：data wait、cache hit、worker queue、存储吞吐和坏样本隔离是否齐全。
-11. Checkpoint Integrity：manifest、checksum、model、optimizer、scheduler、RNG 和 committed 状态是否完整。
-12. Resume Continuity：step、learning rate、loss、optimizer、scheduler 和 dataloader cursor 是否连续。
-13. Data Fault Isolation：空样本、超长样本、schema、label、tokenizer 错误是否统计，并且触发 batch 可隔离。
-14. Config Code Diff Readiness：配置 diff、代码 commit diff、数据 diff 和环境 diff 是否能一起对比。
-15. Minimal Reproduction Readiness：seed、异常 batch、配置、数据版本、单机试验和复现命令是否固定。
-16. Training Fault Diagnosis Gate：最终是否有 owner、runbook、postmortem、P0 风险阻断和训练故障定位验收条件。
-
-综合验收条件可以形式化为：
-
-$$
-G_{\mathrm{training\_fault}}=\prod_{j=1}^{16}G_j
-$$
-
-其中每个 `G_j` 对应上面一个子验收条件。训练故障定位题不要只说“看日志”，而要证明证据链能从现象走到根因、修复和复盘。
-
-下面是一个 0 依赖 demo。它不模拟真实分布式训练，而是用 toy incident cases 检查一个训练平台是否能把 loss 异常、NaN、hang、OOM、通信慢、I/O 慢、checkpoint、resume、数据问题、配置变更和最小复现放进同一套诊断验收条件。
-
-```python
-from copy import deepcopy
-
-
-class MiniTrainingFaultDiagnosisAudit:
-    GATES = [
-        "training_fault_evidence_coverage",
-        "lifecycle_event_timeline",
-        "rank_log_completeness",
-        "loss_anomaly_diagnosis",
-        "nan_inf_guard",
-        "update_health_check",
-        "hang_straggler_detection",
-        "oom_phase_memory_evidence",
-        "communication_bottleneck_diagnosis",
-        "io_data_bottleneck_diagnosis",
-        "checkpoint_integrity",
-        "resume_continuity",
-        "data_fault_isolation",
-        "config_code_diff_readiness",
-        "minimal_reproduction_readiness",
-        "training_fault_diagnosis_gate",
-    ]
-
-    EVIDENCE_FIELDS = [
-        "events",
-        "rank_logs",
-        "loss",
-        "gradient",
-        "memory",
-        "communication",
-        "data_io",
-        "checkpoint",
-        "config_diff",
-        "reproduction",
-        "diagnosis",
-    ]
-
-    RANK_LOG_FIELDS = ["rank", "node", "last_step", "last_event", "status", "heartbeat_age_s"]
-    VALID_OOM_PHASES = {"forward", "backward", "optimizer", "eval", "checkpoint"}
-
-    @staticmethod
-    def present(record, key):
-        return key in record and record[key] is not None and record[key] != ""
-
-    def coverage(self, record, fields):
-        if not record:
-            return 0.0
-        return sum(1 for field in fields if self.present(record, field)) / len(fields)
-
-    @staticmethod
-    def median(values):
-        ordered = sorted(values)
-        middle = len(ordered) // 2
-        if len(ordered) % 2 == 1:
-            return ordered[middle]
-        return (ordered[middle - 1] + ordered[middle]) / 2
-
-    def loss_spike(self, case):
-        loss = case["loss"]
-        values = loss["values"]
-        window = values[-loss["window"] - 1:-1]
-        baseline = self.median(window)
-        return (values[-1] - baseline) / max(1e-12, baseline)
-
-    def nan_inf_rate(self, case):
-        item = case["nan_inf"]
-        total = item["checked_tensors"]
-        bad = item["nan_loss"] + item["inf_logit"] + item["nan_grad"]
-        return bad / total if total else 1.0
-
-    def comm_ratio(self, case):
-        comm = case["communication"]
-        return comm["comm_time_s"] / comm["step_time_s"]
-
-    def straggler_ratio(self, case):
-        times = case["communication"]["rank_step_times_s"]
-        med = self.median(times)
-        return (max(times) - med) / max(1e-12, med)
-
-    def data_wait_ratio(self, case):
-        data = case["data_io"]
-        return data["data_time_s"] / data["step_time_s"]
-
-    def cache_hit_rate(self, case):
-        data = case["data_io"]
-        return data["cache_hits"] / data["reads"]
-
-    def data_fault_rate(self, case):
-        data = case["data_fault"]
-        bad = data["empty"] + data["too_long"] + data["schema_bad"] + data["label_bad"] + data["tokenizer_bad"]
-        return bad / data["samples"]
-
-    def training_fault_evidence_coverage(self, case):
-        evidence = case.get("evidence", {})
-        return self.coverage(evidence, self.EVIDENCE_FIELDS) == 1.0 and all(
-            evidence[field] is True for field in self.EVIDENCE_FIELDS
-        )
-
-    def lifecycle_event_timeline(self, case):
-        events = case.get("lifecycle", [])
-        names = [event.get("event") for event in events]
-        times = [event.get("ts") for event in events]
-        required = ["job_submitted", "job_scheduled", "training_started", "last_progress", "incident_detected"]
-        return all(name in names for name in required) and times == sorted(times)
-
-    def rank_log_completeness(self, case):
-        ranks = case.get("ranks", {})
-        logs = ranks.get("logs", [])
-        logged = {log.get("rank") for log in logs}
-        expected = set(range(ranks.get("world_size", 0)))
-        fields_ok = all(self.coverage(log, self.RANK_LOG_FIELDS) == 1.0 for log in logs)
-        return bool(expected) and logged == expected and fields_ok
-
-    def loss_anomaly_diagnosis(self, case):
-        loss = case.get("loss", {})
-        spike = self.loss_spike(case)
-        required = [
-            "trigger_step",
-            "batch_saved",
-            "lr_checked",
-            "precision_checked",
-            "gradient_checked",
-            "tokenizer_checked",
-        ]
-        if self.coverage(loss, required) < 1.0:
-            return False
-        return spike <= loss["spike_threshold"] or all(loss[field] is True for field in required[1:])
-
-    def nan_inf_guard(self, case):
-        item = case.get("nan_inf", {})
-        if item.get("checked_tensors", 0) <= 0:
-            return False
-        nonfinite = self.nan_inf_rate(case)
-        checks_ready = item.get("finite_logits_check") is True and item.get("loss_scale_logged") is True
-        return checks_ready and (nonfinite == 0.0 or item.get("stop_on_nonfinite") is True)
-
-    def update_health_check(self, case):
-        update = case.get("update", {})
-        return (
-            update.get("nonzero_grad_ratio", 0.0) >= 0.9
-            and update.get("optimizer_steps", 0) > 0
-            and update.get("lr", 0.0) > 0
-            and update.get("parameters_changed") is True
-        )
-
-    def hang_straggler_detection(self, case):
-        hang = case.get("hang", {})
-        detected = (
-            hang.get("step_delta") == 0
-            and hang.get("seconds_since_progress", 0) > hang.get("threshold_seconds", 10**9)
-            and hang.get("job_status") == "running"
-        )
-        heartbeats = hang.get("rank_heartbeats", {})
-        return (
-            detected
-            and bool(heartbeats)
-            and hang.get("culprit_rank") in heartbeats
-            and hang.get("collective_wait_seen") is True
-            and hang.get("dataloader_state_seen") is True
-        )
-
-    def oom_phase_memory_evidence(self, case):
-        memory = case.get("memory", {})
-        components = memory.get("components", {})
-        peak = memory.get("peak_gib", 0.0)
-        limit = memory.get("limit_gib", 0.0)
-        return (
-            memory.get("oom_phase") in self.VALID_OOM_PHASES
-            and peak > 0
-            and limit > 0
-            and peak <= limit
-            and all(value >= 0 for value in components.values())
-            and sum(components.values()) <= peak
-            and bool(memory.get("remediation"))
-        )
-
-    def communication_bottleneck_diagnosis(self, case):
-        comm = case.get("communication", {})
-        return (
-            self.comm_ratio(case) >= 0.2
-            and len(comm.get("rank_step_times_s", [])) == case["ranks"]["world_size"]
-            and comm.get("nccl_logs_collected") is True
-            and comm.get("network_metrics") is True
-            and comm.get("first_error_rank") in range(case["ranks"]["world_size"])
-        )
-
-    def io_data_bottleneck_diagnosis(self, case):
-        data = case.get("data_io", {})
-        return (
-            self.data_wait_ratio(case) >= 0.1
-            and self.cache_hit_rate(case) >= 0.8
-            and data.get("worker_queue_observed") is True
-            and data.get("storage_throughput_mibs", 0) > 0
-            and data.get("bad_sample_quarantined") is True
-        )
-
-    def checkpoint_integrity(self, case):
-        checkpoint = case.get("checkpoint", {})
-        required = ["manifest", "checksum", "model", "optimizer", "scheduler", "rng", "committed"]
-        return all(checkpoint.get(field) is True for field in required)
-
-    def resume_continuity(self, case):
-        resume = case.get("resume", {})
-        lr_ok = abs(resume.get("lr_actual", 0.0) - resume.get("lr_expected", 1.0)) <= 1e-6
-        loss_ok = abs(resume.get("loss_after", 0.0) - resume.get("loss_before", 0.0)) <= resume.get("rho", 0.0)
-        return (
-            resume.get("step_delta") == 1
-            and lr_ok
-            and loss_ok
-            and resume.get("optimizer") is True
-            and resume.get("scheduler") is True
-            and resume.get("dataloader") is True
-        )
-
-    def data_fault_isolation(self, case):
-        data = case.get("data_fault", {})
-        return (
-            data.get("samples", 0) > 0
-            and self.data_fault_rate(case) <= 0.01
-            and data.get("trigger_batch_saved") is True
-            and data.get("dataset_diff_report") is True
-            and data.get("quarantine") is True
-        )
-
-    def config_code_diff_readiness(self, case):
-        diff = case.get("diff", {})
-        return (
-            bool(diff.get("config_diff_keys"))
-            and diff.get("code_commit_diff") is True
-            and diff.get("dataset_diff") is True
-            and diff.get("environment_diff") is True
-            and bool(diff.get("owner"))
-        )
-
-    def minimal_reproduction_readiness(self, case):
-        repro = case.get("repro", {})
-        required = [
-            "seed_fixed",
-            "batch_saved",
-            "config_frozen",
-            "data_version_frozen",
-            "single_node_trial_recorded",
-            "command_captured",
-        ]
-        return all(repro.get(field) is True for field in required)
-
-    def training_fault_diagnosis_gate(self, case):
-        gate = case.get("platform_gate", {})
-        return (
-            gate.get("enabled") is True
-            and bool(gate.get("owner"))
-            and bool(gate.get("runbook"))
-            and gate.get("postmortem_required") is True
-            and gate.get("p0_open") is False
-        )
-
-    def audit_case(self, case):
-        return {gate: getattr(self, gate)(case) for gate in self.GATES}
-
-    def run_all(self, cases):
-        results = {case["case_id"]: self.audit_case(case) for case in cases}
-        metrics = {}
-        for gate in self.GATES:
-            passed = sum(1 for result in results.values() if result[gate])
-            metrics[gate] = round(passed / len(cases), 3)
-        failed_cases = [
-            case_id
-            for case_id, result in results.items()
-            if not all(result.values())
-        ]
-        failed_gates = [
-            gate
-            for gate in self.GATES
-            if any(not result[gate] for result in results.values())
-        ]
-        return {
-            "metrics": metrics,
-            "hard_blocker_count": len(failed_cases),
-            "failed_cases": failed_cases,
-            "failed_gates": failed_gates,
-            "training_fault_diagnosis_gate_pass": metrics["training_fault_diagnosis_gate"] == 1.0,
-        }
-
-    def example_outputs(self, case):
-        ranks = case["ranks"]
-        return {
-            "evidence_coverage": round(self.coverage(case["evidence"], self.EVIDENCE_FIELDS), 3),
-            "timeline_events": len(case["lifecycle"]),
-            "rank_log_coverage": round(len(ranks["logs"]) / ranks["world_size"], 3),
-            "loss_spike": round(self.loss_spike(case), 3),
-            "nan_inf_rate": round(self.nan_inf_rate(case), 3),
-            "nonzero_grad_ratio": case["update"]["nonzero_grad_ratio"],
-            "hang_detected": self.hang_straggler_detection(case),
-            "oom_phase": case["memory"]["oom_phase"],
-            "memory_peak_gib": case["memory"]["peak_gib"],
-            "comm_ratio": round(self.comm_ratio(case), 3),
-            "straggler_ratio": round(self.straggler_ratio(case), 3),
-            "data_wait_ratio": round(self.data_wait_ratio(case), 3),
-            "cache_hit_rate": round(self.cache_hit_rate(case), 3),
-            "checkpoint_integrity": self.checkpoint_integrity(case),
-            "resume_ready": self.resume_continuity(case),
-            "data_fault_rate": round(self.data_fault_rate(case), 3),
-            "config_diff_keys": case["diff"]["config_diff_keys"],
-            "minimal_repro_ready": self.minimal_reproduction_readiness(case),
-        }
-
-
-def build_good_case():
-    return {
-        "case_id": "full_training_fault_diagnosis",
-        "evidence": {
-            "events": True,
-            "rank_logs": True,
-            "loss": True,
-            "gradient": True,
-            "memory": True,
-            "communication": True,
-            "data_io": True,
-            "checkpoint": True,
-            "config_diff": True,
-            "reproduction": True,
-            "diagnosis": True,
-        },
-        "lifecycle": [
-            {"ts": 1, "event": "job_submitted"},
-            {"ts": 2, "event": "job_scheduled"},
-            {"ts": 3, "event": "training_started"},
-            {"ts": 205, "event": "last_progress"},
-            {"ts": 236, "event": "incident_detected"},
-        ],
-        "ranks": {
-            "world_size": 4,
-            "logs": [
-                {"rank": 0, "node": "node-a", "last_step": 205, "last_event": "all_reduce_wait", "status": "running", "heartbeat_age_s": 20},
-                {"rank": 1, "node": "node-a", "last_step": 205, "last_event": "all_reduce_wait", "status": "running", "heartbeat_age_s": 22},
-                {"rank": 2, "node": "node-b", "last_step": 205, "last_event": "all_reduce_wait", "status": "running", "heartbeat_age_s": 18},
-                {"rank": 3, "node": "node-b", "last_step": 204, "last_event": "dataloader_wait", "status": "running", "heartbeat_age_s": 840},
-            ],
-        },
-        "loss": {
-            "values": [2.4, 2.1, 1.9, 1.8, 3.2],
-            "window": 4,
-            "spike_threshold": 0.3,
-            "trigger_step": 205,
-            "batch_saved": True,
-            "lr_checked": True,
-            "precision_checked": True,
-            "gradient_checked": True,
-            "tokenizer_checked": True,
-        },
-        "nan_inf": {
-            "checked_tensors": 1000,
-            "nan_loss": 0,
-            "inf_logit": 0,
-            "nan_grad": 0,
-            "finite_logits_check": True,
-            "loss_scale_logged": True,
-            "stop_on_nonfinite": True,
-        },
-        "update": {
-            "nonzero_grad_ratio": 0.94,
-            "optimizer_steps": 205,
-            "lr": 0.0002,
-            "parameters_changed": True,
-        },
-        "hang": {
-            "step_delta": 0,
-            "seconds_since_progress": 900,
-            "threshold_seconds": 600,
-            "job_status": "running",
-            "rank_heartbeats": {0: 20, 1: 22, 2: 18, 3: 840},
-            "culprit_rank": 3,
-            "collective_wait_seen": True,
-            "dataloader_state_seen": True,
-        },
-        "memory": {
-            "oom_phase": "backward",
-            "peak_gib": 75.0,
-            "limit_gib": 80.0,
-            "components": {"param": 14.0, "grad": 14.0, "optim": 28.0, "activation": 16.0, "temp": 1.5},
-            "remediation": ["activation_checkpointing", "micro_batch_down"],
-        },
-        "communication": {
-            "step_time_s": 8.0,
-            "comm_time_s": 2.2,
-            "rank_step_times_s": [7.8, 7.9, 8.0, 11.2],
-            "nccl_logs_collected": True,
-            "network_metrics": True,
-            "first_error_rank": 3,
-        },
-        "data_io": {
-            "data_time_s": 1.4,
-            "step_time_s": 8.0,
-            "cache_hits": 930,
-            "reads": 1000,
-            "worker_queue_observed": True,
-            "storage_throughput_mibs": 780,
-            "bad_sample_quarantined": True,
-        },
-        "checkpoint": {
-            "manifest": True,
-            "checksum": True,
-            "model": True,
-            "optimizer": True,
-            "scheduler": True,
-            "rng": True,
-            "committed": True,
-        },
-        "resume": {
-            "step_delta": 1,
-            "lr_expected": 0.0002,
-            "lr_actual": 0.00020001,
-            "loss_before": 1.88,
-            "loss_after": 1.91,
-            "rho": 0.1,
-            "optimizer": True,
-            "scheduler": True,
-            "dataloader": True,
-        },
-        "data_fault": {
-            "samples": 10000,
-            "empty": 2,
-            "too_long": 5,
-            "schema_bad": 8,
-            "label_bad": 4,
-            "tokenizer_bad": 1,
-            "trigger_batch_saved": True,
-            "dataset_diff_report": True,
-            "quarantine": True,
-        },
-        "diff": {
-            "config_diff_keys": ["learning_rate", "precision"],
-            "code_commit_diff": True,
-            "dataset_diff": True,
-            "environment_diff": True,
-            "owner": "training-platform",
-        },
-        "repro": {
-            "seed_fixed": True,
-            "batch_saved": True,
-            "config_frozen": True,
-            "data_version_frozen": True,
-            "single_node_trial_recorded": True,
-            "command_captured": True,
-        },
-        "platform_gate": {
-            "enabled": True,
-            "owner": "train-debug-oncall",
-            "runbook": "runbook://training-fault",
-            "postmortem_required": True,
-            "p0_open": False,
-        },
-    }
-
-
-def build_bad_cases(good_case):
-    cases = []
-
-    case = deepcopy(good_case)
-    case["case_id"] = "fault_evidence_missing_bad"
-    case["evidence"]["diagnosis"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "lifecycle_timeline_bad"
-    case["lifecycle"][3]["ts"] = 260
-    case["lifecycle"][4]["ts"] = 236
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "rank_log_missing_bad"
-    case["ranks"]["logs"].pop()
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "loss_anomaly_diagnosis_bad"
-    case["loss"]["batch_saved"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "nan_inf_guard_bad"
-    case["nan_inf"]["finite_logits_check"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "update_health_bad"
-    case["update"]["nonzero_grad_ratio"] = 0.4
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "hang_straggler_detection_bad"
-    case["hang"]["culprit_rank"] = None
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "oom_phase_memory_bad"
-    case["memory"]["oom_phase"] = "unknown"
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "communication_bottleneck_bad"
-    case["communication"]["nccl_logs_collected"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "io_data_bottleneck_bad"
-    case["data_io"]["worker_queue_observed"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "checkpoint_integrity_bad"
-    case["checkpoint"]["checksum"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "resume_continuity_bad"
-    case["resume"]["step_delta"] = 5
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "data_fault_isolation_bad"
-    case["data_fault"]["dataset_diff_report"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "config_code_diff_bad"
-    case["diff"]["config_diff_keys"] = []
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "minimal_reproduction_bad"
-    case["repro"]["single_node_trial_recorded"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "training_fault_gate_missing_bad"
-    case["platform_gate"]["enabled"] = False
-    cases.append(case)
-
-    return cases
-
-
-audit = MiniTrainingFaultDiagnosisAudit()
-good = build_good_case()
-cases = [good] + build_bad_cases(good)
-summary = audit.run_all(cases)
-
-print("training_fault_examples=" + repr(audit.example_outputs(good)))
-print("metrics=" + repr(summary["metrics"]))
-print("hard_blocker_count=" + repr(summary["hard_blocker_count"]))
-print("failed_cases=" + repr(summary["failed_cases"]))
-print("failed_gates=" + repr(summary["failed_gates"]))
-print("training_fault_diagnosis_gate_pass=" + repr(summary["training_fault_diagnosis_gate_pass"]))
-```
-
-参考输出应类似：
-
-```text
-training_fault_examples={'evidence_coverage': 1.0, 'timeline_events': 5, 'rank_log_coverage': 1.0, 'loss_spike': 0.6, 'nan_inf_rate': 0.0, 'nonzero_grad_ratio': 0.94, 'hang_detected': True, 'oom_phase': 'backward', 'memory_peak_gib': 75.0, 'comm_ratio': 0.275, 'straggler_ratio': 0.409, 'data_wait_ratio': 0.175, 'cache_hit_rate': 0.93, 'checkpoint_integrity': True, 'resume_ready': True, 'data_fault_rate': 0.002, 'config_diff_keys': ['learning_rate', 'precision'], 'minimal_repro_ready': True}
-metrics={'training_fault_evidence_coverage': 0.941, 'lifecycle_event_timeline': 0.941, 'rank_log_completeness': 0.941, 'loss_anomaly_diagnosis': 0.941, 'nan_inf_guard': 0.941, 'update_health_check': 0.941, 'hang_straggler_detection': 0.941, 'oom_phase_memory_evidence': 0.941, 'communication_bottleneck_diagnosis': 0.941, 'io_data_bottleneck_diagnosis': 0.941, 'checkpoint_integrity': 0.941, 'resume_continuity': 0.941, 'data_fault_isolation': 0.941, 'config_code_diff_readiness': 0.941, 'minimal_reproduction_readiness': 0.941, 'training_fault_diagnosis_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['fault_evidence_missing_bad', 'lifecycle_timeline_bad', 'rank_log_missing_bad', 'loss_anomaly_diagnosis_bad', 'nan_inf_guard_bad', 'update_health_bad', 'hang_straggler_detection_bad', 'oom_phase_memory_bad', 'communication_bottleneck_bad', 'io_data_bottleneck_bad', 'checkpoint_integrity_bad', 'resume_continuity_bad', 'data_fault_isolation_bad', 'config_code_diff_bad', 'minimal_reproduction_bad', 'training_fault_gate_missing_bad']
-failed_gates=['training_fault_evidence_coverage', 'lifecycle_event_timeline', 'rank_log_completeness', 'loss_anomaly_diagnosis', 'nan_inf_guard', 'update_health_check', 'hang_straggler_detection', 'oom_phase_memory_evidence', 'communication_bottleneck_diagnosis', 'io_data_bottleneck_diagnosis', 'checkpoint_integrity', 'resume_continuity', 'data_fault_isolation', 'config_code_diff_readiness', 'minimal_reproduction_readiness', 'training_fault_diagnosis_gate']
-training_fault_diagnosis_gate_pass=False
-```
-
-这个 demo 的核心是把“训练故障排查”从经验性 checklist 变成可验收证据链：现象要有指标，指标要能关联 rank / step / batch / version / checkpoint，修复要能绑定最小复现和复盘，平台验收条件要能阻断没有证据的结论。
-
-## 45.22 常见误区
-
-误区一：loss 异常就是模型结构问题。
-
-也可能是数据、标签、tokenizer、学习率、precision 或 resume 状态问题。
-
-误区二：NCCL timeout 的 rank 就是根因。
-
-根因常常是另一个 rank 先崩溃或卡住。
-
-误区三：GPU 利用率低就加 batch。
-
-如果瓶颈是数据、通信或 checkpoint，加 batch 可能无效甚至 OOM。
-
-误区四：OOM 只靠减 batch。
-
-还可以优化 sequence length、activation checkpointing、ZeRO/FSDP、precision 和 eval 行为。
-
-误区五：checkpoint 能加载就说明恢复正确。
-
-完整恢复还要 optimizer、scheduler、random state、dataloader state 和 global step。
-
-## 45.23 面试常见追问
-
-问题一：训练 loss NaN 怎么排查？
-
-可以回答：先定位 NaN 出现 step，检查数据 batch、学习率、gradient norm、precision、loss scale、logits/grad 是否 inf，再尝试降学习率、gradient clipping、BF16、保存异常 batch 做最小复现。
-
-问题二：分布式训练 hang 怎么排查？
-
-可以回答：看所有 rank 最后一条日志、step 是否推进、GPU 利用率、NCCL 日志、dataloader 状态、节点事件，重点找最早异常 rank，而不是最后 timeout 的 rank。
-
-问题三：GPU 利用率低可能是什么原因？
-
-可以回答：可能是数据读取慢、CPU preprocessing、batch 太小、通信等待、checkpoint/eval 太频繁、负载不均衡或 kernel 效率低，需要拆分 step time。
-
-问题四：checkpoint resume 后 loss 跳变怎么办？
-
-可以回答：检查是否恢复了 optimizer、scheduler、global step、random state 和 dataloader state，确认 config、数据版本和学习率曲线一致。
-
-## 45.24 小练习
-
-1. Loss NaN 常见原因有哪些？
-2. 为什么小数据 overfit 测试能帮助排查训练问题？
-3. 分布式训练 hang 时为什么要看所有 rank 日志？
-4. GPU OOM 发生在 forward 和 optimizer step，排查方向有什么不同？
-5. 通信慢需要看哪些指标？
-6. I/O 慢为什么会导致 GPU 利用率低？
-7. 完整 checkpoint resume 需要恢复哪些状态？
-8. 如何设计 TrainingJob 故障排查页面？
-
-## 45.25 本章小结
-
-本章讲了训练故障定位。
-
-你需要记住：
-
-1. 训练故障要按任务事件、日志、指标、资源、数据、通信、checkpoint 和配置逐层排查。
-2. Loss 异常可能来自数据、标签、tokenizer、学习率、precision、梯度、代码或 resume 状态。
-3. Hang 通常需要看所有 rank 日志和分布式通信状态，不能只看最后报错。
-4. OOM 要区分发生阶段，优化手段不只有减 batch。
-5. GPU 利用率低常常是数据、通信、checkpoint 或调度问题。
-6. 完整可观测性和实验追踪能显著降低训练故障定位成本。
-
-下一章我们会讲推理故障定位：TTFT、TPOT、吞吐下降和错误率上升。
+日志和工具输出能提供线索，不能自动判定根因。可信结论需要同一 step、rank、batch、版本和资源证据，并通过受控实验复核；恢复之后还要验证运行状态与数据位置。

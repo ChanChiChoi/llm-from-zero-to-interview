@@ -1,1049 +1,322 @@
 # 第 12 章 Kubernetes 与 GPU 资源管理
 
-上一章讲了容器化。本章进入容器编排和资源管理：Kubernetes 如何管理 GPU？为什么很多 AI 平台会基于 Kubernetes 构建？为什么 Kubernetes 又不能直接解决所有大模型调度问题？
+上一章讲了容器镜像和 GPU 运行时。本章继续追踪 GPU 任务进入集群后的路径：平台把任务需求交给 Kubernetes，Kubernetes 如何选节点，节点怎样挑出具体 GPU，容器又如何获得设备？
 
-很多候选人一被问到 AI Infra，就回答“用 Kubernetes”。这不够。Kubernetes 是重要底座，但大模型训练和推理还需要 GPU device plugin、调度扩展、队列、配额、拓扑感知、gang scheduling、抢占、checkpoint 和多租户治理。
+先看一个常见误解：“Pod 写了 `nvidia.com/gpu: 4`，Kubernetes 就帮我把训练的四张卡准备好了。”这只是资源申请。节点上还要有健康且可分配的设备，插件或 DRA 驱动要能完成分配，容器运行时要能暴露设备，框架要能初始化 GPU。多 worker 训练还要协调整组 Pod 的启动和拓扑。
 
-先记住一句话：
+> Kubernetes 管理工作负载和资源 API。GPU 插件或 DRA 驱动负责设备分配；运行时负责设备暴露；队列、拓扑和分布式训练控制器提供更高层的工作负载语义。
 
-> Kubernetes 能管理容器和基础资源，但大模型 GPU 资源管理还需要在它之上补齐 AI 工作负载特有的调度、拓扑、队列和治理能力。
+## 12.0 本章范围与版本边界
 
-## 12.0 本讲范围与资料
+本章讨论 Kubernetes 上的 GPU 资源表达、设备分配、工作负载组、共享、拓扑、多租户和排障。GPU/网卡/交换机的物理拓扑在第 7、8 章展开；CUDA 用户态、驱动与容器环境在第 11 章展开；队列、优先级、抢占和公平性在第 13 章展开。
 
-本章参考资料口径按“Kubernetes 上的 GPU 资源管理稳定抽象”处理，而不是绑定某个云厂商、某个集群发行版、某个训练平台或某个调度器插件版本。Kubernetes 侧重点参考官方 device plugin、extended resource、ResourceQuota、node affinity、taint / toleration 和 topology spread 等文档口径；NVIDIA 侧重点参考 NVIDIA Kubernetes device plugin 对 GPU、MIG、time-slicing / MPS 共享模式的说明，以及 GPU Operator 对 driver、container toolkit、device plugin、DCGM exporter、MIG manager 和 GPU feature discovery 的管理边界。
-
-需要注意三点：
-
-1. Kubernetes 上游已有 gang scheduling 的 alpha 能力文档，但这不等于所有生产集群默认可用。真实平台仍然要明确是否启用上游能力，或用 Volcano、Kueue、YuniKorn、自研调度层等方式补齐队列、配额、gang、抢占和公平性。
-2. 本章讲 GPU resource expression、device plugin、GPU Operator、MIG / 共享、拓扑感知、namespace / quota、多租户和监控排障；更细的队列、优先级、抢占、公平性和配额策略放到下一章展开。
-3. 这里的 demo 是教学审计脚本，不调用真实 Kubernetes API。它帮助你把“GPU 能不能被 K8s 管起来”拆成可检查字段，真实平台还需要从 kube-state-metrics、scheduler events、device plugin logs、DCGM、训练平台数据库和审计日志采集证据。
+Kubernetes 的 API 和 GPU 厂商插件都在更新。本章用 Kubernetes 官方文档说明上游语义，用 NVIDIA 文档说明 NVIDIA 实现；资源 API 成熟度不代表每个集群都启用了相同功能。部署前要核对集群版本、API、feature gate、Operator 和设备驱动支持矩阵。本章的研究来源和适用边界见[研究记录](../../research/book23-kubernetes-gpu-resource-management-2026-12-02.md)。
 
 ## 12.1 Kubernetes 在 AI Infra 中的位置
 
-Kubernetes，简称 K8s，是容器编排系统。
+Kubernetes 是容器编排和资源管理底座。它提供声明式对象、控制器、服务发现、资源申请、节点选择、健康检查和滚动发布等机制。训练平台、评估平台和推理平台可以把自己的任务对象翻译成 Pod、Job、Deployment 或自定义资源。
 
-它负责：
+Kubernetes 本身不等同于 AI 任务平台。一个训练任务除了 Pod 之外，还可能需要：
 
-1. 启动容器。
-2. 调度 Pod 到节点。
-3. 管理服务发现。
-4. 管理资源 request / limit。
-5. 管理配置和密钥。
-6. 做健康检查。
-7. 支持滚动升级。
-8. 提供声明式 API。
+- 工作负载级排队和配额准入；
+- 多 worker 同时启动；
+- rank、master 地址和 rendezvous 配置；
+- GPU、网卡和存储的拓扑约束；
+- 任务失败后的 checkpoint 恢复；
+- 按团队或项目归属的资源和成本记录。
 
-在 AI Infra 中，K8s 常作为底层调度和运行平台。
+这些语义可能由 operator、调度扩展或平台控制面提供。需要分清是谁创建对象、谁决定何时准入、谁把 Pod 放到节点、谁分配节点设备，以及谁判断训练任务真正 ready。
 
-训练平台、推理平台、评估平台可以把任务转换成 K8s 资源，例如 Pod、Job、Deployment、StatefulSet 或自定义 CRD。
+## 12.2 对象与控制面角色
 
-但 K8s 默认更偏通用容器编排，不是专门为大规模分布式训练设计的。
+先认识本章会反复出现的对象：
 
-## 12.2 Kubernetes 的基本对象
+- **Pod**：Kubernetes 调度和运行容器的基本对象。多个容器可以在同一个 Pod 中共享网络和卷。
+- **Node**：集群工作节点。节点状态会报告资源容量和当前可调度量。
+- **Job / Deployment / StatefulSet**：不同类型的控制器。Job 用于完成型任务，Deployment 常用于无状态服务，StatefulSet 为稳定身份和存储等有状态需求提供控制语义。
+- **Namespace**：对象和资源配额的逻辑作用域。
+- **CRD 与 Operator**：用于扩展 Kubernetes API 和协调自定义对象的机制。PyTorchJob、MPIJob、RayJob、InferenceService 等依赖相应安装的 operator 或控制器，不是 Kubernetes 核心 API 自动提供的对象。
 
-理解 K8s GPU 管理前，需要知道几个对象。
+Kubernetes 控制面和节点上的组件也各司其职：
 
-Pod：K8s 调度的最小单位，里面可以包含一个或多个容器。
+1. API server 校验和保存对象。
+2. 控制器按期望状态创建或更新 Pod。
+3. 准入、队列或平台规则决定任务是否可以开始。
+4. scheduler 选择满足约束的 Node 并绑定 Pod。
+5. kubelet 在已选节点上创建容器，并协调节点资源管理器。
+6. Device Plugin 或 DRA 驱动准备具体设备，容器运行时按接口暴露设备。
+7. 应用初始化 CUDA、通信和模型后，才达到任务自身的 ready 状态。
 
-Node：集群中的机器。
+## 12.3 GPU 资源如何表达
 
-Deployment：管理无状态服务副本，适合推理服务。
-
-Job：运行一次性任务，适合离线任务。
-
-StatefulSet：管理有状态服务。
-
-ConfigMap：配置。
-
-Secret：密钥。
-
-Service：服务发现和负载均衡入口。
-
-Namespace：逻辑隔离空间。
-
-CRD：自定义资源定义，用来扩展 K8s API。
-
-AI 平台通常会定义自己的 CRD，例如 TrainingJob、InferenceService、RayCluster、ModelDeployment。
-
-## 12.3 Kubernetes 如何表达资源
-
-K8s 使用 request 和 limit 表达资源需求。
-
-例如 CPU 和内存：
-
-```yaml
-resources:
-  requests:
-    cpu: "8"
-    memory: "64Gi"
-  limits:
-    cpu: "8"
-    memory: "64Gi"
-```
-
-GPU 通常作为 extended resource 表达：
+传统 NVIDIA Kubernetes Device Plugin 会把 GPU 作为 extended resource 发布，常见资源名是 `nvidia.com/gpu`。Pod 可以在容器资源限制中申请数量：
 
 ```yaml
 resources:
   limits:
-    nvidia.com/gpu: 4
+    nvidia.com/gpu: 2
 ```
 
-这里的意思是这个 Pod 需要 4 张 NVIDIA GPU。
+这表示容器请求两个该资源单位。对于传统 extended resources，数量是整数，不允许像 CPU 一样 overcommit；如果同时填写 request 和 limit，两者必须相等。[Kubernetes 资源管理文档](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)说明了这项约束。整卡资源名也不会自动切分成显存或算力份额；共享需要设备插件或其他资源机制明确支持。
 
-注意：GPU 通常是整数资源。默认情况下，K8s 不会像 CPU 那样自然切分 GPU。
+看节点资源时还要区分 `capacity` 和 `allocatable`：
 
-如果要做 GPU 共享、MIG、时间片或虚拟化，需要额外机制。
+- **capacity** 表示节点报告的资源总量。
+- **allocatable** 表示可用于调度新 Pod 的资源量，可能因为设备不健康或节点策略而少于 capacity。
+- 已经绑定到节点的 Pod 即使后来遇到设备故障，也不一定能被自动迁移到健康 GPU。
 
-## 12.4 Device Plugin
+Device Plugin 报告设备不健康时，kubelet 会降低对应资源的 allocatable 数量，但节点 capacity 不变；已有 Pod 仍可能因为设备故障而失败。[Device Plugin 文档](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/)说明了该状态变化。
 
-K8s 本身不知道某台机器上有哪些 GPU。
+## 12.4 传统路径：Device Plugin
 
-Device Plugin 负责把设备资源注册给 K8s。
+Kubernetes 的 Device Plugin 框架允许厂商或平台把需要专门初始化的硬件资源注册给 kubelet。NVIDIA 插件通常以 DaemonSet 等形式运行在 GPU 节点上，发现 GPU 后向 kubelet 注册资源类型和健康状态。
 
-NVIDIA GPU 常用 NVIDIA device plugin。
-
-它负责：
-
-1. 发现节点上的 GPU。
-2. 向 kubelet 注册 GPU 资源。
-3. 把 GPU 暴露给容器。
-4. 设置设备文件。
-5. 设置环境变量。
-6. 支持 MIG 等模式。
-
-没有 device plugin，K8s 调度器无法正确识别 GPU 资源。
-
-Device Plugin 是 GPU 容器调度的关键桥梁。
-
-## 12.5 GPU Operator
-
-GPU Operator 是用于自动化管理 GPU 软件栈的工具。
-
-它通常可以管理：
-
-1. NVIDIA driver。
-2. Container toolkit。
-3. Device plugin。
-4. DCGM exporter。
-5. MIG manager。
-6. GPU feature discovery。
-
-它的价值是减少手工安装和维护 GPU 节点软件栈的复杂度。
-
-但在大型生产集群里，团队仍然需要严格控制驱动版本、升级节奏和兼容矩阵。
-
-不要以为用了 operator 就不用理解驱动、CUDA 和 device plugin。
-
-## 12.6 GPU 调度的基本流程
-
-一个 GPU Pod 的调度流程大致是：
-
-1. 用户提交任务。
-2. 平台生成 Pod / Job / CRD。
-3. Pod 声明需要 GPU 数量。
-4. K8s scheduler 查找有足够 GPU 的节点。
-5. Pod 被绑定到节点。
-6. kubelet 启动容器。
-7. device plugin 分配 GPU 设备。
-8. 容器内通过 CUDA 访问 GPU。
-
-这个流程适合简单任务。
-
-但大模型训练需要的不只是“找一台有 8 张空闲 GPU 的机器”。
-
-它还需要：
-
-1. 多个 Pod 同时启动。
-2. 多节点 gang scheduling。
-3. 拓扑感知。
-4. 队列和优先级。
-5. 抢占和恢复。
-6. 配额和公平性。
-7. 多租户隔离。
-
-这些通常需要扩展。
-
-## 12.7 Kubernetes 默认调度的局限
-
-K8s 默认调度器对普通服务很强，但对大模型训练有局限。
-
-主要包括：
-
-1. 不天然支持 gang scheduling。
-2. 对 GPU 拓扑理解有限。
-3. 不天然理解训练任务整体性。
-4. 队列和公平性能力有限。
-5. GPU 碎片化问题明显。
-6. 多租户成本治理需要额外系统。
-7. 对分布式训练失败恢复支持有限。
-
-例如一个 64 卡训练任务需要 8 台 8 卡机器同时启动。如果 K8s 只调度到了 6 台，任务无法正常开始，但资源可能已经被占住。
-
-这就是 gang scheduling 要解决的问题。
-
-## 12.8 Gang Scheduling
-
-Gang scheduling 是指一组相关 Pod 要么一起调度成功，要么都不启动。
-
-分布式训练非常需要它。
-
-截至当前主流 Kubernetes 口径，gang scheduling 不是所有生产集群默认开启的基础能力。即使上游有 alpha 能力，训练平台也要把“是否支持 gang、是否有最小可用 worker 数、失败后是否释放已占资源、是否和队列 / quota / priority 联动”写进调度验收条件，而不是只假设 scheduler 会自动理解分布式训练的整体性。
-
-原因：
-
-1. 所有 worker 需要同时参与训练。
-2. 缺少部分 worker 任务无法启动。
-3. 部分 Pod 先占资源会造成资源浪费。
-4. rank 初始化依赖完整 world size。
-
-例如：
+一次设备分配大致经过：
 
 ```text
-任务需要 16 个 worker，每个 worker 8 GPU。
-如果只能调度 12 个 worker，任务不能开始。
+NVIDIA Device Plugin 发现设备
+        ↓ 注册资源、报告健康状态
+kubelet 更新 Node capacity / allocatable
+        ↓
+scheduler 按 Pod 的 extended resource 申请选择 Node
+        ↓
+kubelet Device Manager 调用插件 Allocate
+        ↓
+插件返回设备节点、挂载、环境变量或 CDI device name
+        ↓
+容器运行时创建可访问 GPU 的容器
 ```
 
-没有 gang scheduling，可能出现资源被部分 Pod 占住但训练无法进行的情况。
+插件负责提供设备专属的发现、健康和分配实现；scheduler 负责按已发布的资源和 Pod 约束选节点；kubelet 与容器运行时负责节点上的分配和容器配置。[Kubernetes Device Plugin 文档](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/)描述了注册与 Allocate 流程。
 
-AI 平台常用 Volcano、Kueue、YuniKorn 或自研调度层来补齐这类能力。
+Device Plugin 不是 scheduler，也不决定一个多 worker 训练任务是否应该整体启动。它把单个节点的设备变成 Kubernetes 可分配的资源，工作负载整体性和队列策略需要上层能力。
 
-## 12.9 GPU 碎片化
+## 12.5 新路径：Dynamic Resource Allocation
 
-GPU 碎片化是集群利用率的大问题。
+Dynamic Resource Allocation（DRA）是 Kubernetes 的另一种设备申请方式。集群管理员和设备驱动提供 **DeviceClass**；工作负载通过 **ResourceClaim** 或 **ResourceClaimTemplate** 声明设备需求；调度器将符合要求的设备 claim 与可访问该设备的节点匹配。它能表达比单个整数资源名更丰富的设备类别和属性。
 
-例如集群中有很多节点，每个节点 8 张 GPU。
+DRA 核心 API 自 Kubernetes v1.35 起稳定，但具体 GPU 驱动的能力需要单独核对。以 NVIDIA GPU Operator 当前 DRA 文档为例，完整 GPU 和已有 MIG 设备分配与 GPU sharing 等功能的成熟度不同，部分 sharing 和设备健康能力仍标为 alpha 并默认关闭；该路径还要求兼容 CDI 的容器运行时。NVIDIA 当前文档将传统路径与 DRA 路径配置为不同的 Operator 资源（ClusterPolicy 与 GPUCluster），并不支持在同一集群里同时使用这两套对象。[Kubernetes DRA 文档](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/)与[NVIDIA DRA 驱动文档](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/dra-intro-install.html)分别说明了核心 API 和当前 NVIDIA 实现条件。
 
-如果很多任务各占 1 到 2 张 GPU，可能导致每台机器都剩几张卡，但没有一台机器能满足一个需要完整 8 卡的任务。
+所以，不能把 DRA 的“稳定”直接翻译成“所有 GPU 功能都已稳定”。也不能把 ResourceClaim 当作传统 `nvidia.com/gpu` request 的换名：两种方式的资源对象、驱动和配置路径不同。Kubernetes 当前文档还说明 scheduler 暂不支持抢占 DRA 资源；队列和抢占策略需要按实际 API 路径核验。
 
-这就是碎片化。
+## 12.6 GPU Operator 管什么
 
-碎片化影响：
+GPU Operator 用 Kubernetes Operator 模式协调 GPU 节点的软件组件。常见组件包括 NVIDIA 驱动、Container Toolkit、Device Plugin、GPU Feature Discovery、MIG Manager 和 DCGM / DCGM Exporter。[GPU Operator 文档](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/overview.html)将其定位为 GPU 软件栈的自动化管理层。
 
-1. 大任务排队。
-2. GPU 利用率看似不低但可用性差。
-3. 调度等待时间变长。
-4. 拓扑变差。
+这不表示每个部署都必然由 Operator 安装和管理整套组件。平台可以预装驱动或使用发行版提供的容器运行时；GPU Operator 的具体配置也取决于传统 Device Plugin 或 DRA 路径。NVIDIA 当前文档将传统设备插件路径和 DRA 路径分开配置，分别使用 `ClusterPolicy` 和 `GPUCluster` 对象，不能只看“Operator 已安装”就假定 GPU 资源路径已经就绪。
 
-缓解方法：
+Operator 减少的是重复配置和升级工作，不会替平台决定适合的 GPU 资源语义、更新窗口、租户权限、拓扑约束或应用级验收条件。还需读懂它管理的组件状态、版本和变更影响。
 
-1. bin packing。
-2. 按任务类型划分资源池。
-3. 小任务集中放置。
-4. 大任务预留完整节点。
-5. 抢占低优先级碎片任务。
-6. 定期整理或重调度。
+## 12.7 从申请到任务 ready：完整调度链
 
-## 12.10 拓扑感知调度
+把 GPU 任务放进集群时，可以按下面顺序检查：
 
-第 7 章讲过拓扑感知，这里结合 K8s 再看。
+1. **工作负载画像**：任务需要多少 worker、每个 worker 几张 GPU、是否必须同时启动、有哪些 GPU 型号或拓扑条件。
+2. **准入与队列**：平台或 Kueue 等系统检查 namespace quota、队列资源和优先级，决定任务何时允许开始。
+3. **Pod 生成与组语义**：Job/operator 为训练任务创建 Pod，并按配置关联 PodGroup 或其他协调对象。
+4. **节点放置**：scheduler 根据 GPU allocatable、CPU/内存、标签、亲和性、taint 和拓扑插件选择节点。
+5. **节点设备分配**：kubelet 调用 Device Plugin 或处理 DRA claim，把 GPU 设备准备给容器。
+6. **容器和应用初始化**：运行时暴露设备；框架初始化 CUDA；worker 建立 rank 和通信；模型、数据与 checkpoint 可访问。
+7. **工作负载 readiness**：平台根据所有 worker、服务探针或任务状态判定是否真正开始执行。
 
-GPU 拓扑包括：
+“Pod 已绑定节点”“容器已 Running”和“分布式任务 ready”是三个不同的状态。它们需要不同证据：Pod events、设备插件状态、容器日志、框架错误、worker readiness 和通信状态。
 
-1. 同一节点内 GPU 是否通过 NVLink / NVSwitch 连接。
-2. GPU 属于哪个 NUMA 域。
-3. GPU 到网卡距离。
-4. 节点在哪个机柜。
-5. 节点之间网络路径如何。
-6. 数据是否靠近节点。
+## 12.8 默认调度、Scheduling Group 与 gang
 
-K8s 默认调度器对这些细节理解有限。
+默认 scheduler 按单个 Pod 的资源请求和调度约束寻找节点，不会凭空推断多个 Pod 必须作为一个训练任务整体启动。若 worker Pod 分批启动，先启动的 Pod 可能占着 GPU 等待其他 worker，任务无法进入训练。
 
-AI 调度层需要根据任务特点选择资源。
+Gang scheduling 要求一组 Pod 达到规定的最小数量后才绑定或开始；失败处理还要考虑资源释放和重试。上游 Kubernetes 已提供 **Scheduling Group / PodGroup** 能力：当前官方文档标记 Scheduling Group 自 v1.37 起为 beta，但默认关闭，需要在相关组件启用 `GenericWorkload` feature gate；它支持按 PodGroup 的策略进行 group scheduling。层级化 `CompositePodGroup` 则是单独的 alpha 能力，同样默认关闭。[Scheduling Group 文档](https://kubernetes.io/docs/concepts/workloads/pods/scheduling-group/)会随 Kubernetes 版本更新，因此要按集群版本核实可用 API 与 gate。
 
-例如：
+Kueue 等队列系统解决的是另一层问题：把 Workload 作为准入和配额单位，决定何时向集群释放任务；等待 Pods ready 超时后可以撤销准入并重排。Kubernetes PodGroup 的 gang 绑定、Kueue 的 workload 准入与 ready 检查并不是同一个阶段。两者结合时还需核实 topology 和 partial admission 配置，不能把任意组合都视为安全。[Kueue 的 all-or-nothing 机制说明](https://kueue.sigs.k8s.io/docs/concepts/all_or_nothing/)和[与 Kubernetes Workload-Aware Scheduling 的组合限制](https://kueue.sigs.k8s.io/docs/concepts/workload_aware_scheduling/)给出了当前实现边界。
 
-1. tensor parallel 任务优先同机 NVSwitch GPU。
-2. 多机训练优先同机柜节点。
-3. 数据密集任务优先靠近缓存节点。
-4. 推理服务要考虑 GPU 型号和显存大小。
+## 12.9 GPU 碎片与可调度容量
 
-拓扑感知调度能显著影响训练效率。
+集群的“空闲 GPU 总数”不等于“当前任务能使用的 GPU 数”。关键是空闲设备是否能按任务要求组合起来。
 
-## 12.11 Node Label、Taint 和 Affinity
+假设四台节点各有两张可分配 GPU：
 
-K8s 提供一些基础调度能力。
+- 一个需要单节点八卡的任务无法放置，尽管集群总计有八张空闲卡。
+- 一个由四个 worker 组成、每个 worker 需要同节点两张卡的任务，在节点间网络、gang 能力和其他约束都满足时，可能分别放到四台节点。
+- 如果任务还要求同一机柜或特定 GPU-NIC 路径，候选节点集合会进一步收缩。
 
-Node label 可以标记节点属性：
+这就是资源碎片与放置形状之间的关系。缓解方法可能包括把小任务集中到部分节点、为大任务保留完整节点、按 GPU 类型组织资源池、允许可恢复的低优先级任务让位，或减少不必要的硬拓扑约束。每种办法都会改变等待时间、利用率或故障域，不能只追求一项数字。
 
-```text
-gpu-type=A100
-gpu-count=8
-network=ib
-zone=rack-a
-```
+## 12.10 拓扑：节点内与集群级分别处理
 
-Node selector 可以选择节点。
+GPU 的拓扑不止是节点标签，还包括 GPU-GPU 互联、GPU 与 CPU/NUMA 的距离、GPU-NIC 路径、节点间网络和机柜结构。任务的通信模式决定这些路径是否重要：高频张量并行组、跨节点同步和在线推理副本需要的放置条件不同。具体硬件路径见第 7、8 章。
 
-Affinity 可以表达亲和性和反亲和性。
+Kubernetes **Topology Manager** 位于 kubelet 侧，协调 CPU、设备等本地资源管理器提交的 NUMA hints，减少同一个 Pod 的 CPU 和设备落在不理想 NUMA 域的情况。[Topology Manager 文档](https://kubernetes.io/docs/tasks/administer-cluster/topology-manager/)描述的是节点内的资源对齐职责。
 
-Taint 和 toleration 可以控制哪些 Pod 能调度到某类节点。
+这不等于默认 scheduler 已知道如何把一个多节点训练作业的所有 rank 放进最佳 NVLink/NIC/机柜组合。跨节点拓扑通常还要用节点标签、affinity、调度扩展、DRA 设备属性或 workload-aware topology 能力，并通过目标任务的通信和端到端指标验证。约束越严格，潜在通信局部性越好，但可放置容量也可能越小。
 
-例如：
+## 12.11 Labels、Affinity、Taints 与 Tolerations
 
-1. 训练任务调度到 GPU 节点。
-2. 推理任务调度到推理资源池。
-3. 高优先级任务调度到专用节点。
-4. 普通任务不能调度到保留节点。
+Kubernetes 的基础调度约束各自解决不同问题：
 
-这些能力是基础，但复杂 AI 调度通常还需要自定义调度器或调度扩展。
+| 机制 | 用途 | 需要注意 |
+| --- | --- | --- |
+| Node label | 描述节点属性，如 GPU 型号、网络类型或资源池 | 标签不是 GPU 数量；容量由 Node 资源状态表达 |
+| Node selector / affinity | 要求或偏好 Pod 选择带有特定标签的节点 | required 约束会缩小候选节点；preferred 是偏好而非保证 |
+| Taint | 按 `NoSchedule`、`NoExecute` 等 effect 限制新 Pod 或驱逐已有 Pod | 可用于专用 GPU 或维护节点 |
+| Toleration | 允许 Pod 接受匹配的 taint | 有 toleration 不等于一定会被调度到该节点 |
+| Topology spread | 按指定拓扑键分散或约束副本 | 需要准确的拓扑标签和适合的约束策略 |
 
-## 12.12 GPU 共享、MIG 和时间片
+[Node affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)、[taints/tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) 和 [topology spread constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/) 的具体调度行为由各自的规则决定；组合硬约束前应检查候选节点集合。
 
-GPU 默认通常按整卡分配。
+GPU Feature Discovery 等组件可以生成设备属性标签；平台自定义的网络、机柜和资源池标签则需要定义来源、更新责任和失效策略。标签过期或格式不一致会造成 Pod 长期 Pending，或被放到不符合任务意图的节点。
 
-但有些场景想共享 GPU。
+## 12.12 GPU 独占、MIG、时间片与 MPS
 
-常见方式：
+“Pod 申请一张 GPU”可能对应不同设备语义。选择前要先明确显存隔离、故障隔离、算力保证、应用兼容和利用率目标。
 
-1. MIG。
-2. 时间片共享。
-3. MPS。
-4. 自定义 GPU 虚拟化。
+| 方式 | 资源语义 | 主要边界 |
+| --- | --- | --- |
+| 整卡独占 | 一个工作负载独占一个 GPU 资源单位 | 容易理解，但小负载可能浪费显存或算力 |
+| MIG | 在支持的 GPU 上划分硬件 GPU 实例 | profile 和资源名依 GPU、插件策略及 Operator 配置；改动配置可能影响正在运行的工作负载 |
+| Time-slicing | 插件将同一 GPU 暴露为多个可调度访问副本 | 不提供 MIG 式显存与故障隔离，也不保证申请多个副本就获得成比例算力 |
+| MPS | 通过 CUDA 多进程服务协调多个客户端共享 | 支持状态、资源控制和与 MIG 的兼容性依具体实现和版本而定 |
 
-MIG 是 Multi-Instance GPU，可以把支持的 GPU 切成多个硬件隔离实例。
+MIG 的 profile 和资源名不是跨型号固定的。NVIDIA GPU Operator 会按选择的策略决定如何向 Kubernetes 呈现 MIG 设备；更改 MIG 配置时，MIG Manager 可能需要先停止 GPU 相关工作负载，部分环境还需重启节点。[GPU Operator MIG 文档](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-operator-mig.html)说明了这种重配置流程。
 
-适合：
+Time-slicing 把同一物理 GPU 的访问以多个 replica 发布，便于某些小负载共享设备，但 replica 不是硬件隔离分区。NVIDIA 文档明确指出它没有 MIG 的内存和故障隔离，也没有按请求数量比例提供算力保证；启用 NVIDIA Device Plugin time-slicing 时，DCGM Exporter 还不能把指标关联到具体容器。[Time-slicing 文档](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-sharing.html)
 
-1. 小模型推理。
-2. 评估任务。
-3. 交互式开发。
-4. 需要隔离的小负载。
+MPS 也不能笼统视为 MIG 的替代品。NVIDIA 当前 [Device Plugin 文档](https://github.com/NVIDIA/k8s-device-plugin)将 MPS 支持标为实验性，并说明设备启用 MIG 时不支持这条 MPS 路径；NVIDIA DRA 路径则有独立的 alpha `MPSSupport` gate。部署前按所用 GPU、Operator、驱动和插件版本确认支持状态；再根据模型显存、负载隔离和性能波动做真实验证。
 
-不适合：
+## 12.13 训练与推理的资源画像
 
-1. 大模型训练。
-2. 需要完整显存的任务。
-3. 通信密集多卡任务。
+训练和推理都申请 GPU，但调度关心的形状不同：
 
-时间片共享可以提高利用率，但隔离性和性能稳定性不如硬件隔离。
+| 维度 | 分布式训练 | 在线推理 |
+| --- | --- | --- |
+| 主要单位 | 需要协同的 worker/rank 组 | 可独立扩缩的服务副本或模型分片 |
+| 资源约束 | 每 worker GPU 数、worker 总数、同时启动和通信拓扑 | GPU 型号/显存、模型分片、并发和服务容量 |
+| 运行状态 | 训练进度、worker 全组 ready、checkpoint 恢复 | readiness、请求延迟、错误率、扩缩容和模型加载 |
+| 常见控制对象 | Job 或由 operator 提供的 TrainingJob CRD | Deployment、StatefulSet 或 serving operator 的 CRD |
+| 失败影响 | 一个 worker 失败可能让整组训练停滞 | 单副本失败可能由服务控制器替换，但容量暂时下降 |
 
-推理服务中可以考虑 GPU 共享，预训练通常不适合随意共享。
+这些对象只表达不同运行模式，并不会自动提供 gang、资源队列或 SLO。平台需要把用户的任务画像转换成标准资源申请、拓扑约束、控制器对象和可观测状态。
 
-## 12.13 GPU 资源申请设计
+## 12.14 Namespace、Quota 与租户治理
 
-训练平台不应该让用户直接写复杂 YAML。
-
-更好的方式是提供任务配置：
+Namespace 提供对象作用域，RBAC 控制谁能创建、读取或修改对象；ResourceQuota 限制某个 namespace 聚合申请的资源量。对于传统 GPU extended resource，可用 `requests.<resource-name>` 形式约束 namespace 的 GPU 申请：
 
 ```yaml
-resources:
-  gpu_type: A100-80G
-  gpu_count: 64
-  gpu_per_node: 8
-  network: ib
-  priority: high
-  preemptible: false
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: gpu-request-quota
+spec:
+  hard:
+    requests.nvidia.com/gpu: "16"
 ```
 
-平台再把它转换成 K8s 资源和调度约束。
+[Kubernetes ResourceQuota 文档](https://kubernetes.io/docs/concepts/policy/resource-quotas/)说明扩展资源与 DRA claims 的配额表达方式。DRA 资源申请使用 DeviceClass / ResourceClaim 相关的 quota 维度，不应与传统资源名混为一谈。
 
-资源申请应该表达：
+Quota 是申请额度，不是实时使用率、调度公平、成本账单或可用 GPU 的保证。即使 namespace quota 允许申请十六张 GPU，集群也可能暂时没有符合任务 GPU 型号、节点数或拓扑约束的资源。队列准入、公平策略、数据访问、镜像权限、密钥和网络隔离还需要各自的机制。
 
-1. GPU 型号。
-2. GPU 数量。
-3. 每节点 GPU 数。
-4. 显存需求。
-5. 网络需求。
-6. 存储需求。
-7. 优先级。
-8. 是否可抢占。
-9. 预计运行时长。
-10. 项目和租户。
+## 12.15 监控与资源归因
 
-这样调度系统才能做更好的决策。
+GPU 监控需要把节点指标和工作负载关联起来。建议保留从 node、GPU/MIG 实例标识、Pod、namespace 到 Job 或 serving deployment 的映射，并把资源申请与实际利用率分开看。
 
-## 12.14 K8s 上运行训练任务
+| 观测对象 | 能回答的问题 | 不能单独回答的问题 |
+| --- | --- | --- |
+| Node capacity / allocatable | 节点总共报告多少资源、还有多少可供新 Pod 申请 | GPU 当前是否有有效计算 |
+| Pod resource request / assignment | 哪个工作负载申请或被分配了资源 | 实际算力利用率和显存压力 |
+| DCGM 等 GPU 指标 | 利用率、显存、温度、功耗、错误等设备状态 | 未关联 Pod 时无法直接归属团队或任务 |
+| Scheduler events / queue status | 为什么还未准入或没有选中节点 | 容器内 CUDA 或模型是否能正常运行 |
+| 训练/服务指标 | worker 状态、吞吐、延迟、错误率 | 节点资源分配全貌，除非加入资源映射 |
 
-在 K8s 上运行分布式训练，常见方式：
+DCGM Exporter、Prometheus 和 Grafana 是常见组件组合，但指标名称、标签和 Pod 归因依部署而异。尤其启用 NVIDIA Device Plugin time-slicing 时，不能假设 DCGM Exporter 能提供准确的逐容器归因。还需区分设备被分配、设备正在忙碌与任务有效进展这三件事。
 
-1. PyTorchJob。
-2. MPIJob。
-3. RayJob。
-4. DeepSpeed launcher + Job。
-5. 自研 TrainingJob CRD。
+## 12.16 常见故障与排查顺序
 
-关键问题：
+先看具体对象状态和事件，再确定故障在哪一层。不要把所有 `Pending` 都归结为 GPU 数不足，也不要把 Pod `Running` 当成 CUDA 已经可用。
 
-1. master 地址如何发现。
-2. worker rank 如何分配。
-3. world size 如何设置。
-4. worker 如何同时启动。
-5. 某个 worker 失败怎么办。
-6. checkpoint 如何保存。
-7. 日志如何聚合。
-8. 任务状态如何展示。
+### Pod 长期 Pending
 
-K8s 提供基础运行能力，但训练语义通常由上层 operator 或平台补齐。
+用 Pod events 和队列/准入状态查看实际原因：
 
-## 12.15 K8s 上运行推理服务
+1. GPU 不足：检查节点 `allocatable`，并核对每个 Pod 的 GPU 请求形状。
+2. Namespace quota 或队列容量不足：区分 API 准入拒绝、Workload 未准入和 Pod 调度失败。
+3. Node selector、required affinity 或 taint/toleration 不匹配：检查候选节点和标签治理。
+4. Gang/PodGroup 尚未满足 `minCount`：查看组状态和 feature gate。
+5. DRA claim 未分配或驱动不兼容：检查 DeviceClass、ResourceClaim、驱动和 CDI 配置。
+6. 拓扑或 MIG profile 约束过窄：检查资源名与 GPU 节点实际发布的标签、设备类型。
 
-推理服务通常用 Deployment、StatefulSet 或专门的 InferenceService。
+镜像拉取失败通常发生在 Pod 已绑定节点、容器创建或启动阶段，应与 scheduler 找不到节点分开排查。
 
-关注点：
+### Pod 已启动但看不到 GPU
 
-1. 模型加载。
-2. GPU 绑定。
-3. 服务发现。
-4. 自动扩缩容。
-5. 滚动升级。
-6. 灰度发布。
-7. 健康检查。
-8. 请求路由。
-9. GPU 利用率和延迟监控。
-10. 冷启动。
+先看节点驱动和插件/DRA driver 是否健康，再确认 Pod 走的是 device-plugin 还是 DRA 路径、实际分配了哪些设备，以及 runtime 是否成功暴露设备。然后进入容器检查 `nvidia-smi`、框架 CUDA 初始化和简单设备运算。容器运行时与 CUDA 版本边界见第 11 章。
 
-推理服务和训练任务不同，它是在线服务，要满足 SLO。
+### 节点有空闲 GPU，任务仍排队
 
-所以推理资源池通常需要更严格的隔离和优先级。
+看空闲卡是否在符合 GPU 类型、节点、机柜和 NUMA 条件的候选资源里；检查资源碎片、配额、优先级和队列准入。GPU 利用率低不等于 scheduler 可分配，因为 GPU 可能已分配给等待数据或通信受阻的任务。
 
-## 12.16 Namespace、Quota 和多租户
+### 多 worker 只有部分 Pod ready
 
-K8s 可以用 namespace 做逻辑隔离。
+确认任务是否使用 gang 或 all-or-nothing 机制；分别检查每个 worker 的事件、容器日志、rank/world size、服务发现和 checkpoint/数据挂载。若使用 Kueue 的 wait-for-ready 机制，查看超时、eviction 和重新入队状态，不要让部分 worker 长期占卡等待。
 
-ResourceQuota 可以限制资源使用。
+### MIG 节点资源异常或监控无法归因
 
-例如：
+核对节点 MIG strategy、已发布资源名、profile 和 Operator 状态。MIG 重配置应按维护流程执行。若使用 time-slicing，要考虑 exporter 的容器关联限制，并选择可支持的监控归因方案。
 
-1. 每个团队最多使用多少 GPU。
-2. 每个 namespace 最多创建多少 Pod。
-3. 限制 CPU、内存和存储。
-4. 限制高优先级任务数量。
+## 12.17 贯穿示例：两个 worker 的训练作业
 
-但 AI 多租户还需要更细能力：
+设一个分布式训练任务由两个 worker 组成，每个 worker 申请四张 GPU。这个例子只说明状态如何流动，不假设任何具体集群的调度输出。
 
-1. 按 GPU 型号配额。
-2. 按资源池配额。
-3. 按项目成本统计。
-4. 按任务优先级排队。
-5. 按团队公平分享。
-6. 数据权限隔离。
-7. 镜像和密钥权限隔离。
+1. **平台形成画像**：记录两个 worker、每个 worker 的 GPU 数、镜像、代码与数据版本；说明是否必须同时 ready、GPU 型号和拓扑要求。
+2. **选择资源 API 路径**：传统 NVIDIA 插件路径使用对应的 extended resource；若集群采用 DRA，则创建或引用设备 claim，并核对驱动与运行时前提。
+3. **准入并保留资源**：队列系统检查 workload quota 和当前资源计划。若要求两个 worker 一起启动，配置并验证 cluster 实际启用的 group scheduling 或 all-or-nothing 机制。
+4. **放置 worker**：scheduler 选择两个满足每 worker GPU 数、标签、taint 和拓扑约束的节点。总空闲卡数足够仍不代表这两个 Pod 都能找到合适节点。
+5. **分配设备并启动**：kubelet 根据设备 API 把 GPU 交给容器；容器通过 CUDA 初始化，worker 发布自己的 rank 和 rendezvous 状态。
+6. **判定训练 ready**：平台确认所有 worker 满足启动条件，通信初始化成功，数据和 checkpoint 路径可用后才把任务标记为运行中。
 
-所以 namespace 和 quota 是基础，不是完整多租户方案。
+若停在第 3 步，先查 queue/quota；停在第 4 步，查看 scheduler events 和节点约束；停在第 5 步，查看 kubelet、Device Plugin/DRA、runtime 和容器日志；停在第 6 步，查看 worker rendezvous、通信与数据路径。每种状态对应不同责任组件。
 
-## 12.17 GPU 监控
+## 12.18 面试回答与常见追问
 
-K8s 需要配合 GPU 监控。
+回答“如何用 Kubernetes 管理大模型 GPU 资源”，可以按资源路径组织：
 
-常见监控组件包括 DCGM exporter、Prometheus、Grafana 等。
+> 平台先把训练或推理任务转换成工作负载画像。传统 GPU 路径由 Device Plugin 把设备注册成 extended resource，Pod 申请整数 GPU；新的集群也可能使用 DRA，通过 DeviceClass 和 ResourceClaim 表达设备需求。scheduler 按资源与约束选节点，kubelet 和插件或 DRA 驱动完成设备分配，容器运行时暴露设备，最后由框架和任务级 readiness 确认可运行。
+>
+> 对分布式训练，我会区分队列准入和 Pod gang 调度，并根据集群版本核对 Scheduling Group、Kueue 或平台调度扩展是否启用。放置时考虑每 worker 资源形状、节点内 NUMA、跨节点通信拓扑和碎片；拓扑约束需要权衡可调度性。MIG、时间片和 MPS 适用条件不同，不能只为了提升利用率就假设它们可互换。
+>
+> 多租户方面用 Namespace/RBAC 和资源 quota 控制对象与申请额度，同时单独管理队列公平、数据、密钥和镜像访问。观测上关联 Pod 与 GPU/MIG device，区分节点 capacity、allocatable、资源分配、GPU 利用率和任务有效进展。排障从事件和准入状态开始，再逐层检查 scheduler、节点设备分配、runtime、框架和 worker 通信。
 
-关键指标：
+常见追问：
 
-1. GPU utilization。
-2. 显存使用。
-3. 显存带宽。
-4. GPU temperature。
-5. power usage。
-6. ECC error。
-7. PCIe throughput。
-8. GPU process。
-9. Pod 到 GPU 的映射。
-10. GPU 分配率。
+1. **Device Plugin 与 DRA 有什么区别？**
+   Device Plugin 通过 kubelet 发布整数型设备资源并在容器创建时分配；DRA 用 DeviceClass 与 ResourceClaim 表达设备属性和 claim 生命周期。DRA 核心 API 稳定，不代表每个 GPU 驱动功能成熟度相同。
 
-AI 平台还要把 GPU 指标和任务关联起来。
+2. **Gang scheduling 和队列是同一件事吗？**
+   不是。队列系统决定 workload 何时取得准入与额度；PodGroup/gang 机制控制相关 Pods 是否成组调度或达到最小数量。两层可以协作，但要验证组合行为。
 
-例如：
+3. **总 GPU 空闲数够，为什么任务还是 Pending？**
+   任务需要的 GPU 必须满足每 Pod 资源形状、节点或拓扑限制、quota、设备健康和组调度条件。把卡数简单相加会忽略这些约束。
 
-```text
-team_a / job_123 / pod_worker_0 / gpu_3 / utilization=92%
-```
+4. **Time-slicing 能否保证请求两份就获得两倍算力？**
+   不能。它提供共享访问副本，不等于硬件分区或比例算力承诺；同时没有 MIG 式内存和故障隔离。
 
-否则你只能看到某张卡忙，不知道是谁在用。
+5. **GPU Operator 是否已经替平台解决 GPU 管理？**
+   Operator 可协调驱动、容器工具链、设备分配和监控等组件；平台仍要设计资源语义、升级窗口、队列、隔离、拓扑、成本和应用级验证。
 
-## 12.18 常见问题和排查
+## 12.19 练习与本章小结
 
-### 12.18.1 Pod 一直 Pending
+### 练习
 
-可能原因：
+1. 写一个 GPU Pod 资源申请，并说明 request/limit 与 extended resource 的约束。
+2. 面对一个一直 Pending 的多 worker 任务，分别列出 queue admission、quota、scheduler、group scheduling、device plugin/DRA 和 runtime 的检查证据。
+3. 比较整卡独占、MIG 和 time-slicing 对小型推理服务的隔离、性能波动和监控归因影响。
+4. 为一个训练 workload 定义节点标签和拓扑约束，并说明这些硬约束会怎样改变可调度节点集合。
 
-1. GPU 不足。
-2. 指定 GPU 型号没有资源。
-3. node selector 太严格。
-4. taint 没有 toleration。
-5. quota 不够。
-6. gang scheduling 条件不满足。
-7. 镜像拉取失败。
-
-### 12.18.2 Pod 启动后看不到 GPU
-
-可能原因：
-
-1. device plugin 异常。
-2. GPU runtime 配置错误。
-3. 容器没有分配 GPU。
-4. 驱动问题。
-5. MIG 配置不正确。
-
-### 12.18.3 GPU 空闲但任务排队
-
-可能原因：
-
-1. GPU 碎片化。
-2. 任务需要完整节点。
-3. 配额不足。
-4. 优先级较低。
-5. 拓扑约束不满足。
-6. 资源池隔离导致不可用。
-
-### 12.18.4 训练任务部分 worker 启动失败
-
-可能原因：
-
-1. 没有 gang scheduling。
-2. 镜像拉取速度不一致。
-3. 某些节点环境异常。
-4. 网络或 DNS 问题。
-5. rank 配置错误。
-6. checkpoint 挂载失败。
-
-## 12.19 Kubernetes GPU 资源管理审计指标与最小 demo
-
-把 Kubernetes GPU 管理讲清楚，不能只说“Pod 里写 `nvidia.com/gpu`”。更工程化的说法是：平台要证明 GPU 设备能注册、资源请求能表达、调度约束能落地、分布式训练能整体启动、碎片和拓扑能被治理、租户配额能被约束、监控和排障能把 Pod 映射回具体 GPU。
-
-可以把一个 GPU 任务或资源池审计样本写成：
-
-```math
-k_i=(p_i,n_i,d_i,g_i,m_i,q_i,a_i,t_i,r_i,o_i,s_i,z_i)
-```
-
-其中，`p_i` 是 Pod / Job / CRD 画像，`n_i` 是节点与 GPU 拓扑，`d_i` 是 device plugin 状态，`g_i` 是 GPU request / limit，`m_i` 是 MIG / 共享策略，`q_i` 是 namespace / quota，`a_i` 是 affinity / taint / toleration，`t_i` 是 topology 证据，`r_i` 是训练或推理运行时，`o_i` 是监控观测，`s_i` 是排障事件，`z_i` 是最终验收条件。
-
-统一覆盖率可以写成：
-
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[g_j(k_i)=1]
-```
-
-其中，`g_j(k_i)=1` 表示样本 `i` 通过第 `j` 个 Kubernetes GPU 管理检查。
-
-GPU 分配率可以写成：
-
-```math
-U_{\mathrm{gpu}}=\frac{G_{\mathrm{allocated}}}{G_{\mathrm{total}}}
-```
-
-其中，`G_allocated` 是已经分配给 Pod / Job 的 GPU 数，`G_total` 是资源池总 GPU 数。
-
-碎片化比例可以写成：
-
-```math
-R_{\mathrm{frag}}=1-\frac{\sum_n \lfloor g_n / g_{\mathrm{job}}\rfloor g_{\mathrm{job}}}{\sum_n g_n}
-```
-
-其中，`g_n` 是节点 `n` 上的空闲 GPU 数，`g_job` 是目标任务每个放置单元需要的 GPU 数。这个值越高，说明“总空闲 GPU 看起来够，但能满足完整任务形状的 GPU 越少”。
-
-Gang scheduling 可行性可以写成：
-
-```math
-C_{\mathrm{gang}}=\mathbf{1}\left[\sum_n \lfloor g_n / g_{\mathrm{pernode}}\rfloor \ge N_{\mathrm{worker}}\right]
-```
-
-其中，`g_pernode` 是每个 worker 需要的单节点 GPU 数，`N_worker` 是 worker 数量。
-
-租户配额占用率可以写成：
-
-```math
-Q_{\mathrm{tenant}}=\frac{G_{\mathrm{used}}}{G_{\mathrm{quota}}}
-```
-
-其中，`G_used` 是租户当前已用 GPU，`G_quota` 是租户配额。
-
-拓扑得分可以写成：
-
-```math
-S_{\mathrm{topo}}=w_1 C_{\mathrm{node}}+w_2 C_{\mathrm{nic}}+w_3 C_{\mathrm{rack}}+w_4 C_{\mathrm{storage}}
-```
-
-其中，`C_node`、`C_nic`、`C_rack`、`C_storage` 分别表示节点内 GPU 互联、GPU-NIC 亲和性、机柜 locality 和存储 locality 是否满足任务画像，`w_i` 是权重。
-
-最后，可以把 Kubernetes GPU 资源管理验收条件写成：
-
-```math
-G_{\mathrm{k8s\_gpu}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land R_{\mathrm{frag}}\le \rho \land Q_{\mathrm{tenant}}\le 1 \land P_0=0\right]
-```
-
-其中，`\tau_j` 是每个检查项的最低覆盖率，`\rho` 是碎片化阈值，`P_0` 是 P0 级风险数量。
-
-下面这个 0 依赖 demo 演示如何把 Kubernetes GPU 管理拆成审计规则。它故意构造 1 个完整样本和 16 个坏样本，让每个关键维度各失败一次。
-
-```python
-import copy
-
-
-METRICS = [
-    "device_plugin_readiness",
-    "gpu_extended_resource_fit",
-    "gpu_request_limit_integrity",
-    "gang_scheduling_readiness",
-    "fragmentation_control",
-    "topology_aware_placement",
-    "node_label_affinity_fit",
-    "taint_toleration_fit",
-    "mig_sharing_policy_fit",
-    "quota_namespace_governance",
-    "training_operator_readiness",
-    "inference_service_readiness",
-    "gpu_monitoring_mapping",
-    "multi_tenant_isolation",
-    "pending_troubleshooting_coverage",
-    "kubernetes_gpu_gate",
-]
-
-
-def gpu_allocation_ratio(allocated, total):
-    return allocated / total
-
-
-def fragmentation_ratio(free_gpus_by_node, gpus_per_job):
-    allocatable = sum((free // gpus_per_job) * gpus_per_job for free in free_gpus_by_node)
-    total_free = sum(free_gpus_by_node)
-    return 1 - allocatable / total_free
-
-
-def gang_feasible(free_gpus_by_node, gpu_per_node, workers):
-    available_workers = sum(free // gpu_per_node for free in free_gpus_by_node)
-    return available_workers >= workers
-
-
-def tenant_quota_ratio(used_gpu, quota_gpu):
-    return used_gpu / quota_gpu
-
-
-def topology_score(components, weights):
-    return round(sum(components[name] * weights[name] for name in weights), 3)
-
-
-def build_kubernetes_gpu_cases():
-    complete = {
-        "name": "complete",
-        "device_plugin": {
-            "ready": True,
-            "resource_name": "nvidia.com/gpu",
-            "node_capacity_reported": True,
-            "allocatable_reported": True,
-        },
-        "resource": {
-            "extended_resource_declared": True,
-            "limits_gpu": 8,
-            "requests_gpu": 8,
-            "requests_equal_limits": True,
-            "total_requested_gpu": 64,
-            "available_gpu": 128,
-        },
-        "gang": {
-            "enabled": True,
-            "min_available": 8,
-            "worker_count": 8,
-            "gpu_per_worker": 8,
-            "partial_allocation_allowed": False,
-        },
-        "fragmentation": {
-            "free_gpus_by_node": [8, 8, 8, 8, 4, 4],
-            "gpus_per_job": 8,
-            "threshold": 0.35,
-            "bin_packing": True,
-            "large_job_pool": True,
-        },
-        "topology": {
-            "components": {"node": 1.0, "nic": 1.0, "rack": 0.8, "storage": 0.8},
-            "weights": {"node": 0.4, "nic": 0.25, "rack": 0.2, "storage": 0.15},
-            "threshold": 0.8,
-            "gpu_nic_affinity_known": True,
-            "nvlink_domain_known": True,
-        },
-        "placement": {
-            "labels": {"gpu-type": "A100-80G", "network": "ib", "pool": "train"},
-            "required_labels": {"gpu-type": "A100-80G", "network": "ib"},
-            "node_affinity": True,
-            "label_governance": True,
-        },
-        "taints": {
-            "dedicated_taints": {"gpu-pool"},
-            "tolerations": {"gpu-pool"},
-            "toleration_scope": True,
-        },
-        "sharing": {
-            "workload": "pretraining",
-            "mode": "exclusive",
-            "mig_policy": "none",
-            "time_slicing": False,
-            "mps": False,
-        },
-        "quota": {
-            "namespace": "team-a",
-            "resource_quota": True,
-            "per_gpu_type_quota": True,
-            "used_gpu": 48,
-            "quota_gpu": 64,
-            "cost_attribution": True,
-        },
-        "training_runtime": {
-            "training_crd": True,
-            "rank_env": True,
-            "service_discovery": True,
-            "checkpoint_uri": True,
-        },
-        "inference_runtime": {
-            "serving_controller": True,
-            "autoscaling": True,
-            "slo_metrics": True,
-            "health_check": True,
-            "cold_start_budget": True,
-        },
-        "monitoring": {
-            "dcgm_exporter": True,
-            "prometheus": True,
-            "pod_gpu_mapping": True,
-            "ecc_error": True,
-            "allocation_metric": True,
-        },
-        "isolation": {
-            "namespace": True,
-            "rbac": True,
-            "network_policy": True,
-            "secret_scope": True,
-            "registry_scope": True,
-        },
-        "troubleshooting": {
-            "playbook": True,
-            "pending_reasons": {
-                "gpu_insufficient",
-                "quota_exceeded",
-                "node_affinity",
-                "taint_blocked",
-                "image_pull",
-                "gang_waiting",
-            },
-        },
-        "gate": {"enabled": True, "thresholds_ok": True},
-    }
-
-    def bad_case(name, mutator):
-        case = copy.deepcopy(complete)
-        case["name"] = name
-        mutator(case)
-        return case
-
-    bad_cases = [
-        bad_case("device_plugin_missing_bad", lambda c: c["device_plugin"].update({"ready": False})),
-        bad_case("gpu_resource_not_declared_bad", lambda c: c["resource"].update({"extended_resource_declared": False})),
-        bad_case("request_limit_mismatch_bad", lambda c: c["resource"].update({"requests_equal_limits": False})),
-        bad_case("no_gang_scheduling_bad", lambda c: c["gang"].update({"enabled": False})),
-        bad_case("fragmented_cluster_bad", lambda c: c["fragmentation"].update({"free_gpus_by_node": [4, 4, 4, 4, 4]})),
-        bad_case("topology_ignored_bad", lambda c: c["topology"].update({"gpu_nic_affinity_known": False})),
-        bad_case("label_affinity_missing_bad", lambda c: c["placement"].update({"node_affinity": False})),
-        bad_case("toleration_missing_bad", lambda c: c["taints"].update({"tolerations": set()})),
-        bad_case("mig_for_pretraining_bad", lambda c: c["sharing"].update({"mode": "time_slicing", "time_slicing": True})),
-        bad_case("quota_missing_bad", lambda c: c["quota"].update({"resource_quota": False})),
-        bad_case("training_operator_missing_bad", lambda c: c["training_runtime"].update({"training_crd": False})),
-        bad_case("inference_slo_missing_bad", lambda c: c["inference_runtime"].update({"slo_metrics": False})),
-        bad_case("gpu_monitoring_unmapped_bad", lambda c: c["monitoring"].update({"pod_gpu_mapping": False})),
-        bad_case("tenant_isolation_missing_bad", lambda c: c["isolation"].update({"rbac": False})),
-        bad_case("pending_reason_unknown_bad", lambda c: c["troubleshooting"].update({"pending_reasons": {"gpu_insufficient"}})),
-        bad_case("kubernetes_gpu_gate_missing_bad", lambda c: c["gate"].update({"enabled": False})),
-    ]
-    return [complete] + bad_cases
-
-
-def check_device_plugin(case):
-    plugin = case["device_plugin"]
-    return (
-        plugin["ready"]
-        and plugin["resource_name"] == "nvidia.com/gpu"
-        and plugin["node_capacity_reported"]
-        and plugin["allocatable_reported"]
-    )
-
-
-def check_gpu_resource(case):
-    resource = case["resource"]
-    return (
-        resource["extended_resource_declared"]
-        and resource["limits_gpu"] > 0
-        and resource["total_requested_gpu"] <= resource["available_gpu"]
-    )
-
-
-def check_request_limit(case):
-    resource = case["resource"]
-    return resource["requests_equal_limits"] and resource["requests_gpu"] == resource["limits_gpu"]
-
-
-def check_gang(case):
-    gang = case["gang"]
-    return (
-        gang["enabled"]
-        and gang["min_available"] == gang["worker_count"]
-        and not gang["partial_allocation_allowed"]
-    )
-
-
-def check_fragmentation(case):
-    frag = case["fragmentation"]
-    return (
-        fragmentation_ratio(frag["free_gpus_by_node"], frag["gpus_per_job"]) <= frag["threshold"]
-        and frag["bin_packing"]
-        and frag["large_job_pool"]
-    )
-
-
-def check_topology(case):
-    topo = case["topology"]
-    return (
-        topology_score(topo["components"], topo["weights"]) >= topo["threshold"]
-        and topo["gpu_nic_affinity_known"]
-        and topo["nvlink_domain_known"]
-    )
-
-
-def check_label_affinity(case):
-    placement = case["placement"]
-    labels = placement["labels"]
-    required = placement["required_labels"]
-    labels_match = all(labels.get(key) == value for key, value in required.items())
-    return placement["node_affinity"] and placement["label_governance"] and labels_match
-
-
-def check_taints(case):
-    taints = case["taints"]
-    return taints["dedicated_taints"].issubset(taints["tolerations"]) and taints["toleration_scope"]
-
-
-def check_sharing(case):
-    sharing = case["sharing"]
-    if sharing["workload"] == "pretraining":
-        return (
-            sharing["mode"] == "exclusive"
-            and sharing["mig_policy"] == "none"
-            and not sharing["time_slicing"]
-            and not sharing["mps"]
-        )
-    return sharing["mode"] in {"exclusive", "mig", "time_slicing", "mps"}
-
-
-def check_quota(case):
-    quota = case["quota"]
-    return (
-        quota["resource_quota"]
-        and quota["per_gpu_type_quota"]
-        and tenant_quota_ratio(quota["used_gpu"], quota["quota_gpu"]) <= 1
-        and quota["cost_attribution"]
-    )
-
-
-def check_training_runtime(case):
-    return all(case["training_runtime"].values())
-
-
-def check_inference_runtime(case):
-    return all(case["inference_runtime"].values())
-
-
-def check_monitoring(case):
-    return all(case["monitoring"].values())
-
-
-def check_isolation(case):
-    return all(case["isolation"].values())
-
-
-def check_troubleshooting(case):
-    required = {
-        "gpu_insufficient",
-        "quota_exceeded",
-        "node_affinity",
-        "taint_blocked",
-        "image_pull",
-        "gang_waiting",
-    }
-    trouble = case["troubleshooting"]
-    return trouble["playbook"] and required.issubset(trouble["pending_reasons"])
-
-
-def check_gate(case):
-    return case["gate"]["enabled"] and case["gate"]["thresholds_ok"]
-
-
-CHECKS = {
-    "device_plugin_readiness": check_device_plugin,
-    "gpu_extended_resource_fit": check_gpu_resource,
-    "gpu_request_limit_integrity": check_request_limit,
-    "gang_scheduling_readiness": check_gang,
-    "fragmentation_control": check_fragmentation,
-    "topology_aware_placement": check_topology,
-    "node_label_affinity_fit": check_label_affinity,
-    "taint_toleration_fit": check_taints,
-    "mig_sharing_policy_fit": check_sharing,
-    "quota_namespace_governance": check_quota,
-    "training_operator_readiness": check_training_runtime,
-    "inference_service_readiness": check_inference_runtime,
-    "gpu_monitoring_mapping": check_monitoring,
-    "multi_tenant_isolation": check_isolation,
-    "pending_troubleshooting_coverage": check_troubleshooting,
-    "kubernetes_gpu_gate": check_gate,
-}
-
-
-def audit_kubernetes_gpu_management(cases):
-    case_failures = {}
-    for case in cases:
-        failures = [name for name, check in CHECKS.items() if not check(case)]
-        case_failures[case["name"]] = failures
-
-    metrics = {}
-    for name, check in CHECKS.items():
-        metrics[name] = round(sum(int(check(case)) for case in cases) / len(cases), 3)
-
-    failed_cases = [name for name, failures in case_failures.items() if failures]
-    return {
-        "metrics": metrics,
-        "hard_blocker_count": len(failed_cases),
-        "failed_cases": failed_cases,
-        "kubernetes_gpu_gate_pass": not failed_cases and min(metrics.values()) >= 0.95,
-    }
-
-
-cases = build_kubernetes_gpu_cases()
-case_by_name = {case["name"]: case for case in cases}
-complete = case_by_name["complete"]
-examples = {
-    "gpu_allocation_ratio": round(gpu_allocation_ratio(56, 80), 3),
-    "fragmentation_ratio": round(fragmentation_ratio([8, 4, 4, 2, 2], 8), 3),
-    "gang_feasible": gang_feasible([8, 8, 8, 4], 8, 3),
-    "tenant_quota_ratio": round(tenant_quota_ratio(48, 64), 3),
-    "topology_score": topology_score(
-        {"node": 1.0, "nic": 1.0, "rack": 0.5, "storage": 1.0},
-        {"node": 0.4, "nic": 0.25, "rack": 0.2, "storage": 0.15},
-    ),
-}
-
-smoke = {
-    "complete_case_passes": all(check(complete) for check in CHECKS.values()),
-    "caught_device_plugin_gap": not check_device_plugin(case_by_name["device_plugin_missing_bad"]),
-    "caught_fragmentation": not check_fragmentation(case_by_name["fragmented_cluster_bad"]),
-    "caught_topology_gap": not check_topology(case_by_name["topology_ignored_bad"]),
-    "caught_quota_gap": not check_quota(case_by_name["quota_missing_bad"]),
-    "caught_pending_gap": not check_troubleshooting(case_by_name["pending_reason_unknown_bad"]),
-}
-
-audit = audit_kubernetes_gpu_management(cases)
-print(f"kubernetes_gpu_examples={examples}")
-print(f"smoke={smoke}")
-print(f"metrics={audit['metrics']}")
-print(f"hard_blocker_count={audit['hard_blocker_count']}")
-print(f"failed_cases={audit['failed_cases']}")
-print(f"kubernetes_gpu_gate_pass={audit['kubernetes_gpu_gate_pass']}")
-```
-
-一组典型输出是：
-
-```text
-kubernetes_gpu_examples={'gpu_allocation_ratio': 0.7, 'fragmentation_ratio': 0.6, 'gang_feasible': True, 'tenant_quota_ratio': 0.75, 'topology_score': 0.9}
-smoke={'complete_case_passes': True, 'caught_device_plugin_gap': True, 'caught_fragmentation': True, 'caught_topology_gap': True, 'caught_quota_gap': True, 'caught_pending_gap': True}
-metrics={'device_plugin_readiness': 0.941, 'gpu_extended_resource_fit': 0.941, 'gpu_request_limit_integrity': 0.941, 'gang_scheduling_readiness': 0.941, 'fragmentation_control': 0.941, 'topology_aware_placement': 0.941, 'node_label_affinity_fit': 0.941, 'taint_toleration_fit': 0.941, 'mig_sharing_policy_fit': 0.941, 'quota_namespace_governance': 0.941, 'training_operator_readiness': 0.941, 'inference_service_readiness': 0.941, 'gpu_monitoring_mapping': 0.941, 'multi_tenant_isolation': 0.941, 'pending_troubleshooting_coverage': 0.941, 'kubernetes_gpu_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['device_plugin_missing_bad', 'gpu_resource_not_declared_bad', 'request_limit_mismatch_bad', 'no_gang_scheduling_bad', 'fragmented_cluster_bad', 'topology_ignored_bad', 'label_affinity_missing_bad', 'toleration_missing_bad', 'mig_for_pretraining_bad', 'quota_missing_bad', 'training_operator_missing_bad', 'inference_slo_missing_bad', 'gpu_monitoring_unmapped_bad', 'tenant_isolation_missing_bad', 'pending_reason_unknown_bad', 'kubernetes_gpu_gate_missing_bad']
-kubernetes_gpu_gate_pass=False
-```
-
-这个 demo 的重点是把 Kubernetes GPU 管理拆成可验证证据链：device plugin 要就绪，GPU extended resource 要正确声明，request / limit 不能含糊，分布式训练要有 gang 语义，碎片化和拓扑要进入调度决策，node label / affinity / taint / toleration 要可解释，MIG / time slicing 要匹配工作负载，namespace / quota / 成本归因要约束租户，训练和推理运行时要有各自的 CRD / SLO / health 证据，GPU 监控必须能映射到 Pod，最后还要有 Pending 原因排障和统一验收条件。
-
-## 12.20 面试中如何回答 K8s 与 GPU 管理
-
-如果面试官问：
-
-```text
-如何用 Kubernetes 管理大模型训练和推理的 GPU 资源？
-```
-
-可以这样回答：
-
-```text
-Kubernetes 可以作为容器编排和资源管理底座。GPU 通过 device plugin 注册为 extended resource，Pod 通过 nvidia.com/gpu 申请 GPU。GPU Operator 可以帮助管理驱动、device plugin、DCGM exporter 等节点组件。
-
-但默认 K8s 调度器不足以完整支持大模型训练。分布式训练需要 gang scheduling，避免部分 worker 占住资源但任务无法启动；还需要拓扑感知调度，考虑 NVLink/NVSwitch、GPU 到网卡亲和性、机柜网络和数据位置；还要处理 GPU 碎片化、队列、优先级、抢占、配额和多租户公平性。
-
-训练任务可以通过 PyTorchJob、MPIJob、RayJob 或自研 TrainingJob CRD 表达；推理服务可以用 Deployment、StatefulSet 或 InferenceService，并配合自动扩缩容、灰度发布和 SLO 监控。平台层应该把用户友好的资源申请转换成 K8s 对象和调度约束，而不是让用户直接写复杂 YAML。
-```
-
-## 12.21 常见误区
-
-误区一：用了 Kubernetes 就解决了 GPU 调度。
-
-K8s 只是底座，大模型还需要 gang scheduling、拓扑感知、队列、配额、抢占和多租户治理。
-
-误区二：GPU 和 CPU 一样可以随便切分。
-
-GPU 通常按整卡分配，MIG、时间片和共享需要额外机制，且适用场景有限。
-
-误区三：Pod Pending 就一定是没有 GPU。
-
-也可能是配额、node selector、taint、优先级、拓扑约束或 gang scheduling 条件不满足。
-
-误区四：Namespace 就等于多租户隔离。
-
-Namespace 是逻辑隔离，还需要资源配额、权限、网络策略、数据隔离、镜像权限和成本归因。
-
-误区五：训练和推理可以使用同一套调度策略。
-
-训练关注吞吐、gang scheduling 和 checkpoint，推理关注 SLO、扩缩容和稳定性。
-
-## 12.22 面试题
-
-### 题 1：Kubernetes 如何识别 GPU？
-
-答：K8s 通过 device plugin 机制识别 GPU。NVIDIA device plugin 会发现节点上的 GPU，并向 kubelet 注册 `nvidia.com/gpu` 这类 extended resource。Pod 通过资源声明申请 GPU，kubelet 启动容器时把对应 GPU 设备暴露给容器。
-
-### 题 2：为什么分布式训练需要 gang scheduling？
-
-答：分布式训练需要多个 worker 同时参与。如果只启动部分 worker，任务无法正常开始，但资源可能被占住。Gang scheduling 保证一组 Pod 要么全部调度成功，要么都不启动，避免资源浪费和任务卡死。
-
-### 题 3：什么是 GPU 碎片化？
-
-答：GPU 碎片化是指很多节点上都有少量空闲 GPU，但无法满足需要完整节点或大量连续 GPU 的任务。例如每台 8 卡机器都剩 2 张卡，但一个 8 卡任务无法启动。解决方法包括 bin packing、资源池划分、小任务集中放置、抢占和重调度。
-
-### 题 4：K8s 默认调度器为什么不够？
-
-答：默认调度器对普通容器服务足够，但不天然理解大模型训练的整体性、GPU 拓扑、gang scheduling、通信密集任务、队列公平性、抢占恢复和多租户成本治理。这些需要调度扩展或上层平台补齐。
-
-### 题 5：MIG 适合什么场景？
-
-答：MIG 适合把支持的 GPU 切成多个硬件隔离实例，常用于小模型推理、评估、交互式开发和隔离小负载。不适合需要完整显存和高带宽通信的大模型训练或通信密集多卡任务。
-
-## 12.23 小练习
-
-练习一：写一个 GPU Pod 资源申请示例。
-
-要求：声明需要 2 张 GPU，并说明 device plugin 的作用。
-
-练习二：设计一个 TrainingJob CRD。
-
-要求：包含 gpu_type、gpu_count、gpu_per_node、priority、queue、image、command、checkpoint_uri 和 data_uri。
-
-练习三：分析 Pod Pending。
-
-假设一个 64 卡训练任务一直 Pending，请从 GPU 数量、完整节点、quota、taint、node selector、gang scheduling、拓扑和优先级角度排查。
-
-练习四：设计一个 GPU 碎片化治理策略。
-
-要求：包含 bin packing、小任务资源池、大任务预留、抢占和监控指标。
-
-## 12.24 本章小结
-
-本章讲了 Kubernetes 与 GPU 资源管理。
-
-你需要掌握：
-
-1. Kubernetes 是 AI Infra 常见底座，但不是完整 AI 调度系统。
-2. GPU 通过 device plugin 注册为 extended resource。
-3. GPU Operator 可以管理驱动、device plugin、监控等节点组件。
-4. 默认 K8s 调度器对大模型训练有局限。
-5. 分布式训练需要 gang scheduling。
-6. GPU 碎片化会影响大任务启动和集群利用率。
-7. 拓扑感知调度需要考虑 NVLink/NVSwitch、NUMA、网卡、机柜和数据位置。
-8. MIG、时间片和 GPU 共享适合部分小负载，不适合所有任务。
-9. Namespace 和 ResourceQuota 是多租户基础，但还需要更完整的权限、配额、队列和成本治理。
-10. 平台层应该为用户屏蔽复杂 YAML，提供面向任务的资源申请接口。
-
-下一章我们会讲训练任务调度：队列、优先级、抢占、公平性和配额。
+### 本章小结
+
+1. GPU 申请只是任务资源路径的开始；队列准入、Pod 放置、设备分配、容器启动和应用 ready 是不同阶段。
+2. 传统 Device Plugin/extended resource 与 DRA 是不同资源 API 路径；DRA 核心稳定不代表厂商驱动的每项 GPU 功能都稳定。
+3. Kubernetes 已有 Scheduling Group 能力，但可用状态取决于集群版本和 feature gate；队列与 gang 调度仍需区分。
+4. GPU 独占、MIG、time-slicing 和 MPS 的资源与隔离语义不同；时间片共享不提供比例算力保证。
+5. 可调度性取决于资源形状、节点约束、拓扑、配额、健康状态和 workload group，而不只是集群空闲 GPU 总数。
+6. 监控要把 GPU 设备映射回 Pod 与任务，并区分分配、利用率和有效进展。
+
+下一章继续讨论队列、优先级、抢占、公平性与资源配额策略。

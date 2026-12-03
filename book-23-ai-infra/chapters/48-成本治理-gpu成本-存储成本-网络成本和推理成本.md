@@ -1,1273 +1,362 @@
 # 第 48 章 成本治理：GPU 成本、存储成本、网络成本和推理成本
 
-上一章讲了 SLO、SLA、错误预算和生产值班体系。本章讲 AI Infra 成本治理。
+上一章建立了可靠性目标和生产值班体系。本章继续回答另一个问题：AI 基础设施消耗的资源如何计量、归属到工作负载，并用来做有依据的工程和业务决策？
 
-AI Infra 的成本非常高，尤其是 GPU、存储、网络和推理服务。成本治理不是财务部门月底看账单，而是平台工程中的实时能力：能看清成本从哪里来，能归因到租户、模型和任务，能在不破坏质量和 SLO 的前提下降低浪费。
+成本治理不只是月底查看总账。它需要把账单、资源使用、作业/请求、存储与网络数据连接起来，解释谁使用了什么、成本包含哪些项目、分摊依据是什么，以及成本变化是否带来了相应的业务价值。降低成本不等于简单减少 GPU 数量；也可能意味着同样的成本处理了更多符合质量目标的请求或训练任务。
 
-先记住一句话：
+本章不列出当前云厂商、GPU 或模型 API 的价格，因为这些价格、折扣和合同会变化。计价时应使用自己的账单、资源清单、usage 记录和财务规则。本章参考 [FinOps Allocation](https://framework.finops.org/framework/capabilities/allocation/)、[OpenCost Specification](https://opencost.io/docs/specification/) 和 [FinOps Unit Economics](https://www.finops.org/framework/capabilities/unit-economics/) 等当前实践资料。
 
-> AI Infra 成本治理的核心，是把不可见的资源消耗变成可观测、可归因、可预算、可优化的工程指标。
+## 48.0 本章范围：从用量到成本与价值
 
-## 48.0 本讲范围与资料
+成本治理要把几个不同问题连起来：
 
-本章按通用 AI Infra 成本治理抽象来写，不绑定某个云厂商账单、GPU 型号、Kubernetes 成本插件、FinOps 组织形态或内部计费系统。资料校准时，主要参考 FinOps 对 allocation、tagging、预算、showback / chargeback 和单位经济账的通用口径，参考 OpenCost / Kubernetes 成本分摊对 workload、namespace、label 和资源用量计量的抽象，并结合前文集群容量规划、训练调度、推理平台、缓存、可观测性、SLO 值班体系和 artifact 生命周期章节。
+- **计量**：用掉了多少 GPU-hours、token、存储容量、网络流量、请求或运维工作？
+- **定价**：对应单位使用适用什么价格、折扣、承诺或内部费率？
+- **归因**：成本属于哪个团队、租户、项目、模型、endpoint、作业或环境？
+- **分摊**：共享容量、闲置资源、平台服务和共同数据如何计入工作负载？
+- **决策**：是否有更合适的模型、容量、存储层级、数据位置或工作流？
+- **价值**：成本变化是否改善了训练进展、服务结果、业务产出或用户体验？
 
-本章重点包括：
+成本值只有在单位、时间窗口、数据来源、计价口径和分摊规则都明确时才可比较。例如“推理成本增加”可能来自服务请求数量增长；“单位成本降低”也可能来自质量下降或输出提前截断。必须把用量和服务结果放在一起解释。
 
-1. 把 GPU、训练、推理、存储、网络、评估、RAG / Agent、日志 trace 和平台运维成本统一成可计量、可归因、可下钻的成本样本。
-2. 补齐 GPU-hours、tokens per GPU hour、失败任务浪费、推理 cost per 1k tokens、缓存节省、存储生命周期、网络出站、标签归因、预算使用率、异常成本、单位经济账和 SLO / 成本权衡公式。
-3. 增加一个 0 依赖 Python demo，用 toy cost cases 检查成本治理是否只是“月底看账单”，还是能把 usage、attribution、budget、quota、dashboard、告警和优化建议串成闭环。
+第49章深入资源利用率、混部、抢占和弹性调度，本章重点是资源成本的计量、归因和治理。第63章涉及 reasoning/Agent 单位成本，本章只建立通用核算方法。
 
-## 48.1 为什么 AI Infra 成本治理重要
+## 48.1 成本数据与计量来源
 
-AI Infra 的成本特点：
+成本平台通常需要整合多种数据源：
 
-1. GPU 单价高。
-2. 训练任务持续时间长。
-3. 推理流量可能快速增长。
-4. 模型权重和 checkpoint 占用大量存储。
-5. 数据读取和跨地域传输产生网络成本。
-6. RAG/Agent 多轮调用会放大成本。
-7. 实验数量多，很多实验不会进入生产。
+| 数据源 | 典型字段 | 常见延迟或缺口 |
+| --- | --- | --- |
+| 云账单/usage report | SKU、区域、数量、费率、折扣、账期 | 可能晚于真实使用，某些共享项难归因 |
+| GPU/集群计量 | GPU 数量、资源分配、运行时间、节点和队列 | 分配与实际忙碌时间不是同一口径 |
+| 训练平台 | job、run、实验、checkpoint、失败/恢复状态 | 用户代码失败与平台失败需区分 |
+| 推理服务 | request、model、input/output token、批次、路由和成功状态 | 自托管服务需把闲置容量分摊到使用方 |
+| 存储系统 | artifact、大小、存储层、保留期、读写和恢复 | 删除/降冷可能影响审计或恢复 |
+| 网络与数据平台 | 字节数、源/目的区域、数据读取和复制 | 计费范围因方向、区域和网络类型而异 |
+| Telemetry 与工具 | logs、traces、检索、工具、评估调用 | 保留期、采样和供应商 API 费用可能分散 |
 
-如果不治理，成本会随着模型规模、用户增长和实验数量快速失控。
+账单金额是财务对账的重要来源，但未必适合实时诊断。平台实时用量可以更快定位异常，但可能基于估算费率；内部费率也可能没有包含折扣、承诺成本、税费或平台开销。仪表盘应标出数据更新时间、费率来源和是否已与账单对账。
 
-一个成本治理样本可以写成：
+把每个成本数值标记为实际账单、计量后估算、内部转移价格或预测结果，可以避免把估算值当成应付金额。
 
-$$
-C_i=(u_i,g_i,t_i,p_i,s_i,n_i,a_i,b_i,q_i,d_i,o_i,z_i)
-$$
+## 48.2 直接、已分配、闲置、共享与平台开销
 
-其中 `u_i` 是 usage 记录，`g_i` 是 GPU / accelerator 消耗，`t_i` 是训练任务与实验，`p_i` 是推理请求与 token 画像，`s_i` 是存储 artifact，`n_i` 是网络流量，`a_i` 是归因标签，`b_i` 是预算，`q_i` 是配额，`d_i` 是 dashboard 下钻证据，`o_i` 是优化建议，`z_i` 是成本治理结论。
+云和集群成本不一定都按瞬时使用量计费。GPU 节点可能按小时计费，即使当前没有工作负载；网络出站可能按传输量计费；共享控制面可能无法直接映射到单个任务。一个成本视图至少要区分：
 
-## 48.2 成本治理解决什么问题
+- **直接使用成本**：由工作负载直接产生的请求、token、对象操作或数据传输。
+- **已分配资源成本**：工作负载预留/占用的 GPU、CPU、内存或存储容量。
+- **闲置成本**：已购买或已分配但未被具体工作负载使用的容量。
+- **共享成本**：共同服务、系统组件、网络设施或数据平台费用。
+- **间接开销**：平台工程、支持、监控、调度和财务管理成本。
 
-成本治理要回答：
+OpenCost 的 Kubernetes 规范将集群成本拆为资源分配、按使用量计费和集群开销，并区分 workload cost 与 idle cost；其 API 也允许把闲置成本单独展示或按规则分摊。这是一个实现和归因模型示例，不是所有 GPU 集群或财务系统必须采用的算法。[来源：OpenCost Specification](https://opencost.io/docs/specification/)，[OpenCost API](https://opencost.io/docs/integrations/api/)。
 
-1. 钱花在哪里？
-2. 哪个团队、租户、项目、模型消耗最多？
-3. 哪些资源空闲？
-4. 哪些训练任务性价比低？
-5. 哪些推理请求成本异常？
-6. 哪些 checkpoint 可以清理？
-7. 哪些模型应该量化或降级？
-8. 哪些 SLO 目标导致成本过高？
+共享成本可以均匀分摊、按 GPU-hours/token/请求量等消耗比例分摊，或留在平台成本中心。选择会改变每个团队看到的单位成本，因此应记录分摊政策、版本和例外。若同一成本同时被算进 workload 费用和平台 overhead，再汇总总额就会重复计费。
 
-没有成本归因，就只能粗暴砍资源，容易伤害核心业务。
+## 48.3 AI Infra 成本分类与核算边界
 
-成本治理的总准入条件可以形式化为：
+AI Infra 的主要成本项可能包括：
 
-$$
-G_{\mathrm{cost}}=\mathbf{1}\left[C_{\mathrm{usage}}\ge \tau_u \land C_{\mathrm{attr}}\ge \tau_a \land U_{\mathrm{budget}}\le 1 \land R_{\mathrm{waste}}\le \rho_w \land P_0=0\right]
-$$
+- accelerator/GPU、CPU、内存和节点；
+- 训练作业、推理服务、评估、embedding 和微调；
+- 模型权重、checkpoint、数据集、检索索引和日志/trace；
+- 对象存储读写、跨区域复制、网络出站和数据传输；
+- 第三方模型 API、工具、检索、验证器和标注服务；
+- 平台控制面、值班、审计、部署和支持开销。
 
-其中 `C_{\mathrm{usage}}` 是用量计量覆盖率，`C_{\mathrm{attr}}` 是成本归因覆盖率，`U_{\mathrm{budget}}` 是预算使用率，`R_{\mathrm{waste}}` 是浪费成本比例，`P_0` 是未关闭的成本治理硬阻断。
+不要默认将这些项目简单相加。比如 GPU 节点已经按节点费率计过成本，推理工作负载的 GPU-hours 若只是从节点账单分摊，不能再当成另一笔独立支出加到组织总账。可以分别报告“账单总额”“按工作负载分摊的成本”和“每单位结果成本”，但要说明口径之间的关系。
 
-## 48.3 成本分类
+直接变量成本回答某次请求或作业增加时发生什么；完整服务成本还可能纳入闲置、共享、平台和运维开销。两者适合不同决策，不应在未声明口径时混用。
 
-AI Infra 成本大致分为：
+## 48.4 GPU 与训练作业成本
 
-1. GPU 成本。
-2. CPU 和内存成本。
-3. 存储成本。
-4. 网络成本。
-5. 推理运行成本。
-6. 数据处理成本。
-7. 评估成本。
-8. 人工标注成本。
-9. 运维和平台成本。
-
-其中 GPU、存储、网络和推理成本最常被关注。
-
-总成本可以按类型分解：
+GPU-hours 是观察 accelerator 使用的重要单位：
 
 $$
-K_{\mathrm{total}}=K_{\mathrm{gpu}}+K_{\mathrm{cpu}}+K_{\mathrm{mem}}+K_{\mathrm{storage}}+K_{\mathrm{network}}+K_{\mathrm{infer}}+K_{\mathrm{data}}+K_{\mathrm{eval}}+K_{\mathrm{ops}}
+\mathrm{GPU\ hours} =
+\sum_{j=1}^{J} \mathrm{allocated\ GPU\ count}_j \times \mathrm{elapsed\ hours}_j
 $$
 
-面试中要强调：成本分类必须能回到资源用量和 owner，否则只是财务账单重命名。
+这里用 allocated GPU count 还是实际活跃使用时间，取决于问题。云账单可能依据资源分配时长收费；硬件利用率更接近设备执行情况，但低利用 GPU 仍可能产生整段租赁成本。需要同时展示“计费/分配时间”和“设备繁忙度”，不能用后者替代账单成本。
 
-## 48.4 GPU 成本
+训练作业的 GPU 成本可按作业 GPU 数、运行时间和有效费率估算。该估算可能不包含 CPU、内存、数据读取、网络通信、存储、评估和平台开销。实验提交前的预测可用预期资源量、时长和价格构成区间，并注明历史基线与不确定性；不要把粗估结果当作最终账单。
 
-GPU 成本通常是最大头。
+常见的资源效率指标包括 tokens/GPU-hour、samples/GPU-hour、GPU utilization 和 MFU。这些指标可以提示吞吐或资源利用变化，但不能说明模型质量、实验有效性或业务价值。tokens/GPU-hour 上升可能来自训练 token 更多，也可能来自目标变化、重复样本或计算精度改变；应关联数据、配置、训练质量与有效 run。
 
-它来自：
+对失败或被中止的实验，成本已经发生。分别记录失败前使用的资源、失败类别、恢复/重试成本和 owner，判断是平台故障、用户配置问题、无效实验还是正常研发探索。成本视图不应把所有失败都标成浪费；它要支持判断哪些资源可通过早停、校验、恢复或任务优先级策略减少。
 
-1. 训练任务。
-2. 推理服务。
-3. 评估任务。
-4. embedding 生成。
-5. 数据处理中的 GPU 加速。
-6. 空闲预留资源。
+训练成本治理可进一步关注 checkpoint 策略、数据本地性、通信和排队，但具体抢占、资源混部与弹性分配放在第49章展开。
 
-GPU 成本不能只看总卡时，还要看利用率和有效产出。
+## 48.5 推理服务成本与容量摊销
 
-例如同样消耗 1000 GPU 小时，一个任务训练出可上线模型，另一个任务因为配置错误失败，价值完全不同。
+推理服务的资源成本受以下因素影响：
 
-GPU 任务成本可以粗略写成：
+- 模型、精度、runtime、并行配置和硬件类型；
+- 输入 token、输出 token、上下文长度和模态；
+- 并发、continuous batching 与实际批次组成；
+- cache 命中、warm pool、自动扩缩容和空闲副本；
+- 请求失败、重试、fallback、工具和检索调用；
+- 延迟目标、可用性要求和跨区域部署。
 
-$$
-K_{\mathrm{gpu}}=G\cdot T\cdot P_{\mathrm{gpu}}\cdot \eta_{\mathrm{bill}}
-$$
+直接模型 API 可能按输入/输出 token 或调用计价；自托管服务则要从 GPU/节点成本开始，把请求、token 和工作负载分配到服务池。若服务需要保留 warm capacity、冗余副本或跨区灾备，单位成本应说明这些待机资源是否已摊入。
 
-其中 `G` 是 GPU 数，`T` 是运行小时数，`P_{\mathrm{gpu}}` 是单 GPU 小时价格，`\eta_{\mathrm{bill}}` 是计费修正系数，例如预留、竞价、包年包月或云上折扣。成本治理不能只看 `K_{\mathrm{gpu}}`，还要看这笔钱产生了多少有效训练 token、模型版本、评估提升或业务收益。
+输入与输出 token 的价格和工作量可能不同，不能只报“每千 token”而不说明分子如何组合。至少区分：
 
-## 48.5 GPU 成本指标
+- cost/request；
+- cost/input token；
+- cost/output token；
+- cost/total token；
+- cost/successful task。
 
-常见 GPU 成本指标：
+对自托管服务，可在成本平台计算每个 scope 的分摊成本，再按同一 scope 的 token 或成功任务计算单位值。若按共享池成本估算，要说明闲置、失败、缓存和平台开销的归属规则。单位指标是观察趋势的工具，不是脱离业务条件的固定模型价格。
 
-1. GPU hours。
-2. GPU cost per job。
-3. GPU cost per model version。
-4. GPU cost per tenant。
-5. GPU utilization。
-6. MFU。
-7. tokens per GPU hour。
-8. idle GPU hours。
-9. preempted GPU hours。
-10. failed job GPU hours。
+## 48.6 Unit Economics：每请求、每 token 与每成功结果
 
-其中 failed job GPU hours 很重要。
+FinOps 将单位经济指标分成资源效率单位和业务结果单位。cost/token 或 cost/request 更接近工程可控的资源效率；cost/customer、cost/transaction 或 cost/successful task 则更接近产品结果。两类指标相互补充，不能互相替代。[来源：FinOps Unit Economics](https://www.finops.org/framework/capabilities/unit-economics/)。
 
-失败任务消耗的 GPU 时间通常是明显浪费。
-
-训练吞吐效率可以写成：
+一个单位成本可以写作：
 
 $$
-E_{\mathrm{tok/gpu\_h}}=\frac{N_{\mathrm{token}}}{G\cdot T}
+\mathrm{Cost\ per\ unit} =
+\frac{\mathrm{同一 scope 和窗口内的总成本}}
+{\mathrm{同一 scope 和窗口内的单位数量}}
 $$
 
-失败任务 GPU 成本可以写成：
+重点是分子和分母匹配。例如模型 API 的总费用不能除以某个自托管 endpoint 的成功请求数；分子如果包含闲置池和工具调用，分母也应覆盖这些工作负载产生的结果。
+
+复杂 AI 工作流还要看成本/成功结果：
 
 $$
-K_{\mathrm{failed}}=\sum_{j=1}^{J}G_jT_jP_j
+\mathrm{Cost\ per\ successful\ task} =
+\frac{\mathrm{该工作流的总成本，包括失败和重试}}
+{\mathrm{达到质量条件的成功任务数}}
 $$
 
-其中 `J` 是失败任务数量。成本 dashboard 至少要能把 `K_{\mathrm{failed}}` 下钻到 owner、project、queue、failure type、node、image、dataset 和 checkpoint 状态。
+FinOps Foundation 对生成式 AI 的成本管理资料也强调，多步骤工作流可以关注成功结果单位成本，失败和被丢弃的运行仍然产生了费用。[来源：Managing AI Token Costs](https://www.finops.org/wg/token-economics-saas/)。
 
-## 48.6 训练成本治理
+质量门槛需要按工作流定义，例如任务完成、人工审查通过、答案有来源或工具操作正确。若只按 HTTP 成功计数，系统可能通过输出更差结果来降低 token 成本，却让真正的单位成功成本上升。
 
-训练成本优化方向：
+FinOps 的 AI 框架将 token 用量与 workload 及业务价值指标并列，而不是让 token 成为 AI 成本的全部定义。[来源：FinOps for AI](https://www.finops.org/framework/technology-categories/ai/)。
 
-1. 提高 GPU 利用率。
-2. 减少失败任务。
-3. 减少无效实验。
-4. 使用低优先级队列。
-5. 支持抢占和恢复。
-6. 合理 checkpoint 频率。
-7. 数据供给优化。
-8. 分布式通信优化。
-9. 实验预算控制。
-10. 任务级成本预估。
+## 48.7 模型和 AI workflow 的成本驱动因素
 
-训练平台可以在任务提交时预估成本：
+一次 Agent 或 reasoning 流程可能涉及多轮模型调用、检索、工具、验证器、重排、fallback 和重试。若只读取主模型的 token 使用量，就会漏掉流程中的其他工作。应把 request/run trace 与各子调用、模型版本、工具、token、GPU 时间和成功状态关联起来。
 
-```text
-estimated_cost = gpu_count * expected_hours * gpu_hour_price
-```
+对于本地部署模型，权重大小、active parameters、量化位宽和 KV/state 都影响资源需求，但不能单独推导成本：
 
-虽然不精确，但可以防止用户无意识提交超大任务。
+- 更多权重可能影响存储、装载和权重带宽；
+- active parameters 可以提示每 token 的计算路径，但路由和 kernel 实现也重要；
+- 量化会改变权重/KV 表示，同时涉及硬件支持、质量验证和 fallback；
+- 长上下文会影响 prefill、并发驻留和 KV/state 容量；
+- speculative decoding、缓存、批处理的收益依赖具体负载与 runtime；
+- 更低成本的单次调用若失败率或重试率更高，流程总成本可能反而增加。
 
-训练任务提交前的估算可以写成：
+按有意义的工作负载类别分别分析：短问答、长 RAG、代码任务、Agent、多模态、不同 reasoning effort 和工具调用。模型路由的决策要同时看质量、延迟、成本、容量和隐私要求。
 
-$$
-\hat K_{\mathrm{train}}=G_{\mathrm{req}}\cdot \hat T\cdot P_{\mathrm{gpu}}+K_{\mathrm{storage}}+K_{\mathrm{network}}+K_{\mathrm{eval}}
-$$
+## 48.8 推理优化与成本/质量/延迟验证
 
-如果 `\hat K_{\mathrm{train}}` 超过项目预算或配额，平台应要求审批、降级队列、降低资源、拆分实验或补充业务理由。训练成本治理的目标不是阻止训练，而是让高成本实验有清楚假设、预算和失败止损条件。
+候选优化包括模型路由、输出预算、缓存、量化、批处理、扩缩容、服务池分级、prompt 压缩和依赖调用优化。每种措施都应先对应一个成本驱动假设：
 
-## 48.7 推理成本
+| 假设 | 可尝试的变更 | 还需要检查 |
+| --- | --- | --- |
+| 某类请求输入过长 | 缩短上下文、检索更精确的片段 | 任务质量、引用覆盖、重试率 |
+| 默认模型对简单任务过强 | 将符合条件的请求路由到小模型 | 分类型准确度、fallback 与尾延迟 |
+| cache 状态不匹配 | 评估 prefix/result cache | 命中条件、权限隔离、维护与显存成本 |
+| 扩容导致大量闲置 | 按负载缩放或区分服务池 | 冷启动、拒绝率、SLO 和高峰容量 |
+| 权重表示占用过高 | 评估量化方案 | 精度、kernel 支持、吞吐和发布回滚 |
 
-推理成本由多个因素决定：
+比较时固定同一类请求、模型/数据版本、到达方式、缓存状态和价格边界。同步观察成本、成功任务、质量、TTFT、TPOT、错误/重试、可用性和安全 guardrail。第46章介绍推理故障口径，第47章介绍 SLO；成本优化应使用它们共同验证。
 
-1. 模型大小。
-2. GPU 类型。
-3. 输入 token 数。
-4. 输出 token 数。
-5. 并发量。
-6. batch 效率。
-7. cache 命中率。
-8. 量化方式。
-9. SLO 要求。
-10. warm pool 规模。
+某次实验显示资源需求减少，不等于账单已减少：若容量无法释放、承诺费用仍在、闲置资源没有重新分配，实际总成本可能不变。区分理论资源节省、释放后的直接支出减少、避免未来采购和成本转移。
 
-推理成本常用指标：
+## 48.9 存储成本与 artifact 生命周期
 
-1. cost per request。
-2. cost per 1k tokens。
-3. cost per output token。
-4. cost per tenant。
-5. cost per model。
-6. cost per endpoint。
-7. GPU utilization。
-8. cache saved cost。
+存储成本来自模型权重、adapter、checkpoint、训练/评估数据、日志、trace、embedding 和向量索引。成本由容量、存储层、保留时长、访问/请求、恢复和跨区复制共同形成。
 
-推理成本治理要和模型路由、缓存、限流、扩缩容联动。
+合理的生命周期策略需要为 artifact 定义 owner、用途、版本、创建时间、保留条件和删除/归档流程。常见选择包括：
 
-推理单位成本常写成每 1k token 成本：
+- 热存储用于在线服务和频繁读取的 checkpoint；
+- 温/冷层用于低频回溯或研究数据；
+- 归档层用于法规或长期审计保留；
+- 过期删除用于无依赖的临时和失败产物。
 
-$$
-K_{\mathrm{1k}}=\frac{1000K_{\mathrm{infer}}}{N_{\mathrm{in}}+N_{\mathrm{out}}}
-$$
+降冷也可能产生恢复时间和读取费用；压缩/去重则可能增加 CPU 时间或影响访问延迟。清理前检查部署依赖、模型回滚、数据血缘、训练恢复、评估复现和审计保留。若依赖状态未知，先补齐 artifact metadata 与 owner 再制定清理规则。
 
-其中 `K_{\mathrm{infer}}` 是窗口内推理运行成本，`N_{\mathrm{in}}` 和 `N_{\mathrm{out}}` 分别是输入和输出 token 数。对产品和平台更有用的是分租户、分模型、分 endpoint、分请求类型计算这个指标。
+日志和 trace 留存也要按排障、质量、隐私和审计需求选择采样与保留周期。直接降低保留天数可以减少存储量，但也会缩短事故分析和回归追踪窗口。
 
-## 48.8 推理成本优化
+## 48.10 网络与数据移动成本
 
-常见优化方式：
+网络费用和延迟可能来自：
 
-1. 小模型优先。
-2. 分层模型路由。
-3. 语义缓存。
-4. prompt cache。
-5. 结果缓存。
-6. 输出长度限制。
-7. prompt 压缩。
-8. 量化。
-9. continuous batching。
-10. 自动扩缩容。
-11. 降低 warm pool 空闲成本。
-12. 低优先级请求离峰处理。
+- 对象存储向训练集群传输数据；
+- 权重或 checkpoint 的跨区域分发；
+- 分布式训练节点间通信；
+- 多区域推理与跨区服务调用；
+- 远端检索索引、工具和数据库访问；
+- 日志、trace 和评估样本导出。
 
-优化要注意质量和 SLO。
+计量时保留来源/目的区域、流量类型、字节数、方向、服务和责任方。数据本地性、权重预分发、缓存、压缩或增量同步可减少重复传输，但会带来存储占用、数据新鲜度、一致性和故障恢复方面的成本。
 
-例如把所有请求都降到小模型，成本降了，但用户体验可能崩掉。
+不同 provider、网络方向和区域的价格结构可能不同且会变化。因此，成本预测要读取合同/账单费率，不能凭统一的“每 GB 费用”估算跨地区场景。优化数据放置时，同时查看传输费用、加载时间、缓存命中与数据治理要求。
 
-缓存节省成本可以粗略写成：
+## 48.11 成本归因、标签与共享平台
 
-$$
-S_{\mathrm{cache}}=N_{\mathrm{hit}}\cdot K_{\mathrm{prefill\_saved}}-K_{\mathrm{cache}}
-$$
+FinOps Allocation 建议组织先定义成本如何映射到业务单元，再制定标签/层级和共享成本策略；更细粒度归因可以结合资源 metadata、CMDB、observability 或 usage 数据。[来源：FinOps Allocation](https://framework.finops.org/framework/capabilities/allocation/)。
 
-其中 `N_{\mathrm{hit}}` 是缓存命中次数，`K_{\mathrm{prefill\_saved}}` 是单次命中节省的 prefill / retrieval / tool 成本，`K_{\mathrm{cache}}` 是缓存存储、维护和一致性成本。只有 `S_{\mathrm{cache}}>0` 且质量和权限不受损时，缓存才是真正的成本优化。
+常用归因字段包括：
 
-## 48.9 存储成本
+| 维度 | 示例 | 用途 |
+| --- | --- | --- |
+| 责任归属 | owner、team、cost center | 决定谁解释费用、谁做预算 |
+| 产品范围 | tenant、project、environment | 按业务和研发环境查看用量 |
+| 工作负载 | job、experiment、endpoint、request class | 将成本关联到训练/推理流程 |
+| 模型资产 | model、version、adapter、dataset | 对比版本和工作负载选择 |
+| 共享资源 | cluster、platform service、region | 处理共享服务和 idle cost |
 
-AI Infra 存储成本来自：
+标签在资源创建时注入比月底补录更可靠；但标签存在不代表成本已经准确分配。还需定义缺失标签怎么处理、共享服务如何分摊、承诺/折扣如何归属、如何校验 billing report。
 
-1. raw data。
-2. cleaned dataset。
-3. dataset shards。
-4. checkpoint。
-5. model weights。
-6. quantized weights。
-7. eval outputs。
-8. logs。
-9. traces。
-10. vector index。
+**Showback** 是把用量和分摊成本展示给相关团队；**chargeback** 是将费用正式计入组织的财务成本中心或账务流程。FinOps Framework 指出，chargeback 受财务制度和组织政策影响，并非每个组织都需要；showback 有助于团队理解实际消耗。[来源：Invoicing & Chargeback](https://www.finops.org/framework/capabilities/invoicing-chargeback/)。
 
-大模型 checkpoint 和数据集非常占空间。
+共享 GPU 池可按预约、分配 GPU-hours、使用 GPU-hours、优先级或业务约定分摊。不同算法会产生不同团队账面成本；应让消费者理解 idle/shared cost 的处理方式，并确保归因结果可复算。
 
-如果每个实验都长期保留全部 checkpoint，存储成本会迅速上升。
+## 48.12 预算、配额与预测
 
-存储月成本可以按 artifact 类型分层：
+预算和配额是两类控制：
 
-$$
-K_{\mathrm{storage}}=\sum_{a=1}^{A}S_aP_aT_a+K_{\mathrm{request}}+K_{\mathrm{restore}}
-$$
+- **预算**限制或跟踪一段时间内的金额；
+- **配额**限制资源数量、并发、token、存储或任务数；
+- **预测**估计未来需求和支出，支持容量、合同和产品决策。
 
-其中 `S_a` 是第 `a` 类 artifact 的存储大小，`P_a` 是单位存储价格，`T_a` 是保留时间，`K_{\mathrm{request}}` 是请求成本，`K_{\mathrm{restore}}` 是冷归档恢复成本。
+预算可用于提醒 owner、要求审批或触发资源限制；软限制和硬限制应按服务影响区分。比如对训练项目的预算告警可以先阻止新实验，而不是立即终止正在运行的作业；对面向用户的推理请求，硬拦截可能直接影响可用性。
 
-## 48.10 存储成本指标
+预测输入包括历史流量、模型和工作负载组合、增长、季节性、失败/重试、容量弹性、承诺用量、单位成本变化和价格更新。列出假设、置信区间和风险情景，而不是给一个伪精确的未来月账单。
 
-常见指标：
+例外机制要有 owner、期限、范围和审批依据。预算不能因为标签错误、监控延迟或账单未到而被视为安全。
 
-1. storage by artifact type。
-2. storage by tenant。
-3. storage by project。
-4. checkpoint storage growth。
-5. dataset storage growth。
-6. hot/cold storage ratio。
-7. unused artifact size。
-8. duplicate artifact size。
-9. log retention size。
-10. trace storage size。
+## 48.13 成本异常检测与可行动告警
 
-存储成本治理的关键是生命周期策略。
+成本告警可关注：
 
-可删除候选比例可以写成：
+- 总支出与预测偏离；
+- 某 scope 的单位成本变化；
+- GPU pool 闲置、低效训练或失败作业；
+- 推理请求/token/成功任务结构变化；
+- artifact、日志和 trace 增长；
+- 跨区数据读取或网络出站变化；
+- Agent/tool/第三方 API 调用异常。
 
-$$
-R_{\mathrm{delete}}=\frac{S_{\mathrm{unused}}+S_{\mathrm{duplicate}}+S_{\mathrm{expired}}}{S_{\mathrm{total}}}
-$$
+成本变化应按相同的 FinOps scope、时间窗口和分摊口径比较。请求增长带来的总成本增长可能是预期变化；单位成本上升可能由输入长度、失败重试、模型路由或缓存状态造成。异常检测应提供驱动因素与变化事件，不只呈现总账金额。
 
-但 `R_{\mathrm{delete}}` 只能作为候选筛选，真正删除前必须通过血缘和回滚依赖检查。
+一个可行动告警至少能指出：
 
-## 48.11 存储成本优化
+- 影响的团队、项目、tenant、model、job 或 endpoint；
+- 当前 cost/usage 与对照窗口；
+- 计费来源、更新时刻和单位；
+- 主要变化驱动，如流量、费率、GPU-hours 或 storage；
+- 近期发布/扩缩/数据位置等事件；
+- owner、dashboard/账单链接及下一步处理动作。
 
-优化手段：
+若无可靠 owner 或分摊数据，告警应先指向归因缺口，而不是将成本自动归咎于某个团队。
 
-1. Checkpoint retention policy。
-2. 删除失败实验中间产物。
-3. 只保留 best/latest checkpoint。
-4. 冷热分层存储。
-5. 压缩。
-6. 去重。
-7. 权重分片复用。
-8. eval output 采样保存。
-9. trace 采样。
-10. log TTL。
+## 48.14 成本 dashboard 与对账
 
-删除前必须检查血缘和部署依赖。
+成本 dashboard 应同时服务财务、产品、工程和平台角色：
 
-不能因为省存储，把可回滚的生产 artifact 删除。
+1. **总览**：实际账单、预测、预算、计价窗口和数据更新时间。
+2. **归因**：按团队、project、tenant、model、job、endpoint、region 和 environment 查看。
+3. **资源效率**：GPU-hours、闲置容量、训练产出、存储增长与网络传输。
+4. **AI 单位经济**：cost/request、input/output token、cost/successful task 及质量条件。
+5. **共享/未分配成本**：单独显示闲置、平台 overhead、缺失标签和分摊规则。
+6. **变更解释**：成本变化对应的发布、负载、配额、流量或资源事件。
 
-删除安全准入条件可以形式化为：
+财务总额与平台实时估算不一致时，需要展示 reconciliation 状态、覆盖范围、对账周期和差异原因。月末账单能提供最终费用，但工程团队也需要更快的用量视图来发现异常。显示“估算”或“尚未对账”的结果，有助于避免把内部 dashboard 当成发票。
 
-$$
-G_{\mathrm{delete}}=\mathbf{1}\left[D_{\mathrm{deploy}}=0 \land D_{\mathrm{rollback}}=0 \land D_{\mathrm{lineage}}=0 \land A_{\mathrm{owner}}=1\right]
-$$
+## 48.15 成本治理平台架构
 
-其中 `D_{\mathrm{deploy}}` 表示是否仍被线上部署依赖，`D_{\mathrm{rollback}}` 表示是否仍是回滚目标，`D_{\mathrm{lineage}}` 表示是否仍被训练、评估或审计血缘依赖，`A_{\mathrm{owner}}` 表示 owner 是否批准。
+一个成本治理数据流通常包括：云账单、资源 usage 和平台 request 进入标准化与费率对齐；再关联资源、工作负载与 owner；区分直接成本、idle、shared 和 overhead；最后生成预算、预测、showback、异常分析，并支持工程优化与业务决策。
 
-## 48.12 网络成本
+平台需要保留原始 usage/账单数据、标签来源、资源与作业的映射、费率/折扣版本、分摊算法、统计窗口和计算结果。仪表盘中的每个单位成本应能追溯分子、分母与来源。
 
-网络成本常被低估。
+FinOps Framework 把 allocation、unit economics 和成本/usage 分析作为相互关联的实践；OpenCost 展示 Kubernetes 环境下资源分配、实际用量、闲置和 overhead 的数据模型。它们提供实现参考，但不能代替组织财务对账和准确的账单记录。
 
-来源包括：
+成本系统本身也要有治理：数据新鲜度、缺失标签、重复 usage、费率变更、成本映射错误和归因规则发布都应能审计。控制面可以提供优化建议，但最终节省金额要根据变更后的实际账单或一致口径的成本结果确认。
 
-1. 训练数据从对象存储读取。
-2. checkpoint 上传下载。
-3. 跨地域复制模型权重。
-4. 分布式训练通信。
-5. 推理服务跨地域调用。
-6. RAG 检索访问远端索引。
-7. 日志和 trace 上报。
+## 48.16 优化建议的验证与落地
 
-网络成本不仅是费用，也影响延迟和稳定性。
+降本优化流程应当像性能优化一样验证：
 
-网络成本可以写成：
+1. **定义范围**：选择同一 FinOps scope、时间窗口、模型/数据版本和工作负载。
+2. **保存基线**：记录账单/估算口径、请求量、成功率、单位成本、质量与延迟。
+3. **写清假设**：例如“长上下文检索重复读取导致 GPU/网络成本上升”。
+4. **执行有限变更**：控制路由、缓存、量化、扩缩容或保留策略的影响范围。
+5. **观察代价**：同时查看质量、SLO、失败重试、隐私、安全、容量和运维负担。
+6. **核对结果**：区分直接成本减少、释放容量、避免未来支出、资源转移或成本重新分摊。
+7. **决定推广或回退**：保留变更、证据、owner 和回滚条件。
 
-$$
-K_{\mathrm{network}}=\sum_{r=1}^{R}D_rP_r
-$$
+例如预热池收缩减少了预留 GPU-hours，但若后续冷启动导致更多失败和重试，cost/successful task 可能上升。又如模型 API 的价格下降，如果请求量因产品功能扩大而增长，总账仍可能上升，但单位任务成本可能下降。优化结论必须同时说明总量与单位值。
 
-其中 `D_r` 是第 `r` 类数据传输量，例如跨地域 checkpoint、模型权重分发、对象存储读取、日志 trace 上报，`P_r` 是对应单价或内部成本权重。
+## 48.17 贯穿案例：推理支出增长但单位成功成本下降
 
-## 48.13 网络成本优化
+某 AI 服务在两个月间扩大了用户覆盖，账单增长。团队最初将增长解释为推理效率退化，后续按相同质量门槛统计了成功任务、失败/重试调用、token 和共享服务成本。
 
-优化方法：
+下面使用不代表实际价格的示意成本单位：
 
-1. 数据本地性调度。
-2. 本地 NVMe 缓存。
-3. 权重预分发。
-4. 避免跨地域训练读取。
-5. checkpoint 增量上传。
-6. 压缩日志和 trace。
-7. 就近推理。
-8. 向量索引地域化。
+| 指标 | 月 A | 月 B |
+| --- | ---: | ---: |
+| 总成本 | 12,000 | 15,000 |
+| 达到质量门槛的成功任务 | 100,000 | 200,000 |
+| 单位成功任务成本 | 0.12 | 0.075 |
 
-数据在哪里，计算就尽量在哪里。
+总成本增加了 25%，而成功任务量翻倍，单位成功任务成本下降。这个结果说明总支出增长不一定代表效率变差。团队还要继续检查：两个月任务是否同类？质量门槛与分母是否一致？失败和重试成本是否完整纳入？共享 GPU idle 和第三方工具费用如何分摊？新模型是否让困难任务使用更多计算、简单任务使用更少？
 
-跨地域传大模型权重和数据集通常代价很高。
+成本归因显示新增开销主要来自更大的线上流量和 warm pool，而 cost/successful task 的下降来自路由优化和重复检索减少。团队可以在 SLO 允许的前提下评估 warm pool 尺寸，同时监控冷启动、错误率和 p99；只有账单、容量和 SLO 都支持时，才能把优化效果确认为实际节省。
 
-数据本地性得分可以写成：
+这个案例中，成本数字用于提出解释和决策问题，而不是单独形成结论。
 
-$$
-S_{\mathrm{locality}}=\frac{D_{\mathrm{local}}}{D_{\mathrm{local}}+D_{\mathrm{remote}}}
-$$
+## 48.18 常见误区
 
-其中 `D_{\mathrm{local}}` 是本地域或同集群读取的数据量，`D_{\mathrm{remote}}` 是跨地域或远端读取的数据量。成本优化通常先提升 `S_{\mathrm{locality}}`，再考虑压缩、增量同步和缓存。
+1. **“成本就是账单总额。”** 工程决策还需要 usage、分摊、闲置、共享和单位结果成本。
+2. **“GPU 利用率越高越省钱。”** 高利用率可能伴随无效训练、失败重试或质量退化。
+3. **“token 价格就是 AI 服务成本。”** 多步骤 workflow、自托管容量、工具、存储、网络和 idle 资源都可能计入。
+4. **“总成本上涨代表优化失败。”** 如果服务成功量和业务价值增长更快，单位结果成本可能下降。
+5. **“每千 token 越便宜，任务越便宜。”** 输出质量下降或失败重试增加，可能让成功任务成本更高。
+6. **“闲置资源一定能立即回收。”** 容量可能用于突发、冷启动、容灾或正在进行的任务。
+7. **“showback 和 chargeback 是同一件事。”** 前者展示消耗，后者可能进入组织财务系统。
+8. **“标签齐全就一定能准确归因。”** 还要定义费率、折扣、共享成本和缺失项处理。
+9. **“清理冷数据只有存储收益。”** 恢复时间、恢复费用、审计、血缘和回滚风险也会变化。
+10. **“理论资源减少就是实际账单节省。”** 若容量无法释放或合同费用不变，支出不一定下降。
 
-## 48.14 成本归因
+## 48.19 面试讨论
 
-成本归因是成本治理的基础。
+**问题：自托管推理如何计算 cost per successful task？**
 
-要能按以下维度归因：
+先定义 workload scope、成本范围和质量门槛，再把 GPU/节点、warm pool、失败/重试、工具和存储等归因到同一窗口；分母只统计达到业务结果标准的任务。说明共享容量与 idle cost 如何处理，以及如何对账。
 
-1. 租户。
-2. 团队。
-3. 项目。
-4. 用户。
-5. 模型。
-6. 模型版本。
-7. 训练任务。
-8. 推理 endpoint。
-9. dataset。
-10. experiment run。
+**问题：GPU 集群存在大量 idle cost，你会怎样分摊？**
 
-没有归因，就没有治理。
+说明可把 idle 单独留在平台成本中心，或按预约、资源请求、实际使用、业务优先级等规则分摊。比较这些规则对不同团队的影响，确保使用方知道方法并可复算；不要把 OpenCost 的实现方式当成唯一政策。
 
-所有资源申请和任务提交都应该带 owner、project、tenant、cost center 等标签。
+**问题：总推理支出上升但每千 token 成本下降，是否代表优化成功？**
 
-归因覆盖率可以写成：
+需要看总请求量、输入/输出 token 结构、成功任务、质量、失败重试和 SLO。单位 token 成本下降是资源效率信号，不能单独证明用户价值、利润或成功任务成本改善。
 
-$$
-C_{\mathrm{attr}}=\frac{N_{\mathrm{tagged}}}{N_{\mathrm{resource}}}
-$$
+**问题：怎么优化存储成本而不破坏恢复能力？**
 
-未归因成本比例可以写成：
+先盘点 artifact owner、用途、部署/回滚/训练/审计依赖，再制定保留层级、归档和删除策略。演练恢复，比较容量费用、恢复时间和访问成本。
 
-$$
-R_{\mathrm{unallocated}}=\frac{K_{\mathrm{unallocated}}}{K_{\mathrm{total}}}
-$$
+## 48.20 练习
 
-成熟平台应把 `R_{\mathrm{unallocated}}` 控制在很低水平，并对无 owner、无 cost center、无 project 的资源触发拦截或升级。
+1. **训练估算。** 为一个训练作业估算 GPU-hours，并列出 GPU 价格以外可能漏算的资源和失败成本。
+2. **单位经济。** 设计 cost/input token、cost/output token 和 cost/successful task 三种指标，写明每个分子的费用范围和分母。
+3. **共享容量。** 为一组多租户 GPU 节点选择 idle/shared cost 分摊方式，说明它如何影响 showback 和资源行为。
+4. **AI workflow。** 给一个包含模型、检索、两个工具和 verifier 的流程设计 trace 归因，确保失败/重试成本有记录。
+5. **存储清理。** 审查一项删除旧 checkpoint 的提案，列出需要验证的部署、恢复、血缘与审计依赖。
+6. **网络优化。** 比较本地缓存与每次跨区域读取的成本、同步、容量和新鲜度取舍。
+7. **异常告警。** 为单位成本突增告警补充 scope、分母、owner、费率来源、最近变更和下一步查询。
+8. **优化验证。** 某量化方案降低 GPU 占用，但延迟尾部和回答质量略变。设计分流/回归验证和回滚条件。
 
-## 48.15 标签和成本中心
+## 48.21 小结
 
-成本标签包括：
+成本治理依赖清楚的 scope、可对账的 usage、公开的价格和分摊规则，以及能关联到业务结果的单位经济指标。GPU-hours、tokens/GPU-hour、cost/token 和 cost/request 能解释资源效率；cost/successful task、cost/resolved case 等指标更接近业务结果。
 
-1. tenant。
-2. project。
-3. team。
-4. owner。
-5. environment。
-6. job_type。
-7. model。
-8. priority。
-9. cost_center。
-
-平台应该强制关键标签存在。
-
-没有标签的资源容易变成无人认领成本。
-
-标签完整率可以写成：
-
-$$
-C_{\mathrm{tag}}=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[\mathrm{tenant}_i\land \mathrm{project}_i\land \mathrm{owner}_i\land \mathrm{cost\_center}_i]
-$$
-
-这里 `tenant`、`project`、`owner` 和 `cost_center` 是正文标签字段，不建议在公式里展开成复杂变量。成本标签要在资源创建时强制，而不是月底人工补账。
-
-## 48.16 预算和配额
-
-成本治理需要预算和配额。
-
-预算控制的是花多少钱。
-
-配额控制的是能用多少资源。
-
-例如：
-
-1. 每个团队每月 GPU 预算。
-2. 每个租户推理 token 预算。
-3. 每个项目最大 checkpoint 存储。
-4. 每个用户最大并发训练任务。
-5. 每个 endpoint 最大 warm pool 副本。
-
-预算和配额可以软限制，也可以硬限制。
-
-软限制用于提醒，硬限制用于保护平台。
-
-预算使用率和配额使用率分别可以写成：
-
-$$
-U_{\mathrm{budget}}=\frac{K_{\mathrm{actual}}}{K_{\mathrm{budget}}}
-$$
-
-$$
-U_{\mathrm{quota}}=\frac{R_{\mathrm{used}}}{R_{\mathrm{quota}}}
-$$
-
-其中 `K_{\mathrm{actual}}` 是实际成本，`K_{\mathrm{budget}}` 是预算，`R_{\mathrm{used}}` 是资源使用量，`R_{\mathrm{quota}}` 是资源配额。预算回答“花了多少钱”，配额回答“用了多少资源”，两者都要有 owner 和例外审批。
-
-## 48.17 成本告警
-
-常见成本告警：
-
-1. 日成本超过预算。
-2. 某租户成本突增。
-3. idle GPU hours 过高。
-4. failed job cost 过高。
-5. 推理 cost per 1k tokens 上升。
-6. checkpoint 存储增长异常。
-7. 跨地域流量异常。
-8. 某 Agent run 成本异常。
-
-成本告警要能定位责任方和资源来源。
-
-否则只能知道“贵了”，不知道谁导致。
-
-成本异常放大系数可以写成：
-
-$$
-A_t=\frac{K_t}{\max(\epsilon,\bar K_{t-w:t-1})}
-$$
-
-其中 `K_t` 是当前窗口成本，`\bar K_{t-w:t-1}` 是历史窗口均值，`\epsilon` 是防止除零的小常数。一个可行动的成本告警还要附带 tenant、project、model、job、endpoint、artifact、recent change 和建议动作。
-
-## 48.18 成本和 SLO 的权衡
-
-成本优化不能孤立进行。
-
-例如：
-
-1. 减少 warm pool 会降低成本，但增加冷启动风险。
-2. 降低副本数会省钱，但 p99 可能变差。
-3. 减少 checkpoint 会省存储，但恢复成本上升。
-4. 使用小模型会省推理成本，但质量可能下降。
-5. 降低 trace 留存会省存储，但排障能力下降。
-
-因此成本治理必须和 SLO、质量、安全一起决策。
-
-成本优化准入条件可以形式化为：
-
-$$
-G_{\mathrm{opt}}=\mathbf{1}\left[\Delta K<0 \land \Delta Q\ge -q_0 \land \Delta S_{\mathrm{slo}}\ge -s_0 \land R_{\mathrm{risk}}\le r_0\right]
-$$
-
-其中 `\Delta K` 是成本变化，`\Delta Q` 是质量变化，`\Delta S_{\mathrm{slo}}` 是 SLO 变化，`R_{\mathrm{risk}}` 是新增风险。只有成本下降且质量、SLO 和风险都在可接受范围内，优化才应该扩大使用。
-
-## 48.19 Unit Economics
-
-Unit economics 是单位经济性。
-
-AI Infra 常见单位成本：
-
-1. cost per 1k tokens。
-2. cost per request。
-3. cost per successful task。
-4. cost per eval sample。
-5. cost per training token。
-6. cost per model version。
-7. cost per RAG query。
-8. cost per Agent run。
-
-单位成本比总成本更有用。
-
-总成本上升可能是业务增长，单位成本上升才可能说明效率变差。
-
-单位毛利可以写成：
-
-$$
-M_{\mathrm{unit}}=V_{\mathrm{unit}}-K_{\mathrm{unit}}
-$$
-
-其中 `V_{\mathrm{unit}}` 是一次请求、一次成功任务或 1k token 带来的价值，`K_{\mathrm{unit}}` 是对应单位成本。若 `M_{\mathrm{unit}}<0`，规模越大亏损越大，不能只靠扩大流量解决。
-
-## 48.20 成本 Dashboard
-
-成本 dashboard 应该展示：
-
-1. 总成本趋势。
-2. GPU 成本分布。
-3. 存储成本分布。
-4. 网络成本分布。
-5. 推理单位成本。
-6. 训练任务成本排行。
-7. 租户成本排行。
-8. idle 和 waste。
-9. failed job cost。
-10. 预算使用率。
-
-Dashboard 要能下钻到 job、model、tenant 和 artifact。
-
-dashboard 下钻覆盖率可以写成：
-
-$$
-C_{\mathrm{drill}}=\frac{N_{\mathrm{cost\_item\_drillable}}}{N_{\mathrm{cost\_item}}}
-$$
-
-如果只能看到总成本曲线，不能下钻到 job、tenant、model、endpoint、dataset、artifact 和 change event，就无法支持真正治理。
-
-## 48.21 成本治理系统架构
-
-一个成本治理系统可以这样设计：
-
-```text
-Resource Usage Collectors
-  -> Usage Metering
-  -> Cost Attribution
-  -> Budget / Quota Service
-  -> Cost Dashboard
-  -> Cost Alerts
-  -> Optimization Recommendations
-```
-
-Usage 来源包括：
-
-1. Kubernetes。
-2. GPU exporter。
-3. training platform。
-4. inference platform。
-5. object storage。
-6. network billing。
-7. artifact store。
-8. trace/log system。
-
-成本治理依赖统一标签和资源用量采集。
-
-### 48.21.1 新模型 workload 下的单位成本
-
-小白容易把“每 1k 可见输出 token 的价格”当成一次任务的全部成本。对于 reasoning、Agent 和长上下文请求，输入 token、隐藏 reasoning token、工具调用、验证器、KV/state 常驻时间和失败重试都可能占主要成本。
-
-可以把一次请求的成本粗略拆成：
-
-```math
-K_{\mathrm{request}}=
-c_{\mathrm{gpu}}t_{\mathrm{gpu}}
-+c_{\mathrm{in}}L_{\mathrm{in}}
-+c_{\mathrm{out}}L_{\mathrm{out}}
-+c_{\mathrm{reason}}L_{\mathrm{reason}}
-+c_{\mathrm{tool}}N_{\mathrm{tool}}
-+c_{\mathrm{verify}}N_{\mathrm{verify}}
-+K_{\mathrm{storage}}
-+K_{\mathrm{network}}
-+K_{\mathrm{retry}}
-```
-
-这里的系数可以来自 GPU 小时、token 计量、第三方 API、工具后端、日志/trace 留存和失败重试的归因表。若平台无法观测隐藏 reasoning token，可以用 endpoint、effort/level、模型版本和 GPU runtime 的时间作为代理，但必须标注估算误差。
-
-更有意义的指标不是只有 `cost per token`，还包括成功任务单位成本：
-
-```math
-K_{\mathrm{success}}=\frac{K_{\mathrm{total}}}{\max(1,N_{\mathrm{success}})}
-```
-
-降价或压缩 token 如果同时降低任务成功率，`K_success` 可能反而上升。多 agent 并行、verifier rerank 和 fallback routing 也要按整条 trace 归因，不能把每个子调用分别计费后就宣称主任务便宜。
-
-### 48.21.2 量化、active parameters 和长上下文的成本边界
-
-专家做模型路由或采购决策时，至少把四个字段分开：
-
-1. `P_total`：权重容量、分片、加载时间和存储成本的主要代理。
-2. `P_active`：每 token 专家计算量的粗略代理，不能直接代替真实 FLOPs。
-3. `M_{\mathrm{kv/state}}`：并发、长上下文和请求驻留的显存约束。
-4. `b_q`：FP8、FP4/MXFP4/NVFP4 或 native INT4 等低精度表示的元素字节数及其 scale/metadata 代价。
-
-低精度通常会降低权重加载带宽或 KV 显存，但 kernel、硬件、量化校准、质量回归和 fallback 都可能增加工程成本。MoE 的 active 参数较小，也不意味着所有专家权重都不需要加载，更不意味着 all-to-all 通信消失。
-
-因此模型路由应按真实 workload 做总成本比较：短问答、长 RAG、代码、Agent、高 reasoning effort 和结构化工具调用分别压测，记录 `TTFT`、`TPOT`、质量、失败率、GPU hours、KV pressure、tool latency 和 `K_success`。只有满足 SLO 和质量验收条件后，低精度或 speculative decoding 的成本收益才可推广。
-
-## 48.22 成本治理审计指标和最小 demo
-
-把本章落到平台验收时，可以用 16 个验收条件：
-
-1. Usage Metering Coverage：GPU、CPU、memory、storage、network、request、token、artifact、logs 和 traces 是否都有用量记录。
-2. Cost Attribution Labels：tenant、project、team、owner、model、job type、environment 和 cost center 是否强制存在。
-3. GPU Cost Efficiency：GPU-hours、tokens per GPU hour、MFU / utilization 和空闲 GPU 小时是否可计算。
-4. Training Waste Control：失败任务、抢占丢失、无效实验和 checkpoint / resume 成本是否可定位。
-5. Inference Unit Cost：cost per request、cost per 1k tokens、cost per output token、endpoint / model / tenant 成本是否可计算。
-6. Cache Savings Accounting：result cache、prompt cache、KV / prefix cache 和 semantic cache 的节省与维护成本是否可量化。
-7. Storage Lifecycle Governance：checkpoint、dataset、model、eval output、logs、traces 和 vector index 是否有保留、归档、删除和冷存储策略。
-8. Network Egress Governance：跨地域数据、权重、checkpoint、日志 trace 和远端索引访问是否可计量和优化。
-9. Artifact Dependency Safety：删除或降冷前是否检查部署、回滚、训练、评估、审计和血缘依赖。
-10. Budget Quota Enforcement：团队、租户、项目、endpoint、训练任务和 artifact 是否有预算 / 配额 / 例外审批。
-11. Cost Anomaly Alerting：日成本、单位成本、idle、failed job、storage growth、egress 和 agent run 异常是否能告警到 owner。
-12. Tenant Model Chargeback：成本是否能按租户、模型、模型版本、endpoint、job 和 experiment 做 showback / chargeback。
-13. Dashboard Drilldown Readiness：dashboard 是否能从总成本下钻到 tenant、model、job、artifact、request slice 和 recent change。
-14. Optimization Recommendation Trace：优化建议是否带成本节省、质量 / SLO 风险、owner、证据和回滚条件。
-15. SLO Quality Cost Tradeoff：降本动作是否同时检查质量、SLO、安全、回滚和用户体验。
-16. Cost Governance Gate：最终是否有 owner、预算策略、优化 backlog、审批记录、审计和 P0 风险阻断。
-
-综合验收条件：
-
-$$
-G_{\mathrm{cost\_governance}}=\prod_{j=1}^{16}G_j
-$$
-
-下面是一个 0 依赖 demo，用 toy cost cases 检查成本治理是否只是“月底看账单”，还是能把用量、归因、预算、配额、告警、dashboard 和优化建议串成闭环。
-
-```python
-from copy import deepcopy
-
-
-class MiniAICostGovernanceAudit:
-    GATES = [
-        "usage_metering_coverage",
-        "cost_attribution_labels",
-        "gpu_cost_efficiency",
-        "training_waste_control",
-        "inference_unit_cost",
-        "cache_savings_accounting",
-        "storage_lifecycle_governance",
-        "network_egress_governance",
-        "artifact_dependency_safety",
-        "budget_quota_enforcement",
-        "cost_anomaly_alerting",
-        "tenant_model_chargeback",
-        "dashboard_drilldown_readiness",
-        "optimization_recommendation_trace",
-        "slo_quality_cost_tradeoff",
-        "cost_governance_gate",
-    ]
-
-    USAGE_FIELDS = ["gpu", "cpu", "memory", "storage", "network", "request", "token", "artifact", "logs", "traces"]
-    LABEL_FIELDS = ["tenant", "project", "team", "owner", "model", "job_type", "environment", "cost_center"]
-    DASHBOARD_FIELDS = ["tenant", "model", "job", "artifact", "endpoint", "request_slice", "recent_change"]
-
-    @staticmethod
-    def present(record, key):
-        return key in record and record[key] is not None and record[key] != ""
-
-    def coverage(self, record, fields):
-        if not record:
-            return 0.0
-        return sum(1 for field in fields if self.present(record, field)) / len(fields)
-
-    def gpu_job_cost(self, case):
-        gpu = case["gpu"]
-        return gpu["count"] * gpu["hours"] * gpu["price_per_hour"] * gpu["billing_factor"]
-
-    def tokens_per_gpu_hour(self, case):
-        gpu = case["gpu"]
-        return gpu["train_tokens"] / max(1e-12, gpu["count"] * gpu["hours"])
-
-    def failed_job_cost(self, case):
-        return sum(job["gpu_count"] * job["hours"] * job["price_per_hour"] for job in case["training_waste"]["failed_jobs"])
-
-    def inference_cost_per_1k_tokens(self, case):
-        inference = case["inference"]
-        total_tokens = inference["input_tokens"] + inference["output_tokens"]
-        return 1000.0 * inference["cost"] / total_tokens
-
-    def cache_saved_cost(self, case):
-        cache = case["cache"]
-        return cache["hits"] * cache["saved_cost_per_hit"] - cache["maintenance_cost"]
-
-    def storage_monthly_cost(self, case):
-        storage = case["storage"]
-        return sum(item["gib"] * item["price_per_gib_month"] for item in storage["artifacts"])
-
-    def network_egress_cost(self, case):
-        return sum(flow["gib"] * flow["price_per_gib"] for flow in case["network"]["flows"])
-
-    def budget_used(self, case):
-        budget = case["budget"]
-        return budget["actual_cost"] / budget["monthly_budget"]
-
-    def unit_margin(self, case):
-        unit = case["unit_economics"]
-        return unit["value_per_unit"] - unit["cost_per_unit"]
-
-    def usage_metering_coverage(self, case):
-        usage = case.get("usage_metering", {})
-        return self.coverage(usage, self.USAGE_FIELDS) == 1.0 and usage.get("freshness_minutes", 10**9) <= usage.get("max_freshness_minutes", 0)
-
-    def cost_attribution_labels(self, case):
-        labels = case.get("labels", {})
-        return self.coverage(labels, self.LABEL_FIELDS) == 1.0 and labels.get("unallocated_cost_ratio", 1.0) <= labels.get("max_unallocated_cost_ratio", 0.0)
-
-    def gpu_cost_efficiency(self, case):
-        gpu = case.get("gpu", {})
-        return (
-            self.gpu_job_cost(case) <= gpu.get("max_job_cost", 0.0)
-            and self.tokens_per_gpu_hour(case) >= gpu.get("min_tokens_per_gpu_hour", 10**18)
-            and gpu.get("mfu", 0.0) >= gpu.get("min_mfu", 1.0)
-            and gpu.get("idle_gpu_hours", 10**9) <= gpu.get("max_idle_gpu_hours", 0)
-        )
-
-    def training_waste_control(self, case):
-        waste = case.get("training_waste", {})
-        return (
-            self.failed_job_cost(case) <= waste.get("max_failed_job_cost", 0.0)
-            and waste.get("invalid_experiments", 10**9) <= waste.get("max_invalid_experiments", 0)
-            and waste.get("resume_ready") is True
-            and waste.get("failure_owner_ready") is True
-        )
-
-    def inference_unit_cost(self, case):
-        inference = case.get("inference", {})
-        return (
-            self.inference_cost_per_1k_tokens(case) <= inference.get("max_cost_per_1k_tokens", 0.0)
-            and inference.get("cost_per_request", 10**9) <= inference.get("max_cost_per_request", 0.0)
-            and inference.get("tenant_breakdown") is True
-            and inference.get("model_endpoint_breakdown") is True
-        )
-
-    def cache_savings_accounting(self, case):
-        cache = case.get("cache", {})
-        return (
-            self.cache_saved_cost(case) >= cache.get("min_saved_cost", 10**9)
-            and cache.get("permission_safe") is True
-            and cache.get("quality_regression") <= cache.get("max_quality_regression", 0.0)
-            and cache.get("versioned_keys") is True
-        )
-
-    def storage_lifecycle_governance(self, case):
-        storage = case.get("storage", {})
-        return (
-            self.storage_monthly_cost(case) <= storage.get("max_monthly_cost", 0.0)
-            and storage.get("retention_policy") is True
-            and storage.get("hot_cold_tiering") is True
-            and storage.get("duplicate_ratio") <= storage.get("max_duplicate_ratio", 0.0)
-            and storage.get("log_trace_ttl") is True
-        )
-
-    def network_egress_governance(self, case):
-        network = case.get("network", {})
-        local = network["local_gib"]
-        remote = network["remote_gib"]
-        locality = local / max(1e-12, local + remote)
-        return (
-            self.network_egress_cost(case) <= network.get("max_egress_cost", 0.0)
-            and locality >= network.get("min_locality", 1.0)
-            and network.get("cross_region_reason") is True
-            and network.get("compression_or_incremental") is True
-        )
-
-    def artifact_dependency_safety(self, case):
-        artifact = case.get("artifact_delete", {})
-        return (
-            artifact.get("deployment_dependency") is False
-            and artifact.get("rollback_dependency") is False
-            and artifact.get("lineage_dependency") is False
-            and artifact.get("owner_approved") is True
-            and artifact.get("delete_plan_audited") is True
-        )
-
-    def budget_quota_enforcement(self, case):
-        budget = case.get("budget", {})
-        return (
-            self.budget_used(case) <= budget.get("max_budget_used", 0.0)
-            and budget.get("quota_used") <= budget.get("quota_limit")
-            and budget.get("exception_approval") is True
-            and budget.get("hard_limit_for_p0") is True
-        )
-
-    def cost_anomaly_alerting(self, case):
-        alerts = case.get("alerts", {})
-        return (
-            alerts.get("daily_cost_ratio", 10**9) <= alerts.get("max_daily_cost_ratio", 0.0)
-            and alerts.get("unit_cost_ratio", 10**9) <= alerts.get("max_unit_cost_ratio", 0.0)
-            and alerts.get("owner_routed") is True
-            and alerts.get("recent_change_attached") is True
-            and alerts.get("recommendation_attached") is True
-        )
-
-    def tenant_model_chargeback(self, case):
-        chargeback = case.get("chargeback", {})
-        return (
-            chargeback.get("tenant") is True
-            and chargeback.get("model") is True
-            and chargeback.get("model_version") is True
-            and chargeback.get("endpoint") is True
-            and chargeback.get("job") is True
-            and chargeback.get("experiment") is True
-            and chargeback.get("cost_center_count", 0) >= chargeback.get("min_cost_center_count", 10**9)
-        )
-
-    def dashboard_drilldown_readiness(self, case):
-        dashboard = case.get("dashboard", {})
-        return self.coverage(dashboard.get("drilldown", {}), self.DASHBOARD_FIELDS) == 1.0 and dashboard.get("fresh") is True
-
-    def optimization_recommendation_trace(self, case):
-        rec = case.get("recommendation", {})
-        return (
-            rec.get("estimated_savings", 0.0) >= rec.get("min_estimated_savings", 10**9)
-            and rec.get("evidence") is True
-            and rec.get("owner") is True
-            and rec.get("rollback_condition") is True
-            and rec.get("quality_slo_risk_reviewed") is True
-        )
-
-    def slo_quality_cost_tradeoff(self, case):
-        tradeoff = case.get("tradeoff", {})
-        return (
-            tradeoff.get("cost_delta", 0.0) < 0
-            and tradeoff.get("quality_delta", -1.0) >= -tradeoff.get("max_quality_drop", 0.0)
-            and tradeoff.get("slo_delta", -1.0) >= -tradeoff.get("max_slo_drop", 0.0)
-            and tradeoff.get("risk_score", 1.0) <= tradeoff.get("max_risk_score", 0.0)
-        )
-
-    def cost_governance_gate(self, case):
-        gate = case.get("platform_gate", {})
-        return (
-            gate.get("enabled") is True
-            and bool(gate.get("owner"))
-            and gate.get("budget_policy") is True
-            and gate.get("optimization_backlog") is True
-            and gate.get("approval_records") is True
-            and gate.get("audit_ready") is True
-            and gate.get("p0_open") is False
-        )
-
-    def audit_case(self, case):
-        return {gate: getattr(self, gate)(case) for gate in self.GATES}
-
-    def run_all(self, cases):
-        results = {case["case_id"]: self.audit_case(case) for case in cases}
-        metrics = {}
-        for gate in self.GATES:
-            passed = sum(1 for result in results.values() if result[gate])
-            metrics[gate] = round(passed / len(cases), 3)
-        failed_cases = [
-            case_id
-            for case_id, result in results.items()
-            if not all(result.values())
-        ]
-        failed_gates = [
-            gate
-            for gate in self.GATES
-            if any(not result[gate] for result in results.values())
-        ]
-        return {
-            "metrics": metrics,
-            "hard_blocker_count": len(failed_cases),
-            "failed_cases": failed_cases,
-            "failed_gates": failed_gates,
-            "cost_governance_gate_pass": metrics["cost_governance_gate"] == 1.0,
-        }
-
-    def example_outputs(self, case):
-        return {
-            "gpu_job_cost_usd": round(self.gpu_job_cost(case), 3),
-            "tokens_per_gpu_hour": round(self.tokens_per_gpu_hour(case), 3),
-            "failed_job_cost_usd": round(self.failed_job_cost(case), 3),
-            "cost_per_1k_tokens_usd": round(self.inference_cost_per_1k_tokens(case), 3),
-            "cache_saved_cost_usd": round(self.cache_saved_cost(case), 3),
-            "storage_monthly_cost_usd": round(self.storage_monthly_cost(case), 3),
-            "network_egress_cost_usd": round(self.network_egress_cost(case), 3),
-            "budget_used": round(self.budget_used(case), 3),
-            "idle_gpu_hours": case["gpu"]["idle_gpu_hours"],
-            "unit_margin": round(self.unit_margin(case), 3),
-            "cost_center_count": case["chargeback"]["cost_center_count"],
-        }
-
-
-def build_good_case():
-    return {
-        "case_id": "full_cost_governance",
-        "usage_metering": {
-            "gpu": True,
-            "cpu": True,
-            "memory": True,
-            "storage": True,
-            "network": True,
-            "request": True,
-            "token": True,
-            "artifact": True,
-            "logs": True,
-            "traces": True,
-            "freshness_minutes": 10,
-            "max_freshness_minutes": 30,
-        },
-        "labels": {
-            "tenant": "enterprise-a",
-            "project": "assistant",
-            "team": "infra",
-            "owner": "cost-owner",
-            "model": "chat-v8",
-            "job_type": "sft",
-            "environment": "prod",
-            "cost_center": "cc-ai-01",
-            "unallocated_cost_ratio": 0.02,
-            "max_unallocated_cost_ratio": 0.05,
-        },
-        "gpu": {
-            "count": 8,
-            "hours": 10,
-            "price_per_hour": 32.0,
-            "billing_factor": 1.0,
-            "train_tokens": 400_000_000,
-            "max_job_cost": 3000.0,
-            "min_tokens_per_gpu_hour": 4_000_000,
-            "mfu": 0.42,
-            "min_mfu": 0.35,
-            "idle_gpu_hours": 12,
-            "max_idle_gpu_hours": 16,
-        },
-        "training_waste": {
-            "failed_jobs": [
-                {"gpu_count": 2, "hours": 2, "price_per_hour": 32.0},
-                {"gpu_count": 1, "hours": 1, "price_per_hour": 32.0},
-            ],
-            "max_failed_job_cost": 200.0,
-            "invalid_experiments": 1,
-            "max_invalid_experiments": 1,
-            "resume_ready": True,
-            "failure_owner_ready": True,
-        },
-        "inference": {
-            "cost": 90.0,
-            "input_tokens": 3_000_000,
-            "output_tokens": 2_000_000,
-            "max_cost_per_1k_tokens": 0.02,
-            "cost_per_request": 0.012,
-            "max_cost_per_request": 0.02,
-            "tenant_breakdown": True,
-            "model_endpoint_breakdown": True,
-        },
-        "cache": {
-            "hits": 1000,
-            "saved_cost_per_hit": 0.06,
-            "maintenance_cost": 6.0,
-            "min_saved_cost": 40.0,
-            "permission_safe": True,
-            "quality_regression": 0.0,
-            "max_quality_regression": 0.01,
-            "versioned_keys": True,
-        },
-        "storage": {
-            "artifacts": [
-                {"type": "checkpoint", "gib": 5000, "price_per_gib_month": 0.4},
-                {"type": "dataset", "gib": 3000, "price_per_gib_month": 0.25},
-                {"type": "trace", "gib": 700, "price_per_gib_month": 0.2},
-            ],
-            "max_monthly_cost": 3200.0,
-            "retention_policy": True,
-            "hot_cold_tiering": True,
-            "duplicate_ratio": 0.04,
-            "max_duplicate_ratio": 0.08,
-            "log_trace_ttl": True,
-        },
-        "network": {
-            "flows": [
-                {"name": "weights_cross_region", "gib": 400, "price_per_gib": 0.12},
-                {"name": "logs_trace_export", "gib": 600, "price_per_gib": 0.10},
-            ],
-            "max_egress_cost": 120.0,
-            "local_gib": 9000,
-            "remote_gib": 1000,
-            "min_locality": 0.85,
-            "cross_region_reason": True,
-            "compression_or_incremental": True,
-        },
-        "artifact_delete": {
-            "deployment_dependency": False,
-            "rollback_dependency": False,
-            "lineage_dependency": False,
-            "owner_approved": True,
-            "delete_plan_audited": True,
-        },
-        "budget": {
-            "actual_cost": 7200.0,
-            "monthly_budget": 10000.0,
-            "max_budget_used": 0.8,
-            "quota_used": 80,
-            "quota_limit": 100,
-            "exception_approval": True,
-            "hard_limit_for_p0": True,
-        },
-        "alerts": {
-            "daily_cost_ratio": 1.2,
-            "max_daily_cost_ratio": 1.5,
-            "unit_cost_ratio": 1.1,
-            "max_unit_cost_ratio": 1.25,
-            "owner_routed": True,
-            "recent_change_attached": True,
-            "recommendation_attached": True,
-        },
-        "chargeback": {
-            "tenant": True,
-            "model": True,
-            "model_version": True,
-            "endpoint": True,
-            "job": True,
-            "experiment": True,
-            "cost_center_count": 3,
-            "min_cost_center_count": 3,
-        },
-        "dashboard": {
-            "drilldown": {
-                "tenant": True,
-                "model": True,
-                "job": True,
-                "artifact": True,
-                "endpoint": True,
-                "request_slice": True,
-                "recent_change": True,
-            },
-            "fresh": True,
-        },
-        "recommendation": {
-            "estimated_savings": 650.0,
-            "min_estimated_savings": 500.0,
-            "evidence": True,
-            "owner": True,
-            "rollback_condition": True,
-            "quality_slo_risk_reviewed": True,
-        },
-        "tradeoff": {
-            "cost_delta": -0.18,
-            "quality_delta": -0.005,
-            "slo_delta": -0.002,
-            "risk_score": 0.1,
-            "max_quality_drop": 0.01,
-            "max_slo_drop": 0.005,
-            "max_risk_score": 0.2,
-        },
-        "unit_economics": {
-            "value_per_unit": 0.10,
-            "cost_per_unit": 0.018,
-        },
-        "platform_gate": {
-            "enabled": True,
-            "owner": "finops-ai-infra",
-            "budget_policy": True,
-            "optimization_backlog": True,
-            "approval_records": True,
-            "audit_ready": True,
-            "p0_open": False,
-        },
-    }
-
-
-def build_bad_cases(good_case):
-    cases = []
-
-    case = deepcopy(good_case)
-    case["case_id"] = "usage_metering_missing_bad"
-    case["usage_metering"]["token"] = None
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "cost_labels_missing_bad"
-    case["labels"].pop("cost_center")
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "gpu_efficiency_bad"
-    case["gpu"]["idle_gpu_hours"] = 40
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "training_waste_bad"
-    case["training_waste"]["failed_jobs"].append({"gpu_count": 4, "hours": 4, "price_per_hour": 32.0})
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "inference_unit_cost_bad"
-    case["inference"]["cost"] = 130.0
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "cache_savings_bad"
-    case["cache"]["permission_safe"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "storage_lifecycle_bad"
-    case["storage"]["retention_policy"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "network_egress_bad"
-    case["network"]["remote_gib"] = 4000
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "artifact_dependency_bad"
-    case["artifact_delete"]["rollback_dependency"] = True
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "budget_quota_bad"
-    case["budget"]["actual_cost"] = 9300.0
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "cost_anomaly_alerting_bad"
-    case["alerts"]["owner_routed"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "chargeback_bad"
-    case["chargeback"]["model_version"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "dashboard_drilldown_bad"
-    case["dashboard"]["drilldown"].pop("request_slice")
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "recommendation_trace_bad"
-    case["recommendation"]["quality_slo_risk_reviewed"] = False
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "slo_quality_tradeoff_bad"
-    case["tradeoff"]["quality_delta"] = -0.05
-    cases.append(case)
-
-    case = deepcopy(good_case)
-    case["case_id"] = "cost_governance_gate_missing_bad"
-    case["platform_gate"]["enabled"] = False
-    cases.append(case)
-
-    return cases
-
-
-audit = MiniAICostGovernanceAudit()
-good = build_good_case()
-cases = [good] + build_bad_cases(good)
-summary = audit.run_all(cases)
-
-print("cost_governance_examples=" + repr(audit.example_outputs(good)))
-print("metrics=" + repr(summary["metrics"]))
-print("hard_blocker_count=" + repr(summary["hard_blocker_count"]))
-print("failed_cases=" + repr(summary["failed_cases"]))
-print("failed_gates=" + repr(summary["failed_gates"]))
-print("cost_governance_gate_pass=" + repr(summary["cost_governance_gate_pass"]))
-```
-
-参考输出应类似：
-
-```text
-cost_governance_examples={'gpu_job_cost_usd': 2560.0, 'tokens_per_gpu_hour': 5000000.0, 'failed_job_cost_usd': 160.0, 'cost_per_1k_tokens_usd': 0.018, 'cache_saved_cost_usd': 54.0, 'storage_monthly_cost_usd': 2890.0, 'network_egress_cost_usd': 108.0, 'budget_used': 0.72, 'idle_gpu_hours': 12, 'unit_margin': 0.082, 'cost_center_count': 3}
-metrics={'usage_metering_coverage': 0.941, 'cost_attribution_labels': 0.941, 'gpu_cost_efficiency': 0.941, 'training_waste_control': 0.941, 'inference_unit_cost': 0.941, 'cache_savings_accounting': 0.941, 'storage_lifecycle_governance': 0.941, 'network_egress_governance': 0.941, 'artifact_dependency_safety': 0.941, 'budget_quota_enforcement': 0.941, 'cost_anomaly_alerting': 0.941, 'tenant_model_chargeback': 0.941, 'dashboard_drilldown_readiness': 0.941, 'optimization_recommendation_trace': 0.941, 'slo_quality_cost_tradeoff': 0.941, 'cost_governance_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['usage_metering_missing_bad', 'cost_labels_missing_bad', 'gpu_efficiency_bad', 'training_waste_bad', 'inference_unit_cost_bad', 'cache_savings_bad', 'storage_lifecycle_bad', 'network_egress_bad', 'artifact_dependency_bad', 'budget_quota_bad', 'cost_anomaly_alerting_bad', 'chargeback_bad', 'dashboard_drilldown_bad', 'recommendation_trace_bad', 'slo_quality_tradeoff_bad', 'cost_governance_gate_missing_bad']
-failed_gates=['usage_metering_coverage', 'cost_attribution_labels', 'gpu_cost_efficiency', 'training_waste_control', 'inference_unit_cost', 'cache_savings_accounting', 'storage_lifecycle_governance', 'network_egress_governance', 'artifact_dependency_safety', 'budget_quota_enforcement', 'cost_anomaly_alerting', 'tenant_model_chargeback', 'dashboard_drilldown_readiness', 'optimization_recommendation_trace', 'slo_quality_cost_tradeoff', 'cost_governance_gate']
-cost_governance_gate_pass=False
-```
-
-这个 demo 的面试价值是把成本治理从“月底账单分析”升级为工程控制闭环：先采集 usage，再强制 attribution，然后按 GPU、训练、推理、缓存、存储、网络和 artifact 拆成本，接着用预算、配额、异常告警和 dashboard 下钻定位责任方，最后用质量 / SLO / 风险验收条件决定优化建议能不能落地。
-
-## 48.23 常见误区
-
-误区一：成本治理就是月底看账单。
-
-月底账单只能事后分析，平台需要实时或准实时用量和预算监控。
-
-误区二：GPU 利用率高就成本健康。
-
-如果任务无效、失败或模型不可用，高利用率也可能是浪费。
-
-误区三：只优化训练成本。
-
-推理、存储、网络、评估和 trace 都可能成为大头。
-
-误区四：成本优化就是砍资源。
-
-真正优化是提高单位产出，例如更高 tokens/GPU hour、更低 cost per 1k tokens。
-
-误区五：存储便宜，不用治理。
-
-大模型 checkpoint、数据集和 trace 规模很大，长期看存储成本不可忽视。
-
-## 48.24 面试常见追问
-
-问题一：AI Infra 成本主要来自哪里？
-
-可以回答：主要来自 GPU 训练和推理、模型和 checkpoint 存储、数据和权重传输网络成本、评估和 embedding 生成、日志 trace 留存，以及人工标注和平台运维。
-
-问题二：如何降低推理成本？
-
-可以回答：通过小模型优先、模型路由、缓存、prompt 压缩、输出长度控制、量化、continuous batching、自动扩缩容、warm pool 优化和单位 token 成本监控降低成本。
-
-问题三：如何做成本归因？
-
-可以回答：所有资源、任务、模型、endpoint、artifact 都必须带 tenant、team、project、owner、model、job_type、cost_center 等标签，再结合 usage metering 归因到租户、团队、模型和任务。
-
-问题四：成本优化和 SLO 冲突怎么办？
-
-可以回答：成本优化必须在质量和 SLO 约束下进行。可以分层服务，不同业务使用不同 SLO、模型、缓存、配额和降级策略，而不是一刀切省钱。
-
-## 48.25 小练习
-
-1. GPU hours 和 tokens per GPU hour 分别说明什么？
-2. 为什么 failed job GPU hours 是重要成本指标？
-3. 推理 cost per 1k tokens 受哪些因素影响？
-4. Checkpoint retention policy 如何设计？
-5. 网络成本在 AI Infra 中有哪些来源？
-6. 为什么成本标签必须强制填写？
-7. 如何设计租户级推理 token 预算？
-8. 成本优化如何避免伤害 SLO？
-
-## 48.26 本章小结
-
-本章讲了 AI Infra 成本治理。
-
-你需要记住：
-
-1. 成本治理的目标是让资源消耗可观测、可归因、可预算、可优化。
-2. GPU、推理、存储、网络、评估和 trace 都可能产生显著成本。
-3. 成本归因依赖统一标签、用量采集和成本中心。
-4. 训练成本要关注 GPU hours、失败任务、tokens/GPU hour 和资源利用率。
-5. 推理成本要关注 cost per request、cost per 1k tokens、cache 命中率和模型路由。
-6. 成本优化必须和 SLO、质量、安全和回滚能力一起权衡。
-
-下一章我们会讲资源利用率优化：混部、抢占、弹性训练和低优先级队列。
+总支出、单位成本和价值应一起看。共享、闲置、平台开销、失败重试、存储、网络和 telemetry 都可能改变真实成本；FinOps allocation 与 OpenCost 模型提供实践参考，但组织仍需确定自己的财务边界。每个优化都要同时验证质量、SLO、容量、风险、账单结果和回滚条件。

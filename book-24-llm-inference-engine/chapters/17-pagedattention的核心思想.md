@@ -10,21 +10,18 @@
 
 ## 17.0 本讲范围与资料
 
-本讲只解释 PagedAttention 的核心思想。它覆盖 logical block、physical block、block table、token position 到 KV block 的地址翻译、block size trade-off、block 内部浪费、请求释放后的 block 复用、prefix sharing / copy-on-write 直觉和最小可运行分页 KV demo，但不展开 vLLM 真实 CUDA kernel、真实 block manager 源码、attention kernel 性能调优、多卡 KV 分布、prefix cache 策略、swap / preemption 或生产参数配置。
-
 资料校准口径：
 
 1. vLLM / PagedAttention 论文把 KV cache 分成固定大小 blocks，并用 PagedAttention 让 attention kernel 能读取非连续物理 KV blocks，从而降低内存浪费并支持高吞吐 serving。
 2. vLLM 文档和源码术语通常围绕 block table、KV cache block、scheduler、block manager、prefix caching 和 KV cache usage 展开；本章聚焦这些机制的稳定概念，不绑定具体类名或参数名。
 3. 操作系统分页类比只用于帮助理解逻辑地址到物理地址的映射，不表示 GPU KV cache 完全等价于 CPU 虚拟内存。
-4. 本章 demo 用纯 Python list 模拟 KV block storage、block table、ref count 和 free list，不实现真实 attention score 计算。
 
 参考资料：
 
-1. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
-2. vLLM documentation：<https://docs.vllm.ai/>
-3. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
-4. vAttention paper：<https://arxiv.org/abs/2405.04437>
+4. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
+5. vLLM documentation：<https://docs.vllm.ai/>
+6. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
+7. vAttention paper：<https://arxiv.org/abs/2405.04437>
 
 ## 17.1 问题从 KV Cache 开始
 
@@ -144,7 +141,7 @@ block_table = [42, 8, 19]
 token position -> logical block id -> physical block id -> KV memory address
 ```
 
-用公式写，设 block size 为 `S`，请求 `i` 的 block table 为 `P_i`，token 位置为 `t`。
+用公式写，设 block size 为 $S$，请求 $i$ 的 block table 为 $P_i$，token 位置为 $t$。
 
 逻辑 block id：
 
@@ -170,7 +167,7 @@ p_t=P_i[b_t]
 \mathrm{addr}(i,t)=(p_t,o_t)
 ```
 
-请求 `i` 当前长度为 `T_i` 时，需要的 block 数为：
+请求 $i$ 当前长度为 $T_i$ 时，需要的 block 数为：
 
 ```math
 B_i=\left\lceil\frac{T_i}{S}\right\rceil
@@ -182,13 +179,13 @@ B_i=\left\lceil\frac{T_i}{S}\right\rceil
 R_i=S B_i-T_i
 ```
 
-如果多个请求共享物理 block `p`，可以用引用计数 `c_p` 表示仍有多少请求引用它：
+如果多个请求共享物理 block $p$，可以用引用计数 $c_p$ 表示仍有多少请求引用它：
 
 ```math
 c_p=\sum_i \mathbf{1}[p\in P_i]
 ```
 
-只有当 `c_p=0` 时，物理 block 才能回到 free list。这个引用计数直觉是 prefix sharing 和 copy-on-write 的基础。
+只有当 $c_p=0$ 时，物理 block 才能回到 free list。这个引用计数直觉是 prefix sharing 和 copy-on-write 的基础。
 
 这就是 PagedAttention 的核心映射。
 
@@ -418,183 +415,7 @@ contiguous virtual KV view -> virtual-to-physical mapping -> on-demand physical 
 PagedAttention 和 vAttention 都是在解决动态 KV Cache 管理。PagedAttention 把请求逻辑 cache 切成 blocks，通过 block table 访问非连续 physical blocks；vAttention 保留连续虚拟 cache 视图，用虚拟内存机制按需映射物理显存。前者需要 runtime 和 kernel 理解分页 KV，后者更依赖底层 VMM 支持。它们都属于 serving memory manager，不是新的 attention 公式。
 ```
 
-## 17.15 PagedAttention 地址翻译和可运行 demo
-
-下面的 demo 不依赖外部库。它用 list 模拟一个 toy KV block pool：
-
-1. 请求 A 写入 10 个 token，形成 3 个 logical blocks。
-2. 查询 token 位置 `8`，通过 block table 翻译到 physical block 和 offset。
-3. 请求 B 共享请求 A 的前 2 个 prefix blocks，再写入自己的分叉 token。
-4. 释放请求 A 时，共享 blocks 的 ref count 保留，非共享 block 回到 free list。
-5. 请求 C 复用请求 A 释放的 physical block。
-
-```python
-from dataclasses import dataclass, field
-
-
-@dataclass
-class RequestKV:
-    request_id: str
-    block_table: list[int] = field(default_factory=list)
-    length: int = 0
-
-
-class ToyPagedKVCache:
-    def __init__(self, block_size, physical_blocks):
-        self.block_size = block_size
-        self.free_blocks = list(physical_blocks)
-        self.storage = {block_id: [None] * block_size for block_id in physical_blocks}
-        self.ref_count = {block_id: 0 for block_id in physical_blocks}
-        self.trace = []
-
-    def allocate_block(self):
-        block_id = self.free_blocks.pop(0)
-        self.storage[block_id] = [None] * self.block_size
-        self.ref_count[block_id] = 1
-        self.trace.append(("alloc", block_id))
-        return block_id
-
-    def retain_block(self, block_id):
-        self.ref_count[block_id] += 1
-        self.trace.append(("retain", block_id, self.ref_count[block_id]))
-
-    def append_token(self, request, token):
-        logical_block = request.length // self.block_size
-        offset = request.length % self.block_size
-        if offset == 0:
-            request.block_table.append(self.allocate_block())
-        physical_block = request.block_table[logical_block]
-        self.storage[physical_block][offset] = token
-        request.length += 1
-        self.trace.append(
-            ("write", request.request_id, token, logical_block, offset, physical_block)
-        )
-
-    def append_tokens(self, request, tokens):
-        for token in tokens:
-            self.append_token(request, token)
-
-    def translate(self, request, token_position):
-        logical_block = token_position // self.block_size
-        offset = token_position % self.block_size
-        physical_block = request.block_table[logical_block]
-        value = self.storage[physical_block][offset]
-        return {
-            "token_position": token_position,
-            "logical_block": logical_block,
-            "offset": offset,
-            "physical_block": physical_block,
-            "value": value,
-        }
-
-    def fork_shared_prefix(self, source, new_request_id, prefix_blocks):
-        child = RequestKV(new_request_id)
-        for physical_block in source.block_table[:prefix_blocks]:
-            self.retain_block(physical_block)
-            child.block_table.append(physical_block)
-        child.length = prefix_blocks * self.block_size
-        return child
-
-    def release_request(self, request):
-        released = []
-        for physical_block in request.block_table:
-            self.ref_count[physical_block] -= 1
-            if self.ref_count[physical_block] == 0:
-                self.storage[physical_block] = [None] * self.block_size
-                self.free_blocks.insert(0, physical_block)
-                released.append(physical_block)
-        self.trace.append(("release", request.request_id, released))
-        request.block_table = []
-        request.length = 0
-        return released
-
-    def internal_waste(self, requests):
-        used_by_block = {}
-        for request in requests:
-            for block_index, physical_block in enumerate(request.block_table):
-                start = block_index * self.block_size
-                used = max(0, min(self.block_size, request.length - start))
-                used_by_block[physical_block] = max(used_by_block.get(physical_block, 0), used)
-        allocated_slots = len(used_by_block) * self.block_size
-        used_slots = sum(used_by_block.values())
-        return {
-            "allocated_slots": allocated_slots,
-            "used_slots": used_slots,
-            "wasted_slots": allocated_slots - used_slots,
-        }
-
-
-def run_paged_attention_demo():
-    cache = ToyPagedKVCache(block_size=4, physical_blocks=[7, 3, 11, 5, 9, 2, 13])
-    req_a = RequestKV("A")
-    cache.append_tokens(req_a, list("abcdefghij"))
-    translations = [cache.translate(req_a, pos) for pos in [0, 4, 8, 9]]
-
-    req_b = cache.fork_shared_prefix(req_a, "B", prefix_blocks=2)
-    cache.append_tokens(req_b, list("XY"))
-    shared_ref_counts = {block: cache.ref_count[block] for block in req_a.block_table[:2]}
-
-    released_a = cache.release_request(req_a)
-    ref_counts_after_a = {block: cache.ref_count[block] for block in [7, 3, 11]}
-    req_c = RequestKV("C")
-    cache.append_tokens(req_c, list("mnop"))
-
-    waste = cache.internal_waste([req_b, req_c])
-    summary = {
-        "req_b_table": req_b.block_table,
-        "req_c_table": req_c.block_table,
-        "translations": translations,
-        "shared_ref_counts": shared_ref_counts,
-        "released_a": released_a,
-        "ref_counts_after_a": ref_counts_after_a,
-        "free_head": cache.free_blocks[:4],
-        "waste": waste,
-    }
-    gates = {
-        "address_translation": translations[2] == {
-            "token_position": 8,
-            "logical_block": 2,
-            "offset": 0,
-            "physical_block": 11,
-            "value": "i",
-        },
-        "prefix_blocks_shared": req_b.block_table[:2] == [7, 3]
-        and shared_ref_counts == {7: 2, 3: 2},
-        "partial_release_keeps_shared": ref_counts_after_a == {7: 1, 3: 1, 11: 0},
-        "freed_block_reused": req_c.block_table == [11],
-        "internal_waste_visible": waste == {
-            "allocated_slots": 16,
-            "used_slots": 14,
-            "wasted_slots": 2,
-        },
-    }
-    gates["paged_attention_gate"] = all(gates.values())
-    return summary, cache.trace[-10:], gates
-
-
-summary, trace_tail, gates = run_paged_attention_demo()
-print("paged_kv_summary=", summary)
-print("trace_tail=", trace_tail)
-print("paged_attention_gates=", gates)
-```
-
-一组稳定输出：
-
-```text
-paged_kv_summary= {'req_b_table': [7, 3, 5], 'req_c_table': [11], 'translations': [{'token_position': 0, 'logical_block': 0, 'offset': 0, 'physical_block': 7, 'value': 'a'}, {'token_position': 4, 'logical_block': 1, 'offset': 0, 'physical_block': 3, 'value': 'e'}, {'token_position': 8, 'logical_block': 2, 'offset': 0, 'physical_block': 11, 'value': 'i'}, {'token_position': 9, 'logical_block': 2, 'offset': 1, 'physical_block': 11, 'value': 'j'}], 'shared_ref_counts': {7: 2, 3: 2}, 'released_a': [11], 'ref_counts_after_a': {7: 1, 3: 1, 11: 0}, 'free_head': [9, 2, 13], 'waste': {'allocated_slots': 16, 'used_slots': 14, 'wasted_slots': 2}}
-trace_tail= [('retain', 3, 2), ('alloc', 5), ('write', 'B', 'X', 2, 0, 5), ('write', 'B', 'Y', 2, 1, 5), ('release', 'A', [11]), ('alloc', 11), ('write', 'C', 'm', 0, 0, 11), ('write', 'C', 'n', 0, 1, 11), ('write', 'C', 'o', 0, 2, 11), ('write', 'C', 'p', 0, 3, 11)]
-paged_attention_gates= {'address_translation': True, 'prefix_blocks_shared': True, 'partial_release_keeps_shared': True, 'freed_block_reused': True, 'internal_waste_visible': True, 'paged_attention_gate': True}
-```
-
-这个 demo 的关键证据：
-
-1. token position `8` 被翻译成 logical block `2`、offset `0`、physical block `11`。
-2. 请求 B 的前两个 physical blocks 与请求 A 共享，`ref_count` 从 1 变成 2。
-3. 释放请求 A 后，shared blocks `7` 和 `3` 仍保留，非共享 block `11` 回到 free list。
-4. 请求 C 随后复用了 physical block `11`。
-5. 当前活跃请求只浪费 `2` 个 block slot，说明分页不能消灭浪费，但能把浪费压缩到尾块级别。
-
-## 17.16 常见误区
+## 17.15 常见误区
 
 误区一：PagedAttention 只是更快的 attention。
 
@@ -616,7 +437,7 @@ PagedAttention 管 cache 存储，scheduler 管每轮执行谁。两者互相配
 
 block-based cache 管理让共享 prefix 的物理 block 复用更自然。
 
-## 17.17 面试追问
+## 17.16 面试追问
 
 1. PagedAttention 的核心思想是什么？
 2. 为什么连续 KV Cache 管理会浪费显存？
@@ -636,7 +457,7 @@ block-based cache 管理让共享 prefix 的物理 block 复用更自然。
 4. 最后补 trade-off：block size、kernel 复杂度、block manager 开销。
 5. 如果追问 vAttention，说明它保留连续虚拟 KV 视图，用虚拟内存映射做按需物理分配，是另一种 KV Cache memory manager 设计。
 
-## 17.18 小练习
+## 17.17 小练习
 
 1. 假设 block size 为 16，一个 100 token 请求需要几个 block？最后一个 block 浪费多少 token 位置？
 2. 画出两个请求共享前三个 prefix blocks 后分别分叉的 block table。
@@ -645,7 +466,7 @@ block-based cache 管理让共享 prefix 的物理 block 复用更自然。
 5. 用一句话解释 PagedAttention 和普通 `past_key_values` 的区别。
 6. 用一句话解释 vAttention 为什么不是新的 attention 数学公式。
 
-## 17.19 本章小结
+## 17.18 本章小结
 
 本章讲清了 PagedAttention 的核心思想。
 

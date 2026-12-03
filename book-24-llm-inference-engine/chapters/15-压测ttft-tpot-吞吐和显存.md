@@ -10,20 +10,17 @@
 
 ## 15.0 本讲范围与资料
 
-本讲只做教学版 LLM serving 压测审计。它覆盖 TTFT、TPOT / inter-token latency、E2E latency、input / output tokens/s、queue length、active requests、KV cache 显存、allocated / reserved memory、workload 描述、瓶颈归因和最小可运行 demo，但不实现真实 GPU benchmark、压测平台、分布式压测、Prometheus / OpenTelemetry 接入、真实模型加载、生产级 autoscaling、租户限流或完整容量规划。
-
 资料校准口径：
 
 1. vLLM 公开 metrics 文档把 time to first token、time per output token、end-to-end request latency、request queue / prefill / decode 时间、running / waiting / swapped 请求数和 KV cache usage 作为 serving 观测指标。
 2. NVIDIA GenAI-Perf 面向生成式模型的压测报告包含 request latency、time to first token、inter token latency、input / output sequence length、request throughput 和 output token throughput 等指标。
 3. PyTorch CUDA memory 文档区分 `memory_allocated()` 与 `memory_reserved()`；reserved memory 可能来自 caching allocator，不等同于仍被张量实际占用。
-4. 本章 demo 用手工 toy trace 模拟请求到达、排队、prefill、decode、finish 和显存采样，不绑定 vLLM、Triton、TGI、SGLang 或某个 GPU。
 
 参考资料：
 
-1. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
-2. NVIDIA GenAI-Perf：<https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/perf_benchmark/genai_perf.html>
-3. PyTorch CUDA memory management：<https://docs.pytorch.org/docs/stable/notes/cuda.html#memory-management>
+4. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
+5. NVIDIA GenAI-Perf：<https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/perf_benchmark/genai_perf.html>
+6. PyTorch CUDA memory management：<https://docs.pytorch.org/docs/stable/notes/cuda.html#memory-management>
 
 ## 15.1 压测要回答什么问题
 
@@ -44,7 +41,7 @@ LLM serving 压测至少要回答：
 
 ## 15.2 指标定义回顾
 
-先明确几个核心指标。设请求 `i` 的到达时间为 `a_i`，进入 prefill 的时间为 `p_i`，第一个对客户端可见的 token 时间为 `f_i`，第 `j` 个输出 token 的时间为 `s_{i,j}`，请求结束时间为 `e_i`。输入 token 数为 `x_i`，输出 token 数为 `y_i`。
+先明确几个核心指标。设请求 $i$ 的到达时间为 $a_i$，进入 prefill 的时间为 $p_i$，第一个对客户端可见的 token 时间为 $f_i$，第 $j$ 个输出 token 的时间为 $s_{i,j}$，请求结束时间为 $e_i$。输入 token 数为 $x_i$，输出 token 数为 $y_i$。
 
 TTFT：
 
@@ -60,7 +57,7 @@ TPOT：
 T_{\mathrm{tpot},i}=\frac{s_{i,y_i}-s_{i,1}}{y_i-1},\quad y_i>1
 ```
 
-如果 `y_i=1`，TPOT 可以记为 0 或不纳入 TPOT 分位数。报告里必须写清楚定义。
+如果 $y_i=1$，TPOT 可以记为 0 或不纳入 TPOT 分位数。报告里必须写清楚定义。
 
 E2E latency：
 
@@ -74,7 +71,7 @@ queue wait：
 W_i=p_i-a_i
 ```
 
-压测窗口从 `t_0` 到 `t_1`，窗口长度为：
+压测窗口从 $t_0$ 到 $t_1$，窗口长度为：
 
 ```math
 D=t_1-t_0
@@ -94,7 +91,7 @@ KV Cache 显存粗估：
 M_{\mathrm{kv}}=2L H_{\mathrm{kv}}D_h b\sum_i T_i
 ```
 
-其中 `L` 是层数，`H_{\mathrm{kv}}` 是 KV head 数，`D_h` 是 head dim，`b` 是每个元素字节数，`T_i` 是请求 `i` 当前占用的 cache token 数。
+其中 $L$ 是层数，$H_{\mathrm{kv}}$ 是 KV head 数，$D_h$ 是 head dim，$b$ 是每个元素字节数，$T_i$ 是请求 $i$ 当前占用的 cache token 数。
 
 总显存可以粗略拆成：
 
@@ -102,15 +99,9 @@ M_{\mathrm{kv}}=2L H_{\mathrm{kv}}D_h b\sum_i T_i
 M_{\mathrm{total}}=M_{\mathrm{weight}}+M_{\mathrm{kv}}+M_{\mathrm{work}}+M_{\mathrm{runtime}}
 ```
 
-其中 `M_{\mathrm{work}}` 是激活、临时 buffer、CUDA graph 或 kernel workspace 等工作区，`M_{\mathrm{runtime}}` 是 runtime 和 allocator 额外开销。
+其中 $M_{\mathrm{work}}$ 是激活、临时 buffer、CUDA graph 或 kernel workspace 等工作区，$M_{\mathrm{runtime}}$ 是 runtime 和 allocator 额外开销。
 
-压测准入条件可以形式化为：
-
-```math
-G_{\mathrm{bench}}=G_{\mathrm{trace}}G_{\mathrm{latency}}G_{\mathrm{throughput}}G_{\mathrm{kv}}G_{\mathrm{cleanup}}G_{\mathrm{bottleneck}}
-```
-
-这些指标要分开看，不能互相替代。一个系统可能 `Q_{\mathrm{out}}` 很高，但 `T_{\mathrm{ttft}}` p99 很差；也可能延迟达标，但 `M_{\mathrm{kv}}` 已经接近 OOM。
+Benchmark 报告不应压成一个总分或统一准入公式。先确认 trace 覆盖了目标请求形状，再分别检查延迟、吞吐、KV 占用、错误与结束清理；这些维度彼此相关，但不能互相替代。一个系统可能 $Q_{\mathrm{out}}$ 很高，但 $T_{\mathrm{ttft}}$ p99 很差；也可能延迟达标，但 $M_{\mathrm{kv}}$ 已经接近 OOM。
 
 ## 15.3 在 RequestState 中记录时间
 
@@ -140,10 +131,8 @@ class RequestState:
 def ttft(request):
     return request.first_token_time - request.arrival_time
 
-
 def total_latency(request):
     return request.finished_time - request.arrival_time
-
 
 def tpot(request):
     if len(request.decode_token_timestamps) <= 1:
@@ -465,175 +454,7 @@ Timeout rate: ...
 
 报告要同时包含 workload、硬件、模型、指标和结论。没有 workload 描述的性能数字不可比较。
 
-## 15.16 压测公式、指标表和可运行 demo
-
-下面的 demo 不依赖外部库。它用 4 条 toy request trace 模拟一次小压测：
-
-1. `r1` 和 `r2` 是短请求。
-2. `r3_long_prompt` 是长 prompt，请求排队后 prefill 很慢。
-3. `r4_burst` 是突发请求，queue wait 较高但 decode 正常。
-4. 显存按 toy KV cache 公式估算，最后检查 cleanup 后只剩模型权重。
-
-```python
-from dataclasses import dataclass
-from math import ceil
-
-
-@dataclass
-class RequestTrace:
-    request_id: str
-    arrival_ms: int
-    scheduled_ms: int
-    first_token_ms: int
-    output_token_times_ms: list[int]
-    finish_ms: int
-    input_tokens: int
-    finish_reason: str = "length"
-
-
-def percentile(values, p):
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = max(0, ceil(len(ordered) * p / 100) - 1)
-    return ordered[min(index, len(ordered) - 1)]
-
-
-def request_metrics(trace):
-    output_tokens = len(trace.output_token_times_ms)
-    if output_tokens > 1:
-        tpot = (trace.output_token_times_ms[-1] - trace.output_token_times_ms[0]) / (
-            output_tokens - 1
-        )
-    else:
-        tpot = 0.0
-    return {
-        "ttft_ms": trace.first_token_ms - trace.arrival_ms,
-        "queue_wait_ms": trace.scheduled_ms - trace.arrival_ms,
-        "prefill_ms": trace.first_token_ms - trace.scheduled_ms,
-        "tpot_ms": round(tpot, 1),
-        "e2e_ms": trace.finish_ms - trace.arrival_ms,
-        "input_tokens": trace.input_tokens,
-        "output_tokens": output_tokens,
-        "finish_reason": trace.finish_reason,
-    }
-
-
-def active_tokens_at(trace, t):
-    if not (trace.arrival_ms <= t < trace.finish_ms):
-        return 0
-    emitted = sum(1 for token_t in trace.output_token_times_ms if token_t <= t)
-    return trace.input_tokens + emitted
-
-
-def run_benchmark_demo():
-    traces = [
-        RequestTrace("r1", 0, 0, 90, [90, 120, 150, 180], 190, 128),
-        RequestTrace("r2", 0, 20, 130, [130, 165, 200, 235, 270, 305], 320, 256),
-        RequestTrace("r3_long_prompt", 50, 200, 760, [760, 800, 840], 850, 4096),
-        RequestTrace("r4_burst", 80, 220, 290, [290, 335, 380, 425, 470], 500, 512),
-    ]
-    queue_samples = [2, 3, 2, 2, 1, 1, 0]
-    active_samples = [0, 2, 3, 1, 1, 0]
-
-    per_request = {trace.request_id: request_metrics(trace) for trace in traces}
-    ttfts = [item["ttft_ms"] for item in per_request.values()]
-    tpots = [item["tpot_ms"] for item in per_request.values()]
-    e2es = [item["e2e_ms"] for item in per_request.values()]
-    start_ms = min(trace.arrival_ms for trace in traces)
-    end_ms = max(trace.finish_ms for trace in traces)
-    duration_s = (end_ms - start_ms) / 1000
-    total_input = sum(trace.input_tokens for trace in traces)
-    total_output = sum(len(trace.output_token_times_ms) for trace in traces)
-
-    layers = 16
-    kv_heads = 8
-    head_dim = 128
-    dtype_bytes = 2
-    kv_mib_per_token = 2 * layers * kv_heads * head_dim * dtype_bytes / (1024 * 1024)
-    model_mib = 14000.0
-    memory_sample_times = [0, 100, 250, 500, 760, 860]
-    kv_mib_samples = []
-    for t in memory_sample_times:
-        active_tokens = sum(active_tokens_at(trace, t) for trace in traces)
-        kv_mib_samples.append(round(active_tokens * kv_mib_per_token, 2))
-    kv_peak_mib = round(model_mib + max(kv_mib_samples), 2)
-    kv_after_cleanup_mib = model_mib + kv_mib_samples[-1]
-
-    slo = {
-        "ttft": percentile(ttfts, 95) <= 500,
-        "tpot": percentile(tpots, 95) <= 50,
-        "kv": kv_peak_mib <= 14500,
-    }
-    if not slo["ttft"] and percentile(queue_samples, 95) >= 2:
-        bottleneck = "queue_or_prefill"
-    elif not slo["tpot"]:
-        bottleneck = "decode_or_streaming"
-    elif not slo["kv"]:
-        bottleneck = "kv_capacity"
-    else:
-        bottleneck = "within_toy_slo"
-
-    summary = {
-        "ttft_ms": {
-            "p50": percentile(ttfts, 50),
-            "p95": percentile(ttfts, 95),
-            "p99": percentile(ttfts, 99),
-        },
-        "tpot_ms": {
-            "p50": percentile(tpots, 50),
-            "p95": percentile(tpots, 95),
-        },
-        "e2e_ms": {"p95": percentile(e2es, 95)},
-        "input_tokens_per_s": round(total_input / duration_s, 1),
-        "output_tokens_per_s": round(total_output / duration_s, 1),
-        "queue_p95": percentile(queue_samples, 95),
-        "active_p95": percentile(active_samples, 95),
-        "kv_peak_mib": kv_peak_mib,
-        "kv_after_cleanup_mib": kv_after_cleanup_mib,
-        "slo_pass": slo,
-        "bottleneck": bottleneck,
-    }
-    gates = {
-        "request_metrics_complete": all(
-            key in next(iter(per_request.values()))
-            for key in ["ttft_ms", "tpot_ms", "e2e_ms", "input_tokens", "output_tokens"]
-        ),
-        "tail_latency_detected": summary["ttft_ms"]["p95"] > summary["ttft_ms"]["p50"],
-        "throughput_computed": summary["input_tokens_per_s"] > 0
-        and summary["output_tokens_per_s"] > 0,
-        "kv_peak_tracked": summary["kv_peak_mib"] > summary["kv_after_cleanup_mib"],
-        "cleanup_checked": summary["kv_after_cleanup_mib"] == model_mib,
-        "bottleneck_classified": summary["bottleneck"] == "queue_or_prefill",
-    }
-    gates["benchmark_gate"] = all(gates.values())
-    return per_request, summary, gates
-
-
-per_request, summary, gates = run_benchmark_demo()
-print("benchmark_per_request=", per_request)
-print("benchmark_summary=", summary)
-print("benchmark_gates=", gates)
-```
-
-一组稳定输出：
-
-```text
-benchmark_per_request= {'r1': {'ttft_ms': 90, 'queue_wait_ms': 0, 'prefill_ms': 90, 'tpot_ms': 30.0, 'e2e_ms': 190, 'input_tokens': 128, 'output_tokens': 4, 'finish_reason': 'length'}, 'r2': {'ttft_ms': 130, 'queue_wait_ms': 20, 'prefill_ms': 110, 'tpot_ms': 35.0, 'e2e_ms': 320, 'input_tokens': 256, 'output_tokens': 6, 'finish_reason': 'length'}, 'r3_long_prompt': {'ttft_ms': 710, 'queue_wait_ms': 150, 'prefill_ms': 560, 'tpot_ms': 40.0, 'e2e_ms': 800, 'input_tokens': 4096, 'output_tokens': 3, 'finish_reason': 'length'}, 'r4_burst': {'ttft_ms': 210, 'queue_wait_ms': 140, 'prefill_ms': 70, 'tpot_ms': 45.0, 'e2e_ms': 420, 'input_tokens': 512, 'output_tokens': 5, 'finish_reason': 'length'}}
-benchmark_summary= {'ttft_ms': {'p50': 130, 'p95': 710, 'p99': 710}, 'tpot_ms': {'p50': 35.0, 'p95': 45.0}, 'e2e_ms': {'p95': 800}, 'input_tokens_per_s': 5872.9, 'output_tokens_per_s': 21.2, 'queue_p95': 3, 'active_p95': 3, 'kv_peak_mib': 14312.06, 'kv_after_cleanup_mib': 14000.0, 'slo_pass': {'ttft': False, 'tpot': True, 'kv': True}, 'bottleneck': 'queue_or_prefill'}
-benchmark_gates= {'request_metrics_complete': True, 'tail_latency_detected': True, 'throughput_computed': True, 'kv_peak_tracked': True, 'cleanup_checked': True, 'bottleneck_classified': True, 'benchmark_gate': True}
-```
-
-这个 demo 的关键证据：
-
-1. 每个请求都能拆出 `ttft_ms`、`queue_wait_ms`、`prefill_ms`、`tpot_ms`、`e2e_ms` 和 token 数。
-2. `ttft_ms.p95=710` 明显高于 p50，说明平均值会掩盖长 prompt 或 burst 导致的长尾。
-3. `tpot_ms.p95=45.0` 仍然达标，说明问题不在 decode token 间隔。
-4. `input_tokens_per_s` 和 `output_tokens_per_s` 同时给出，避免只看 QPS。
-5. `kv_peak_mib` 高于 cleanup 后显存，说明并发期间 KV cache 增长可见；`kv_after_cleanup_mib=14000.0` 表明 toy 请求结束后 KV 已释放。
-6. `bottleneck='queue_or_prefill'`，说明压测报告应给出归因，而不是只列数字。
-
-## 15.17 常见误区
+## 15.16 常见误区
 
 误区一：压测只看 QPS。
 
@@ -655,7 +476,7 @@ GPU 忙可能是有效吞吐，也可能是排队、padding 浪费或长请求�
 
 PyTorch caching allocator 会保留 reserved memory，要结合 allocated 和请求生命周期判断。
 
-## 15.18 面试追问
+## 15.17 面试追问
 
 1. LLM serving 压测为什么不能只看 QPS？
 2. TTFT 和 TPOT 分别应该在什么时候记录？
@@ -673,7 +494,7 @@ PyTorch caching allocator 会保留 reserved memory，要结合 allocated 和请
 3. 然后说 workload 要包含输入输出长度、并发、到达模式和是否 streaming。
 4. 最后讲排查路径：queue、prefill、decode、KV Cache、GPU、stream queue。
 
-## 15.19 小练习
+## 15.18 小练习
 
 1. 给 MiniEngine 加上 TTFT、TPOT 和 total latency 统计。
 2. 写一个固定并发压测脚本，发送 100 个请求。
@@ -681,7 +502,7 @@ PyTorch caching allocator 会保留 reserved memory，要结合 allocated 和请
 4. 固定 prompt 长度，逐步提高并发，观察显存变化。
 5. 模拟客户端读 stream 很慢，观察 token 间隔和 stream queue。
 
-## 15.20 本章小结
+## 15.19 本章小结
 
 本章完成了第二部分的性能收尾。
 

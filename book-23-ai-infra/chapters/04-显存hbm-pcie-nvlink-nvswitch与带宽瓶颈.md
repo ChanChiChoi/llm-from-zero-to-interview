@@ -1,724 +1,159 @@
 # 第 4 章 显存、HBM、PCIe、NVLink、NVSwitch 与带宽瓶颈
 
-上一章讲了 GPU、NPU、TPU 与 AI 加速器基础。很多同学理解加速器时，第一反应是“算力”。但在大模型训练和推理中，真正限制性能的经常不是算力，而是显存容量、显存带宽和设备之间的数据传输。
+GPU 有很高的计算能力，并不表示数据总能及时到达计算单元。模型权重、激活、梯度、KV cache、checkpoint 和训练数据会驻留在不同层级，也可能在 CPU、GPU、网卡和存储之间移动。理解这些路径，才能区分“装不下”和“搬得不够快”，也才能判断多卡任务是否真的受互联限制。
 
-这章我们讲硬件里最容易被低估的一组概念：显存、HBM、PCIe、NVLink、NVSwitch 和带宽瓶颈。
+## 4.0 本章范围与资料
 
-先记住一句话：
+本章讨论 GPU 设备内存和设备之间的数据移动：HBM、PCIe、NVLink、NVSwitch，以及观察这些路径的基本方法。GPU 型号、链路代际、主板拓扑和驱动配置会改变实际能力；本章不列通用的带宽排名，也不从接口名称直接推断模型性能。
 
-> 大模型性能不只取决于能算多快，还取决于数据能不能及时送到计算单元，以及多张卡之间能不能高效交换数据。
+[CUDA 编程模型](https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html)把 CPU 及其内存称为 host，把 GPU 及其内存称为 device，并说明两者可通过 PCIe 或 NVLink 等互联连接。这是 NVIDIA CUDA 的概念模型，不代表所有平台采用相同的物理实现。下文的工具命令和指标也以 NVIDIA 文档为例，使用时须核对本机硬件和软件版本。
 
-## 4.0 本讲范围与资料
+## 4.1 先追踪数据对象，再看互联名称
 
-本章讨论显存、HBM、PCIe、NVLink、NVSwitch 和多机网络的稳定工程概念，不绑定某个 GPU 型号、服务器 SKU、云厂商实例名或某一代互联数字。
+先问数据是什么、目前在哪里、下一步要被谁使用。训练任务可能反复访问权重和激活，在反向传播时产生梯度，并维护优化器状态；推理任务要读取模型权重，还可能为每条请求保留 KV cache；checkpoint 则会从设备侧写向主机内存或存储。具体对象的大小会随精度、模型、批量、序列长度和实现变化。
 
-本章参考资料按官方公开材料校准：NVIDIA Hopper 架构资料说明高端 GPU 会把 HBM、PCIe、NVLink 和 NVSwitch 放在同一套加速器系统设计里；NCCL 文档把 GPU 间 collective 和 point-to-point 通信抽象成拓扑感知通信库；GPUDirect RDMA 文档强调 GPU 与网卡、存储或其他 PCIe peer 直接交换数据仍依赖硬件、驱动、拓扑和权限配置；PCI-SIG 规格库只作为 PCIe 是标准化互联规范的依据，不把某一代 PCIe 的峰值带宽写成所有机器的实际带宽。
-
-因此，本章聚焦四类面试稳定结论：
-
-1. HBM 解决 GPU 计算单元和显存之间的高带宽供给问题。
-2. PCIe 解决 CPU、GPU、网卡和存储设备间的通用连接问题，但通常不是高频 GPU 张量通信的最优路径。
-3. NVLink / NVSwitch 解决单机多 GPU 之间更高带宽、更均匀拓扑的通信问题。
-4. 多机训练还要看 InfiniBand / RoCE、网卡拓扑、NCCL 路由、存储和 checkpoint I/O。
-
-## 4.1 为什么带宽这么重要
-
-大模型的计算过程可以简化成两件事：
-
-1. 从显存读取权重、activation、KV cache 等数据。
-2. 在计算单元上做矩阵乘法、attention、MLP 等计算。
-
-如果计算单元很强，但数据送不过来，计算单元就会等待。
-
-这就像厨房里厨师很多、炉灶很多，但食材供应很慢，整体出菜速度还是上不去。
-
-在 AI Infra 中，常见带宽包括：
-
-1. GPU 内部计算单元和显存之间的带宽。
-2. GPU 和 CPU 之间通过 PCIe 的带宽。
-3. GPU 和 GPU 之间通过 NVLink 的带宽。
-4. 多 GPU 之间通过 NVSwitch 的交换带宽。
-5. 多机之间通过 InfiniBand 或 RoCE 的网络带宽。
-6. GPU 和存储之间间接形成的数据读取带宽。
-
-带宽瓶颈可能发生在任意一层。
-
-## 4.2 显存是什么
-
-显存是 GPU 上的高速内存，用来存放模型计算需要的数据。
-
-训练时显存里通常有：
-
-1. 模型参数。
-2. 梯度。
-3. 优化器状态。
-4. activation。
-5. 临时 buffer。
-6. 通信 buffer。
-
-推理时显存里通常有：
-
-1. 模型权重。
-2. KV cache。
-3. 当前 batch 的中间状态。
-4. runtime 需要的临时 buffer。
-5. 量化或解量化相关数据。
-
-显存容量决定了几个关键上限：
-
-1. 能放多大的模型。
-2. 能支持多长上下文。
-3. 能支持多大的 batch。
-4. 能支持多少并发请求。
-5. 训练时是否需要使用 ZeRO、offload、activation checkpointing 等技术。
-
-显存不够不是小问题，很多时候它会直接决定系统方案。
-
-## 4.3 训练时显存为什么消耗大
-
-训练比推理更吃显存，因为训练不只需要模型权重。
-
-以常见 Adam 优化器为例，训练时需要：
-
-1. 参数本身。
-2. 参数梯度。
-3. Adam 的一阶动量。
-4. Adam 的二阶动量。
-5. forward 中间 activation。
-6. backward 临时张量。
-
-如果使用混合精度，还可能有 FP16/BF16 参数和 FP32 master weight。
-
-因此，一个模型推理能放进一张卡，不代表训练也能放进一张卡。
-
-粗略理解：
-
-```text
-推理显存：权重 + KV cache + runtime buffer
-训练显存：权重 + 梯度 + 优化器状态 + activation + runtime buffer
+```mermaid
+flowchart LR
+    S["数据集 / checkpoint 存储"] --> H["CPU host memory"]
+    H -->|"host-device 复制：常见路径之一"| G["GPU device memory<br/>HBM、GDDR 等，依平台而定"]
+    G --> C["GPU 计算单元与片上缓存"]
+    G <-->|"GPU P2P：路径依拓扑和支持情况"| G2["另一 GPU 的 device memory"]
+    G2 --> N["网卡 / 机间网络"]
+    N --> R["另一节点的 GPU 或存储"]
 ```
 
-所以训练平台经常需要分布式策略，例如数据并行、张量并行、pipeline 并行、ZeRO、FSDP 和 checkpointing。
+图中只表示常见的数据移动关系，并非所有平台都严格按这一条路径运行。例如，GPU 之间的 P2P 可能通过 PCIe，也可能通过 NVLink；GPU 与网卡或存储之间的直接数据路径还需要相应硬件、驱动和软件支持。跨机网络和存储体系分别在第 8、9 章展开。
 
-## 4.4 推理时 KV cache 为什么重要
-
-推理阶段尤其要关注 KV cache。
-
-Transformer 自回归生成时，每生成一个新 token，都需要利用前面 token 的 Key 和 Value。为了避免重复计算，系统会把历史 token 的 K/V 存下来，这就是 KV cache。
-
-KV cache 的大小和几个因素有关：
-
-1. batch size。
-2. sequence length。
-3. layer 数量。
-4. hidden size。
-5. attention head 数量。
-6. KV head 数量。
-7. 数据类型，例如 FP16、BF16、INT8。
-
-长上下文和高并发会快速放大 KV cache。
-
-这也是为什么推理平台里，经常出现“模型权重放得下，但并发上不去”。瓶颈可能不是权重，而是 KV cache 占满显存。
-
-## 4.5 HBM 是什么
-
-HBM 是 High Bandwidth Memory，高带宽内存。
-
-现代高端 AI GPU 通常使用 HBM，而不是普通内存。
-
-HBM 的特点：
-
-1. 带宽非常高。
-2. 离计算芯片很近。
-3. 通过 3D 堆叠提高数据传输能力。
-4. 成本高。
-5. 容量仍然有限。
-
-为什么 HBM 重要？
-
-因为大模型不仅需要算，还需要不断读写权重、activation、KV cache 和中间结果。
-
-如果 HBM 带宽不够，计算核心就会等数据。
-
-面试里可以这样说：
-
-```text
-HBM 的价值在于提供远高于普通内存的显存带宽，让矩阵计算和推理 decode 阶段有足够的数据供给。但 HBM 容量和成本都有限，所以显存管理和 KV cache 管理非常关键。
-```
-
-## 4.6 显存容量和显存带宽的区别
-
-显存容量和显存带宽经常被混淆。
-
-显存容量回答的是：能放多少数据？
-
-显存带宽回答的是：单位时间能搬多少数据？
-
-举例：
-
-1. 模型权重太大放不下，这是容量问题。
-2. batch 稍微变大就 OOM，这是容量问题。
-3. decode 阶段 GPU 利用率不高但延迟高，可能是带宽问题。
-4. 大量读取 KV cache 导致吞吐上不去，可能是带宽问题。
-
-简单类比：
-
-```text
-容量像仓库大小。
-带宽像仓库门口的出入速度。
-```
-
-仓库很大但门很窄，取货慢。门很宽但仓库很小，东西放不下。
-
-## 4.7 PCIe 是什么
-
-PCIe 是 CPU、GPU、网卡、存储设备之间常见的高速连接总线。
-
-在 AI 服务器中，PCIe 常用于：
-
-1. CPU 和 GPU 通信。
-2. GPU 和网卡通信。
-3. GPU 和 NVMe 存储间接通信。
-4. 多设备挂载和数据传输。
-
-PCIe 的问题是：相比 GPU 内部 HBM 带宽和 NVLink，PCIe 带宽通常低得多，延迟也更高。
-
-因此，如果训练或推理频繁在 CPU 内存和 GPU 显存之间搬数据，就可能严重拖慢性能。
-
-常见场景：
-
-1. 数据加载太慢，CPU 到 GPU 拷贝阻塞。
-2. offload 把参数或优化器状态放到 CPU，PCIe 成为瓶颈。
-3. 多 GPU 之间只能通过 PCIe 通信，通信速度不如 NVLink。
-4. GPU Direct RDMA 配置不当，网络数据绕 CPU，增加开销。
-
-面试中要记住：PCIe 可以连接设备，但不适合把大量高频张量通信都压在上面。
-
-## 4.8 NVLink 是什么
-
-NVLink 是 NVIDIA 提供的 GPU 高速互联技术。
-
-它的目标是让 GPU 和 GPU 之间以更高带宽、更低延迟交换数据。
-
-相比 PCIe，NVLink 更适合：
-
-1. 张量并行中的中间结果交换。
-2. 多 GPU 之间参数和激活传输。
-3. 高速 P2P 访问。
-4. 单机多卡训练和推理。
-
-为什么它重要？
-
-因为大模型经常需要把一个模型切到多张 GPU 上。
-
-例如张量并行时，一个矩阵乘法被拆到多张卡上，每一步都可能需要 AllReduce 或 AllGather。如果 GPU 间互联慢，计算会被通信拖住。
-
-NVLink 可以显著缓解单机多卡通信瓶颈。
-
-## 4.9 NVSwitch 是什么
-
-NVSwitch 可以理解为 GPU 之间的高速交换芯片。
-
-如果只有点对点 NVLink，GPU 之间的连接拓扑可能不完全均匀。有些 GPU 之间通信快，有些要绕路。
-
-NVSwitch 的目标是让多张 GPU 之间形成更高带宽、更均匀的互联结构。
-
-它的价值：
-
-1. 多 GPU 之间通信更均衡。
-2. 支持更大规模单机 GPU 互联。
-3. 降低拓扑差异对并行策略的影响。
-4. 提升模型并行和集合通信效率。
-
-可以简单理解：
-
-```text
-NVLink 像 GPU 之间的高速公路。
-NVSwitch 像高速公路交换枢纽。
-```
-
-## 4.10 单机多卡里的拓扑问题
-
-不是所有“8 卡机器”都一样。
-
-你需要看 GPU 之间怎么连接。
-
-常见拓扑可能是：
-
-1. 全部 GPU 通过 PCIe 连接。
-2. 部分 GPU 之间有 NVLink。
-3. 多 GPU 通过 NVSwitch 互联。
-4. GPU 和网卡之间距离不同。
-
-拓扑会影响：
-
-1. 哪些 GPU 适合放在同一个 tensor parallel group。
-2. 哪些 GPU 之间通信更快。
-3. 多机通信是否能通过最近的网卡出去。
-4. NCCL 选择什么通信路径。
-
-训练慢的时候，不能只看“我有 8 张卡”，还要看这 8 张卡之间怎么连。
-
-## 4.11 多机训练里的网络带宽
-
-当训练扩展到多机时，瓶颈从单机内部互联扩展到机间网络。
-
-常见网络包括：
-
-1. InfiniBand。
-2. RoCE。
-3. 高速以太网。
-
-多机训练中常见通信：
-
-1. 数据并行的梯度 AllReduce。
-2. ZeRO / FSDP 的参数 shard 同步。
-3. 张量并行跨机通信。
-4. pipeline 并行 stage 间 activation 传输。
-5. checkpoint 保存和加载。
-
-如果网络慢或抖动，GPU 会等待通信完成。
-
-表现可能是：
-
-1. GPU 利用率周期性下降。
-2. step time 变长。
-3. 某些 rank 明显慢。
-4. NCCL timeout。
-5. 训练 hang。
-
-这就是为什么大模型集群网络设计非常重要。
-
-## 4.12 带宽瓶颈怎么判断
-
-判断带宽瓶颈，不能只看一个指标。
-
-可以按层排查。
-
-### 4.12.1 显存带宽瓶颈
-
-可能现象：
-
-1. GPU 算力利用率不高。
-2. 显存读写利用率高。
-3. decode 阶段吞吐低。
-4. batch 增大后吞吐提升有限。
-
-常见原因：
-
-1. 权重读取频繁。
-2. KV cache 读写压力大。
-3. kernel 没有充分融合。
-4. 算子 memory-bound。
-
-### 4.12.2 PCIe 瓶颈
-
-可能现象：
-
-1. CPU 到 GPU 拷贝时间长。
-2. 数据加载占 step time 比例高。
-3. offload 后速度显著下降。
-4. GPU 等待 host 数据。
-
-常见原因：
-
-1. dataloader 太慢。
-2. pinned memory 没用好。
-3. CPU 预处理太重。
-4. 参数或优化器状态频繁 offload。
-
-### 4.12.3 GPU 间互联瓶颈
-
-可能现象：
-
-1. 多卡比单卡扩展效率差。
-2. tensor parallel 性能差。
-3. NCCL 通信占比高。
-4. 某些 GPU 之间通信明显慢。
-
-常见原因：
-
-1. 只走 PCIe，没有 NVLink。
-2. 拓扑不均匀。
-3. parallel group 划分不合理。
-4. NCCL 参数或驱动配置问题。
-
-### 4.12.4 机间网络瓶颈
-
-可能现象：
-
-1. 多机扩展效率低。
-2. rank 间 step time 差异大。
-3. AllReduce 时间长。
-4. NCCL timeout 或 hang。
-
-常见原因：
-
-1. 网络带宽不足。
-2. 网络拥塞。
-3. RDMA 配置问题。
-4. 跨机张量并行过重。
-5. 拓扑感知调度不足。
-
-## 4.13 如何缓解带宽瓶颈
-
-不同瓶颈有不同手段。
-
-### 4.13.1 缓解显存容量压力
-
-可以使用：
-
-1. 混合精度训练。
-2. 参数分片。
-3. ZeRO / FSDP。
-4. activation checkpointing。
-5. gradient accumulation。
-6. 更小 batch 或 sequence length。
-7. 量化推理。
-8. KV cache 压缩或分页管理。
-
-### 4.13.2 缓解显存带宽压力
-
-可以使用：
-
-1. kernel fusion。
-2. FlashAttention。
-3. 更高效的 attention kernel。
-4. 量化降低数据读取量。
-5. 改善 batch 和序列调度。
-6. 减少不必要的数据拷贝。
-
-### 4.13.3 缓解 PCIe 压力
-
-可以使用：
-
-1. 提前预取数据。
-2. 使用 pinned memory。
-3. 减少 CPU-GPU 往返。
-4. 优化 dataloader。
-5. 减少频繁 offload。
-6. 使用 GPUDirect 相关能力。
-
-### 4.13.4 缓解 GPU 间通信压力
-
-可以使用：
-
-1. 拓扑感知分组。
-2. 优化 tensor parallel 和 pipeline parallel 划分。
-3. 使用更高带宽互联。
-4. 通信计算重叠。
-5. 优化 NCCL 配置。
-
-### 4.13.5 缓解机间网络压力
-
-可以使用：
-
-1. 减少跨机 tensor parallel。
-2. 把通信密集 group 放在同机。
-3. 使用更适合的并行策略。
-4. 拓扑感知调度。
-5. 隔离高优先级训练网络。
-6. 监控网络拥塞和错误包。
-
-## 4.14 面试中如何回答带宽瓶颈
-
-如果面试官问：
-
-```text
-为什么 GPU 算力很强，但训练或推理还是慢？
-```
-
-可以这样回答：
-
-```text
-大模型性能不只由峰值算力决定，还受显存容量、显存带宽、GPU 间互联、机间网络、数据 I/O 和软件 kernel 影响。
-
-训练时如果 activation、梯度和优化器状态占满显存，就需要分片或 checkpointing；如果多卡通信慢，AllReduce、AllGather 或 tensor parallel 会拖慢 step time；如果数据供给慢，GPU 会等 CPU 或存储。
-
-推理时模型权重可能放得下，但 KV cache 会随着 batch 和 context length 增长，占用大量显存；decode 阶段也经常受显存带宽限制。所以排查时要分层看 HBM、PCIe、NVLink/NVSwitch、机间网络和存储 I/O。
-```
-
-## 4.15 带宽瓶颈审计指标与最小 demo
-
-带宽题不能只说“用 NVLink 会更快”。你需要能把显存容量、HBM 带宽、PCIe 拷贝、GPU 间互联、机间网络、存储和 checkpoint 放进同一张审计表。
-
-先定义一个带宽瓶颈审计样本：
+一份粗略的单 GPU 显存预算可以写成：
 
 ```math
-q_i=(w_i,m_i,k_i,p_i,n_i,s_i,c_i,o_i,z_i)
+M_{\mathrm{device}} \approx
+M_{\mathrm{weights}} + M_{\mathrm{activations}} +
+M_{\mathrm{gradients}} + M_{\mathrm{optimizer}} +
+M_{\mathrm{KV}} + M_{\mathrm{workspace}} + M_{\mathrm{communication}}
 ```
 
-其中，`w_i` 是工作负载，`m_i` 是显存对象和容量预算，`k_i` 是 kernel 与 HBM 读写模式，`p_i` 是 PCIe / CPU-GPU 拷贝，`n_i` 是 NVLink / NVSwitch / 机间网络拓扑，`s_i` 是存储和 checkpoint I/O，`c_i` 是并行策略与通信量，`o_i` 是观测指标，`z_i` 是风险标签。
+这是用于整理对象的预算式，不保证这些对象同时达到峰值，也没有自动计入框架保留、碎片、临时分配策略等实现细节。容量不足可能导致 OOM、限制 batch 或上下文，或迫使系统分片、卸载；它本身不能说明算子是否受带宽限制。训练状态的细项见本书前文，KV cache 的资源变化在第 28 章细讲。
 
-显存总预算可以写成：
+## 4.2 区分容量、带宽、延迟和有效吞吐
+
+这四个词回答的问题不同：
+
+| 概念 | 要回答的问题 | 常用单位或观察方式 |
+| --- | --- | --- |
+| 容量 | 同一时刻能驻留多少数据？ | byte、GB、GiB |
+| 带宽 | 某段时间内理论上或实际能搬运多少数据？ | byte/s；要注明链路、方向和测量口径 |
+| 延迟 | 一次操作或传输要等多久？ | 秒、毫秒、微秒 |
+| 有效吞吐 | 给定时间窗口里实际完成了多少传输？ | byte/s 或 token/s 等任务指标 |
+
+对某段传输，可用下面的关系估算有效带宽：
 
 ```math
-M_{\mathrm{vram}}=M_{\mathrm{weight}}+M_{\mathrm{grad}}+M_{\mathrm{opt}}+M_{\mathrm{act}}+M_{\mathrm{kv}}+M_{\mathrm{tmp}}+M_{\mathrm{comm}}
+B_{\mathrm{eff}} = \frac{D_{\mathrm{payload}}}{T_{\mathrm{elapsed}}}
 ```
 
-推理场景中，`M_grad` 和 `M_opt` 通常为 0，但 `M_kv` 会随着并发和上下文长度增长。训练场景中，`M_grad`、`M_opt`、`M_act` 和 `M_comm` 往往让显存压力远大于权重本身。
+`D_payload` 是本次测量中实际传输的有效数据量，`T_elapsed` 是同一测量边界内的耗时。记录时还要说明是单向还是双向、是否包含同步和启动开销、传输是否与计算重叠、当时有多少任务争用链路。规格页上的峰值带宽与这个实测值口径不同，不能只比两个数字就断言某个应用“达到”或“没达到”硬件上限。
 
-任意链路的有效带宽可以用传输数据量除以耗时估算：
+## 4.3 HBM：GPU 本地高带宽内存
 
-```math
-B_{\mathrm{eff}}=\frac{D}{T}
-```
+HBM 是高带宽内存的一类实现，常用于需要在加速器附近提供较大容量和数据带宽的产品。厂商资料可以用来说明具体一代 HBM 的堆叠、封装和接口设计，例如 [Micron HBM3E 产品资料](https://www.micron.com/products/memory/hbm/hbm3e)；它展示的是一种 HBM 产品实现，不能据此推断所有 GPU 都采用 HBM，或不同代产品有相同容量和带宽。
 
-其中，`D` 是实际搬运的数据量，`T` 是这段搬运花费的时间。注意 `B_eff` 通常低于规格峰值，因为有协议开销、拓扑绕行、kernel 调度、并发争用和软件栈开销。
+对使用 HBM 的 GPU 来说，HBM 通常承载模型运行时需要的权重、激活、梯度、优化器状态、KV cache 和临时张量。容量决定这些对象能否同时驻留；带宽影响设备持续读取和写入数据的能力。两者有关联，但不能互相替代：加大显存容量不必然提高单个 kernel 的数据供给速度，较高的规格带宽也不保证任意访问模式都能达到该数值。
 
-显存带宽是否限制算子，可以继续使用 roofline 直觉：
+实际是否受 HBM 带宽限制，取决于算子要搬运的数据量、数据复用、访问合并、计算量、并发和运行时调度。低算术强度的操作可能更敏感于数据搬运；具体判断应结合对应 kernel 的 profiler 结果。第 3 章已经用 Roofline 介绍计算上界与带宽上界的关系，本章不再把该简化模型当成整机性能预测。
 
-```math
-F_{\mathrm{achievable}}\le \min(F_{\mathrm{peak}}, I B_{\mathrm{hbm}})
-```
+## 4.4 PCIe：主机、设备与其他端点之间的通路
 
-其中，`I` 是 arithmetic intensity。decode、embedding、归一化、部分小 batch kernel 和频繁 KV cache 访问经常更接近 memory-bound。
+在许多离散 GPU 系统中，CPU host memory 和 GPU device memory 是不同的物理内存，应用通过传输把数据送到设备，或者把结果取回主机。[CUDA Best Practices Guide 13.5](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/)建议减少不必要的主机与设备往返、把许多小传输合并；pinned memory 能支持较高带宽和异步传输，但它会占用不可换出的主机页，不应无节制使用。传输和计算能否重叠，还取决于设备的复制能力、内存类型、stream 及依赖关系。
 
-通信暴露比例可以写成：
+PCIe 也可能承载 GPU 间的 P2P 通信，但路径是否可用、会经过哪些桥接或 CPU/NUMA 互联、实际性能如何，都要看平台拓扑和驱动配置。因而，“使用 PCIe”不是“GPU 必须经 CPU 内存中转”的同义词；反过来，拓扑图里显示 PCIe 连接也不证明应用已经使用了预期的 P2P 路径。
 
-```math
-R_{\mathrm{comm}}=\frac{T_{\mathrm{comm}}}{T_{\mathrm{compute}}+T_{\mathrm{comm}}+T_{\mathrm{io}}}
-```
+GPUDirect RDMA 等机制可让受支持的网卡等第三方 PCIe 设备直接访问 GPU 内存，减少某些路径中的主机内存中转。[NVIDIA GPUDirect RDMA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/)同时列出设备兼容、PCIe 路径、平台和 IOMMU 等条件。因此不能把“开了 GPUDirect”直接当作吞吐提升的证据；需要确认环境支持，并在实际 workload 下验证。
 
-PCIe 或 offload 暴露比例可以写成：
+## 4.5 NVLink 与 NVSwitch：GPU 间互联和交换结构
 
-```math
-R_{\mathrm{pcie}}=\frac{T_{\mathrm{pcie}}}{T_{\mathrm{step}}}
-```
+NVLink 是 NVIDIA 平台上的高速互联技术，可用于 GPU 之间的 P2P 通信；NVSwitch 将多条 NVLink 连接组织为交换 fabric，使较多 GPU 能通过 NVLink 路径通信。[NVIDIA Fabric Manager 文档](https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/)展示了不同 HGX/DGX 代际的 GPU 数量、NVSwitch 数量和链路拓扑并不相同。单凭“机器里有 NVSwitch”无法推断某两张卡之间的有效带宽、当前链路状态或应用实际选用的路径。
 
-多卡扩展效率可以写成：
+NVLink/NVSwitch 也不是自动的分布式调度器。应用框架或通信库仍需决定如何切分模型、安排通信和使用设备内存。[NCCL Developer Guide](https://docs.nvidia.com/deeplearning/nccl/)将 NCCL 描述为拓扑感知的集合通信库；其 [GPU troubleshooting 指南](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/gpu_troubleshooting.html)说明，GPU 间通信可在硬件拓扑和驱动允许时经 NVLink 或 PCIe。配置、驱动、虚拟化与 P2P 能力可能影响结果；出现异常时，应检查 P2P 状态和路径，而不是只看服务器名称。
 
-```math
-E_n=\frac{T_1}{nT_n}
-```
+## 4.6 同一条链路为何在不同任务中表现不同
 
-其中，`T_1` 是单卡 step time，`T_n` 是 `n` 卡 step time。`E_n` 很低时，要检查并行策略、拓扑、通信、I/O 和 load balance，而不是只说“GPU 不够强”。
+链路上搬运的是什么、多久搬一次、能否与计算并行，会改变它对总耗时的影响：
 
-最后可以定义一个带宽验收条件：
+| 场景 | 可能涉及的数据移动 | 需要验证的问题 |
+| --- | --- | --- |
+| 训练数据供给 | 数据从存储进入主机内存，再传到 GPU；具体路径由数据管线实现决定 | GPU 是否在等待下一批数据？CPU 预处理、存储读取或 host-device 复制占了多少时间？ |
+| 单 GPU 训练 | 权重、激活、梯度、优化器状态和工作区在 GPU device memory 中读写 | 显存能否容纳工作集？重点 kernel 是否受计算、HBM 或其他资源限制？ |
+| 多 GPU 训练 | 依并行策略在 GPU 间传递梯度、参数分片或 activation | 通信是否暴露在关键路径上？通信组是否匹配实际拓扑？ |
+| 模型推理 | 读取权重、保存请求状态；自回归 decode 还会持续读写 KV cache | 哪个阶段限制吞吐或延迟？是否出现 cache 卸载、复制或多卡通信？ |
+| checkpoint | 状态从 GPU 写入主机或存储，或从存储加载回设备 | checkpoint 是否阻塞任务？主机、设备、网络和存储各段耗时怎样？ |
 
-```math
-G_{\mathrm{bandwidth}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land R_{\mathrm{comm}}\le \rho_{\mathrm{comm}} \land R_{\mathrm{pcie}}\le \rho_{\mathrm{pcie}} \land P_0=0\right]
-```
+这些只是建立假设的入口。比如，多卡训练中 NCCL 时间增加可能与通信量、rank 不平衡、链路异常或计算和通信未能重叠有关；decode 对显存访问较敏感也不代表所有模型、batch 和 serving runtime 都是 HBM-bound。每一种结论都要绑定实际工作负载和测量区间。
 
-其中，`C_j` 是第 `j` 个带宽审计维度覆盖率，`\rho_comm` 和 `\rho_pcie` 是可接受暴露比例阈值，`P_0` 是 P0 级硬阻断数量。
+## 4.7 从症状到证据：带宽瓶颈的诊断顺序
 
-下面是一个 0 依赖 Python demo。它用 toy 数字估算 KV cache、HBM / PCIe 传输时间、ring all-reduce 通信时间和多卡扩展效率，再用 bad case 检查带宽审计验收条件。
+可以按下面的顺序逐步缩小问题：
 
-```python
-METRICS = [
-    "vram_capacity_accounting",
-    "hbm_bandwidth_model",
-    "pcie_transfer_awareness",
-    "nvlink_topology_awareness",
-    "nvswitch_all_to_all_awareness",
-    "inter_node_network_awareness",
-    "kv_cache_growth_accounting",
-    "training_state_memory_accounting",
-    "communication_volume_accounting",
-    "topology_aware_parallel_group",
-    "dataloader_storage_io_awareness",
-    "checkpoint_io_awareness",
-    "offload_penalty_awareness",
-    "overlap_fusion_optimization",
-    "observability_metric_coverage",
-    "bandwidth_bottleneck_gate",
-]
+1. **固定任务和时间窗口。** 记录模型、精度、batch/序列长度、并行方式、软硬件版本，以及要解释的是 step time、token 吞吐还是某次数据传输耗时。先排除 workload 变化造成的假比较。
+2. **在时间线上找等待位置。** 将设备计算、host-device 复制、GPU 间通信、CPU 数据准备和 checkpoint 等阶段放在同一时间轴上。确认 GPU 是否真的在等待搬运；“GPU 利用率低”单独不能指出是 HBM、PCIe、网络还是数据加载。
+3. **核对拓扑与能力。** NVIDIA 系统可用 `nvidia-smi topo -m` 查看 GPU、CPU、NIC 与 NUMA 的连接关系，用 `nvidia-smi topo -p2p p` 或 `-p2p n` 查询 PCIe 或 NVLink P2P 能力。[nvidia-smi 文档](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)定义了这些视图的含义。它们告诉你系统报告了什么连接和能力，不是带宽测试。
+4. **观察链路活动，但确认工具边界。** [Nsight Systems GPU Metrics](https://docs.nvidia.com/nsight-systems/UserGuide/index.html#gpu-metrics)可采集 PCIe、NVLink 和 GPU memory bandwidth 等设备级指标；支持的平台、权限和指标集依版本而异，而且设备级数据不一定说明哪个进程造成了流量。DCGM 的[拓扑与 NVLink 视图](https://docs.nvidia.com/datacenter/dcgm/latest/learn/core-services/topology-and-links.html)可区分拓扑、端口状态、遥测和主动诊断，拓扑本身不会预测应用性能。
+5. **对可疑路径做有边界的微基准。** NCCL 文档建议用 [nvbandwidth](https://github.com/NVIDIA/nvbandwidth)测量 GPU 对之间的可用带宽。微基准有助于确认某个路径是否异常，但它不会自动代表真实任务在并发争用和调度下的表现。
+6. **改动后用原 workload 复测。** 保持输入形状、设备、软件版本和计时范围一致，比较变更前后的端到端指标和关键阶段。如果性能未按假设变化，就回到证据继续排查。
 
+## 4.8 按瓶颈位置选干预，并看清代价
 
-def gib(num_bytes):
-    return num_bytes / (1024 ** 3)
-
-
-def bytes_from_gib(num_gib):
-    return num_gib * (1024 ** 3)
-
-
-def transfer_seconds(num_gib, bandwidth_gbps):
-    return round(bytes_from_gib(num_gib) / (bandwidth_gbps * 1_000_000_000), 3)
-
-
-def kv_cache_gib(layers, batch, seq_len, kv_heads, head_dim, elem_bytes):
-    total_bytes = 2 * layers * batch * seq_len * kv_heads * head_dim * elem_bytes
-    return round(gib(total_bytes), 2)
-
-
-def training_state_gib(params_billion, param_bytes, grad_bytes, opt_bytes):
-    params = params_billion * 1_000_000_000
-    return round(gib(params * (param_bytes + grad_bytes + opt_bytes)), 2)
-
-
-def ring_allreduce_seconds(num_gib, bandwidth_gbps, world_size):
-    traffic_multiplier = 2 * (world_size - 1) / world_size
-    return round(traffic_multiplier * bytes_from_gib(num_gib) / (bandwidth_gbps * 1_000_000_000), 3)
-
-
-def scale_efficiency(single_gpu_step_s, multi_gpu_step_s, world_size):
-    return round(single_gpu_step_s / (world_size * multi_gpu_step_s), 3)
+| 观测证据 | 可验证的方向 | 可能的干预 | 需要一并评估的代价 |
+| --- | --- | --- | --- |
+| 工作集无法放入设备内存 | 统计各类状态的峰值及其生命周期 | 分片、activation checkpointing、减小 batch/context、卸载或量化 | 额外重算、通信、精度变化，或向 CPU/网络/存储转移压力 |
+| 数据在 GPU 上反复读写，目标 kernel 显示内存侧受限 | 结合访问模式、bytes moved、kernel 时间和 profiler 指标 | 提高数据复用、减少不必要的搬运、使用适合算子的实现 | 可能增加计算、临时存储或实现复杂度；必须针对该 kernel 复测 |
+| host-device 复制或等待暴露在关键路径 | 对照时间线、复制量、尺寸和频率 | 合并小传输、减少往返、在适用条件下使用 pinned/异步复制 | pinned memory 资源有限；异步传输还需检查依赖和并发能力 |
+| GPU P2P 不可用或某些路径异常 | 检查 P2P 能力、拓扑、link 状态、系统配置，并做路径基准 | 修复兼容的驱动/平台配置，或调整通信组的映射 | 改配置可能影响隔离、虚拟化或其他任务；需按平台支持要求操作 |
+| 多卡任务的通信阶段占用关键路径 | 检查通信量、rank 耗时差异、通信库记录和 GPU 拓扑 | 调整并行切分或通信组、尝试计算通信重叠 | 可能改变显存占用、负载平衡、容错和单卡计算效率 |
+| 数据加载或 checkpoint 慢 | 分别测量本地盘、共享存储、主机预处理和网络阶段 | 改善缓存、局部性、并发读取或保存策略 | 会消耗额外内存/存储空间，影响其他租户，或增加恢复复杂度 |
 
+干预是候选项，不是处方。尤其是 offload、GPUDirect 或更换互联方式，只有在对应路径确实处于瓶颈位置、目标平台支持且复测有效时，才能说明它解决了当前问题。机间网络和存储问题分别进入第 8、9 章的诊断范围。
 
-def make_case(name, failed_metric=None, p0=False):
-    flags = {metric: True for metric in METRICS}
-    if failed_metric is not None:
-        flags[failed_metric] = False
-    return {"name": name, "flags": flags, "p0": p0}
-
-
-def build_cases():
-    bad_cases = [
-        ("vram_objects_missing_bad", "vram_capacity_accounting"),
-        ("hbm_bandwidth_ignored_bad", "hbm_bandwidth_model"),
-        ("pcie_copy_hidden_bad", "pcie_transfer_awareness"),
-        ("nvlink_topology_unknown_bad", "nvlink_topology_awareness"),
-        ("nvswitch_assumed_bad", "nvswitch_all_to_all_awareness"),
-        ("inter_node_network_ignored_bad", "inter_node_network_awareness"),
-        ("kv_cache_growth_missing_bad", "kv_cache_growth_accounting"),
-        ("training_state_underestimated_bad", "training_state_memory_accounting"),
-        ("allreduce_volume_missing_bad", "communication_volume_accounting"),
-        ("parallel_group_not_topology_aware_bad", "topology_aware_parallel_group"),
-        ("dataloader_storage_unmeasured_bad", "dataloader_storage_io_awareness"),
-        ("checkpoint_io_blocking_bad", "checkpoint_io_awareness"),
-        ("offload_over_pcie_unbounded_bad", "offload_penalty_awareness"),
-        ("no_overlap_or_fusion_plan_bad", "overlap_fusion_optimization"),
-        ("metrics_missing_bad", "observability_metric_coverage"),
-        ("no_bandwidth_gate_bad", "bandwidth_bottleneck_gate"),
-    ]
-    cases = [make_case("complete_bandwidth_plan")]
-    cases.extend(make_case(name, metric, p0=True) for name, metric in bad_cases)
-    return cases
-
-
-def audit_bandwidth(cases, threshold=0.95):
-    metrics = {}
-    for metric in METRICS:
-        passed = sum(1 for case in cases if case["flags"][metric])
-        metrics[metric] = round(passed / len(cases), 3)
+## 4.9 案例：多卡任务吞吐没有随 GPU 数量增长
 
-    failed_cases = [
-        case["name"]
-        for case in cases
-        if case["p0"] or any(not case["flags"][metric] for metric in METRICS)
-    ]
-    failed_gates = [
-        metric for metric, score in metrics.items() if score < threshold
-    ]
-    hard_blocker_count = sum(1 for case in cases if case["p0"])
-    gate_pass = not failed_gates and hard_blocker_count == 0
-    return {
-        "metrics": metrics,
-        "hard_blocker_count": hard_blocker_count,
-        "failed_cases": failed_cases,
-        "failed_gates": failed_gates,
-        "bandwidth_gate_pass": gate_pass,
-    }
+假设一项张量并行训练任务从少量 GPU 扩展到更多 GPU 后，端到端吞吐增长有限。这个现象还不能说明“带宽不够”，因为新增 GPU 也会改变并行切分、通信量、rank 同步和负载平衡。
 
+先对齐两次运行的模型、batch、精度、软件版本和计时区间，再看代表性训练 step 的时间线。如果通信阶段出现在关键路径上，下一步检查通信组内 GPU 之间的拓扑和 P2P 能力，并观察各 rank 的等待是否一致。若拓扑报告某些通信对走较长 PCIe 路径，可针对这些 GPU 对做带宽测量；若拓扑正常，则继续看 collective 的数据量、同步频率及计算通信重叠，而不是直接归因于链路规格。
 
-bandwidth_examples = {
-    "weights_70b_bf16_gib": round(gib(70_000_000_000 * 2), 2),
-    "train_state_70b_adamw_gib": training_state_gib(70, 2, 2, 8),
-    "kv_cache_8x8192_gib": kv_cache_gib(80, 8, 8192, 8, 128, 2),
-    "hbm_read_140gib_at_3000gbps_s": transfer_seconds(140, 3000),
-    "pcie_copy_16gib_at_64gbps_s": transfer_seconds(16, 64),
-    "nvlink_ring_allreduce_8gib_at_900gbps_s": ring_allreduce_seconds(8, 900, 8),
-    "pcie_ring_allreduce_8gib_at_64gbps_s": ring_allreduce_seconds(8, 64, 8),
-    "scale_efficiency_8gpu": scale_efficiency(8.0, 1.4, 8),
-}
+只有当证据指向通信路径或映射时，才尝试按拓扑重新安排通信组、调整并行策略或改进重叠。随后使用同一个训练 workload 复测吞吐、step time 和通信暴露情况。如果修正没有改善关键路径，就撤回这个假设并检查其他阶段。此案例展示的是排查顺序，不代表某种拓扑或调整在所有集群上都有效。
 
-cases = build_cases()
-report = audit_bandwidth(cases)
-smoke = {
-    "complete_case_passes": "complete_bandwidth_plan" not in report["failed_cases"],
-    "caught_pcie_copy": "pcie_copy_hidden_bad" in report["failed_cases"],
-    "caught_topology_gap": "parallel_group_not_topology_aware_bad" in report["failed_cases"],
-    "caught_kv_growth": "kv_cache_growth_missing_bad" in report["failed_cases"],
-    "caught_offload_penalty": "offload_over_pcie_unbounded_bad" in report["failed_cases"],
-}
+## 4.10 面试问题与练习
 
-print("bandwidth_examples=", bandwidth_examples)
-print("smoke=", smoke)
-print("metrics=", report["metrics"])
-print("hard_blocker_count=", report["hard_blocker_count"])
-print("failed_cases=", report["failed_cases"])
-print("failed_gates=", report["failed_gates"])
-print("bandwidth_gate_pass=", report["bandwidth_gate_pass"])
-```
+### 问题一：显存容量和显存带宽有什么区别？
 
-这段 demo 故意让 16 个 bad case 分别打穿 16 个审计维度，因此每个维度覆盖率都是 `16/17=0.941`。`bandwidth_examples` 也展示了三个面试直觉：同样是 8 GiB 通信量，走高带宽 GPU 互联和走 PCIe 的耗时量级不同；70B 训练状态显存远大于权重本身；长上下文推理的 KV cache 会把“权重能放下”这个判断变得不够。
+回答应说明容量描述可驻留工作集大小，带宽描述一段时间内的数据移动能力；容量不足可能限制模型、batch 或上下文，带宽不足则可能影响数据供给速度。两者需要分别测量和解释。
 
-## 4.16 常见误区
+### 问题二：PCIe 一定比 NVLink 慢，NVSwitch 一定能让所有通信变快吗？
 
-误区一：显存越大，速度一定越快。
+回答应先指出接口/设备名称不足以确定实际路径。要确认具体系统拓扑、GPU 对的 P2P 状态、软件和驱动支持，再观察通信在 workload 时间线中的位置并测量。NVSwitch 属于某些系统配置，不是所有 GPU 都具备的功能。
 
-显存容量大能放更多数据，但速度还取决于显存带宽、计算能力和通信效率。
+### 问题三：GPU 利用率低时，如何判断是否为带宽瓶颈？
 
-误区二：GPU 利用率低一定是模型代码写得差。
+先固定任务阶段和时间窗口，再检查计算、host-device 复制、GPU 间通信、数据加载和同步是否重叠或串行；利用拓扑视图和链路指标提出假设，必要时用微基准核对路径，最后在原任务上复测。不能从利用率单值直接推断根因。
 
-也可能是数据加载慢、PCIe 拷贝慢、通信慢、checkpoint 阻塞或调度问题。
+### 练习一：画出一次训练 step 的数据路径
 
-误区三：单机 8 卡都一样。
+标出训练数据、host memory、GPU device memory、GPU 间通信和 checkpoint 路径。对每条边写出要测的数据量、方向、耗时和工具，并指出哪些环节可能并行。
 
-不同机器的 PCIe、NVLink、NVSwitch 拓扑可能不同，通信性能差异很大。
+### 练习二：为一次 PCIe 传输设计测量记录
 
-误区四：推理只要模型权重能放下就行。
+说明设备型号、主机拓扑、复制方向、数据大小、传输次数、同步方式、计时范围和并发条件；解释为什么不能把一次微基准直接当成训练任务的端到端吞吐。
 
-长上下文和高并发下，KV cache 可能比你想象中更快占满显存。
+### 练习三：分析多卡扩展效率下降
 
-误区五：offload 总能解决显存问题。
+列出至少三种不同假设，例如通信暴露、GPU 对拓扑差异、rank 负载不平衡或数据供给不足。为每个假设分别写出所需证据，以及如果证据不支持该假设，下一步查什么。
 
-Offload 可以降低显存占用，但会增加 CPU-GPU 或存储-GPU 数据传输，可能让 PCIe 或 I/O 成为瓶颈。
+## 4.11 本章小结
 
-## 4.17 面试题
-
-### 题 1：显存容量和显存带宽有什么区别？
-
-答：显存容量表示能存多少数据，例如模型权重、activation、KV cache。显存带宽表示单位时间能读写多少数据。容量不足会导致 OOM 或 batch/context 受限，带宽不足会导致计算单元等待数据，吞吐和延迟变差。
-
-### 题 2：为什么训练比推理更吃显存？
-
-答：训练除了模型权重，还要存梯度、优化器状态、activation 和 backward 临时张量。使用 Adam 时还需要一阶和二阶动量。推理通常主要存权重、KV cache 和 runtime buffer，所以同一模型能推理不代表能训练。
-
-### 题 3：KV cache 为什么会限制推理并发？
-
-答：KV cache 随 batch size、sequence length、layer 数、hidden size 和数据类型增长。长上下文和高并发会占用大量显存。即使模型权重能放下，KV cache 也可能让并发受限或触发 OOM。
-
-### 题 4：PCIe、NVLink、NVSwitch 分别解决什么问题？
-
-答：PCIe 是 CPU、GPU、网卡和存储设备之间的通用高速连接。NVLink 是 GPU 之间的高速点对点互联，带宽和延迟通常优于 PCIe。NVSwitch 是 GPU 之间的交换互联，让多 GPU 通信更均匀、更高带宽，适合大规模单机多卡通信。
-
-### 题 5：如何排查多机训练扩展效率差？
-
-答：先看 step time 分解，确认计算、通信、数据加载、checkpoint 各占多少。再看 NCCL 通信时间、rank 间差异、网络带宽和错误、GPU 利用率、拓扑分布和并行策略。常见原因包括网络带宽不足、拓扑不合理、跨机 tensor parallel 过重、数据 I/O 慢和通信计算没有重叠。
-
-## 4.18 小练习
-
-练习一：估算推理显存占用。
-
-要求：列出模型权重、KV cache、batch 中间状态和 runtime buffer，并说明哪些因素会随 context length 增长。
-
-练习二：分析一个训练慢的问题。
-
-假设 8 卡训练 GPU 利用率只有 45%，请从 HBM、PCIe、NVLink、数据加载、NCCL 和 checkpoint 角度列出排查路径。
-
-练习三：比较两种服务器拓扑。
-
-假设一台机器 8 卡只通过 PCIe 互联，另一台机器 8 卡通过 NVSwitch 互联。说明它们在 tensor parallel 和数据并行下的差异。
-
-练习四：设计一个带宽监控面板。
-
-要求：包含 GPU 显存读写、PCIe 传输、GPU 间通信、机间网络、存储读取和 checkpoint 写入指标。
-
-## 4.19 本章小结
-
-本章讲了显存、HBM、PCIe、NVLink、NVSwitch 与带宽瓶颈。
-
-你需要掌握：
-
-1. 大模型性能不只取决于峰值算力，还取决于数据搬运能力。
-2. 显存容量决定能放多大模型、多大 batch、多长上下文和多少并发。
-3. 显存带宽决定数据能否及时供给计算单元。
-4. HBM 是高带宽显存，对训练和推理都很关键。
-5. PCIe 连接 CPU、GPU、网卡和存储，但高频张量通信容易受限。
-6. NVLink 提供 GPU 间高速互联，NVSwitch 提供更均匀的多 GPU 交换互联。
-7. 多机训练还会受到 InfiniBand、RoCE 等机间网络影响。
-8. 排查性能问题要分层看显存、PCIe、GPU 间互联、机间网络和存储 I/O。
-
-下一章我们会讲 GPU 利用率、MFU、HFU 与训练效率指标，帮助你用指标量化训练是否真的跑得好。
+1. 显存容量说明工作集能否驻留；带宽、延迟和有效吞吐描述不同的性能因素。
+2. HBM 是一些加速器使用的本地高带宽内存实现，具体容量与带宽随产品和代际变化。
+3. PCIe、NVLink、NVSwitch 和 GPUDirect 描述不同层次的连接或数据路径能力；平台拓扑、驱动、配置和负载共同决定实际表现。
+4. 诊断瓶颈要对齐 workload 与测量口径，组合使用时间线、拓扑、链路状态和针对性基准。
+5. 优化要从证据指向的路径出发，评估它是否把压力转移到其他资源，并用相同 workload 复测。
+
+下一章讨论 GPU 利用率、MFU、HFU 与训练效率指标，进一步说明怎样衡量算力是否转化为有效训练进展。

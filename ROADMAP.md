@@ -2,7 +2,7 @@
 
 ## 定位
 
-本文件用于把二十四本书组织成可执行学习路径，并根据当前正文进度动态调整。
+本文件用于把二十五本书组织成可执行学习路径，并根据当前正文进度动态调整。
 
 书籍审阅、正文与配套修改、验收状态和交接统一记录在 [`progress/`](progress/)；联网发现的新知识点及其来源证据进入 `research/`。
 
@@ -13,7 +13,8 @@
 3. 第三册 `book-03-practical-handbook/`：18 章实战教材；主线从模型实现、训练适配、推理、RAG 和 Agent 走到离线评估、轨迹回放与线上发布验证，多模态四章可选读，最后整理作品集、练习项目答辩与系统设计，并评议和复现论文。
 4. 第四册到第十九册：正文第一版已完成，适合系统补齐百科索引、训练、部署、评估、安全、数据、论文、系统设计、求职、数学、PyTorch、多模态、Reasoning、Agent、产品落地和实战坑。
 5. 第二十册到第二十四册：正文第一版已完成，适合补齐 Agent Harness、Transformer 架构演进、工具协议生态、AI Infra 和推理框架专题；其中第二十四册现有 60 章已完成阶段性精修，可优先作为推理框架专题阅读版本。
-6. `book-llm-engineer/`：补充篇第一版已完成，适合作为大模型工程师面试和职业表达的延伸材料。
+6. 第二十五册 `book-25-vertical-post-training/`：正在编写银行客服工单分流项目实战，当前可读第一章；项目代码与实验结果尚未完成。
+7. `book-llm-engineer/`：补充篇第一版已完成，适合作为大模型工程师面试和职业表达的延伸材料。
 
 ## 3 个月冲刺路线
 
@@ -46,7 +47,7 @@
 
 排行榜候选资料登记已完成一轮；Gemini 4 Argon 第 95 章现按 Google DeepMind 模型卡收录稀疏 MoE Transformer 与多模态架构披露，并将 API 长解码、长上下文评测和模型结构分层记录。榜单只用于发现候选，不能代替架构证据；后续仅在出现新的权威资料或重要模型时增量更新。执行状态见[第九十五章审计](progress/book-21-transformer-architecture-evolution/chapter-95-audit.md)，Argon 来源见[研究记录](research/model-update-2026-09/gemini-4-argon-architecture-evidence-2026-11-26.md)。
 
-1. 第一优先级：继续推进尚未收口章节的常态化全书精修；第二十四册现有第 1-60 章已完成阶段性精修，可进入总体验收和目录/索引一致性检查。
+1. 第一优先级：继续推进尚未收口章节的常态化全书精修；第二十四册现有第 1-60 章已完成阶段性精修，可进入总体验收和目录/索引一致性检查；第二十五册按项目主线继续写作并落地可运行项目。
 2. 第二优先级：补充 demo 级 Python 代码，优先覆盖 cross entropy、attention、sampling、KV Cache、RAG、Agent 工具调用和推理调度等高频知识点。
 3. 第三优先级：联网校验高时效主题，重点包括优化器、后训练算法、推理框架、Agent 协议、多模态、Reasoning、AI Infra 和架构演进。
 4. 第四优先级：同步更新第四册百科、`INTERVIEW_BANK.md`、`EXERCISES.md`、`PROJECTS.md`、`PAPERS.md`、`GLOSSARY_EN_ZH.md`、`KNOWLEDGE_GRAPH.md`；编辑决定和执行状态记入 [`progress/`](progress/)，新知识点及来源证据记入 `research/`。

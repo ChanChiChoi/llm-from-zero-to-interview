@@ -21,7 +21,7 @@
 
 ## 书系总览
 
-本项目规划 24 本书。每本书解决一个明确问题：有的用于打基础，有的用于做项目，有的用于补训练、推理、评估、Infra、Agent、工具协议和系统设计能力。
+本项目规划 25 本书。前 24 册已有第一版正文；第二十五册正在编写，围绕银行客服工单分流项目展开，按实际交付链路组织内容。
 
 如果你刚打开这个仓库，可以先扫下面这张表，找到自己最感兴趣或最薄弱的方向，再进入对应目录阅读。
 
@@ -51,6 +51,7 @@
 | 22 | 工具协议与能力生态 | 聚焦模型到工具的调用合同、能力发现、MCP/A2A、Skill/Plugin/Connector 形态，以及跨层治理、评测和平台设计；Runtime 执行与统计评估分别与第二十册、第七册分工。 | [`book-22-tool-protocol-ecosystem/`](book-22-tool-protocol-ecosystem/) |
 | 23 | AI Infra、大模型基础设施与平台工程 | 覆盖 GPU 集群、网络、存储、调度、训练平台、推理平台、数据平台、实验平台、可观测性和成本治理。适合准备 AI Infra 和平台工程方向。 | [`book-23-ai-infra/`](book-23-ai-infra/) |
 | 24 | 大模型推理框架与 Serving Engine 实战 | 从 0 实现推理框架，并系统学习 vLLM、SGLang、PagedAttention、continuous batching、KV Cache 管理和 PD 分离。适合想深入 LLM serving engine 的读者。 | [`book-24-llm-inference-engine/`](book-24-llm-inference-engine/) |
+| 25 | 从零构建垂直领域大模型后训练系统——银行客服工单分流实战 | 以银行客服工单分流为唯一主线，从业务验收、公开数据与非训练基线，走到按需 SFT、错误分析、人工复核和受控发布；不预设大模型或训练一定胜出。当前正在编写。 | [`book-25-vertical-post-training/`](book-25-vertical-post-training/) |
 
 完整书系索引见：[`BOOK_SERIES.md`](BOOK_SERIES.md)
 
@@ -68,6 +69,7 @@
 | 想补 PyTorch 和训练代码 | [`book-14-pytorch-deep-learning-engineering/目录.md`](book-14-pytorch-deep-learning-engineering/目录.md) |
 | 想准备系统设计面试 | [`book-11-system-design-interview/目录.md`](book-11-system-design-interview/目录.md) |
 | 想深入推理框架、vLLM、SGLang | [`book-24-llm-inference-engine/目录.md`](book-24-llm-inference-engine/目录.md) |
+| 想跟做一个垂直领域后训练项目 | [`book-25-vertical-post-training/目录.md`](book-25-vertical-post-training/目录.md)（当前可读第一章） |
 | 想看完整学习路线 | [`ROADMAP.md`](ROADMAP.md) |
 | 想生成每本书的 PDF | [`docs/build-pdfs.md`](docs/build-pdfs.md) |
 
@@ -115,7 +117,7 @@ python3 scripts/build_pdfs.py --dry-run
 
 ## 配套训练文件
 
-除了 24 本书，本项目还包含一组纵向训练资料。
+除了 25 本书，本项目还包含一组纵向训练资料。
 
 | 文件 | 用途 |
 |---|---|
@@ -174,6 +176,9 @@ python3 scripts/build_pdfs.py --dry-run
 ├── book-22-tool-protocol-ecosystem/
 ├── book-23-ai-infra/
 ├── book-24-llm-inference-engine/
+├── book-25-vertical-post-training/
+├── projects/
+│   └── bank-support-ticket-routing/
 └── book-llm-engineer/
 ```
 

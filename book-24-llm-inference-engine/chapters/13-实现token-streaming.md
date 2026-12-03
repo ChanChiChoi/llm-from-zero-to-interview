@@ -10,20 +10,17 @@ Streaming 是 LLM 产品体验的核心能力。它不一定缩短总生成时�
 
 ## 13.0 本讲范围与资料
 
-本讲只实现 engine 内部的教学版 token streaming。它会覆盖增量 detokenize、streaming event、finish event、stop sequence 缓冲、客户端取消、慢客户端 backpressure 和最小可运行 demo，但不实现完整 HTTP server、鉴权、SSE 长连接、WebSocket、OpenAI-compatible API、异步 worker、跨进程队列或生产级 Unicode / BPE 增量解码器。
-
 资料校准口径：
 
 1. Hugging Face Transformers 提供 `TextStreamer`、`TextIteratorStreamer` 和 `AsyncTextIteratorStreamer`。公开文档强调 streamer 会在 token 形成可输出文本时输出，并可把可打印文本放进队列供下游应用消费。
 2. OpenAI API streaming 文档强调 streaming 可以在完整响应生成完之前开始处理输出，Responses API 使用 typed semantic events，Chat Completions streaming 中增量内容放在 `delta` 字段中。
 3. WHATWG HTML 标准的 Server-Sent Events 定义了 `text/event-stream`、`EventSource`、`data:` 行和事件分隔等线格式；本章只借用 SSE 直觉，不实现 HTTP 传输层。
-4. 本章 demo 用纯 Python list 模拟 stream queue，用 toy tokenizer 模拟 BPE 边界和 stop sequence 跨 token，不绑定任何具体 serving runtime。
 
 参考资料：
 
-1. Hugging Face Transformers generation streamers：<https://huggingface.co/docs/transformers/main/en/internal/generation_utils#streamers>
-2. OpenAI API streaming responses：<https://platform.openai.com/docs/guides/streaming-responses>
-3. WHATWG HTML Server-sent events：<https://html.spec.whatwg.org/multipage/server-sent-events.html>
+4. Hugging Face Transformers generation streamers：<https://huggingface.co/docs/transformers/main/en/internal/generation_utils#streamers>
+5. OpenAI API streaming responses：<https://platform.openai.com/docs/guides/streaming-responses>
+6. WHATWG HTML Server-sent events：<https://html.spec.whatwg.org/multipage/server-sent-events.html>
 
 ## 13.1 为什么需要 streaming
 
@@ -51,45 +48,29 @@ Streaming 是 LLM 产品体验的核心能力。它不一定缩短总生成时�
 
 所以 streaming 不只是接口形式，而是直接影响产品体验。
 
-## 13.2 Streaming 指标公式
+## 13.2 Streaming 事件间隔与队列积压
 
-假设请求 `i` 的到达时间是 `a_i`，第一个可见 chunk 发出的时间是 `s_{i,1}`，第 `j` 个 chunk 发出的时间是 `s_{i,j}`，一共发出 `M_i` 个文本 chunk。
-
-用户侧 TTFT：
+设请求 $i$ 到达时间为 $a_i$，第一个可见 stream event 发出时间为 $s_{i,1}$，后续 event 时间为 $s_{i,j}$。客户端首事件延迟为：
 
 ```math
-T_{\mathrm{ttft},i}=s_{i,1}-a_i
+T_{\mathrm{first\ event},i}=s_{i,1}-a_i.
 ```
 
-相邻 chunk 间隔：
+相邻 event 间隔为：
 
 ```math
-\Delta_{i,j}=s_{i,j}-s_{i,j-1},\quad j=2,\ldots,M_i
+\Delta_{i,j}=s_{i,j}-s_{i,j-1},\qquad j\ge 2.
 ```
 
-平均 token / chunk 间隔：
+只有每个 event 恰好承载一个输出 token 时，event 间隔才可直接解释为 token 间隔。若一次 event 包含多个 token，应同时记录 event-level ITL 与 token-level TPOT，不能用 chunk 数当 token 数。
+
+若生产者累计写入 $E_t^{\mathrm{produced}}$ 个 event，消费者累计取走 $E_t^{\mathrm{consumed}}$ 个 event，队列积压量为：
 
 ```math
-T_{\mathrm{tpot},i}=\frac{1}{M_i-1}\sum_{j=2}^{M_i}\Delta_{i,j}
+Q_t=E_t^{\mathrm{produced}}-E_t^{\mathrm{consumed}}.
 ```
 
-stream queue backlog：
-
-```math
-Q_{i,t}=E_{i,t}^{\mathrm{produced}}-E_{i,t}^{\mathrm{consumed}}
-```
-
-backpressure 验收条件：
-
-```math
-G_{\mathrm{bp}}=\mathbf{1}[Q_{i,t}\le Q_{\max}]
-```
-
-这几个量把 streaming 拆成三类问题：
-
-1. 首 token 是否尽早可见。
-2. 后续 token 是否平滑。
-3. 网络或客户端是否慢到反压 engine。
+服务应给 stream queue 设有界容量并定义慢客户端策略，例如阻塞写入、取消该客户端请求或按协议结束连接。策略要保证慢客户端不会无限占用内存，也不能让一个连接无界阻塞 engine 的 GPU 调度。
 
 ## 13.3 streaming 在 engine 中的位置
 
@@ -211,7 +192,6 @@ class StreamingEvent:
 
 ```python
 from queue import Queue
-
 
 class RequestState:
     def __init__(self, request_id, prompt, max_new_tokens=128):
@@ -450,242 +430,11 @@ streaming 会带来更细的指标：
 3. 是模型 decode 慢，还是网络输出慢。
 4. 哪些请求经常被用户中途取消。
 
-## 13.17 Token streaming 公式、事件和可运行 demo
-
-下面的 demo 不依赖外部库。它模拟 4 个请求：
-
-1. `normal`：正常输出 `Hello world!`，最后 EOS。
-2. `stop`：目标文本里出现跨 token 的 `END` stop sequence，streaming 只输出 `OK`，不泄露 stop sequence。
-3. `cancel`：客户端在一个 chunk 后取消，engine 发送 `client_cancelled` finish event。
-4. `slow`：stream queue 太小，第二个 delta 触发 backpressure。
-
-```python
-from dataclasses import dataclass, field
-
-
-@dataclass
-class StreamingEvent:
-    request_id: str
-    event_type: str
-    delta: str = ""
-    finish_reason: str | None = None
-    usage: dict | None = None
-    error: str | None = None
-    t: int | None = None
-
-
-@dataclass
-class RequestState:
-    request_id: str
-    input_tokens: int
-    planned_token_ids: list[int]
-    max_stream_events: int = 8
-    stop_sequence: str | None = None
-    cancel_at_step: int | None = None
-    output_ids: list[int] = field(default_factory=list)
-    stream_queue: list[StreamingEvent] = field(default_factory=list)
-    status: str = "DECODING"
-    finish_reason: str | None = None
-    first_token_time: int | None = None
-    token_times: list[int] = field(default_factory=list)
-    backpressure_events: int = 0
-
-    def put_delta_event(self, event):
-        if len(self.stream_queue) >= self.max_stream_events:
-            self.backpressure_events += 1
-            self.status = "FINISHED"
-            self.finish_reason = "backpressure"
-            return False
-        self.stream_queue.append(event)
-        return True
-
-    @property
-    def finished(self):
-        return self.status == "FINISHED"
-
-
-class ToyTokenizer:
-    def __init__(self):
-        self.id_to_text = {
-            0: "<eos>",
-            1: "Hel",
-            2: "lo",
-            3: " ",
-            4: "world",
-            5: "!",
-            6: "O",
-            7: "K",
-            8: "E",
-            9: "ND",
-            10: "slow",
-            11: " client",
-            12: " keeps",
-        }
-        self.eos_token_id = 0
-
-    def decode(self, token_ids):
-        return "".join(
-            self.id_to_text[token_id]
-            for token_id in token_ids
-            if token_id != self.eos_token_id
-        )
-
-
-class TextStreamer:
-    def __init__(self, tokenizer):
-        self.tokenizer = tokenizer
-        self.printed_text = {}
-        self.trace = []
-
-    def push_tokens(self, request, now):
-        full_text = self.tokenizer.decode(request.output_ids)
-        safe_full_text = full_text
-        finish_reason = None
-        stop = request.stop_sequence
-
-        if stop:
-            stop_at = full_text.find(stop)
-            if stop_at >= 0:
-                safe_full_text = full_text[:stop_at]
-                finish_reason = "stop_sequence"
-            else:
-                holdback = max(0, len(stop) - 1)
-                if len(full_text) > holdback:
-                    safe_full_text = full_text[:-holdback]
-                else:
-                    safe_full_text = ""
-
-        old_text = self.printed_text.get(request.request_id, "")
-        delta = safe_full_text[len(old_text):]
-        if delta:
-            ok = request.put_delta_event(
-                StreamingEvent(request.request_id, "delta", delta=delta, t=now)
-            )
-            if not ok:
-                self.finish(request, now, error="stream_queue_full")
-                self.trace.append((now, request.request_id, "backpressure", len(request.stream_queue)))
-                return False
-            self.printed_text[request.request_id] = safe_full_text
-            self.trace.append((now, request.request_id, "delta", delta))
-
-        if finish_reason:
-            request.status = "FINISHED"
-            request.finish_reason = finish_reason
-            self.finish(request, now)
-        return True
-
-    def finish(self, request, now, error=None):
-        usage = {
-            "input_tokens": request.input_tokens,
-            "output_tokens": len(request.output_ids),
-        }
-        request.stream_queue.append(
-            StreamingEvent(
-                request.request_id,
-                "finish",
-                finish_reason=request.finish_reason,
-                usage=usage,
-                error=error,
-                t=now,
-            )
-        )
-        self.trace.append((now, request.request_id, "finish", request.finish_reason))
-
-
-def run_streaming_demo():
-    tokenizer = ToyTokenizer()
-    streamer = TextStreamer(tokenizer)
-    requests = [
-        RequestState("normal", 3, [1, 2, 3, 4, 5, 0]),
-        RequestState("stop", 2, [6, 7, 8, 9, 5], stop_sequence="END"),
-        RequestState("cancel", 1, [10, 11, 12, 0], cancel_at_step=1),
-        RequestState("slow", 1, [10, 11, 12, 0], max_stream_events=1),
-    ]
-
-    now = 0
-    active = list(requests)
-    while active:
-        next_active = []
-        for request in active:
-            if request.cancel_at_step is not None and len(request.output_ids) == request.cancel_at_step:
-                request.status = "FINISHED"
-                request.finish_reason = "client_cancelled"
-                streamer.finish(request, now)
-                continue
-
-            token_id = request.planned_token_ids[len(request.output_ids)]
-            request.output_ids.append(token_id)
-            if request.first_token_time is None:
-                request.first_token_time = now
-            request.token_times.append(now)
-
-            if token_id == tokenizer.eos_token_id:
-                request.status = "FINISHED"
-                request.finish_reason = "eos"
-                streamer.push_tokens(request, now)
-                streamer.finish(request, now)
-                continue
-
-            keep_running = streamer.push_tokens(request, now)
-            if keep_running and not request.finished and len(request.output_ids) < len(request.planned_token_ids):
-                next_active.append(request)
-        active = next_active
-        now += 1
-
-    summary = {}
-    for request in requests:
-        deltas = [event.delta for event in request.stream_queue if event.event_type == "delta"]
-        finish_events = [event for event in request.stream_queue if event.event_type == "finish"]
-        intervals = [b - a for a, b in zip(request.token_times, request.token_times[1:])]
-        summary[request.request_id] = {
-            "deltas": deltas,
-            "finish_reason": request.finish_reason,
-            "finish_events": len(finish_events),
-            "ttft_steps": request.first_token_time + 1 if request.first_token_time is not None else None,
-            "token_intervals": intervals,
-            "queue_len": len(request.stream_queue),
-            "backpressure_events": request.backpressure_events,
-        }
-
-    stop_text = "".join(summary["stop"]["deltas"])
-    gates = {
-        "first_token_streamed": summary["normal"]["deltas"][0] == "Hel",
-        "full_text_reconstructed": "".join(summary["normal"]["deltas"]) == "Hello world!",
-        "finish_event_present": all(value["finish_events"] == 1 for value in summary.values()),
-        "stop_sequence_hidden": "END" not in stop_text and stop_text == "OK",
-        "client_cancelled": summary["cancel"]["finish_reason"] == "client_cancelled",
-        "backpressure_detected": summary["slow"]["backpressure_events"] == 1,
-    }
-    gates["streaming_gate"] = all(gates.values())
-    return summary, streamer.trace, gates
-
-
-summary, trace, gates = run_streaming_demo()
-print("stream_summary=", summary)
-print("trace_tail=", trace[-8:])
-print("streaming_gates=", gates)
-```
-
-一组稳定输出：
-
-```text
-stream_summary= {'normal': {'deltas': ['Hel', 'lo', ' ', 'world', '!'], 'finish_reason': 'eos', 'finish_events': 1, 'ttft_steps': 1, 'token_intervals': [1, 1, 1, 1, 1], 'queue_len': 6, 'backpressure_events': 0}, 'stop': {'deltas': ['O', 'K'], 'finish_reason': 'stop_sequence', 'finish_events': 1, 'ttft_steps': 1, 'token_intervals': [1, 1, 1], 'queue_len': 3, 'backpressure_events': 0}, 'cancel': {'deltas': ['slow'], 'finish_reason': 'client_cancelled', 'finish_events': 1, 'ttft_steps': 1, 'token_intervals': [], 'queue_len': 2, 'backpressure_events': 0}, 'slow': {'deltas': ['slow'], 'finish_reason': 'backpressure', 'finish_events': 1, 'ttft_steps': 1, 'token_intervals': [1], 'queue_len': 2, 'backpressure_events': 1}}
-trace_tail= [(1, 'slow', 'backpressure', 2), (2, 'normal', 'delta', ' '), (2, 'stop', 'delta', 'O'), (3, 'normal', 'delta', 'world'), (3, 'stop', 'delta', 'K'), (3, 'stop', 'finish', 'stop_sequence'), (4, 'normal', 'delta', '!'), (5, 'normal', 'finish', 'eos')]
-streaming_gates= {'first_token_streamed': True, 'full_text_reconstructed': True, 'finish_event_present': True, 'stop_sequence_hidden': True, 'client_cancelled': True, 'backpressure_detected': True, 'streaming_gate': True}
-```
-
-这个 demo 的关键证据：
-
-1. `normal` 的首个 chunk 是 `Hel`，说明首 token 被推送。
-2. `normal` 的 deltas 拼回 `Hello world!`，说明增量文本可重构。
-3. 每个请求都有一个 finish event。
-4. `stop` 的 planned tokens 中包含 `E` 和 `ND`，但输出只到 `OK`，说明 stop sequence 没被泄露。
-5. `cancel` 的 finish reason 是 `client_cancelled`。
-6. `slow` 触发 `backpressure`，说明慢客户端不会被忽略。
-
-## 13.18 最小代码骨架
+## 13.17 最小代码骨架
 
 核心组件可以整理成：
+
+> 代码状态：教学示例，未运行；依赖本章定义的教学接口与运行条件。
 
 ```python
 class StreamingEvent:
@@ -694,7 +443,6 @@ class StreamingEvent:
         self.event_type = event_type
         self.delta = delta
         self.finish_reason = finish_reason
-
 
 class TextStreamer:
     def __init__(self, tokenizer_wrapper):
@@ -723,7 +471,7 @@ class TextStreamer:
 
 engine 只需要在 prefill 和 decode 生成 token 后调用 `push_tokens`，在请求结束、取消、超时或错误时调用 `finish`。
 
-## 13.19 常见误区
+## 13.18 常见误区
 
 误区一：streaming 就是每个 token `print` 一下。
 
@@ -745,7 +493,7 @@ engine 只需要在 prefill 和 decode 生成 token 后调用 `push_tokens`，�
 
 token 和自然字符不一定一一对应，增量解码要处理边界问题。
 
-## 13.20 面试追问
+## 13.19 面试追问
 
 1. Token streaming 在 decode loop 的哪个位置发生？
 2. 为什么 streaming 能改善用户体验，即使总耗时不变？
@@ -763,7 +511,7 @@ token 和自然字符不一定一一对应，增量解码要处理边界问题�
 3. 然后补工程细节：增量 detokenization、finish event、stop sequence、取消、backpressure。
 4. 最后讲指标：first token time、token 间隔、stream queue、取消率。
 
-## 13.21 小练习
+## 13.20 小练习
 
 1. 在第 12 章 MiniEngine 中加入 `TextStreamer`。
 2. 每次 prefill 产生首 token 后，向 stream queue 推送 delta。
@@ -772,7 +520,7 @@ token 和自然字符不一定一一对应，增量解码要处理边界问题�
 5. 模拟客户端不读取 queue，观察 backpressure 可能带来的问题。
 6. 构造一个 stop sequence 跨 token 的例子，验证不会把 stop sequence 前缀泄露给客户端。
 
-## 13.22 本章小结
+## 13.21 本章小结
 
 本章实现了 token streaming。
 

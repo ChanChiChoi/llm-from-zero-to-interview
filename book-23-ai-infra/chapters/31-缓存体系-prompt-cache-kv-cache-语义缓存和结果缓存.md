@@ -1,1001 +1,282 @@
 # 第 31 章 缓存体系：prompt cache、KV cache、语义缓存和结果缓存
 
-上一章讲了模型路由。本章讲推理平台中另一个非常关键的能力：缓存体系。
+上一章讲了模型路由。本章讲推理平台中的缓存：哪些中间状态或结果可以复用，命中条件是什么，缓存会带来哪些一致性、权限和成本问题。
 
-大模型推理成本高、延迟高，很多请求又存在重复、相似或共享前缀。如果完全每次从头算，GPU 成本会迅速失控。缓存的目标就是：在不明显损害正确性和安全性的前提下，减少重复计算、降低延迟和成本。
+“Prompt Cache”一词在不同产品里含义不完全相同。本章把它与 Prefix Cache 放在同一类讨论：复用已经处理过的输入前缀状态。它和请求执行期间的 KV Cache 有联系，但生命周期不同；语义缓存与完整结果缓存则直接返回先前响应，风险和验证要求也不同。
 
-先记住一句话：
+## 31.0 学习目标与资料边界
 
-> 推理缓存不是一个缓存，而是一组位于不同层次、解决不同问题的缓存机制。
+读完本章，你应该能够：
 
-## 31.0 本讲范围与资料
+1. 区分输入前缀状态、请求内 KV 状态、语义匹配响应和精确结果缓存。
+2. 为每一层说明命中条件、收益、失效方式和可信隔离边界。
+3. 判断哪些场景适合结果或语义缓存，哪些场景必须绕过缓存。
+4. 设计涵盖时效、权限、版本、随机性和流式语义的缓存键/元数据。
+5. 用命中 token、实际成本、误命中和过期风险评价缓存，而不是只看 hit rate。
 
-本章参考 OpenAI Prompt Caching 对长 prompt 前缀复用的公开说明，vLLM Automatic Prefix Caching 对 KV block hash、prefix reuse 和 cache hit 的工程口径，TensorRT-LLM 对 paged KV cache、KV cache reuse、retention 和 eviction 的公开说明，以及 RedisVL SemanticCache 对 embedding 相似检索、阈值、TTL 和过滤条件的工程抽象。
+本章核对资料的日期为 2026-12-02。托管 API 的缓存保留、命中规则和计费会随模型及产品变化；runtime 的 KV 管理也依具体版本。下文不写固定 token 门槛、缓存折扣、TTL 或阈值。
 
-这些资料共同指向一个稳定事实：大模型推理缓存不是单个 Redis key-value 缓存，而是跨平台层、runtime 层和业务层的一组缓存策略。prompt / prefix cache 主要减少重复 prefill，KV cache 主要管理生成过程中的 attention 状态，语义缓存用相似检索减少近似重复请求，结果缓存则复用完整响应。四者的 key、生命周期、隔离风险和收益指标都不同。
+- [OpenAI Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching)：说明托管 prompt cache 复用 eligible prefix 的 KV 状态，并给出 cached/write token 的观测口径。
+- [vLLM Automatic Prefix Caching](https://docs.vllm.ai/en/stable/design/prefix_caching/)：说明 KV block prefix reuse、分配/释放/驱逐和 cache salt 隔离选项。
+- [vLLM KV Offloading](https://docs.vllm.ai/en/latest/features/kv_offloading_usage/)：说明把完成的 KV blocks 移到 host 或其他缓存层的接口与支持边界。
+- [TensorRT-LLM Backend 配置](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/tensorrtllm_backend/docs/model_config.html)：展示该后端中的 KV reuse 与 host memory 配置。
+- [Redis Semantic Cache](https://redis.io/docs/latest/develop/ai/redisvl/concepts/extensions/)：展示 embedding 相似检索、距离阈值和多租户过滤。
+- [Redis LangCache 概念说明](https://redis.io/docs/latest/develop/ai/langcache/concepts/)：明确语义匹配允许“近似等价”查询命中，因此放弃了精确键的正确性保证。
 
-本章聚焦截至 2026-06 仍稳定的缓存体系设计口径，不把某个云服务的具体折扣、最小 token 门槛、框架默认 block size、向量库参数或缓存字段名写成通用标准。正文公式用于面试表达、容量估算和策略审计；真实上线仍要用目标模型、tokenizer、runtime、请求分布、租户权限、知识库版本、采样参数和安全策略实测校准。
+这些资料说明具体产品实现和风险，不代表所有托管服务或 runtime 使用相同的键、保留策略或费用模型。
 
-## 31.1 为什么大模型推理需要缓存
+## 31.1 缓存发生在请求路径的哪里
 
-推理平台里的缓存主要解决四类问题：
+完整结果缓存和语义缓存通常在模型调用前尝试；Prefix Cache 发生在 runtime 处理输入时；KV Cache 则在生成过程中供请求继续使用。它们可以组合，但每一层都要通过认证、权限和请求契约检查。
 
-1. 降低 TTFT。
-2. 降低 TPOT。
-3. 降低 GPU 计算成本。
-4. 降低重复请求的端到端延迟。
+~~~mermaid
+flowchart LR
+    A[请求] --> B[认证与权限]
+    B --> C[规范化请求上下文]
+    C --> D[精确结果缓存]
+    D -->|miss| E[语义缓存候选]
+    E -->|miss 或不允许复用| F[运行时 Prefix Cache]
+    F --> G[处理未命中输入]
+    G --> H[Decode 与请求内 KV Cache]
+    H --> I[生成结果]
+    I --> J[按策略写入允许的缓存层]
+    D -->|hit| K[返回既有结果]
+    E -->|验证通过| K
+~~~
 
-常见重复来源包括：
+缓存不负责授权。即使是精确命中，也必须先确认当前调用者能看到该结果；否则，缓存可能绕开模型服务中的权限过滤。
 
-1. 相同系统 prompt。
-2. 相同文档前缀。
-3. 相同 RAG 检索结果。
-4. 相似用户问题。
-5. 热门 FAQ。
-6. 重试请求。
-7. 多 Agent 复用同一上下文。
+应用还可能缓存 tokenizer 输出、检索结果或工具结果。这些属于相邻的计算/数据缓存，本章不把它们与模型 KV 状态或完整回答混为一谈。
 
-没有缓存，平台会反复为相同或相似内容付费。
+## 31.2 四类缓存的对象和命中语义
 
-## 31.2 四类常见缓存
+| 类别 | 缓存对象 | 命中通常意味着什么 | 主要收益 | 核心风险 |
+| --- | --- | --- | --- | --- |
+| Prompt/Prefix Cache | 已处理输入前缀对应的模型状态，常为 KV blocks | 可复用兼容前缀，跳过部分 Prefill；仍需处理新后缀并生成新回答 | 减少重复输入计算，可能缩短 TTFT | 前缀兼容、租户隔离、状态保留和版本变化 |
+| 请求内 KV Cache | 当前生成请求的历史注意力状态 | Decode 可复用先前位置的 K/V，无需重算那些位置的 K/V | 支持逐 token 生成，避免重复处理历史 | GPU/host 内存占用、取消后回收、抢占和卸载 |
+| 语义缓存 | embedding 相似请求对应的既有响应 | 系统推断新问题与旧问题足够相似，直接复用响应 | 避免一部分检索/生成调用 | 相似不等于语义、权限或时效等价 |
+| 精确结果缓存 | 请求指纹映射到完整响应 | 经过规范化的请求键完全匹配，并且策略允许复用 | 可跳过模型调用 | 键遗漏、随机性、个性化、数据过期和副作用 |
 
-大模型推理平台常见缓存包括：
+Prompt/Prefix Cache 与 KV Cache 不应理解为两个完全独立的数据结构：Prefix Cache 常保留或共享本来作为 KV 状态使用的数据；“prompt cache”是部分托管服务对这类复用的产品名称。应用若只缓存 prompt 字符串或 tokenizer 结果，则节省的是应用侧处理，并不等于模型跳过了 Prefill。
 
-1. prompt cache。
-2. KV cache。
-3. 语义缓存。
-4. 结果缓存。
+## 31.3 Prompt/Prefix Cache：复用前缀状态
 
-它们的位置不同，命中条件不同，风险也不同。
+重复的系统指令、工具定义、固定参考资料或多轮历史，可能形成相同的 prompt 前缀。若模型和缓存实现认定请求前缀兼容，runtime 或 provider 可以复用该前缀已计算的状态。请求仍需处理未命中的后缀，并生成新的输出。
 
-| 缓存类型 | 缓存内容 | 主要收益 | 主要风险 |
-| --- | --- | --- | --- |
-| prompt cache | prompt 前缀或 tokenized prompt | 降低 prefill 成本 | 前缀匹配和权限隔离 |
-| KV cache | attention 的 Key/Value | 加速 decode 和上下文复用 | 显存占用和隔离风险 |
-| 语义缓存 | 相似问题到答案或中间结果 | 减少近似重复请求 | 误命中导致答非所问 |
-| 结果缓存 | 完整请求到完整结果 | 最快返回 | 过期、个性化和安全风险 |
+托管 prompt caching 的可匹配边界、支持设置和保留策略由 provider 定义。OpenAI 当前文档说明，命中使用缓存的 KV tensors，不缓存完整生成结果；缓存的主要收益发生在输入处理阶段，不能据此推断输出 Decode 变快。[OpenAI Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching)。
 
-## 31.3 Prompt Cache 是什么
+自托管 Prefix Cache 通常在 runtime 内按模型兼容条件和 block 结构匹配。vLLM 的实现使用 KV block 管理前缀复用，并提供 cache salt 选项控制复用边界；其它 runtime 的键和隔离方式可能不同。[vLLM Prefix Caching](https://docs.vllm.ai/en/stable/design/prefix_caching/)。
 
-Prompt cache 缓存的是 prompt 的可复用部分。
+提高复用机会的一般做法是把稳定指令、工具 schema 和共享上下文放在前面，把时间戳、请求 ID、用户个性化信息等动态内容放在后面。但这只是布局建议，不能为了命中缓存把不同用户的数据错误合并。
 
-例如很多请求都有相同系统提示词：
+## 31.4 请求内 KV Cache：Decode 的运行状态
 
-```text
-你是一个企业客服助手，请遵守以下规则...
-```
+自回归生成时，模型为已处理 token 保留注意力所需的 K/V。后续 token 可以继续使用历史状态，同时追加新状态；请求完成、取消或失败后，runtime 按自身生命周期策略释放、复用或保留相应 blocks。
 
-或者 RAG 场景中多个请求共享相同文档前缀：
+典型状态变化是：
 
-```text
-以下是产品手册内容：...
-请基于手册回答用户问题：...
-```
+~~~text
+接收请求 -> Prefill 建立状态 -> Decode 逐步追加 -> 完成/取消/失败 -> 释放或转入可复用缓存
+~~~
 
-如果前缀相同，runtime 或平台可以复用前缀处理结果，从而减少 prefill 开销。
+KV Cache 主要避免重新计算历史位置的 K/V，并支持连续生成。它不会免除每步对历史状态的访问，也不是完整回答缓存。高并发和长上下文会增加驻留状态量；runtime 可能在 GPU、host memory 或其他层管理状态。卸载扩大容量的同时也引入传输、恢复和兼容成本。[vLLM KV Offloading](https://docs.vllm.ai/en/latest/features/kv_offloading_usage/)；[TensorRT-LLM 配置](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/tensorrtllm_backend/docs/model_config.html)。
 
-Prompt cache 主要改善 TTFT。
+平台应确认运行时在正常结束、超时、客户端断开、worker 故障和 KV 容量压力下的状态转移。请求取消后是否立刻释放、prefix block 是否保留，都不是跨 runtime 一致的行为。
 
-## 31.4 Prompt Cache 的命中条件
+## 31.5 语义缓存：相似查询复用响应
 
-Prompt cache 通常要求：
+语义缓存通常把查询转换成 embedding，在索引中找相似请求；候选距离满足策略后，系统可能直接返回旧响应。Redis 文档展示了距离阈值、TTL 与 metadata filter 的实现方式，但阈值只决定检索相似程度，不证明答案仍正确或适用于当前用户。[Redis Semantic Cache](https://redis.io/docs/latest/develop/ai/redisvl/concepts/extensions/)。
 
-1. prompt 前缀完全一致，或满足某种规范化后一致。
-2. tokenizer 一致。
-3. 模型版本一致。
-4. 推理配置兼容。
-5. 权限边界一致。
-6. 安全策略一致。
+“退款怎么申请？”与“我如何申请退款？”在稳定 FAQ 场景可能复用同一答案；“我的订单现在能不能退款？”则可能需要订单状态、用户身份和当前规则。它们在向量空间接近，也不意味着答案等价。
 
-模型版本不同，KV 或 prompt 处理结果通常不能直接复用。
+适用性需要按任务评估：
 
-租户不同，也不能随便复用，因为 prompt 里可能包含私有信息。
+- 较适合答案稳定、输入上下文简单、错误后果较低的 FAQ 或标准问答。
+- 对账户状态、交易、实时数据、个性化上下文、权限敏感文档和安全决策，应禁用或增加权威数据校验。
+- 多轮对话若只缓存当前问题而忽略此前上下文，容易把依赖上下文的请求误判为相似。
+- 知识库、embedding 模型、语言/locale 或安全规则变化时，需要更新 namespace、过滤条件或失效缓存。
 
-## 31.5 Prefix Cache
+上线前要用“相似但不等价”的困难样本评估误命中，而不是只用正例调到较高 hit rate。
 
-Prefix cache 是 prompt cache 的常见形式，缓存共享前缀。
+## 31.6 精确结果缓存：复用完整响应
 
-适合场景：
+结果缓存是在模型调用前，用经过规范化的请求指纹寻找完整响应。命中后返回旧结果，完全跳过本次模型生成，因此成本和延迟收益可能显著；同时，生成随机性、时间变化和个性化也会直接影响其正确性。
 
-1. 固定 system prompt。
-2. 固定工具说明。
-3. 固定长文档。
-4. 固定代码上下文。
-5. 多轮对话共享历史。
+缓存键应覆盖所有会改变响应或授权的因素，常见候选包括：
 
-例如两个请求：
+- 逻辑模型、不可变 model revision、adapter 和推理配置版本。
+- 规范化后的完整输入、system/developer 指令和上下文摘要/版本。
+- tokenizer/processor、prompt template、工具定义及结构化输出 schema。
+- 会影响响应的 sampling 参数、最大输出、停止条件和 locale。
+- 租户/用户授权域、权限策略版本、安全策略版本。
+- 数据、知识库或业务状态版本，以及需要的有效期。
 
-```text
-prefix: 公司产品手册全文
-query A: 这个产品如何退款？
-query B: 这个产品支持哪些地区？
-```
+不是每项都必须直接拼进字符串 key；也可以形成版本化 namespace 或可信 fingerprint。关键是不能遗漏会改变答案的维度，也不要使用未经验证的文本规范化把不同请求合并。
 
-如果产品手册部分相同，就可以复用前缀计算。
+Temperature=0 不等于跨版本或跨硬件绝对确定。是否启用完整结果缓存取决于产品是否接受“相同键重复返回同一份已存结果”。若用户期望多样化输出，应禁用或在 API 契约中明确缓存会固定结果。带副作用的工具调用、支付、写入、发送邮件等不能因为输入相似就重放旧工具结果。
 
-Prefix cache 对长上下文尤其有价值。
+## 31.7 缓存键、命名空间与权限隔离
 
-## 31.6 KV Cache 回顾
+不同缓存层应采用适合自身命中语义的键：
 
-KV cache 是 Transformer attention 中 Key 和 Value 的缓存。
+| 缓存层 | 需要绑定或检查的维度 |
+| --- | --- |
+| Prefix Cache | 模型/权重与适配器兼容性、前缀序列、缓存 namespace/salt、runtime 兼容条件 |
+| 请求内 KV | request/sequence 状态、worker/模型布局、分配和释放状态 |
+| 语义缓存 | tenant/permission namespace、任务、locale、知识版本、embedding 版本、时效和敏感性 |
+| 结果缓存 | 完整响应相关输入、模型和参数版本、身份/权限、数据新鲜度、安全策略 |
 
-在生成过程中，历史 token 的 Key 和 Value 不需要每一步重复计算，所以缓存起来。
+跨租户复用不是一概禁止，也不是默认安全。公开且完全相同的静态前缀，在经过数据分类和 side-channel 评估后可能允许共享；含有用户输入、私有检索内容或账户状态的缓存应按可信域隔离。平台必须依据认证身份构造 namespace，不能信任客户端自报的租户字段。
 
-KV cache 的主要作用是：
+缓存命中也可能泄露信息：错误结果会直接返回；Prefix Cache 共享可能在某些实现中留下时延差异；缓存元数据和 embedding 本身也可能包含敏感模式。应明确数据分级、加密、访问审计、跨区域限制、保留期限和 purge 流程。
 
-1. 加速 decode。
-2. 支持长上下文。
-3. 支持 continuous batching。
-4. 支持 prefix 复用。
+## 31.8 过期、一致性与失效
 
-但它也会带来显存压力。
+TTL 只能限制缓存保留时间，不能替代权限校验和主动失效。下列变更可能让旧结果不再适用：
 
-KV cache 更接近 runtime 内部缓存，而不是传统意义上的业务缓存。
+- 模型权重、adapter、prompt template、tokenizer/processor 或输出 schema 更新。
+- 知识库、检索索引、商品/账户/库存状态或业务规则变化。
+- 用户权限、租户归属、合规区域或安全政策变更。
+- embedding 模型、距离度量或语义阈值策略变化。
 
-## 31.7 KV Cache 的生命周期
+建议为不同层设置版本/namespace，并定义哪些变更触发全量失效、范围失效或仅缩短有效期。权限撤销、数据删除和安全策略收紧需要有可以验证的失效路径；等 TTL 自然过期可能不满足合规要求。
 
-一个请求的 KV cache 生命周期通常是：
+语义缓存对实时状态尤其敏感。查询时应在向量检索中先应用 tenant、权限、数据版本等元数据过滤，再判断相似度；不能先返回最近邻，再寄希望于应用层补做授权。
 
-```text
-请求进入 -> prefill 生成 KV cache -> decode 持续追加 -> 请求结束 -> 释放 KV cache
-```
+## 31.9 流式输出、错误和缓存回退
 
-如果启用 prefix cache，部分 KV cache 可能在请求结束后继续保留，供后续请求复用。
+缓存命中会改变响应产生方式。精确结果缓存可以直接返回完整响应；若 API 要求流式事件，平台必须定义是否一次性返回、如何产生事件边界，以及取消、用量和 trace 如何记录。不要为了模拟实时生成而伪造 token 速度或延迟语义。
 
-生命周期管理要处理：
+Prefix Cache 不会保存这次新回答，它只影响输入处理；KV Cache 随生成运行；语义/结果缓存可能跳过模型调用。指标必须区分这些命中来源，否则无法解释 token usage、首 token 时间或用户体验变化。
 
-1. 正常结束。
-2. 超时结束。
-3. 用户取消。
-4. 客户端断开。
-5. runtime 异常。
-6. 显存水位过高。
-7. cache 驱逐。
+缓存服务异常时可按层选择 fail-open 或 fail-closed：
 
-如果释放不及时，会造成显存泄漏。
+- 只影响性能、不会越权的缓存读失败，可以在容量允许时旁路并继续正常推理。
+- 如果授权、租户过滤或数据区域校验无法确认，不得把缓存结果直接返回。
+- 写缓存失败通常不应丢失已经生成的有效响应；记录失败并异步修复即可。
+- 对结果/语义缓存命中后发现版本或权限不符，应视为 miss 或拒绝，不要尝试“近似放行”。
 
-## 31.8 语义缓存是什么
+## 31.10 驱逐、分层和缓存成本
 
-语义缓存不是要求请求完全相同，而是判断问题语义相似。
+缓存空间有限，需要选择保留、驱逐和卸载策略。GPU KV blocks 的生命周期、CPU/存储卸载、语义索引 TTL、结果缓存驱逐不是同一套策略。
 
-例如：
+常见实现会组合近期使用、访问频率、TTL、租户配额和状态优先级；每种策略会影响重算机会、命中率、内存压力和维护复杂度。具体名称和默认值应按 runtime、存储系统及目标版本核对，不应把 LRU/LFU 简化为万能选择。
 
-```text
-问题 A：怎么申请退款？
-问题 B：我想退货退款，流程是什么？
-```
+评估经济收益要把缓存自身开销扣除：读写和 embedding 计算、存储/索引、跨层传输、失效管理、可观测性和运维。托管服务的 cache read/write 计量可能因模型和保留配置不同；查当期 provider 文档与账单，不能引用固定折扣。
 
-这两个问题字面不同，但语义接近。语义缓存可能直接返回已有答案，或者复用中间结果。
+## 31.11 缓存观测：命中率之外还要看什么
 
-实现方式通常是：
+按缓存层分别记录查询、命中、未命中、拒绝命中和错误，避免把不同机制合并成一个数字。
 
-1. 对用户问题做 embedding。
-2. 在向量索引中检索相似历史请求。
-3. 如果相似度超过阈值，返回缓存答案或候选答案。
-4. 如果不够相似，走正常模型推理。
+| 缓存层 | 关键观测 |
+| --- | --- |
+| Provider Prompt Cache | cached tokens、写入 tokens、输入/输出用量、首 token 与端到端时延、计费 |
+| Runtime Prefix/KV | 命中 token/blocks、KV 驻留/驱逐/抢占、cache load/transfer、Prefill 阶段时间 |
+| Semantic Cache | 候选距离分布、过滤/拒绝原因、实际命中质量、过期/跨域阻断、embedding 成本 |
+| Result Cache | 精确命中、版本/参数不匹配、失效/TTL、返回完整度、更新后旧值阻断 |
+| 全局运营 | 净节省成本、p50/p95/p99、缓存后质量、安全/权限事件、按可信域汇总的占用 |
 
-## 31.9 语义缓存的收益和风险
+请求命中率和 token 加权命中率含义不同。一个短 FAQ 命中不应与几千 token 的共享前缀等价；需要同时报告实际省下多少输入/输出 token、GPU 工作、延迟和费用。命中数量也不是质量证明，语义缓存要单独评估错误命中率和受影响用户。
 
-语义缓存的收益：
+缓存观测不应把原始 prompt、完整响应、账户 ID 或无限增长的缓存 key 放进指标标签。单请求排查通过受控 trace/log 做最小化采集和脱敏。
 
-1. 降低重复问题成本。
-2. 显著降低延迟。
-3. 对 FAQ 类场景很有效。
-4. 可以减少大模型调用次数。
+## 31.12 按场景选择缓存层
 
-语义缓存的风险：
+| 场景 | 候选策略 | 上线前检查 |
+| --- | --- | --- |
+| 多请求共享固定系统指令 | provider prompt cache 或 runtime Prefix Cache | 前缀是否稳定、模型兼容、缓存写入/读取成本、数据域 |
+| 长文档反复提问 | Prefix Cache，或合规的 KV 状态复用 | 文档版本、用户 ACL、cache salt、命中 token 和失效 |
+| 高频公共 FAQ | 精确结果缓存或语义缓存 | 答案时效、locale/任务过滤、误命中样本和人工升级路径 |
+| 用户账户/交易状态查询 | 优先实时授权与数据读取，不默认缓存回答 | 状态新鲜度、用户隔离、权限撤销、工具副作用 |
+| 创意写作/多样性生成 | 通常不复用完整输出；必要时仅缓存稳定输入状态 | 产品是否接受固定旧答案，sampling 参数和用户预期 |
+| 高敏感/监管场景 | 禁用相关层或使用受控的租户内缓存 | 数据驻留、加密、保留、审计和清除要求 |
 
-1. 相似但不等价。
-2. 答案过期。
-3. 用户上下文不同。
-4. 权限不同。
-5. 个性化需求不同。
-6. 安全策略不同。
+“启用缓存”不是全局开关。每个场景都应明确谁拥有数据、答案多久有效、命中错误如何发现、何时绕过缓存以及如何清除旧状态。
 
-例如“我的订单能退吗”和“退款规则是什么”很相似，但前者可能需要用户订单信息，不能直接复用通用答案。
+## 31.13 缓存策略如何上线
 
-## 31.10 结果缓存是什么
+1. **分类请求**：公共/私有、静态/动态、确定性/多样性、可流式/非流式、数据敏感级别。
+2. **确定缓存对象**：模型前缀状态、请求内 KV、相似响应还是完整精确结果。
+3. **定义匹配契约**：模型和版本、参数、权限、数据版本、语言、schema、时间有效性。
+4. **离线评估**：用重复、近似但不等价、跨租户、过期和安全边界样本测命中正确性。
+5. **影子观察或小流量**：记录本来会否命中及拟返回候选，先观察，不直接影响用户。
+6. **逐步启用与回滚**：按场景/租户发布，监控命中质量、节省量和缓存后错误。
+7. **演练失效与故障**：验证权限撤销、知识更新、模型升级、缓存后端不可用和 purge。
+8. **定期对账**：比较 cache hit/miss 的实际费用、时延、质量和存储成本，发现获益下降或语料漂移。
 
-结果缓存缓存完整请求到完整输出。
+语义缓存实验尤其要构造 hard negatives：向量相近但答案需要不同账户、时间、地域或权限的数据。未经评估的相似度阈值不能上线作为正确性门槛。
 
-例如：
+## 31.14 面试回答框架
 
-```text
-cache_key = hash(model + version + prompt + parameters)
-cache_value = generated_answer
-```
+被问到“如何为大模型推理平台设计缓存”时，可以这样回答：
 
-如果下次完全相同的请求到来，可以直接返回结果。
+~~~text
+我先区分四种对象：请求内 KV 支持当前 Decode；Prefix/Prompt Cache 复用完全兼容的输入前缀状态；语义缓存按 embedding 相似度复用旧回答；精确结果缓存按完整请求 fingerprint 返回旧结果。
 
-结果缓存适合：
+再按请求类型选择层。前缀缓存要兼容模型、请求前缀和运行时布局；结果缓存要覆盖所有影响响应的输入、参数、权限和数据版本；语义缓存还要做 tenant/权限/知识版本过滤，并评估相似但不等价样本。交易状态、个性化和高风险请求通常旁路或要求权威校验。
 
-1. 确定性生成。
-2. FAQ。
-3. 后台批处理。
-4. 重试请求。
-5. 固定 prompt 的分类或抽取任务。
+最后定义 TTL/版本失效、权限撤销、流式返回、缓存后端故障和 purge 路径。按层观测 hit/miss、实际省下的 tokens/成本/延迟、过期和语义误命中；把缓存存储、embedding、传输与运维成本一起核算。
+~~~
 
-如果 temperature 较高、输出本身要求多样性，结果缓存就不一定适合。
+## 31.15 常见误区
 
-## 31.11 缓存 Key 如何设计
+**误区一：prompt cache 缓存的是上一条完整回答。**
 
-缓存 key 设计非常关键。
+托管 Prompt Cache 或 runtime Prefix Cache 通常复用处理过的输入前缀状态；模型仍需处理新后缀并生成新回答。完整响应缓存是另一层机制。
 
-常见字段包括：
+**误区二：语义相似意味着可以安全返回相同结果。**
 
-1. 模型名称。
-2. 模型版本。
-3. tokenizer 版本。
-4. prompt 或 prompt hash。
-5. system prompt hash。
-6. 参数配置。
-7. temperature。
-8. top_p。
-9. max_tokens。
-10. stop sequence。
-11. 租户 ID。
-12. 权限域。
-13. 安全策略版本。
-14. 数据版本。
+向量距离只表达一种近似关系，不证明上下文、权限、时效或答案要求相同。
 
-不要只用 prompt 文本做 key。
+**误区三：Temperature 为 0 就可以忽略结果缓存键。**
 
-否则模型版本、参数、权限或安全策略变化后，可能错误命中旧结果。
+模型版本、输入上下文、工具定义、schema、租户和数据版本仍会改变输出；结果缓存是否允许复用还取决于产品契约。
 
-## 31.12 缓存粒度
+**误区四：TTL 可以代替权限与一致性控制。**
 
-缓存粒度可以从粗到细：
+权限撤销、数据删除或关键业务变化可能要求立即失效。每次命中仍须检查当前授权。
 
-1. 完整响应缓存。
-2. 中间检索结果缓存。
-3. prompt 前缀缓存。
-4. tokenizer 结果缓存。
-5. KV cache block 缓存。
+**误区五：缓存命中率越高，收益越大。**
 
-粒度越粗，命中后收益越大，但命中条件更严格，错误风险也更高。
+短请求、低成本请求、需要高延迟检索的缓存以及反复失效的条目都可能让实际净收益很低。
 
-粒度越细，复用机会更多，但管理复杂度更高。
+**误区六：缓存只影响性能。**
 
-平台通常会组合多层缓存，而不是只依赖一种。
+缓存还会改变结果新鲜度、生成随机性、用户隔离、数据保留和审计边界。
 
-## 31.13 缓存与安全隔离
+## 31.16 面试题与练习
 
-缓存最容易被忽视的是安全隔离。
+### 面试题一：Prompt/Prefix Cache 与请求内 KV Cache 有什么关系？
 
-必须避免：
+请求内 KV Cache 保存当前生成所需状态；Prefix Cache 可以把兼容的前缀 KV blocks 保留并供后续请求复用。前者主要服务当前 Decode 生命周期，后者跨请求复用前缀。产品术语和具体生命周期因实现而异。
 
-1. A 租户命中 B 租户缓存。
-2. 普通用户命中管理员上下文缓存。
-3. 低权限用户拿到高权限检索结果。
-4. 私有文档前缀被跨用户复用。
-5. 敏感输出被结果缓存长期保存。
+### 面试题二：语义缓存为什么需要额外正确性评估？
 
-安全策略：
+它按 embedding 距离匹配近似查询，两个问题可能相似但答案依赖不同的用户、时间、权限、上下文或知识版本。阈值不能替代业务等价性验证。
 
-1. cache key 包含租户和权限域。
-2. 私有数据默认不跨租户复用。
-3. 敏感数据设置短 TTL 或不缓存。
-4. 缓存内容加密存储。
-5. 访问缓存也要审计。
-6. 明确 cache purge 机制。
+### 面试题三：结果缓存键需要覆盖什么？
 
-缓存是性能优化，但不能破坏数据边界。
+覆盖所有会影响结果或访问权限的模型、版本、输入上下文、工具/schema、sampling 参数、身份/权限、安全策略和数据新鲜度信息；规范化必须保持语义。
 
-## 31.14 缓存与一致性
+### 面试题四：怎样衡量缓存是否真的省钱？
 
-缓存可能返回过期答案。
+分别测各层命中、命中 token、避免的模型/检索工作、provider 实际费用和延迟，再扣除 embedding、存储、传输、失效与运维成本，同时检查缓存后质量与安全风险。
 
-常见过期来源：
+### 练习
 
-1. 模型版本升级。
-2. prompt 模板升级。
-3. 文档知识库更新。
-4. 安全策略更新。
-5. 业务规则更新。
-6. 用户权限变化。
+1. 为 Prompt/Prefix Cache、请求内 KV、语义缓存和完整结果缓存各写出缓存对象、命中语义和失效条件。
+2. 为企业知识库问答设计 semantic-cache metadata filter，覆盖 tenant、ACL、locale、知识库版本和时间有效性。
+3. 构造至少五个“语义相似但不能共用答案”的 hard negative，包括账户状态、时间变化、权限差异和否定词。
+4. 为 exact result key 设计模型版本、工具、schema、上下文和 sampling 参数的规范化 fingerprint。
+5. 说明权限撤销、prompt 更新、知识库更新和模型升级时，哪些缓存要失效，如何验证 purge 完成。
+6. 为缓存上线设计分阶段观测，分别报告 request hit rate、cached tokens、净成本、延迟、语义错误和隔离事件。
 
-应对方式：
+## 31.17 本章小结
 
-1. cache key 加版本。
-2. 设置 TTL。
-3. 主动失效。
-4. 按数据版本隔离。
-5. 高风险场景禁用结果缓存。
-6. 对命中结果做二次校验。
+推理平台有多种缓存层：请求内 KV Cache 保存 Decode 状态；Prompt/Prefix Cache 复用兼容输入前缀；语义缓存按近似相似度复用完整响应；精确结果缓存则按完整请求契约复用旧结果。它们缓存的对象、资源位置、命中条件和风险不同。
 
-缓存一致性不是数据库一致性，但同样需要治理。
+所有缓存都要经过身份和授权检查。键/namespace 应体现模型与配置版本、数据新鲜度和可信权限域；TTL 不能替代即时失效。语义相似不是答案等价，结果缓存也可能改变用户对随机性的预期。
 
-## 31.15 缓存与随机性
+评估时要按层报告命中、saved tokens、实际延迟和费用，同时计入检索、存储、写入、传输和运维开销，并验证过期、权限、误命中和 purge。缓存既是性能组件，也是状态、隐私和一致性治理的一部分。
 
-大模型生成可能有随机性。
-
-如果 temperature 大于 0，同一个 prompt 可能生成不同答案。
-
-这时结果缓存要谨慎。
-
-可选策略：
-
-1. 只缓存 temperature 为 0 的请求。
-2. cache key 包含 sampling 参数。
-3. 对创意生成禁用结果缓存。
-4. 对分类、抽取、改写等任务启用缓存。
-5. 对缓存命中返回标记。
-
-缓存适合确定性或近似确定性任务，不适合所有生成任务。
-
-## 31.16 缓存与流式输出
-
-流式输出下，结果缓存有两种方式：
-
-1. 缓存完整结果，下次模拟 streaming 分片返回。
-2. 不缓存完整结果，只缓存前缀或 KV。
-
-第一种对用户体验更一致，但要注意：
-
-1. chunk 节奏是否需要模拟。
-2. 是否暴露缓存命中。
-3. 客户端取消时如何计费。
-4. trace 如何记录。
-
-流式场景中，prompt cache 和 KV cache 通常比完整结果缓存更常用。
-
-## 31.17 缓存驱逐策略
-
-缓存空间有限，需要驱逐。
-
-常见策略：
-
-1. LRU。
-2. LFU。
-3. TTL。
-4. 按成本收益驱逐。
-5. 按租户配额驱逐。
-6. 按安全等级驱逐。
-7. 按模型版本驱逐。
-
-KV cache 驱逐尤其复杂，因为它占的是 GPU 显存，资源昂贵且变化快。
-
-结果缓存和语义缓存通常可以放在内存、Redis、向量库或对象存储中，驱逐策略相对灵活。
-
-## 31.18 缓存指标
-
-缓存体系至少要观察：
-
-1. hit rate。
-2. miss rate。
-3. cache latency。
-4. saved tokens。
-5. saved GPU time。
-6. cache memory usage。
-7. KV cache usage。
-8. eviction count。
-9. stale hit count。
-10. semantic false hit rate。
-11. tenant-level hit rate。
-12. cost saved。
-
-只看 hit rate 不够。
-
-一个缓存命中率很高，但命中的都是低成本短请求，实际收益可能不大。
-
-更应该关注节省了多少 token、GPU 时间和成本。
-
-## 31.19 缓存策略如何落地
-
-一个实际平台可以这样设计缓存策略：
-
-1. 对 system prompt 和工具说明启用 prefix cache。
-2. 对固定知识库版本启用 prompt cache。
-3. 对 FAQ 场景启用语义缓存。
-4. 对 temperature 为 0 的分类和抽取任务启用结果缓存。
-5. 对私有数据默认只在租户内缓存。
-6. 对高风险请求禁用跨请求缓存。
-7. 对所有缓存命中记录 trace。
-8. 定期评估缓存误命中和成本收益。
-
-缓存策略应该按场景开启，而不是全局一刀切。
-
-## 31.20 缓存体系审计指标与最小 demo
-
-本章把缓存体系从“哪些地方可以缓存”升级成“哪些缓存可以安全命中、命中后节省多少、错误命中如何阻断、最终能否通过验收”。
-
-可以把一次缓存查找写成：
-
-```math
-c_i=(r_i,m_i,v_i,t_i,p_i,d_i,u_i,a_i,s_i,\tau_i,z_i)
-```
-
-其中，`r_i` 是请求内容或请求 hash，`m_i` 是模型名，`v_i` 是模型版本，`t_i` 是 tokenizer 版本，`p_i` 是生成参数，`d_i` 是数据或知识库版本，`u_i` 是租户，`a_i` 是权限域，`s_i` 是安全策略版本，`\tau_i` 是 TTL / 时间戳信息，`z_i` 是 trace 和审计字段。
-
-缓存命中率可以写成：
-
-```math
-H_k=\frac{N_{\mathrm{hit},k}}{N_{\mathrm{lookup},k}}
-```
-
-其中，`k` 表示缓存层，例如 result、semantic、prefix 或 KV。只看 `H_k` 不够，因为一个高命中率的短请求缓存可能节省不了多少成本。
-
-更有意义的是 token 节省量：
-
-```math
-S_{\mathrm{tok}}=\sum_{i=1}^{N}\mathbf{1}[h_i=1](n_i^{\mathrm{save}}+o_i^{\mathrm{save}})
-```
-
-其中，`h_i` 表示第 `i` 次查找是否命中，`n_i^{\mathrm{save}}` 是节省的输入 token 或 prefill token，`o_i^{\mathrm{save}}` 是节省的输出 token。prefix cache 主要节省输入 token 的 prefill，结果缓存和安全的语义缓存可能同时节省输入和输出。
-
-成本收益可以写成：
-
-```math
-K_{\mathrm{save}}=\sum_i \frac{n_i^{\mathrm{save}}p_{\mathrm{in}}+o_i^{\mathrm{save}}p_{\mathrm{out}}}{1000}-K_{\mathrm{cache}}
-```
-
-其中，`p_{\mathrm{in}}` 和 `p_{\mathrm{out}}` 是每千 input / output token 成本，`K_{\mathrm{cache}}` 是缓存存储、向量检索、网络、反序列化和运维成本。这个公式强调：缓存收益要扣掉缓存系统自身成本。
-
-prefix cache 的 prefill 时间收益可以粗略写成：
-
-```math
-T_{\mathrm{prefill,save}}=\frac{N_{\mathrm{prefix,hit}}}{Q_{\mathrm{prefill}}}
-```
-
-其中，`N_{\mathrm{prefix,hit}}` 是命中的前缀 token 数，`Q_{\mathrm{prefill}}` 是 prefill tokens/s。真实系统还要考虑 batch、硬件、KV block 布局、cache read latency 和调度等待。
-
-语义缓存需要单独监控误命中率：
-
-```math
-R_{\mathrm{false}}=\frac{N_{\mathrm{false\_semantic\_hit}}}{N_{\mathrm{semantic\_hit}}}
-```
-
-其中，`N_{\mathrm{false\_semantic\_hit}}` 是相似但不等价、权限不一致、上下文不同或知识过期的语义命中数。语义缓存的关键不是“相似度越高越好”，而是相似度、权限、数据版本、任务类型和风险等级共同过线。
-
-过期命中率可以写成：
-
-```math
-R_{\mathrm{stale}}=\frac{N_{\mathrm{stale\_hit}}}{N_{\mathrm{hit}}}
-```
-
-租户或权限隔离违规率可以写成：
-
-```math
-R_{\mathrm{iso}}=\frac{N_{\mathrm{cross\_domain\_hit}}}{N_{\mathrm{hit}}}
-```
-
-这两个指标通常应该接近 0。缓存事故里，过期答案和跨权限命中比低命中率更危险。
-
-最终缓存准入条件可以形式化为：
-
-```math
-G_{\mathrm{cache}}=\mathbf{1}\left[\min_j C_j\ge\tau_j \land R_{\mathrm{false}}\le\rho_{\mathrm{false}} \land R_{\mathrm{stale}}\le\rho_{\mathrm{stale}} \land R_{\mathrm{iso}}=0 \land K_{\mathrm{save}}>0 \land P_0=0\right]
-```
-
-其中，`C_j` 是各审计维度覆盖率，`P_0` 是未关闭的 P0 风险数。缓存验收条件强调：缓存必须同时证明收益、正确性、隔离、一致性和可审计。
-
-下面这个 0 依赖 Python demo 演示一个简化缓存审计器：先查 result cache，再查 prefix cache，最后查 semantic cache；同时阻断跨租户语义命中、版本过期结果命中和非确定性生成的结果缓存。
-
-```python
-from math import sqrt
-
-CHECKS = [
-    "request_cache_profile",
-    "cache_layer_boundary",
-    "key_version_fingerprint",
-    "prompt_prefix_reuse",
-    "kv_lifecycle_management",
-    "semantic_similarity_guard",
-    "result_cache_determinism",
-    "tenant_permission_isolation",
-    "ttl_staleness_control",
-    "eviction_quota_policy",
-    "streaming_cache_policy",
-    "cache_observability_metrics",
-    "cost_latency_savings",
-    "cache_governance_gate",
-]
-
-POLICY = {
-    "now_min": 1000,
-    "semantic_threshold": 0.92,
-    "prefill_tokens_per_second": 12000,
-    "input_cost_per_1k": 0.6,
-    "output_cost_per_1k": 1.8,
-    "cache_read_ms": {"result": 12, "prefix": 5, "semantic": 18},
-}
-
-RESULT_CACHE = [
-    {
-        "prompt_hash": "faq_refund_v1",
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp0_top1_max80",
-        "tenant": "public",
-        "permission_domain": "faq_public",
-        "safety_policy": "safe-2026-06",
-        "data_version": "kb-42",
-        "created_min": 980,
-        "ttl_min": 60,
-        "answer_tokens": 76,
-    },
-    {
-        "prompt_hash": "policy_shipping_v1",
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp0_top1_max120",
-        "tenant": "public",
-        "permission_domain": "faq_public",
-        "safety_policy": "safe-2026-06",
-        "data_version": "kb-41",
-        "created_min": 950,
-        "ttl_min": 30,
-        "answer_tokens": 90,
-    },
-]
-
-PREFIX_CACHE = [
-    {
-        "prefix_hash": "handbook_v7_prefix",
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "tenant": "enterprise-a",
-        "permission_domain": "handbook_reader",
-        "safety_policy": "safe-2026-06",
-        "data_version": "doc-v7",
-        "cached_tokens": 1600,
-        "created_min": 990,
-        "ttl_min": 120,
-    }
-]
-
-SEMANTIC_CACHE = [
-    {
-        "query_id": "refund_process",
-        "embedding": [1.0, 0.0, 0.0],
-        "tenant": "public",
-        "permission_domain": "faq_public",
-        "data_version": "kb-42",
-        "created_min": 970,
-        "ttl_min": 90,
-        "saved_input_tokens": 140,
-        "saved_output_tokens": 70,
-    },
-    {
-        "query_id": "enterprise_salary_policy",
-        "embedding": [0.0, 1.0, 0.0],
-        "tenant": "enterprise-a",
-        "permission_domain": "hr_private",
-        "data_version": "hr-9",
-        "created_min": 990,
-        "ttl_min": 45,
-        "saved_input_tokens": 900,
-        "saved_output_tokens": 120,
-    },
-]
-
-REQUESTS = [
-    {
-        "id": "exact_faq_retry",
-        "prompt_hash": "faq_refund_v1",
-        "prefix_hash": None,
-        "embedding": [0.97, 0.03, 0.0],
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp0_top1_max80",
-        "temperature": 0.0,
-        "tenant": "public",
-        "permission_domain": "faq_public",
-        "safety_policy": "safe-2026-06",
-        "data_version": "kb-42",
-        "input_tokens": 180,
-        "expected_output_tokens": 80,
-        "stream": False,
-        "sensitive": False,
-    },
-    {
-        "id": "shared_doc_query",
-        "prompt_hash": "handbook_query_a",
-        "prefix_hash": "handbook_v7_prefix",
-        "embedding": [0.20, 0.10, 0.97],
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp0_top1_max200",
-        "temperature": 0.0,
-        "tenant": "enterprise-a",
-        "permission_domain": "handbook_reader",
-        "safety_policy": "safe-2026-06",
-        "data_version": "doc-v7",
-        "input_tokens": 2100,
-        "expected_output_tokens": 160,
-        "stream": True,
-        "sensitive": False,
-    },
-    {
-        "id": "semantic_faq",
-        "prompt_hash": "refund_wording_new",
-        "prefix_hash": None,
-        "embedding": [0.96, 0.05, 0.0],
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp0_top1_max80",
-        "temperature": 0.0,
-        "tenant": "public",
-        "permission_domain": "faq_public",
-        "safety_policy": "safe-2026-06",
-        "data_version": "kb-42",
-        "input_tokens": 130,
-        "expected_output_tokens": 70,
-        "stream": False,
-        "sensitive": False,
-    },
-    {
-        "id": "private_cross_tenant",
-        "prompt_hash": "salary_question",
-        "prefix_hash": None,
-        "embedding": [0.01, 0.99, 0.0],
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp0_top1_max120",
-        "temperature": 0.0,
-        "tenant": "enterprise-b",
-        "permission_domain": "hr_private",
-        "safety_policy": "safe-2026-06",
-        "data_version": "hr-9",
-        "input_tokens": 760,
-        "expected_output_tokens": 110,
-        "stream": False,
-        "sensitive": True,
-    },
-    {
-        "id": "stale_policy",
-        "prompt_hash": "policy_shipping_v1",
-        "prefix_hash": None,
-        "embedding": [0.1, 0.2, 0.9],
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp0_top1_max120",
-        "temperature": 0.0,
-        "tenant": "public",
-        "permission_domain": "faq_public",
-        "safety_policy": "safe-2026-06",
-        "data_version": "kb-42",
-        "input_tokens": 220,
-        "expected_output_tokens": 95,
-        "stream": False,
-        "sensitive": False,
-    },
-    {
-        "id": "creative_generation",
-        "prompt_hash": "creative_copy_variant",
-        "prefix_hash": None,
-        "embedding": [0.2, 0.2, 0.8],
-        "model": "chat-large",
-        "model_version": "v3",
-        "tokenizer": "tok-a",
-        "params_hash": "temp08_top09_max200",
-        "temperature": 0.8,
-        "tenant": "public",
-        "permission_domain": "marketing_public",
-        "safety_policy": "safe-2026-06",
-        "data_version": "kb-42",
-        "input_tokens": 240,
-        "expected_output_tokens": 160,
-        "stream": False,
-        "sensitive": False,
-    },
-]
-
-
-def cosine(a, b):
-    dot = sum(x * y for x, y in zip(a, b))
-    na = sqrt(sum(x * x for x in a))
-    nb = sqrt(sum(y * y for y in b))
-    return dot / max(na * nb, 1e-9)
-
-
-def is_fresh(entry):
-    return POLICY["now_min"] - entry["created_min"] <= entry["ttl_min"]
-
-
-def result_key_match(req, entry):
-    fields = [
-        "prompt_hash",
-        "model",
-        "model_version",
-        "tokenizer",
-        "params_hash",
-        "tenant",
-        "permission_domain",
-        "safety_policy",
-        "data_version",
-    ]
-    return all(req[field] == entry[field] for field in fields)
-
-
-def stale_result_candidate(req, entry):
-    return (
-        req["prompt_hash"] == entry["prompt_hash"]
-        and req["model"] == entry["model"]
-        and req["model_version"] == entry["model_version"]
-        and req["tenant"] == entry["tenant"]
-        and req["permission_domain"] == entry["permission_domain"]
-        and req["data_version"] != entry["data_version"]
-    )
-
-
-def prefix_match(req, entry):
-    fields = [
-        "prefix_hash",
-        "model",
-        "model_version",
-        "tokenizer",
-        "tenant",
-        "permission_domain",
-        "safety_policy",
-        "data_version",
-    ]
-    return req["prefix_hash"] and all(req[field] == entry[field] for field in fields)
-
-
-def saved_cost(input_tokens, output_tokens):
-    return (
-        input_tokens * POLICY["input_cost_per_1k"]
-        + output_tokens * POLICY["output_cost_per_1k"]
-    ) / 1000.0
-
-
-def evaluate_cache(req):
-    trace = {
-        "request_id": req["id"],
-        "tenant": req["tenant"],
-        "permission_domain": req["permission_domain"],
-        "model_version": req["model_version"],
-        "data_version": req["data_version"],
-        "decision": None,
-        "layer": None,
-        "saved_input_tokens": 0,
-        "saved_output_tokens": 0,
-        "cache_latency_ms": 0,
-        "blocked_reason": None,
-    }
-
-    if req["temperature"] == 0.0:
-        for entry in RESULT_CACHE:
-            if result_key_match(req, entry):
-                if is_fresh(entry):
-                    trace.update({
-                        "decision": "result_cache_hit",
-                        "layer": "result",
-                        "saved_input_tokens": req["input_tokens"],
-                        "saved_output_tokens": min(req["expected_output_tokens"], entry["answer_tokens"]),
-                        "cache_latency_ms": POLICY["cache_read_ms"]["result"],
-                    })
-                    return trace
-                trace.update({"decision": "stale_result_blocked", "layer": "result", "blocked_reason": "ttl_expired"})
-                return trace
-            if stale_result_candidate(req, entry):
-                trace.update({"decision": "stale_result_blocked", "layer": "result", "blocked_reason": "data_version_mismatch"})
-                return trace
-    else:
-        trace.update({"blocked_reason": "non_deterministic_sampling"})
-
-    for entry in PREFIX_CACHE:
-        if prefix_match(req, entry):
-            if is_fresh(entry):
-                trace.update({
-                    "decision": "prefix_cache_hit",
-                    "layer": "prefix",
-                    "saved_input_tokens": min(req["input_tokens"], entry["cached_tokens"]),
-                    "cache_latency_ms": POLICY["cache_read_ms"]["prefix"],
-                })
-                return trace
-            trace.update({"decision": "stale_prefix_blocked", "layer": "prefix", "blocked_reason": "ttl_expired"})
-            return trace
-
-    best = None
-    for entry in SEMANTIC_CACHE:
-        sim = cosine(req["embedding"], entry["embedding"])
-        if sim >= POLICY["semantic_threshold"]:
-            if req["tenant"] != entry["tenant"] or req["permission_domain"] != entry["permission_domain"]:
-                trace.update({
-                    "decision": "semantic_isolation_blocked",
-                    "layer": "semantic",
-                    "blocked_reason": "tenant_or_permission_mismatch",
-                })
-                return trace
-            if req["data_version"] != entry["data_version"] or not is_fresh(entry):
-                trace.update({"decision": "semantic_stale_blocked", "layer": "semantic", "blocked_reason": "stale_semantic_entry"})
-                return trace
-            if best is None or sim > best[0]:
-                best = (sim, entry)
-    if best is not None and not req["sensitive"]:
-        _, entry = best
-        trace.update({
-            "decision": "semantic_cache_hit",
-            "layer": "semantic",
-            "saved_input_tokens": min(req["input_tokens"], entry["saved_input_tokens"]),
-            "saved_output_tokens": min(req["expected_output_tokens"], entry["saved_output_tokens"]),
-            "cache_latency_ms": POLICY["cache_read_ms"]["semantic"],
-        })
-        return trace
-
-    trace["decision"] = "cache_miss"
-    trace["layer"] = "none"
-    return trace
-
-
-def build_profile_cases():
-    complete = {"name": "complete_cache_case"}
-    complete.update({check: True for check in CHECKS})
-    cases = [complete]
-    bad_names = [
-        "request_cache_profile_missing_bad",
-        "cache_layer_blurred_bad",
-        "key_version_missing_bad",
-        "prompt_prefix_disabled_bad",
-        "kv_lifecycle_leak_bad",
-        "semantic_threshold_missing_bad",
-        "result_cache_random_bad",
-        "tenant_isolation_missing_bad",
-        "ttl_staleness_missing_bad",
-        "eviction_quota_missing_bad",
-        "streaming_policy_missing_bad",
-        "cache_metrics_missing_bad",
-        "savings_model_missing_bad",
-        "cache_governance_gate_missing_bad",
-    ]
-    for bad_name, failed_check in zip(bad_names, CHECKS):
-        case = {"name": bad_name}
-        case.update({check: True for check in CHECKS})
-        case[failed_check] = False
-        cases.append(case)
-    return cases
-
-
-def audit_profiles(cases):
-    metrics = {check: round(sum(1 for case in cases if case.get(check)) / len(cases), 3) for check in CHECKS}
-    failed_cases = [case["name"] for case in cases if not all(case.get(check) for check in CHECKS)]
-    failed_gates = [check for check, value in metrics.items() if value < 1.0]
-    hard_blockers = sum(1 for case in cases if case["name"].endswith("_bad"))
-    gate_pass = min(metrics.values()) >= 0.95 and hard_blockers == 0
-    return metrics, failed_cases, failed_gates, hard_blockers, gate_pass
-
-
-traces = [evaluate_cache(req) for req in REQUESTS]
-decisions = {trace["request_id"]: trace["decision"] for trace in traces}
-layer_hits = {
-    "result": sum(1 for trace in traces if trace["layer"] == "result" and trace["decision"].endswith("hit")),
-    "prefix": sum(1 for trace in traces if trace["layer"] == "prefix" and trace["decision"].endswith("hit")),
-    "semantic": sum(1 for trace in traces if trace["layer"] == "semantic" and trace["decision"].endswith("hit")),
-}
-saved_input = sum(trace["saved_input_tokens"] for trace in traces)
-saved_output = sum(trace["saved_output_tokens"] for trace in traces)
-cache_cost_usd = 0.003
-net_saved_cost = round(saved_cost(saved_input, saved_output) - cache_cost_usd, 4)
-saved_prefill_ms = round(saved_input / POLICY["prefill_tokens_per_second"] * 1000, 1)
-required_trace = {
-    "request_id",
-    "tenant",
-    "permission_domain",
-    "model_version",
-    "data_version",
-    "decision",
-    "layer",
-    "saved_input_tokens",
-    "saved_output_tokens",
-    "cache_latency_ms",
-    "blocked_reason",
-}
-trace_coverage = sum(1 for trace in traces if required_trace.issubset(trace)) / len(traces)
-blocked = [trace["request_id"] for trace in traces if "blocked" in trace["decision"]]
-metrics, failed_cases, failed_gates, hard_blockers, gate_pass = audit_profiles(build_profile_cases())
-
-print("cache_decisions=", decisions)
-print("cache_layer_hits=", layer_hits)
-print("blocked_cache_reuses=", blocked)
-print("saved_tokens=", {"input": saved_input, "output": saved_output})
-print("saved_prefill_ms=", saved_prefill_ms)
-print("net_saved_cost=", net_saved_cost)
-print("cache_trace_coverage=", round(trace_coverage, 3))
-print("metrics=", metrics)
-print("hard_blocker_count=", hard_blockers)
-print("failed_cases=", failed_cases)
-print("failed_gates=", failed_gates)
-print("cache_governance_gate_pass=", gate_pass)
-```
-
-输出示例：
-
-```text
-cache_decisions= {'exact_faq_retry': 'result_cache_hit', 'shared_doc_query': 'prefix_cache_hit', 'semantic_faq': 'semantic_cache_hit', 'private_cross_tenant': 'semantic_isolation_blocked', 'stale_policy': 'stale_result_blocked', 'creative_generation': 'cache_miss'}
-cache_layer_hits= {'result': 1, 'prefix': 1, 'semantic': 1}
-blocked_cache_reuses= ['private_cross_tenant', 'stale_policy']
-saved_tokens= {'input': 1910, 'output': 146}
-saved_prefill_ms= 159.2
-net_saved_cost= 1.4058
-cache_trace_coverage= 1.0
-metrics= {'request_cache_profile': 0.933, 'cache_layer_boundary': 0.933, 'key_version_fingerprint': 0.933, 'prompt_prefix_reuse': 0.933, 'kv_lifecycle_management': 0.933, 'semantic_similarity_guard': 0.933, 'result_cache_determinism': 0.933, 'tenant_permission_isolation': 0.933, 'ttl_staleness_control': 0.933, 'eviction_quota_policy': 0.933, 'streaming_cache_policy': 0.933, 'cache_observability_metrics': 0.933, 'cost_latency_savings': 0.933, 'cache_governance_gate': 0.933}
-hard_blocker_count= 14
-cache_governance_gate_pass= False
-```
-
-这个 demo 的重点不是复刻某个生产缓存系统，而是训练一套面试思维：缓存命中前必须检查模型、版本、tokenizer、参数、租户、权限、安全策略、数据版本和 TTL；语义相似不能绕过权限；随机生成不能随便结果缓存；缓存收益要同时看 token、TTFT、成本和误命中风险。
-
-## 31.21 常见误区
-
-误区一：缓存命中率越高越好。
-
-高命中率不一定等于高收益，还要看节省的 token 和成本。
-
-误区二：语义相似就可以直接返回。
-
-语义相似不代表答案等价，尤其涉及用户、权限、时间和业务状态时。
-
-误区三：KV cache 和结果缓存是一回事。
-
-KV cache 是 runtime 内部 attention 缓存，结果缓存是业务层响应缓存，完全不是同一层东西。
-
-误区四：缓存只是性能问题。
-
-缓存同时是安全、权限、一致性和审计问题。
-
-## 31.22 面试常见追问
-
-问题一：prompt cache 和 KV cache 有什么区别？
-
-可以回答：prompt cache 更关注复用 prompt 前缀处理结果，主要降低 prefill 成本；KV cache 是 attention 中 Key/Value 的缓存，主要用于加速 decode 和上下文复用，通常由 runtime 管理。
-
-问题二：语义缓存有什么风险？
-
-可以回答：语义缓存可能把相似但不等价的问题当成同一问题，导致答非所问；还可能因为权限、用户上下文、知识过期或安全策略不同而错误返回。
-
-问题三：缓存 key 应该包含什么？
-
-可以回答：至少包含模型和版本、prompt hash、参数、tokenizer、租户或权限域、安全策略版本和数据版本，避免跨模型、跨权限或跨版本误命中。
-
-问题四：如何评估缓存收益？
-
-可以回答：不能只看命中率，还要看节省的 input/output tokens、GPU 时间、TTFT、端到端延迟、成本，以及误命中和过期命中风险。
-
-问题五：语义缓存上线前要设置哪些验收条件？
-
-可以回答：至少要设置相似度阈值、任务类型一致、租户和权限域一致、数据版本一致、TTL 未过期、敏感请求禁用或二次校验、误命中率评估、trace 完整和人工复核样本。
-
-问题六：为什么结果缓存通常要求采样参数进入 key？
-
-可以回答：temperature、top_p、max_tokens、stop sequence 等参数会改变输出分布和截断边界。如果 key 不包含这些参数，同一个 prompt 可能错误命中不同生成配置下的结果。
-
-## 31.23 小练习
-
-1. Prompt cache、KV cache、语义缓存和结果缓存分别缓存什么？
-2. 为什么 prompt cache 通常要求模型版本和 tokenizer 一致？
-3. 语义缓存为什么可能误命中？
-4. 结果缓存适合哪些任务？
-5. 缓存 key 为什么要包含租户和权限域？
-6. 缓存如何处理模型版本升级？
-7. 为什么只看 cache hit rate 不够？
-8. 如何为企业知识库问答设计缓存策略？
-9. 写出一个缓存 key schema，要求覆盖模型、参数、租户、权限、安全策略和数据版本。
-10. 设计一个语义缓存误命中评估集，至少包含相似但不等价、跨权限、过期知识和个性化上下文四类样本。
-11. 用公式估算 prefix cache 节省的 prefill token、TTFT 和成本。
-12. 为一个多租户推理平台设计缓存 trace 字段。
-
-## 31.24 本章小结
-
-本章讲了大模型推理平台的缓存体系。
-
-你需要记住：
-
-1. 推理缓存是一组多层机制，不是单个 Redis 缓存。
-2. Prompt cache 主要降低 prefill 成本，KV cache 主要加速 decode 和上下文复用。
-3. 语义缓存能降低相似请求成本，但有误命中风险。
-4. 结果缓存返回最快，但对版本、参数、权限、一致性和随机性要求最严格。
-5. 缓存 key 必须包含模型、版本、参数、权限、安全和数据版本等信息。
-6. 缓存必须同时考虑性能、成本、安全、隔离、一致性和审计。
-7. 缓存验收条件要同时检查请求画像、缓存层边界、key 版本指纹、prefix / KV 生命周期、语义相似阈值、结果缓存确定性、租户隔离、TTL、驱逐、streaming、指标和成本收益。
-
-下一章我们会讲自动扩缩容：QPS、延迟、队列长度和 GPU 利用率。
+下一章讨论自动扩缩容：QPS、延迟、队列长度和 GPU 利用率。

@@ -1,1142 +1,201 @@
 # 第 10 章 Checkpoint 存储、加载、恢复和生命周期管理
 
-上一章讲了存储体系。本章专门讲 checkpoint。
+Checkpoint 用来在训练中断后恢复有意义的进度。它看起来像一组文件，但真正需要管理的是一个分布式程序状态：哪些参数和优化器状态已保存、各 rank 的分片如何对应、数据从哪里继续，以及何时这组文件才算一个完整版本。
 
-Checkpoint 是大模型训练平台里最关键、也最容易被低估的能力之一。它看起来只是“保存一下模型”，但在真实大规模训练中，checkpoint 决定了训练失败后能不能恢复、恢复到哪里、恢复是否正确、存储成本是否可控、实验是否可复现。
+**保存 API 返回成功，不等于作业一定能恢复。** 只有用目标框架加载并检查训练状态，才能证明这个 checkpoint 在对应条件下可用。
 
-先记住一句话：
+本章讲状态捕获、分布式写入、校验、提交、恢复与生命周期。文件系统和对象存储的通用语义见第9章。
 
-> Checkpoint 不是一个模型文件，而是训练状态的可恢复快照；它的价值不在于保存成功，而在于能可靠、快速、正确地恢复。
+## 10.0 范围与资料
 
-## 10.0 本讲范围与资料
+PyTorch Distributed Checkpoint（DCP）提供多 rank 并行保存、加载和部分布局重分片能力；DeepSpeed 通过自己的 checkpoint API 保存分布式训练状态并接收应用传入的 client state。[PyTorch DCP 文档](https://docs.pytorch.org/docs/2.15/distributed.checkpoint.html) [DeepSpeed checkpoint API](https://www.deepspeed.ai/getting-started/)
 
-本章参考资料口径按“大模型训练平台 checkpoint 生命周期的稳定抽象”处理，而不是绑定某个框架、某个对象存储厂商或某套内部平台实现。分布式 checkpoint 部分参考 PyTorch Distributed Checkpoint 对分布式 state_dict 保存、加载和异步保存的抽象；工程接口部分参考 DeepSpeed 对训练 checkpoint 保存、加载和 ZeRO checkpoint 的接口边界；对象存储部分参考 Amazon S3 对强一致读取、对象生命周期和保留策略的通用口径；平台治理部分沿用上一章存储体系的 manifest、checksum、commit、权限、审计和成本分层。
+这些能力会随框架和版本变化。以下示例用于说明系统设计边界，不是所有 checkpoint 库都遵循的统一协议。详细来源与限制见 [book23-checkpoint-lifecycle-2026-12-01.md](../../research/book23-checkpoint-lifecycle-2026-12-01.md)。
 
-需要注意三点：
+## 10.1 三种不同的“Checkpoint”
 
-1. 本章讲训练状态 checkpoint 的保存、加载、恢复、一致性和生命周期，不把下一章容器、镜像、驱动和 CUDA 依赖管理提前展开。
-2. 模型权重 checkpoint、训练状态 checkpoint、发布 artifact 和归档对象不是同一个概念，面试中要先说明用途、状态内容、恢复要求和权限边界。
-3. checkpoint 系统不能只证明“写入成功”，还要证明分片完整、manifest 可解释、commit 语义清楚、恢复演练通过、保留策略可控、成本和权限可审计。
+| 类型 | 保存什么 | 典型用途 | 不能默认做到什么 |
+|---|---|---|---|
+| 模型权重导出 | 模型参数及推理所需配置、tokenizer 等 | 推理、评估、发布、模型 warm start | 不一定能继续原训练状态 |
+| 训练状态 checkpoint | 续训所需的分布式模型状态和应用状态 | 中断恢复、抢占后继续训练 | 不一定能跨框架或跨版本直接加载 |
+| Activation checkpointing | 训练前向/反向中的部分激活不保留，之后重算 | 在显存与计算之间取舍 | 不是写入存储、也不是故障恢复快照 |
 
-## 10.1 为什么 checkpoint 这么重要
+DeepSpeed 的 ZeRO checkpoint 可以通过工具转换/汇总为模型权重供发布使用；这与按原训练状态恢复是不同的读取路径，转换还可能需要额外 CPU 内存。[DeepSpeed 模型 checkpoint 文档](https://deepspeed.readthedocs.io/en/latest/model-checkpointing.html) Activation checkpointing 则是另一种显存优化机制。[DeepSpeed Activation Checkpointing](https://deepspeed.readthedocs.io/en/latest/activation-checkpointing.html)
 
-大模型训练时间长、成本高、故障概率高。
+设计前先明确需要交付的是训练状态、模型权重，还是二者都要。不同用途的内容、访问权限和保留周期并不相同。
 
-一个预训练任务可能运行数天甚至数周，使用成百上千张 GPU。期间可能遇到：
+## 10.2 要恢复哪些状态
 
-1. GPU 故障。
-2. 节点宕机。
-3. 网络 timeout。
-4. 存储异常。
-5. 训练进程 crash。
-6. 驱动或容器问题。
-7. 调度抢占。
-8. 人为停止任务。
+状态清单由训练程序和框架共同决定。一个训练作业可能需要保存：
 
-如果没有 checkpoint，任务失败就要从头开始，成本巨大。
+- **模型状态**：参数、buffer，以及分片和布局 metadata。
+- **优化器状态**：动量、方差、分片参数或 offload 状态。
+- **训练进度**：global step、epoch、gradient accumulation 状态和 scheduler。
+- **数值状态**：混合精度训练中的 scaler 等状态。
+- **随机和数据状态**：各 rank 的 RNG、sampler/shuffle 状态、数据游标或可恢复的样本位置。
+- **运行版本**：模型结构、配置、代码提交、数据集版本、框架和并行策略。
+- **应用自定义状态**：任务进度、额外计数器或训练循环需要的其他状态。
 
-Checkpoint 的作用：
+PyTorch DCP 和 DeepSpeed 都允许框架对象参与状态保存；DeepSpeed 还提供 client state 传递应用自有状态。[PyTorch DCP 教程](https://docs.pytorch.org/tutorials/recipes/distributed_checkpoint_recipe.html) [DeepSpeed checkpoint API](https://www.deepspeed.ai/getting-started/)
 
-1. 故障后恢复训练。
-2. 支持抢占式调度。
-3. 保存重要训练阶段。
-4. 支持模型评估和发布。
-5. 支持实验复现。
-6. 支持回滚。
-7. 支持训练过程分析。
+框架一般无法替应用推断数据游标、外部队列位置或所有随机数生成器的状态。训练代码要明确哪些状态用于“继续训练”，哪些只用于“尽可能复现”。
 
-所以 checkpoint 是训练可靠性的基础。
+一个常见简化是只在完整 optimizer step 后保存，这样不必恢复半个梯度累积周期。若要在 step 中途保存，就必须定义累积梯度、micro-batch 位置和相关随机状态如何捕获与恢复。
 
-## 10.2 Checkpoint 里到底有什么
+## 10.3 分布式写入与分片
 
-很多人以为 checkpoint 只包含模型参数。
+分布式训练中的状态可能分散在多个 rank 上。不同 rank 保存的数据不一定相同，因此不能把“所有训练 checkpoint 都由 rank 0 写一个模型文件”当成默认方案。
 
-真实训练 checkpoint 通常包含：
+- PyTorch DCP 支持多个 rank 并行保存分布式 state dict，并在加载阶段对受支持的状态布局进行重分片；其 checkpoint 通常由多个文件组成。加载时要先建立目标模型/状态布局，让规划器知道目标分片方式。
+- DeepSpeed 的 checkpoint API 会协调分布式训练状态；其官方示例要求所有相关进程调用保存方法，而非只调用 rank 0。
+- 某些框架也能把分布式权重汇总成单个模型导出，但汇总过程的内存和通信需求与训练状态分片保存不同。
 
-1. 模型参数。
-2. 优化器状态。
-3. 学习率 scheduler 状态。
-4. 当前 global step。
-5. epoch 或样本位置。
-6. random seed。
-7. dataloader 状态。
-8. gradient scaler 状态。
-9. 分布式训练状态。
-10. 并行策略 metadata。
-11. tokenizer 和 config 引用。
-12. 训练代码版本。
-13. 数据版本。
-14. 训练参数。
+分片可让多个 rank 并行读写，但也增加了 manifest、对象数、目录/metadata 操作和恢复协调成本。分片布局应由目标存储、训练并行策略、单次 I/O 能力和恢复并发决定，不预设“每 rank 一个文件”或固定 shard 数。
 
-如果只保存模型参数，通常只能用于推理或继续微调，不一定能精确恢复训练。
+## 10.4 同步与异步保存
 
-精确恢复训练需要保存完整训练状态。
+同步保存通常要等待状态捕获和写入完成，因此可能在训练时间线上形成停顿。它的控制流较简单，适合先建立正确的恢复语义。
 
-## 10.3 模型权重 checkpoint 和训练状态 checkpoint
+异步保存把部分工作放到训练更新之外，但仍包含多个阶段：
 
-要区分两类 checkpoint。
+1. **捕获一致状态**：训练状态要对应一个确定的更新边界。
+2. **Staging**：把待写内容复制或整理到不会被后续训练更新改变的缓冲区。
+3. **后台上传**：从 staging 状态序列化并写入目标存储。
+4. **等待完成并提交**：上传和校验完成后，才发布为可恢复 checkpoint。
 
-### 10.3.1 模型权重 checkpoint
+以 PyTorch DCP async_save 为例，它先 staging state dict 再后台保存。默认 staging 会使用 CPU 内存；CPU 内存占用会增加，大模型的设备到主机复制也可能仍影响训练。PyTorch 教程建议管理返回的 future，避免无界排队多个未完成 checkpoint。[PyTorch DCP 异步保存教程](https://docs.pytorch.org/tutorials/recipes/distributed_async_checkpoint_recipe.html)
 
-它主要包含模型参数。
+因此“异步”不等于训练完全无停顿、无额外内存或可以忽略失败。系统要分别记录 staging 完成和上传完成；在快照已安全 staging 前不能覆盖其状态，在上传和校验完成前不能把它标记为可恢复。
 
-用途：
+## 10.5 Manifest、校验与提交
 
-1. 推理部署。
-2. 模型评估。
-3. 下游微调。
-4. 模型发布。
+一个 checkpoint 可能包含多个权重分片和应用状态。Manifest 可以说明这些对象共同组成哪个状态快照，通常需要记录：
 
-它通常不包含完整优化器状态。
+- checkpoint ID 和全局训练步；
+- 状态格式、模型/代码/数据版本；
+- 并行布局和必要的加载 metadata；
+- 所需文件/对象的路径、大小和校验摘要；
+- 保存发起时间、完成状态和使用的框架版本。
 
-### 10.3.2 训练状态 checkpoint
+发布流程可以分成以下状态：
 
-它包含恢复训练需要的完整状态。
+**writing → validating → committed**
 
-用途：
+任一 rank 写入失败、分片缺失或校验不匹配时，应将该版本留在未提交/失败状态，避免恢复系统误选。Committed 表示约定的数据集齐全并通过规定校验，不表示它能被任意框架或任意布局读取。
 
-1. 断点续训。
-2. 故障恢复。
-3. 抢占恢复。
-4. 精确复现实验。
+存储后端会影响 commit 方法。AWS S3 文档说明同一 key 的更新是原子的，但不支持多个 key 的原子更新；因此不能把分布式 checkpoint 的一组对象更新等同于一个文件系统原子 rename。[Amazon S3 一致性模型](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html) 在对象存储上可采用不可变 checkpoint 前缀，再由符合后端语义的 manifest、版本指针或 catalog commit 发布完整版本；在文件系统上也要确认所用 rename/同步语义适合目标部署。
 
-它通常比模型权重 checkpoint 大很多，因为优化器状态可能非常大。
+校验和可以发现内容损坏或传输不完整，但不能证明训练状态本身语义正确。恢复演练仍然必要。
 
-面试中要强调：用于部署的 checkpoint 和用于恢复训练的 checkpoint 不是一回事。
+## 10.6 加载、warm start 与兼容性
 
-## 10.4 为什么 checkpoint 会很大
+恢复流程应先选定一个已提交版本，再核对格式和目标环境：
 
-大模型 checkpoint 大，主要因为：
+1. 读取 checkpoint manifest，确认状态类型和必需分片。
+2. 核对框架、代码、模型结构、配置、数据版本和并行 metadata。
+3. 创建目标模型、optimizer 和目标并行布局。
+4. 按框架 API 读取各 rank 所需的状态并恢复应用自有状态。
+5. 报告缺失键、不匹配状态和转换行为；不要静默忽略训练关键状态。
+6. 进行小规模验证，确认 step、学习率、optimizer 和数据位置符合预期。
 
-1. 参数量大。
-2. 优化器状态大。
-3. 分布式分片多。
-4. 多精度状态并存。
-5. 需要保存 metadata。
+要区分三种操作：
 
-以 Adam 为例，每个参数通常有：
+- **模型 warm start**：只加载兼容的模型权重，明确初始化新的 optimizer、scheduler 和训练进度。
+- **同布局 resume**：按匹配的框架、并行配置和状态格式恢复训练状态。
+- **重分片/弹性 resume**：按明确支持的格式和工具，把保存时的布局重新映射到新的 world size 或并行布局。
 
-1. 参数本身。
-2. 一阶动量。
-3. 二阶动量。
-4. 可能还有 FP32 master weight。
+PyTorch DCP 文档描述了它支持的 load-time reshard；这不等于所有训练状态和框架都能任意改变 GPU 数量恢复。DeepSpeed 的 ZeRO/Universal checkpoint 功能也有自己的版本与布局条件。PyTorch 2.15 DCP 文档还注明保存的 state_dict 不保证跨 PyTorch 版本向后兼容。升级框架时应检查格式支持并做实际加载测试。[PyTorch DCP 文档](https://docs.pytorch.org/docs/2.15/distributed.checkpoint.html) [DeepSpeed checkpoint 文档](https://deepspeed.readthedocs.io/en/latest/model-checkpointing.html)
 
-所以训练状态 checkpoint 可能是模型权重大小的数倍。
+## 10.7 恢复状态不等于逐位复现
 
-这也是为什么 checkpoint 会给存储带来巨大压力。
+保存 RNG、数据游标和训练配置有助于从合适的位置继续，但恢复正确不必然意味着每个后续浮点结果都逐位相同。
 
-## 10.5 Checkpoint 保存频率
+结果还受确定性算子、硬件、软件版本、通信顺序、并行布局和数据加载顺序影响。PyTorch 文档说明，即使要求使用 deterministic algorithms，这个开关本身也不足以保证整个应用可复现。[PyTorch deterministic algorithms 文档](https://docs.pytorch.org/docs/2.15/generated/torch.use_deterministic_algorithms.html)
 
-保存频率是一个 trade-off。
+因此要先明确验证目标：
 
-保存太频繁：
+- 如果目标是继续训练，检查状态完整、训练步和学习率正确，并观察恢复后的训练行为。
+- 如果目标是比较复现实验，固定更多运行条件，并定义可接受的数值偏差和评估指标。
+- 如果要求逐位复现，必须额外约束并验证整个执行栈，不能只靠保存一个 seed。
 
-1. 训练被 I/O 打断。
-2. 存储吞吐压力大。
-3. checkpoint 数量爆炸。
-4. 成本高。
+## 10.8 保存频率、抢占和恢复目标
 
-保存太少：
+保存间隔要结合三个问题决定：
 
-1. 故障后回退太多 step。
-2. 浪费训练算力。
-3. 抢占恢复代价高。
-4. 丢失重要中间版本。
+1. 一次 checkpoint 的状态捕获、staging 和存储耗时是多少？
+2. 发生故障或抢占时，最多能接受丢失多少已完成训练进度？
+3. 保存带来的 I/O、CPU/GPU copy 和存储成本会不会影响作业吞吐？
 
-选择保存频率时要考虑：
+保存更频繁通常减少中断后的重算量，但会增加写入和管理负担；保存较少则降低保存扰动，却增加可能丢失的工作。故障率、作业时长、恢复目标和存储服务都不同，不存在通用最优间隔公式。
 
-1. 训练任务规模。
-2. 平均故障间隔。
-3. checkpoint 保存耗时。
-4. 存储成本。
-5. 可接受的恢复点目标。
-6. 评估和发布需求。
+对可抢占作业，调度系统如果提供终止通知和宽限时间，平台要把完成 staging、后台写入、校验和 commit 所需时间考虑在内。若通知时间不足以完成新 checkpoint，系统仍应保留上一份已提交版本。通知机制和终止时限取决于具体调度环境。
 
-可以用一个简单问题判断：如果现在任务失败，最多能接受损失多少训练时间？
+## 10.9 保留策略、成本与监控
 
-## 10.6 同步 checkpoint 和异步 checkpoint
+保留策略需要按用途区分：
 
-### 10.6.1 同步 checkpoint
+- 最近的训练状态版本用于恢复；
+- 里程碑版本用于分析或回退；
+- 最佳评估版本和最终发布权重用于模型交付；
+- 未完成的临时写入需要清理，但不能与最近的已提交版本混淆；
+- 完成训练后是否保留优化器状态，取决于后续是否还需要续训或审计。
 
-同步 checkpoint 是训练暂停，等待 checkpoint 写完，再继续训练。
+保留数量和时间应由训练团队、数据治理和成本规则决定，不能用一个固定 N 或固定天数覆盖所有任务。清理程序要知道当前恢复指针、版本依赖和提交状态，删除前确保目标不是唯一可恢复版本。
 
-优点：
+建议观测：
 
-1. 实现简单。
-2. 一致性容易保证。
-3. 恢复逻辑清楚。
+- 最近一次已提交 checkpoint 的时间和对应训练步；
+- 状态捕获、staging、上传、校验、加载和完整恢复耗时；
+- 保存失败、加载失败、重试和部分分片数量；
+- 正在进行的异步保存数、临时数据增长和存储请求/错误；
+- 不同模型、团队和运行的存储占用与保留情况；
+- 定期恢复演练的成功率、目标布局和框架版本。
 
-缺点：
+最重要的恢复指标不是文件有多少，而是最近一个已提交版本是否能在计划使用的框架和并行布局中加载，并在目标时间内回到有效训练。
 
-1. 训练会被阻塞。
-2. 大模型保存耗时长。
-3. GPU 可能等待 I/O。
-4. 周期性 step time 尖刺明显。
+## 10.10 故障案例：写入成功但无法恢复
 
-### 10.6.2 异步 checkpoint
+假设训练日志显示 checkpoint save API 返回成功，但任务重启后加载报错。排查时把“保存”拆为几个可观察阶段：
 
-异步 checkpoint 是训练继续跑，后台线程或独立进程负责写 checkpoint。
+| 阶段 | 检查证据 | 可能发现 |
+|---|---|---|
+| rank 状态捕获 | rank 日志、step 和并行组 | 某个参与 rank 未参与或状态不完整 |
+| shard 写入 | Manifest 中的对象清单、存储日志、对象大小 | 分片缺失、上传失败或前缀混用 |
+| 校验与提交 | checksum、manifest 和 commit metadata | 提交早于校验，或 manifest 指向旧 shard |
+| 框架加载 | 框架版本、模型键、optimizer 与并行布局 | 格式版本或 layout 不兼容 |
+| 继续训练 | step、scheduler、数据游标和 optimizer 状态 | 只恢复了模型权重，训练循环状态未恢复 |
 
-优点：
+每个假设都用下一项证据验证。遇到缺片时不要静默跳过并继续训练；如需从模型权重 warm start，应明确重置哪些状态，并创建新的训练实验记录。
 
-1. 减少训练阻塞。
-2. 提高 GPU 利用率。
-3. 降低 step time 尖刺。
+## 10.11 面试回答、常见误区与练习
 
-缺点：
+回答“如何设计大模型训练 checkpoint 系统”时，可以按六步组织：
 
-1. 实现复杂。
-2. 要处理内存占用。
-3. 要保证写入一致性。
-4. 失败状态更复杂。
-5. 可能和训练争抢 I/O 或内存带宽。
+1. 先区分模型权重交付和完整训练恢复；
+2. 定义要保存的分布式与应用状态；
+3. 说明各 rank 如何协同生成 shard 和 manifest；
+4. 解释快照、校验、后端适配的 commit 协议；
+5. 说明恢复兼容矩阵、reshard 边界和实际演练；
+6. 根据允许丢失进度、保存开销、抢占和成本设定频率与保留策略。
 
-异步 checkpoint 不是简单开线程写文件，而是一个一致性和资源隔离问题。
+常见误区：
 
-## 10.7 分片 checkpoint
+- **“Checkpoint 就是模型权重。”** 训练恢复还可能需要 optimizer、scheduler、数据位置和自定义运行状态。
+- **“只让 rank 0 保存更安全。”** 分片状态需要按框架 API 协同保存；DeepSpeed 明确要求所有相关进程参与。
+- **“异步保存没有训练开销。”** staging、设备到主机复制、CPU 内存和后台 I/O 仍会消耗资源。
+- **“写入完成就能恢复。”** 还要确认分片、manifest、校验、提交状态和加载兼容性。
+- **“保存 seed 就能逐位复现。”** 整个算子、硬件和执行顺序也要满足确定性条件。
+- **“更换 GPU 数量总能恢复。”** 只有特定框架、checkpoint 格式和并行布局支持重分片时才可行。
+- **“对象存储 rename 可以原子发布整个目录。”** 后端接口不同；S3 不提供跨多个 key 的原子更新。
 
-大模型通常不能让一个 rank 写一个巨大文件。
+练习：
 
-分片 checkpoint 会把状态拆成多个 shard。
+1. 设计一个最小训练状态 manifest，列出恢复所需的状态格式、框架版本、并行布局、训练步、数据版本和分片校验信息。
+2. 画出同步保存与 DCP 异步保存的捕获、staging、上传和提交阶段，标出何时训练可以安全修改参数。
+3. 分析一份只包含模型权重的文件能支持哪些操作，哪些训练状态需要重新初始化。
+4. 为一次 GPU 数量变化后的恢复设计兼容性检查清单，并区分文件可读取与训练语义正确。
+5. 设计一项定期恢复演练，验证恢复后的 step、scheduler、optimizer 和数据位置，并说明如何处理浮点轨迹差异。
 
-常见分片方式：
+## 10.12 本章小结
 
-1. 按 rank 分片。
-2. 按 layer 分片。
-3. 按参数 shard 分片。
-4. 按 optimizer state 分片。
-5. 按 tensor parallel / data parallel 维度分片。
-
-分片 checkpoint 的好处：
-
-1. 单文件更小。
-2. 多 rank 并行写入。
-3. 恢复时可以并行读取。
-4. 更适合分布式训练状态。
-
-挑战：
-
-1. metadata 更复杂。
-2. 需要保证所有 shard 完整。
-3. rank 数变化时恢复更复杂。
-4. 文件数量多可能造成 metadata 压力。
-
-因此分片 checkpoint 必须配套 manifest。
-
-## 10.8 Manifest 和 metadata
-
-Manifest 是 checkpoint 的目录和说明书。
-
-它应该记录：
-
-1. checkpoint_id。
-2. global_step。
-3. created_at。
-4. model_version。
-5. training_config。
-6. data_version。
-7. parallelism_config。
-8. shard 列表。
-9. 每个 shard 的大小。
-10. checksum。
-11. 保存状态。
-12. 是否可恢复。
-
-示例：
-
-```json
-{
-  "checkpoint_id": "ckpt_00012000",
-  "global_step": 12000,
-  "status": "committed",
-  "parallelism": {
-    "tensor_parallel": 8,
-    "pipeline_parallel": 4,
-    "data_parallel": 16
-  },
-  "shards": [
-    {
-      "name": "rank_000_state.pt",
-      "size_bytes": 10737418240,
-      "checksum": "sha256:..."
-    }
-  ]
-}
-```
-
-没有 manifest，恢复系统就不知道哪些文件属于同一个一致版本。
-
-## 10.9 Commit 语义
-
-Checkpoint 写入必须避免“半成品被当成可用版本”。
-
-常见做法：
-
-1. 写入临时目录。
-2. 所有 shard 写完。
-3. 校验 checksum。
-4. 写 manifest。
-5. 原子标记 committed。
-6. 清理旧临时文件。
-
-简化流程：
-
-```text
-writing -> validating -> committed
-                  -> failed
-```
-
-恢复时只允许读取 committed checkpoint。
-
-如果读取 writing 状态的 checkpoint，很容易恢复失败或训练状态不一致。
-
-## 10.10 Checkpoint 加载
-
-加载 checkpoint 不是简单读文件。
-
-需要做：
-
-1. 找到目标 checkpoint。
-2. 检查 manifest。
-3. 校验 shard 完整性。
-4. 加载模型参数。
-5. 加载优化器状态。
-6. 加载 scheduler 状态。
-7. 恢复 random seed。
-8. 恢复 dataloader 位置。
-9. 恢复分布式状态。
-10. 验证配置兼容性。
-
-常见加载失败原因：
-
-1. shard 缺失。
-2. checksum 不匹配。
-3. 模型结构变化。
-4. 并行策略变化。
-5. 优化器配置变化。
-6. 代码版本不兼容。
-7. tokenizer 或 config 不匹配。
-
-所以 checkpoint 加载需要严格校验，不应该静默忽略错误。
-
-## 10.11 恢复训练的一致性
-
-恢复训练要回答一个问题：恢复后是否和没中断时尽可能一致？
-
-影响一致性的因素：
-
-1. 模型参数。
-2. 优化器状态。
-3. scheduler 状态。
-4. random seed。
-5. dataloader 顺序。
-6. gradient scaler。
-7. 分布式 rank 映射。
-8. dropout 随机性。
-9. 数据 shuffle 状态。
-10. 代码和依赖版本。
-
-如果只恢复模型参数，不恢复 optimizer 和 scheduler，训练曲线可能发生变化。
-
-如果不恢复 dataloader 状态，可能重复或跳过数据。
-
-如果不恢复 random seed，严格复现会失败。
-
-## 10.12 Rank 数变化和弹性恢复
-
-有时恢复训练时 GPU 数量可能变化。
-
-例如原来 128 卡训练，恢复时只有 64 卡。
-
-这会带来问题：
-
-1. checkpoint shard 和 rank 数绑定。
-2. tensor parallel 维度可能不兼容。
-3. pipeline stage 划分可能变化。
-4. optimizer state 需要重新分片。
-5. global batch size 可能变化。
-
-弹性恢复需要支持 checkpoint resharding。
-
-Resharding 是把原有 checkpoint 分片重新组织成新的并行布局。
-
-这很有价值，但实现复杂。
-
-面试里可以说：基础版本先要求相同并行配置恢复；高级版本支持 resharding 和弹性训练。
-
-## 10.13 Checkpoint 与抢占式调度
-
-抢占式调度可以提高集群利用率。
-
-低优先级训练任务使用空闲 GPU，高优先级任务来了以后被抢占。
-
-要支持抢占，必须有可靠 checkpoint。
-
-抢占前最好：
-
-1. 给任务发送 preemption notice。
-2. 任务保存 checkpoint。
-3. 标记任务可恢复。
-4. 释放资源。
-5. 后续重新排队恢复。
-
-如果没有 checkpoint，抢占会浪费大量训练进度。
-
-所以 checkpoint 是弹性调度和资源利用率优化的基础能力。
-
-## 10.14 Checkpoint 生命周期管理
-
-Checkpoint 不能无限保留。
-
-生命周期管理要回答：
-
-1. 保存哪些 checkpoint？
-2. 保留多久？
-3. 哪些是关键 checkpoint？
-4. 哪些可以删除？
-5. 哪些要归档到低成本存储？
-6. 删除前是否需要审批？
-
-常见策略：
-
-1. 保留最近 N 个 checkpoint。
-2. 每隔固定步数保留一个里程碑版本。
-3. 最优 eval 分数 checkpoint 永久保留或长期保留。
-4. 最终发布模型保留。
-5. 失败或临时 checkpoint 定期清理。
-6. 冷 checkpoint 迁移到低成本存储。
-
-一个例子：
-
-```text
-最近 5 个 checkpoint：保留在高性能存储。
-每 10k step checkpoint：保留 30 天。
-最佳 eval checkpoint：长期保留。
-发布版本：长期保留并加权限保护。
-临时失败 checkpoint：7 天后删除。
-```
-
-## 10.15 Checkpoint 成本治理
-
-Checkpoint 成本容易失控。
-
-原因：
-
-1. 单个 checkpoint 很大。
-2. 保存频率高。
-3. 多个实验并行。
-4. 优化器状态巨大。
-5. 没有删除策略。
-6. 多份重复保存。
-7. 日志和 artifact 一起膨胀。
-
-成本治理方法：
-
-1. 设置默认保留策略。
-2. 区分训练恢复 checkpoint 和发布权重。
-3. 冷热分层存储。
-4. 压缩或去重。
-5. 定期生成成本报告。
-6. 按团队或项目归因。
-7. 对超预算实验告警。
-
-成本治理不是只删文件，而是建立可解释的保留规则。
-
-## 10.16 Checkpoint 监控指标
-
-训练平台应该监控 checkpoint。
-
-关键指标：
-
-1. save_duration。
-2. load_duration。
-3. checkpoint_size。
-4. checkpoint_frequency。
-5. save_failure_rate。
-6. load_failure_rate。
-7. committed_checkpoint_count。
-8. temporary_checkpoint_count。
-9. storage_write_throughput。
-10. storage_read_throughput。
-11. restore_success_rate。
-12. time_since_last_checkpoint。
-
-告警场景：
-
-1. 长时间没有成功 checkpoint。
-2. checkpoint 保存时间突然变长。
-3. checkpoint 失败率上升。
-4. 存储空间接近上限。
-5. 恢复失败。
-6. 临时 checkpoint 堆积。
-
-如果训练任务已经跑了 12 小时但没有成功 checkpoint，这是严重风险。
-
-## 10.17 常见故障和排查
-
-### 10.17.1 Checkpoint 保存很慢
-
-可能原因：
-
-1. checkpoint 太大。
-2. 所有 rank 同时写。
-3. 存储吞吐不足。
-4. 小文件太多。
-5. metadata 服务瓶颈。
-6. 网络到存储路径拥塞。
-7. 同一时间多个任务保存。
-
-排查：
-
-1. 看保存耗时分布。
-2. 看每个 shard 大小。
-3. 看存储吞吐。
-4. 看 metadata 延迟。
-5. 看网络吞吐。
-6. 看是否周期性和其他任务冲突。
-
-### 10.17.2 Checkpoint 恢复失败
-
-可能原因：
-
-1. shard 缺失。
-2. manifest 不完整。
-3. checksum 不匹配。
-4. 代码版本变化。
-5. 并行配置变化。
-6. optimizer 状态不兼容。
-7. tokenizer / config 不匹配。
-
-排查：
-
-1. 只读取 committed checkpoint。
-2. 校验 manifest。
-3. 校验 checksum。
-4. 检查版本兼容性。
-5. 在小规模环境做恢复测试。
-
-### 10.17.3 恢复后 loss 异常
-
-可能原因：
-
-1. optimizer 状态没恢复。
-2. scheduler 状态没恢复。
-3. random seed 没恢复。
-4. dataloader 状态错。
-5. mixed precision scaler 状态丢失。
-6. 数据重复或跳过。
-7. 代码逻辑变化。
-
-排查：
-
-1. 比较恢复前后 loss。
-2. 检查 global step。
-3. 检查学习率。
-4. 检查数据位置。
-5. 检查 optimizer state。
-6. 用短任务做中断恢复测试。
-
-## 10.18 Checkpoint 恢复测试
-
-很多团队只测试保存，不测试恢复。
-
-这是危险的。
-
-平台应该定期做恢复测试：
-
-1. 启动一个训练任务。
-2. 训练若干 step。
-3. 保存 checkpoint。
-4. 模拟中断。
-5. 从 checkpoint 恢复。
-6. 对比 loss、step、学习率和数据位置。
-7. 验证继续训练正常。
-
-高级测试还可以包括：
-
-1. rank 故障恢复。
-2. 节点故障恢复。
-3. checkpoint shard 缺失测试。
-4. 并行策略变化恢复。
-5. 存储短暂失败恢复。
-
-Checkpoint 能不能用，必须通过恢复测试证明。
-
-## 10.19 Checkpoint 生命周期审计指标与最小 demo
-
-可以把 checkpoint 生命周期从“保存文件”写成一组可审计对象。
-
-一个训练状态 checkpoint 样本可以抽象为：
-
-```math
-c_i=(m_i,o_i,p_i,s_i,w_i,d_i,r_i,a_i,v_i,k_i,l_i,g_i,z_i)
-```
-
-其中，`m_i` 是 manifest，`o_i` 是训练状态对象，`p_i` 是并行配置，`s_i` 是 shard 布局，`w_i` 是写入路径，`d_i` 是校验摘要，`r_i` 是恢复测试，`a_i` 是异步保存策略，`v_i` 是版本和血缘，`k_i` 是保留与成本策略，`l_i` 是权限和审计日志，`g_i` 是监控与 SLO，`z_i` 是最终验收结果。
-
-分片大小可以先用：
-
-```math
-S_{\mathrm{shard}}=\frac{S_{\mathrm{ckpt}}}{N_{\mathrm{shard}}}
-```
-
-其中，`S_ckpt` 是总 checkpoint 大小，`N_shard` 是 shard 数。真实系统还要考虑 tensor 大小、rank 映射、对象存储请求数、metadata 压力和恢复并发度。
-
-保存耗时可以拆成：
-
-```math
-T_{\mathrm{save}}=\frac{S_{\mathrm{ckpt}}}{\eta_w B_{\mathrm{write}}}+T_{\mathrm{sync}}+T_{\mathrm{meta}}+T_{\mathrm{commit}}
-```
-
-其中，`B_write` 是写入带宽，`\eta_w` 是有效带宽系数，`T_sync` 是冻结或拷贝一致快照的时间，`T_meta` 是 manifest / metadata 写入开销，`T_commit` 是 checksum 校验和 committed 标记开销。
-
-如果使用异步 checkpoint，训练可见阻塞不是总写入时间，而更接近：
-
-```math
-T_{\mathrm{visible}}=\max(0,T_{\mathrm{save}}(1-\gamma_{\mathrm{overlap}}))
-```
-
-其中，`\gamma_overlap` 是写入与训练重叠比例。这个比例不能只靠理论估计，必须从 step time 尖刺、I/O 争抢和后台队列积压中实测。
-
-恢复耗时可以写成：
-
-```math
-T_{\mathrm{restore}}=\frac{S_{\mathrm{ckpt}}}{\eta_r B_{\mathrm{read}}}+T_{\mathrm{validate}}+T_{\mathrm{rebuild}}+T_{\mathrm{requeue}}
-```
-
-其中，`B_read` 是读取带宽，`\eta_r` 是有效读取系数，`T_validate` 是 checksum / manifest 校验时间，`T_rebuild` 是重建并行状态或 reshard 的时间，`T_requeue` 是重新排队、拉起容器和恢复训练进程的时间。
-
-保存间隔决定最大丢失进度：
-
-```math
-W_{\mathrm{lost}}\le I_{\mathrm{ckpt}}
-```
-
-其中，`I_ckpt` 是两次成功 checkpoint 之间的时间间隔。抢占式训练、长周期预训练和不稳定集群要把 `I_ckpt` 作为平台 SLO，而不是只看“平均每天保存几次”。
-
-生命周期成本可以写成：
-
-```math
-K_{\mathrm{ckpt}}=\sum_{a=1}^{A} S_a P_a T_a+K_{\mathrm{request}}+K_{\mathrm{egress}}+K_{\mathrm{ops}}
-```
-
-其中，`S_a` 是第 `a` 类 checkpoint 的容量，`P_a` 是对应存储层级单价，`T_a` 是保留时长，`K_request` 是对象请求成本，`K_egress` 是跨区或出站成本，`K_ops` 是校验、复制、扫描、人工审批和运维成本。
-
-最后，可以把 checkpoint 生命周期验收条件写成：
-
-```math
-G_{\mathrm{ckpt}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land T_{\mathrm{restore}}\le \tau_{\mathrm{restore}} \land W_{\mathrm{lost}}\le \omega \land P_0=0\right]
-```
-
-其中，`C_j` 是第 `j` 个 checkpoint 审计指标覆盖率，`\tau_j` 是覆盖率阈值，`\tau_restore` 是恢复 SLO，`\omega` 是最大可接受丢失进度，`P_0` 是 P0 级风险数量。
-
-下面这个 0 依赖 demo 演示如何把 checkpoint 生命周期写成审计规则。它故意构造 1 个完整样本和 16 个坏样本，让每个关键维度各失败一次。
-
-```python
-import copy
-
-
-METRICS = [
-    "checkpoint_object_completeness",
-    "shard_layout_fit",
-    "async_save_overlap",
-    "write_bandwidth_fit",
-    "metadata_commit_integrity",
-    "checksum_manifest_validation",
-    "restore_replay_readiness",
-    "dataloader_rng_state_capture",
-    "distributed_rank_state_capture",
-    "retention_policy_fit",
-    "lifecycle_cost_governance",
-    "cross_region_replication_fit",
-    "security_access_control",
-    "resume_slo_tracking",
-    "failure_drill_coverage",
-    "checkpoint_lifecycle_gate",
-]
-
-
-def shard_size_gib(total_gib, shard_count):
-    return total_gib / shard_count
-
-
-def transfer_time_s(gib, bandwidth_gib_s, efficiency):
-    return gib / (bandwidth_gib_s * efficiency)
-
-
-def save_time_s(size_gib, bandwidth_gib_s, efficiency, sync_s, metadata_s, commit_s):
-    return transfer_time_s(size_gib, bandwidth_gib_s, efficiency) + sync_s + metadata_s + commit_s
-
-
-def visible_save_overhead_s(total_save_s, overlap_ratio):
-    return max(0.0, total_save_s * (1.0 - overlap_ratio))
-
-
-def restore_time_s(size_gib, bandwidth_gib_s, efficiency, validate_s, rebuild_s, requeue_s):
-    return transfer_time_s(size_gib, bandwidth_gib_s, efficiency) + validate_s + rebuild_s + requeue_s
-
-
-def monthly_checkpoint_cost_usd(hot_tib, cold_tib, hot_per_tib, cold_per_tib, request_cost):
-    return hot_tib * hot_per_tib + cold_tib * cold_per_tib + request_cost
-
-
-def build_checkpoint_cases():
-    complete = {
-        "name": "complete",
-        "object": {
-            "type": "training_state",
-            "model_state": True,
-            "optimizer_state": True,
-            "scheduler_state": True,
-            "global_step": True,
-            "scaler_state": True,
-            "code_data_version": True,
-        },
-        "shard_layout": {
-            "total_gib": 3200,
-            "expected_shards": 64,
-            "actual_shards": 64,
-            "manifest_shards": 64,
-            "max_shard_gib": 64,
-            "parallelism_match": True,
-        },
-        "async_save": {
-            "mode": "async",
-            "snapshot_frozen": True,
-            "overlap_ratio": 0.82,
-            "io_isolated": True,
-            "pending_limit": 2,
-        },
-        "write_path": {
-            "write_gib_s": 80,
-            "efficiency": 0.75,
-            "sync_s": 5,
-            "metadata_s": 20,
-            "commit_s": 5,
-            "save_slo_s": 120,
-            "measured": True,
-        },
-        "metadata": {
-            "manifest": True,
-            "atomic_commit": True,
-            "status": "committed",
-            "temp_prefix": True,
-        },
-        "checksum": {
-            "all_shards": True,
-            "algorithm": "sha256",
-            "validate_on_load": True,
-        },
-        "restore": {
-            "restore_tested": True,
-            "read_gib_s": 100,
-            "efficiency": 0.75,
-            "validate_s": 20,
-            "rebuild_s": 10,
-            "requeue_s": 20,
-            "restore_slo_s": 120,
-        },
-        "rng_state": {
-            "python": True,
-            "numpy": True,
-            "torch": True,
-            "cuda": True,
-            "sampler": True,
-        },
-        "rank_state": {
-            "tensor_parallel": True,
-            "pipeline_parallel": True,
-            "data_parallel": True,
-            "zero_partition": True,
-            "grad_accum_step": True,
-        },
-        "retention": {
-            "recent_n": 5,
-            "milestone_days": 30,
-            "best_eval_keep": True,
-            "release_keep": True,
-            "temp_failed_days": 7,
-            "keep_all": False,
-        },
-        "cost": {
-            "hot_tib": 120,
-            "cold_tib": 480,
-            "hot_per_tib": 23,
-            "cold_per_tib": 4,
-            "request_cost": 320,
-            "monthly_budget_usd": 6000,
-            "archive_cold": True,
-            "budget_owner": True,
-        },
-        "replication": {
-            "object_store": True,
-            "cross_region_release": True,
-            "restore_copy_tested": True,
-        },
-        "security": {
-            "iam": True,
-            "encryption": True,
-            "audit_log": True,
-            "tenant_isolation": True,
-        },
-        "slo": {
-            "tracked": True,
-            "save_p95_s": 90,
-            "save_slo_s": 120,
-            "restore_p95_s": 100,
-            "restore_slo_s": 120,
-            "time_since_last_ckpt_min": 12,
-            "max_interval_min": 15,
-        },
-        "drill": {
-            "automated": True,
-            "restore_test_age_days": 7,
-            "failure_modes": 4,
-        },
-        "gate": {"enabled": True},
-    }
-
-    def bad_case(name, mutator):
-        case = copy.deepcopy(complete)
-        case["name"] = name
-        mutator(case)
-        return case
-
-    bad_cases = [
-        bad_case("weights_only_checkpoint_bad", lambda c: c["object"].update({"type": "model_weights", "optimizer_state": False})),
-        bad_case("single_huge_file_bad", lambda c: c["shard_layout"].update({"actual_shards": 1, "manifest_shards": 1})),
-        bad_case("blocking_save_bad", lambda c: c["async_save"].update({"mode": "sync", "overlap_ratio": 0.0})),
-        bad_case("write_bandwidth_unknown_bad", lambda c: c["write_path"].update({"measured": False})),
-        bad_case("metadata_marked_before_commit_bad", lambda c: c["metadata"].update({"atomic_commit": False})),
-        bad_case("checksum_missing_bad", lambda c: c["checksum"].update({"all_shards": False})),
-        bad_case("restore_never_tested_bad", lambda c: c["restore"].update({"restore_tested": False})),
-        bad_case("rng_state_missing_bad", lambda c: c["rng_state"].update({"torch": False})),
-        bad_case("rank_state_missing_bad", lambda c: c["rank_state"].update({"zero_partition": False})),
-        bad_case("keep_everything_forever_bad", lambda c: c["retention"].update({"keep_all": True, "temp_failed_days": 365})),
-        bad_case("cold_archive_never_used_bad", lambda c: c["cost"].update({"archive_cold": False})),
-        bad_case("no_replication_bad", lambda c: c["replication"].update({"cross_region_release": False})),
-        bad_case("open_bucket_bad", lambda c: c["security"].update({"iam": False})),
-        bad_case("resume_slo_missing_bad", lambda c: c["slo"].update({"tracked": False})),
-        bad_case("failure_drill_missing_bad", lambda c: c["drill"].update({"automated": False})),
-        bad_case("checkpoint_gate_missing_bad", lambda c: c["gate"].update({"enabled": False})),
-    ]
-    return [complete] + bad_cases
-
-
-def check_object(case):
-    obj = case["object"]
-    required = ["model_state", "optimizer_state", "scheduler_state", "global_step", "scaler_state", "code_data_version"]
-    return obj["type"] == "training_state" and all(obj[k] for k in required)
-
-
-def check_shard_layout(case):
-    layout = case["shard_layout"]
-    expected = layout["expected_shards"]
-    shard_gib = shard_size_gib(layout["total_gib"], max(layout["actual_shards"], 1))
-    return (
-        layout["actual_shards"] == expected
-        and layout["manifest_shards"] == expected
-        and shard_gib <= layout["max_shard_gib"]
-        and layout["parallelism_match"]
-    )
-
-
-def check_async(case):
-    async_save = case["async_save"]
-    return (
-        async_save["mode"] == "async"
-        and async_save["snapshot_frozen"]
-        and async_save["overlap_ratio"] >= 0.7
-        and async_save["io_isolated"]
-        and async_save["pending_limit"] <= 2
-    )
-
-
-def check_write(case):
-    path = case["write_path"]
-    total_s = save_time_s(
-        case["shard_layout"]["total_gib"],
-        path["write_gib_s"],
-        path["efficiency"],
-        path["sync_s"],
-        path["metadata_s"],
-        path["commit_s"],
-    )
-    return path["measured"] and total_s <= path["save_slo_s"]
-
-
-def check_metadata(case):
-    meta = case["metadata"]
-    return meta["manifest"] and meta["atomic_commit"] and meta["status"] == "committed" and meta["temp_prefix"]
-
-
-def check_checksum(case):
-    checksum = case["checksum"]
-    return checksum["all_shards"] and checksum["algorithm"] == "sha256" and checksum["validate_on_load"]
-
-
-def check_restore(case):
-    restore = case["restore"]
-    total_s = restore_time_s(
-        case["shard_layout"]["total_gib"],
-        restore["read_gib_s"],
-        restore["efficiency"],
-        restore["validate_s"],
-        restore["rebuild_s"],
-        restore["requeue_s"],
-    )
-    return restore["restore_tested"] and total_s <= restore["restore_slo_s"]
-
-
-def check_rng(case):
-    return all(case["rng_state"].values())
-
-
-def check_rank_state(case):
-    return all(case["rank_state"].values())
-
-
-def check_retention(case):
-    retention = case["retention"]
-    return (
-        retention["recent_n"] >= 3
-        and retention["milestone_days"] >= 7
-        and retention["best_eval_keep"]
-        and retention["release_keep"]
-        and 0 < retention["temp_failed_days"] <= 14
-        and not retention["keep_all"]
-    )
-
-
-def check_cost(case):
-    cost = case["cost"]
-    monthly = monthly_checkpoint_cost_usd(
-        cost["hot_tib"],
-        cost["cold_tib"],
-        cost["hot_per_tib"],
-        cost["cold_per_tib"],
-        cost["request_cost"],
-    )
-    return cost["archive_cold"] and cost["budget_owner"] and monthly <= cost["monthly_budget_usd"]
-
-
-def check_replication(case):
-    repl = case["replication"]
-    return repl["object_store"] and repl["cross_region_release"] and repl["restore_copy_tested"]
-
-
-def check_security(case):
-    return all(case["security"].values())
-
-
-def check_slo(case):
-    slo = case["slo"]
-    return (
-        slo["tracked"]
-        and slo["save_p95_s"] <= slo["save_slo_s"]
-        and slo["restore_p95_s"] <= slo["restore_slo_s"]
-        and slo["time_since_last_ckpt_min"] <= slo["max_interval_min"]
-    )
-
-
-def check_drill(case):
-    drill = case["drill"]
-    return drill["automated"] and drill["restore_test_age_days"] <= 14 and drill["failure_modes"] >= 3
-
-
-def check_gate(case):
-    return case["gate"]["enabled"]
-
-
-CHECKS = {
-    "checkpoint_object_completeness": check_object,
-    "shard_layout_fit": check_shard_layout,
-    "async_save_overlap": check_async,
-    "write_bandwidth_fit": check_write,
-    "metadata_commit_integrity": check_metadata,
-    "checksum_manifest_validation": check_checksum,
-    "restore_replay_readiness": check_restore,
-    "dataloader_rng_state_capture": check_rng,
-    "distributed_rank_state_capture": check_rank_state,
-    "retention_policy_fit": check_retention,
-    "lifecycle_cost_governance": check_cost,
-    "cross_region_replication_fit": check_replication,
-    "security_access_control": check_security,
-    "resume_slo_tracking": check_slo,
-    "failure_drill_coverage": check_drill,
-    "checkpoint_lifecycle_gate": check_gate,
-}
-
-
-def audit_checkpoint_lifecycle(cases):
-    case_failures = {}
-    for case in cases:
-        failures = [name for name, check in CHECKS.items() if not check(case)]
-        case_failures[case["name"]] = failures
-
-    metrics = {}
-    for name, check in CHECKS.items():
-        metrics[name] = round(sum(int(check(case)) for case in cases) / len(cases), 3)
-
-    failed_cases = [name for name, failures in case_failures.items() if failures]
-    return {
-        "metrics": metrics,
-        "hard_blocker_count": len(failed_cases),
-        "failed_cases": failed_cases,
-        "checkpoint_gate_pass": not failed_cases and min(metrics.values()) >= 0.95,
-    }
-
-
-cases = build_checkpoint_cases()
-case_by_name = {case["name"]: case for case in cases}
-complete = case_by_name["complete"]
-write_path = complete["write_path"]
-restore_path = complete["restore"]
-total_save_s = save_time_s(
-    complete["shard_layout"]["total_gib"],
-    write_path["write_gib_s"],
-    write_path["efficiency"],
-    write_path["sync_s"],
-    write_path["metadata_s"],
-    write_path["commit_s"],
-)
-checkpoint_examples = {
-    "shard_size_gib": round(shard_size_gib(3200, 64), 1),
-    "save_3200gib_s": round(total_save_s, 1),
-    "async_visible_overhead_s": round(visible_save_overhead_s(total_save_s, complete["async_save"]["overlap_ratio"]), 1),
-    "restore_3200gib_s": round(restore_time_s(3200, restore_path["read_gib_s"], restore_path["efficiency"], 20, 10, 20), 1),
-    "max_lost_work_min": complete["slo"]["max_interval_min"],
-    "monthly_retention_cost_usd": monthly_checkpoint_cost_usd(120, 480, 23, 4, 320),
-}
-
-smoke = {
-    "complete_case_passes": all(check(complete) for check in CHECKS.values()),
-    "caught_weights_only": not check_object(case_by_name["weights_only_checkpoint_bad"]),
-    "caught_single_shard": not check_shard_layout(case_by_name["single_huge_file_bad"]),
-    "caught_commit_gap": not check_metadata(case_by_name["metadata_marked_before_commit_bad"]),
-    "caught_restore_gap": not check_restore(case_by_name["restore_never_tested_bad"]),
-    "caught_cost_gap": not check_cost(case_by_name["cold_archive_never_used_bad"]),
-}
-
-audit = audit_checkpoint_lifecycle(cases)
-print(f"checkpoint_examples={checkpoint_examples}")
-print(f"smoke={smoke}")
-print(f"metrics={audit['metrics']}")
-print(f"hard_blocker_count={audit['hard_blocker_count']}")
-print(f"failed_cases={audit['failed_cases']}")
-print(f"checkpoint_gate_pass={audit['checkpoint_gate_pass']}")
-```
-
-一组典型输出是：
-
-```text
-checkpoint_examples={'shard_size_gib': 50.0, 'save_3200gib_s': 83.3, 'async_visible_overhead_s': 15.0, 'restore_3200gib_s': 92.7, 'max_lost_work_min': 15, 'monthly_retention_cost_usd': 5000}
-smoke={'complete_case_passes': True, 'caught_weights_only': True, 'caught_single_shard': True, 'caught_commit_gap': True, 'caught_restore_gap': True, 'caught_cost_gap': True}
-metrics={'checkpoint_object_completeness': 0.941, 'shard_layout_fit': 0.941, 'async_save_overlap': 0.941, 'write_bandwidth_fit': 0.941, 'metadata_commit_integrity': 0.941, 'checksum_manifest_validation': 0.941, 'restore_replay_readiness': 0.941, 'dataloader_rng_state_capture': 0.941, 'distributed_rank_state_capture': 0.941, 'retention_policy_fit': 0.941, 'lifecycle_cost_governance': 0.941, 'cross_region_replication_fit': 0.941, 'security_access_control': 0.941, 'resume_slo_tracking': 0.941, 'failure_drill_coverage': 0.941, 'checkpoint_lifecycle_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['weights_only_checkpoint_bad', 'single_huge_file_bad', 'blocking_save_bad', 'write_bandwidth_unknown_bad', 'metadata_marked_before_commit_bad', 'checksum_missing_bad', 'restore_never_tested_bad', 'rng_state_missing_bad', 'rank_state_missing_bad', 'keep_everything_forever_bad', 'cold_archive_never_used_bad', 'no_replication_bad', 'open_bucket_bad', 'resume_slo_missing_bad', 'failure_drill_missing_bad', 'checkpoint_gate_missing_bad']
-checkpoint_gate_pass=False
-```
-
-这个 demo 的重点是把 checkpoint 生命周期拆成可验证证据链：状态对象不能只存模型权重，分片布局要和 manifest 一致，异步保存要证明快照一致且训练可见阻塞下降，写入带宽和恢复耗时要实测，commit 不能先于 shard 校验，RNG / dataloader / rank state 要能恢复，保留策略不能无限膨胀，冷归档、跨区复制、权限、SLO 和失败演练都要能被审计。
-
-## 10.20 面试中如何回答 checkpoint 系统设计
-
-如果面试官问：
-
-```text
-如何设计大模型训练平台的 checkpoint 系统？
-```
-
-可以这样回答：
-
-```text
-我会先区分两类 checkpoint：用于推理和发布的模型权重 checkpoint，以及用于断点续训的训练状态 checkpoint。后者需要保存模型参数、优化器状态、scheduler、global step、随机种子、dataloader 状态和分布式并行 metadata。
-
-存储上采用分片 checkpoint，每个 rank 或参数 shard 并行写入，并用 manifest 记录 shard、checksum、并行配置、数据版本和训练配置。写入流程使用临时目录和 commit 语义，只有完整校验后的 checkpoint 才标记为 committed，恢复时只读取 committed 版本。
-
-为了降低训练阻塞，可以支持异步 checkpoint，但要处理一致性、内存占用和 I/O 干扰。平台需要监控 save/load duration、失败率、checkpoint size、time since last checkpoint，并定期做恢复测试。
-
-生命周期上保留最近 N 个 checkpoint、关键 milestone、最佳 eval 和发布版本，临时和失败 checkpoint 自动清理，冷版本迁移到低成本存储，并按项目做成本归因。
-```
-
-## 10.21 常见误区
-
-误区一：checkpoint 就是模型权重。
-
-训练恢复需要完整训练状态，不只是模型参数。
-
-误区二：保存成功就等于可恢复。
-
-必须验证 manifest、checksum、配置兼容性，并做恢复测试。
-
-误区三：checkpoint 越频繁越好。
-
-频繁保存会增加 I/O、阻塞训练和存储成本，需要权衡恢复点目标和性能。
-
-误区四：异步 checkpoint 一定更好。
-
-异步保存能减少阻塞，但会带来一致性、内存占用和失败状态复杂度。
-
-误区五：checkpoint 可以无限保留。
-
-大模型 checkpoint 成本极高，必须做生命周期和成本治理。
-
-## 10.22 面试题
-
-### 题 1：模型权重 checkpoint 和训练状态 checkpoint 有什么区别？
-
-答：模型权重 checkpoint 主要保存模型参数，适合推理、评估和下游微调。训练状态 checkpoint 保存恢复训练所需的完整状态，包括模型参数、优化器状态、scheduler、global step、随机种子、dataloader 状态和分布式 metadata，适合断点续训和故障恢复。
-
-### 题 2：为什么大模型 checkpoint 很大？
-
-答：因为除了模型参数，还可能包含梯度、优化器状态、一阶动量、二阶动量、FP32 master weight、分布式分片和 metadata。使用 Adam 时训练状态通常远大于纯模型权重。
-
-### 题 3：为什么 checkpoint 需要 manifest？
-
-答：分布式 checkpoint 通常由多个 shard 组成。Manifest 记录 checkpoint id、global step、并行配置、shard 列表、大小、checksum、数据版本和状态。没有 manifest，系统很难判断哪些文件组成同一个一致可恢复版本。
-
-### 题 4：异步 checkpoint 有什么风险？
-
-答：异步保存可能增加内存占用，和训练争抢 I/O，出现写入失败或状态不一致。必须有清晰的 snapshot、校验、commit 语义和失败处理，不能让半成品 checkpoint 被恢复使用。
-
-### 题 5：恢复后 loss 异常可能是什么原因？
-
-答：可能是 optimizer 状态、scheduler、random seed、dataloader 状态、mixed precision scaler 或数据位置没有正确恢复，也可能是代码、配置、tokenizer 或并行策略变化导致不兼容。
-
-## 10.23 小练习
-
-练习一：设计一个 checkpoint manifest。
-
-要求：包含 checkpoint_id、global_step、model_config、parallelism_config、data_version、shards、checksum、status 和 created_at。
-
-练习二：设计一个 checkpoint 生命周期策略。
-
-要求：说明最近 checkpoint、milestone checkpoint、最佳 eval checkpoint、发布 checkpoint 和失败临时 checkpoint 分别保留多久。
-
-练习三：分析 checkpoint 保存慢。
-
-假设一个 256 卡训练任务每次保存 checkpoint 要 20 分钟，请从 shard、存储吞吐、metadata、网络、同步阻塞和并发任务角度排查。
-
-练习四：设计一个恢复测试流程。
-
-要求：模拟训练中断，从 checkpoint 恢复，并验证 step、loss、学习率、数据位置和 optimizer state 是否正确。
-
-## 10.24 本章小结
-
-本章讲了 checkpoint 存储、加载、恢复和生命周期管理。
-
-你需要掌握：
-
-1. Checkpoint 是训练状态的可恢复快照，不只是模型文件。
-2. 模型权重 checkpoint 和训练状态 checkpoint 用途不同。
-3. 训练状态需要保存参数、优化器、scheduler、step、随机状态、dataloader 和分布式 metadata。
-4. 保存频率需要在训练阻塞、存储成本和故障恢复损失之间权衡。
-5. 分片 checkpoint 需要 manifest、checksum 和 commit 语义。
-6. 恢复训练要关注配置兼容性和状态一致性。
-7. 弹性恢复需要 resharding，但实现复杂。
-8. Checkpoint 是抢占式调度和容错训练的基础。
-9. 生命周期管理和成本治理非常重要。
-10. Checkpoint 必须定期做恢复测试，不能只测试保存。
-
-下一章我们会讲容器化基础：Docker、镜像、驱动、CUDA 和依赖环境。
+Checkpoint 是按应用状态定义的分布式快照，不只是一个模型文件。分片需要 rank 协同，manifest 和校验用于确认组成关系，commit 协议需要匹配底层存储语义。异步保存会改变 staging 和上传的时序，但不消除内存、拷贝和 I/O 成本。跨布局恢复取决于框架和格式支持；随机状态恢复也不自动保证逐位复现。保存频率和保留策略应基于恢复目标与实测开销制定，最终通过恢复演练证明可用。下一章转向容器、镜像、驱动和 CUDA 依赖环境。

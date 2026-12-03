@@ -1,940 +1,317 @@
 # 第 11 章 容器化基础：Docker、镜像、驱动、CUDA 和依赖环境
 
-前面我们讲了 GPU 集群、网络、存储和 checkpoint。本章讲一个训练平台和推理平台每天都会遇到的问题：环境。
+前面几章讲了 GPU、网络、存储和 checkpoint。现在把视线放到任务运行时的环境：代码依赖哪些库，容器怎样访问 GPU，换一台机器后为什么有时就跑不起来？
 
-大模型项目里，很多故障不是算法错了，而是环境不一致：CUDA 版本不对、驱动不匹配、PyTorch 版本不同、NCCL 配置变化、Python 依赖漂移、系统库缺失、镜像里混入了临时修改。
+一个常见场景是：同一个训练镜像在开发机能启动，在集群节点上却报 CUDA 初始化错误。镜像看起来完全相同，问题仍可能来自宿主机驱动、GPU 型号、容器运行时配置、被挂载进来的驱动库，或集群注入的环境变量。镜像固定了重要的一部分，却没有把整台机器一起打包。
 
-容器化就是为了解决这些问题的一种基础能力。
+理解容器化，先记住这个边界：
 
-先记住一句话：
+> 镜像封装用户态程序和依赖；运行时把镜像变成容器进程，并按配置提供设备、挂载和资源。GPU 驱动、内核、数据和调度条件仍在镜像之外。
 
-> 容器化的核心价值不是“把程序打包”，而是把训练和推理环境变成可复现、可分发、可调度、可审计的运行单元。
+## 11.0 本章目标与范围
 
-## 11.0 本讲范围与资料
+读完本章，你应该能够：
 
-本章参考资料口径按“AI 训练与推理容器环境的稳定抽象”处理，而不是绑定某个 Kubernetes 集群、某个镜像仓库、某个 CUDA 镜像 tag 或某家云厂商实现。镜像构建部分参考 Docker 官方对 Dockerfile best practices、多阶段构建、基础镜像 digest pin 和 CI 测试的建议；GPU 容器部分参考 NVIDIA Container Toolkit 对 runtime / CDI、GPU device 暴露、driver capabilities 和容器内 GPU 可见性的边界；CUDA 兼容性部分参考 NVIDIA CUDA compatibility 对 driver 与 CUDA Toolkit / runtime 的兼容关系；镜像安全部分参考 Docker Scout / 镜像扫描、签名、SBOM 和 registry 权限治理的通用口径。
+1. 解释镜像、容器、仓库和容器运行时之间的关系。
+2. 说清 GPU 容器里的 CUDA 用户态与宿主机驱动分别由谁提供。
+3. 根据 CUDA、驱动、GPU 和框架的支持边界判断兼容性，而不是只比较版本字符串。
+4. 设计便于更新、排障和复现的镜像构建方式。
+5. 从宿主机、容器运行时、框架与通信层逐步排查环境故障。
 
-需要注意三点：
+本章讲 Docker 镜像、GPU 容器运行时、依赖管理、镜像供应链和环境记录。Kubernetes 如何分配 GPU 留给下一章；NCCL 如何选择网卡和 RDMA 路径留给网络章节。本章的事实依据和版本边界记录在[研究说明](../../research/book23-container-environments-2026-12-02.md)。
 
-1. 本章讲容器镜像、GPU runtime、驱动 / CUDA / 框架兼容、依赖锁定、安全扫描和环境可复现，不把下一章 Kubernetes device plugin、Pod 调度和 GPU 资源管理提前展开。
-2. 容器不是虚拟机，也不是绝对安全边界。GPU 容器仍依赖宿主机驱动、内核、设备挂载、网络和多租户权限策略。
-3. 训练镜像、推理镜像、基础镜像和项目镜像要分层治理；复现时不能只记录 tag，必须记录 digest、驱动、CUDA、框架、依赖、代码、数据和启动命令。
+## 11.1 镜像、容器、仓库与运行时
 
-## 11.1 为什么 AI Infra 需要容器化
+先把几个容易混淆的对象分开。
 
-没有容器化时，训练任务可能直接跑在机器环境里。
+- **镜像（image）**是启动应用所需的文件系统内容、默认配置和启动信息。它通常包含基础系统文件、语言运行时、框架、用户态库和应用文件。
+- **容器（container）**是运行时根据镜像创建的隔离进程环境。容器有自己的进程视图、文件系统视图、网络配置和资源限制。
+- **镜像仓库（registry）**存放和分发镜像。
+- **容器运行时**负责拉取镜像、创建容器、配置隔离和挂载，并启动容器内进程。Docker Engine 是一种常见组合，集群也可能由 containerd 等组件负责运行容器。
 
-这会带来很多问题：
-
-1. 不同机器 Python 版本不同。
-2. CUDA 版本不同。
-3. PyTorch 版本不同。
-4. 系统库版本不同。
-5. 用户手工安装依赖互相污染。
-6. 任务迁移到另一台机器后跑不起来。
-7. 环境修改无法追踪。
-8. 线上推理和离线训练环境不一致。
-
-容器化可以把代码运行需要的用户态环境打包起来，让任务在不同机器上更一致地运行。
-
-在 AI Infra 里，容器化支撑：
-
-1. 训练任务提交。
-2. 推理服务部署。
-3. 评估任务运行。
-4. 多租户隔离。
-5. 依赖复现。
-6. 镜像安全扫描。
-7. 灰度发布和回滚。
-
-## 11.2 Docker 是什么
-
-Docker 是常见的容器技术。
-
-你可以把 Docker 镜像理解成一个打包好的运行环境。
-
-它通常包含：
-
-1. 基础操作系统文件。
-2. Python 或其他语言运行时。
-3. CUDA 用户态库。
-4. 深度学习框架。
-5. 系统依赖。
-6. Python 包。
-7. 训练或推理代码。
-8. 启动脚本。
-
-容器运行时会从镜像启动容器。
-
-容器不是虚拟机。它共享宿主机内核，但有自己的文件系统、进程空间、环境变量和资源限制。
-
-## 11.3 镜像、容器和仓库
-
-几个概念要区分。
-
-镜像 image：静态包，包含运行环境。
-
-容器 container：镜像运行起来后的进程环境。
-
-镜像仓库 registry：存放镜像的服务。
-
-tag：镜像标签，例如 `train:cuda12.1-pytorch2.2`。
-
-digest：镜像内容哈希，比 tag 更可靠。
-
-为什么 digest 重要？
-
-因为 tag 可以被覆盖。
-
-例如今天 `latest` 指向一个镜像，明天可能指向另一个镜像。为了复现训练，最好记录镜像 digest。
-
-## 11.4 镜像分层
-
-Docker 镜像由多层组成。
-
-例如：
+镜像和容器的关系可以先记成：
 
 ```text
-base OS
-  -> CUDA runtime
-  -> PyTorch
-  -> system dependencies
-  -> python packages
-  -> project code
-  -> startup scripts
+镜像仓库 --拉取--> 镜像（只读的基础内容）
+                         |
+                    容器运行时
+                         |
+                         v
+容器进程 = 镜像内容 + 可写层 + 挂载 + 运行时配置
 ```
 
-分层的好处：
+容器不是一台小型虚拟机。Linux 容器共享宿主机内核，利用命名空间、cgroups 和文件系统隔离等机制限制进程能看到和能使用的资源。虚拟机则会启动自己的内核。共享内核让容器更轻便，也意味着容器隔离依赖宿主机内核和配置，不能把它当成绝对安全边界。[Docker 对容器与虚拟机的说明](https://docs.docker.com/learn/content/what-is-a-container/)对这一差异有直观介绍。
 
-1. 复用公共层。
-2. 加快构建和分发。
-3. 减少重复存储。
-4. 便于组织基础镜像和业务镜像。
+容器化能减少“机器 A 装了某个库、机器 B 没装”的环境漂移，但它只固定镜像中的内容。宿主机内核、GPU 驱动、运行时设备配置、外部数据和启动参数仍可能不同。因此，“使用了容器”是环境管理的起点，不是复现已经完成的证明。
 
-AI 平台常见做法：
+## 11.2 镜像层、可写层和持久数据
 
-1. 平台维护基础镜像。
-2. 算法团队基于基础镜像构建项目镜像。
-3. 推理平台维护 serving 镜像。
-4. 安全团队扫描镜像漏洞。
+Docker 镜像由多层只读内容组成。多个镜像可以共享相同的基础层，容器启动时再叠加一个可写层。容器运行时看到的是合并后的文件系统；在常见实现中，容器对镜像内文件的修改写到可写层，不会反向修改镜像。[Docker 的镜像层与缓存说明](https://docs.docker.com/learn/content/how-image-layers-and-the-build-cache-work/)展示了这一过程。
 
-不要让每个项目从零构建所有依赖，否则镜像会混乱且难维护。
+这会带来一个实际后果：如果程序把日志、模型权重或临时结果写入容器可写层，容器删除或重建后，这些文件可能随之消失。需要跨容器生命周期保留的数据，应放在单独的卷、绑定挂载或外部存储中，再通过挂载交给容器。
 
-## 11.5 GPU 容器和普通容器的区别
+可以按生命周期区分：
 
-普通容器主要使用 CPU、内存和文件系统。
+| 内容 | 通常放在哪里 | 主要原因 |
+| --- | --- | --- |
+| Python、框架和系统库 | 镜像 | 随镜像版本发布和回滚 |
+| 训练或推理代码 | 镜像或只读代码挂载 | 由部署方式和更新频率决定 |
+| 数据集、模型权重、checkpoint | 独立存储，再挂载给容器 | 生命周期、体积和访问权限通常独立于镜像 |
+| 临时缓存、进程中间文件 | 容器可写层或临时卷 | 允许随容器生命周期清理 |
+| 密钥和令牌 | 运行时的秘密管理机制 | 不应烘焙进镜像 |
 
-GPU 容器还需要访问宿主机 GPU 设备。
+镜像引用还需要区分 **tag** 和 **digest**。Tag 是可读名称，例如 `trainer:stable`；仓库可以把同一个 tag 更新到另一份内容。Digest 是针对镜像内容对象计算的摘要，用 digest 记录才能明确指定本次使用的镜像内容。Tag 适合日常发布和人类阅读，实验记录、生产部署和回滚通常还要保存解析后的 digest。固定 digest 也意味着需要主动安排安全更新，不能长期停在已经过时的基础镜像上。[Docker 构建最佳实践](https://docs.docker.com/build/building/best-practices/)说明了 pin 基础镜像 digest 的好处及其更新成本。
 
-这涉及：
+## 11.3 构建镜像：缓存、上下文和多阶段构建
 
-1. NVIDIA driver。
-2. CUDA 用户态库。
-3. GPU device file。
-4. container runtime hook。
-5. NCCL 和通信库。
-6. MIG 或 GPU 分配策略。
+Dockerfile 描述如何从基础镜像逐步生成镜像。构建时，Docker 可以复用输入没有变化的已有层；某一步的输入发生变化后，该步及依赖它的后续步骤可能需要重新执行。于是，指令顺序会影响重复构建的工作量。
 
-一个关键点：驱动通常在宿主机上，容器里放的是用户态 CUDA 库和框架。
+例如，项目代码经常变化，依赖清单却相对稳定。把依赖安装放在代码复制之前，通常能让代码改动复用依赖安装层：
 
-因此 GPU 容器不是完全自包含的，它仍然依赖宿主机驱动。
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
 
-## 11.6 驱动、CUDA 和 PyTorch 的关系
+COPY requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock
 
-这是 AI 环境最容易出错的地方。
+COPY src/ ./src/
+CMD ["python", "-m", "src.train"]
+```
 
-可以这样理解：
+这段只展示构建顺序，不是 GPU 镜像配方。真实项目要选用与框架和 CUDA 依赖相符的基础镜像。锁文件若包含哈希，还可以要求安装工具校验实际下载的包；但锁 Python 包并不会自动锁定操作系统仓库、编译器、基础镜像和构建工具。
 
-1. NVIDIA Driver：宿主机驱动，负责和 GPU 硬件交互。
-2. CUDA Driver API：驱动接口。
-3. CUDA Runtime / Toolkit：用户态 CUDA 库和开发工具。
-4. cuDNN、cuBLAS、NCCL：深度学习常用库。
-5. PyTorch / TensorFlow：深度学习框架。
+构建上下文是发送给构建器的文件集合。上下文里混入 `.git`、本地数据、缓存、checkpoint 或凭据，会增加传输和误打包的风险。使用 `.dockerignore` 排除不需要参与构建的内容；训练数据和凭据一般应通过运行时挂载或秘密机制提供，而不是因为“本地目录里刚好有”就进入构建上下文。[Docker 构建最佳实践](https://docs.docker.com/build/building/best-practices/)也建议用 `.dockerignore` 排除无关文件。
 
-版本关系很重要。
+多阶段构建可以把编译阶段和最终运行阶段分开。例如，编译原生扩展时需要编译器和头文件，最终镜像可能只需要编译产物与运行时库。这样能减少最终镜像携带的构建工具，但需要确保复制了所有运行所需的共享库和资源，并且构建阶段与运行阶段的 ABI、系统库和 CUDA 目标匹配。多阶段不是“越多越好”：如果运行时缺少动态库，镜像虽然变小，程序仍会在启动时失败。
 
-常见问题：
+缓存和镜像体积的实际收益受仓库、网络、节点本地缓存和解压性能影响。没有同一环境下的测量，就不应把某个镜像大小、缓存命中率或冷启动时间当成通用标准。
 
-1. 宿主机驱动太旧，不支持容器里的 CUDA。
-2. PyTorch 编译的 CUDA 版本和运行环境不兼容。
-3. NCCL 版本不匹配导致通信异常。
-4. cuDNN 版本变化导致性能或行为差异。
-5. 容器里有多个 CUDA 路径，实际加载了错误版本。
+## 11.4 依赖锁定不等于版本号相同
 
-面试中可以用一句话总结：
+AI 环境的依赖不止是 Python 包。它还可能包含：
+
+- Python 解释器和 wheel 的平台标签；
+- PyTorch 或 TensorFlow 及其编译选项；
+- CUDA Runtime、cuDNN、cuBLAS 等用户态库；
+- NCCL 等分布式通信库；
+- 编译器、C++ 标准库和系统共享库；
+- Triton、FlashAttention 或项目自己的 CUDA/C++ 扩展；
+- serving runtime 及其插件。
+
+纯 Python 包通常更少受本机 ABI 影响。带有 C/C++/CUDA 扩展的 wheel 则依赖 Python ABI、框架接口、编译器 ABI、系统库和目标 GPU 架构。把一个扩展从某个环境复制到另一环境，包名和版本一样，也可能因缺少共享库或 ABI 不一致而加载失败。PyTorch 的[自定义 C++/CUDA 扩展文档](https://docs.pytorch.org/docs/stable/cpp_extension.html)明确涉及编译器、CUDA 工具链和 ABI 兼容检查。
+
+依赖锁定应尽可能覆盖包版本和构建产物身份。对私有 wheel、内部源和自行编译的扩展，还要保存来源、构建参数和产物哈希。若构建时依赖会变化的系统包仓库，即使 Python 锁文件没变，重新构建也未必得到完全相同的镜像；因此需要同时记录基础镜像和构建输入。
+
+检查某个框架组合时，先查框架和 CUDA 发行包的官方支持方式，再验证目标机器。不要要求所有组件的版本号字符串彼此完全相同；也不要仅凭版本数字接近就认定兼容。框架发行包可能携带或依赖特定 CUDA 用户态库，容器中的另一个 Toolkit 不一定是框架运行时实际使用的那套库。
+
+## 11.5 GPU 容器怎样访问设备
+
+GPU 容器不是把驱动完整复制进镜像后独立运行。常见 Linux 部署中，宿主机安装 NVIDIA GPU 驱动；容器运行时再按配置将需要的 GPU 设备和驱动组件暴露给容器。NVIDIA Container Toolkit 为 Docker、containerd 等容器引擎提供 GPU 容器集成；它支持传统的 runtime 配置，也支持 CDI 等设备描述方式。实际采用哪条路径，取决于运行时、版本和集群配置。[安装指南](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)、[CDI 支持说明](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html)
+
+可以把边界画成这样：
 
 ```text
-容器可以打包用户态依赖，但不能忽略宿主机 GPU 驱动和内核环境；CUDA、驱动、框架和通信库需要形成兼容矩阵。
+宿主机
+├── Linux 内核
+├── NVIDIA 内核驱动与 GPU 设备
+├── 容器引擎及 NVIDIA Container Toolkit
+└── 容器
+    ├── 应用与深度学习框架
+    ├── CUDA 用户态库
+    └── 运行时按配置暴露的 GPU 设备与驱动用户态组件
 ```
 
-## 11.7 CUDA 兼容性
+驱动能力配置会影响容器获得哪些驱动库和程序。NVIDIA 文档将 `compute` 用于 CUDA 计算能力，将 `utility` 用于 NVML 和 `nvidia-smi` 等管理能力；因此容器内 `nvidia-smi` 不可用，不一定等价于 CUDA 计算路径完全不可用，反过来，能运行 `nvidia-smi` 也不证明框架中的 CUDA kernel 一定可执行。[NVIDIA Container Toolkit 的 Docker 专项配置](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html)列出了驱动能力和设备配置。
 
-CUDA 兼容性不是简单“版本越新越好”。
+GPU 是否“分配给这个任务”又是一个独立问题。单机运行时可能显式选择 GPU；集群则由更上层的调度与设备管理组件完成分配。本章只关注设备最终有没有进入容器，不展开下一章的调度机制。
 
-需要考虑：
+## 11.6 驱动与 CUDA：先分清版本属于哪一层
 
-1. GPU 架构是否支持。
-2. 驱动版本是否支持。
-3. PyTorch 是否支持。
-4. 自定义 CUDA kernel 是否兼容。
-5. Triton kernel 是否兼容。
-6. NCCL 是否兼容。
-7. 推理 runtime 是否兼容。
+日常交流中，“CUDA 版本”可能指不同对象：
 
-平台常见做法：
+1. **NVIDIA Driver**：宿主机驱动，包含与 GPU 和内核交互的组件。
+2. **CUDA Driver API**：应用通过它请求设备、上下文和执行能力。
+3. **CUDA Runtime**：应用运行时使用的一组 CUDA 用户态接口和库。
+4. **CUDA Toolkit**：开发工具和库的集合，包含 `nvcc` 等组件；运行预编译程序不一定需要在宿主机另装完整 Toolkit。
+5. **框架配套 CUDA 库**：框架发行包使用的 CUDA 相关用户态依赖，具体内容随发行方式而异。
 
-1. 维护少数标准 CUDA 版本。
-2. 建立驱动、CUDA、PyTorch、NCCL 兼容矩阵。
-3. 禁止随意使用未经验证的组合。
-4. 新版本先灰度验证。
-5. 保留旧版本镜像用于复现历史实验。
+容器里的框架或应用通常使用镜像中的 CUDA 用户态库；宿主机提供驱动侧能力。NVIDIA 的兼容性指南区分了不同升级路径，不能将它们简化为“容器 CUDA 版本必须和宿主机 CUDA Toolkit 版本相等”。
 
-标准化比“大家自由装”更可靠。
+通常，新驱动能够向后运行使用较旧 CUDA 用户态构建的应用。反方向则需要更仔细判断：较新的 CUDA Toolkit 构建出来的应用能否在旧驱动上运行，取决于适用的兼容机制、最低驱动要求、应用使用的特性、GPU 和平台。
 
-## 11.8 依赖管理
+CUDA 11 起提供同一大版本族内的小版本兼容，但它有条件。例如，应用如果依赖较新驱动提供的功能，旧驱动可能返回“需要更新驱动”一类错误；使用 PTX 的程序在旧驱动上的兼容也可能受限。跨 CUDA 大版本的 forward compatibility 则使用额外兼容包，并且仅适用于文档列明的平台和 GPU。精确判断时，要查目标 Toolkit 版本的 Release Notes 和 [CUDA Compatibility Guide](https://docs.nvidia.com/deploy/cuda-compatibility/latest/)，并针对实际程序验证。[小版本兼容说明](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)与[Forward Compatibility 说明](https://docs.nvidia.com/deploy/cuda-compatibility/latest/forward-compatibility.html)描述了各自的支持条件和限制。
 
-AI 项目依赖很多。
+还有一个常见误区：`nvidia-smi` 输出中的 `CUDA Version`（当前文档称 CUDA UMD Version）说明驱动支持的最新 CUDA 版本，通常但不总是等于机器安装的 CUDA Toolkit 版本。它不是“容器里装了哪个 Toolkit”的检测命令。要了解框架包和 Toolkit 的实际来源，应分别检查包管理信息、安装路径、框架构建信息和动态库加载情况。[NVIDIA 对该字段的定义](https://docs.nvidia.com/deploy/nvidia-smi/index.html)明确说明了这一点。
 
-包括：
+## 11.7 框架、原生扩展与逐层验证
 
-1. Python 版本。
-2. PyTorch / TensorFlow。
-3. Transformers。
-4. tokenizers。
-5. DeepSpeed。
-6. Megatron。
-7. vLLM / TGI / SGLang。
-8. Triton。
-9. FlashAttention。
-10. xFormers。
-11. NCCL。
-12. 系统库。
+CUDA 驱动兼容只是环境检查的一部分。即使容器能枚举 GPU，后续仍可能在框架初始化、cuDNN/cuBLAS 调用、扩展导入或多卡通信时失败。
 
-依赖管理常见问题：
+可以按从浅到深的顺序验证：
 
-1. 没有锁版本。
-2. 依赖自动升级导致行为变化。
-3. 开发环境和训练环境不同。
-4. 训练环境和推理环境不同。
-5. 镜像构建不可复现。
-6. 私有包版本缺失。
+1. 容器进程能否看到被分配的设备。
+2. 框架能否初始化 CUDA。
+3. 一个简单 GPU 运算能否完成并同步。
+4. 需要的原生扩展能否导入并执行。
+5. 多 GPU 或多节点通信能否在目标网络路径上运行。
+6. 实际训练或推理入口能否加载模型、数据并完成预期工作。
 
-建议：
-
-1. 锁定关键依赖版本。
-2. 记录镜像 digest。
-3. 使用可复现构建流程。
-4. 训练、评估、推理环境分别管理。
-5. 对基础镜像做版本化。
-6. 镜像构建后跑 smoke test。
-
-## 11.9 训练镜像和推理镜像的区别
-
-训练镜像和推理镜像不一定一样。
-
-训练镜像通常包含：
-
-1. 训练框架。
-2. 分布式训练库。
-3. 数据处理工具。
-4. 实验追踪 SDK。
-5. 调试工具。
-6. profiler。
-7. 编译工具。
-
-推理镜像通常更关注：
-
-1. serving runtime。
-2. 模型加载。
-3. 高性能推理库。
-4. 安全加固。
-5. 镜像体积。
-6. 冷启动速度。
-7. 稳定性。
-
-训练镜像可以相对重一些，因为它需要调试和实验。
-
-推理镜像应该尽量精简、可审计、启动快。
-
-不要直接把实验训练镜像拿去线上推理。
-
-## 11.10 镜像体积问题
-
-AI 镜像很容易变得巨大。
-
-原因：
-
-1. CUDA 库大。
-2. PyTorch 大。
-3. 编译工具多。
-4. Python 依赖多。
-5. 缓存没有清理。
-6. 模型权重误打进镜像。
-7. 多版本依赖共存。
-
-镜像过大带来的问题：
-
-1. 拉取慢。
-2. 任务启动慢。
-3. 推理扩容慢。
-4. 镜像仓库存储成本高。
-5. 节点磁盘压力大。
-
-优化方法：
-
-1. 使用基础镜像分层。
-2. 清理构建缓存。
-3. 多阶段构建。
-4. 不把大模型权重打进镜像。
-5. 训练和推理镜像拆分。
-6. 只保留必要依赖。
-7. 节点预拉取常用镜像。
-
-## 11.11 镜像构建流水线
-
-成熟平台应该有镜像构建流水线。
-
-典型流程：
-
-```text
-Code / Dockerfile
-  -> Build
-  -> Dependency Lock Check
-  -> Unit Test / Smoke Test
-  -> Security Scan
-  -> Push Registry
-  -> Record Digest
-  -> Deploy / Submit Job
-```
-
-Smoke test 可以包括：
-
-1. Python 能否启动。
-2. CUDA 是否可用。
-3. PyTorch 是否能看到 GPU。
-4. NCCL 简单通信是否正常。
-5. 关键包是否能 import。
-6. 模型小样本推理是否成功。
-
-镜像不是构建成功就能用，必须验证能在目标集群运行。
-
-## 11.12 镜像安全
-
-镜像是供应链安全的重要入口。
-
-风险包括：
-
-1. 基础镜像有漏洞。
-2. Python 包有漏洞。
-3. 镜像里包含密钥。
-4. 镜像里包含敏感数据。
-5. 使用未审核第三方包。
-6. 镜像 tag 被覆盖。
-7. 用户以 root 权限运行容器。
-8. 容器逃逸风险。
-
-安全措施：
-
-1. 镜像漏洞扫描。
-2. 禁止把密钥写进镜像。
-3. 使用镜像签名。
-4. 记录 digest。
-5. 限制 root 权限。
-6. 基础镜像定期更新。
-7. 私有 registry 权限控制。
-8. 构建日志审计。
-
-AI 镜像经常包含大量第三方包，更需要供应链治理。
-
-## 11.13 容器和多租户隔离
-
-容器提供一定隔离，但不是强安全边界。
-
-隔离包括：
-
-1. 文件系统隔离。
-2. 进程隔离。
-3. 网络隔离。
-4. 资源限制。
-5. 环境变量隔离。
-
-但 GPU、多租户和高权限挂载会带来额外风险。
-
-例如：
-
-1. 容器挂载了宿主机目录。
-2. 容器以 privileged 模式运行。
-3. 多租户共享同一 GPU。
-4. 任务能访问不该访问的数据卷。
-5. 环境变量泄露 token。
-
-因此容器化要配合 Kubernetes、权限系统、密钥管理、网络策略和审计一起使用。
-
-## 11.14 环境可复现性
-
-训练复现需要记录环境。
-
-至少记录：
-
-1. 镜像 digest。
-2. Python 版本。
-3. CUDA 版本。
-4. PyTorch 版本。
-5. NCCL 版本。
-6. 关键包版本。
-7. 驱动版本。
-8. GPU 型号。
-9. 启动命令。
-10. 环境变量。
-11. 代码 commit。
-12. 数据版本。
-
-没有这些信息，几个月后很难复现实验。
-
-实验追踪平台应该自动记录环境 metadata，而不是靠人手写。
-
-## 11.15 常见环境问题
-
-### 11.15.1 容器里看不到 GPU
-
-可能原因：
-
-1. 没有正确配置 GPU runtime。
-2. Kubernetes 没有分配 GPU。
-3. device plugin 异常。
-4. 驱动问题。
-5. 容器权限问题。
-
-### 11.15.2 CUDA 版本不匹配
-
-可能原因：
-
-1. 宿主机驱动太旧。
-2. 容器 CUDA 版本太新。
-3. PyTorch 编译版本不匹配。
-4. 系统加载了错误 CUDA 路径。
-
-### 11.15.3 NCCL 通信失败
-
-可能原因：
-
-1. NCCL 版本不兼容。
-2. 网卡配置不正确。
-3. 容器网络限制。
-4. RDMA 设备没有挂载进容器。
-5. 环境变量配置错误。
-
-### 11.15.4 本地能跑，集群不能跑
-
-可能原因：
-
-1. 本地环境和镜像不同。
-2. 依赖没有写入镜像。
-3. 使用了本地绝对路径。
-4. 数据挂载路径不同。
-5. 集群驱动和 CUDA 组合不同。
-6. 启动命令或环境变量不同。
-
-## 11.16 容器环境审计指标与最小 demo
-
-可以把容器环境从“一个 Dockerfile”写成一组可审计对象。
-
-一个 AI 容器环境样本可以抽象为：
-
-```math
-e_i=(b_i,d_i,g_i,c_i,l_i,p_i,s_i,r_i,m_i,n_i,a_i,z_i)
-```
-
-其中，`b_i` 是基础镜像和 layer 信息，`d_i` 是镜像 digest，`g_i` 是 GPU runtime 和设备可见性，`c_i` 是 CUDA / driver / framework 兼容矩阵，`l_i` 是依赖锁定信息，`p_i` 是构建流水线和 smoke test，`s_i` 是镜像扫描、签名和 SBOM，`r_i` 是 registry 权限，`m_i` 是运行时 metadata，`n_i` 是多租户挂载和网络边界，`a_i` 是审计日志，`z_i` 是最终验收结果。
-
-镜像拉取和冷启动时间可以粗略拆成：
-
-```math
-T_{\mathrm{pull}}=\frac{S_{\mathrm{img}}}{\eta B_{\mathrm{reg}}}+T_{\mathrm{unpack}}
-```
-
-```math
-T_{\mathrm{start}}=T_{\mathrm{pull}}+T_{\mathrm{init}}+T_{\mathrm{smoke}}
-```
-
-其中，`S_img` 是需要拉取的镜像大小，`B_reg` 是 registry 到节点的有效带宽，`\eta` 是有效传输系数，`T_unpack` 是解压和写入本地镜像层的时间，`T_init` 是进程初始化时间，`T_smoke` 是启动前 smoke test 的时间。
-
-镜像层复用率可以写成：
-
-```math
-R_{\mathrm{layer}}=\frac{S_{\mathrm{cached}}}{S_{\mathrm{layer}}}
-```
-
-其中，`S_cached` 是节点已缓存的 layer 大小，`S_layer` 是镜像总 layer 大小。复用率越高，任务启动和推理扩容时越不容易被镜像拉取拖慢。
-
-依赖锁定覆盖率可以写成：
-
-```math
-C_{\mathrm{lock}}=\frac{N_{\mathrm{pinned}}}{N_{\mathrm{dep}}}
-```
-
-其中，`N_pinned` 是锁定版本或 hash 的关键依赖数量，`N_dep` 是关键依赖总数。对 CUDA、PyTorch、NCCL、Triton、FlashAttention、serving runtime 和私有 wheel，缺少锁定会直接影响可复现性。
-
-GPU 容器兼容性可以写成一个硬性条件：
-
-```math
-G_{\mathrm{cuda}}=\mathbf{1}\left[v_{\mathrm{driver}}\ge v_{\mathrm{min}}(u_{\mathrm{cuda}}) \land C_{\mathrm{fw}}=1 \land C_{\mathrm{gpu}}=1\right]
-```
-
-其中，`v_driver` 是宿主机驱动版本，`v_min(u_cuda)` 是容器内 CUDA 用户态版本所需的最低驱动口径，`C_fw` 表示框架、NCCL、cuDNN、Triton / 自定义 kernel 版本兼容，`C_gpu` 表示 GPU 架构和 device 暴露正确。
-
-最后，可以把容器环境验收条件写成：
-
-```math
-G_{\mathrm{container}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land T_{\mathrm{start}}\le \tau_{\mathrm{start}} \land V_{\mathrm{crit}}=0 \land P_0=0\right]
-```
-
-其中，`C_j` 是第 `j` 个容器环境审计指标覆盖率，`\tau_j` 是覆盖率阈值，`\tau_start` 是冷启动 SLO，`V_crit` 是 critical 漏洞数量，`P_0` 是 P0 级风险数量。
-
-下面这个 0 依赖 demo 演示如何把容器环境写成审计规则。它故意构造 1 个完整样本和 16 个坏样本，让每个关键维度各失败一次。
+例如，下列 PyTorch 片段检查 CUDA 是否可用，并执行一次张量运算：
 
 ```python
-import copy
+import torch
 
+print("PyTorch:", torch.__version__)
+print("CUDA available:", torch.cuda.is_available())
 
-METRICS = [
-    "image_digest_reproducibility",
-    "base_layer_cache_fit",
-    "cuda_driver_framework_compatibility",
-    "gpu_runtime_visibility",
-    "dependency_lock_coverage",
-    "training_serving_image_separation",
-    "image_size_startup_fit",
-    "build_pipeline_smoke_test",
-    "security_scan_signing",
-    "secret_data_exclusion",
-    "runtime_hardening_fit",
-    "registry_access_governance",
-    "environment_metadata_capture",
-    "multi_tenant_mount_isolation",
-    "nccl_rdma_runtime_fit",
-    "container_environment_gate",
-]
-
-
-def layer_cache_hit(cached_gib, total_layer_gib):
-    return cached_gib / total_layer_gib
-
-
-def pull_time_s(size_gib, bandwidth_gib_s, efficiency, unpack_s):
-    return size_gib / (bandwidth_gib_s * efficiency) + unpack_s
-
-
-def cold_start_time_s(size_gib, bandwidth_gib_s, efficiency, unpack_s, init_s, smoke_s):
-    return pull_time_s(size_gib, bandwidth_gib_s, efficiency, unpack_s) + init_s + smoke_s
-
-
-def lock_coverage(pinned, total):
-    return pinned / total
-
-
-def build_container_cases():
-    complete = {
-        "name": "complete",
-        "image": {
-            "tag": "train:cuda12.4-py310",
-            "digest_pinned": True,
-            "base_digest_pinned": True,
-            "tag_immutable": True,
-            "layers_total_gib": 18,
-            "cached_layers_gib": 14,
-        },
-        "cuda": {
-            "host_driver": 550,
-            "min_driver": 545,
-            "cuda_user": "12.4",
-            "framework_cuda": "12.4",
-            "gpu_arch_supported": True,
-            "library_set_consistent": True,
-        },
-        "gpu_runtime": {
-            "runtime_hook": True,
-            "device_plugin": True,
-            "visible_devices": "GPU-uuid",
-            "driver_capabilities": {"compute", "utility"},
-            "gpu_smoke_test": True,
-        },
-        "dependency": {
-            "lockfile": True,
-            "pinned": 42,
-            "total": 42,
-            "private_wheel_hashes": True,
-        },
-        "image_role": {
-            "role": "training",
-            "serving_from_training": False,
-            "serving_slimmed": True,
-        },
-        "startup": {
-            "image_size_gib": 24,
-            "registry_gib_s": 2.0,
-            "efficiency": 0.8,
-            "unpack_s": 12,
-            "init_s": 8,
-            "smoke_s": 10,
-            "startup_slo_s": 50,
-        },
-        "build": {
-            "ci": True,
-            "smoke_tests": {"python", "cuda", "torch", "nccl", "import"},
-            "digest_recorded": True,
-            "sbom": True,
-        },
-        "security": {
-            "scan": True,
-            "signed": True,
-            "critical_vulns": 0,
-            "high_vulns": 0,
-        },
-        "secret_data": {
-            "secrets_in_image": 0,
-            "sensitive_data_files": 0,
-            "model_weights_in_image": False,
-        },
-        "hardening": {
-            "run_as_root": False,
-            "privileged": False,
-            "readonly_rootfs": True,
-            "dropped_caps": True,
-        },
-        "registry": {
-            "private": True,
-            "rbac": True,
-            "retention": True,
-            "audit_log": True,
-        },
-        "metadata": {
-            "image_digest": True,
-            "python": True,
-            "cuda": True,
-            "driver": True,
-            "torch": True,
-            "nccl": True,
-            "command": True,
-            "env": True,
-            "code_commit": True,
-            "data_version": True,
-        },
-        "mounts": {
-            "host_path_wildcard": False,
-            "tenant_volume_scope": True,
-            "secret_env_masked": True,
-        },
-        "nccl": {
-            "rdma_devices_mounted": True,
-            "ib_visible": True,
-            "network_mode_ok": True,
-            "nccl_smoke_test": True,
-        },
-        "gate": {"enabled": True},
-    }
-
-    def bad_case(name, mutator):
-        case = copy.deepcopy(complete)
-        case["name"] = name
-        mutator(case)
-        return case
-
-    bad_cases = [
-        bad_case("tag_only_latest_bad", lambda c: c["image"].update({"digest_pinned": False})),
-        bad_case("layer_cache_miss_bad", lambda c: c["image"].update({"cached_layers_gib": 2})),
-        bad_case("old_driver_bad", lambda c: c["cuda"].update({"host_driver": 520})),
-        bad_case("gpu_runtime_missing_bad", lambda c: c["gpu_runtime"].update({"runtime_hook": False})),
-        bad_case("dependency_unpinned_bad", lambda c: c["dependency"].update({"lockfile": False, "pinned": 30})),
-        bad_case("training_image_as_serving_bad", lambda c: c["image_role"].update({"serving_from_training": True})),
-        bad_case("huge_image_cold_start_bad", lambda c: c["startup"].update({"image_size_gib": 80})),
-        bad_case("smoke_test_missing_bad", lambda c: c["build"].update({"smoke_tests": {"python", "import"}})),
-        bad_case("unsigned_vulnerable_image_bad", lambda c: c["security"].update({"signed": False, "critical_vulns": 1})),
-        bad_case("secret_baked_in_bad", lambda c: c["secret_data"].update({"secrets_in_image": 1})),
-        bad_case("root_privileged_bad", lambda c: c["hardening"].update({"run_as_root": True, "privileged": True})),
-        bad_case("open_registry_bad", lambda c: c["registry"].update({"private": False})),
-        bad_case("metadata_missing_bad", lambda c: c["metadata"].update({"driver": False})),
-        bad_case("wildcard_host_mount_bad", lambda c: c["mounts"].update({"host_path_wildcard": True})),
-        bad_case("rdma_not_visible_bad", lambda c: c["nccl"].update({"rdma_devices_mounted": False})),
-        bad_case("container_gate_missing_bad", lambda c: c["gate"].update({"enabled": False})),
-    ]
-    return [complete] + bad_cases
-
-
-def check_image_digest(case):
-    image = case["image"]
-    return image["digest_pinned"] and image["base_digest_pinned"] and image["tag_immutable"]
-
-
-def check_layer_cache(case):
-    image = case["image"]
-    return layer_cache_hit(image["cached_layers_gib"], image["layers_total_gib"]) >= 0.6
-
-
-def check_cuda(case):
-    cuda = case["cuda"]
-    return (
-        cuda["host_driver"] >= cuda["min_driver"]
-        and cuda["cuda_user"] == cuda["framework_cuda"]
-        and cuda["gpu_arch_supported"]
-        and cuda["library_set_consistent"]
-    )
-
-
-def check_gpu_runtime(case):
-    runtime = case["gpu_runtime"]
-    return (
-        runtime["runtime_hook"]
-        and runtime["device_plugin"]
-        and bool(runtime["visible_devices"])
-        and {"compute", "utility"}.issubset(runtime["driver_capabilities"])
-        and runtime["gpu_smoke_test"]
-    )
-
-
-def check_dependency(case):
-    dep = case["dependency"]
-    return dep["lockfile"] and lock_coverage(dep["pinned"], dep["total"]) >= 0.95 and dep["private_wheel_hashes"]
-
-
-def check_image_role(case):
-    role = case["image_role"]
-    return not role["serving_from_training"] and role["serving_slimmed"]
-
-
-def check_startup(case):
-    startup = case["startup"]
-    start_s = cold_start_time_s(
-        startup["image_size_gib"],
-        startup["registry_gib_s"],
-        startup["efficiency"],
-        startup["unpack_s"],
-        startup["init_s"],
-        startup["smoke_s"],
-    )
-    return startup["image_size_gib"] <= 30 and start_s <= startup["startup_slo_s"]
-
-
-def check_build(case):
-    build = case["build"]
-    required = {"python", "cuda", "torch", "nccl", "import"}
-    return build["ci"] and required.issubset(build["smoke_tests"]) and build["digest_recorded"] and build["sbom"]
-
-
-def check_security(case):
-    sec = case["security"]
-    return sec["scan"] and sec["signed"] and sec["critical_vulns"] == 0 and sec["high_vulns"] == 0
-
-
-def check_secret_data(case):
-    data = case["secret_data"]
-    return data["secrets_in_image"] == 0 and data["sensitive_data_files"] == 0 and not data["model_weights_in_image"]
-
-
-def check_hardening(case):
-    hard = case["hardening"]
-    return not hard["run_as_root"] and not hard["privileged"] and hard["readonly_rootfs"] and hard["dropped_caps"]
-
-
-def check_registry(case):
-    return all(case["registry"].values())
-
-
-def check_metadata(case):
-    return all(case["metadata"].values())
-
-
-def check_mounts(case):
-    mounts = case["mounts"]
-    return not mounts["host_path_wildcard"] and mounts["tenant_volume_scope"] and mounts["secret_env_masked"]
-
-
-def check_nccl(case):
-    return all(case["nccl"].values())
-
-
-def check_gate(case):
-    return case["gate"]["enabled"]
-
-
-CHECKS = {
-    "image_digest_reproducibility": check_image_digest,
-    "base_layer_cache_fit": check_layer_cache,
-    "cuda_driver_framework_compatibility": check_cuda,
-    "gpu_runtime_visibility": check_gpu_runtime,
-    "dependency_lock_coverage": check_dependency,
-    "training_serving_image_separation": check_image_role,
-    "image_size_startup_fit": check_startup,
-    "build_pipeline_smoke_test": check_build,
-    "security_scan_signing": check_security,
-    "secret_data_exclusion": check_secret_data,
-    "runtime_hardening_fit": check_hardening,
-    "registry_access_governance": check_registry,
-    "environment_metadata_capture": check_metadata,
-    "multi_tenant_mount_isolation": check_mounts,
-    "nccl_rdma_runtime_fit": check_nccl,
-    "container_environment_gate": check_gate,
-}
-
-
-def audit_container_environment(cases):
-    case_failures = {}
-    for case in cases:
-        failures = [name for name, check in CHECKS.items() if not check(case)]
-        case_failures[case["name"]] = failures
-
-    metrics = {}
-    for name, check in CHECKS.items():
-        metrics[name] = round(sum(int(check(case)) for case in cases) / len(cases), 3)
-
-    failed_cases = [name for name, failures in case_failures.items() if failures]
-    return {
-        "metrics": metrics,
-        "hard_blocker_count": len(failed_cases),
-        "failed_cases": failed_cases,
-        "container_gate_pass": not failed_cases and min(metrics.values()) >= 0.95,
-    }
-
-
-cases = build_container_cases()
-case_by_name = {case["name"]: case for case in cases}
-complete = case_by_name["complete"]
-startup = complete["startup"]
-image = complete["image"]
-container_examples = {
-    "layer_cache_hit": round(layer_cache_hit(image["cached_layers_gib"], image["layers_total_gib"]), 3),
-    "pull_24gib_s": round(pull_time_s(24, startup["registry_gib_s"], startup["efficiency"], startup["unpack_s"]), 1),
-    "cold_start_24gib_s": round(cold_start_time_s(24, startup["registry_gib_s"], startup["efficiency"], startup["unpack_s"], startup["init_s"], startup["smoke_s"]), 1),
-    "lock_coverage": round(lock_coverage(complete["dependency"]["pinned"], complete["dependency"]["total"]), 3),
-    "driver_margin": complete["cuda"]["host_driver"] - complete["cuda"]["min_driver"],
-    "critical_vulns": complete["security"]["critical_vulns"],
-}
-
-smoke = {
-    "complete_case_passes": all(check(complete) for check in CHECKS.values()),
-    "caught_tag_only": not check_image_digest(case_by_name["tag_only_latest_bad"]),
-    "caught_old_driver": not check_cuda(case_by_name["old_driver_bad"]),
-    "caught_missing_gpu_runtime": not check_gpu_runtime(case_by_name["gpu_runtime_missing_bad"]),
-    "caught_unpinned_deps": not check_dependency(case_by_name["dependency_unpinned_bad"]),
-    "caught_secret": not check_secret_data(case_by_name["secret_baked_in_bad"]),
-}
-
-audit = audit_container_environment(cases)
-print(f"container_examples={container_examples}")
-print(f"smoke={smoke}")
-print(f"metrics={audit['metrics']}")
-print(f"hard_blocker_count={audit['hard_blocker_count']}")
-print(f"failed_cases={audit['failed_cases']}")
-print(f"container_gate_pass={audit['container_gate_pass']}")
+if torch.cuda.is_available():
+    x = torch.randn((512, 512), device="cuda")
+    y = x @ x
+    torch.cuda.synchronize()
+    print("device:", torch.cuda.get_device_name(0))
+    print("result shape:", tuple(y.shape))
 ```
 
-一组典型输出是：
+`torch.cuda.is_available()`返回的是当前 CUDA 是否可用的布尔值。[PyTorch API 文档](https://docs.pytorch.org/docs/stable/generated/torch.cuda.is_available.html)并没有把它定义成完整训练环境验收；所以即使它返回 `True`，也还不能证明目标扩展 ABI 正确、显存足以容纳真实模型、NCCL/RDMA 路径可用或任务可以稳定运行。
 
-```text
-container_examples={'layer_cache_hit': 0.778, 'pull_24gib_s': 27.0, 'cold_start_24gib_s': 45.0, 'lock_coverage': 1.0, 'driver_margin': 5, 'critical_vulns': 0}
-smoke={'complete_case_passes': True, 'caught_tag_only': True, 'caught_old_driver': True, 'caught_missing_gpu_runtime': True, 'caught_unpinned_deps': True, 'caught_secret': True}
-metrics={'image_digest_reproducibility': 0.941, 'base_layer_cache_fit': 0.941, 'cuda_driver_framework_compatibility': 0.941, 'gpu_runtime_visibility': 0.941, 'dependency_lock_coverage': 0.941, 'training_serving_image_separation': 0.941, 'image_size_startup_fit': 0.941, 'build_pipeline_smoke_test': 0.941, 'security_scan_signing': 0.941, 'secret_data_exclusion': 0.941, 'runtime_hardening_fit': 0.941, 'registry_access_governance': 0.941, 'environment_metadata_capture': 0.941, 'multi_tenant_mount_isolation': 0.941, 'nccl_rdma_runtime_fit': 0.941, 'container_environment_gate': 0.941}
-hard_blocker_count=16
-failed_cases=['tag_only_latest_bad', 'layer_cache_miss_bad', 'old_driver_bad', 'gpu_runtime_missing_bad', 'dependency_unpinned_bad', 'training_image_as_serving_bad', 'huge_image_cold_start_bad', 'smoke_test_missing_bad', 'unsigned_vulnerable_image_bad', 'secret_baked_in_bad', 'root_privileged_bad', 'open_registry_bad', 'metadata_missing_bad', 'wildcard_host_mount_bad', 'rdma_not_visible_bad', 'container_gate_missing_bad']
-container_gate_pass=False
+自定义扩展失败时，重点查清它是在哪个环境编译的：PyTorch 版本和构建、CUDA Toolkit、编译器、C++ ABI、目标 GPU 架构，以及实际缺少的动态库。先在目标基础镜像中重新构建扩展，比把未知环境里的二进制文件复制进来更容易追踪。分布式验证则需要多个设备和目标网络环境；单卡矩阵乘法不会替代 NCCL 或多节点通信验证。
+
+## 11.8 训练镜像和推理镜像按任务设计
+
+训练和推理共享很多底层依赖，但运行职责不同。训练可能需要编译工具、数据处理包、分布式训练库、实验追踪组件和调试工具；推理服务可能需要 serving runtime、模型加载组件和面向部署的启动程序。两者可以从同一个已验证基础镜像派生，也可以独立构建。应根据依赖、更新节奏、攻击面和回滚需求作决定，而不是把“必须完全分离”当成硬规则。
+
+模型权重通常独立于镜像发布。这样可以分别更新程序环境和模型版本，也避免把大型权重复制到每个镜像版本中。具体是否预置权重取决于交付与网络条件，但需要把镜像、权重和配置作为不同的版本化对象记录。
+
+优化镜像时也要看任务路径：编译器是否只在构建时需要，调试工具是否可放在开发镜像，模型文件是否应来自模型仓库，节点是否能预拉取常用层。删掉某个依赖前，先确认它不是入口脚本、动态链接或运行时编译所需。
+
+## 11.9 镜像供应链与运行安全
+
+镜像治理不只是“扫描一次然后推送”。平台通常需要回答：基础镜像来自哪里、实际部署的是哪个 digest、依赖有哪些、由什么构建流程产生、漏洞如何跟进、谁可以推送和拉取。
+
+可组合的控制包括：
+
+- 使用可信的基础镜像来源，记录基础镜像 digest，并制定定期更新流程。
+- 构建时生成 SBOM 和 provenance，分别描述镜像软件组成与构建过程。[Docker Build attestations 文档](https://docs.docker.com/build/metadata/attestations/)介绍了这两类材料。
+- 对镜像进行漏洞扫描，并根据漏洞是否可达、影响版本和业务风险制定修复或例外流程。
+- 如需使用镜像签名，应在部署处配置对应信任策略；有签名不代表镜像自动安全。
+- 限制 registry 的推送、覆盖和读取权限，并保留必要审计信息。
+
+构建时需要私有仓库凭据时，不要把密码写入 Dockerfile 的 `ARG` 或 `ENV`。它们可能进入镜像元数据、构建记录或后续容器环境。Docker BuildKit 支持在构建指令执行期间挂载秘密，例如：
+
+```dockerfile
+# syntax=docker/dockerfile:1
+RUN --mount=type=secret,id=package_token \
+    install-private-dependencies --token-file /run/secrets/package_token
 ```
 
-这个 demo 的重点是把容器环境拆成可验证证据链：digest 和基础镜像要可复现，layer cache 和镜像体积影响冷启动，CUDA / driver / framework 要形成兼容矩阵，GPU runtime 必须真的能看到设备，依赖要锁版本，训练和推理镜像要分离，构建流水线要跑 smoke test，镜像要扫描和签名，密钥和模型权重不能打进镜像，多租户挂载、registry 权限、环境 metadata、NCCL / RDMA 和最终验收条件都要能审计。
+凭据由构建命令通过 secret mount 提供，而不是写入镜像文件系统。[Docker Build secrets](https://docs.docker.com/build/building/secrets/)说明了 secret mount 的用法。构建脚本仍可能把秘密打印到日志或复制到产物里，因此秘密挂载也要求控制脚本和日志访问。
 
-## 11.17 面试中如何回答容器化设计
+运行时应遵循最小权限原则。`privileged` 模式、宽泛的宿主机目录挂载、过多 Linux capability 或可写系统目录都会扩大影响范围。能以非 root 用户运行时应评估非 root；能只读挂载的文件系统应避免不必要的写权限。GPU 设备访问本身需要运行时授予相应能力，不能因此默认给整个容器开放所有主机权限。
 
-如果面试官问：
+## 11.10 记录一次任务实际运行的环境
 
-```text
-大模型训练平台为什么需要容器化？如何设计镜像体系？
+镜像 digest 是必要的环境身份信息，却不是完整的复现记录。同一镜像在不同宿主机上运行，可能面对不同的驱动、GPU 架构、运行时配置、挂载数据或环境变量。
+
+一次任务至少应能追溯：
+
+| 类别 | 建议记录的内容 |
+| --- | --- |
+| 镜像 | registry 引用、digest、平台架构、基础镜像与构建 provenance |
+| 主机 | 驱动版本、GPU 型号与架构；集群环境记录实际分配到的设备 |
+| 容器运行时 | 引擎/运行时版本、设备暴露方式、可见 GPU 与必要的驱动能力 |
+| 软件栈 | Python、框架、CUDA 用户态相关包、NCCL 和原生扩展版本或哈希 |
+| 任务输入 | 代码 commit、配置、数据与模型版本 |
+| 启动方式 | 入口命令、资源请求、关键非秘密环境配置与挂载路径 |
+
+示意记录可以是：
+
+```yaml
+image:
+  reference: registry.example/team/train
+  digest: sha256:<镜像内容摘要>
+  platform: linux/amd64
+host:
+  driver: <宿主机驱动版本>
+  gpu: <型号与架构>
+runtime:
+  engine: <容器运行时及版本>
+  visible_devices: <分配给任务的设备标识>
+application:
+  framework: <框架发行版本>
+  code_commit: <代码提交>
+  data_version: <数据版本>
+  command: <入口命令>
 ```
 
-可以这样回答：
+示例中的尖括号内容需要由运行系统填入，不能把真实秘密放到记录里。对敏感配置应记录秘密标识或版本，而非明文。
 
-```text
-容器化的核心是让训练和推理环境可复现、可分发、可调度和可审计。大模型环境依赖复杂，包括 CUDA、cuDNN、NCCL、PyTorch、DeepSpeed、FlashAttention、Triton 和各种系统库，如果直接在宿主机安装，很容易出现环境漂移和多租户污染。
+环境记录提高的是可追溯和重建能力。它不保证不同 GPU、不同内核或不同执行顺序下训练结果逐位相同；逐位复现还涉及算法确定性、数据读取顺序、随机数、分布式通信和硬件实现。
 
-我会设计分层镜像体系：平台团队维护经过验证的基础镜像，包含 OS、CUDA、cuDNN、NCCL 和 PyTorch；算法团队基于基础镜像添加项目代码和依赖；推理平台使用更精简、安全、启动快的 serving 镜像。所有镜像记录 digest，而不是只依赖 tag。
+## 11.11 分层排查环境故障
 
-镜像构建流程要包含依赖锁定、smoke test、GPU 可用性测试、NCCL 测试、安全扫描、签名和 registry 权限控制。训练任务提交时记录镜像 digest、驱动版本、CUDA 版本、代码 commit、数据版本和启动命令，保证后续可复现。
-```
+遇到环境故障时，先保存准确错误、镜像 digest、宿主机驱动和任务配置，再沿调用链从外到内检查。不要一开始就通过升级所有包来“试试看”，那会改变多个变量，让根因更难定位。
 
-## 11.18 常见误区
+### 容器里看不到 GPU
 
-误区一：用了 Docker 就完全可复现。
+1. 先确认宿主机驱动和设备正常。
+2. 确认任务确实获得了 GPU 资源；集群里的分配问题由调度与设备管理链路检查。
+3. 检查容器引擎是否配置了 NVIDIA Container Toolkit、CDI 或平台采用的设备暴露机制。
+4. 检查容器得到的设备标识、权限和 driver capabilities。
+5. 分别检查 `nvidia-smi` 与框架的 CUDA 初始化。管理工具不可见和 CUDA 计算不可用是相关但不同的现象。
 
-容器仍依赖宿主机驱动、GPU、内核和设备挂载。还需要记录镜像 digest、驱动版本、代码和数据版本。
+### `nvidia-smi` 正常，框架 CUDA 初始化失败
 
-误区二：镜像 tag 足够可靠。
+检查框架发行包是否包含 CUDA 支持、实际加载的 `libcuda`/CUDA 用户态库、驱动最低要求和容器内动态库路径。不要从 `nvidia-smi` 的 CUDA 字段推断容器已安装 Toolkit，也不要只通过设置 `LD_LIBRARY_PATH` 遮盖库冲突；先确认应该由宿主机注入还是由镜像提供的库被加载。
 
-Tag 可以被覆盖，复现时应该记录 digest。
+### 自定义 CUDA 扩展导入失败
 
-误区三：训练镜像可以直接用于线上推理。
+查看扩展编译日志和动态链接错误，核对 Python ABI、PyTorch 构建、编译器/C++ ABI、CUDA Toolkit、GPU 架构目标及运行时共享库。必要时在目标镜像里重新编译，再做实际算子调用。能够 `import torch` 不代表第三方 CUDA 扩展已兼容。
 
-训练镜像通常很重，包含调试和编译工具。推理镜像应该更精简、安全、启动快。
+### 单卡可用，多卡或多节点失败
 
-误区四：CUDA 版本越新越好。
+先确认单卡 CUDA 运算，再检查 NCCL 版本与初始化信息、容器网络、设备可见性、网卡和 RDMA 设备暴露、GPU 到网卡的路径。通信机制和网络拓扑的具体排查见网络章节；容器镜像只提供软件环境，并不能替代网络和设备配置。
 
-新版本要和驱动、框架、NCCL、自定义 kernel 和推理 runtime 兼容，必须经过验证。
+### 本地可运行，集群失败
 
-误区五：容器就是安全边界。
+逐项对比两边的镜像 digest、宿主机驱动、GPU 型号、运行时设备配置、用户身份、挂载路径、环境变量、入口命令和数据版本。不要只对比 tag；tag 相同并不能证明实际镜像内容相同。
 
-容器不是绝对安全边界，多租户场景还需要权限、网络策略、密钥管理、审计和宿主机安全。
+## 11.12 面试回答：怎样设计 AI 训练平台的容器环境
 
-## 11.19 面试题
+回答时可以按“封装什么、依赖什么、怎么验证、怎么复现、怎么更新”组织：
 
-### 题 1：Docker 镜像和容器有什么区别？
+> 容器镜像把应用的用户态文件、框架和依赖做成可分发的运行环境，减少机器之间的环境漂移。GPU 容器仍共享宿主机内核，并依赖宿主机 NVIDIA 驱动和容器运行时暴露 GPU，所以我会把镜像里的 CUDA 用户态、框架和扩展，与宿主机驱动、GPU 架构和设备配置分开管理。
+>
+> 构建时锁定关键依赖，记录基础镜像和产物 digest，按依赖变更频率安排 Dockerfile 层，使用构建上下文排除规则和适当的多阶段构建。验证不止是镜像能构建：需要检查设备暴露、框架 GPU 运算、关键原生扩展，以及任务实际使用的分布式通信和模型加载。
+>
+> 部署时记录镜像 digest、驱动、GPU、运行时、框架与原生库、代码和数据版本、命令及关键配置。安全上使用受控的基础镜像和 registry 权限，按策略处理扫描、SBOM、provenance 和签名；凭据通过秘密机制提供，不烘焙进镜像。之后根据安全公告和业务验证更新基础镜像，并保留可回滚的已验证版本。
 
-答：镜像是静态的运行环境包，包含文件系统和依赖；容器是镜像运行后的进程环境。镜像可以存到 registry，容器在具体机器上启动运行。
+面试官继续追问时，可以说明：
 
-### 题 2：为什么 GPU 容器仍然依赖宿主机驱动？
+1. **为什么容器里有 CUDA，仍可能报告驱动不兼容？**
+   因为镜像中的 CUDA 用户态要通过宿主机驱动访问 GPU；不同 CUDA 兼容路径有最低驱动和功能限制，需查对应发行说明并验证具体程序。
 
-答：GPU 驱动通常安装在宿主机上，负责和硬件交互。容器里主要包含 CUDA 用户态库和框架。容器需要通过 GPU runtime 和设备挂载访问宿主机 GPU，因此驱动、CUDA、框架需要兼容。
+2. **`nvidia-smi` 显示的 CUDA Version 是什么？**
+   它表示驱动支持的 CUDA 版本，不一定等于机器安装的 Toolkit，更不是框架实际加载库的完整证明。
 
-### 题 3：为什么要记录镜像 digest？
+3. **镜像 tag 和 digest 有什么区别？**
+   Tag 是可移动的名称；digest 指定镜像内容。复现和回滚应保存实际使用的 digest，并安排 digest 更新以获得安全修复。
 
-答：Tag 可以被覆盖，不能保证长期指向同一内容。Digest 是镜像内容哈希，能唯一标识镜像版本，有利于实验复现、审计和回滚。
+4. **为什么一个框架能导入，任务仍可能失败？**
+   导入没有覆盖真实 GPU 运算、原生扩展 ABI、显存需求、多卡通信、模型/数据挂载和任务配置。要按调用链验证到目标工作负载。
 
-### 题 4：训练镜像和推理镜像有什么不同？
+5. **SBOM 和签名是否意味着镜像安全？**
+   SBOM 描述软件组成，provenance 描述构建过程，签名可用于验证发布者或内容身份；它们需要结合信任策略、漏洞处置和运行时隔离使用。
 
-答：训练镜像通常包含训练框架、分布式库、调试工具、profiler 和编译工具；推理镜像更关注 serving runtime、启动速度、镜像体积、安全加固和稳定性。推理镜像应尽量精简。
+## 11.13 本章小结
 
-### 题 5：容器里 NCCL 通信失败可能是什么原因？
+1. 镜像是只读环境模板，容器是由运行时创建的进程环境；容器共享宿主机内核。
+2. 容器可写层适合临时修改，数据集、权重、checkpoint 和日志要根据生命周期放在独立存储中。
+3. GPU 容器依赖宿主机驱动和容器运行时暴露设备；镜像里的 CUDA 用户态不能替代驱动。
+4. CUDA 兼容有不同支持路径和例外，`nvidia-smi` 的 CUDA 字段也不等于 Toolkit 安装版本。
+5. 版本锁定要覆盖框架、原生扩展、系统库和构建产物；导入成功不等于目标任务可运行。
+6. 镜像 digest、依赖锁定、SBOM/provenance、扫描、签名和 registry 权限承担不同职责，需要组合使用。
+7. 完整复现记录还应包含宿主机、GPU、运行时、代码、数据、命令和关键配置。
+8. 环境排障从宿主机和设备暴露开始，再到库加载、框架、扩展和分布式通信逐层验证。
 
-答：可能是 NCCL 版本不兼容、网卡或 RDMA 设备没有挂载、容器网络策略限制、环境变量配置错误、驱动/CUDA 不匹配、GPU 到网卡亲和性或集群网络问题。
-
-## 11.20 小练习
-
-练习一：设计一个训练基础镜像。
-
-要求：列出 OS、CUDA、cuDNN、NCCL、PyTorch、DeepSpeed、FlashAttention、调试工具和 smoke test。
-
-练习二：设计一个推理镜像优化方案。
-
-要求：说明如何减少镜像体积、加快冷启动、避免把模型权重打进镜像、做安全扫描和预热。
-
-练习三：排查“本地能跑，集群不能跑”。
-
-要求：从镜像、依赖、驱动、CUDA、路径、数据挂载、环境变量和权限角度列出检查清单。
-
-练习四：设计一个镜像构建流水线。
-
-要求：包含构建、依赖锁定、GPU smoke test、安全扫描、签名、推送 registry 和记录 digest。
-
-## 11.21 本章小结
-
-本章讲了容器化基础。
-
-你需要掌握：
-
-1. 容器化让训练和推理环境可复现、可分发、可调度、可审计。
-2. Docker 镜像是静态环境包，容器是镜像运行后的实例。
-3. GPU 容器仍依赖宿主机驱动，CUDA、驱动、框架和 NCCL 需要兼容。
-4. 镜像 tag 不够可靠，复现应记录 digest。
-5. 训练镜像和推理镜像关注点不同，不能简单混用。
-6. 镜像体积会影响任务启动和推理扩容。
-7. 镜像构建应包含依赖锁定、smoke test、安全扫描、签名和审计。
-8. 容器不是绝对安全边界，多租户还需要权限、网络、密钥和审计。
-9. 实验追踪应记录镜像、驱动、CUDA、依赖、代码、数据和启动命令。
-
-下一章我们会讲 Kubernetes 与 GPU 资源管理。
+下一章进入 Kubernetes 与 GPU 资源管理，讨论集群如何发现、分配和调度 GPU。

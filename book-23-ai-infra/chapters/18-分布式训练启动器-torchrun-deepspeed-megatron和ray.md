@@ -1,874 +1,189 @@
+
 # 第 18 章 分布式训练启动器：torchrun、DeepSpeed、Megatron 和 Ray
 
-上一章讲了训练任务提交系统。本章讲任务提交后真正启动分布式训练时会遇到的问题：如何把一个训练脚本在多张 GPU、多台机器上正确启动起来？
+训练任务提交后，平台还要把已分配的资源组织成训练进程，并让这些进程找到彼此、建立通信。这个过程涉及调度器、launcher、分布式训练框架和训练代码，不能简单概括成“多开几个 Python 进程”。
 
-很多同学以为分布式训练启动就是“多开几个进程”。真实情况复杂得多：每个进程需要知道自己的 rank、world size、master 地址、通信端口、GPU 绑定、并行策略、环境变量和失败处理方式。
+本章讲清这些组件的边界，以及平台如何把任务契约转换成可诊断的 worker group。工具参数可能随版本变化，部署时应以锁定版本的官方文档为准。
 
-先记住一句话：
+## 18.0 启动器在训练平台中的位置
 
-> 分布式训练启动器的核心作用，是把平台分配的资源转换成训练框架能理解的进程拓扑和通信环境。
-
-## 18.0 本讲范围与资料
-
-本章依据官方资料校准以下边界：
-
-1. PyTorch `torchrun` 的稳定口径是启动分布式 PyTorch 训练进程，并通过 `--nnodes`、`--nproc-per-node`、rank、world size 和 rendezvous 信息组织 worker。
-2. DeepSpeed launcher 的稳定口径是结合 hostfile、节点数、每节点 GPU 数和 DeepSpeed 配置启动分布式训练，同时训练优化能力主要来自 ZeRO、offload、混合精度等配置。
-3. Megatron 体系的重点不是“另一个启动命令”，而是 tensor parallel、pipeline parallel、data parallel、sequence parallel 等并行维度和训练脚本参数的一致性。
-4. Ray Train 的稳定口径是把训练函数运行在一组 worker 上，并通过 scaling config、资源声明和运行时编排管理分布式任务。
-5. NCCL 相关环境变量只作为通信 runtime 配置入口，例如 `NCCL_SOCKET_IFNAME`、`NCCL_IB_DISABLE` 等；是否真正走到期望网卡、RDMA 或拓扑路径，还要靠运行时日志、网络指标和连通性检查验证。
-
-因此，本章不把某个云平台、某个训练 operator、某个内部 launcher 或某个版本的私有参数写成通用标准。这里讨论的是训练平台最稳定的抽象：资源分配、rank 拓扑、rendezvous、GPU 绑定、launcher adapter、网络、日志、失败分类、弹性恢复和审计验收条件。
-
-## 18.1 为什么需要启动器
-
-单机单卡训练可以直接运行：
-
-```bash
-python train.py
-```
-
-单机多卡可能需要：
-
-```bash
-torchrun --nproc_per_node=8 train.py
-```
-
-多机多卡就更复杂：
-
-1. 哪台机器是 master？
-2. master_addr 是什么？
-3. master_port 是什么？
-4. 每台机器有多少进程？
-5. 每个进程对应哪张 GPU？
-6. 当前进程 rank 是多少？
-7. world_size 是多少？
-8. 通信 backend 用什么？
-9. 如果某个 worker 失败怎么办？
-
-启动器就是为了解决这些问题。
-
-## 18.2 分布式训练的基本概念
-
-### 18.2.1 Rank
-
-Rank 是分布式训练中每个进程的编号。
-
-例如 world size 是 8，就有 rank 0 到 rank 7。
-
-通常 rank 0 会负责：
-
-1. 打印主日志。
-2. 保存部分 metadata。
-3. 初始化一些全局状态。
-4. 汇总指标。
-
-但不要假设所有逻辑都只能 rank 0 做，不同框架会有不同约定。
-
-### 18.2.2 Local Rank
-
-Local rank 是当前节点内的进程编号。
-
-如果一台机器有 8 张 GPU，通常 local rank 0 到 7 分别绑定 GPU 0 到 7。
-
-训练脚本常用 local rank 设置当前进程使用哪张 GPU。
-
-### 18.2.3 World Size
-
-World size 是全局进程数量。
-
-例如 4 台机器，每台 8 个进程：
+一个典型的启动链路是：
 
 ```text
-world_size = 4 * 8 = 32
+提交服务验证任务
+  → 调度器分配节点和设备
+  → launcher/agent 创建 worker
+  → rendezvous 建立成员与进程身份
+  → 训练程序初始化进程组
+  → 模型并行框架创建通信组并开始训练
 ```
 
-写成统一公式就是：
+调度器决定资源和放置位置；launcher 根据分配结果创建进程并传递启动信息；训练程序初始化通信和模型；Megatron、DeepSpeed 等训练框架再按具体策略建立并行组。具体系统可以合并其中几个组件，但接口和故障阶段仍应分清。
 
-```math
-W_{\mathrm{world}}=N_{\mathrm{node}}P_{\mathrm{node}}
-```
+## 18.1 进程拓扑的基本概念
 
-其中，`N_node` 是节点数，`P_node` 是每个节点启动的训练进程数。很多初始化卡住的问题，本质上都是平台分配出来的 `W_world`、launcher 参数里的 `world_size` 和训练脚本读到的环境变量不一致。
+分布式训练常用以下标识：
 
-### 18.2.4 Master Addr 和 Master Port
+- **rank**：进程在当前分布式 worker group 中的全局编号。
+- **local rank**：进程在本节点 worker 集合中的编号。
+- **world size**：当前 worker group 中的进程总数。
+- **node rank / group rank**：节点或 worker group 在作业中的位置，语义由 launcher 和配置决定。
+- **rendezvous**：成员进程发现彼此并获得初始化信息的过程。
 
-分布式进程需要一个 rendezvous 地址来互相发现。
+world size 表示进程数量，不天然等于 GPU 数量。常见的“一进程使用一张 GPU”只是某类任务 profile。平台也可能为一个 worker 分配多张 GPU，或者运行 CPU worker、参数服务器和不同角色的进程。因此应分别记录节点、进程、设备分配与训练并行配置，再由具体 profile 校验它们是否一致。
 
-通常由 rank 0 所在节点提供 master_addr 和 master_port。
+例如，一个明确定义为“每张可见 GPU 启动一个训练进程”的任务，若分配两台各有 4 张设备的节点，则可得到 8 个 worker。若设备由容器运行时重新编号，`LOCAL_RANK=0` 通常表示当前进程可见设备列表中的第一个 ordinal，并不保证等于宿主机物理 GPU 编号。
 
-如果地址或端口配置错误，训练会卡在初始化阶段。
+rank 适合表示一次 worker group 内的进程位置，不适合作为跨重启不变的身份。应用需要持久标识时，应使用 job、attempt、数据分片和 checkpoint 等信息，不要把业务语义硬编码到某个 rank。
 
-## 18.3 启动器要设置哪些环境变量
+## 18.2 Rendezvous 与进程初始化
 
-常见环境变量包括：
+进程组初始化要让所有 worker 使用一致的作业身份、成员信息和通信入口。配置错误可能表现为等待超时、部分 rank 缺席、重复加入或连接失败。
 
-1. `RANK`。
-2. `LOCAL_RANK`。
-3. `WORLD_SIZE`。
-4. `MASTER_ADDR`。
-5. `MASTER_PORT`。
-6. `CUDA_VISIBLE_DEVICES`。
-7. `NCCL_DEBUG`。
-8. `NCCL_SOCKET_IFNAME`。
-9. `NCCL_IB_DISABLE`。
-10. `OMP_NUM_THREADS`。
-
-不同框架还可能需要自己的环境变量。
-
-训练平台的 launcher 要负责把资源分配结果转换成这些变量。
-
-## 18.4 torchrun
-
-`torchrun` 是 PyTorch 官方推荐的分布式训练启动工具。
-
-它常用于启动 PyTorch Distributed Data Parallel 或 FSDP 任务。
-
-单机多卡示例：
+以两节点、每节点 4 个 PyTorch worker 为例，平台可以让每个节点上的 `torchrun` 使用相同的 rendezvous 作业 ID 和 endpoint：
 
 ```bash
 torchrun \
-  --nproc_per_node=8 \
-  train.py --config configs/sft.yaml
+  --nnodes=2 \
+  --nproc-per-node=4 \
+  --rdzv-id="${JOB_ID}" \
+  --rdzv-backend=c10d \
+  --rdzv-endpoint="${RDZV_HOST}:${RDZV_PORT}" \
+  train.py --config configs/train.yaml
 ```
 
-多机多卡示例：
-
-```bash
-torchrun \
-  --nnodes=4 \
-  --nproc_per_node=8 \
-  --node_rank=0 \
-  --master_addr=10.0.0.1 \
-  --master_port=29500 \
-  train.py --config configs/pretrain.yaml
-```
+这里展示启动参数的关系，不是可直接复制到任意集群的作业模板。平台必须确保所有节点拿到同一份作业配置、正确的 endpoint 和可达网络，并避免无关作业意外复用 rendezvous 身份。PyTorch launcher 会向训练进程提供用于初始化分布式环境的变量，通常无需平台再为每个 worker 手工拼接 `RANK` 和 `WORLD_SIZE`；环境变量、worker group 和重启语义见 [PyTorch Elastic Launch 文档](https://docs.pytorch.org/docs/stable/elastic/run.html)。
 
-torchrun 的优点：
+## 18.3 torchrun
 
-1. PyTorch 原生支持。
-2. 简单直接。
-3. 适合 DDP / FSDP。
-4. 社区使用广泛。
+`torchrun` 是 PyTorch 分布式 worker launcher。它启动 worker group，并把 `RANK`、`LOCAL_RANK`、`WORLD_SIZE`、`MASTER_ADDR`、`MASTER_PORT` 等环境信息交给训练脚本。训练脚本仍要初始化 process group、绑定设备、实现数据并行或其他训练逻辑。
 
-挑战：
+在普通故障恢复模式下，worker 失败后 launcher 可以按 `max_restarts` 重启整个 worker group。重新启动不会自动找回训练进度；应用需要在合适的检查点保存和加载状态。重启后 rank 分配也不应视为稳定。
 
-1. 多机参数容易配置错。
-2. 需要平台分配 node_rank。
-3. 容错能力需要额外设计。
-4. 复杂并行策略需要训练代码配合。
+当允许节点加入或离开时，worker group 会重新形成，rank 和 world size 可能变化。训练代码必须明确处理 checkpoint、数据切分、有效 batch size 和学习率策略，否则“launcher 支持弹性”并不等于训练结果不受影响。
 
-## 18.5 DeepSpeed Launcher
+日志也应包含 node、rank、local rank 和 attempt 信息。`torchrun` 提供日志重定向、转发和 rank 过滤选项，但平台还要确保原始 worker 输出可检索，避免只展示 rank 0 而漏掉失败 worker 的错误。
 
-DeepSpeed 提供训练优化和分布式启动能力。
+## 18.4 DeepSpeed
 
-它常用于 ZeRO、offload、大模型训练和微调。
+DeepSpeed 的 `deepspeed` 命令可以启动多节点、多 GPU 训练。官方 launcher 支持使用 hostfile 描述节点和 slot，也提供 no-SSH 等运行方式；具体命令应依据实际部署模式和 DeepSpeed 版本选择，资源发现及 launcher 模式见 [DeepSpeed Getting Started](https://www.deepspeed.ai/getting-started/)。
 
-DeepSpeed 启动示例：
+DeepSpeed 同时包含训练运行时能力，例如 ZeRO、优化器或参数 offload 以及混合精度配置。这些能力和“由什么组件创建节点上的 worker”是不同问题。平台可能调用 DeepSpeed launcher，也可能由调度器在每个节点启动进程，再把 DeepSpeed 所需的分布式状态传给训练代码。不能假设所有 Kubernetes 环境都应由 DeepSpeed launcher 通过 SSH 管理节点。
 
-```bash
-deepspeed \
-  --num_nodes 4 \
-  --num_gpus 8 \
-  train.py \
-  --deepspeed \
-  --deepspeed_config ds_config.json
-```
+采用 hostfile 时，要核对它描述的主机和 slot 与调度器实际分配一致；采用 no-SSH 时，要核对各节点的 node rank、master 地址和端口。环境变量传播也应显式管理，尤其是包含凭据或租户私有信息的变量。
 
-DeepSpeed 配置通常包含：
+## 18.5 Megatron Core 与模型并行策略
 
-1. ZeRO stage。
-2. optimizer offload。
-3. parameter offload。
-4. fp16 / bf16。
-5. gradient accumulation。
-6. batch size。
-7. communication options。
+Megatron Core 是大模型训练体系，支持组合不同的并行策略，包括 DP、TP、PP、CP、EP 和分片数据并行；具体策略与组合见 [Megatron Core Parallelism Guide](https://docs.nvidia.com/megatron/parallelism-guide)。它不是与 `torchrun` 同层的单一 launcher：训练进程仍可由 `torchrun` 等工具启动，Megatron 训练配置负责模型切分和通信组等框架语义。
 
-DeepSpeed 的优势：
+常见维度包括：
 
-1. ZeRO 生态成熟。
-2. 降低显存压力。
-3. 支持大模型训练。
-4. 配置化程度高。
+- **DP（data parallel）**：不同数据并行组处理不同样本。
+- **TP（tensor parallel）**：在多个设备间切分层内张量运算。
+- **PP（pipeline parallel）**：按模型深度划分阶段。
+- **CP（context parallel）**：分担长上下文相关计算。
+- **EP（expert parallel）**：分布 MoE 专家。
 
-挑战：
+在一个简单、稠密模型并行布局中，设备规模可写成：
 
-1. 配置复杂。
-2. 版本兼容要注意。
-3. 和 HuggingFace / Megatron 等组合时排查难。
-4. offload 会引入 I/O 或 PCIe 瓶颈。
+\[
+N_{\text{GPU}} = TP \times PP \times CP \times EP \times DP
+\]
 
-## 18.6 Megatron 启动方式
+这个乘积只表达所选并行维度组合的基本布局。重复维度、分层并行、框架版本能力以及具体模型配置都可能改变拓扑关系，平台应调用对应框架配置校验，而不是只凭通用公式放行。
 
-Megatron 体系常用于大模型预训练，尤其强调模型并行。
+在常见定义下，若 micro batch 是每个 data-parallel rank 每个迭代处理的样本数，可用下式理解全局 batch：
 
-Megatron 常见参数：
+\[
+B_{\text{global}} = B_{\text{micro}} \times A_{\text{grad}} \times DP
+\]
 
-1. tensor model parallel size。
-2. pipeline model parallel size。
-3. data parallel size。
-4. sequence parallel。
-5. micro batch size。
-6. global batch size。
-7. distributed backend。
+其中 \(A_{\text{grad}}\) 是梯度累积步数。使用序列打包、token batch、变长样本或不同的 batch 口径时，不能把样本数公式直接当作有效 token batch 或训练代码的完整语义。
 
-一个简化启动示例：
+## 18.6 Ray Train
 
-```bash
-torchrun \
-  --nnodes=8 \
-  --nproc_per_node=8 \
-  --node_rank=$NODE_RANK \
-  --master_addr=$MASTER_ADDR \
-  --master_port=$MASTER_PORT \
-  pretrain_gpt.py \
-  --tensor-model-parallel-size 8 \
-  --pipeline-model-parallel-size 4 \
-  --micro-batch-size 1 \
-  --global-batch-size 512
-```
+Ray Train 把训练函数安排到一组 Ray worker 上。`ScalingConfig` 描述 worker 数、每个 worker 的 CPU/GPU 等资源和放置策略；常见的 `use_gpu=True` 配置为每个训练 worker 预留一个逻辑 GPU，需要其他资源比例时可显式设置 `resources_per_worker`；具体资源字段见 [Ray Train ScalingConfig 文档](https://docs.ray.io/en/latest/train/api/doc/ray.train.ScalingConfig.html)。
 
-Megatron 的重点不是一个单独 launcher，而是并行配置和训练脚本体系。
+Ray Train 可以为训练任务创建 worker，并设置所使用框架所需的分布式环境。它不会替训练代码决定模型并行策略、数据切分方式、checkpoint 格式或收敛逻辑。选择 Ray 时，还要设计 Ray 集群与底层集群调度、资源配额和故障恢复的关系，防止两层调度各自认为资源已满足。
 
-平台需要校验：
+## 18.7 平台如何设计 launcher adapter
 
-```math
-W_{\mathrm{world}}=T_{\mathrm{tp}}P_{\mathrm{pp}}D_{\mathrm{dp}}
-```
+平台可以提供一致的用户任务契约，但不必把所有框架参数塞进一份“通用 launcher YAML”。一个 adapter 至少应处理：
 
-其中，`T_tp` 是 tensor parallel size，`P_pp` 是 pipeline parallel size，`D_dp` 是 data parallel size。这里故意不用同一个 `P` 表示 pipeline 和 process，避免面试时变量混乱。
+1. 输入：已准入任务、框架和版本、调度器给出的节点/设备分配、并行配置。
+2. 校验：资源与该框架的启动模式是否兼容；配置是否能推导出预期 worker group。
+3. 输出：具体的 worker/容器声明、启动参数、受控环境变量和日志标签。
+4. 运行事实：保存最终命令、解析后的资源映射、worker group 身份和框架版本。
+5. 错误映射：将 adapter 生成失败、进程创建失败、rendezvous 失败与训练运行错误分别报告。
 
-如果使用 gradient accumulation，还要校验 global batch size：
+资源映射必须带有 profile 语义。例如，“每个 Pod 一个进程，每个进程一个 GPU”可以约束进程数和设备数；多 GPU worker 或多角色作业则需要不同 profile。不能把某个 profile 的等式推广成所有任务的规则。
 
-```math
-B_{\mathrm{global}}=B_{\mathrm{micro}}A_{\mathrm{grad}}D_{\mathrm{dp}}
-```
+## 18.8 网络变量与实际通信路径
 
-其中，`B_micro` 是每个 data-parallel rank 上的 micro batch size，`A_grad` 是 gradient accumulation steps。并行维度或 batch 公式不一致，轻则启动失败，重则训练吞吐、loss 曲线和学习率 scaling 全部失真。
+平台可管理 rendezvous 的连通性、容器网络策略和 NCCL 环境配置。`NCCL_SOCKET_IFNAME` 用于筛选 NCCL 使用的 IP 接口；`NCCL_IB_DISABLE=1` 会禁用 IB Verbs/NetworkDirect，并使用其他可用传输方式，详见 [NCCL 环境变量文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)。变量写入环境只代表设置了配置意图，不能证明实际走了 RDMA、指定网卡或预期的网络拓扑。
 
-## 18.7 Ray
+排查时应结合 NCCL runtime 日志、设备与驱动状态、实际接口、网络指标和集群拓扑。不要长期保留只为调试临时设置的 NCCL 环境变量；它们可能改变路径或性能。
 
-Ray 是分布式计算框架，可以用于训练、数据处理、强化学习、推理服务和 Agent 系统。
+## 18.9 日志、失败和恢复
 
-在训练平台中，Ray 常用于：
+按启动阶段分类错误，有助于把信息交给正确的组件：
 
-1. 分布式任务编排。
-2. RLHF rollout。
-3. 数据处理。
-4. 分布式训练封装。
-5. 多阶段 pipeline。
-6. 弹性任务。
+| 阶段 | 常见问题 | 主要检查内容 |
+| --- | --- | --- |
+| 资源准入 | 资源规格无法满足或队列未准入 | 请求、配额、节点/设备分配 |
+| 容器启动 | 镜像、挂载、权限或入口命令失败 | Pod/worker 状态、容器事件、退出码 |
+| rendezvous | endpoint 不通、作业 ID 冲突、成员数量不匹配 | 地址、端口、成员日志、网络策略 |
+| 进程组初始化 | rank 或 backend 参数不一致 | 各 rank 环境、框架版本和初始化日志 |
+| 通信运行 | NCCL collective 超时或链路降级 | NCCL 日志、网卡/RDMA、拓扑与带宽 |
+| 训练运行 | OOM、数据错误、应用异常 | 出错 rank、训练日志、数据和 checkpoint |
 
-Ray 的优势：
+一次失败后可能发生 launcher 重启、调度器重新创建 worker 或人工重新提交；这些动作的语义不同。保存尝试编号和 worker 事件，区分“进程被重新启动”“训练状态从 checkpoint 恢复”和“节点成员发生变化”。自动重试策略应考虑错误类型、可恢复性、checkpoint 状态和队列策略，避免对配置错误无限重试。
 
-1. 任务和 actor 模型灵活。
-2. 适合复杂 pipeline。
-3. 适合训练和推理混合任务。
-4. 与 RLHF / Agent 场景结合较多。
+## 18.10 一个两节点任务的交接流程
 
-挑战：
+以两节点、每节点一个 Pod、每 Pod 暴露 4 张 GPU 的训练任务为例，平台可按下面顺序工作：
 
-1. 资源调度和 K8s 调度需要协调。
-2. Ray 集群自身有控制面。
-3. 调试复杂。
-4. 和传统 torchrun 思维不同。
+1. 提交阶段将用户选择的 PyTorch launcher profile、代码版本、镜像和训练参数定版。
+2. 调度器按集群资源及 gang 语义分配两个节点，并形成稳定的 attempt 标识。
+3. adapter 按所选 profile 决定每个节点启动的进程数。若 profile 声明每张可见 GPU 一个进程，则本例得到总计 8 个 worker；这个结论来自 profile，不是 GPU 数的普遍定义。
+4. 控制面确定 rendezvous endpoint，并把相同的作业身份和必要参数交给两边 launcher。
+5. launcher 建立 worker group，训练进程读取自己的环境身份并初始化通信。
+6. 平台记录每个 worker 的节点、rank、local rank、可见设备、启动时间和退出原因。
+7. 若失败，按策略决定是否重启 worker group；任务代码从 checkpoint 恢复进度。
 
-Ray 更像分布式应用运行框架，不只是训练 launcher。
+这个链路让平台能回答：分配了什么资源、启动了什么进程、训练程序看到了什么拓扑，以及失败后进度恢复到了哪里。
 
-## 18.8 MPI 和其他启动方式
+## 18.11 常见误区
 
-除了 torchrun、DeepSpeed、Megatron、Ray，还有 MPI、Slurm srun、自研 launcher 等方式。
+1. **GPU 数就是 world size。** 只有在任务 profile 明确规定一 GPU 一进程时才能这样推导。
+2. **torchrun 会替训练脚本实现分布式训练。** 它负责启动 worker 和传递环境，模型、数据与通信初始化仍要由训练程序完成。
+3. **DeepSpeed 只是另一个启动器。** 它既有启动入口，也有训练运行时和内存/优化能力，分析问题时要区分这两层。
+4. **Megatron 只是一条 torchrun 命令。** launcher 创建进程，Megatron 并行配置定义训练拓扑。
+5. **Ray Train 自动解决模型训练的所有并行问题。** 它提供 worker 编排与资源声明，训练代码仍需按所用框架实现。
+6. **设定 NCCL 网卡变量就能证明 RDMA 正常。** 必须检查实际 runtime 和链路证据。
+7. **worker 重启等于从上次训练状态继续。** 没有应用 checkpoint 时，只会重新运行进程，未保存的训练进度仍会丢失。
 
-MPI 常见于 HPC 体系。
+## 18.12 面试回答结构
 
-Slurm 常见于传统 HPC 集群。
+回答“训练平台如何支持多种分布式训练启动方式”时，可以按这条线组织：
 
-自研 launcher 常见于大型 AI 团队，用于统一环境变量、拓扑、日志、容错和平台集成。
+1. 先区分提交契约、集群资源分配、worker 启动和训练框架并行配置。
+2. 说明 rank、local rank、world size 与 rendezvous 的来源和生命周期。
+3. 说明各 adapter 针对 torchrun、DeepSpeed、Megatron 或 Ray 的具体语义，不把它们视为同层工具。
+4. 说明资源 profile、设备可见性、网络配置和日志如何从调度器传给 worker。
+5. 说明失败分类、worker group 重启、checkpoint 恢复和 membership 弹性的差别。
+6. 最后说明平台保存哪些运行事实，如何排查某个 rank 或节点上的问题。
 
-平台设计时不要把自己绑死在一个 launcher 上。
+## 18.13 练习
 
-更好的方式是抽象 launcher interface。
+1. 为一个“两节点、每节点 8 张可见 GPU”的任务定义两个不同 profile：每 GPU 一个进程，以及每节点一个多 GPU worker。列出每个 profile 需要验证的字段。
+2. 画出 torchrun worker 失败、launcher 重启和应用 checkpoint 恢复之间的时序。
+3. 为 DeepSpeed hostfile 模式与调度器逐节点启动模式列出资源映射与身份信息的交接点。
+4. 给一个同时启用 TP、PP、DP 的 Megatron 配置，解释哪些维度影响 GPU 拓扑，哪些字段还需要框架版本和模型代码校验。
+5. 某作业设置了 `NCCL_SOCKET_IFNAME` 后仍然 collective timeout。列出区分接口、RDMA、路由、rank 配置和应用错误的证据。
 
-## 18.9 平台如何统一封装启动器
+## 18.14 本章小结
 
-训练平台可以定义统一字段：
+分布式启动要把调度器给出的资源和训练框架需要的进程拓扑衔接起来。rank、local rank、world size 和 rendezvous 描述 worker group；它们不替代 GPU 映射、训练并行策略或 checkpoint。
 
-```yaml
-distributed:
-  launcher: torchrun
-  nnodes: 4
-  nproc_per_node: 8
-  env:
-    NCCL_DEBUG: INFO
-```
-
-平台根据 launcher 类型生成实际启动命令。
-
-例如：
-
-1. torchrun adapter。
-2. deepspeed adapter。
-3. megatron adapter。
-4. ray adapter。
-5. mpi adapter。
-
-这样用户面对统一 TrainingJob schema，平台内部适配不同启动器。
-
-这叫 launcher abstraction。
-
-## 18.10 启动器和调度系统的关系
-
-调度系统负责分配资源。
-
-启动器负责把资源转成进程。
-
-调度系统输出：
-
-1. 节点列表。
-2. 每个节点 GPU 数。
-3. master 节点。
-4. node_rank。
-5. 网络信息。
-6. 挂载信息。
-
-启动器使用这些信息生成：
-
-1. `MASTER_ADDR`。
-2. `MASTER_PORT`。
-3. `RANK`。
-4. `LOCAL_RANK`。
-5. `WORLD_SIZE`。
-6. `CUDA_VISIBLE_DEVICES`。
-7. 启动命令。
-
-如果调度和启动器信息不一致，训练会失败。
-
-## 18.11 启动器和网络配置
-
-分布式训练启动时，网络配置很关键。
-
-常见问题：
-
-1. 选错网卡。
-2. 没走 RDMA。
-3. NCCL 找不到接口。
-4. master_addr 不可达。
-5. 端口冲突。
-6. DNS 解析慢。
-7. NetworkPolicy 阻断通信。
-
-平台可以提供默认网络配置：
-
-1. 自动选择训练网卡。
-2. 设置 NCCL_SOCKET_IFNAME。
-3. 检查 RDMA 设备。
-4. 分配 master_port。
-5. 做连通性检测。
-
-不要把这些细节全部交给用户手写。
-
-## 18.12 启动器和日志聚合
-
-分布式训练有多个 rank，日志很多。
-
-平台要决定：
-
-1. 是否收集所有 rank 日志。
-2. rank 0 日志是否单独突出显示。
-3. worker 失败日志如何聚合。
-4. 日志是否按节点和 rank 查询。
-5. 日志中敏感信息是否脱敏。
-
-如果只看 rank 0 日志，可能漏掉某个 worker 的真实错误。
-
-如果收集所有日志但没有索引，用户也很难排查。
-
-## 18.13 启动器和失败处理
-
-启动阶段常见失败：
-
-1. 镜像拉取失败。
-2. 代码不存在。
-3. 依赖缺失。
-4. master_addr 不可达。
-5. 端口冲突。
-6. rank 数不一致。
-7. NCCL 初始化失败。
-8. 某个 worker OOM。
-9. 数据挂载失败。
-
-平台应该区分：
-
-1. 启动前校验失败。
-2. 容器启动失败。
-3. 分布式初始化失败。
-4. 训练运行失败。
-
-不同阶段给用户不同诊断信息。
-
-## 18.14 Elastic Training
-
-Elastic training 是指训练任务可以适应节点数量变化或故障恢复。
-
-PyTorch Elastic 等机制可以支持一定程度的弹性。
-
-价值：
-
-1. 节点故障后不用完全失败。
-2. 支持抢占和恢复。
-3. 支持资源动态变化。
-
-挑战：
-
-1. 训练代码要支持。
-2. checkpoint 要兼容。
-3. global batch size 可能变化。
-4. 数据 shard 要重新分配。
-5. 收敛行为可能变化。
-
-弹性训练很有吸引力，但不是所有任务都能无痛支持。
-
-## 18.15 启动器选择建议
-
-可以按任务选择：
-
-1. 普通 PyTorch DDP / FSDP：torchrun。
-2. HuggingFace + ZeRO：DeepSpeed。
-3. 大规模 GPT 预训练：Megatron 体系。
-4. RLHF / rollout / 多阶段 pipeline：Ray。
-5. HPC 集群：MPI / Slurm。
-6. 企业统一平台：自研 launcher abstraction。
-
-这不是绝对规则。
-
-关键要看训练代码生态、并行策略、团队经验和平台集成成本。
-
-## 18.16 分布式启动器审计指标与最小 demo
-
-把启动器做成平台能力时，不能只问“命令能不能跑”。更合理的验收口径是：资源、rank、rendezvous、GPU 绑定、launcher adapter、框架配置、网络、日志、失败处理、弹性恢复、checkpoint 和调度交接是否都能被审计。
-
-一个启动器审计样本可以写成：
-
-```math
-l_i=(r_i,n_i,p_i,w_i,m_i,b_i,e_i,g_i,c_i,o_i,f_i,z_i)
-```
-
-其中，`r_i` 是资源分配，`n_i` 是节点列表，`p_i` 是每节点进程数，`w_i` 是 world size，`m_i` 是 rendezvous，`b_i` 是 GPU 绑定，`e_i` 是环境变量，`g_i` 是 launcher adapter，`c_i` 是框架配置，`o_i` 是日志和观测，`f_i` 是失败和恢复策略，`z_i` 是审计 trace。
-
-第 `j` 个检查维度的覆盖率可以写成：
-
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[g_j(l_i)=1]
-```
-
-训练平台的启动器准入条件可以形式化为：
-
-```math
-G_{\mathrm{launcher}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land W_{\mathrm{cfg}}=W_{\mathrm{env}} \land P_0=0\right]
-```
-
-其中，`W_cfg` 是配置层声明的 world size，`W_env` 是实际注入到 worker 环境里的 world size，`P_0` 是 P0 级启动风险数量。直觉上，launcher gate 不是替代 torchrun、DeepSpeed、Megatron 或 Ray，而是证明平台生成的启动拓扑和每个框架实际看到的拓扑一致。
-
-下面这个 0 依赖 demo 演示如何把分布式启动器检查做成可运行审计。它不启动真实训练进程，只检查 toy 配置里最容易导致分布式训练 hang、错绑 GPU、并行维度不一致、日志缺失或弹性恢复不安全的字段。
-
-```python
-from collections import OrderedDict
-from copy import deepcopy
-
-
-def complete_case():
-    return OrderedDict(
-        name="complete_launcher",
-        launcher="torchrun",
-        adapter="torchrun",
-        nodes=["node-a", "node-b"],
-        gpus_per_node=4,
-        nproc_per_node=4,
-        allocated_world_size=8,
-        world_size=8,
-        ranks=list(range(8)),
-        local_ranks=[[0, 1, 2, 3], [0, 1, 2, 3]],
-        cuda_visible_devices=[[0, 1, 2, 3], [0, 1, 2, 3]],
-        master_addr="10.0.0.10",
-        master_port=29500,
-        torchrun=OrderedDict(
-            nnodes=2,
-            nproc_per_node=4,
-            node_rank_assigned=True,
-            rdzv_backend="c10d",
-        ),
-        deepspeed=OrderedDict(
-            config_path="ds_config.json",
-            zero_stage=2,
-            hostfile=True,
-        ),
-        megatron=OrderedDict(
-            tensor_parallel=2,
-            pipeline_parallel=2,
-            data_parallel=2,
-            micro_batch=2,
-            grad_accum=8,
-            global_batch=32,
-        ),
-        ray=OrderedDict(
-            workers=8,
-            worker_gpus=1,
-            scaling_config=True,
-        ),
-        network=OrderedDict(
-            nccl_socket_ifname="ib0",
-            rdma_ready=True,
-            master_reachable=True,
-        ),
-        logs=OrderedDict(
-            rank_logs="all",
-            rank_index=True,
-            failed_worker_collected=True,
-        ),
-        failure=OrderedDict(
-            stage="distributed_init",
-            classified=True,
-            retry_policy="checkpoint_resume",
-        ),
-        elastic=OrderedDict(
-            enabled=True,
-            checkpoint_compatible=True,
-            data_reshard=True,
-        ),
-        checkpoint=OrderedDict(
-            output_uri="s3://train-ckpt/job-18",
-            resume_tested=True,
-            launcher_state=True,
-        ),
-        scheduler=OrderedDict(
-            node_list_bound=True,
-            node_rank_bound=True,
-            gpu_binding_bound=True,
-        ),
-        audit=OrderedDict(
-            trace_id="trace-launcher-001",
-            final_command_hash="sha256:cmd-v1",
-            env_snapshot=True,
-        ),
-        gate=True,
-    )
-
-
-def make_bad(name, mutate):
-    case = deepcopy(complete_case())
-    case["name"] = name
-    mutate(case)
-    return case
-
-
-def resource_world_size_consistency(case):
-    expected = len(case["nodes"]) * case["nproc_per_node"]
-    return (
-        case["world_size"] == expected
-        and case["allocated_world_size"] == expected
-        and case["nproc_per_node"] <= case["gpus_per_node"]
-    )
-
-
-def rank_local_rank_mapping(case):
-    expected_ranks = list(range(case["world_size"]))
-    expected_local = list(range(case["nproc_per_node"]))
-    return (
-        case["ranks"] == expected_ranks
-        and all(ranks == expected_local for ranks in case["local_ranks"])
-    )
-
-
-def rendezvous_endpoint_readiness(case):
-    port = case["master_port"]
-    return (
-        bool(case["master_addr"])
-        and isinstance(port, int)
-        and 1024 <= port <= 65535
-        and case["network"]["master_reachable"]
-    )
-
-
-def gpu_binding_visibility(case):
-    need = case["nproc_per_node"]
-    for devices in case["cuda_visible_devices"]:
-        if len(devices) < need or len(set(devices)) != len(devices):
-            return False
-    return True
-
-
-def launcher_adapter_fit(case):
-    supported = {"torchrun", "deepspeed", "megatron", "ray", "mpi"}
-    return case["launcher"] in supported and case["adapter"] == case["launcher"]
-
-
-def torchrun_argument_fit(case):
-    args = case["torchrun"]
-    return (
-        args["nnodes"] == len(case["nodes"])
-        and args["nproc_per_node"] == case["nproc_per_node"]
-        and args["node_rank_assigned"]
-        and bool(args["rdzv_backend"])
-    )
-
-
-def deepspeed_config_fit(case):
-    cfg = case["deepspeed"]
-    return bool(cfg["config_path"]) and cfg["zero_stage"] in {0, 1, 2, 3} and cfg["hostfile"]
-
-
-def megatron_parallel_consistency(case):
-    cfg = case["megatron"]
-    model_parallel_world = (
-        cfg["tensor_parallel"] * cfg["pipeline_parallel"] * cfg["data_parallel"]
-    )
-    global_batch = cfg["micro_batch"] * cfg["grad_accum"] * cfg["data_parallel"]
-    return model_parallel_world == case["world_size"] and global_batch == cfg["global_batch"]
-
-
-def ray_runtime_fit(case):
-    cfg = case["ray"]
-    return (
-        cfg["scaling_config"]
-        and cfg["workers"] == case["world_size"]
-        and cfg["worker_gpus"] == 1
-    )
-
-
-def network_nccl_readiness(case):
-    net = case["network"]
-    return bool(net["nccl_socket_ifname"]) and net["rdma_ready"] and net["master_reachable"]
-
-
-def log_rank_aggregation(case):
-    logs = case["logs"]
-    return logs["rank_logs"] == "all" and logs["rank_index"] and logs["failed_worker_collected"]
-
-
-def failure_stage_classification(case):
-    known = {"preflight", "container_start", "distributed_init", "training_runtime"}
-    failure = case["failure"]
-    return failure["classified"] and failure["stage"] in known and bool(failure["retry_policy"])
-
-
-def elastic_training_safety(case):
-    elastic = case["elastic"]
-    if not elastic["enabled"]:
-        return True
-    return elastic["checkpoint_compatible"] and elastic["data_reshard"]
-
-
-def checkpoint_launcher_coupling(case):
-    ckpt = case["checkpoint"]
-    return bool(ckpt["output_uri"]) and ckpt["resume_tested"] and ckpt["launcher_state"]
-
-
-def scheduler_launcher_handoff(case):
-    handoff = case["scheduler"]
-    return (
-        handoff["node_list_bound"]
-        and handoff["node_rank_bound"]
-        and handoff["gpu_binding_bound"]
-    )
-
-
-def launcher_audit_trace(case):
-    audit = case["audit"]
-    return bool(audit["trace_id"]) and bool(audit["final_command_hash"]) and audit["env_snapshot"]
-
-
-def distributed_launcher_gate(case):
-    return case["gate"] is True
-
-
-GATES = OrderedDict(
-    resource_world_size_consistency=resource_world_size_consistency,
-    rank_local_rank_mapping=rank_local_rank_mapping,
-    rendezvous_endpoint_readiness=rendezvous_endpoint_readiness,
-    gpu_binding_visibility=gpu_binding_visibility,
-    launcher_adapter_fit=launcher_adapter_fit,
-    torchrun_argument_fit=torchrun_argument_fit,
-    deepspeed_config_fit=deepspeed_config_fit,
-    megatron_parallel_consistency=megatron_parallel_consistency,
-    ray_runtime_fit=ray_runtime_fit,
-    network_nccl_readiness=network_nccl_readiness,
-    log_rank_aggregation=log_rank_aggregation,
-    failure_stage_classification=failure_stage_classification,
-    elastic_training_safety=elastic_training_safety,
-    checkpoint_launcher_coupling=checkpoint_launcher_coupling,
-    scheduler_launcher_handoff=scheduler_launcher_handoff,
-    launcher_audit_trace=launcher_audit_trace,
-    distributed_launcher_gate=distributed_launcher_gate,
-)
-
-
-CASES = [
-    complete_case(),
-    make_bad("world_size_mismatch_bad", lambda c: c.__setitem__("allocated_world_size", 7)),
-    make_bad("duplicate_rank_bad", lambda c: c.__setitem__("ranks", [0, 1, 2, 3, 4, 5, 6, 6])),
-    make_bad("missing_rendezvous_bad", lambda c: c.__setitem__("master_addr", "")),
-    make_bad("gpu_binding_mismatch_bad", lambda c: c.__setitem__("cuda_visible_devices", [[0, 1, 2], [0, 1, 2, 3]])),
-    make_bad("wrong_launcher_adapter_bad", lambda c: c.__setitem__("adapter", "deepspeed")),
-    make_bad("torchrun_arg_missing_bad", lambda c: c["torchrun"].__setitem__("node_rank_assigned", False)),
-    make_bad("deepspeed_config_bad", lambda c: c["deepspeed"].__setitem__("zero_stage", 5)),
-    make_bad("megatron_parallel_mismatch_bad", lambda c: c["megatron"].__setitem__("data_parallel", 1)),
-    make_bad("ray_runtime_missing_bad", lambda c: c["ray"].__setitem__("scaling_config", False)),
-    make_bad("nccl_network_missing_bad", lambda c: c["network"].__setitem__("nccl_socket_ifname", "")),
-    make_bad("logs_rank0_only_bad", lambda c: c["logs"].__setitem__("rank_logs", "rank0")),
-    make_bad("failure_unclassified_bad", lambda c: c["failure"].__setitem__("classified", False)),
-    make_bad("elastic_without_safety_bad", lambda c: c["elastic"].__setitem__("checkpoint_compatible", False)),
-    make_bad("checkpoint_uncoupled_bad", lambda c: c["checkpoint"].__setitem__("launcher_state", False)),
-    make_bad("scheduler_handoff_missing_bad", lambda c: c["scheduler"].__setitem__("node_rank_bound", False)),
-    make_bad("audit_trace_missing_bad", lambda c: c["audit"].__setitem__("env_snapshot", False)),
-    make_bad("launcher_gate_missing_bad", lambda c: c.__setitem__("gate", False)),
-]
-
-
-def audit_one(case):
-    return OrderedDict((name, bool(fn(case))) for name, fn in GATES.items())
-
-
-def metric_coverage(audits):
-    total = len(audits)
-    return OrderedDict(
-        (name, round(sum(result[name] for result in audits.values()) / total, 3))
-        for name in GATES
-    )
-
-
-AUDITS = OrderedDict((case["name"], audit_one(case)) for case in CASES)
-METRICS = metric_coverage(AUDITS)
-FAILED_CASES = [
-    name for name, result in AUDITS.items() if not all(result.values())
-]
-FAILED_GATES = [name for name, value in METRICS.items() if value < 1.0]
-
-examples = OrderedDict(
-    world_size=complete_case()["world_size"],
-    torchrun_nnodes=complete_case()["torchrun"]["nnodes"],
-    torchrun_nproc_per_node=complete_case()["torchrun"]["nproc_per_node"],
-    megatron_world_size=(
-        complete_case()["megatron"]["tensor_parallel"]
-        * complete_case()["megatron"]["pipeline_parallel"]
-        * complete_case()["megatron"]["data_parallel"]
-    ),
-    global_batch=complete_case()["megatron"]["global_batch"],
-)
-smoke = OrderedDict(
-    complete_case_passes=all(AUDITS["complete_launcher"].values()),
-    caught_world_size_mismatch=not AUDITS["world_size_mismatch_bad"]["resource_world_size_consistency"],
-    caught_megatron_mismatch=not AUDITS["megatron_parallel_mismatch_bad"]["megatron_parallel_consistency"],
-    caught_network_gap=not AUDITS["nccl_network_missing_bad"]["network_nccl_readiness"],
-    caught_elastic_gap=not AUDITS["elastic_without_safety_bad"]["elastic_training_safety"],
-)
-launcher_gate_pass = not FAILED_CASES and all(value >= 1.0 for value in METRICS.values())
-
-print("distributed_launcher_examples=", dict(examples))
-print("smoke=", dict(smoke))
-print("metrics=", dict(METRICS))
-print("hard_blocker_count=", len(FAILED_CASES))
-print("failed_cases=", FAILED_CASES)
-print("failed_gates=", FAILED_GATES)
-print("distributed_launcher_gate_pass=", launcher_gate_pass)
-```
-
-这段 demo 的重点不是把真实平台实现完，而是建立面试和工程审计的语言：启动器问题要能落到 `world_size` 一致性、rank 映射、rendezvous、GPU 绑定、launcher adapter、DeepSpeed / Megatron / Ray 配置、NCCL 网络、rank 日志、失败阶段、elastic checkpoint、调度交接和审计 trace。只要这些字段不可见，平台就很难解释“任务为什么卡住、为什么只某个 rank OOM、为什么重试后又重复失败”。
-
-## 18.17 面试中如何回答分布式启动器
-
-如果面试官问：
-
-```text
-训练平台如何支持 torchrun、DeepSpeed、Megatron 和 Ray？
-```
-
-可以这样回答：
-
-```text
-我会在训练平台里抽象统一的 launcher interface。用户在 TrainingJob 里声明 launcher 类型、nnodes、nproc_per_node、并行策略和环境变量。调度系统先分配节点和 GPU，平台确定 master 节点、node_rank、world_size、GPU 绑定和网络配置，然后由对应 launcher adapter 生成实际启动命令。
-
-torchrun 适合 PyTorch DDP/FSDP，DeepSpeed 适合 ZeRO 和大模型微调，Megatron 适合大规模模型并行预训练，Ray 更适合 RLHF、rollout 和复杂分布式 pipeline。
-
-平台要统一处理 master_addr、master_port、rank、local_rank、world_size、NCCL 配置、日志聚合、失败诊断和 checkpoint 恢复。这样用户不用手工管理复杂分布式启动细节。
-```
-
-## 18.18 常见误区
-
-误区一：分布式启动就是多开几个 Python 进程。
-
-还要正确设置 rank、local rank、world size、master 地址、GPU 绑定和通信环境。
-
-误区二：torchrun、DeepSpeed、Megatron、Ray 是互相替代的同类工具。
-
-它们边界不同。torchrun 是 PyTorch 分布式启动器，DeepSpeed 是训练优化框架和启动工具，Megatron 是大模型并行训练体系，Ray 是分布式应用框架。
-
-误区三：启动失败都是代码 bug。
-
-也可能是资源分配、网络、端口、NCCL、环境变量、数据挂载或镜像问题。
-
-误区四：平台只要支持一种 launcher 就够。
-
-不同团队和任务可能依赖不同生态，平台最好通过 adapter 支持多种 launcher。
-
-误区五：弹性训练可以自动解决所有故障。
-
-弹性训练需要代码、checkpoint、数据分片和收敛策略配合，不是免费能力。
-
-## 18.19 面试题
-
-### 题 1：rank、local rank 和 world size 分别是什么？
-
-答：rank 是全局进程编号，local rank 是节点内进程编号，world size 是全局进程总数。local rank 常用于绑定当前节点内的 GPU，world size 用于初始化分布式通信。
-
-### 题 2：torchrun 主要解决什么问题？
-
-答：torchrun 用于启动 PyTorch 分布式训练进程，设置多进程、多节点相关环境，帮助训练脚本初始化 distributed process group。它常用于 DDP 和 FSDP。
-
-### 题 3：DeepSpeed 和 torchrun 有什么区别？
-
-答：torchrun 主要是 PyTorch 原生分布式启动工具。DeepSpeed 不只是启动器，还提供 ZeRO、offload、混合精度等训练优化能力，适合降低显存压力和训练大模型。
-
-### 题 4：Megatron 为什么强调 tensor parallel 和 pipeline parallel？
-
-答：大模型参数和计算可能无法放在单张 GPU 上，Megatron 通过 tensor parallel 和 pipeline parallel 把模型切分到多张 GPU 上训练，提高可训练模型规模和吞吐。
-
-### 题 5：Ray 在训练平台里适合什么场景？
-
-答：Ray 适合复杂分布式任务编排，例如 RLHF rollout、多阶段训练 pipeline、数据处理、训练和推理混合任务。它更像分布式应用框架，不只是训练启动器。
-
-## 18.20 小练习
-
-练习一：写出 2 节点、每节点 8 GPU 的 torchrun 启动参数。
-
-要求：说明 nnodes、nproc_per_node、node_rank、master_addr、master_port 和 world_size。
-
-练习二：设计一个 launcher adapter 接口。
-
-要求：输入 TrainingJob、节点列表和资源分配，输出启动命令和环境变量。
-
-练习三：排查分布式初始化卡住。
-
-要求：从 master_addr、端口、rank、world_size、网络、NCCL、DNS 和 NetworkPolicy 角度排查。
-
-练习四：比较 torchrun、DeepSpeed、Megatron 和 Ray。
-
-要求：分别说明适用任务、优势、限制和平台集成注意点。
-
-## 18.21 本章小结
-
-本章讲了分布式训练启动器。
-
-你需要掌握：
-
-1. 分布式训练启动器把资源分配结果转换成进程拓扑和通信环境。
-2. rank、local rank、world size、master_addr、master_port 是基础概念。
-3. torchrun 适合 PyTorch DDP / FSDP。
-4. DeepSpeed 适合 ZeRO、offload 和大模型微调。
-5. Megatron 适合大规模模型并行预训练。
-6. Ray 适合复杂分布式 pipeline、RLHF、rollout 和 Agent 场景。
-7. 平台最好用 launcher abstraction 统一封装不同启动器。
-8. 启动器要和调度、网络、日志、失败处理和 checkpoint 集成。
-9. 分布式启动失败需要按资源、环境、网络、rank 和框架分层排查。
-
-下一章我们会讲训练配置管理：超参、版本、环境和可复现性。
+`torchrun`、DeepSpeed、Megatron Core 和 Ray Train 的职责不同。平台应以明确的任务 profile 和 adapter 管理各自的启动参数与运行事实，并通过日志、通信证据和失败阶段诊断实际行为。下一章将继续讨论如何版本化训练配置、环境和复现信息。

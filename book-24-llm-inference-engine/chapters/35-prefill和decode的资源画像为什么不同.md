@@ -18,8 +18,6 @@ PD 分离里的 P 是 Prefill，D 是 Decode。
 
 本讲只回答一个问题：为什么 Prefill 和 Decode 的资源画像不同，以及这种差异如何引出 chunked prefill 和 PD 分离。不把 DistServe、Splitwise、SARATHI 或 vLLM 的具体实现写成唯一标准答案，也不在本章展开跨节点 KV 迁移协议、connector API、调度器源码、并行策略搜索或生产 benchmark 排名。后续章节会继续拆 PD 分离系统架构、KV cache 迁移共享和 chunked prefill 与 disaggregated prefill 的取舍。
 
-本章的 demo 是教学版资源画像审计器：用 token 数、prefix hit、简化 compute / KV 读写量、TTFT / TPOT 估算和干扰检查条件，帮助面试时把“prefill 偏计算、decode 偏带宽和调度”讲成可验收的指标链，而不是只背结论。
-
 ## 35.1 本章目标
 
 读完本章，你应该能讲清：
@@ -611,210 +609,7 @@ PD 分离的根本原因是 Prefill 和 Decode 的资源画像不同。Prefill �
 PD 分离把 prefill 和 decode 拆到不同资源池，让 prefill pool 专注处理输入和生成 prompt KV，让 decode pool 专注持续生成输出 token。这样 P/D 可以使用不同调度策略、batch 形态和扩缩容比例。但它不是免费午餐，核心代价是 KV cache 要在 P/D worker 之间迁移或共享，网络带宽、延迟、状态同步和故障恢复都会变复杂。
 ```
 
-## 35.24 资源画像公式、干扰验收条件和可运行 demo
-
-面试里讲 Prefill / Decode 资源画像，最好不要只说“一个 compute-bound、一个 memory-bound”。更稳的讲法是先定义每个请求的 token 画像，再把 compute、KV 读写和延迟指标拆开。
-
-设第 `i` 个请求的 prompt token 数为 `P_i`，输出 token 数为 `O_i`，prefix cache 命中 token 数为 `H_i`。本章用一个简化模型：
-
-```math
-P_i^{\mathrm{run}}=\max(0,P_i-H_i)
-```
-
-`P_i^{\mathrm{run}}` 是真正需要执行 prefill 的 token 数。若共享前缀或 prefix cache 命中较多，长 prompt 不一定等于长 prefill。
-
-Prefill 的简化 compute 画像可以写成：
-
-```math
-C_{\mathrm{prefill},i}=\alpha P_i^{\mathrm{run}}+\beta (P_i^{\mathrm{run}})^2
-```
-
-这里线性项代表 MLP、projection 等随 token 数增长的计算，二次项代表 full prefill attention 中 prompt 内部两两注意力带来的额外成本。真实框架会受 FlashAttention、chunk size、padding、batch shape 和硬件影响，本式只用于解释趋势。
-
-Prefill 的 KV 写入量可以估成：
-
-```math
-W_{\mathrm{prefill},i}=P_i^{\mathrm{run}}m_{\mathrm{kv}}
-```
-
-`m_{\mathrm{kv}}` 是每个 token 的 KV cache 占用。它由层数、KV heads、head dim 和 dtype bytes 决定。
-
-Decode 每步只追加一个 token，但会反复读取历史上下文。若输出逐步增长，平均读取上下文长度可以粗略写成：
-
-```math
-\bar{L}_i=P_i+\frac{O_i-1}{2}
-```
-
-于是 decode 的 KV 读取量近似为：
-
-```math
-R_{\mathrm{decode},i}=O_i\bar{L}_i m_{\mathrm{kv}}
-```
-
-这解释了为什么短 prompt 长输出、长上下文续写、多轮 agent 的 Decode 会越来越偏 KV 读取和带宽敏感。
-
-延迟上，TTFT 更靠近 queue 和 prefill：
-
-```math
-T_{\mathrm{ttft},i}\approx T_{\mathrm{queue},i}+\frac{P_i^{\mathrm{run}}}{X_{\mathrm{prefill}}}+T_{\mathrm{first},i}
-```
-
-TPOT 更靠近 decode step：
-
-```math
-T_{\mathrm{tpot},i}\approx \frac{T_{\mathrm{decode},i}}{\max(1,O_i)}
-```
-
-如果把长 prefill 和 running decode 混跑，最大干扰可以用一个很粗的 stall 估计：
-
-```math
-S_{\mathrm{co},i}=\frac{P_i^{\mathrm{run}}}{X_{\mathrm{prefill}}}
-```
-
-chunked prefill 把单次 stall 上限压到：
-
-```math
-S_{\mathrm{chunk},i}=\frac{\min(P_i^{\mathrm{run}},C_{\mathrm{chunk}})}{X_{\mathrm{prefill}}}
-```
-
-PD 分离进一步把 P/D 放进不同资源池，但要支付 KV transfer：
-
-```math
-K_{\mathrm{transfer}}=\sum_i P_i^{\mathrm{run}}m_{\mathrm{kv}}
-```
-
-所以下面这个 demo 不模拟真实 GPU，而是做一个资源画像审计：看每类请求是否能解释 prefill compute、decode KV read、TTFT / TPOT、长 prefill 干扰、decode-first 饥饿和 PD 分离的 KV 传输代价。
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass
-class RequestProfile:
-    name: str
-    prompt_tokens: int
-    output_tokens: int
-    prefix_hit_tokens: int = 0
-
-
-class ToyPrefillDecodeProfiler:
-    def __init__(
-        self,
-        requests,
-        kv_mib_per_token=0.015625,
-        prefill_tokens_per_ms=900.0,
-        decode_tokens_per_ms=90.0,
-    ):
-        self.requests = requests
-        self.kv_mib_per_token = kv_mib_per_token
-        self.prefill_tokens_per_ms = prefill_tokens_per_ms
-        self.decode_tokens_per_ms = decode_tokens_per_ms
-
-    def _profile(self, request):
-        run_prefill = max(0, request.prompt_tokens - request.prefix_hit_tokens)
-        prefill_compute_units = run_prefill * 48 + (run_prefill * run_prefill) / 2048
-        prefill_kv_write_mib = run_prefill * self.kv_mib_per_token
-        decode_steps = request.output_tokens
-        avg_ctx = request.prompt_tokens + max(0, request.output_tokens - 1) / 2
-        decode_kv_read_mib = decode_steps * avg_ctx * self.kv_mib_per_token
-        decode_compute_units = decode_steps * 12
-        ttft_ms = round(run_prefill / self.prefill_tokens_per_ms + 8.0, 3)
-        tpot_ms = round((1.0 / self.decode_tokens_per_ms) * (1 + avg_ctx / 8192), 4)
-        return {
-            "name": request.name,
-            "run_prefill_tokens": run_prefill,
-            "decode_steps": decode_steps,
-            "prefill_compute_units": round(prefill_compute_units, 1),
-            "decode_compute_units": round(decode_compute_units, 1),
-            "prefill_kv_write_mib": round(prefill_kv_write_mib, 1),
-            "decode_kv_read_mib": round(decode_kv_read_mib, 1),
-            "prefill_compute_per_mib": round(
-                prefill_compute_units / max(1.0, prefill_kv_write_mib), 2
-            ),
-            "decode_compute_per_mib": round(
-                decode_compute_units / max(1.0, decode_kv_read_mib), 4
-            ),
-            "ttft_ms": ttft_ms,
-            "tpot_ms": tpot_ms,
-        }
-
-    def run(self):
-        rows = [self._profile(req) for req in self.requests]
-        total_prefill = sum(row["run_prefill_tokens"] for row in rows)
-        total_decode = sum(row["decode_steps"] for row in rows)
-        total_prefill_compute = sum(row["prefill_compute_units"] for row in rows)
-        total_decode_kv_read = sum(row["decode_kv_read_mib"] for row in rows)
-        long_prefill = max(row["run_prefill_tokens"] for row in rows)
-        running_decode_rows = 96
-        colocated_decode_stall_ms = round(long_prefill / self.prefill_tokens_per_ms, 3)
-        chunked_prefill_stall_ms = round(
-            min(long_prefill, 2048) / self.prefill_tokens_per_ms, 3
-        )
-        decode_first_wait_ms = round((running_decode_rows * 18) / self.decode_tokens_per_ms, 3)
-        kv_transfer_mib = round(total_prefill * self.kv_mib_per_token, 1)
-        pd_benefit_ms = round(colocated_decode_stall_ms - chunked_prefill_stall_ms, 3)
-        summary = {
-            "requests": len(rows),
-            "total_run_prefill_tokens": total_prefill,
-            "total_decode_steps": total_decode,
-            "prefill_decode_token_ratio": round(total_prefill / max(1, total_decode), 3),
-            "prefill_compute_units": round(total_prefill_compute, 1),
-            "decode_kv_read_mib": round(total_decode_kv_read, 1),
-            "max_prefill_tpot_stall_ms": colocated_decode_stall_ms,
-            "chunked_prefill_stall_ms": chunked_prefill_stall_ms,
-            "decode_first_prefill_wait_ms": decode_first_wait_ms,
-            "kv_transfer_mib_for_pd": kv_transfer_mib,
-            "pd_interference_saving_ms": pd_benefit_ms,
-        }
-        gates = {
-            "prefill_compute_heavy": sum(
-                row["prefill_compute_per_mib"] for row in rows
-            ) / len(rows) > 1000,
-            "decode_kv_read_heavy": total_decode_kv_read
-            > sum(row["prefill_kv_write_mib"] for row in rows) * 20,
-            "ttft_tpot_separated": all(
-                "ttft_ms" in row and "tpot_ms" in row for row in rows
-            ),
-            "long_prefill_stalls_decode": colocated_decode_stall_ms > 10.0,
-            "decode_first_can_starve_prefill": decode_first_wait_ms
-            > chunked_prefill_stall_ms,
-            "pd_has_kv_transfer_cost": kv_transfer_mib > 0,
-            "pd_motivation_visible": pd_benefit_ms > 0,
-            "metrics_ready": summary["prefill_decode_token_ratio"] > 1.0,
-        }
-        gates["prefill_decode_profile_gate"] = all(gates.values())
-        return rows, summary, gates
-
-
-requests = [
-    RequestProfile("rag_long_prompt", prompt_tokens=16000, output_tokens=120, prefix_hit_tokens=4000),
-    RequestProfile("short_chat", prompt_tokens=512, output_tokens=256),
-    RequestProfile("code_long_output", prompt_tokens=800, output_tokens=2400),
-    RequestProfile("agent_context_growth", prompt_tokens=3200, output_tokens=420, prefix_hit_tokens=1200),
-]
-
-rows, summary, gates = ToyPrefillDecodeProfiler(requests).run()
-print("prefill_decode_rows=", rows)
-print("prefill_decode_summary=", summary)
-print("prefill_decode_gates=", gates)
-```
-
-一次运行的核心输出类似：
-
-```text
-prefill_decode_summary= {'requests': 4, 'total_run_prefill_tokens': 15312, 'total_decode_steps': 3196, 'prefill_decode_token_ratio': 4.791, 'prefill_compute_units': 807682.1, 'decode_kv_read_mib': 130025.6, 'max_prefill_tpot_stall_ms': 13.333, 'chunked_prefill_stall_ms': 2.276, 'decode_first_prefill_wait_ms': 19.2, 'kv_transfer_mib_for_pd': 239.2, 'pd_interference_saving_ms': 11.057}
-prefill_decode_gates= {'prefill_compute_heavy': True, 'decode_kv_read_heavy': True, 'ttft_tpot_separated': True, 'long_prefill_stalls_decode': True, 'decode_first_can_starve_prefill': True, 'pd_has_kv_transfer_cost': True, 'pd_motivation_visible': True, 'metrics_ready': True, 'prefill_decode_profile_gate': True}
-```
-
-这个输出里有三层含义：
-
-1. `rag_long_prompt` 和 `agent_context_growth` 说明长 prompt 是否可怕，要看 `run_prefill_tokens`，而不是只看原始 prompt。
-2. `code_long_output` 说明短 prompt 长输出可能让 decode KV 读取成为主压力，TPOT 不能只看输入长度。
-3. `max_prefill_tpot_stall_ms`、`chunked_prefill_stall_ms` 和 `decode_first_prefill_wait_ms` 同时为真，说明 chunked prefill 能缓解长 prefill 卡 decode，但 decode-first 又可能让 waiting prefill 饥饿；PD 分离有动机，但 `kv_transfer_mib_for_pd` 说明它有明确传输代价。
-
-所以本讲的最终验收条件是 `prefill_decode_profile_gate`：能把 token 分布、prefix hit、prefill compute、decode KV read、TTFT、TPOT、长 prefill 干扰、decode-first 饥饿和 PD KV transfer 都说清，才算真正理解 Prefill 和 Decode 的资源画像。
-
-## 35.25 小练习
+## 35.24 小练习
 
 1. 给定 prompt 8000 tokens、输出 200 tokens，判断主要压力偏 prefill 还是 decode。
 2. 给定 prompt 200 tokens、输出 4000 tokens，判断主要压力偏 prefill 还是 decode。
@@ -824,7 +619,7 @@ prefill_decode_gates= {'prefill_compute_heavy': True, 'decode_kv_read_heavy': Tr
 6. 列出 PD 分离后 KV cache 迁移需要解决的 5 个问题。
 7. 对比 chunked prefill 和 PD 分离分别缓解什么。
 
-## 35.26 本章总结
+## 35.25 本章总结
 
 Prefill 和 Decode 的差异，是理解高级 serving 架构的起点。
 

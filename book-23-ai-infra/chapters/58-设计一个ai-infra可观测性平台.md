@@ -1,868 +1,320 @@
 # 第 58 章 设计一个 AI Infra 可观测性平台
 
-上一章设计了模型仓库与发布系统。本章继续系统设计题：设计一个 AI Infra 可观测性平台。
+训练作业、在线推理、数据流水线、RAG/Agent 和 GPU 集群会产出不同形态、不同敏感等级的运行数据。平台的难点不在于把所有数据放进同一个库，而在于让信号语义稳定、异常能关联到工作负载和变更，并让采集、查询、权限、留存和成本本身可管理。
 
-AI Infra 的问题往往跨越训练、推理、数据、模型、RAG、Agent、GPU 集群、存储、网络和成本。如果没有统一可观测性平台，故障定位会变成到处翻日志、猜测指标、人工拼时间线。
+本章按统一可观测性平台的系统设计展开。第 44 章介绍 metrics、logs、traces、events 和 SLI/SLO 的语义；第 45、46 章处理训练与推理故障定位；第 47、48 章处理 SLO 和成本；第 43 章处理 RAG/Agent 的运行对象。本章关注采集与治理数据面、跨后端关联、告警/事故闭环和平台可靠性。
 
-先记住一句话：
+## 58.0 本章范围与学习目标
 
-> AI Infra 可观测性平台的核心，是把 metrics、logs、traces、events、cost 和 model quality signals 串起来，让问题能被发现、定位、解释、复盘和治理。
+可观测性平台连接遥测产生方、采集处理链路、存储查询后端和运维响应工具。读完后，你应该能够：
 
-## 58.0 本讲范围与资料
+1. 根据工作负载设计可扩展的多信号管道，而不是堆一个监控大屏。
+2. 区分诊断遥测、领域状态事件、审计证据、账单数据和模型质量结果。
+3. 设计跨 request、job、model、release 和 tenant 的关联方式。
+4. 处理高基数、采样、敏感内容、留存成本和跨租户隔离。
+5. 发现遥测管道自身的积压、拒绝、丢弃和后端故障，并做降级恢复。
 
-本章按“AI Infra 可观测性控制面 + 事故排查证据链”校准，不绑定某个 APM、日志系统、Prometheus 后端、Trace 后端或 Dashboard 产品实现。
+## 58.1 题目理解与章节边界
 
-参考口径包括：
+把题目拆成六个部分：接入异构数据、规范化语义、治理和路由、存储与查询、告警和 SLO、事故与变更闭环。平台不是另一个业务服务监控页，也不需要强行把各种数据塞进同一种时间序列。
 
-1. OpenTelemetry signals：把 traces、metrics、logs、baggage 和 profiles 看成不同观测信号，用统一上下文传播和语义约定把系统活动串起来。
-2. OpenTelemetry GenAI semantic conventions：生成式 AI 语义约定已经独立维护，并覆盖 GenAI clients、MCP、provider-specific conventions、spans、metrics 和 events；本章只吸收其“模型调用、token、latency、span、event 和 provider 属性要可关联”的稳定方向，不把 development 状态字段写成永久标准。
-3. Prometheus data model：metric name 与 labels 共同唯一确定 time series，任何 label value 变化都会创建新的 series，因此 request ID、user ID、prompt hash 等高基数字段不能随意进入 metrics label。
-4. Google SRE SLO / error budget / burn-rate alerting：告警应围绕 SLI、SLO、错误预算消耗速度和多窗口多 burn-rate 设计，而不是只围绕单点 CPU、GPU 或平均延迟阈值。
+平台应覆盖训练平台、推理服务、GPU/网络/存储、数据与评估平台、模型仓库、RAG/Agent 工作流，以及发布、调度和安全事件。具体模型指标和诊断方法分别由训练、推理、SLO、成本及 Agent 章节展开；这里设计它们怎样安全、稳定地接入统一平台。
 
-本章的目标不是教你搭一套监控页面，而是把“AI Infra 怎么看得见”回答成可验证系统：信号清单完整，metric contract 可治理，SLO 和错误预算可计算，trace 能拆出训练 / 推理 / RAG / Agent 阶段，logs 和 events 能复盘时间线，统一 ID 能把模型、数据、发布、请求、成本和事故串起来，高基数、隐私、留存、告警噪音和成本都有边界。
+## 58.2 需求澄清与工作负载
 
-## 58.1 题目理解
+先确认谁使用平台、需要解决什么问题以及数据规模：
 
-面试题可能这样问：
+| 需求维度 | 澄清内容 | 对设计的影响 |
+| --- | --- | --- |
+| 使用者 | SRE、训练/推理团队、业务 owner、安全或财务 | 权限、视图、查询和告警路由 |
+| 工作负载 | 在线请求、长任务、批评估、异步 Agent、GPU 集群 | 信号类型、上下文边界和采集频率 |
+| 规模 | 活跃服务/租户、每秒事件量、突发峰值、trace 大小 | Collector、缓冲、后端容量和限流 |
+| 时效 | 告警发现时间、在线排障延迟、长期分析窗口 | 热路径和存储层级 |
+| 完整性 | 可采样的诊断数据、不能丢的审计/成本证据 | 采样与缓冲策略不能一刀切 |
+| 隐私 | prompt、用户字段、评估样本、数据驻留 | 字段治理、隔离、保留与删除 |
+| 运营边界 | 自建还是托管、团队值班能力、已有后端 | 组件数量与维护成本 |
 
-1. 请设计一个 AI Infra 可观测性平台。
-2. 如何监控训练、推理、RAG 和 Agent？
-3. 如何定位 TTFT、TPOT、loss 异常、GPU 利用率低等问题？
-4. 如何统一 metrics、logs、traces 和 events？
+告警热路径通常要求低延迟；跨月成本趋势不一定需要毫秒级查询；审计或计费数据可能要求比诊断 trace 更完整的记录。先区分这些使用场景，再决定存储与传输。
 
-这类题既考后端可观测性，也考 AI 系统特有指标。
+## 58.3 平台目标与数据契约
 
-## 58.2 需求澄清
+一条遥测记录要能回答：谁或什么产生了它、记录了哪个对象、发生在什么时候、如何解释、谁可以读取、保存多久、是否经过采样或变换。建议为每个数据产品维护契约：
 
-先问：
+- schema 名称和版本、owner 与变更兼容规则；
+- 事件时间和采集时间的意义；
+- resource 属性、实体 ID、单位、统计窗口和状态枚举；
+- 敏感级别、允许的采样/聚合、查询角色和保留策略；
+- 依赖它的 dashboard、告警、SLO 和账单/审计流程。
 
-1. 观测对象包括哪些？训练、推理、数据、评估、RAG、Agent？
-2. 集群规模多大？
-3. 是否多租户？
-4. 是否有 SLO 和告警体系？
-5. 是否需要 trace 回放？
-6. 日志是否包含敏感数据？
-7. 是否需要成本可观测性？
-8. 是否需要模型质量指标？
-9. 是否和事故复盘系统联动？
-10. 数据留存周期要求是什么？
+需要区分几种数据：
 
-AI Infra 可观测性不能只按普通微服务指标设计。
+| 数据类别 | 主要用途 | 完整性和保留关注点 |
+| --- | --- | --- |
+| Metrics | 趋势、聚合、告警、SLI | 统计窗口、聚合/重采样和维度基数 |
+| Logs | 单次操作细节、异常上下文 | 内容敏感、全文索引和访问控制 |
+| Traces | 分布式操作路径和阶段耗时 | 采样代表性、span 缺失与上下文传播 |
+| Domain events | 部署、调度、检查点、策略决策等状态变化 | 顺序、实体版本、去重和审计关联 |
+| Cost records | GPU/云资源/供应商用量与账单对账 | 账单来源和分摊口径，不应仅依赖抽样 |
+| Quality evidence | 离线评估、人工审查、质量退化信号 | 评估集、模型版本和规则版本绑定 |
 
-## 58.3 核心目标
-
-平台目标：
-
-1. 收集 metrics、logs、traces、events。
-2. 覆盖训练、推理、数据、模型、RAG、Agent、集群和成本。
-3. 支持统一 ID 关联。
-4. 支持多租户隔离和权限。
-5. 支持 dashboard 和告警。
-6. 支持慢请求和失败任务诊断。
-7. 支持 SLO 和错误预算。
-8. 支持事故复盘和变更关联。
-9. 支持成本可观测性。
-10. 支持日志脱敏和留存治理。
+这几类数据可以互相引用，但不能默认共享同一个采样、索引或删除策略。
 
 ## 58.4 总体架构
 
-可以设计如下：
+一个通用平台可以设计成以下数据面与控制面：
 
 ```text
-Instrumentation SDK / Agents / Exporters
-  -> Metrics Pipeline
-  -> Logs Pipeline
-  -> Traces Pipeline
-  -> Events Pipeline
-  -> Cost Pipeline
-  -> Correlation Layer
-  -> Query / Dashboard / Alerting
-  -> Incident / Postmortem / SLO
+应用 SDK / 训练与推理平台 / GPU 与 Kubernetes exporters / 业务事件
+                                │
+                                ▼
+                    Edge Collector / Agent
+                                │
+            ┌───────────────────┴────────────────────┐
+            ▼                                        ▼
+     Region Gateway / Buffer               Schema / Policy Control Plane
+            │                             (目录、路由、脱敏、采样、权限)
+            ▼                                        │
+    治理与处理 Pipeline ◄────────────────────────────┘
+            │
+   ┌────────┼──────────┬───────────┬────────────┐
+   ▼        ▼          ▼           ▼            ▼
+Metrics   Logs       Traces      Events       Cost/Quality Store
+   └────────────┬────────────┬───────────────┘
+                ▼            ▼
+           Query API / Correlation / SLO & Alerting
+                            │
+                            ▼
+        Dashboard / Incident / Release & Change Timeline
 ```
 
-数据来源包括：
+控制面管理 schema、采集配置、路由、保留、告警和访问策略；数据面接收、处理、缓冲和导出遥测。信号后端可以采用不同技术，但平台给用户提供一致的对象目录和下钻链接。不能因为统一入口就假设底层所有数据具有同一种查询或一致性保证。
 
-1. Training platform。
-2. Inference platform。
-3. GPU cluster。
-4. Kubernetes。
-5. Runtime。
-6. Data platform。
-7. Eval platform。
-8. RAG/Agent platform。
-9. Cost system。
-10. Release system。
+## 58.5 Instrumentation 与采集入口
 
-## 58.5 Metrics Pipeline
+来源包括应用 SDK、训练/推理运行时、GPU 与系统 exporter、Kubernetes 控制面、API gateway、数据/评估/发布系统以及人工或自动化审计事件。采集端应尽可能在产生处添加稳定的服务、环境、版本和资源身份，避免后端仅凭日志文本猜测来源。
 
-Metrics pipeline 处理时间序列指标。
+跨服务调用传播 trace context；日志可记录关联的 trace/span ID。长时间运行的训练任务、异步队列、定时作业和多轮 Agent 不一定对应一条不间断 trace，应同时记录 job、attempt、run、experiment、conversation、release 等领域 ID，并在跨时间边界时用 link 或显式事件关系连接。
 
-指标来源：
+OpenTelemetry Logs Data Model 包含事件时间/观察时间、TraceId、SpanId、Resource、Attributes 等字段，提供日志与 trace 的共同表示方式；接入既有日志时要保留已有语义，不能在没有上下文时伪造 ID。[OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/)
 
-1. GPU exporter。
-2. Kubernetes metrics。
-3. training SDK。
-4. inference runtime。
-5. API Gateway。
-6. storage system。
-7. network system。
-8. eval platform。
+## 58.6 信号目录与 Metric Contract
 
-指标例子：
+平台应有目录而不是一套不可解释的随手指标名。目录记录定义、单位、聚合方式、统计窗口、owner、允许维度和消费方；新增字段可能影响 SLO 或告警时要做兼容性审查。
 
-1. GPU utilization。
-2. train loss。
-3. tokens/s。
-4. TTFT。
-5. TPOT。
-6. queue length。
-7. KV cache usage。
-8. error rate。
-9. cost per 1k tokens。
+对 AI 工作负载，只需在平台层登记常见维度示例：训练任务/attempt、推理 endpoint/model/release、RAG workflow 和工具类型、GPU 集群与区域。loss、TTFT、生成速率、队列、显存、数据等待和评估质量的具体定义及边界，应沿用领域平台定义，不因进入统一目录就被标准化为同一测量。
 
-Metrics 用于趋势、告警和 SLO。
+GenAI semantic conventions 正在演进。当前官方 conventions 将输入消息、输出消息和 system instructions 等内容设为 opt-in，并提醒它们可能含敏感信息；接入时应固定所用 convention 版本并审核属性。[OpenTelemetry GenAI spans](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md) [GenAI conventions 状态](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/README.md)
 
-## 58.6 Logs Pipeline
+## 58.7 Ingestion 与 Collector Pipeline
 
-Logs pipeline 处理日志。
+OpenTelemetry Collector 把 receivers、processors 和 exporters 组合成一个或多个管道：接收端取得数据，处理器可规范化、过滤、变换或丢弃数据，导出器发送到后端。Collector 是可组合的遥测组件，不是自动具备持久化和零丢失保证的消息总线。[OpenTelemetry Collector architecture](https://opentelemetry.io/docs/collector/architecture/)
 
-日志来源：
+入口层可以做批量接收、身份标注、schema 校验、压缩、限流和基础脱敏；gateway 层可做跨租户路由、尾采样、后端扇出和出口限额。大规模系统可将按周期抓取、日志接收和 OTLP trace/metric 入口拆成不同池，避免一个信号的背压阻塞其他管道。要注意，同一个 receiver 被多个 pipeline 共用时存在 fan-out 关系，某个同步处理器阻塞可能影响其他路径。
 
-1. 训练脚本。
-2. runtime。
-3. API Gateway。
-4. scheduler。
-5. data loader。
-6. checkpoint。
-7. RAG retrieval。
-8. tool call。
-9. security audit。
+按用户查询和完整性需求选择缓冲：内存队列适合短暂后端抖动；持久队列/WAL 可帮助 collector 重启后继续导出；跨故障域消息队列提高缓冲能力，但增加操作复杂度。队列满、磁盘耗尽、重试窗口结束或后端持续不可用时仍可能丢数据，必须明确数据丢弃行为并发出自监控信号。[Collector resiliency](https://opentelemetry.io/docs/collector/resiliency/)
 
-日志要求：
+## 58.8 路由、过滤、脱敏和采样
 
-1. 结构化。
-2. 带 request ID / job ID。
-3. 支持脱敏。
-4. 支持采样。
-5. 支持权限控制。
-6. 支持 TTL。
+处理规则按信号类型、租户、区域、数据等级、用途和目标后端执行。一个典型数据路径是：校验 schema → 注入可信 resource 属性 → 删除或掩码敏感字段 → 按数据产品路由 → 应用聚合/采样 → 导出并记录处理结果。
 
-日志不是越多越好，关键是可检索、可关联、可安全保存。
+Trace sampling 可在请求开始时选择样本，也可在 trace 到达采样器后依据错误、延迟或业务属性决定。Tail sampling 更依赖完整 trace 和采样器状态；同一 trace 的 spans 要路由到共同决策的采样器，分片和扩缩时也要处理粘性路由。Head/tail 采样的成本和代表性需要根据流量、事故捕获目标和平台能力评估。[OpenTelemetry sampling](https://opentelemetry.io/docs/concepts/sampling/) [Agent-to-gateway tail sampling](https://opentelemetry.io/docs/collector/deploy/other/agent-to-gateway/)
 
-## 58.7 Traces Pipeline
+审计事件和计费数据应由自己的完整性策略保护。不要因为 trace 采样而遗漏关键部署决策或把抽样调用量当账单总量。任何过滤、截断和转换都应可配置、留版本，并能查询某条数据为什么未到达某后端。
 
-Traces pipeline 记录链路。
+## 58.9 存储、索引与查询路径
 
-推理 trace：
+不同信号可以使用不同存储：指标适合按时间聚合的时序查询；日志适合按时间、服务、错误类别和上下文检索；trace 存储以 trace/span 关系查询；领域事件可按实体与时间排序；账单记录和质量报告保留其来源与版本关系。
 
-```text
-gateway -> auth -> router -> cache -> queue -> prefill -> decode -> safety -> response
-```
+查询服务可以把 dashboard 中的统一时间范围、tenant、service、model/release 等过滤条件转换为多个后端查询，再用 trace ID、领域 ID 和事件引用连接结果。需支持部分结果、后端超时、数据延迟标识和权限错误，不要将“查询不到”误判为“没有异常”。
 
-RAG trace：
+热数据便于近期告警和事故排查，冷数据用于长期趋势或审计。具体冷热期、分区、索引和压缩方式由查询延迟、数据量、删除要求和预算决定。越多索引并不总是越好：索引维度会增加写入与存储成本，也可能扩大敏感数据暴露面。
 
-```text
-query rewrite -> retrieval -> filter -> rerank -> prompt assembly -> generation
-```
+## 58.10 统一关联与实体图
 
-Agent trace：
+关联不等于让所有系统共用一个万能 ID。常用标识包括：
 
-```text
-plan -> model call -> tool call -> observation -> next step -> final answer
-```
+| ID | 主要范围 | 示例关联 |
+| --- | --- | --- |
+| trace ID / span ID | 一次分布式操作及其阶段 | 请求、工具调用、日志 |
+| request ID | API 请求和客户端重试 | gateway、router、provider usage |
+| job / attempt / rank ID | 长任务及执行尝试 | 调度、GPU、checkpoint、训练日志 |
+| eval run / dataset version | 一次评估及数据版本 | 样本结果、judge、模型修订 |
+| model version / release ID | 模型资产与一次发布 | 部署、流量切换、质量比较 |
+| tenant / project / endpoint | 归属与访问范围 | 权限、成本和聚合视图 |
 
-Trace 适合定位慢在哪、失败在哪、为什么路由到这个模型或工具。
+Correlation Layer 或实体目录维护这些 ID 的关系和有效时间。例如 trace 关联 deployment 时要知道请求发生时实际生效的 Release，而不是当前 alias 指向版本。状态事件提供时间线，日志 TraceId/SpanId 补充局部执行上下文；全局关联查询需要控制访问权限，避免通过 ID 连接绕过数据隔离。
 
-## 58.8 Events Pipeline
+## 58.11 训练和推理系统数据接入
 
-Events 是状态变化。
+统一平台不应再实现一套训练控制器或推理 runtime。它订阅已有系统的状态和指标：训练侧提供 job/attempt 状态、step/worker、数据读取、通信和 checkpoint 事件；推理侧提供请求阶段、模型/endpoint/release、排队、生成和失败分类。
 
-事件包括：
+平台接入时要登记指标单位、时间范围、观测来源和数据新鲜度，并把底层对象链接到原系统的详细页面。训练 loss 或 GPU 利用率可帮助诊断，但不单独证明训练正确或资源有效；推理平均延迟也不能代替请求分布和分阶段追踪。具体故障定位分别看第45、46章。
 
-1. TrainingJob submitted。
-2. Job scheduled。
-3. Pod failed。
-4. Checkpoint saved。
-5. Model deployed。
-6. Canary started。
-7. Autoscaler scaled out。
-8. Router fallback triggered。
-9. Dataset quality gate failed。
-10. Security policy denied。
+## 58.12 RAG/Agent、评估、模型质量与成本接入
 
-Events 用于构建事故时间线。
+RAG/Agent trace 可以展示检索、重排、prompt 组装、模型调用、工具调用和最终响应之间的阶段关系；详细工作流见第43章。trace 默认保存稳定引用和运行属性，不自动存完整用户输入、文档正文、工具参数或模型输出。OpenTelemetry GenAI conventions 对内容字段采用 opt-in，并说明可将内容存到单独受控存储再写引用；URI 本身也可能泄露 bucket、tenant 或对象信息。
 
-指标告诉你发生了异常，事件告诉你异常前后发生了什么。
-
-## 58.9 Cost Pipeline
+离线评估分数、在线用户反馈和服务健康度需要分开展示。可通过 model version、release、eval run、数据集版本关联，但“请求成功”不代表回答质量好，“评估通过”也不代表生产延迟和业务行为可接受。
 
-AI Infra 成本要进入可观测性平台。
+成本流应优先接入账单、GPU 计量和 provider usage 等具有明确来源的记录，再与 tenant、project、model、endpoint、job 和 eval run 分摊。采样 trace 可做单请求成本分析样例，不是总量或财务对账的唯一依据。
 
-成本数据包括：
+## 58.13 SLO 与告警
 
-1. GPU hours。
-2. idle GPU hours。
-3. failed job cost。
-4. storage cost。
-5. network cost。
-6. inference cost per 1k tokens。
-7. eval cost。
-8. agent run cost。
+SLO 用用户或作业可感知的结果定义；资源使用率、队列和内部错误等指标主要用于解释原因。对在线推理，应先定义 good request、请求分母和窗口，再按服务承诺选择成功率、延迟或流式响应等 SLI。对训练/批任务，可定义从提交到可用产物、恢复能力或作业完成等目标。
 
-成本维度：
+告警可以按错误预算消耗速度或持续用户影响触发，避免每个 CPU/GPU 波动都直接打断值班。Google SRE Workbook 的 burn-rate 方法展示了基于 SLO 窗口和预算消耗速度构造告警的思路；窗口和阈值依赖具体服务目标和团队响应能力。[Google SRE: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
 
-1. tenant。
-2. team。
-3. project。
-4. model。
-5. endpoint。
-6. training job。
-7. experiment run。
+每个告警至少关联 owner、严重度、runbook、受影响对象、时间范围、当前版本/变更和恢复通知。告警分组和抑制要避免同一根因触发大量重复页面；低置信度或小样本异常可先进入人工复核或工单队列。
 
-没有成本可观测性，就无法做成本治理。
+## 58.14 Dashboard 与排障工作台
 
-## 58.10 统一 ID 体系
+不同用户需要不同起点，但应共享一致的时间范围、过滤和实体跳转：
 
-可观测性平台必须有统一 ID。
+- **平台 SRE**：入口可用性、遥测积压/丢弃、集群和后端健康、SLO 告警、事故。
+- **训练团队**：job/attempt、step、资源与数据加载、通信、checkpoint 和恢复事件。
+- **推理团队**：服务影响、请求阶段、模型/release、队列、容量和失败类型。
+- **数据/模型团队**：数据质量、评估 run、模型版本、质量证据和发布变化。
+- **财务/业务 owner**：资源和 provider usage 的来源口径、分摊周期和成本趋势。
 
-常见 ID：
+排障页面先回答“谁受影响、什么时候开始、哪个版本/工作负载变化”，再展示分布和阶段，最后跳到代表性 trace、日志或样本。要呈现数据延迟、采样率、查询部分失败和缺失范围，避免把空白图表误读为健康。
 
-1. request ID。
-2. trace ID。
-3. tenant ID。
-4. user ID。
-5. model version ID。
-6. endpoint ID。
-7. training job ID。
-8. experiment run ID。
-9. dataset version ID。
-10. deployment ID。
+## 58.15 高基数与基数预算
 
-这些 ID 要贯穿 metrics、logs、traces 和 events。
+在时序数据库里，每个唯一 label 组合都会成为一个时间序列。Prometheus 文档明确提醒 user ID、email 等无界值不适合作为 label，但该文档是 Prometheus 的实践建议，具体后端容量仍需实测。[Prometheus metric and label naming](https://prometheus.io/docs/practices/naming/)
 
-否则无法从一个慢请求跳到对应日志、路由、模型版本和成本记录。
+平台应在指标目录和采集配置中审核维度；例如 `model_family`、`region` 或有限状态值可能有界，但 `model_version`、tenant 或 endpoint 数也可能随组织增长，不能仅凭字段名判断安全。request ID、用户 ID、prompt/doc ID 等需要精确检索时，通常放在受控 trace/log/event 属性中，并通过访问控制、采样和索引策略限制成本。
 
-## 58.11 Correlation Layer
+对热门指标建立基数趋势和突增告警；可通过聚合、删除非必要维度、限制输入、将明细移到日志/trace 或降低采集粒度处理。不要把一个固定 cardinality 上限设成所有集群的硬指标。
 
-Correlation Layer 负责关联不同信号。
+## 58.16 隐私、权限与数据隔离
 
-例如：
+可观测性系统可能比业务数据库更容易聚合跨服务信息。将数据字段按敏感度分类：公开运维属性、租户标识、用户/请求标识、prompt 与生成内容、检索文档、工具参数、评估样本、凭证和审计操作。
 
-1. 从 p99 告警跳到慢请求 trace。
-2. 从 trace 跳到 runtime 日志。
-3. 从 model version 跳到发布事件。
-4. 从 training job 跳到 checkpoint 和成本。
-5. 从 RAG 答案跳到 retrieval trace。
+默认只记录排障必需的结构化属性。对 prompt、输出和工具内容采用显式 opt-in、单独存储、独立授权、受控短期链接和明确保留期限；不要把凭证放进 trace attribute、URI 查询参数或错误日志。OpenTelemetry GenAI convention 当前也提示内容字段可能包含 PII 或敏感信息，并将内容捕获设为选择性配置。
 
-这层是 AI Infra 可观测性平台的关键。
+授权要覆盖查询、导出、回放、查看敏感字段和删除请求。按 tenant/project/environment 过滤并在后端执行，不能只在 UI 隐藏按钮。高敏内容应记录谁查看了什么、何时查看以及使用的授权理由。
 
-没有关联，数据只是散落的监控碎片。
+## 58.17 留存、采样与成本治理
 
-## 58.12 训练可观测性设计
+留存按用途区分，而不是让所有信号共用一个 TTL：
 
-Training dashboard 应展示：
+| 数据 | 常见策略方向 |
+| --- | --- |
+| 聚合 metrics | 保留趋势所需的分辨率，老数据按策略降采样 |
+| debug logs / 全量 traces | 短期保留，按错误/延迟/业务风险采样 |
+| domain events | 按状态追溯和运营审计要求保存，可另存长期事件索引 |
+| audit records | 使用独立权限、完整性和保留制度 |
+| cost / billing records | 支持账单周期对账和财务查询 |
+| raw prompt / output | 默认不存；如有业务需要，独立授权、控制保留和访问 |
 
-1. job status。
-2. queue wait time。
-3. loss curve。
-4. learning rate。
-5. gradient norm。
-6. tokens/s。
-7. step time breakdown。
-8. GPU utilization。
-9. data loader time。
-10. NCCL communication。
-11. checkpoint events。
-12. failed/retry events。
+采样降低成本，也会降低对稀有故障的观察能力。OpenTelemetry 文档区分 head sampling 与 tail sampling：后者可以依据完整 trace 选择慢或失败请求，但需要状态和额外资源。是否全量保留、采样或降采样，应由问题发现概率、取证需求、隐私和成本共同决定。
 
-训练问题要能拆到数据、计算、通信、checkpoint 和调度。
+成本看板应把采集量、索引量、查询量、跨区传输、存储、collector 资源和托管后端账单分开，按 owner/tenant 归因。不能只给出“每千 token”单值而隐藏分摊口径、未归属数据和固定集群成本。
 
-## 58.13 推理可观测性设计
+## 58.18 多租户与区域数据面
 
-Inference dashboard 应展示：
+多租户平台要在身份认证、采集端、Collector、队列、存储、查询和导出层持续携带可信 tenant/project 身份。不能仅信任应用自行填写的 tenant label；应由可信入口校验或注入归属，并避免租户通过自定义字段覆盖系统属性。
 
-1. QPS。
-2. TTFT。
-3. TPOT。
-4. p95/p99 latency。
-5. input/output tokens/s。
-6. queue length。
-7. active sequences。
-8. KV cache usage。
-9. GPU utilization。
-10. cache hit rate。
-11. fallback rate。
-12. error/timeout。
-13. cost per 1k tokens。
+共享 Collector/后端可以降低运维成本，但要设置租户级速率/队列配额、故障隔离和查询资源限制，控制嘈杂邻居。强监管数据可以使用独立区域或独立存储域。跨区查询要服从数据驻留与删除策略，且明确全局视图可能存在副本延迟或部分数据不可见。
 
-同时支持按 model、tenant、endpoint、runtime、region 切分。
+身份与内容数据分离存储时，关联服务应先检查访问权限，再将安全引用短时解析为内容。不要把跨租户“有 ID 就可查”的便利设计成数据泄露通道。
 
-## 58.14 RAG/Agent 可观测性设计
+## 58.19 平台可靠性与自我观测
 
-RAG dashboard：
+可观测性平台必须能看见自己的健康状态。至少监控：
 
-1. retrieval latency。
-2. empty result rate。
-3. top-k hit rate。
-4. rerank latency。
-5. citation availability。
-6. groundedness 指标。
+- collector 接收量、拒绝量、内存限制、处理延迟和重启；
+- exporter 队列大小/容量、重试、导出失败和丢弃；
+- Kafka/WAL 等缓冲占用、消费延迟和最旧数据年龄；
+- 后端写入/查询可用性、延迟、部分结果和索引积压；
+- trace 采样决策、路由不均、schema 拒绝、脱敏失败和租户配额拒绝。
 
-Agent dashboard：
+OpenTelemetry Collector 文档列出发送队列、重试、持久队列/WAL 和消息队列等韧性选项，也说明队列、重试和磁盘仍存在边界；横向扩容应依据拒绝数据、队列增长和负载类型，而不是只看 CPU。[Collector resiliency](https://opentelemetry.io/docs/collector/resiliency/) [Collector scaling](https://opentelemetry.io/docs/collector/scaling/)
 
-1. run success rate。
-2. step count。
-3. tool call count。
-4. tool success rate。
-5. loop detection。
-6. cost per run。
-7. human confirmation count。
+为数据管道设计合成遥测或心跳，检查从入口到后端的端到端延迟与可查询性。后端不可用时，按数据价值决定缓冲、降采样、拒绝低优先级数据或将高优先级数据落到持久队列；对丢弃和降级要显式告警。
 
-RAG/Agent 必须支持 trace 查看和回放。
+## 58.20 Incident 与变更集成
 
-## 58.15 数据和评估可观测性
+告警升级为 incident 时，工作台应自动建立时间线：首次影响、告警、模型/路由/runtime 发布、训练或数据事件、扩缩容、人工操作、回滚和恢复。关联的是变更时实际生效的 Release/策略版本，而不是当前最新状态。
 
-数据平台：
+incident 记录 owner、严重度、处置阶段、受影响租户/服务、runbook、关键 trace/日志/事件链接和行动项。聊天或会议记录可补充背景，但系统状态、操作结果和证据链接要存回可审计的事故记录。
 
-1. ingestion 成功率。
-2. 数据质量指标。
-3. dataset build 状态。
-4. shard 错误。
-5. train/eval overlap。
-6. data loader throughput。
+## 58.21 查询 API 与治理控制面
 
-评估平台：
+平台可向团队提供：
 
-1. eval job 状态。
-2. samples/s。
-3. eval score。
-4. judge error rate。
-5. report generation time。
-6. quality gate pass rate。
+- schema/metric/event 目录查询与字段兼容检查；
+- 查询时间序列、日志、trace、事件和质量/成本引用；
+- 由实体 ID 执行跨信号下钻；
+- 管理告警、SLO、采样、保留、脱敏和路由策略；
+- 导出事故证据与访问审计记录。
 
-模型质量信号也是可观测性的一部分。
+查询 API 先做身份和租户校验，再限制时间范围、扫描量、并发、敏感字段和导出体积。控制面配置要版本化、审计、灰度发布并支持回滚；错误配置不能未经校验就同时改变所有租户的数据路径。
 
-## 58.16 告警系统
+## 58.22 端到端事故走读
 
-告警应支持：
+假设线上推理的尾延迟告警触发：
 
-1. 阈值告警。
-2. SLO burn rate 告警。
-3. 异常检测。
-4. 事件驱动告警。
-5. 组合条件告警。
+1. 工作台显示 SLI 超出该服务目标的时间窗口、受影响 endpoint/region 和数据新鲜度。
+2. 时间线发现刚发生一次模型 Release 与路由权重变化；确认请求实际命中的 Release，而不是只看 alias 名。
+3. 聚合视图显示队列等待上升，入口流量与错误率也同步变化；这缩小了假设范围，但还不足以证明根因。
+4. 抽样慢请求 trace 显示延迟集中在队列和模型加载阶段；关联日志检查缓存/容量状态，必要时再经授权查受限的请求内容。
+5. 操作者暂停后续放量或回滚，事件和操作记录写入 incident；恢复后比较同一窗口和版本的服务信号。
 
-示例：
+再考虑 collector 后端中断：exporter 重试，队列和最旧数据年龄上升，自监控告警触发。若故障超过缓冲能力，平台应记录丢弃数量和受影响时间段；恢复后再确认补传/重复行为，并在 dashboard 标注数据缺口，不能把缺失区间当作无故障。
 
-```text
-TTFT p95 > SLO 且 queue wait time 持续升高
-```
+## 58.23 核心取舍
 
-比单纯 GPU 利用率高更有价值。
+| 取舍 | 收益 | 代价与适用边界 |
+| --- | --- | --- |
+| 统一 schema vs 领域扩展 | 易关联和跨团队查询 | 标准化过度会丢失训练/推理语义；需保留扩展字段与版本 |
+| 全量 trace vs 采样 | 更容易复盘稀有问题 | 存储、索引、隐私和 tail sampling 资源成本上升 |
+| 共享后端 vs 租户隔离 | 成本低、查询统一 | 噪声租户、权限误配和故障传播风险提高 |
+| 单一平台 vs 多后端 | 管理入口简单 | 单后端难同时满足时序、日志、trace、账单的查询特点 |
+| 强持久缓冲 vs 有限队列 | 能承受更长后端中断 | 磁盘/队列成本和运维复杂性上升，仍非零丢失承诺 |
+| 全局查询 vs 区域驻留 | 事故时间线更完整 | 跨区域访问、复制延迟、合规和删除更复杂 |
+| 自动告警 vs 人工判断 | 响应快 | 指标噪声、采样缺失和错误归因可能增加误报 |
 
-告警要有 owner、severity、runbook 和 dashboard 链接。
+设计应从数据用途和失效代价出发，说明哪些字段可以丢、哪些必须保护，以及平台如何显示无法提供完整结论的区间。
 
-## 58.17 SLO 和错误预算
+## 58.24 系统设计面试回答框架
 
-可观测性平台应支持 SLO：
+可以按下面顺序组织回答：
 
-1. 定义 SLI。
-2. 配置 SLO。
-3. 计算错误预算。
-4. 展示 burn rate。
-5. 触发告警。
-6. 联动发布策略。
+1. 说清使用者、信号量、数据规模、查询延迟、隐私和完整性要求。
+2. 画出 instrumentation、edge collector、gateway/缓冲、治理处理、分信号后端和工作台。
+3. 定义目录、schema、resource 属性和 request/job/model/release 关联。
+4. 说明高基数、采样、脱敏、留存与多租户策略。
+5. 设计基于 SLI/SLO 的告警、下钻路径和 incident/change 时间线。
+6. 观察 collector、队列、后端、采样和数据新鲜度，说明故障时怎样降级及恢复。
+7. 用一次推理延迟事故或 collector 中断走读各层的数据和状态。
 
-推理 SLO 可以包括成功率、TTFT、TPOT、p99。
+避免列十几种指标但没有数据流、身份、权限和故障模型。
 
-训练 SLO 可以包括任务成功率、调度等待、checkpoint 恢复成功率。
+## 58.25 常见误区
 
-## 58.18 Dashboard 设计
+- **认为统一平台必须用一个数据库。** 统一目录、查询和关联不代表所有信号要用相同存储结构。
+- **把 request ID 放入 metrics label。** 无界 ID 会制造大量时间序列；应选择能承载明细的信号和受控索引。
+- **把 Trace 当账单。** Trace 可能被采样、丢弃或截断，账单需独立权威来源和对账口径。
+- **默认保存完整 prompt、响应和工具内容。** 内容可能敏感且体量大，默认最小采集并按需受控访问。
+- **认为 Collector 有队列就不会丢数据。** 队列容量、磁盘和后端恢复时间都会限制缓冲。
+- **只看 GPU/CPU 和平均延迟。** 它们不说明用户影响、长尾阶段、数据质量或模型质量。
+- **把空图表当成健康。** 可能是 exporter 停止、权限拒绝、采样变化或后端部分故障。
+- **让所有角色使用一张大屏。** SRE、训练、推理、模型、财务的任务目标和明细权限不同。
 
-不同角色需要不同 dashboard。
+## 58.26 练习
 
-平台 SRE：
+1. 为一个训练作业设计从提交到 checkpoint 的观测关联键，说明 job、attempt、rank 与 trace 的关系。
+2. 为流式推理请求画出入口、路由、队列、生成和响应各阶段的时间边界。
+3. 审查一组包含 tenant、request ID、prompt hash 和 model version 的 metric labels，说明哪些字段应迁移到其他信号。
+4. 设计一套 prompt/工具内容默认不落遥测、在授权排障时通过受控引用读取的策略。
+5. 模拟 collector 后端中断，说明队列满、重试、丢弃和恢复后的状态如何呈现。
+6. 为一次 SLO 告警设计 incident 时间线，关联实际 Release、trace 样例和回滚操作。
 
-1. SLO。
-2. error rate。
-3. p99。
-4. cluster health。
-5. incidents。
+## 58.27 本章小结
 
-训练工程师：
+AI Infra 可观测性平台把训练、推理、数据、Agent、模型发布、集群和成本信号变成有语义、可关联、受权限控制的运维证据。系统要按访问模式处理多种数据，使用不同身份连接请求、任务、模型和发布；同时控制高基数、采样、隐私、留存和多租户边界。
 
-1. loss。
-2. GPU。
-3. data loader。
-4. checkpoint。
+Collector、队列、后端和查询服务也必须自我观测。平台应把数据积压、拒绝、丢弃、延迟和缺失显式呈现；诊断 trace、审计、财务成本与模型质量分别采用适合自己的完整性和保留策略。
 
-推理工程师：
-
-1. TTFT。
-2. TPOT。
-3. queue。
-4. KV cache。
-
-业务负责人：
-
-1. 成本。
-2. 用户反馈。
-3. 模型质量。
-4. 发布状态。
-
-不要用一个 dashboard 覆盖所有需求。
-
-## 58.19 隐私和权限
-
-可观测数据可能包含敏感信息。
-
-要求：
-
-1. 日志脱敏。
-2. trace 字段级权限。
-3. prompt 和输出 TTL。
-4. 审计日志长期保存。
-5. 敏感 trace 采样。
-6. 多租户隔离。
-7. 访问审计。
-
-可观测性平台本身也是敏感数据平台。
-
-## 58.20 高基数控制
-
-Metrics label 不能无限增加。
-
-高基数字段：
-
-1. request ID。
-2. user ID。
-3. prompt hash。
-4. document ID。
-
-这些不适合作为 metrics label。
-
-适合放在 trace 或 logs 中。
-
-低基数字段如 model、endpoint、tenant、status 可以作为 label。
-
-## 58.21 数据留存和成本
-
-可观测性数据本身成本很高。
-
-策略：
-
-1. metrics 聚合降采样。
-2. debug logs 短期保留。
-3. audit logs 长期保留。
-4. trace 采样。
-5. 错误 trace 全量保留。
-6. 敏感字段脱敏或不落盘。
-7. 冷热存储分层。
-
-留存策略要按数据价值和风险分层。
-
-## 58.22 Incident 集成
-
-可观测性平台应和事故管理集成。
-
-告警触发后：
-
-1. 创建 incident。
-2. 关联 dashboard。
-3. 关联最近变更。
-4. 记录时间线。
-5. 记录应急操作。
-6. 生成复盘模板。
-7. 跟踪行动项。
-
-这样事故处理不是散落在聊天记录里。
-
-## 58.23 变更关联
-
-很多故障来自变更。
-
-可观测性平台应展示：
-
-1. 模型发布。
-2. prompt 修改。
-3. runtime 升级。
-4. 路由策略变化。
-5. 数据版本变化。
-6. 调度策略变化。
-7. 集群升级。
-
-排障时第一问题是：最近变了什么？
-
-## 58.24 AI Infra 可观测性平台系统设计指标和最小 demo
-
-把本章落到系统设计验收时，可以先定义一条观测对象记录：
-
-```math
-O_i=(s_i,m_i,l_i,t_i,e_i,k_i,q_i,r_i,c_i,a_i,p_i,z_i)
-```
-
-其中 `s_i` 是信号清单，`m_i` 是 metric contract，`l_i` 是 log 结构，`t_i` 是 trace span，`e_i` 是事件时间线，`k_i` 是统一关联 ID，`q_i` 是 SLO / latency 分位，`r_i` 是训练、推理、RAG / Agent、数据质量等 AI 专属观测项，`c_i` 是成本，`a_i` 是告警动作，`p_i` 是隐私和留存策略，`z_i` 是最终平台验收状态。
-
-统一覆盖率可以写成：
-
-```math
-C_j=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}[g_j(O_i)=1]
-```
-
-可用性 SLI 可以写成：
-
-```math
-A=\frac{N_{\mathrm{good}}}{N_{\mathrm{total}}}
-```
-
-错误预算剩余比例可以写成：
-
-```math
-B_{\mathrm{remain}}=\frac{(1-S_{\mathrm{slo}})-(1-A)}{1-S_{\mathrm{slo}}}
-```
-
-延迟分位可以写成：
-
-```math
-Q_p=\inf\{x:F_L(x)\ge p\}
-```
-
-Trace span 覆盖率可以写成：
-
-```math
-C_{\mathrm{span}}=\frac{|S_{\mathrm{observed}}\cap S_{\mathrm{required}}|}{|S_{\mathrm{required}}|}
-```
-
-统一关联 ID 覆盖率可以写成：
-
-```math
-C_{\mathrm{corr}}=\frac{N_{\mathrm{with\_id}}}{N_{\mathrm{records}}}
-```
-
-Metrics 基数估算可以写成：
-
-```math
-N_{\mathrm{series}}=M\prod_{d=1}^{D}n_d
-```
-
-单位 token 成本可以写成：
-
-```math
-K_{1k}=1000\frac{K_{\mathrm{total}}}{N_{\mathrm{token}}}
-```
-
-脱敏覆盖率可以写成：
-
-```math
-C_{\mathrm{redact}}=\frac{N_{\mathrm{redacted}}}{N_{\mathrm{sensitive}}}
-```
-
-可行动告警率可以写成：
-
-```math
-A_{\mathrm{alert}}=\frac{N_{\mathrm{actionable}}}{N_{\mathrm{alerts}}}
-```
-
-最终可观测性平台准入条件可以形式化为：
-
-```math
-G_{\mathrm{obs}}=\mathbf{1}\left[\min_j C_j\ge \tau_j \land A\ge S_{\mathrm{slo}} \land B_{\mathrm{remain}}\ge 0 \land N_{\mathrm{series}}\le B_{\mathrm{series}} \land C_{\mathrm{redact}}\ge \rho_{\mathrm{redact}} \land A_{\mathrm{alert}}\ge \rho_{\mathrm{alert}} \land P_0=0\right]
-```
-
-下面的 0 依赖 demo 把 AI Infra 可观测性平台压缩成一个 toy 审计器。它计算信号覆盖、metric contract、SLO、错误预算、分位延迟、span、日志、事件、关联 ID、高基数、训练 / 推理 / RAG / Agent、成本、脱敏和告警指标，并用 16 个 bad case 模拟系统设计面试中必须主动提到的风险点。
-
-```python
-class MiniAIInfraObservabilityPlatformDesignAudit:
-    def __init__(self):
-        self.signals = ["metrics", "logs", "traces", "events", "costs", "alerts", "dashboards", "versions"]
-        self.metric_contracts = [
-            {
-                "name": "inference_e2e_latency_ms",
-                "unit": "ms",
-                "labels": {"tenant": "acme", "model": "chat", "endpoint": "chat", "status": "ok"},
-                "aggregation": "histogram",
-                "owner": "serving",
-            },
-            {
-                "name": "training_tokens_per_s",
-                "unit": "tokens/s",
-                "labels": {"cluster": "train-a", "job_type": "pretrain", "gpu_type": "h100"},
-                "aggregation": "gauge",
-                "owner": "training",
-            },
-            {
-                "name": "rag_groundedness",
-                "unit": "ratio",
-                "labels": {"tenant": "acme", "app": "support"},
-                "aggregation": "gauge",
-                "owner": "rag-platform",
-            },
-        ]
-        self.slo = {"good_requests": 9970, "requests_total": 10000, "availability_target": 0.99}
-        self.latency_samples_ms = [410, 520, 620, 700, 890]
-        self.traces = {
-            "required": ["gateway", "auth", "router", "queue", "prefill", "decode", "safety", "response"],
-            "observed": ["gateway", "auth", "router", "queue", "prefill", "decode", "safety", "response"],
-        }
-        self.logs = [
-            {"ts": "2026-06-15T10:00:00Z", "level": "INFO", "service": "router", "trace_id": "tr_1", "event": "route_decision", "status": "ok", "redacted": True},
-            {"ts": "2026-06-15T10:00:01Z", "level": "WARN", "service": "runtime", "trace_id": "tr_1", "event": "kv_pressure_high", "status": "warn", "redacted": True},
-        ]
-        self.events = [
-            {"ts": "2026-06-15T09:55:00Z", "event_type": "deployment_promoted", "entity": "chat-serving", "version": "deploy_7", "actor": "release-bot"},
-            {"ts": "2026-06-15T09:58:00Z", "event_type": "autoscaler_scaled_out", "entity": "chat-serving", "version": "hpa_3", "actor": "autoscaler"},
-        ]
-        self.correlation = {"records_with_id": 50, "records_total": 50}
-        self.labels = {
-            "metric_count": 10,
-            "label_value_counts": {"tenant": 12, "model": 20, "endpoint": 10, "status": 4},
-            "series_budget": 100000,
-            "high_cardinality_metric_labels": [],
-        }
-        self.training = {"tokens_per_s": 178000, "data_wait_ratio": 0.08, "checkpoint_failures": 0}
-        self.inference = {"ttft_p95_ms": 620, "tpot_p95_ms": 45, "error_rate": 0.003, "kv_cache_pressure": 0.72}
-        self.rag_agent = {"retrieval_trace_coverage": 1.0, "tool_trace_coverage": 1.0, "execution_trace_coverage": 1.0}
-        self.cost = {"total_cost_usd": 240.0, "total_tokens": 20_000_000}
-        self.privacy = {"redacted_fields": 5, "sensitive_fields_total": 5, "ttl_days": 30}
-        self.alerts = [
-            {"owner": "serving", "runbook": "runbook://serving-latency", "severity": "page", "actionable": True, "duplicate": False},
-            {"owner": "training", "runbook": "runbook://checkpoint", "severity": "ticket", "actionable": True, "duplicate": False},
-            {"owner": "platform-finops", "runbook": "runbook://cost-spike", "severity": "ticket", "actionable": True, "duplicate": False},
-        ]
-        self.gates = [
-            "signal_inventory_coverage",
-            "metric_contract_completeness",
-            "slo_error_budget_readiness",
-            "latency_quantile_guard",
-            "trace_span_coverage",
-            "log_event_structure",
-            "correlation_id_coverage",
-            "cardinality_budget_control",
-            "training_observability",
-            "inference_observability",
-            "data_quality_observability",
-            "rag_agent_observability",
-            "cost_observability",
-            "privacy_redaction_retention",
-            "alert_actionability",
-            "observability_platform_gate",
-        ]
-
-    def quantile(self, values, p):
-        ordered = sorted(values)
-        index = max(0, min(len(ordered) - 1, int(p * len(ordered) + 0.999999) - 1))
-        return ordered[index]
-
-    def field_coverage(self, records, required_fields):
-        total = len(records) * len(required_fields)
-        present = 0
-        for record in records:
-            present += sum(1 for field in required_fields if record.get(field) not in (None, ""))
-        return round(present / total, 3)
-
-    def availability(self):
-        return self.slo["good_requests"] / self.slo["requests_total"]
-
-    def error_budget_remaining(self):
-        budget = 1 - self.slo["availability_target"]
-        used = 1 - self.availability()
-        return (budget - used) / budget
-
-    def trace_span_coverage(self):
-        required = set(self.traces["required"])
-        observed = set(self.traces["observed"])
-        return len(required & observed) / len(required)
-
-    def cardinality_estimate(self):
-        series = self.labels["metric_count"]
-        for count in self.labels["label_value_counts"].values():
-            series *= count
-        return series
-
-    def rag_agent_trace_ready(self):
-        return (
-            self.rag_agent["retrieval_trace_coverage"] >= 0.95
-            and self.rag_agent["tool_trace_coverage"] >= 0.95
-            and self.rag_agent["execution_trace_coverage"] >= 0.95
-        )
-
-    def observability_examples(self):
-        metric_fields = ["name", "unit", "labels", "aggregation", "owner"]
-        log_fields = ["ts", "level", "service", "trace_id", "event", "status", "redacted"]
-        event_fields = ["ts", "event_type", "entity", "version", "actor"]
-        return {
-            "signal_coverage": round(len(self.signals) / 8, 3),
-            "metric_contract_coverage": self.field_coverage(self.metric_contracts, metric_fields),
-            "availability": round(self.availability(), 4),
-            "error_budget_remaining": round(self.error_budget_remaining(), 3),
-            "latency_p99_ms": self.quantile(self.latency_samples_ms, 0.99),
-            "trace_span_coverage": round(self.trace_span_coverage(), 3),
-            "log_structure_coverage": self.field_coverage(self.logs, log_fields),
-            "event_timeline_coverage": self.field_coverage(self.events, event_fields),
-            "correlation_id_coverage": round(self.correlation["records_with_id"] / self.correlation["records_total"], 3),
-            "cardinality_estimate": self.cardinality_estimate(),
-            "training_tokens_per_s": self.training["tokens_per_s"],
-            "inference_ttft_p95_ms": self.inference["ttft_p95_ms"],
-            "rag_agent_trace_ready": self.rag_agent_trace_ready(),
-            "cost_per_1k_tokens_usd": round(1000 * self.cost["total_cost_usd"] / self.cost["total_tokens"], 3),
-            "redaction_coverage": round(self.privacy["redacted_fields"] / self.privacy["sensitive_fields_total"], 3),
-            "actionable_alerts": sum(1 for alert in self.alerts if alert["actionable"]),
-        }
-
-    def design_cases(self):
-        complete = {gate: True for gate in self.gates}
-        bad_specs = [
-            ("signal_inventory_missing_bad", "signal_inventory_coverage"),
-            ("metric_contract_missing_bad", "metric_contract_completeness"),
-            ("slo_error_budget_burn_bad", "slo_error_budget_readiness"),
-            ("latency_quantile_bad", "latency_quantile_guard"),
-            ("trace_span_missing_bad", "trace_span_coverage"),
-            ("log_event_structure_bad", "log_event_structure"),
-            ("correlation_id_missing_bad", "correlation_id_coverage"),
-            ("cardinality_explosion_bad", "cardinality_budget_control"),
-            ("training_observability_gap_bad", "training_observability"),
-            ("inference_observability_gap_bad", "inference_observability"),
-            ("data_quality_observability_bad", "data_quality_observability"),
-            ("rag_agent_trace_gap_bad", "rag_agent_observability"),
-            ("cost_observability_missing_bad", "cost_observability"),
-            ("privacy_redaction_retention_bad", "privacy_redaction_retention"),
-            ("alert_noise_bad", "alert_actionability"),
-            ("observability_gate_missing_bad", "observability_platform_gate"),
-        ]
-        cases = [{"name": "complete_observability_platform_design", "checks": complete}]
-        for name, failed_gate in bad_specs:
-            checks = {gate: True for gate in self.gates}
-            checks[failed_gate] = False
-            cases.append({"name": name, "checks": checks})
-        return cases
-
-    def evaluate_cases(self):
-        cases = self.design_cases()
-        metrics = {}
-        failed_cases = []
-        failed_gates = set()
-        for gate in self.gates:
-            passed = sum(1 for case in cases if case["checks"][gate])
-            metrics[gate] = round(passed / len(cases), 3)
-        for case in cases:
-            missing = [gate for gate, ok in case["checks"].items() if not ok]
-            if missing:
-                failed_cases.append(case["name"])
-                failed_gates.update(missing)
-        return {
-            "metrics": metrics,
-            "failed_cases": failed_cases,
-            "failed_gates": sorted(failed_gates),
-            "hard_blocker_count": len(failed_cases),
-            "gate_pass": len(failed_cases) == 0,
-        }
-
-    def run(self):
-        evaluated = self.evaluate_cases()
-        return {
-            "observability_examples": self.observability_examples(),
-            "metrics": evaluated["metrics"],
-            "hard_blocker_count": evaluated["hard_blocker_count"],
-            "failed_case_count": len(evaluated["failed_cases"]),
-            "failed_gate_count": len(evaluated["failed_gates"]),
-            "observability_platform_gate_pass": evaluated["gate_pass"],
-        }
-
-
-if __name__ == "__main__":
-    audit = MiniAIInfraObservabilityPlatformDesignAudit()
-    result = audit.run()
-    print("observability_examples=" + str(result["observability_examples"]))
-    print("metrics=" + str(result["metrics"]))
-    print("hard_blocker_count=" + str(result["hard_blocker_count"]))
-    print("failed_case_count=" + str(result["failed_case_count"]))
-    print("failed_gate_count=" + str(result["failed_gate_count"]))
-    print("observability_platform_gate_pass=" + str(result["observability_platform_gate_pass"]))
-```
-
-一组典型输出如下：
-
-```text
-observability_examples={'signal_coverage': 1.0, 'metric_contract_coverage': 1.0, 'availability': 0.997, 'error_budget_remaining': 0.7, 'latency_p99_ms': 890, 'trace_span_coverage': 1.0, 'log_structure_coverage': 1.0, 'event_timeline_coverage': 1.0, 'correlation_id_coverage': 1.0, 'cardinality_estimate': 96000, 'training_tokens_per_s': 178000, 'inference_ttft_p95_ms': 620, 'rag_agent_trace_ready': True, 'cost_per_1k_tokens_usd': 0.012, 'redaction_coverage': 1.0, 'actionable_alerts': 3}
-metrics={'signal_inventory_coverage': 0.941, 'metric_contract_completeness': 0.941, 'slo_error_budget_readiness': 0.941, 'latency_quantile_guard': 0.941, 'trace_span_coverage': 0.941, 'log_event_structure': 0.941, 'correlation_id_coverage': 0.941, 'cardinality_budget_control': 0.941, 'training_observability': 0.941, 'inference_observability': 0.941, 'data_quality_observability': 0.941, 'rag_agent_observability': 0.941, 'cost_observability': 0.941, 'privacy_redaction_retention': 0.941, 'alert_actionability': 0.941, 'observability_platform_gate': 0.941}
-hard_blocker_count=16
-failed_case_count=16
-failed_gate_count=16
-observability_platform_gate_pass=False
-```
-
-这个 demo 的重点是把“可观测性平台”从“监控图表集合”提升为“排障和治理控制面”。真实系统里，这些字段应该由 instrumentation SDK、agent、exporter、metrics pipeline、logs pipeline、traces pipeline、events pipeline、cost pipeline、incident system、release system 和权限审计系统共同填充。
-
-## 58.25 核心 trade-off
-
-Trade-off：
-
-1. 数据完整性 vs 成本。
-2. Trace 细节 vs 隐私。
-3. 指标标签丰富度 vs 高基数风险。
-4. 告警灵敏度 vs 噪音。
-5. 长期留存 vs 存储成本。
-6. 统一平台 vs 团队自定义灵活性。
-
-可观测性平台设计必须考虑这些权衡。
-
-## 58.26 面试回答模板
-
-可以这样回答：
-
-```text
-我会把 AI Infra 可观测性平台设计成统一收集 metrics、logs、traces、events、cost 和 model quality signals 的系统。数据来源包括训练平台、推理平台、GPU 集群、K8s、runtime、数据平台、评估平台、RAG/Agent 平台和发布系统。
-
-架构上通过 SDK、exporter 和 agent 采集数据，分别进入 metrics、logs、traces、events 和 cost pipeline。平台通过统一 request ID、job ID、model version、tenant、deployment 等 ID 做 correlation，支持从告警跳到 trace、日志、事件、发布记录和成本记录。
-
-训练侧观察 loss、tokens/s、GPU、data loader、NCCL、checkpoint；推理侧观察 TTFT、TPOT、p99、queue、KV cache、tokens/s、runtime、cache hit 和成本；RAG/Agent 侧观察 retrieval trace、tool call trace、execution trace 和 cost per run。
-
-平台提供 dashboard、SLO、burn rate 告警、incident 集成、变更关联和复盘支持，同时通过脱敏、权限、采样、TTL 和高基数控制管理成本和隐私风险。
-```
-
-## 58.27 常见扣分点
-
-扣分点一：只讲 Prometheus 和 Grafana。
-
-问题：没有覆盖 logs、traces、events、AI 特有指标和关联层。
-
-扣分点二：不提 TTFT、TPOT、KV cache。
-
-问题：不理解推理可观测性关键指标。
-
-扣分点三：不提训练 loss 和 data loader。
-
-问题：训练平台可观测性不完整。
-
-扣分点四：不提隐私和脱敏。
-
-问题：AI 日志和 trace 可能包含敏感 prompt、文档和工具结果。
-
-扣分点五：不提高基数。
-
-问题：metrics 系统容易被 request ID、user ID 等高基数字段打爆。
-
-## 58.28 小练习
-
-1. AI Infra 可观测性平台和普通微服务监控有什么不同？
-2. 为什么需要统一 request ID 和 training job ID？
-3. 推理平台 dashboard 应展示哪些关键指标？
-4. RAG trace 应该包含哪些阶段？
-5. 什么字段适合作为 metrics label，什么字段不适合？
-6. 如何设计 TTFT SLO 告警？
-7. 可观测性数据如何做留存分层？
-8. 如何把变更记录和故障排查关联起来？
-
-## 58.29 本章小结
-
-本章系统设计了一个 AI Infra 可观测性平台。
-
-你需要记住：
-
-1. AI Infra 可观测性要覆盖 metrics、logs、traces、events、cost 和 model quality signals。
-2. 训练、推理、数据、评估、RAG、Agent 和成本都有专属指标和 trace。
-3. 统一 ID 和 correlation layer 是从告警定位根因的关键。
-4. SLO、错误预算、告警、incident 和变更关联让可观测性进入生产治理闭环。
-5. 隐私、脱敏、采样、留存和高基数控制是 AI 可观测性平台不可忽视的工程问题。
-
-下一章我们会整理 AI Infra 面试高频问题与标准回答。
+下一章整理 AI Infra 面试高频问题与回答框架。

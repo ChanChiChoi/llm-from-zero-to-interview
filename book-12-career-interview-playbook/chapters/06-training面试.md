@@ -104,7 +104,9 @@
 
 ### 6.2.4 混合比例决定模型看见什么
 
-设数据源有 `K>0` 类，第 k 类的目标采样比例为 `w_k\geq0`，满足所有比例之和为 1。若总有效训练 token 为 `D>0`，则第 k 类期望被采样的 token 数近似为：
+例如，总预算 200B 有效 token，网页目标占 60%，就希望训练中约有 120B 网页 token；代码占 25%，约为 50B。剩下 15% 才是数学等来源。先把比例乘预算，就能把“混合占比”翻译成可核对的 token 账本。
+
+把这个账本一般化：若数据源有 `K>0` 类，第 k 类的目标采样比例为 `w_k\geq0`，所有比例之和为 1，总有效训练 token 为 `D>0`，则第 k 类期望被采样的 token 数近似为：
 
 ~~~math
 D_k
@@ -119,6 +121,8 @@ w_kD,
 网页提供覆盖面，书籍和长文提供段落结构，论文提供专业表达，代码提供严格的符号和执行反馈，数学数据提供形式化推导，对话和工具轨迹提供交互协议。它们不是互相替代的标签，而是不同的训练信号。数据混合应以目标能力和成本为约束，通过小规模对照而不是永久套用一个经验比例。DoReMi 与 Data Mixing Laws 展示了在特定 proxy、语料、模型和目标上搜索混合比例的方法；其结果支持做目标内实验，不构成跨项目的固定配方。[DoReMi](https://arxiv.org/abs/2305.10429v4)；[Data Mixing Laws](https://proceedings.iclr.cc/paper_files/paper/2025/hash/cc84bfabe6389d8883fc2071c848f62a-Abstract-Conference.html)
 
 ### 6.2.5 采样概率与数据量不是一回事
+
+先看原始数据量和采样目标为什么不是一回事：网页池有 800B token，数学池只有 20B。如果每个 token 的权重相同，抽样结果约 97.6% 来自网页、2.4% 来自数学。若希望最终比例是网页 60%、数学 40%，数学池中每个 token 的采样权重就要约为网页 token 的 26.7 倍。下面的公式把这个加权关系推广到多个来源。
 
 设第 k 类原始有效 token 数为 `S_k\geq0`，对每个池内 token 施加的采样权重为 `a_k\geq0`，且至少有一个 `a_kS_k` 为正。如果按加权重采样，归一化后的来源概率为：
 
@@ -148,7 +152,9 @@ D_{\mathrm{math}}=30\mathrm{B}
 
 ### 6.3.1 模型真正处理的是有效 token
 
-原始字符数、token 数、序列槽位数和参与 loss 的目标 token 数是四个不同统计量。一个 batch 可能有 1,000,000 个分配的槽位，但其中一部分是 padding，一部分是 prompt mask，真正贡献梯度的 token 可能只有 760,000。
+原始字符数、token 数、序列槽位数和参与 loss 的目标 token 数是四个不同统计量。先看一个两条样本的小 batch：序列长度分别为 4 和 2，统一补齐到 4 后有 8 个槽位、6 个非 padding token，因此 padding 浪费率是 $1-6/8=25\%$。如果 6 个真实 token 中还有一个 prompt token 被 mask，它不属于 loss 分母，但仍不是 padding，两个统计不能混为一谈。
+
+一个大 batch 也可能有 1,000,000 个分配槽位，其中一部分是 padding，一部分是 prompt mask，真正贡献梯度的 token 可能只有 760,000。
 
 令一个非空 batch 中第 i 条样本分配到的槽位数为 `c_i>0`，非 padding token 数为 `0\leq e_i\leq c_i`。padding 浪费率可以定义为：
 
@@ -170,9 +176,11 @@ r_{\mathrm{pad}}
 - 独立 packing：每个样本有边界 mask，不能读取另一个样本的 token；
 - 连续 stream packing：把文本视为同一训练流，只在文档边界加入分隔符。
 
-它们的计算形状可以相同，训练语义却不同。实现时必须用小样本逐位置检查 attention mask 和 labels，而不能只比较 tokens/sec。针对预训练文档拼接与 intra-document causal masking 的对照研究也报告了特定设置下跨文档上下文的收益与干扰，结论不能脱离其模型和数据设置外推。[Packing and Masking Strategies for Pre-Training Sequence Composition](https://aclanthology.org/2024.acl-long.427.pdf)
+它们的计算形状可以相同，训练语义却不同。实现时必须用小样本逐位置检查 attention mask 和 labels，而不能只比较 tokens/sec。ACL 2024 的一项预训练研究发现，在其模型和数据设置下，跨文档上下文有时提供有用信号，有时也会带来干扰；这支持我们检查 packing 边界和 mask，但不能推出某种策略对所有项目都更好。[Analysing The Impact of Sequence Composition on Language Model Pre-Training](https://aclanthology.org/2024.acl-long.427.pdf)
 
 ### 6.3.3 变长 batch 的 loss reduction
+
+先用两条样本直接看分母的影响：样本 A 的 token loss 是 `[1,2,3]`，样本 B 只有一个 token、loss 为 `4`。按 token 平均是 `(1+2+3+4)/4=2.5`；若先在每条序列内平均再让两条序列等权，结果是 `(2+4)/2=3`。两种做法都能计算，但它们回答的是不同问题。
 
 设一个非空 batch 中第 i 条序列有 `m_i\geq0` 个有效目标 token，每个 token 的损失为 `ell_{i,t}`。在 `\sum_i m_i>0` 时，按 token 平均的 loss 为：
 
@@ -198,7 +206,7 @@ r_{\mathrm{pad}}
 
 当 `m_i` 不相等时，两者并不相同；如果某条序列 `m_i=0`，它不能进入按序列平均的分母，应被显式跳过或作为无监督样本单独统计。前者让每个 token 贡献相近，后者让每条样本贡献相近。预训练通常关注 token-level 预算，指令数据有时更关心每条任务的均衡；选择哪一种不是实现细节，而是优化目标的一部分。
 
-例如，样本 A 有三个 token loss `[1,2,3]`，平均值为 `6/3=2`；样本 B 只有一个 token，loss 为 `4`。全局 token mean 是 `(1+2+3+4)/4=2.5`，每条序列等权的 sequence mean 是 `(2+4)/2=3`。同一组 token loss 因为分母不同会得到不同目标；比较训练日志时必须说明使用了哪一种 reduction。
+同一组 token loss 因为分母不同会得到不同目标；比较训练日志时必须说明使用了哪一种 reduction。
 
 ### 6.3.4 tokenizer 变化会改变训练预算
 
@@ -210,7 +218,9 @@ r_{\mathrm{pad}}
 
 ### 6.4.1 参数量不是显存账本
 
-训练显存至少由参数、梯度、优化器状态、激活和临时通信缓冲组成。设 `N>0`，参数和梯度每个元素分别使用正的 `b_w`、`b_g` 字节，优化器状态每个参数平均使用非负的 `b_o` 字节，激活显存为非负的 `M_act`，临时通信和 kernel 缓冲为非负的 `M_temp`，则粗略显存模型为：
+先估一笔 7B 模型的常驻状态：BF16 参数和梯度各占 2 字节，Adam 的一阶、二阶状态各占 4 字节，因此这三项合计约 `7×10^9×(2+2+8)=84×10^9` 字节，即 84 GB 十进制。若还保存 FP32 master weights，再加 `7×10^9×4=28` GB，总计约 112 GB。这里还没有算激活、临时缓冲和碎片；即使把这些常驻状态理想地分到 8 张卡，前向 all-gather、激活和通信 buffer 仍会影响每卡峰值。
+
+用一个粗略账本估算其他配置：训练显存至少由参数、梯度、优化器状态、激活和临时通信缓冲组成。设 `N>0`，参数和梯度每个元素分别使用正的 `b_w`、`b_g` 字节，优化器状态每个参数平均使用非负的 `b_o` 字节，激活显存为非负的 `M_act`，临时通信和 kernel 缓冲为非负的 `M_temp`，则：
 
 ~~~math
 M_{\mathrm{train}}
@@ -222,11 +232,11 @@ N(b_w+b_g+b_o)
 
 这是容量估算，不是某个框架的精确分配结果。AdamW 的一阶和二阶矩通常使用较高精度保存，混合精度训练还可能保留 master weights；因此“模型用 BF16”并不表示训练状态全部只占 BF16 的一份。
 
-例如，假设 7B 参数模型用 BF16 保存参数和梯度，每个参数另有两个 FP32 Adam 状态，则完整、未分片的这三项约占 `7×10^9×(2+2+8)=84×10^9` 字节，也就是 84 GB 十进制；如果另保留 FP32 master weights，再增加 `7×10^9×4=28` GB，总计约 112 GB。这里还没有加 activation、临时缓冲和碎片开销；即使将持久状态理想分到 8 张卡，也不能把分片后的每卡数字当作真实峰值，因为前向 all-gather、激活和通信 buffer 仍需显存。
-
 ### 6.4.2 激活显存和三个长度相关
 
-激活显存主要受 batch、序列长度、hidden size、层数、是否保存反向所需中间结果和 attention 实现影响。对 dense Transformer，可把主要趋势写成：
+激活显存主要受 batch、序列长度、hidden size、层数、是否保存反向所需中间结果和 attention 实现影响。比如其他条件相同，把序列长度从 2,048 加到 4,096，许多逐 token 激活大约翻倍；标准 attention 的 score 中间量则可能按长度平方增至约 4 倍。这个比较说明长上下文为什么会同时压迫激活和 attention 内存。
+
+对 dense Transformer 的逐 token 激活，可把主要趋势写成：
 
 ~~~math
 M_{\mathrm{act}}
@@ -246,7 +256,9 @@ Dense 模型每个 token 都经过大部分参数。MoE 拥有较大的 total pa
 
 ### 6.4.4 训练 FLOPs 的数量级估算
 
-设 dense decoder-only 模型参数量为 `N>0`，训练 token 数为 `D>0`，每个 token 的前向加反向计算系数为 `k>0`。一个教学级估算是：
+先做一个小型预算换算：若模型有 1B 参数、训练 10B token，按每个参数-token 组合约 6 次浮点运算粗估，计算量约为 $6×10^{19}$ FLOPs。它只是算法量级，不包含实际等待、通信和故障重跑。
+
+把这个估算推广到 dense decoder-only 模型：参数量为 `N>0`，训练 token 数为 `D>0`，每个 token 的前向加反向计算系数为 `k>0`，则：
 
 ~~~math
 C_{\mathrm{train}}
@@ -287,6 +299,8 @@ t_{\mathrm{ideal}}
 
 ### 6.5.1 Global batch 应按更新语义定义
 
+例如每张卡一次处理 2 条样本，数据并行有 4 张卡，每次参数更新前累积 4 个 micro-step；在等长且没有丢弃的场景中，一次更新聚合 32 条样本。若序列长短不同，32 条样本并不能说明本次更新实际看了多少目标 token。
+
 设每个设备的 micro-batch 为正整数 `B_micro`，数据并行副本数为正整数 `N_dp`，梯度累积步数为正整数 `K_accum`。在等长、没有丢弃样本的简化场景中，global sample batch 为：
 
 ~~~math
@@ -312,6 +326,8 @@ AdamW 使用梯度的一阶和二阶统计，再将 weight decay 作为独立参
 
 对不同序列长度或不同 batch size 的实验，按 optimizer step 定义 warmup 可能造成不同的 token warmup 预算。更容易比较的方式是记录 `seen_tokens`，并用 token 数驱动 schedule：
 
+例如 warmup 设为 10B 有效 token，经过 5B token 时线性升到最大值的一半；处理满 10B 后才进入 decay。两次运行即使 micro-batch 不同，只要看到相同的有效 token 数，warmup 进度就仍可比较。
+
 ~~~math
 \eta(s)
 =
@@ -325,7 +341,9 @@ AdamW 使用梯度的一阶和二阶统计，再将 weight decay 作为独立参
 
 ### 6.5.3 梯度裁剪是保护措施，不是修复器
 
-设聚合后的梯度向量为 `g`，其 L2 范数为 `||g||_2`，裁剪阈值为 `c\geq0`，并取 `\varepsilon>0`。全局范数裁剪可以写成：
+设聚合梯度为 `g=[3,4]`，范数是 5，裁剪阈值为 1。全局范数裁剪会把整个向量乘以 `1/5`，得到 `[0.6,0.8]`；方向没变，整体长度从 5 缩到 1。它不是逐坐标截断，也不能说明梯度为什么突然变大。
+
+对一般梯度向量 `g`，其 L2 范数记为 `||g||_2`，裁剪阈值为 `c\geq0`，并取 `\varepsilon>0`。该操作写成：
 
 ~~~math
 g'
@@ -358,7 +376,7 @@ Tensor Parallel 把线性层或 attention 投影的矩阵按行、列或 head �
 
 Pipeline Parallel 把连续层放到不同 stage，让多个 micro-batch 在流水线中同时运行。它能容纳更深的模型，但存在 pipeline bubble：流水线填充和排空时，部分 stage 没有工作。
 
-若 pipeline 有 `P` 个 stage，使用 `M` 个 micro-batch，理想化的 bubble 比例会随 `P/M` 增大而变差；具体调度还取决于 1F1B、交错 stage、负载不均衡和通信。增加 micro-batch 可以减少空泡，却会改变 activation、梯度累积和 latency。GPipe 的分析给出了填充/排空开销随 stage 数和 micro-batch 数变化的量级，但不提供所有 pipeline 调度的统一 step-time 公式。[GPipe](https://arxiv.org/abs/1811.06965v5)
+比如 4 个 stage 只配 4 个 micro-batch，流水线填充和排空占比会比较大；仍是 4 个 stage，但把 micro-batch 增到 16 个，空泡占比通常更小，代价是更长的累积周期和更多 activation 生命周期。若 pipeline 有 `P` 个 stage、使用 `M` 个 micro-batch，理想化的 bubble 比例会随 `P/M` 增大而变差；具体调度还取决于 1F1B、交错 stage、负载不均衡和通信。GPipe 的分析给出了填充/排空开销随 stage 数和 micro-batch 数变化的量级，但不提供所有 pipeline 调度的统一 step-time 公式。[GPipe](https://arxiv.org/abs/1811.06965v5)
 
 ### 6.6.4 ZeRO 与 FSDP：切分训练状态
 
@@ -379,6 +397,8 @@ ZeRO 和 FSDP 的核心思想是避免每个 data-parallel 副本都保存完整
 
 ### 6.6.6 并行度与设备拓扑
 
+例如 TP=2、PP=4、DP=8 时，简单笛卡尔布局需要 $2×4×8=64$ 张设备。这个数只能回答“布局要多少卡”，还不能回答通信是否划算或是否能映射到真实网络。
+
 若 tensor、pipeline 和 data parallel 的并行度分别为正整数 `P_tp`、`P_pp`、`P_dp`，总设备数在简单笛卡尔组织下近似为：
 
 ~~~math
@@ -391,7 +411,7 @@ P_{\mathrm{tp}}P_{\mathrm{pp}}P_{\mathrm{dp}}
 
 ### 6.6.7 通信与计算重叠
 
-训练 step 可以拆成计算、通信、数据和保存时间：
+假设反向计算要 100 ms、梯度通信要 30 ms。若通信与反向完全重叠，关键路径仍约为 100 ms；若必须等计算完成后才通信，则约为 130 ms。真实系统还包括输入和 checkpoint 时间。把这些阶段写成账本：
 
 ~~~math
 t_{\mathrm{step}}
@@ -420,7 +440,9 @@ FP16 的小数范围有限，梯度很小时可能下溢为 0。loss scaling 先
 
 ### 6.7.3 稳定 softmax 与归约
 
-对 logits 向量 `z`，直接计算 `exp(z_i)` 可能溢出。稳定 softmax 先减去最大值 `m=max_i z_i`：
+若两个 logits 是 `[1000,999]`，直接求指数时 `exp(1000)` 会溢出。先减最大值后得到 `[0,-1]`，指数为 `[1,0.368]`，再归一化为约 `[0.731,0.269]`。概率没有改变，只是把计算移回安全的数值范围。
+
+一般地，对 logits 向量 `z`，令 `m=max_i z_i`，稳定 softmax 写成：
 
 ~~~math
 \mathrm{softmax}(z_i)
@@ -455,7 +477,9 @@ NaN 或 Inf 可能来自：
 
 ### 6.8.2 一个可复核的最小 loss 实现
 
-下面的实现刻意把 shift、ignore mask 和全忽略样本检查写出来。调用方将 prompt、padding 或不参与训练的位置在 `labels` 中设为 `ignore_index`；`input_ids` 仍独立用于模型前向。它适合作为 fused loss 的语义参考，不是用于替代高性能 kernel：
+先用一个很小的例子确认代码要实现什么。假设词表只有 A、B，标签序列为 `[A, -100, B]`，中间位置代表不参与 loss 的 prompt。shift 后 labels 是 `[-100, B]`，最后一个位置的 logits 不参与预测，因为后面没有目标 token。若第二个 logit 行为 `[0, ln 3]`，它给 B 的概率为 `3/4`，唯一有效项的 NLL 是 `-ln(3/4)=ln(4/3)≈0.2877`。这个例子同时检查 shift、mask 和平均值的分母。
+
+下面的实现把这三个约定写出来。调用方将 prompt、padding 或不参与训练的位置在 `labels` 中设为 `ignore_index`；`input_ids` 仍独立用于模型前向。它适合作为 fused loss 的语义参考，不是用于替代高性能 kernel：
 
 ~~~python
 import torch
@@ -491,11 +515,11 @@ def causal_lm_loss(logits, labels, ignore_index=-100):
 
 这个函数的检查对应三个契约：时间维度必须对齐，标签必须向左移动一个位置，平均值只能在有效目标上计算。按 PyTorch 2.15 的 `cross_entropy` 约定，输入是 logits，类别索引标签可用 `ignore_index` 排除；代码在内部先得到逐位置 loss，再只对有效目标求均值。[PyTorch 2.15 `cross_entropy`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.cross_entropy.html)
 
-做一次小例子：词表只有 A、B，标签序列为 `[A, -100, B]`，中间位置代表不参与 loss 的 prompt。shift 后 labels 是 `[-100, B]`，第三位置的 logits 不参与预测，因为后面没有目标 token。若第二个 logit 行为 `[0, ln 3]`，它给 B 的概率为 `3/4`，唯一有效项的 NLL 是 `-ln(3/4)=ln(4/3)≈0.2877`。这个例子同时检查 shift、mask 和分母。
-
 该函数返回一次调用内的有效 token mean；如果在 DDP 中每个 rank 的有效 token 数不同，还必须按 §6.8.3 对本地 loss sum 作全局分母缩放。单 rank 参考实现本身不保证分布式目标等价。
 
 ### 6.8.3 梯度累积的正确归一化
+
+先看两个 micro-batch：第一个有 100 个有效 token、平均 loss 为 1，第二个有 300 个有效 token、平均 loss 为 2。按全部 token 汇总，平均值是 `(100×1+300×2)/(100+300)=1.75`；直接平均两个 batch 均值却是 1.5。差异来自分母：短 batch 不该自动和长 batch 获得同等权重。
 
 设第 j 个 micro-batch 的有效 token 数为 `m_j`，该批次所有有效 token 的损失和为 `s_j`。如果希望整个 accumulation cycle 按 token 平均，最终 loss 应为：
 
@@ -559,6 +583,8 @@ def causal_lm_loss(logits, labels, ignore_index=-100):
 
 ### 6.9.2 有效吞吐的定义
 
+例如 30 秒的 step 中，所有 rank 共处理 900,000 个非 padding token，其中 700,000 个参与 loss。前一种速度是 30,000 token/s，后一种约 23,333 token/s；若 prompt 被 mask，后者更接近这一步真正推进训练目标的速度。
+
 设一个 step 中所有 rank 合计的非 padding token 数为 `T_nonpad\geq0`，真正参与目标 loss 的 token 数为 `T_loss\geq0`，并且 `t_step>0`。可以同时报告：
 
 ~~~math
@@ -574,6 +600,8 @@ R_{\mathrm{loss}}
 前者更接近设备计算负载，后者更接近训练目标推进速度。若 prompt token 不计算 loss，二者可能明显不同。只报告 samples/sec 会掩盖变长 batch、padding 和模板 mask 的影响。
 
 ### 6.9.3 MFU 是模型定义下的指标
+
+假设模型估算为每 token `6×10^{11}` FLOPs，全局吞吐为 20,000 token/s，128 张卡的每卡峰值是 `3×10^{14}` FLOPs/s。有效算力约 `1.2×10^{16}` FLOPs/s，集群峰值为 `3.84×10^{16}` FLOPs/s，因此 MFU 约为 31%。这些数字只是教学假设，实际分子取决于模型 FLOPs 的计数约定。
 
 设每个 token 的理论训练 FLOPs 估算为 `f_model>0`，有效训练 token 吞吐为 `R_token\geq0`，设备峰值 FLOPs 为 `F_peak>0`，设备数为正整数 `N_device`，则教学化 MFU 为：
 
@@ -653,6 +681,8 @@ Validation loss 测量模型对一个保留数据分布的 token 预测能力。
 
 ### 6.11.3 二项任务的简单不确定性
 
+先看为什么只报准确率不够：14/20 和 7,000/10,000 都是 70%，但前者样本少，区间会宽得多；后者样本多，区间通常更窄。区间把“目前观察到多少”与“估计有多不稳定”分开。
+
 对一个有 `n>0` 个独立评估样本、`0\leq k\leq n` 个正确样本的二项任务，准确率估计为：
 
 ~~~math
@@ -699,11 +729,13 @@ Wilson 方法通过反演二项比例的检验得到区间；NIST 的统计手�
 8. 分布式切分、rank 映射和 shard manifest；
 9. 最近的指标摘要、数据校验和完整性信息。
 
-只保存参数适合发布推理模型，却通常不足以无缝恢复训练。缺少 sampler 状态可能导致数据重复或跳过；缺少 scheduler 状态会改变学习率；缺少 RNG 状态会改变 dropout 和数据增强轨迹。PyTorch 2.15 Distributed Checkpoint 支持多 rank 保存/加载及受支持范围内的 load-time resharding，但其保存状态不承诺跨 PyTorch 版本向后兼容；改变 world size 也不保证优化轨迹或样本顺序不变。[PyTorch 2.15 Distributed Checkpoint](https://docs.pytorch.org/docs/2.15/distributed.checkpoint.html) 严格逐 bit 复现和语义等价恢复是两种不同目标，都应明确声明。
+只保存参数适合发布推理模型，却通常不足以无缝恢复训练。缺少 sampler 状态可能导致数据重复或跳过；缺少 scheduler 状态会改变学习率；缺少 RNG 状态会改变 dropout 和数据增强轨迹。PyTorch 2.15 Distributed Checkpoint 支持多 rank 保存/加载，并在其支持范围内进行 load-time resharding。文档对实验性的 `use_collectives=False` 明确提示：这种选项可能改变 checkpoint 格式，且不保证向后兼容；对其他代码版本、状态字典格式或 world size 变化，也要用目标组合实际验证，不能从“支持 resharding”推导兼容性或训练轨迹等价。[PyTorch 2.15 Distributed Checkpoint](https://docs.pytorch.org/docs/2.15/distributed.checkpoint.html) 严格逐 bit 复现和语义等价恢复是两种不同目标，都应明确声明。
 
 ### 6.12.2 Checkpoint 频率的成本模型
 
-设 `T_total>0`，checkpoint 间隔 `I>0`，单次保存耗时 `t_ckpt\geq0`，故障发生率 `lambda_fail\geq0`（单位时间内的期望故障次数）。在故障近似独立且 checkpoint 间隔固定时，期望故障次数约为 `lambda_fail T_total`，每次故障平均需要重算约 `I/2` 的训练时间。因此：
+先用一组排期数字看保存频率的两面成本：主训练需要 48 小时，每 2 小时保存一次，每次保存 5 分钟，平均每 48 小时发生一次故障。忽略异步保存和保存过程中的故障，约有 24 次保存、共花 2 小时；故障平均损失 1 小时训练进度，因此预计重算 1 小时。频率越高，写盘越多；频率越低，出故障后丢失的进度越多。
+
+把这笔账一般化：设 `T_total>0`，checkpoint 间隔 `I>0`，单次保存耗时 `t_ckpt\geq0`，故障发生率 `lambda_fail\geq0`（单位时间内的期望故障次数）。在故障近似独立且 checkpoint 间隔固定时，期望故障次数约为 `lambda_fail T_total`，每次故障平均需要重算约 `I/2` 的训练时间。因此：
 
 ~~~math
 T_{\mathrm{recompute}}
@@ -722,7 +754,7 @@ T_{\mathrm{save}}
 
 保存越频繁，`T_save` 占比越高；保存越稀疏，故障后的重算越多。实际最优点还受异步保存、故障相关性、存储带宽、checkpoint 大小和可接受恢复时间影响。频率不应只按“每 N 个 step”决定，也可以按有效 token、预计故障风险和里程碑评估决定。
 
-例如，假设主训练需要 48 小时有效计算，每 2 小时保存一次，每次保存耗时 5 分钟，且平均每 48 小时发生一次训练故障。忽略保存过程中的故障和异步写入重叠，约有 24 次保存，写入共耗时 `24×5=120` 分钟，也就是 2 小时；故障次数期望约为 `48/48=1` 次，每次平均重算 1 小时，所以期望重算时间约为 1 小时。这个简化账本显示，保存频率同时决定 I/O 与故障重算成本；输入值是教学假设，不是集群观测。
+这只是一个固定间隔、独立故障的简化账本；真实排期还要考虑异步保存、故障相关性、存储带宽、checkpoint 大小和可接受恢复时间。
 
 ### 6.12.3 原子写入与完整性
 
@@ -746,7 +778,9 @@ T_{\mathrm{save}}
 
 ### 6.13.1 计算成本不等于账单成本
 
-设租用单价为 `p_gpu`，GPU 数为 `G`，端到端训练小时数为 `h`，存储、网络、人工和失败重跑成本为 `C_other`，则粗略账单为：
+例如租用 8 张 GPU，每张每小时 3 个货币单位，连续运行 2 小时，另外把存储和网络记为 10 个单位，粗略账单就是 `3×8×2+10=58`。实际项目还要把失败重跑和人工排期写入其他成本。
+
+设单卡租用单价为 `p_gpu`，GPU 数为 `G`，端到端训练小时数为 `h`，存储、网络、人工和失败重跑成本为 `C_other`，则粗略账单为：
 
 ~~~math
 C_{\mathrm{bill}}
@@ -758,7 +792,9 @@ p_{\mathrm{gpu}}Gh+C_{\mathrm{other}}
 
 ### 6.13.2 单位能力成本
 
-假设某个训练候选在 `N_task>0` 个目标评估任务上的成功率为 `0\leq q\leq1`，总成本为 `C\geq0`。当 `q>0` 时，一个简单的单位成功成本是：
+先算一个候选：总训练与推理成本 1,200 个货币单位，在 500 个目标任务上的成功率为 80%，期望成功数是 400，因此单位成功成本是 3 个货币单位。这个数字只在成功定义、样本和成本范围一致时有比较意义。
+
+一般地，设某个训练候选在 `N_task>0` 个目标评估任务上的成功率为 `0\leq q\leq1`，总成本为 `C\geq0`。当 `q>0` 时，单位成功成本为：
 
 ~~~math
 C_{\mathrm{per\ success}}
@@ -768,7 +804,7 @@ C_{\mathrm{per\ success}}
 
 其中 `N_task` 是评估任务数。如果 `q=0`，单位成功成本未定义，应报告“没有成功任务”，不能用零代替。这个指标不是产品收入，也不能替代安全和质量约束，但它提醒我们：一个更大的模型如果只带来很小的成功率增益，可能不值得增加训练和服务成本。
 
-例如，假设一个训练候选在 500 个目标任务上评估，总成本为 1,200 个货币单位，成功率 `q=0.8`，则期望成功数为 `500×0.8=400`，单位成功成本为 `1,200/400=3` 个货币单位。成本与成功率都是示例输入；若候选不满足最低安全或质量门槛，即使这个比值较低也不能据此选用。
+成本与成功率都是示例输入；若候选不满足最低安全或质量门槛，即使这个比值较低也不能据此选用。
 
 ### 6.13.3 训练排期的分解
 
@@ -787,7 +823,7 @@ C_{\mathrm{per\ success}}
 
 ### 6.14.1 三个尺度要一起观察
 
-模型参数量、训练 token 数和计算预算相互耦合。固定参数增加数据，可能改善欠训练；固定数据增加参数，可能提高容量但收益递减；固定算力时，参数和 token 的分配存在一个依赖模型、数据和目标的有效区域。
+模型参数量、训练 token 数和计算预算相互耦合。固定数据和评估时，一个构造拟合可能显示模型从 1B 增至 2B，loss 从 3.0 降到 2.5；增至 4B 后降到 2.2。模型继续变大仍有收益，但每次扩容带来的变化变小。固定参数增加数据，可能改善欠训练；固定数据增加参数，可能提高容量但收益递减；固定算力时，参数和 token 的分配存在一个依赖模型、数据和目标的有效区域。
 
 把一个实验切面上的其他条件固定后，参数量方向可以用单变量幂律近似：
 
@@ -977,6 +1013,24 @@ assert abs(weighted_loss_mean([1.0, 3.0], [1, 1]) - 2.0) < 1e-12
 
 这种结构不是写作模板，而是把训练过程的因果链保留下来。未来出现退化时，团队可以回到数据、代码、系统和评估证据，而不是重新猜测“这次到底改了什么”。
 
+可以把前面的教学构造故障改成一道面试追问：“训练 loss 突然从 2.8 升到 9.4，接着出现 NaN，你会怎么处理？”先用追问树组织回答：
+
+~~~text
+先确认异常形状和时间点
+    -> 单 batch 尖峰还是持续上升？所有 rank 同时发生，还是某个 rank 先发生？是否紧跟恢复或配置变更？
+    -> 保存异常 batch、mask、各 rank 指标、首次非有限值位置、学习率、梯度范数和训练状态版本
+    -> 按证据分支
+         所有 rank 同时异常：查共享输入、学习率/调度、全局归约和共同数值路径
+         单个 rank 先异常：查该 rank 的样本、mask、数据 shard、局部 kernel 与设备日志
+         恢复后才异常：查 optimizer、scheduler、RNG、sampler、step 和 world size 是否一致
+    -> 用固定 batch 和 reference 路径复现；一次只验证一类根因
+    -> 临时缓解、根因修复、回归检查分别记录
+~~~
+
+一段可直接练习的口头回答是：“我先看 spike 是单点还是持续、所有 rank 是否同步，以及它是否发生在恢复或配置切换之后，同时保留触发 batch 和最近的可信 checkpoint。接着对照首次 NaN 的位置、每 rank 的 loss 和梯度、学习率、mask、optimizer 与 sampler 状态：所有 rank 同步异常时先查共享输入和全局更新；单 rank 先异常时先查它的数据和局部计算；恢复后异常则核对完整训练状态。定位后用固定 batch 对比 reference 与生产路径，修复后覆盖触发样本、邻近 batch、多 rank 和恢复连续性。降低学习率或回滚可以止损，但不能单独当作根因修复；最后还要报告重跑成本和能力指标是否恢复。”
+
+追问重点不是背出一串故障名，而是说明你怎样用观测把范围缩小、怎样保留复现证据、怎样证明修复没有改变原有训练语义。
+
 ## 6.20 练习：把训练系统落到具体判断
 
 ### 练习一：算有效 token 和 padding
@@ -999,6 +1053,10 @@ assert abs(weighted_loss_mean([1.0, 3.0], [1, 1]) - 2.0) < 1e-12
 
 固定模型、总有效 token 和评估协议，只改变数据 mixture、学习率、packing 实现中的一个因素。为每个实验写出基线、预测、指标、失败样例和结论边界。
 
+### 练习六：口头回答一次 loss spike 追问
+
+用不超过一分钟回答“loss 突然升高并出现 NaN，你会怎么查”。回答必须覆盖异常形状、rank 范围、恢复边界、现场证据、一个可证伪的检查，以及临时缓解和根因修复的区别。然后让同伴追问“所有 rank 同时异常”“只有一个 rank 先异常”或“恢复后才异常”，根据新证据调整排查顺序。
+
 ## 6.21 资料与证据边界
 
 本章使用不同类型的公开资料支撑不同层次的论述：
@@ -1015,7 +1073,7 @@ assert abs(weighted_loss_mean([1.0, 3.0], [1, 1]) - 2.0) < 1e-12
 10. PyTorch 2.15 Automatic Mixed Precision：[https://docs.pytorch.org/docs/2.15/amp.html](https://docs.pytorch.org/docs/2.15/amp.html)
 11. NVIDIA Mixed Precision Training：[https://docs.nvidia.com/deeplearning/performance/mixed-precision-training/index.html](https://docs.nvidia.com/deeplearning/performance/mixed-precision-training/index.html)
 12. Megatron-LM：[论文](https://arxiv.org/abs/1909.08053v4)、[官方实现](https://github.com/NVIDIA/Megatron-LM)
-13. DeepSpeed：[官方文档](https://deepspeed.readthedocs.io/en/latest/)，访问日期 2026-11-05；当前文档显示版本 0.19.10
+13. DeepSpeed：[官方文档](https://deepspeed.readthedocs.io/en/latest/)，访问日期 2026-12-01；当前文档显示版本 0.20.3
 14. NCCL Documentation：[https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/)
 15. FlashAttention：[https://arxiv.org/abs/2205.14135v2](https://arxiv.org/abs/2205.14135v2)
 16. GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism：[https://arxiv.org/abs/1811.06965v5](https://arxiv.org/abs/1811.06965v5)
@@ -1023,7 +1081,7 @@ assert abs(weighted_loss_mean([1.0, 3.0], [1, 1]) - 2.0) < 1e-12
 18. PyTorch 2.15 `cross_entropy`：[https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.cross_entropy.html](https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.cross_entropy.html)
 19. Deduplicating Training Data Makes Language Models Better：[https://aclanthology.org/2022.acl-long.577/](https://aclanthology.org/2022.acl-long.577/)
 20. Task Contamination: Language Models May Not Be Few-Shot Anymore：[https://arxiv.org/abs/2312.16337](https://arxiv.org/abs/2312.16337)
-21. Packing and Masking Strategies for Pre-Training Sequence Composition：[https://aclanthology.org/2024.acl-long.427.pdf](https://aclanthology.org/2024.acl-long.427.pdf)
+21. Analysing The Impact of Sequence Composition on Language Model Pre-Training：[https://aclanthology.org/2024.acl-long.427.pdf](https://aclanthology.org/2024.acl-long.427.pdf)
 22. DoReMi: Optimizing Data Mixtures Speeds Up Language Model Pretraining：[https://arxiv.org/abs/2305.10429v4](https://arxiv.org/abs/2305.10429v4)
 23. Data Mixing Laws: Optimizing Data Mixtures by Predicting Language Modeling Performance：[https://proceedings.iclr.cc/paper_files/paper/2025/hash/cc84bfabe6389d8883fc2071c848f62a-Abstract-Conference.html](https://proceedings.iclr.cc/paper_files/paper/2025/hash/cc84bfabe6389d8883fc2071c848f62a-Abstract-Conference.html)
 24. Training language models to follow instructions with human feedback：[https://arxiv.org/abs/2203.02155](https://arxiv.org/abs/2203.02155)

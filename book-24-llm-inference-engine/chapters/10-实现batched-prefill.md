@@ -12,8 +12,6 @@ Batched prefill 是推理框架从“单请求 demo”走向“多请求 serving
 
 本章参考先用公开资料校准口径：Transformers tokenizer 文档把 padding / truncation 作为把不同长度样本整理成 batch tensor 的基本步骤；decoder-only generation 中，padding side、attention mask 和最后位置 logits 选择会直接影响生成正确性；Transformers generation 路径会处理一批输入的生成参数、mask 和 cache；vLLM 等 serving engine 进一步在生产中引入 continuous batching、chunked prefill、max batch tokens、KV block 管理和调度策略。
 
-因此，本章只实现教学版 batched prefill：多个 prompt padding 成 batch，一次 forward，按最后真实 token 取首 token logits，并得到 batch 维度上的初始 KV Cache。它不实现 continuous batching、chunked prefill、packed sequence、paged KV block 或 prefix cache。新增 0 依赖 demo 专门验证左 padding、右 padding、attention mask、gather last logits 和 padding waste。
-
 ## 10.1 为什么需要 batched prefill
 
 单请求 prefill 的流程是：
@@ -335,7 +333,7 @@ layer_i.value: [batch, num_kv_heads, max_prompt_len, head_dim]
 
 Batched prefill 的问题是 padding 会浪费计算。
 
-设 batch size 为 `B`，每个请求真实 prompt 长度为 `L_i`，batch 最大长度为：
+设 batch size 为 $B$，每个请求真实 prompt 长度为 $L_i$，batch 最大长度为：
 
 ```math
 L_{\max}=\max_i L_i
@@ -394,169 +392,11 @@ padding 到 4000 后，前三个请求会有大量 padding。
 \sum_{i\in\mathcal{B}} L_i \le B_{\mathrm{prefill}}
 ```
 
-其中 `B_prefill` 是本轮允许处理的真实 prompt tokens 预算。生产系统还会结合 padded tokens、KV budget、queue wait 和 decode TPOT 做更复杂的调度。
+其中 $B_{\mathrm{prefill}}$ 是本轮允许处理的真实 prompt tokens 预算。生产系统还会结合 padded tokens、KV budget、queue wait 和 decode TPOT 做更复杂的调度。
 
 本章先实现基础 batched prefill，后续讲 vLLM 和高级 serving 时会继续展开这些策略。
 
-## 10.15 batched prefill 公式、padding 风险和可运行 demo
-
-下面这个 demo 不依赖 PyTorch。它实现一个 toy tokenizer、左右 padding、attention mask、toy model logits 和最后真实位置 gather。
-
-它验证三件事：
-
-1. 左 padding 下取最后位置 logits 可以得到每个请求的首 token。
-2. 右 padding 下直接取最后位置会让短请求读到 PAD 位置，结果错误。
-3. 用 attention mask gather 最后真实 token 后，右 padding 也能得到正确首 token。
-
-```python
-VOCAB = {
-    "<pad>": 0,
-    "<eos>": 1,
-    "Hello": 2,
-    "LLM": 3,
-    "Explain": 4,
-    "KV": 5,
-    "Cache": 6,
-    "in": 7,
-    "inference": 8,
-    "Write": 9,
-    "short": 10,
-    "poem": 11,
-    "!": 12,
-    ".": 13,
-}
-ID_TO_TOKEN = {idx: tok for tok, idx in VOCAB.items()}
-NEXT_TOKEN = {
-    VOCAB["LLM"]: VOCAB["!"],
-    VOCAB["inference"]: VOCAB["."],
-    VOCAB["poem"]: VOCAB["."],
-    VOCAB["<pad>"]: VOCAB["<eos>"],
-}
-
-
-def encode(prompt):
-    return [VOCAB[token] for token in prompt.split()]
-
-
-def pad_batch(sequences, side):
-    max_len = max(len(seq) for seq in sequences)
-    input_ids = []
-    attention_mask = []
-    for seq in sequences:
-        pad_count = max_len - len(seq)
-        if side == "left":
-            row = [VOCAB["<pad>"]] * pad_count + seq
-            mask = [0] * pad_count + [1] * len(seq)
-        else:
-            row = seq + [VOCAB["<pad>"]] * pad_count
-            mask = [1] * len(seq) + [0] * pad_count
-        input_ids.append(row)
-        attention_mask.append(mask)
-    return input_ids, attention_mask
-
-
-def toy_logits_for_token(token_id):
-    logits = [-10.0] * len(VOCAB)
-    logits[NEXT_TOKEN.get(token_id, VOCAB["<eos>"])] = 10.0
-    return logits
-
-
-def toy_model_forward(input_ids):
-    return [[toy_logits_for_token(token_id) for token_id in row] for row in input_ids]
-
-
-def argmax(logits):
-    return max(range(len(logits)), key=lambda idx: logits[idx])
-
-
-def sample_from_last_position(logits_batch):
-    return [argmax(row[-1]) for row in logits_batch]
-
-
-def gather_last_token_logits(logits_batch, attention_mask):
-    gathered = []
-    last_indices = []
-    for logits, mask in zip(logits_batch, attention_mask):
-        length = sum(mask)
-        last_index = length - 1
-        last_indices.append(last_index)
-        gathered.append(logits[last_index])
-    return gathered, last_indices
-
-
-def decode_ids(ids):
-    return [ID_TO_TOKEN[idx] for idx in ids]
-
-
-prompts = [
-    "Hello LLM",
-    "Explain KV Cache in LLM inference",
-    "Write short poem",
-]
-encoded = [encode(prompt) for prompt in prompts]
-lengths = [len(seq) for seq in encoded]
-
-left_ids, left_mask = pad_batch(encoded, "left")
-right_ids, right_mask = pad_batch(encoded, "right")
-
-left_logits = toy_model_forward(left_ids)
-right_logits = toy_model_forward(right_ids)
-
-left_next = sample_from_last_position(left_logits)
-right_naive_next = sample_from_last_position(right_logits)
-right_last_logits, right_last_indices = gather_last_token_logits(right_logits, right_mask)
-right_gather_next = [argmax(logits) for logits in right_last_logits]
-
-batch_size = len(prompts)
-max_len = max(lengths)
-real_tokens = sum(lengths)
-tensor_tokens = batch_size * max_len
-padding_waste = round((tensor_tokens - real_tokens) / tensor_tokens, 3)
-layers = 2
-kv_heads = 1
-head_dim = 4
-dtype_bytes = 2
-kv_bytes_real = 2 * layers * real_tokens * kv_heads * head_dim * dtype_bytes
-kv_bytes_padded = 2 * layers * tensor_tokens * kv_heads * head_dim * dtype_bytes
-
-print("lengths=", lengths)
-print("left_input_ids=", left_ids)
-print("left_attention_mask=", left_mask)
-print("left_next=", decode_ids(left_next))
-print("right_naive_next=", decode_ids(right_naive_next))
-print("right_last_indices=", right_last_indices)
-print("right_gather_next=", decode_ids(right_gather_next))
-print("padding_waste=", padding_waste)
-print("kv_bytes_real=", kv_bytes_real)
-print("kv_bytes_padded=", kv_bytes_padded)
-print("batched_prefill_gate=", left_next == right_gather_next and right_naive_next != right_gather_next)
-```
-
-一组稳定输出如下：
-
-```text
-lengths= [2, 6, 3]
-left_input_ids= [[0, 0, 0, 0, 2, 3], [4, 5, 6, 7, 3, 8], [0, 0, 0, 9, 10, 11]]
-left_attention_mask= [[0, 0, 0, 0, 1, 1], [1, 1, 1, 1, 1, 1], [0, 0, 0, 1, 1, 1]]
-left_next= ['!', '.', '.']
-right_naive_next= ['<eos>', '.', '<eos>']
-right_last_indices= [1, 5, 2]
-right_gather_next= ['!', '.', '.']
-padding_waste= 0.389
-kv_bytes_real= 352
-kv_bytes_padded= 576
-batched_prefill_gate= True
-```
-
-输出怎么读：
-
-1. 左 padding 下，所有请求最后位置都是真实 token，所以 `left_next` 正确。
-2. 右 padding 下，短请求最后位置是 PAD，`right_naive_next` 错误地输出 `<eos>`。
-3. 用 attention mask 找最后真实位置后，`right_gather_next` 和左 padding 结果一致。
-4. `padding_waste=0.389` 说明这个 batch 里接近 39% 的张量位置是 padding。
-5. `kv_bytes_padded` 大于 `kv_bytes_real`，说明简单 padding 版 cache / 计算会引入额外浪费。
-
-## 10.16 最小完整代码骨架
+## 10.15 最小完整代码骨架
 
 把关键部分组合起来：
 
@@ -591,7 +431,7 @@ next_token_ids = sampler.sample(logits)
 
 但只要后续要兼容右 padding、packed prefill 或复杂 request state，显式 gather 最后真实位置会更稳。
 
-## 10.17 和生产 engine 的差距
+## 10.16 和生产 engine 的差距
 
 这个版本还很简化。
 
@@ -609,7 +449,7 @@ next_token_ids = sampler.sample(logits)
 
 但它已经把多个 prompt 合成 batch，完成了从单请求到多请求执行的第一步。
 
-## 10.18 常见误区
+## 10.17 常见误区
 
 误区一：batch 只是把 prompts 放进 list。
 
@@ -631,7 +471,7 @@ batch 大可能提高吞吐，但也可能增加 padding 浪费、TTFT 和显存
 
 不是。batched prefill 只是批量处理 prompt，continuous batching 是每轮动态维护 running batch。
 
-## 10.19 面试追问
+## 10.18 面试追问
 
 1. Batched prefill 的目标是什么？
 2. 为什么不同长度 prompt 需要 padding？
@@ -649,7 +489,7 @@ batch 大可能提高吞吐，但也可能增加 padding 浪费、TTFT 和显存
 3. 然后强调 logits 位置选择，左 padding 可以简化最后位置取 logits，右 padding 要按长度 gather。
 4. 最后补充工程 trade-off：batch 提升吞吐，但可能增加 padding、显存、TTFT 和 cache 管理复杂度。
 
-## 10.20 小练习
+## 10.19 小练习
 
 1. 实现 `encode_batch`，打印 `input_ids` 和 `attention_mask`。
 2. 分别用左 padding 和右 padding，观察 `logits[:, -1, :]` 的含义差异。
@@ -658,7 +498,7 @@ batch 大可能提高吞吐，但也可能增加 padding 浪费、TTFT 和显存
 5. 思考如何按 prompt 长度分桶以减少 padding。
 6. 给一个 token budget，设计一个简单规则，把等待队列中的请求组成 prefill batch。
 
-## 10.21 本章小结
+## 10.20 本章小结
 
 本章实现了最小 batched prefill。
 
