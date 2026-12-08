@@ -1,97 +1,100 @@
 # 第 23 章 Gemini Interactions：跨轮状态与恢复边界
 
-## 23.1 恢复一轮对话，不等于恢复整个任务
+Agent 正在处理工单 742：先查工单，再准备添加一条评论并总结。它刚请求工单系统写入评论，宿主进程就在此时断线。重连后，模型的对话、SSE 事件、未完成的生成和评论写入，可能处在四种不同状态。
 
-设想一个 Agent 正在处理工单 742：它先读取工单，再准备添加一条评论并总结结果。运行到一半时，客户端断线或进程崩溃。恢复时至少要回答三个不同的问题：模型能否接着已有对话生成？刚才的事件流从哪里继续读取？评论到底有没有写入工单？
+Gemini Interactions API 为对话续接、事件流恢复和长解码续接提供不同的信息。本章沿工单例子逐个确认它们能恢复什么，以及什么时候必须向外部工单系统核实。API 返回“已完成”不等于评论已经写入，也不等于任务已通过业务验收。
 
-Gemini Interactions API 为第一类问题提供 Interaction 历史和续接方式，也为流式响应与长解码提供各自的恢复信息。但 API 里的对话历史不是任务数据库：它不能证明外部评论是否已写入，也不保存宿主的权限决定、工作区版本或业务验收结果。本章要沿着工单示例分清这些状态分别由谁持有，再据此选择恢复路径。
+## 23.1 一次断线，先确定要恢复哪件事
 
-Interactions 的文档在 2026 年 6 月宣布 API 正式可用，并建议新项目采用；实际接入仍应固定自己使用的 API 版本、SDK 版本和模型标识。[Interactions overview](https://aistudio.google.com/docs/interactions-overview)
+先把问题说具体：你是要让模型继续读之前的对话、继续接收事件、继续没生成完的答复，还是确认工单评论是否已经提交？每个问题都要查不同的标识或系统：
 
-## 23.2 五种标识指向五种不同的恢复对象
-
-一条恢复记录里可能出现几个看起来相似的 ID 或 token。它们不能互换：有的指向一轮服务端交互，有的配对工具往返，有的只恢复事件流，还有的继续尚未完成的长解码。
-
-| 标识 | 它指向什么 | 它能帮助恢复什么 |
+| 你要恢复什么 | 查看什么 | 它解决什么 |
 |---|---|---|
-| Interaction `id` | 服务端的一条交互资源 | 获取、轮询或删除这条 Interaction；后台运行会先返回它 |
-| `previous_interaction_id` | 前一条已存储 Interaction | 创建后续 Interaction 时，让服务端取回前一轮对话历史 |
-| function call 的 `id` 与结果的 `call_id` | 一次自定义工具请求及其结果 | 把宿主回传的结果关联到模型提出的那次调用 |
-| SSE `event_id` | 流中的一个事件位置 | 断线后从流中的相应位置恢复接收事件 |
-| `continuation_token` | 一次尚未结束的长解码 | 在状态为 `requires_continuation` 时，按接口要求继续该次生成 |
+| 服务端保存的对话历史 | 前一轮的 Interaction ID，下一轮传入 <code>previous_interaction_id</code> | 让服务端取回之前的输入与输出 |
+| 中断的事件流 | 最近一个事件的 <code>event_id</code> | 从对应位置继续接收事件 |
+| 尚未完成的长解码 | <code>requires_continuation</code> 状态和返回的 <code>continuation_token</code> | 继续同一次尚未结束的生成 |
+| 工具调用与结果的对应关系 | function call 的 <code>id</code> 和结果的 <code>call_id</code> | 确认结果属于哪一次模型工具请求 |
+| 工单评论是否真的写入 | 工单系统中的查询结果、审计记录或幂等键 | 确认外部系统的真实状态 |
 
-其中 function 的关联方式以当前 API v1 reference 为准：`FunctionCallStep.id` 对应 `FunctionResultStep.call_id`。它与 `previous_interaction_id` 属于不同层次；工具结果不会因为对话历史可取回就自动写进外部系统。[Interactions API v1 reference](https://aistudio.google.com/api-reference/interactions-api?api-version=v1)
+Interaction ID 指向一条 Gemini Interaction；它不是工单状态、文件快照或整个 Agent runtime 的备份。工具调用 ID 也只帮助把模型请求和宿主回传的结果配对，不会替工单系统证明评论已经保存。[Interactions API v1 reference](https://aistudio.google.com/api-reference/interactions-api?api-version=v1)
 
-## 23.3 Stateful 与 stateless：选择谁来保存对话历史
+## 23.2 选择由谁保存对话历史
 
-**Stateful continuation** 让服务端根据 `previous_interaction_id` 取回此前存储的对话历史。调用方不必在每个请求里重新发送整段历史，但必须明确传入这一轮仍需要的配置。官方文档说明，`tools`、`system_instruction` 和 `generation_config` 都作用于当前 Interaction；如果下一轮仍要使用它们，就要在下一次请求中重新指定。
+如果使用有状态续接（stateful），应用保存前一轮已完成 Interaction 的 ID，并在下一轮请求中传入 <code>previous_interaction_id</code>。服务端取回对话历史，应用不必重新提交所有旧消息。下面假设应用已经初始化 <code>client</code>，并选定实际可用的 <code>MODEL_ID</code>：
 
-**Stateless replay** 由客户端保存并提交后续所需的历史。这样，宿主可以在自己的持久存储里管理重放材料，但也必须保留协议需要的步骤和字段，不能把摘要或最终文本当作完整历史。两种方式解决的是“模型对话从哪里接上”，都不会自动恢复工单评论、文件改动或其他外部副作用。
-
-下面是概念示意，不是可直接发送的 API 请求体；它只展示历史来源和逐轮配置的区别。
-
-```text
-Stateful:
-  create(turn_1, tools=A, config=X) -> Interaction I1
-  create(turn_2, previous_interaction_id=I1, tools=B, config=Y)
-  # I1 提供对话历史；本轮需要的 B 和 Y 仍显式传入
-
-Stateless:
-  client 保存并重放所需历史 H1
-  create(history=H1, current_input=turn_2, tools=B, config=Y)
+```python
+first = client.interactions.create(model=MODEL_ID, input="查看工单 742")
+second = client.interactions.create(
+    model=MODEL_ID,
+    input="根据刚才查到的内容，准备一条评论",
+    previous_interaction_id=first.id,
+)
 ```
 
-因此，宿主还要为工单 742 保存独立的 task 状态，例如当前工单版本、已授权动作、调用回执和验收状态。Interaction ID 是服务端交互资源的引用，不是完整 runtime snapshot。[Interactions overview](https://aistudio.google.com/docs/interactions-overview)
+这段示例只演示历史怎样续接。工具定义、系统指令和生成配置是当前 Interaction 的设置；如果下一轮仍需要它们，就要在下一次请求里重新传入。服务端取回的是对话，不是宿主之前作出的权限决定和外部操作回执。[Interactions API overview](https://aistudio.google.com/docs/interactions-overview)
 
-## 23.4 Thought summary 可缺省；signature 是不透明的协议状态
+如果选无状态重放（stateless），应用自己保存并在每次请求中提交完整所需历史。这样应用能控制历史存在哪、保留多久，但必须保留协议要求的步骤；只发摘要或最终答复可能丢掉函数调用、结果或 thinking state。
 
-Thinking 文档把 thought summary 描述为可选的开发者可见摘要；它可能为空或不存在，也不是完整的隐藏推理。signature 则是供协议继续交互使用的不透明字段。调用方不应尝试解码、重建或改写它，也不应把它当成可展示的推理文本。[Thinking guide](https://aistudio.google.com/docs/thinking)
+先选择一个适合应用的数据管理方式，再统一实现。不要有的请求传 <code>previous_interaction_id</code>，有的又把不完整摘要当作全部历史，除非你已经验证过切换时每一项都能对上。
 
-stateless replay 时，应按文档要求原样保留实际收到的 thought blocks 和相关签名。这里有一处需要如实表达的文档边界：Thinking guide 称每个 thought 都有 signature；API v1 reference 列出了 `ThoughtStep.signature`，但没有明确标注该字段必需还是可选。因而，字段表没有标注 required 不能证明服务端接受缺少 signature 的回放。若应用依赖缺省字段的行为，应针对目标 API 版本确认；在此之前，不要静默删除实际收到的签名，也不要自行补造一个。
+## 23.3 模型提出工具调用后，外部动作仍由宿主负责
 
-## 23.5 工具提议、外部执行和结果回传是三个动作
+工单 742 的模型回复中出现 <code>function_call</code> step，表示模型请求宿主调用 <code>add_comment</code>。它不是工单评论写入成功的回执。宿主应按顺序完成：
 
-回到工单 742。模型可以提出 `add_comment` 的 function call；这个 step 表示模型请求宿主考虑执行，不表示工单服务已经收到评论。宿主先检查当前用户、工单和参数是否获准，再调用工单服务，记录执行结果，最后按 API 的工具结果格式把结果关联回原调用。
+1. 读取调用名称、参数和调用 <code>id</code>。
+2. 检查当前用户是否有权评论工单 742，并校验评论内容。
+3. 调用工单服务；若服务支持幂等键，使用可恢复的键值，并持久化请求与回执。
+4. 把结果放入 <code>function_result</code>，并将原调用 ID 放在 <code>call_id</code> 中回传。
 
-危险的窗口出现在“外部服务已执行、宿主还没持久化回执”之间。假如评论已写入而宿主随即崩溃，重连后再次看到相同工具请求，并不能说明评论尚未写入。事件流恢复不会替外部调用提供 exactly-once 保证。宿主应先用外部服务提供的幂等键或查询接口核实状态；若无法确认结果，应把该动作保留为未知并进入明确的恢复流程，不要盲目重试。
+风险窗口发生在第三步之后：工单服务可能已经写入评论，但宿主还没来得及保存回执就崩溃。重连时再次看到模型请求，不能说明第一次没有成功。先查询工单记录或使用服务的幂等机制；无法确认时保留“结果未知”，不要直接重复写入。权限、未知副作用与恢复流程见[第八章](08-权限模型与安全沙箱.md)和[第十七章](17-long-running-agent与checkpoint.md)。
 
-Google 管理的工具步骤与自定义 function 也要分开看。API reference 还定义了媒体处理用的 `processing_call` / `processing_result` steps；它们表示 provider 管理的处理过程，不是宿主自定义函数的另一种写法。无论是哪种工具，应用自己的资源授权和业务验收边界仍由宿主负责。
+Gemini 也能在 API 服务端运行 Google Search、Code Execution 等托管工具；媒体处理还会出现 <code>processing_call</code> 和 <code>processing_result</code>。这些 step 与应用自定义的 <code>function_call</code> 执行位置不同。查看输出时要先认清是哪类工具、由谁执行、结果在哪里核验。[Function calling 和 streaming 指南](https://aistudio.google.com/docs/streaming)
 
-本册第 4 章讲工具注册，第 8 章讲权限，第 17 章讲副作用与幂等，第 21 章讲持久工作区和事实来源；本章只把这些通用机制接到 Gemini 的 Interaction step 与 ID 合同上。
+## 23.4 Thought summary 可以没有，signature 不要自行改写
 
-## 23.6 状态、事件流和长解码需要不同的恢复动作
+Thinking 模型的 Interaction 会在 steps 中返回独立的 <code>thought</code> step。它的 <code>summary</code> 是可选的简要摘要，可能为空，也不等同于完整的内部推理过程。不要把它当成向用户展示的完整思路。[Gemini thinking guide](https://aistudio.google.com/docs/thinking)
 
-Interactions API 区分以下状态：
+<code>signature</code> 是服务端用来维持多轮推理连续性的加密协议数据。使用 <code>previous_interaction_id</code> 的有状态方式时，服务端会管理 thought steps 和签名；无状态重放时，必须把收到的 thought steps 原样带回。应用不需要解码、显示、裁剪或重新生成签名。
 
-| 状态 | 调用方要判断什么 |
-|---|---|
-| `in_progress` | 交互仍在运行 |
-| `requires_action` | API 正等待所需的调用方动作 |
-| `completed` | 这条 Interaction 已完成 |
-| `failed`、`cancelled` | 交互以失败或取消结束 |
-| `incomplete` | 交互未完整产出预期结果；不能当作成功完成 |
-| `requires_continuation` | 长解码可以继续，需按要求回传 `continuation_token` |
+这对工程落地的意义很简单：如果业务需要无状态重放，就把原始协议步骤和签名作为不可改写的数据保存；若不想管理这部分历史，优先评估服务端续接方式。不要只保存可读的 summary。
 
-SSE 的 `event_id` 用于恢复事件流；`continuation_token` 用于继续尚未完成的生成；`previous_interaction_id` 用于让服务端取回已存储的对话历史。恢复事件流不会重新执行宿主工具，续接生成也不等于恢复外部副作用。后台执行同样以 Interaction ID 为入口，调用方可轮询状态、订阅事件流或重新连接。[Streaming](https://aistudio.google.com/docs/streaming) · [Background execution](https://aistudio.google.com/docs/background-execution)
+## 23.5 流式断开和后台运行是两种连接方式
 
-`max_output_tokens` 是硬上限，并包含 thought tokens。若生成在思考阶段触及上限，Interaction 可能以 `incomplete` 结束，可见输出可能截断或为空；已经产生的 thought tokens 仍可能计入用量。因此，判断工单任务是否完成时，不能只看是否收到某个 SSE 事件或模型有没有给出一句总结：还要核对 API 状态、外部执行回执和任务自己的验收结果。[Thinking guide](https://aistudio.google.com/docs/thinking)
+设置 <code>stream=true</code> 后，Interactions API 用服务器发送事件（SSE）逐步返回状态和 steps。文本和函数参数可能分多次到达；参数要累积完整后才能解析和执行。每个事件的 <code>event_id</code> 可用于恢复事件流，但这只续接“收到了哪些事件”，不会再次执行或确认宿主工具的副作用。[Streaming interactions](https://aistudio.google.com/docs/streaming)
 
-## 23.7 存储期限决定服务端历史能保留多久
+任务可能超过普通 HTTP 连接的等待时间时，可创建后台 Interaction。接口会返回 Interaction ID，应用再轮询状态、接收事件或重新连接。后台方式需要 <code>store=true</code>；与 <code>store=false</code> 组合会报错。[Background execution](https://aistudio.google.com/docs/background-execution)
 
-截至 2026-11-19，Google 文档说明 Interactions 默认使用 `store=true`；当时列出的默认保留期为付费项目 55 天、免费项目 1 天，付费项目还可配置 7、14、28 或 55 天的保留窗口，并可按 ID 删除 Interaction。这些值属于查阅日期对应的产品合同，实际部署要重新核对目标项目和当前文档。
+常见状态可以按下一步动作理解：
 
-`store=false` 会关闭该 Interaction 的服务端存储，因此它不能用于之后通过 `previous_interaction_id` 续接，也不兼容后台执行。若宿主需要跨请求恢复，就必须在自己的系统里保管所需历史和任务状态，并另行设定访问、保留及删除规则。删除服务端 Interaction 不会自动删除应用日志、工作区文件、工单评论或其他外部系统记录；这些数据有各自的所有者和生命周期。[Interactions overview](https://aistudio.google.com/docs/interactions-overview)
+| 状态 | 现在发生什么 | 应用下一步 |
+|---|---|---|
+| <code>in_progress</code> | 服务端仍在生成或执行 | 等待、轮询或读取事件 |
+| <code>requires_action</code> | 等调用方提供输入或工具结果 | 检查请求，按规则授权并回传 |
+| <code>requires_continuation</code> | 这次长解码还需继续 | 按合同原样提交 <code>continuation_token</code> |
+| <code>completed</code> | 这条 Interaction 已结束 | 再检查工单回执和业务验收 |
+| <code>incomplete</code> | 交互结束但结果不完整 | 查看原因，决定是否补充请求或失败恢复 |
+| <code>failed</code> / <code>cancelled</code> | 交互失败或被取消 | 进入错误处理；另查外部动作是否已执行 |
 
-## 23.8 恢复时按状态来源逐项对账
+<code>event_id</code>、<code>continuation_token</code> 和 <code>previous_interaction_id</code> 分别恢复事件读取、未完成生成和对话历史。不要拿它们互相替代，也不要把其中任何一个当成工单写入凭证。[API 状态参考](https://aistudio.google.com/api-reference/interactions-api?api-version=v1)
 
-面对一次中断，先问“我现在要恢复的是什么”，再选择相应的 API 状态或宿主记录：
+## 23.6 输出上限太低，会把思考和答复一起截断
 
-1. 要接着对话历史生成，确认服务端存储和 `previous_interaction_id` 是否仍可用；stateless 路径则提交完整、未被改写的所需历史。
-2. 要接着收事件，使用事件流恢复信息；不要把恢复事件误当成重新执行工具。
-3. 要接着尚未完成的生成，检查 `requires_continuation` 并使用对应的 `continuation_token`。
-4. 要判断外部动作是否生效，查询宿主执行账本或外部系统；状态未知时先消除不确定性，再决定是否重试。
-5. 只有 API 状态、外部回执和业务验收都满足任务要求，才把应用任务标记为完成。
+<code>max_output_tokens</code> 是这次响应的硬上限，thinking token 也计入其中。如果模型在思考期间就用完上限，状态可能是 <code>incomplete</code>，用户看到的答复可能被截断甚至为空；已经生成的 thinking token 仍可能计费。要降低成本或延迟时，先按目标模型文档调低 <code>thinking_level</code>，不要把输出上限压到任务无法完成。[Thinking 与 token limits](https://aistudio.google.com/docs/thinking#token-limits)
 
-接入记录应固定 API version、SDK version 和 model ID。Google Gen AI Python SDK 的 release history 记载，v3.0.0 将 Gemini Developer API 的默认版本从 `v1beta` 改为 `v1`，而部分模型别名仍只在 `v1beta` 可用；默认值可能随 SDK 改变，不能代替应用显式选择接口版本。[SDK release history](https://github.com/googleapis/python-genai/releases)
+排查“后台跑了很久但用户只收到空答复”时，除了看用户可见的文本，也要看 Interaction 状态、错误、用量和输出上限。不要把一条空文本直接解释成模型没有处理请求。
 
-本章的范围是公开 Interactions API 与宿主恢复责任。官方文档说明的是其公开合同，不据此推断模型参数、内部架构、训练方法、signature 编码或服务端恰好执行一次工具的语义。更完整的来源范围、版本和未验证项见[Gemini Interactions 状态证据记录](../../research/gemini-interactions-state-evidence-2026-11-19.md)。
+## 23.7 存储期限决定对话历史能不能取回
+
+Interactions 默认使用 <code>store=true</code> 保存资源，以支持服务端续接和后台运行。当前官方文档列出付费层保留 55 天、免费层 1 天；付费项目可选择 7、14、28 或 55 天的窗口，并能按 ID 删除记录。这些是访问日公开的服务合同，部署时要重新核对账户和项目设置。
+
+设置 <code>store=false</code> 后，应用不能再靠 <code>previous_interaction_id</code> 续接这条 Interaction，也不能用后台执行。应用须自行保存需要的对话历史和任务状态。无论采用哪种方式，删除 Gemini Interaction 都不会自动删除宿主日志、工作区文件或已经写入工单的评论；每类记录都有各自的所有者和清理机制。[Data storage and retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention)
+
+SDK 的默认 API 版本也可能变化。接入记录应固定实际 SDK 版本、使用的 API revision/version 和 model ID，升级时重新核对请求字段与状态处理。[Google Gen AI Python SDK release history](https://github.com/googleapis/python-genai/releases)
+
+## 23.8 面试回答：断线后如何避免重复操作
+
+如果面试官问“Gemini Agent 写工单时断线，怎么恢复”，可以这样答：
+
+> 我先区分当前要恢复的是对话、事件流、未完成生成，还是工单副作用。对话用 previous_interaction_id 或应用保存的完整历史；SSE 使用 event_id；只有 requires_continuation 才使用 continuation_token。工具调用结果通过原 call_id 关联。但这些都不能证明评论已经保存，所以我会先查询工单系统或检查幂等键，再决定是否重试。最后把 API 状态、工具回执和业务验收分别记到任务记录里。
+
+这个回答把 API 给的恢复标识用在正确的对象上，也说明了外部动作由哪个系统证明。实际接入时，固定 API/SDK/model 版本，并分别演练流中断、服务端续接、重复工具请求、无状态重放和 retention 到期。其他来源、版本与未验证边界见[Gemini Interactions 当前证据记录](../../research/gemini-interactions-state-evidence-2026-12-07.md)。

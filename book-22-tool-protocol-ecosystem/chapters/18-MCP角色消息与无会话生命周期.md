@@ -1,59 +1,106 @@
 # 第 18 章 MCP 角色、消息与无会话生命周期
 
-上一章解释了 MCP 想解决的互操作问题与协议边界。本章把这些边界放进一条可追踪的连接路径：谁发起请求，消息怎样配对，服务器如何声明支持什么，以及新版本为何不再依赖协议 session。[第 17 章](17-MCP解决的问题与协议边界.md)讲动机；本章以 MCP `2026-07-28` 为现行 core 参照。
+客服助手收到一句话：“帮我查一下工单 2187 现在由谁负责。”模型可能判断要调用工单工具，但模型发出的工具调用、Host 与 MCP Server 之间的协议消息，是两段不同的交互。本章跟着这次查询走一遍，弄清每个环节由谁负责、请求和响应怎样配对，以及新版本 MCP 为什么不再要求协议 session。
+
+本章按 MCP `2026-07-28` 版讲现代流程。旧资料中的 `initialize` 握手和 `Mcp-Session-Id` 属于较早的协议版本；理解兼容旧服务时仍有用，但不能把它们当成现代流程的必经步骤。
 
 ## 18.1 Host、Client 与 Server 的职责
 
-可以把一次 MCP 交互想成 Host 应用中的一个协议 Client 去询问某个 MCP Server：Client 发起协议请求，Server 根据请求返回结果或错误，Host 决定这些信息如何参与用户正在进行的模型交互。三种角色是职责边界，不要求对应三台机器或三个独立进程；一个应用进程可以同时承载多个连接器或协议角色。
+先把三个角色放到刚才的工单查询里看。
 
-| 角色 | 主要职责 | 在交互中的位置 |
+| 角色 | 在这次查询里做什么 | 出问题时先查哪里 |
 | --- | --- | --- |
-| Host | 承载 AI 产品交互，决定连接哪些 Server、用户选择或授权什么，以及哪些内容进入模型上下文 | 管理用户体验与应用策略 |
-| Client | 在 Host 内实现 MCP 协议，构造请求、处理响应并维护该 SDK/连接器所需的本地对象 | 通过传输向 Server 发送 MCP 消息 |
-| Server | 声明自己支持的能力，处理收到的协议请求并返回相应结果 | 提供 Resources、Prompts、Tools 等能力 |
+| Host | 承载客服助手，决定连接哪些 Server、用户是否要确认，并决定哪些返回内容可以交给模型 | 工单内容没有进入模型上下文，检查 Host 的选择、过滤和授权策略 |
+| Client | 在 Host 内按 MCP 格式发送请求、接收响应，并把协议结果交还给 Host | 请求没发出去、响应对不上，检查 Client 的请求构造、连接和解析 |
+| Server | 对外提供工单查询等能力，按请求调用自己的服务并返回结果 | 请求已到达但结果错误或超时，检查 Server 的能力实现及其后端依赖 |
 
-角色分开后，问题就容易定位：如果模型没看到某项资源，先看 Host 如何挑选上下文；如果 `tools/list` 返回了不符合预期的能力，检查 Client 请求与 Server 声明；如果一次工具执行失败，再看 Server 返回的是协议错误还是工具结果中的执行错误。MCP 规范把 Host 定义为发起连接的 LLM 应用，把 Client 定义为 Host 中的连接器，把 Server 定义为提供上下文和能力的服务；这描述逻辑职责，不等于规定统一的部署拓扑。[MCP `2026-07-28` 规范概览](https://modelcontextprotocol.io/specification/2026-07-28)
+三个角色是职责，不是三台机器。一个客服产品进程可以同时运行 Host 和多个 MCP Client；MCP Server 则可能是本机子进程，也可能是远端服务。排障时沿着“Host 是否决定调用 → Client 是否发出协议请求 → Server 是否正确处理”往下查，比一开始就盯着模型提示词更容易找到断点。[MCP 规范概览](https://modelcontextprotocol.io/specification/2026-07-28)
+
+还要区分模型工具调用和 MCP 请求。模型可以输出“调用 `get_ticket`，参数是 `2187`”这样的结构化意图；Host 判断是否允许执行后，才由 MCP Client 把它变成发往 Server 的 `tools/call` 请求。模型的输出不是 MCP 消息，也不会自动替代 Host 的授权和用户确认。
 
 ## 18.2 JSON-RPC 消息与请求关联
 
-MCP Client 与 Server 使用 JSON-RPC 2.0 消息。读一个请求时，可以先找三样东西：`method` 说明要做的操作，`params` 携带操作参数，`id` 标识这一次需要响应的请求。现代 MCP 还会在请求参数中带上协议元数据；它仍是同一条 JSON-RPC 消息，不是另一种调用协议。[JSON-RPC 2.0 规范](https://www.jsonrpc.org/specification)；[MCP Base Protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/index)
+Client 与 Server 之间的 MCP 消息采用 [JSON-RPC 2.0](https://www.jsonrpc.org/specification)。读一条请求，先认三个字段：`method` 表示要做什么，`params` 携带参数，`id` 用来和响应配对。下面是一次简化的工单查询；示例中的工单和姓名均为教学用虚构数据，并省略了传输层 HTTP 请求头等信息。
 
-| 消息 | 关键字段 | 作用与方向 |
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "ticket-query-17",
+  "method": "tools/call",
+  "params": {
+    "name": "get_ticket",
+    "arguments": { "ticket_id": "2187" },
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
+    }
+  }
+}
+```
+
+Server 必须把同一个 `id` 放进对应响应。现代版用 `resultType` 标明本轮是已经完成，还是还需要 Client 补充输入；响应表示“工单已查到”时，数据在 `result` 中；例如：[MCP Tools：调用与响应](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "ticket-query-17",
+  "result": {
+    "resultType": "complete",
+    "content": [
+      { "type": "text", "text": "负责人：林晓；状态：处理中" }
+    ],
+    "isError": false
+  }
+}
+```
+
+`ticket-query-17` 只负责把这条响应和那条请求对应起来。它不是用户 ID、客服会话 ID，也不保证工单查询只执行一次。重试、幂等和副作用控制要由调用方和业务接口另外设计。现代 MCP 的请求 ID 必须是字符串或整数，不能为 `null`；同一发送方不能让两个尚未完成的请求共用一个 ID。[MCP Base Protocol：消息](https://modelcontextprotocol.io/specification/2026-07-28/basic/index)
+
+定位错误时，要看失败发生在哪一层：
+
+| 观察到的结果 | 含义 | 排查方向 |
 | --- | --- | --- |
-| Request | `jsonrpc`、`id`、`method`、可选 `params` | Client 发给 Server，发起一次操作；现代 MCP 的 ID 必须是字符串或整数，不能为 `null` |
-| Response | `jsonrpc`、原请求的同一 `id`，以及 `result` 或 `error` | Server 返回操作结果或错误；两者不能同时出现。现代 MCP 的 `result` 带 `resultType`，如 `complete` 或 `input_required` |
-| Notification | `jsonrpc`、`method`、可选 `params`，没有 `id` | 单向通知，不等待 Response；具体方向由 MCP 方法和模式规定 |
+| JSON-RPC `error` | 这条协议请求没有按约定完成，例如方法不存在、参数不合法或版本不支持 | 检查方法名、消息格式、参数和协议版本 |
+| JSON-RPC `result` 中 `isError: true` | 协议调用已得到结果，但工具执行没有完成业务目标，例如工单后端超时 | 检查工具实现、依赖服务和业务错误信息 |
+| `resultType: "complete"` 且 `isError: false` | 本轮工具调用完成；仍需判断返回内容是否满足产品要求 | 检查数据是否正确、是否足够，以及 Host 怎样呈现 |
 
-因此，Response 里的 ID 是“这是谁的回复”，不是用户会话 ID、业务任务 ID 或工具副作用的标识。同一 Client 可以同时发出多个待处理请求，依靠各自不同的 ID 把到达顺序不同的 Response 放回对应请求。MCP 当前规范还要求每个活跃请求的 ID 不与该发送方其他未完成请求重复。[MCP Base Protocol：Messages](https://modelcontextprotocol.io/specification/2026-07-28/basic/index)
+不要只看到 HTTP 200 就判断调用成功：HTTP 传输成功、JSON-RPC 请求成功、业务操作成功，是不同层次的证据。具体的状态码和协议错误还要结合所用传输与方法来看。
 
-对请求处理失败和工具本身执行失败，也要看清它们落在哪一层。若方法不存在、参数结构不合法或协议版本不受支持，Server 返回 JSON-RPC `error`。若 `tools/call` 的消息格式正确，但查询 API 报错或业务校验没通过，MCP 可以正常返回 JSON-RPC `result`，并在工具结果中标记 `isError: true`，附上可读的执行错误。前者表示 RPC 请求没能按合同处理；后者表示协议调用已经完成，但被调用的能力没有成功完成业务操作。[MCP Tools：Error Handling](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+有些操作执行到一半需要用户补充输入。假设客服要发送一条回复，Server 发现还缺少用户确认。现代 MCP 不让 Server 在原调用之外另发一条 JSON-RPC 请求，而是把“需要确认”作为本次响应的一种结果返回。Client 展示确认界面，拿到用户选择后，用新的 `id` 重发原操作，并附上 `inputResponses`；如果 Server 给了 `requestState`，Client 原样带回。Server 要把收到的 `requestState` 当作外部输入：如果它会影响权限、数据访问或业务判断，就要验证其完整性；同时仍需验证用户回答和当前权限，不能把用户点击确认当成授权通过。[MCP 多轮往返请求（MRTR）](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr)
 
-JSON-RPC 通用规范允许请求发起方发起 Request；MCP `2026-07-28` 将核心请求方向限定为 Client 到 Server，Server 通过 Response 回答。通知可以单向流动，但 Server 不能在处理请求之外另起一个 JSON-RPC Request 去找 Client。当一次工具或资源操作需要用户补充信息时，Server 可在该次响应中返回 `input_required`；Client 收集输入后重新发送该操作，形成多轮往返。这个 `id` 关联每一轮独立请求，因此重发时使用新的 ID。[MCP Base Protocol：Message Patterns](https://modelcontextprotocol.io/specification/2026-07-28/basic/index)；[MCP `2026-07-28` 发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/)
+JSON-RPC 通知没有 `id`，因此不等待与它配对的响应。MCP 允许双方按规则发送通知，但 Server 不能主动另起 JSON-RPC 请求；需要 Client 提供信息时走上面的 MRTR。不要把“通知没有响应”理解成“Server 可以随时向 Client 发任何消息”。[MCP 消息模式](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns)
 
 ## 18.3 `server/discover`、逐请求元数据与能力
 
-在旧的 `initialize` 生命周期中，Client 会先做握手，在连接开始时协商版本和能力；之后的消息沿用这次协商结果。MCP `2026-07-28` 不再用握手建立协议上下文，而是要求每个请求自带处理它所需的版本和 Client 能力信息。这样，Server 可以只依据当前请求处理它，无须从同一连接上之前发生过什么来推断 Client 身份或能力。[MCP Versioning and Compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+旧版 MCP 在连接开始时先执行 `initialize`，一次协商协议版本和能力；现代版不再依赖这次握手。每条现代请求都携带处理该请求所需的协议元数据：`protocolVersion` 和 `clientCapabilities` 必须提供，`clientInfo` 是可选的推荐信息。使用 HTTP 时，请求头也会带协议版本，供传输层处理。
 
-现代请求的 `_meta` 中，`io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities` 必须提供；`io.modelcontextprotocol/clientInfo` 是可选信息。使用 HTTP 传输时，同一协议版本也放在 `MCP-Protocol-Version` 请求头中。Server 如果不支持该请求声明的版本，规范要求它返回 `UnsupportedProtocolVersionError` 并列出自己支持的版本；Client 再决定是否选用双方都支持的版本重试。[Versioning and Compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+Server 必须实现 `server/discover`，让 Client 可以一次查询 Server 支持的协议版本和能力。要注意“Server 必须提供”与“Client 每次都必须调用”不是一回事：Client 可以先 discover 再选择用法，也可以直接发起操作，在版本不兼容时处理 `UnsupportedProtocolVersionError`。例如客服产品启动时先 discover 一次，之后按当前请求的元数据调用工具；不必在每次查工单前重新探测。[MCP Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
 
-现代 Server 必须实现 `server/discover`，用于一次查询它支持的协议版本、能力和身份信息；但 Client 不必把它当作每个操作的强制前置。Client 可以先调用 discover，再按已知能力决定如何使用 Server；也可以直接发出一个 RPC，在版本不匹配时处理错误。Server 的 `serverInfo` 是它自报的软件名称和版本，适合显示、记录与调试，不是经过协议验证的身份凭据，不能拿来单独作安全判断。[MCP Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+`server/discover` 的结果会在 `result` 中列出 `supportedVersions` 和 Server 能力。Server 的软件名称和版本放在响应 `_meta` 的 `io.modelcontextprotocol/serverInfo` 中，不是 `DiscoverResult` 正文里的身份凭据。`serverInfo` 是 Server 自报的信息，适合展示、日志和调试；协议没有替它验明身份，不能依据它授予权限或改变安全策略。协议版本和能力说明双方能怎样说话，不等于认证用户，也不等于业务授权。
 
-这样，“发现服务器”与“认证服务器”就不会混为一谈：discover 回答的是协议互操作问题，例如双方说哪版协议、Server 声明哪些能力；认证和授权仍须根据传输方式及组织自己的规则处理。旧版初始化回答了一次连接如何协商，现代元数据回答每个请求按什么版本和客户端能力处理。更广义的接口兼容治理见[第 15 章](15-工具接口版本与兼容治理.md)。
+因此，遇到兼容问题时可以按这个顺序检查：请求携带的版本是否受支持；Server 声明的能力是否包含当前操作；双方是否满足所用扩展的要求。只有在协议和能力确认之后，再继续看业务权限与数据结果。[MCP 版本与兼容性](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 
 ## 18.4 无协议 session 与应用状态
 
-Stateless 的准确含义是：`2026-07-28` 版协议不提供一个隐含的、由前后请求共同延续的 MCP session。Server 不应因为两个请求经过同一条连接，就推断它们属于同一用户对话；版本、Client 能力和跨请求需要的状态都应从当前请求或应用自身的数据中明确获得。一个进程可以持续运行、一条传输可以保持打开，但这本身不构成协议 session。
+现代 MCP 不要求 Server 记住“这个连接之前是谁、做过什么”才能处理下一条请求。刚才的查询请求带了工单号，Server 可以据此查数据库；如果下一步要继续处理同一张工单，Client 再显式传入工单号或 Server 返回的任务句柄。协议不保存隐含会话，不代表业务系统不能保存工单、审批或购物车状态。
 
-这不要求业务应用无状态。比如创建购物篮时，Server 可以返回一个 `basket_id`；添加商品时，Client 把该 ID 作为普通参数再次发给 Server。Server 仍可以把篮子内容存在数据库里，只是不能依赖“前一个 MCP 请求是谁发的”来自动找到它。这个句柄是定位应用状态的引用，不自动代表持有者已获准访问；服务仍需按请求主体检查权限。[MCP Tools：Stateful Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+看一个面试中常见的部署问题：服务运行在三台实例后面，下一次请求可能落到另一台。只要这一轮请求自带协议版本、能力和业务所需参数，MCP 核心不要求负载均衡器把它粘回上一台实例。但如果业务状态只存在某一台机器的内存里，换实例仍会丢状态；团队需要数据库、共享缓存或显式句柄来保存和定位状态。协议无会话解决的是“协议请求不能依赖隐式连接记忆”，并不替业务系统解决数据持久化和一致性。[MCP `2026-07-28` 变更说明](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 
-有些 SDK 会提供名为 `ClientSession` 的对象，供应用持续使用 Client API。Go SDK 的生命周期文档就同时说明：它保留这样的 SDK 对象，同时把 `2026-07-28` 描述为没有握手、逐请求携带元数据的无状态协议。判断协议在线上是否有 session，应看实际线协议和版本规范，不能只看某个 SDK 类名。[MCP Go SDK：Lifecycle](https://go.sdk.modelcontextprotocol.io/protocol/)
+同样，SDK 里名为 `ClientSession` 的对象可能只是应用长期持有的客户端 API 对象。不能仅凭类名断定线上仍有 MCP session；应检查实际协议版本、请求元数据和传输消息。反过来，HTTP 长流也不自动等于协议 session：订阅流由 Client 显式打开，生命周期由该请求和传输连接决定。
 
 ## 18.5 通用能力与可选扩展
 
-除具体的工具、资源和提示操作外，MCP 还定义一些横跨多种请求的通用设施。例如进度通知可以报告长操作走到哪里，取消可以表达停止仍在处理的请求，分页游标让 Client 分批读取列表或资源，缓存提示帮助判断列表结果能否暂存，订阅则让 Client 请求接收后续变化通知。这些设施帮助 Client 与 Server 配合，但不会自动规定应用如何呈现进度、是否继续等待或怎样处置业务副作用。当前基础协议还定义了错误处理和参数补全等通用部分；具体组件可按应用需要实现。[MCP Base Protocol Overview](https://modelcontextprotocol.io/specification/2026-07-28/basic/index)
+协议除了工具调用，还提供一些通用机制。它们帮助双方传递状态或减少重复工作，但不会替团队决定业务策略。
 
-订阅的消息路径也要按版本理解：在 `2026-07-28` 中，Client 主动打开 `subscriptions/listen` 长请求流，并指定要接收的通知类型；Server 通过这条流发送相应的变化通知。因此，“无协议 session”不等于“没有长连接”：通知流由 Client 的显式请求建立，不是 Server 任意发起的独立 RPC 请求。[MCP `2026-07-28` 发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/)；[MCP Go SDK：Lifecycle—Subscriptions](https://go.sdk.modelcontextprotocol.io/protocol/)
+| 机制 | 实际能帮什么 | 团队仍要负责什么 |
+| --- | --- | --- |
+| 进度与取消 | 让调用方看到长请求进展，或表达停止请求 | 处理取消时机；判断已发生的外部副作用能否撤销 |
+| 分页与缓存提示 | 分批读取较长列表；根据响应提示决定是否缓存 | 正确续取下一页；依据数据更新频率和权限设置缓存边界 |
+| `subscriptions/listen` | Client 打开一条长请求流，并订阅明确列出的变更通知 | 管理流的连接、重连与刷新数据；流断开后重新订阅，不能假设错过的事件会自动补发 |
+| 错误响应 | 说明协议层或能力调用层遇到的问题 | 把错误转成用户可理解的提示，并按风险决定是否重试 |
 
-现代协议也把一些较专门的功能放在可选扩展里，例如长时间任务的 Tasks、通过 MCP 发现和消费的 Skills，以及嵌入式交互界面的 MCP Apps。支持某项扩展时，Client 在能力元数据中声明支持，Server 在 discover 能力中声明支持；若一方没有支持，双方要退回核心协议可行的行为或拒绝这项请求。扩展目录里存在某项能力，不等于任意 Client 和 Server 都已实现它。[MCP Extensions](https://modelcontextprotocol.io/specification/2026-07-28)；[Versioning and Compatibility：Extension Negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+可选扩展则增加更专门的功能。比如 MCP Apps 提供对话中的交互界面；Tasks 扩展支持长时间运行的任务；Skills over MCP 用于发现和读取工作流说明。要使用某个扩展，Client 与 Server 都要显式声明支持，并按扩展规则处理不支持时的回退或报错。规范目录中有某个扩展，不代表线上两个组件已经实现它。[MCP 扩展总览](https://modelcontextprotocol.io/extensions/overview)；[`subscriptions/listen` 订阅规则](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)
 
-按 `2026-07-28` 规范，Roots、Sampling 和 Logging 被标记为 deprecated。旧版 Server 或 SDK 仍可能保留对应接口；维护部署时应按它实际协商的协议修订和弃用状态判断行为，不把这些旧能力写成所有现代 MCP 应用都必须实现的核心功能。[MCP Base Protocol Overview](https://modelcontextprotocol.io/specification/2026-07-28/basic/index)
+按 2026-07-28 版资料，MCP Apps 为 Stable，Tasks 和 Skills over MCP 处于 Beta；Roots、Sampling、Logging 标记为 deprecated。维护现有系统时，应结合实际协议版本、SDK 和能力声明判断能否使用，不能只凭旧教程或扩展名称推断部署行为。
+
+面试时可以用一条请求链路检查自己是否真正理解了本章：Host 为什么决定调用该工具？Client 发出的 JSON-RPC 请求里，哪个字段把响应配回去？协议错误和工具业务失败分别看哪里？版本、能力与身份信息从哪里来、哪些字段不能当作安全凭据？如果请求落到另一台实例，哪些数据必须显式携带或外置保存？把这些问题讲清楚，才算从“知道 MCP 有什么角色”走到了能排查真实接入问题。

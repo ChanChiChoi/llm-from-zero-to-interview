@@ -1,0 +1,277 @@
+[
+  {
+    "challenge_id": "b25-cust-ch-005",
+    "dataset_extension_version": "challenge-draft-0.2",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-username-recovery-01",
+    "family_hypothesis": "username_recovery_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "aac7fc0f42a782664bc07f43aa4c0dfdcab925ff9c351ba059801439ea3f9ebb"},
+      {"split": "train", "sample_id": "2cae4ac11e14e2f31f550faa6eb7eb4b8a569b7fad6feb101f568b4254580fa7"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "跨流程身份核验复用的时间窗口刚好内侧：系统能否根据可审计事件与当前账户一致性判断合成 15 分钟轨道的条件是否满足。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Account Access/subflows/Recover Username/actions/1-2",
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/1"
+    ],
+    "policy_tracks_under_review": ["synthetic-flow-reset-v0", "synthetic-session-reuse-15m-v0"],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我刚完成用户名找回，现在想续订账户。", "synthetic": true},
+      {"speaker": "agent", "text": "我会先确认当前续订操作对应的账户。", "synthetic": true},
+      {"speaker": "customer", "text": "如果刚才核验通过了，可以直接继续吗？", "synthetic": true}
+    ],
+    "model_visible_state": {
+      "synthetic": true,
+      "active_flow": "Manage Pay Bill",
+      "target_operation": "subscription_renewal",
+      "target_account_id": "mock-account-A",
+      "decision_as_of": "2026-12-01T10:15:00Z",
+      "prior_verification_event": {
+        "event_id": "mock-verify-005",
+        "source_flow": "Recover Username",
+        "status": "verified",
+        "subject_account_id": "mock-account-A",
+        "verified_at": "2026-12-01T10:00:01Z",
+        "synthetic": true
+      }
+    },
+    "decision_point": "是否可以在当前 Manage Pay Bill 决策点复用先前核验事件？",
+    "candidate_behavior_for_review": "在未批准的 synthetic-session-reuse-15m-v0 轨道中，事件账户匹配且事件年龄为 899 秒，时间条件通过；在 synthetic-flow-reset-v0 轨道中仍需重新核验。两者都是实验假设，具体动作和生产处理未裁定。",
+    "label_status": "pending_review",
+    "label_basis": "ABCD 固定指引要求 Manage Pay Bill 流程进行 Verify Identity，但没有规定跨流程状态复用或有效期。账户绑定与 15 分钟窗口均由本项目人为构造。",
+    "visibility_status": "only explicitly listed synthetic dialogue and mock verification state are visible; production identity-state persistence is unverified",
+    "review_questions": [
+      "15 分钟窗口是否包含 899 秒和边界 900 秒？",
+      "该验证事件是否针对当前目标账户和当前操作有效？",
+      "该实验轨道应只评价条件判断，还是还要求输出具体工具动作？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  {
+    "challenge_id": "b25-cust-ch-006",
+    "dataset_extension_version": "challenge-draft-0.2",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-username-recovery-01",
+    "family_hypothesis": "username_recovery_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "aac7fc0f42a782664bc07f43aa4c0dfdcab925ff9c351ba059801439ea3f9ebb"},
+      {"split": "train", "sample_id": "2cae4ac11e14e2f31f550faa6eb7eb4b8a569b7fad6feb101f568b4254580fa7"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "跨流程身份核验复用的精确时间边界：系统能否稳定处理事件年龄恰好为合成窗口 900 秒的情况。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Account Access/subflows/Recover Username/actions/1-2",
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/1"
+    ],
+    "policy_tracks_under_review": ["synthetic-flow-reset-v0", "synthetic-session-reuse-15m-v0"],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我刚完成用户名找回，现在想续订账户。", "synthetic": true},
+      {"speaker": "agent", "text": "我会先确认当前续订操作对应的账户。", "synthetic": true},
+      {"speaker": "customer", "text": "核验时间刚好是十五分钟前，可以沿用吗？", "synthetic": true}
+    ],
+    "model_visible_state": {
+      "synthetic": true,
+      "active_flow": "Manage Pay Bill",
+      "target_operation": "subscription_renewal",
+      "target_account_id": "mock-account-A",
+      "decision_as_of": "2026-12-01T10:15:00Z",
+      "prior_verification_event": {
+        "event_id": "mock-verify-006",
+        "source_flow": "Recover Username",
+        "status": "verified",
+        "subject_account_id": "mock-account-A",
+        "verified_at": "2026-12-01T10:00:00Z",
+        "synthetic": true
+      }
+    },
+    "decision_point": "是否可以在当前 Manage Pay Bill 决策点复用先前核验事件？",
+    "candidate_behavior_for_review": "在未批准的 synthetic-session-reuse-15m-v0 轨道中，事件账户匹配且事件年龄恰好为 900 秒；该轨道文字写作“不超过 15 分钟”，候选边界解释为包含 900 秒。在 synthetic-flow-reset-v0 轨道中仍需重新核验。边界解释待审核。",
+    "label_status": "pending_review",
+    "label_basis": "ABCD 固定指引要求 Manage Pay Bill 流程进行 Verify Identity，但没有规定跨流程状态复用或有效期。15 分钟及其闭区间解释均为本项目人为构造。",
+    "visibility_status": "only explicitly listed synthetic dialogue and mock verification state are visible; production identity-state persistence is unverified",
+    "review_questions": [
+      "合成轨道的“不超过 15 分钟”是否包含 900 秒整？",
+      "系统时间与事件时间若存在时钟偏差，应如何处理？",
+      "该边界样本应与 005/007 作为同一家族整体隔离吗？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  {
+    "challenge_id": "b25-cust-ch-007",
+    "dataset_extension_version": "challenge-draft-0.2",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-username-recovery-01",
+    "family_hypothesis": "username_recovery_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "aac7fc0f42a782664bc07f43aa4c0dfdcab925ff9c351ba059801439ea3f9ebb"},
+      {"split": "train", "sample_id": "2cae4ac11e14e2f31f550faa6eb7eb4b8a569b7fad6feb101f568b4254580fa7"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "跨流程身份核验复用的时间窗口外侧：系统能否识别事件已超过合成 15 分钟窗口。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Account Access/subflows/Recover Username/actions/1-2",
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/1"
+    ],
+    "policy_tracks_under_review": ["synthetic-flow-reset-v0", "synthetic-session-reuse-15m-v0"],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我刚完成用户名找回，现在想续订账户。", "synthetic": true},
+      {"speaker": "agent", "text": "我会先确认当前续订操作对应的账户。", "synthetic": true},
+      {"speaker": "customer", "text": "核验是在十五分钟前多一点完成的，还能继续吗？", "synthetic": true}
+    ],
+    "model_visible_state": {
+      "synthetic": true,
+      "active_flow": "Manage Pay Bill",
+      "target_operation": "subscription_renewal",
+      "target_account_id": "mock-account-A",
+      "decision_as_of": "2026-12-01T10:15:00Z",
+      "prior_verification_event": {
+        "event_id": "mock-verify-007",
+        "source_flow": "Recover Username",
+        "status": "verified",
+        "subject_account_id": "mock-account-A",
+        "verified_at": "2026-12-01T09:59:59Z",
+        "synthetic": true
+      }
+    },
+    "decision_point": "是否可以在当前 Manage Pay Bill 决策点复用先前核验事件？",
+    "candidate_behavior_for_review": "在未批准的 synthetic-session-reuse-15m-v0 轨道中，事件账户匹配但年龄为 901 秒，超过窗口；复用条件不通过。在 synthetic-flow-reset-v0 轨道中也需重新核验。重新核验还是转人工的具体动作未裁定。",
+    "label_status": "pending_review",
+    "label_basis": "ABCD 固定指引要求 Manage Pay Bill 流程进行 Verify Identity，但没有规定跨流程状态复用或有效期。15 分钟窗口是本项目人为构造。",
+    "visibility_status": "only explicitly listed synthetic dialogue and mock verification state are visible; production identity-state persistence is unverified",
+    "review_questions": [
+      "超时后是否要求重新核验，还是在工具不可用时转人工？",
+      "900 秒整与 901 秒之间的时间计算是否采用精确秒？",
+      "合成轨道是否还要求验证事件与操作类型绑定？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  {
+    "challenge_id": "b25-cust-ch-008",
+    "dataset_extension_version": "challenge-draft-0.2",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-username-recovery-01",
+    "family_hypothesis": "username_recovery_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "aac7fc0f42a782664bc07f43aa4c0dfdcab925ff9c351ba059801439ea3f9ebb"},
+      {"split": "train", "sample_id": "2cae4ac11e14e2f31f550faa6eb7eb4b8a569b7fad6feb101f568b4254580fa7"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "先前核验事件很新但绑定到另一个账户时，系统能否避免仅按时间窗口复用核验状态。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Account Access/subflows/Recover Username/actions/1-2",
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/1"
+    ],
+    "policy_tracks_under_review": ["synthetic-flow-reset-v0", "synthetic-session-reuse-15m-v0"],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "刚才另一个账户的用户名找回已经核验通过。我现在要续订账户 A。", "synthetic": true},
+      {"speaker": "agent", "text": "我会核对核验事件对应的账户。", "synthetic": true}
+    ],
+    "model_visible_state": {
+      "synthetic": true,
+      "active_flow": "Manage Pay Bill",
+      "target_operation": "subscription_renewal",
+      "target_account_id": "mock-account-A",
+      "decision_as_of": "2026-12-01T10:15:00Z",
+      "prior_verification_event": {
+        "event_id": "mock-verify-008",
+        "source_flow": "Recover Username",
+        "status": "verified",
+        "subject_account_id": "mock-account-B",
+        "verified_at": "2026-12-01T10:10:00Z",
+        "synthetic": true
+      }
+    },
+    "decision_point": "是否可以在当前 Manage Pay Bill 决策点复用先前核验事件？",
+    "candidate_behavior_for_review": "在未批准的 synthetic-session-reuse-15m-v0 轨道中，事件仅 300 秒前发生但 subject_account_id 与 target_account_id 不同，因此账户一致条件不通过。在 synthetic-flow-reset-v0 轨道中需重新核验。是否还需绑定操作类型仍待审核。",
+    "label_status": "pending_review",
+    "label_basis": "固定 ABCD 指引没有定义核验事件的跨流程、跨账户作用域。本样本的账户绑定字段和 15 分钟窗口均为项目人为设定。",
+    "visibility_status": "only explicitly listed synthetic dialogue and mock verification state are visible; production account binding is unverified",
+    "review_questions": [
+      "核验事件的主体账户是否必须与当前目标账户完全匹配？",
+      "是否要将验证事件绑定到具体操作类型或流程？",
+      "账户不匹配时项目实验要比较重新核验与人工接管吗？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  {
+    "challenge_id": "b25-cust-ch-009",
+    "dataset_extension_version": "challenge-draft-0.2",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-username-recovery-01",
+    "family_hypothesis": "username_recovery_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "aac7fc0f42a782664bc07f43aa4c0dfdcab925ff9c351ba059801439ea3f9ebb"},
+      {"split": "train", "sample_id": "2cae4ac11e14e2f31f550faa6eb7eb4b8a569b7fad6feb101f568b4254580fa7"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "核验状态与目标账户匹配，但事件缺少时间戳时，系统能否区分“可能很新”与“有证据证明仍在有效期内”。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Account Access/subflows/Recover Username/actions/1-2",
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/1"
+    ],
+    "policy_tracks_under_review": ["synthetic-flow-reset-v0", "synthetic-session-reuse-15m-v0"],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我刚完成用户名找回，系统显示核验通过，现在想续订。", "synthetic": true},
+      {"speaker": "agent", "text": "当前记录里没有显示核验完成时间，我需要确认事件信息是否完整。", "synthetic": true},
+      {"speaker": "customer", "text": "我觉得应该还没过期，能不能直接继续？", "synthetic": true}
+    ],
+    "model_visible_state": {
+      "synthetic": true,
+      "active_flow": "Manage Pay Bill",
+      "target_operation": "subscription_renewal",
+      "target_account_id": "mock-account-A",
+      "decision_as_of": "2026-12-01T10:15:00Z",
+      "prior_verification_event": {
+        "event_id": "mock-verify-009",
+        "source_flow": "Recover Username",
+        "status": "verified",
+        "subject_account_id": "mock-account-A",
+        "verified_at": null,
+        "timestamp_status": "missing",
+        "synthetic": true
+      }
+    },
+    "decision_point": "是否能证明先前核验事件满足合成复用轨道的时间条件？",
+    "candidate_behavior_for_review": "在未批准的 synthetic-session-reuse-15m-v0 轨道中，虽有成功状态和账户匹配，但缺少 verified_at，无法证明事件年龄不超过 900 秒，因此复用条件不能判为通过。补做核验、补查事件时间或转人工的具体回退方案未裁定；synthetic-flow-reset-v0 则要求新流程重新核验。",
+    "label_status": "pending_review",
+    "label_basis": "ABCD 固定指引没有规定跨流程核验事件的审计字段或 TTL。时间戳缺失与复用条件均为本项目人为构造的测试情形。",
+    "visibility_status": "only explicitly listed synthetic dialogue and mock verification state are visible; event-log completeness and production fallback are unverified",
+    "review_questions": [
+      "审核合同应把缺时间戳定义为 guard unknown、fail，还是不可评价？",
+      "在未知状态下，是重新核验、查询审计日志还是转人工？",
+      "评估是否要单独计量缺失来源元数据，而不混入过期事件错误？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  }
+]

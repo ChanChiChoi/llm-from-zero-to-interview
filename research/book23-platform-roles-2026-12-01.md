@@ -38,3 +38,14 @@
 | [LLM Tracing and Agent Observability](https://mlflow.org/docs/latest/genai/tracing) | MLflow 项目；latest 文档，访问于 2026-12-01 | Overview / use cases | LLM/Agent trace 工具能力实例；不定义行业组织归属 |
 | [Evaluating Prompts](https://mlflow.org/docs/latest/genai/prompt-registry/evaluate-prompts/) | MLflow 项目；latest 文档，访问于 2026-12-01 | Prompt evaluation overview | prompt、模型、数据集和评测结果关联实例；产品功能会随版本变化 |
 | [Signals](https://opentelemetry.io/docs/concepts/signals/) | OpenTelemetry 项目；在线概念页，访问于 2026-12-01 | Supported signals / Events and Profiles | 遥测术语与成熟状态；不用于团队定责 |
+
+## 2026-12-08 第 2 章来源复核
+
+重新打开正文引用的官方和项目资料，原判断仍由当前页面支持：
+
+- [Google Cloud MLOps](https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning) 仍以 ML 系统开发、测试、交付、部署、基础设施和监控的生命周期活动说明 MLOps；正文继续说明这份资料主要针对预测型 AI。
+- [CNCF Platforms White Paper](https://tag-app-delivery.cncf.io/whitepapers/platforms/) 仍将平台描述为面向内部用户整合和呈现基础能力、框架与体验，并讨论平台团队与后端服务提供方的责任接口；不据此推导 AI 团队的统一组织图。
+- [MLflow LLM Tracing](https://mlflow.org/docs/latest/genai/tracing) 当前文档说明 trace 可记录请求中间步骤的输入、输出和元数据，并用于调试、反馈、评估与生产观测；[Prompt Evaluation](https://mlflow.org/docs/latest/genai/prompt-registry/evaluate-prompts/) 支持按模型和数据集比较 prompt 并留存评估结果。正文仅用作产品能力示例。
+- [OpenTelemetry signals](https://opentelemetry.io/docs/concepts/signals/) 当前仍将 traces、metrics、logs、baggage 列为支持信号；events 和 profiles 仍处于开发/提案状态，正文术语表述无需调整。
+
+本次核查没有发现需要改变第 2 章核心责任框架的事实变化。

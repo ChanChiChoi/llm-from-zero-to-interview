@@ -1,6 +1,6 @@
 # 第三章：Tokenizer、模板与训练格式
 
-很多“模型不听话”的故障，根因不在模型结构，而在输入和监督边界。模型不停生成，可能是协议要求的结束标记没有进入训练目标或停止配置；模型复述用户问题，可能是 user token 没有被 mask；模型忽略 system 指令，可能是训练和推理使用了不兼容的 chat template；工具调用无法解析，可能是训练数据里的 schema、工具名和线上协议不一致。
+很多“模型不听话”的故障，根因不在模型结构，而在输入和监督边界。模型不停生成，可能是训练样本没有教它生成协议要求的结束标记，或线上停止配置不匹配；模型复述用户问题，可能是 user 的文字意外进入训练目标；模型忽略 system 指令，可能是训练和推理使用了不兼容的 chat template；工具调用无法解析，可能是训练数据里的 schema、工具名和线上协议不一致。
 
 这些问题很隐蔽，因为训练过程通常仍然能够运行，loss 也可能正常下降。格式错不是“字符串长得不漂亮”，而是改变了模型看到的序列、角色和目标。一个 token 级别的偏差会在数百万条样本和多轮生成中累积，最后表现为能力退化、成本上升或外部动作错误。
 
@@ -10,61 +10,50 @@
 
 ## 3.1 先建立序列协议
 
-一个聊天模型请求至少包含四种不同对象：
+先从一个常见故障开始：客服模型读得到订单问题，却把用户的问题复述一遍才回答。此时先别调模型参数，先沿着这条请求检查模型实际收到什么、训练时学会了什么。
 
-1. **语义消息**：`system`、`user`、`assistant`、`tool` 等角色及其内容。
-2. **模板序列**：把角色和内容组织成模型训练时使用的文本格式。
-3. **token 序列**：tokenizer 将模板序列转换成整数 ID。
-4. **监督序列**：labels 和 attention mask 决定哪些 token 参与计算、哪些 token 参与损失。
-
-可以写成：
-
-```math
-
-M\xrightarrow{\phi_v}X\xrightarrow{\tau_v}Z\xrightarrow{\mu_v}(A,Y)
-```
-
-其中 `M` 是消息列表，`\phi_v` 是版本为 `v` 的 chat template，`X` 是渲染后的序列，`\tau_v` 是 tokenizer，`Z` 是 token ID，`A` 是 attention mask，`Y` 是 labels，`\mu_v` 是监督 mask 规则。`v` 不能只指模型权重，还可能包括 tokenizer、模板、special token 映射和 collator 版本。
-
-训练和推理的协议字段若不兼容，系统就可能发生协议漂移。比如训练使用 `<|assistant|>` 作为角色边界，推理却使用 `### Response:`；训练让结束标记参与损失，推理却配置了另一个 `eos_token_id`；训练把 tool result 当作 user 文本，推理则使用独立的 `tool` role。这些变化都会改变模型的条件分布。
-
-一个最小聊天样本可以写成：
+原始对话可能是：
 
 ```json
 [
-  {"role": "system", "content": "你是一个严谨的助手"},
-  {"role": "user", "content": "解释注意力机制"},
-  {"role": "assistant", "content": "注意力机制根据查询与键的关系聚合值"}
+  {"role": "system", "content": "只依据订单记录回答；查不到就说明"},
+  {"role": "user", "content": "订单 A17 到哪里了？"},
+  {"role": "assistant", "content": "订单 A17 已发货，预计明天送达。"}
 ]
 ```
 
-对于这个样本，训练时通常希望模型学习 assistant 内容和任务规定的结束边界，而不是学习把 system 和 user 内容重新生成一遍。模型需要“看见”整个上下文，但不代表每个位置都应该进入 loss。
+把同一条样本从头到尾追踪，能看到格式故障藏在哪一层：
+
+| 阶段 | 这条样本变成什么 | 这一层要查什么 |
+| --- | --- | --- |
+| 消息 | 三条带 `system`、`user`、`assistant` 角色的记录 | role 和内容有没有在清洗、拼接时丢失 |
+| 模板 | 目标模型定义的角色标记、分隔符和结束边界 | 训练与线上是否按兼容模板渲染，assistant 起点是否正确 |
+| Tokenizer | 一串整数 token ID | special token 是否映射正确，长度是否超限 |
+| 训练标签 | 模型可读到完整上下文，但只有合同要求的答案位置参与训练 | user 内容是否被错误地作为答案目标；结束标记是否有监督 |
+| 推理与解析 | 线上 prompt、停止条件和输出解析 | 线上模板、停止 ID 和工具/业务协议是否与训练约定兼容 |
+
+表中的模板和 token ID 由具体模型决定，本章不把某一种模型的控制 token 假装成通用格式。后文会沿同一故障说明如何打印这些中间结果。训练与推理的协议字段若不兼容，系统就可能发生协议漂移：例如训练把工具结果当作 `tool` 角色，线上却拼成普通 user 文本；或者训练监督了一种结束标记，推理侧监听另一种停止条件。
+
+读者在本章要掌握的不是背诵 token 名，而是这条检查顺序：**原始消息 → 模板文本 → token ID → attention mask 与 labels → 截断结果 → 推理停止和解析配置**。其中 attention mask 决定输入位置如何参与计算；labels 决定哪些目标位置参与训练。模型能“看见”用户消息，不表示它应该把用户消息也学成自己的回答。
 
 ## 3.2 Tokenizer 改变的是计算单位
 
-Tokenizer 把文本映射为模型词表中的离散 ID。BPE（Byte Pair Encoding）和 Unigram 是子词模型算法；SentencePiece 是一种分词工具包，可以训练和应用 BPE 或 Unigram 等模型；byte-level 描述输入单位或算法变体，常与 BPE 组合使用，不是与 SentencePiece 同层级的算法名称。它们的实际行为还取决于规范化、预分词、词表和后处理配置。[BPE 论文](https://arxiv.org/abs/1508.07909)、[SentencePiece 论文](https://arxiv.org/abs/1808.06226)与 [Transformers 分词算法说明](https://huggingface.co/docs/transformers/v5.17.0/tokenizer_summary)分别展示了算法与工具的区别。模型并不直接以“汉字”“单词”或“代码行”为计算单位，而是以 token 序列长度、位置和嵌入为计算单位。
+Tokenizer 把模板文本切成模型词表中的 token，并把每个 token 映射为整数 ID。模型处理的是这串 ID，不是人眼看到的“汉字数”“词数”或“代码行数”。BPE 和 Unigram 是常见子词算法；SentencePiece 是可训练、应用 BPE 或 Unigram 等方法的工具包；byte-level 描述输入单位或算法变体，常与 BPE 组合使用。实际切分还受规范化、预分词、词表和后处理配置影响。[BPE 论文](https://arxiv.org/abs/1508.07909)、[SentencePiece 论文](https://arxiv.org/abs/1808.06226)和 [Transformers tokenizer 文档](https://huggingface.co/docs/transformers/main/tokenizer_summary)分别支持这些算法与工具的区分。
 
-对文本 `x`，可以定义 token 长度：
+例如同一段中文说明、JSON 参数或 Python 代码，换一个 tokenizer 后可能变成不同数量的 token。token 多了会更快占满上下文窗口，也会改变批处理长度、推理计算和缓存占用。因此估算客服长文成本时，要用线上实际模型配套的 tokenizer 跑真实请求样本，不能拿英文短句的平均值外推中文文档。
 
-```math
+不要只报全局平均。把真实流量抽样后，按语言、领域和格式切片，并记录每条样本的原始长度、token 数、是否被截断和任务结果：
 
-L_{\tau}(x)=|\tau(x)|
-```
-
-同样的字符数在不同 tokenizer 下可能产生不同的 `L_tau`。这会影响上下文容量、attention 计算、KV cache、批处理形状、延迟和价格。一个中文产品如果只用英文样本估算上下文和成本，可能在真实长文场景中产生系统性误判。
-
-Tokenizer 统计不能只看全局平均。至少要按语言、领域和格式切片：
-
-| 切片 | 需要观察的量 | 常见问题 |
+| 切片 | 建议一起记录 | 这样能发现什么 |
 | --- | --- | --- |
-| 中文 | token/字符、术语切分、混合标点 | 长文预算不足、专业词被切碎 |
-| 英文 | token/词、大小写和空格 | 代码混入、缩写处理差 |
-| 代码 | token/字符、缩进、符号 | 函数和运算符切分过细 |
-| 数学 | token/符号、LaTeX 控制序列 | 公式结构被打散 |
-| 多语言 | 每语言 token/字符和保留率 | 高资源语言主导平均值 |
-| 工具 JSON | 键名、引号、括号和枚举值 | schema 变长、格式错误 |
+| 中文 | 字符数、token 数、长文截断率、术语样例 | 中文请求是不是更容易超预算，关键术语是否被不稳定地切开 |
+| 英文 | 词数、token 数、大小写和缩写样例 | 英文平均值是否掩盖代码或产品缩写 |
+| 代码 | 文件/片段类型、token 数、截断位置 | 代码符号和缩进是否让上下文预算失真 |
+| 数学 | 符号与 LaTeX 样例、token 数 | 公式边界是否在目标 tokenizer 中被拆散 |
+| 多语言 | 每种语言单独统计，不合并稀有语言 | 大语种是否掩盖小语种成本和截断问题 |
+| 工具 JSON | schema 版本、token 数、解析通过率 | 字段变更是否让 prompt 变长或动作格式失败 |
 
-Token 数适合估算序列长度、上下文占用和成本，但不是 tokenizer 质量或下游能力的通用代理。合并过度可能损失边界和组合能力，切分过细会增加序列长度；实际选择仍要在指定任务、语言、模型规模和训练条件下比较。对约 200 个、覆盖 9 种语言的模型所做的一项 2026 年研究发现，没有单一内在 tokenizer 指标能在其测试的模型与任务中稳定预测下游表现；这一结论也受其模型和评估范围限制。[研究论文](https://aclanthology.org/2026.findings-emnlp.96/)
+token 数能帮助估算上下文和成本，但不能单独判断 tokenizer 好坏，也不能推出模型效果。若要比较两个 tokenizer，固定同一批线上样本，分别记录 token 用量、截断率和任务结果。2026 年一项覆盖 9 种语言、约 200 个模型的研究，也没有发现单一内在 tokenizer 指标能在其评估范围内稳定预测下游表现；这不代表所有 tokenizer 都一样好，只说明要按目标任务实测。[研究论文](https://aclanthology.org/2026.findings-emnlp.96/)
 
 ## 3.3 Special token 是协议字段
 
@@ -82,7 +71,7 @@ Token 数适合估算序列长度、上下文占用和成本，但不是 tokeniz
 
 检查 special token 时至少要验证：每个 ID 是否符合该模型协议，若多个 token 有意共用 ID 是否已明确记录，训练和推理是否使用兼容映射，decode 是否能恢复边界，padding 和停止配置是否与模板一致，模型词表大小和 embedding 行数是否匹配。
 
-若 `pad_token_id` 与 `eos_token_id` 共用一个 ID，影响取决于数据整理和推理实现。按 ID 相等来屏蔽 padding 标签的 collator 可能连真实 EOS 目标一起屏蔽；根据真实 padding 位置构造 mask 的实现则可以区分二者。推理停止还取决于生成器的停止 ID、停止字符串和协议边界，不能仅凭 ID 共享就断言会提前停止。检查时要同时核对 tokenizer 配置、attention mask、collator 逻辑和 generation 配置；例如 [Transformers v5.17 的语言模型 collator](https://github.com/huggingface/transformers/blob/v5.17.0/src/transformers/data/data_collator.py#L3393-L3400)按与 `pad_token_id` 的相等关系屏蔽 labels，这个例子只说明该实现路径的行为。
+PAD 与 EOS 共用 ID 时，标签屏蔽可能产生误伤；具体例子和排查方式见 3.4。
 
 结束标记也不总是同一种边界。协议可能分别表示“当前消息结束”“assistant 轮次结束”和“交出控制权给工具”；某个格式可以用不同 token 表示，也可能由外层字段表达。不要把所有结束标记都直接叫作 EOS。先从模型或 API 的协议文档确认标记含义，再分别核对训练目标、解析器和停止配置。
 
@@ -94,7 +83,7 @@ Token 数适合估算序列长度、上下文占用和成本，但不是 tokeniz
 
 ### EOS 与轮次边界
 
-有的协议用 EOS 表示序列结束；有的聊天协议还会区分消息结束、assistant 轮次结束和工具交接。模型什么时候该停，取决于其协议如何映射这些边界，以及生成器监听哪些停止条件。下面几种情况可能让模型不停生成或过早停止：
+有的协议用 EOS 表示序列结束；有的聊天协议还会区分消息结束、assistant 轮次结束和工具交接。模型什么时候该停，取决于协议如何映射这些边界，以及生成器监听哪些停止条件。下面几种情况可能让模型不停生成或过早停止：
 
 1. 任务要求 assistant 生成结束标记，但样本中缺少该标记。
 2. 任务要求模型生成结束标记，但它存在于 input，却在实际 loss 目标中被设为 `-100`。
@@ -106,18 +95,13 @@ Token 数适合估算序列长度、上下文占用和成本，但不是 tokeniz
 
 PAD 用于把不同长度的样本放入同一个 batch。常见做法是用 attention mask 标记 padding，并在损失目标中忽略对应位置；但 attention mask 与 loss mask 是不同字段，框架也可能用显式长度或位置元数据代替某个字段。关键是分别验证 padding 是否按预期影响可见上下文，以及对应目标是否实际进入损失。
 
-还要区分**因果标签位移**。语言模型常用位置 `t` 的输出预测下一个 token；有些模型头部会在内部把 logits 与 labels 错开一位，另一些训练管线则预先移位。若模型已在内部移位，再由 collator 移一次，目标和预测就会错开两位。查看目标模型和固定版本的 loss 实现，确认唯一的一次 shift 落在哪里；例如 [Transformers v5.17 的 GPT-2 头](https://github.com/huggingface/transformers/blob/v5.17.0/src/transformers/models/gpt2/modeling_gpt2.py#L3227-L3232)说明 labels 在模型内部移位，这不是所有模型的共同保证。
+若 `pad_token_id` 与 `eos_token_id` 共用一个 ID，风险取决于 collator 如何辨认 padding。Transformers v5.24.0 的 `DataCollatorForLanguageModeling(mlm=False)` 示例会按 ID 相等屏蔽 labels；真实 EOS 若碰巧使用同一 ID，也可能一起变成忽略目标。按实际 padding 位置或长度生成 labels 的实现则有机会区分两者。这个固定版本的实现只用于说明一条具体路径，不能代表所有 collator。排查时同时保存 input IDs、attention mask、生成的 labels 和 generation 停止配置。[Transformers v5.24.0 collator 源码](https://github.com/huggingface/transformers/blob/v5.24.0/src/transformers/data/data_collator.py#L3403-L3410)
 
-对某个 batch，令 `m_t` 表示经过目标位置对齐、attention/label 规则和忽略值处理后，真正进入交叉熵的目标位，单个 token 的损失为 `ell_t`，则平均损失可写为：
+### 预测位置和标签怎样对齐
 
-```math
+语言模型在某个位置输出对下一个 token 的预测。训练代码需要把这个预测和“下一个 token”对应的 label 对齐。这个错位操作叫 causal shift：有些模型头部会做，有些训练代码会预先做。若两处都 shift，模型学到的目标就会错开。Transformers v5.24.0 的 GPT-2 头是一个固定版本例子：它取前一位置的 logits 和后一位置的 labels 计算损失。其他模型的实现要查对应源码，不能从 GPT-2 推出所有模型都一样。[GPT-2 源码](https://github.com/huggingface/transformers/blob/v5.24.0/src/transformers/models/gpt2/modeling_gpt2.py#L3474-L3484)
 
-L=\frac{\sum_t m_t\ell_t}{\sum_t m_t}
-```
-
-要求 `\sum_t m_t>0`。如果一个 batch 全部是 padding、过滤后没有 assistant token 或角色解析失败，损失没有定义。不能把分母替换成一个人为的小数后继续训练，否则会把数据错误变成一个看似正常的数值。
-
-用一个六 token 的 toy 序列看清 shift 与 mask 的关系：
+用六个位置的简化序列看清楚上下文与训练目标的区别：
 
 | 位置 | 0 | 1 | 2 | 3 | 4 | 5 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -125,73 +109,56 @@ L=\frac{\sum_t m_t\ell_t}{\sum_t m_t}
 | attention mask | 1 | 1 | 1 | 1 | 1 | 1 |
 | labels | `-100` | `-100` | `-100` | `-100` | 答案 ID | EOS ID |
 
-假设这项任务只监督答案和 EOS，且模型头部负责 next-token shift。模型位置 3 的 logits 预测 labels 位置 4 的答案 ID，位置 4 的 logits 预测位置 5 的 EOS ID，所以有效目标数为 2；user 问题和 assistant 头仍作为上下文输入，却不进入 loss。若训练代码已经预先移位，表中的 labels 与 logits 对齐方式必须按该代码重新核对，不能再由模型头重复移位。
+假设任务只监督答案和 EOS，且模型头部负责 shift：位置 3 的预测对应答案，位置 4 的预测对应 EOS。因此这条样本只有答案和 EOS 两处目标；用户问题仍然是上下文，但不进入 loss。如果一个 batch 最终没有任何有效目标，例如全是 padding 或所有答案位置都被忽略，就没有可以计算平均训练损失的目标。应在数据处理阶段发现并隔离，不能靠给空分母补一个小数把数据问题伪装成正常 loss。
 
 ## 3.5 Chat template 是模型协议，不是普通 prompt
 
-Chat template 把消息列表变成模型训练和推理时看到的具体序列。它决定角色标签、换行、special token、assistant 起始位置、工具调用语法和结束边界。不同模型可以为相同消息采用不同 token 和控制格式；使用框架时，应读取目标模型随附的模板并按其文档调用，而非把示例模板当成标准格式。[Transformers v5.17 的模板说明](https://huggingface.co/docs/transformers/v5.17.0/chat_templating)列出了这种模型间差异。
+Chat template 把消息列表变成模型训练和推理时看到的具体序列。它决定角色标签、换行、special token、assistant 起始位置、工具调用语法和结束边界。即使两个模型来自同一个基础模型，它们也可能使用不同格式；调用框架时应读取目标模型随附的模板，不要把一个模型的示例模板复制给另一个模型。[Transformers v5.24.0 模板说明](https://huggingface.co/docs/transformers/v5.24.0/en/chat_templating)
 
-下面两个片段只是**抽象伪格式，用于说明格式可能不同，不对应任何具体模型**：
-
-例如训练序列可能是：
+下面两个片段只是**抽象伪格式，用来说明相同语义可以对应不同模板，不对应任何具体模型**：
 
 ```text
-<bos><system>你是助手<user>解释 Transformer<assistant>Transformer 是...<eos>
+<bos><system>只依据订单记录回答<user>订单 A17 到哪里了？<assistant>订单 A17 已发货。<eos>
 ```
-
-推理序列却是：
 
 ```text
 ### System:
-你是助手
+只依据订单记录回答
 ### User:
-解释 Transformer
+订单 A17 到哪里了？
 ### Assistant:
 ```
 
-人类能够理解它们表达了相同语义，模型却依赖 token、角色和位置的统计模式。训练时使用一种格式、推理时使用另一种格式，会导致不听 system、生成模板残留、多轮角色错乱或工具调用字段漂移。
+人类能看出它们表达的是同一段对话，但模型按 token、角色和位置的统计模式继续序列。若训练时用第一种模板、线上却送入第二种模板，生成行为就可能改变。模板兼容不一定要求每个字符都一样，但角色边界、assistant 生成起点、结束语义、工具字段和媒体位置必须符合目标模型协议。
 
-模板兼容性不一定要求逐字符相同，但以下语义必须对齐：
+把训练和线上各取一条固定消息，打印渲染文本后逐项比对：
 
 1. system、user、assistant、tool 的角色边界；
 2. assistant 生成起点；
-3. EOS 和每轮结束位置；
+3. 消息结束、assistant 轮次结束和工具交接边界；
 4. tool call 名称、参数和 observation 的结构；
-5. 多模态 placeholder 与消息位置；
-6. 是否添加 BOS、是否自动截断和是否保留空消息。
+5. 多模态 placeholder 与媒体位置；
+6. BOS 添加方式、是否自动截断，以及空消息如何处理。
 
-模板变更应和模型版本一起管理。一个旧 checkpoint 加载成功，不代表它能理解新模板；模型权重 shape 不变也不意味着协议兼容。模板版本应进入评估、trace 和 release manifest。
+Transformers 的 `apply_chat_template` 会根据具体模板处理消息。若先把模板渲染成字符串再单独 tokenizer，要避免重复添加模板已经包含的 special tokens。线上开始生成新 assistant 回复时，`add_generation_prompt` 可能会在末尾加上 assistant 起始标记；是否生效取决于目标模型的模板。[模板调用说明](https://huggingface.co/docs/transformers/v5.24.0/en/chat_templating)
+
+模板变更应和模型版本一起管理。旧 checkpoint 能成功加载，只说明张量形状兼容，不说明它熟悉新模板。模板版本应写入评估记录、trace 和 release manifest。
 
 ## 3.6 Assistant-only loss：看见不等于被监督
 
-一种常见的监督微调目标是让模型根据 system 和 user 上下文生成 assistant 答案，而不把 user 问题本身当作模仿目标。于是需要构造 labels：assistant 内容以及任务规定要生成的结束标记保留目标 ID；哪些角色头、分隔符或其他控制 token 也作为目标，要由训练目标和模板约定明确决定。system、user 和明确的上下文控制位置通常设为忽略值，常见实现是 `-100`。因此，“assistant-only loss”描述的是一个训练目标，不等于“所有控制 token 都必须忽略”。[TRL v0.29 的 SFT 文档](https://huggingface.co/docs/trl/v0.29.0/en/sft_trainer)提供了一个具体框架入口；实际位置仍须回放模板与 labels。
+以订单样本为例：模型训练时应读到 system 的限制和 user 的订单号，但通常只在 assistant 答案及任务要求的结束边界上计算损失。labels 中的 `-100` 是常见框架用来表示“这个位置不作为预测目标”的忽略值。
 
-先把两类 mask 和位移分开：attention mask 规定输入位置如何参与模型计算；loss mask 规定哪些目标位置计入损失；causal shift 则把每个模型输出与它应预测的下一个 token 对齐。三者不能互相替代。以下指标中的“实际计入损失”指完成目标模型所需的 shift 后、真实送入损失函数的位置。令 `T_assistant` 是由任务合同声明的 assistant 目标位置集合，可包括内容 token、结束标记，以及目标明确要求生成的控制 token；角色头是否属于目标也要在合同中说明。实际计入损失的位置集合记为 `T_loss`。
+检查时把三件事分开：
 
-assistant 覆盖率可以写成：
+- **attention mask**：padding 位置是否被正确标出，模型处理上下文时是否按预期忽略填充。
+- **loss mask**：system、user、答案和结束边界中，哪些位置被声明为监督目标，labels 是否按合同设置。
+- **causal shift**：模型某个位置的预测是否与下一个目标 token 对齐，shift 是否恰好发生一次。
 
-```math
+TRL v1.19.0 的 SFT 文档支持用 `assistant_only_loss=True` 只计算 assistant 回复的损失，但该功能要求对话模板能标记生成区间（模板中提供 `{% generation %}` 与 `{% endgeneration %}`）；部分已知模型模板由 TRL 自动适配。不能只看配置开关；还要抽一条样本，回放实际 labels，确认 assistant 答案被保留、user/system 位置被忽略。[TRL SFT 文档](https://huggingface.co/docs/trl/v1.19.0/en/sft_trainer)
 
-C_{\mathrm{assist}}=
-\frac{|T_{\mathrm{assistant}}\cap T_{\mathrm{loss}}|}
-{|T_{\mathrm{assistant}}|}
-```
+再用前面的六位置 toy 序列做一次人工核对：输入里保留 BOS、user 问题、assistant 起点、答案和 EOS；labels 只保留答案与 EOS 两个目标，其余位置为 `-100`。如果模型头部做 shift，assistant 起点位置的输出预测答案，答案位置的输出预测 EOS。这样可以直接回答两个排障问题：目标答案有没有训练信号？user 问题有没有错误地变成训练目标？没有 assistant 目标的样本通常应标为“不适用”或“未知”，而不是误报成覆盖率为零。
 
-只有 `T_assistant` 非空时这个比例才有定义。没有 assistant 目标的样本可能是纯 user 输入、工具结果或解析失败，不能直接当成覆盖率 0；应该根据任务标记为 `not_applicable` 或 `unknown`。
-
-反过来，定义 `P` 为本任务合同明确规定只作为上下文、不作为目标的位置集合，例如 system/user 内容和某些控制边界。prompt 泄漏率为：
-
-```math
-
-R_{\mathrm{prompt}}=
-\frac{|P\cap T_{\mathrm{loss}}|}{|P|}
-```
-
-对于约定这些位置只作为上下文的 assistant-only SFT，`R_prompt` 应为 0；如果任务有意训练完整序列，例如某些语言建模或格式续写任务，就要重新定义目标集合，不能把所有训练都套用同一个 assistant-only 规则。
-
-只有 `P` 非空时该比率才有定义；若当前任务没有只作上下文的位置，应记为 `not_applicable`，而不是把空分母当作零泄漏。
-
-多轮对话还要决定是否监督每一轮 assistant。只监督最后一轮可以节省目标 token，但会让早期 assistant 行为没有训练信号；监督所有 assistant 轮次则需要确保每一轮 role、EOS 和上下文都正确。选择哪一种，应与训练目标和数据构成一致。
+多轮对话还要决定监督哪几轮 assistant。只监督最后一轮可以节省目标 token，但会让早期 assistant 行为没有训练信号；监督所有 assistant 轮次则需要确保每一轮 role、结束边界和上下文都正确。选择哪一种，要和训练目标及数据构成一致。
 
 ## 3.7 多轮、工具和结构化输出的边界
 
@@ -216,7 +183,7 @@ assistant -> final_answer 或 next_tool_call
 - 工具调用和自然语言是否有清晰边界；
 - 生成失败时是否允许重试以及如何避免重复副作用。
 
-结构化输出也不能只检查 JSON 是否可解析。JSON 可以语法正确，却缺字段、类型错误、枚举值非法或违反业务约束。协议检查应分成语法、schema、语义和权限四层。以 OpenAI API 为例，Function Calling 使用 JSON Schema 定义工具参数，Structured Outputs 可约束符合支持范围的 schema；官方文档仍要求应用处理拒绝、不完整响应和 schema 未表达的业务规则。[Function Calling 文档](https://developers.openai.com/api/docs/guides/function-calling)和[Structured Outputs 文档](https://developers.openai.com/api/docs/guides/structured-outputs)说明的是该 API 的公开行为，不能直接推断其他服务或本地模型的协议。
+结构化输出也不能只检查 JSON 是否可解析。JSON 可以语法正确，却缺字段、类型错误、枚举值非法或违反业务约束。协议检查应分成语法、schema、语义和权限四层。以 OpenAI API 为例，Function Calling 使用 JSON Schema 定义工具参数，Structured Outputs 可约束符合支持范围的 schema；官方示例也展示了拒绝和不完整响应的处理。应用还要自行校验 schema 没表达的业务条件和权限，这是把生成结果接入真实动作时的工程要求。[Function Calling 文档](https://developers.openai.com/api/docs/guides/function-calling)和[Structured Outputs 文档](https://developers.openai.com/api/docs/guides/structured-outputs)说明的是该 API 的公开行为，不能直接推断其他服务或本地模型的协议。
 
 ## 3.8 截断是任务策略，不是简单切掉尾部
 
@@ -237,42 +204,30 @@ assistant -> final_answer 或 next_tool_call
 
 ## 3.9 中文、代码和数学的 token 预算
 
-中文字符、代码符号和数学控制序列的 token 化效率差异很大。中文专业词可能被切成多个单字，代码的缩进、括号和运算符可能占用大量 token，LaTeX 的反斜杠命令和 Unicode 数学符号可能形成复杂边界。
+中文字符、代码符号和数学控制序列的 token 数可能相差很大。中文专业词可能被切成多个 token，代码的缩进、括号和运算符也会占上下文，LaTeX 的反斜杠命令则可能形成复杂边界。要回答“这个请求能放进多长上下文”，就用目标模型的 tokenizer 测真实业务样本。
 
-对切片 `b`，先明确分母的含义。下面的 token/字符比把字符定义为 Unicode 码点数；不同语言比较时，也可以另报 token/UTF-8 字节比。UTF-8 字符使用 1 到 4 个字节编码，不能假设每个汉字都恰好占 3 字节。[RFC 3629](https://www.rfc-editor.org/rfc/rfc3629)规定了 UTF-8 的字节结构。
+例如用线上 tokenizer 统计两批各 1,000 个 Unicode 字符的样本：客服中文说明得到 1,400 个 token，Python 代码片段得到 1,700 个 token。这个假设例子说明：字符数相同，不代表 token 预算相同；代码切片在这个样本里多用了 300 个 token。它不能证明中文 tokenizer 更好，也不能代表其他数据。实际排查还要看样本分布、P95 长度、截断比例和任务结果。跨语言报告时，必须明确字符按 Unicode 码点还是 UTF-8 字节统计；UTF-8 字符占 1 到 4 个字节，不是每个汉字都固定 3 字节。[RFC 3629](https://www.rfc-editor.org/rfc/rfc3629)
 
-```math
+按中文、代码、数学、工具 JSON 和多语言分别保存代表样本及 token ID。版本升级后重新跑同一批样本，查看长度、关键术语切分、截断比例和任务表现。token 少一些可以降低上下文占用，但不是质量更好的充分证据；过度合并是否有害，也需要在目标任务上验证。
 
-\rho_b=\frac{\sum_{x\in b}|\tau(x)|}{\sum_{x\in b}|x|_{\mathrm{cp}}}
-```
-
-要求码点分母大于 0，并在比较中固定计数口径；若报告 UTF-8 字节比，就把分母明确替换为字节数。`rho_b` 越小不一定越好：过度合并可能影响泛化，过大则减少有效上下文容量和增加成本。更重要的是比较同一 tokenizer 的切片差异，并将差异连接到任务准确率和截断率。
-
-建议建立小型领域词表：中文产品术语、代码 API、数学符号、工具字段、法律条款和多语言实体。逐项查看 token ID、decode round trip 和长度。一个 tokenizer 更新后，即使词表大小只增加少量，也可能改变大量领域序列的切分和历史 checkpoint 行为。
+建议建立小型领域词表：产品术语、代码 API、数学符号、工具字段、法律条款和多语言实体。逐项查看 token ID、decode round trip 和长度。Tokenizer 更新后，即使词表大小变化不大，也可能改变领域文本的切分，影响旧 checkpoint 的输入协议。
 
 ## 3.10 多模态 placeholder 与特征对齐
 
-多模态模型通常在文本序列中插入 `<image>`、音频或视频 placeholder，再由媒体编码器产生特征。placeholder 到特征的映射方式由具体模型协议决定：一个图像标记可能对应多个 crop 或 patch 特征，一个媒体输入也可能经过查询模块形成不同数量的特征。因此，要核对的是模型要求的映射关系、顺序、位置和特征形状，不能普遍要求 placeholder 个数等于特征组数。[LLaVA](https://arxiv.org/abs/2304.08485)和 [BLIP-2](https://arxiv.org/abs/2301.12597)展示了不同的视觉编码与语言模型连接设计，只能说明这些架构的做法，不能推导出统一的一对一计数规则。
+多模态模型会把文本和媒体一起送入模型，但图像、音频、视频怎样变成特征、怎样与文本位置对应，取决于具体模型。一个 `<image>` 标记可能对应多组 crop 或 patch 特征；另一个架构可能先把图像特征压缩后再接入语言模型。因此不能统一要求“图像标记数量必须等于特征组数量”。[LLaVA](https://arxiv.org/abs/2304.08485)与 [BLIP-2](https://arxiv.org/abs/2301.12597)给出了不同的视觉特征连接设计。
 
-对包含媒体的样本集合 `M`，令 `\pi_i^{\mathrm{obs}}` 表示第 `i` 条样本实际构造的 placeholder、媒体和特征映射，`\pi_i^{\mathrm{exp}}` 表示该模型版本规定的映射，则映射符合率为：
+排查“模型像没看见图”时，选一条真实请求，按顺序保留这些证据：
 
-```math
+| 检查点 | 记录内容 | 要回答的问题 |
+| --- | --- | --- |
+| 原始请求 | 图片/音视频引用、顺序和可访问状态 | 输入媒体是否真实存在，顺序是否符合用户请求 |
+| 模板结果 | placeholder 所在消息与位置 | 目标模型模板是否按协议插入媒体位置 |
+| Tokenizer 与媒体索引 | token ID、媒体索引及对应消息 | 文本中的位置是否还能关联到正确媒体 |
+| 编码器输出 | 特征组数、形状和处理状态 | 媒体是否成功解码和编码 |
+| 截断前后 | placeholder、媒体和特征映射的变化 | 截断是否只留下占位符或只留下特征 |
+| 标签 | placeholder 是否按任务合同作为训练目标 | 边界 token 是否被错误当作应生成文本 |
 
-C_{\mathrm{media}}=\frac{1}{|M|}\sum_{i\in M}\mathbf{1}[\pi_i^{\mathrm{obs}}=\pi_i^{\mathrm{exp}}]
-```
-
-如果评估集没有任何多模态样本，`C_media` 是 `not_applicable`，不能当作 1；如果样本应该有媒体但特征提取失败，应是 `unknown` 或失败状态。只有在某个实现明确声明“一标记对应一组特征”时，原始数量相等才是映射符合的必要检查之一。多图任务还要检查顺序，例如第一张图的特征不能被放到第二个 placeholder。
-
-排查时同时打印：
-
-- 原始消息中的媒体引用；
-- 渲染后的 placeholder 位置；
-- token ID 和媒体索引；
-- 编码器输出的特征组数和形状；
-- 截断前后的媒体映射；
-- labels 是否把协议规定只作媒体边界的占位符错误地计入文本目标；若任务明确要求模型生成该标记，则按该目标合同检查。
-
-“模型像没看到图”可能是图像质量、编码器、占位符、特征拼接、attention mask 或任务标注中的任意一层，不能直接归因于视觉能力。
+只有模型协议明确要求一标记对应一组特征时，数量相等才是必要检查之一。多图样本还要核对顺序，避免第一张图的特征配到第二个位置。检查 attention mask、媒体特征拼接和任务标注后，再判断是否属于视觉识别能力问题；不能一开始就把错答归因于模型看图能力。
 
 ## 3.11 版本和 checkpoint 兼容性
 
@@ -313,76 +268,32 @@ multimodal_placeholder_revision
 
 一个常见的“复述 user”事件可以这样定位：先看生成；再 decode 训练样本；发现 role 正常；继续看 labels；发现 user 位置有真实 token；修复 collator；在一个小数据集上重新训练；最后用多轮、长输入和工具样本回归。每一步都应有一个能支持或否定假设的观察结果。
 
-## 3.13 格式指标的定义域
+## 3.13 格式指标怎样用于排障
 
-### 3.13.1 模板匹配率
+这些指标是为了告诉你该看哪些位置，不是为了凑一个格式总分。逐条记录固定回归样本中的观察值和触发样本；当没有适用样本或没有足够证据时，明确记为“不适用”或“未知”。
 
-在有 `N>0` 条固定消息样本时，若训练和推理协议的语义比较结果为 `I_i`：
+| 检查项 | 看什么、怎样人工核对 | 没有分母或样本时 | 发现异常后先做什么 |
+| --- | --- | --- | --- |
+| 模板一致性 | 固定一组消息，比较训练/线上渲染后的角色边界、assistant 起点、结束语义、工具和媒体位置；记录通过数与总样本数 | 样本集为空时记“未知”，不能报 100% | 按同一 tokenizer decode 两边输入，找到第一个协议差异 |
+| Assistant 目标覆盖 | 在应训练的 assistant 内容和结束边界中，数实际进入 loss 的位置；注意控制 token 是否属于目标要先由任务合同说明 | 样本没有 assistant 目标时记“不适用”或“未知” | 查看模板生成区间、labels、忽略值和 causal shift |
+| Prompt 泄漏 | 查看本应只作上下文的 system/user 位置是否进入 loss；assistant-only SFT 通常不应有这类目标 | 任务没有上下文位置时记“不适用” | 抽出泄漏 token，检查标签生成规则和模板边界 |
+| PAD 泄漏 | 用 attention mask 或真实长度定位 padding，再检查对应 labels 是否仍进入损失；PAD/EOS 共用 ID 时不能只靠 token ID 判断 | batch 没有 padding 时记“不适用” | 对照 input IDs、attention mask 和 collator 输出 labels |
+| 结束边界覆盖 | 对任务要求模型生成的边界，检查样本中是否存在、是否作为目标监督、线上生成器是否监听相同边界 | 任务不要求该边界时记“不适用” | 查训练目标、模板语义、stop ID/string 与解析规则 |
+| 有效损失目标数 | 查看经过 shift 和忽略值规则后，真正送进损失函数的目标位置 | 目标数为零时不是零损失，而是无有效训练目标 | 阻断或隔离该样本/batch，核对 shift 是否重复 |
+| 媒体映射符合性 | 按模型要求逐条比 placeholder 位置、媒体顺序、特征组和形状 | 没有媒体样本时记“不适用”；应该有媒体却未编码时记“失败/未知” | 从原始媒体开始重放模板、编码和截断路径 |
 
-```math
-
-C_{\mathrm{template}}=\frac{\sum_{i=1}^{N}I_i}{N}
-```
-
-`I_i` 的判定不能只做字符串相等，应包括 role、assistant 起点、EOS、工具和媒体边界。没有样本时结果未定义。
-
-### 3.13.2 Assistant 覆盖率和 prompt 泄漏率
-
-```math
-
-C_{\mathrm{assist}}=\frac{|T_{\mathrm{assistant}}\cap T_{\mathrm{loss}}|}{|T_{\mathrm{assistant}}|}
-```
-
-符号沿用 3.6：分母是任务合同声明应监督的 assistant 目标位置，不是所有 assistant 角色 token；实际计数在模型所需的 causal shift 和 mask 规则应用后进行。分母为空时为 `not_applicable` 或 `unknown`。prompt 泄漏率的分母是合同定义为上下文的位置数；纯 assistant continuation 任务不应套用普通对话的分母。
-
-### 3.13.3 PAD 泄漏率
-
-```math
-
-R_{\mathrm{pad}}=\frac{N_{\mathrm{pad\ positions\ with\ loss}}}{N_{\mathrm{pad\ positions}}}
-```
-
-PAD 位置应由 attention mask 或显式长度元数据定位，不能只通过 token ID 反推，特别是 PAD 与 EOS 共用 ID 时。没有 PAD 位置时是 `not_applicable`，不是 0；若存在 PAD 但实际目标仍计入 loss，才是泄漏。
-
-### 3.13.4 EOS 覆盖率
-
-对确实要求模型生成 EOS 的样本集合 `E`，且 `|E|>0`：
-
-```math
-
-C_{\mathrm{eos}}=\frac{|T_{\mathrm{eos}}\cap T_{\mathrm{loss}}|}{|T_{\mathrm{eos}}|}
-```
-
-其中 `T_eos` 是 `E` 中按协议预期应由模型生成 EOS 的位置，即使实际样本缺少该 token 也要计入分母。消息结束、轮次结束或工具交接使用其他边界时，应定义相应指标，不要混入 `E`。
-
-### 3.13.5 有效损失分母
-
-```math
-
-N_{\mathrm{loss}}=|T_{\mathrm{loss}}|
-```
-
-`T_loss` 是模型完成 causal shift、attention/label 规则与忽略值处理后，实际送入损失计算的目标位置集合。原始 `labels != -100` 的数量不一定等于它：如果模型头在内部移位并舍弃边界位置，分母会随具体实现改变。若 `N_loss=0`，该样本或 batch 的平均损失未定义，应在数据处理阶段阻断或隔离；还要确认 shift 只发生一次。
-
-这些指标不能简单相乘成一个格式总分。模板不匹配、PAD 泄漏和媒体错位的后果不同，应该保留具体失败项和触发样本。
+`labels` 中非 `-100` 的数量不一定等于最终参与 loss 的目标数；模型头可能再做 shift。不同类型的格式故障也不能简单合并成一个总分：模板角色错乱、PAD 泄漏和媒体顺序错误会产生不同后果，应该报告具体失败项与触发样本。
 
 ## 3.14 四个典型格式事故
 
-### 事故一：SFT 后复述用户
+| 现象 | 先看哪条证据 | 常见原因 | 修复后怎样确认 |
+| --- | --- | --- | --- |
+| SFT 后复述用户 | labels 中 system/user 位置以及 assistant 目标位置 | 上下文 token 被当作预测目标，或模板标记的生成区间不正确 | 重跑固定样本的 labels 审计，再比较复述率与答案任务表现 |
+| 生成到最大长度 | 样本里的任务结束边界、该边界是否进入 loss、生成停止配置 | 结束目标被删/被 mask，或线上监听了错误 stop ID/string | 用同一 prompt 检查结束 token 是否生成、解析器是否正确停止 |
+| JSON 合法但工具动作错 | schema 版本、工具名、参数类型/枚举、call ID 和权限结果 | 只检查能否 parse，没检查结构、业务条件或副作用边界 | 加入旧 schema、缺字段、非法值和越权样例做回归 |
+| 模型像没看到图 | placeholder 到媒体索引、编码器特征和截断前后映射 | 媒体未加载、索引/顺序错、特征没拼入或占位与媒体被截断拆开 | 用多图顺序、缺图和长上下文样例追踪同一映射链 |
 
-训练样本 decode 看起来正常，生成却先复述 user 问题。检查 labels 发现 system 和 user 位置没有设为 `-100`。模型被训练去预测整个对话序列，因此复述是训练目标的合理结果。修复后要比较 prompt loss 泄漏率、assistant 覆盖率和固定生成样例。
-
-### 事故二：模型生成到最大长度
-
-输出没有任务要求的结束边界，或者生成器没有监听对应的停止条件。检查训练样本中预期边界是否存在并进入实际 loss，确认模板的轮次结束语义，再核对生成侧的 stop ID、stop string 和解析规则。只增加 `max_new_tokens` 会掩盖问题并增加成本。
-
-### 事故三：工具 JSON 语法正确但动作错误
-
-模型生成了合法 JSON，却使用了旧字段名、非法枚举值或错误工具名。解析通过不代表 schema 和语义通过。修复需要绑定工具 schema 版本、增加参数验证、保存 call ID 和拒绝原因，并将自然语言、工具请求和工具结果分开训练和评估。
-
-### 事故四：模型像没有看到图
-
-检查发现消息中的媒体占位映射与该模型协议要求的不一致，或者截断保留了 placeholder，却删除了对应媒体。此时模型回答错误不是纯粹的视觉识别失败，而是输入对齐失败。修复后要用多图顺序、缺图、空图和截断边界回归。
+每种故障都先用最小复现支持或排除假设，再修改 collator、模板或 serving 配置。一次只改一层，并用相同输入比较修复前后中间证据和最终任务结果；不要靠增加最大生成长度、反复训练或更换模型掩盖协议问题。
 
 ## 3.15 一个 toy 格式审计示例
 
@@ -678,17 +589,17 @@ attention mask、labels 和 role spans
 
 ## 3.17 资料与证据边界
 
-本章的机制和工程方法参考以下资料，公开接口和论文结论不能替代目标 checkpoint 的实测：
+本章的机制和工程方法参考以下资料。公开接口与论文结论用于指导检查，不替代目标 checkpoint、tokenizer 和 serving 路径上的实测：
 
-- 子词算法与工具边界：Sennrich 等人的 [BPE 论文](https://arxiv.org/abs/1508.07909)、Kudo 与 Richardson 的 [SentencePiece 论文](https://arxiv.org/abs/1808.06226)，以及 [Transformers v5.17 tokenizer 文档](https://huggingface.co/docs/transformers/v5.17.0/tokenizer_summary)。论文中的词表和语言结果不自动适用于当前 tokenizer。
+- 子词算法与工具边界：Sennrich 等人的 [BPE 论文](https://arxiv.org/abs/1508.07909)、Kudo 与 Richardson 的 [SentencePiece 论文](https://arxiv.org/abs/1808.06226)，以及 [Transformers tokenizer 文档](https://huggingface.co/docs/transformers/main/tokenizer_summary)。论文中的词表和语言结果不自动适用于当前 tokenizer。
 - Tokenizer 指标证据：[ACL 2026 研究](https://aclanthology.org/2026.findings-emnlp.96/)分析约 200 个、覆盖 9 种语言的模型；它不支持把某个内在 tokenizer 指标当作跨任务性能保证。
-- 模板与训练字段：[Transformers v5.17 chat template 文档](https://huggingface.co/docs/transformers/v5.17.0/chat_templating)和 [TRL v0.29 SFT 文档](https://huggingface.co/docs/trl/v0.29.0/en/sft_trainer)说明各自公开的模板和训练入口；行为仍须结合具体模型配置与样本回放。
-- Mask 和 shift 实现边界：[Transformers v5.17 collator](https://github.com/huggingface/transformers/blob/v5.17.0/src/transformers/data/data_collator.py#L3393-L3400)展示了按 `pad_token_id` 屏蔽标签的具体路径；同版 [GPT-2 模型头](https://github.com/huggingface/transformers/blob/v5.17.0/src/transformers/models/gpt2/modeling_gpt2.py#L3227-L3232)说明该模型在内部 shift labels。它们是固定 revision 的实现例子，不代表所有 collator 或模型头。
+- 模板与训练字段：[Transformers v5.24.0 chat template 文档](https://huggingface.co/docs/transformers/v5.24.0/en/chat_templating)说明消息渲染和生成起点；[TRL v1.19.0 SFT 文档](https://huggingface.co/docs/trl/v1.19.0/en/sft_trainer)说明 conversational dataset 和 assistant-only loss 的配置边界，包括模板 generation 标记要求。
+- Mask 和 shift 实现边界：[Transformers v5.24.0 collator](https://github.com/huggingface/transformers/blob/v5.24.0/src/transformers/data/data_collator.py#L3403-L3410)展示了该固定版本按 `pad_token_id` 屏蔽 labels 的具体路径；同版 [GPT-2 模型头](https://github.com/huggingface/transformers/blob/v5.24.0/src/transformers/models/gpt2/modeling_gpt2.py#L3474-L3484)展示了该模型头部的 label shift。它们是固定 revision 的实现例子，不代表所有 collator 或模型头。
 - 工具调用与结构化输出：[OpenAI Function Calling](https://developers.openai.com/api/docs/guides/function-calling)和 [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)用于说明该 API 的公开 schema 边界；符合 schema 仍不等于业务动作安全。
 - 多模态接口例子：[LLaVA](https://arxiv.org/abs/2304.08485)和 [BLIP-2](https://arxiv.org/abs/2301.12597)展示不同的视觉特征与语言模型连接设计，不能据此假定不同模型的 placeholder、feature 和 projector 兼容。
-- Checkpoint 保存和加载：[PyTorch 教程](https://docs.pytorch.org/tutorials/beginner/saving_loading_models.html)说明 state dict 与 optimizer state 等保存对象；张量能够加载不等于 tokenizer、模板和数据协议兼容。
+- UTF-8 计数口径：[RFC 3629](https://www.rfc-editor.org/rfc/rfc3629)规定 UTF-8 的字节编码边界；统计 token/字符时仍须明确“字符”指 Unicode 码点还是字节。
 
-资料只能支持公开的 tokenization、模板、字段和方法说明。它不能证明训练数据的 labels 一定正确、当前 serving 配置一定使用了同一模板，也不能从 API 成功响应推断模型内部如何处理隐藏状态。真正的结论必须来自固定样本、版本 manifest、token 序列、labels 和目标系统的回归结果。
+这些资料不能证明某份训练数据的 labels 正确、线上一定使用了相同模板，也不能从 API 成功响应推断模型内部如何处理隐藏状态。结论应来自固定样本、版本 manifest、token 序列、labels 和目标系统回归结果。
 
 ## 3.18 本章小结
 

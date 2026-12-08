@@ -1,0 +1,379 @@
+{
+  "eligible_dev_conversations": 1004,
+  "eligible_dev_rows": 12373,
+  "gold_take_action_rows": 3684,
+  "kb_sha256": "7b1cdb1002e3353451f9a3c3f389f1eabd8ae5d46c1d76f567c71819711f3857",
+  "limitations": [
+    "The KB arrays are not proven to be normative total-order policies. Four pinned ABCD task instructions explicitly permit arbitrary action order, so strict-prefix exact-match scores cannot be read as policy-validity scores for those intents.",
+    "The strict-prefix rule ignores conditional branches and repetitions; off-sequence histories are held for review rather than forced into a guess.",
+    "The prior action log is reconstructed from earlier raw action targets. A live system would need an equivalent audited workflow event log.",
+    "Oracle-subflow metrics are an upper-bound diagnostic and must not be mixed with predicted-intent results.",
+    "The rule evaluates action names only; it does not generate or evaluate values, replies, end_conversation, or the policy rationale text.",
+    "The combined score checks next-step type and exact action only; retrieve_utterance is scored as a type, not as a response candidate or customer-facing reply.",
+    "This is one dev comparison, not a production estimate or business-policy approval."
+  ],
+  "mapping_sha256": "03b222175856bae2a90846378e124ad7259a5d5b112a14c895022c8f71c0d0a5",
+  "routes": {
+    "oracle_subflow": {
+      "action_candidates_on_gold_take_action_rows": {
+        "candidate_accuracy_when_present": 0.844483,
+        "candidate_coverage": 0.774973,
+        "correct_action_rate_over_all_take_action_rows": 0.654452,
+        "gold_take_action_rows": 3684,
+        "state_counts_on_gold_take_action_rows": {
+          "candidate_ready": 2855,
+          "history_not_kb_prefix": 811,
+          "kb_sequence_complete": 18
+        },
+        "top_wrong_action_pairs": [
+          {
+            "candidate": "try-again",
+            "count": 37,
+            "gold_action": "log-out-in"
+          },
+          {
+            "candidate": "search-faq",
+            "count": 23,
+            "gold_action": "pull-up-account"
+          },
+          {
+            "candidate": "pull-up-account",
+            "count": 21,
+            "gold_action": "verify-identity"
+          },
+          {
+            "candidate": "membership",
+            "count": 16,
+            "gold_action": "enter-details"
+          },
+          {
+            "candidate": "validate-purchase",
+            "count": 16,
+            "gold_action": "verify-identity"
+          },
+          {
+            "candidate": "membership",
+            "count": 16,
+            "gold_action": "promo-code"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 12,
+            "gold_action": "update-order"
+          },
+          {
+            "candidate": "send-link",
+            "count": 12,
+            "gold_action": "enter-details"
+          },
+          {
+            "candidate": "try-again",
+            "count": 12,
+            "gold_action": "notify-team"
+          },
+          {
+            "candidate": "try-again",
+            "count": 11,
+            "gold_action": "pull-up-account"
+          },
+          {
+            "candidate": "pull-up-account",
+            "count": 10,
+            "gold_action": "search-faq"
+          },
+          {
+            "candidate": "membership",
+            "count": 10,
+            "gold_action": "update-order"
+          },
+          {
+            "candidate": "update-order",
+            "count": 9,
+            "gold_action": "offer-refund"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 8,
+            "gold_action": "verify-identity"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 8,
+            "gold_action": "record-reason"
+          }
+        ]
+      },
+      "combined_on_first_eligible_decision_per_conversation": {
+        "action_suggestion_precision": 0.277778,
+        "action_suggestion_recall_over_gold_take_action": 0.172414,
+        "action_suggestion_rows_after_prefix_gate": 36,
+        "manual_review_fallback_rows_after_prefix_gate": 0,
+        "metric_boundary": "retrieve_utterance is scored only as next-step type; no reply text/rank is generated or evaluated",
+        "next_step_prediction_accuracy": 0.928287,
+        "predicted_take_action_rows": 36,
+        "rows": 1004,
+        "step_type_plus_exact_action_accuracy": 0.927291
+      },
+      "combined_with_role_tagged_next_step_model": {
+        "action_suggestion_precision": 0.558641,
+        "action_suggestion_recall_over_gold_take_action": 0.464169,
+        "action_suggestion_rows_after_prefix_gate": 3061,
+        "manual_review_fallback_rows_after_prefix_gate": 802,
+        "metric_boundary": "retrieve_utterance is scored only as next-step type; no reply text/rank is generated or evaluated",
+        "next_step_prediction_accuracy": 0.781864,
+        "predicted_take_action_rows": 3863,
+        "rows": 12373,
+        "step_type_plus_exact_action_accuracy": 0.724157
+      },
+      "sequence_status_counts": {
+        "candidate_ready": 8059,
+        "history_not_kb_prefix": 3188,
+        "kb_sequence_complete": 1126
+      }
+    },
+    "predicted_role_tagged": {
+      "action_candidates_on_gold_take_action_rows": {
+        "candidate_accuracy_when_present": 0.839554,
+        "candidate_coverage": 0.77823,
+        "correct_action_rate_over_all_take_action_rows": 0.653366,
+        "gold_take_action_rows": 3684,
+        "state_counts_on_gold_take_action_rows": {
+          "candidate_ready": 2867,
+          "history_not_kb_prefix": 797,
+          "kb_sequence_complete": 20
+        },
+        "top_wrong_action_pairs": [
+          {
+            "candidate": "try-again",
+            "count": 37,
+            "gold_action": "log-out-in"
+          },
+          {
+            "candidate": "search-faq",
+            "count": 21,
+            "gold_action": "pull-up-account"
+          },
+          {
+            "candidate": "pull-up-account",
+            "count": 20,
+            "gold_action": "verify-identity"
+          },
+          {
+            "candidate": "membership",
+            "count": 17,
+            "gold_action": "enter-details"
+          },
+          {
+            "candidate": "membership",
+            "count": 16,
+            "gold_action": "promo-code"
+          },
+          {
+            "candidate": "validate-purchase",
+            "count": 15,
+            "gold_action": "verify-identity"
+          },
+          {
+            "candidate": "try-again",
+            "count": 12,
+            "gold_action": "pull-up-account"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 12,
+            "gold_action": "update-order"
+          },
+          {
+            "candidate": "try-again",
+            "count": 12,
+            "gold_action": "notify-team"
+          },
+          {
+            "candidate": "membership",
+            "count": 11,
+            "gold_action": "update-order"
+          },
+          {
+            "candidate": "pull-up-account",
+            "count": 10,
+            "gold_action": "search-faq"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 10,
+            "gold_action": "record-reason"
+          },
+          {
+            "candidate": "send-link",
+            "count": 9,
+            "gold_action": "enter-details"
+          },
+          {
+            "candidate": "update-order",
+            "count": 9,
+            "gold_action": "offer-refund"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 8,
+            "gold_action": "verify-identity"
+          }
+        ]
+      },
+      "combined_on_first_eligible_decision_per_conversation": {
+        "action_suggestion_precision": 0.25,
+        "action_suggestion_recall_over_gold_take_action": 0.155172,
+        "action_suggestion_rows_after_prefix_gate": 36,
+        "manual_review_fallback_rows_after_prefix_gate": 0,
+        "metric_boundary": "retrieve_utterance is scored only as next-step type; no reply text/rank is generated or evaluated",
+        "next_step_prediction_accuracy": 0.928287,
+        "predicted_take_action_rows": 36,
+        "rows": 1004,
+        "step_type_plus_exact_action_accuracy": 0.926295
+      },
+      "combined_with_role_tagged_next_step_model": {
+        "action_suggestion_precision": 0.556465,
+        "action_suggestion_recall_over_gold_take_action": 0.461455,
+        "action_suggestion_rows_after_prefix_gate": 3055,
+        "manual_review_fallback_rows_after_prefix_gate": 808,
+        "metric_boundary": "retrieve_utterance is scored only as next-step type; no reply text/rank is generated or evaluated",
+        "next_step_prediction_accuracy": 0.781864,
+        "predicted_take_action_rows": 3863,
+        "rows": 12373,
+        "step_type_plus_exact_action_accuracy": 0.723349
+      },
+      "sequence_status_counts": {
+        "candidate_ready": 8100,
+        "history_not_kb_prefix": 3131,
+        "kb_sequence_complete": 1142
+      }
+    },
+    "predicted_text_only": {
+      "action_candidates_on_gold_take_action_rows": {
+        "candidate_accuracy_when_present": 0.8406,
+        "candidate_coverage": 0.77823,
+        "correct_action_rate_over_all_take_action_rows": 0.65418,
+        "gold_take_action_rows": 3684,
+        "state_counts_on_gold_take_action_rows": {
+          "candidate_ready": 2867,
+          "history_not_kb_prefix": 797,
+          "kb_sequence_complete": 20
+        },
+        "top_wrong_action_pairs": [
+          {
+            "candidate": "try-again",
+            "count": 37,
+            "gold_action": "log-out-in"
+          },
+          {
+            "candidate": "search-faq",
+            "count": 21,
+            "gold_action": "pull-up-account"
+          },
+          {
+            "candidate": "pull-up-account",
+            "count": 20,
+            "gold_action": "verify-identity"
+          },
+          {
+            "candidate": "membership",
+            "count": 17,
+            "gold_action": "enter-details"
+          },
+          {
+            "candidate": "membership",
+            "count": 16,
+            "gold_action": "promo-code"
+          },
+          {
+            "candidate": "validate-purchase",
+            "count": 14,
+            "gold_action": "verify-identity"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 12,
+            "gold_action": "update-order"
+          },
+          {
+            "candidate": "try-again",
+            "count": 12,
+            "gold_action": "notify-team"
+          },
+          {
+            "candidate": "try-again",
+            "count": 11,
+            "gold_action": "pull-up-account"
+          },
+          {
+            "candidate": "membership",
+            "count": 11,
+            "gold_action": "update-order"
+          },
+          {
+            "candidate": "pull-up-account",
+            "count": 9,
+            "gold_action": "search-faq"
+          },
+          {
+            "candidate": "send-link",
+            "count": 9,
+            "gold_action": "enter-details"
+          },
+          {
+            "candidate": "update-order",
+            "count": 9,
+            "gold_action": "offer-refund"
+          },
+          {
+            "candidate": "shipping-status",
+            "count": 9,
+            "gold_action": "record-reason"
+          },
+          {
+            "candidate": "record-reason",
+            "count": 9,
+            "gold_action": "verify-identity"
+          }
+        ]
+      },
+      "combined_on_first_eligible_decision_per_conversation": {
+        "action_suggestion_precision": 0.277778,
+        "action_suggestion_recall_over_gold_take_action": 0.172414,
+        "action_suggestion_rows_after_prefix_gate": 36,
+        "manual_review_fallback_rows_after_prefix_gate": 0,
+        "metric_boundary": "retrieve_utterance is scored only as next-step type; no reply text/rank is generated or evaluated",
+        "next_step_prediction_accuracy": 0.928287,
+        "predicted_take_action_rows": 36,
+        "rows": 1004,
+        "step_type_plus_exact_action_accuracy": 0.927291
+      },
+      "combined_with_role_tagged_next_step_model": {
+        "action_suggestion_precision": 0.556718,
+        "action_suggestion_recall_over_gold_take_action": 0.462269,
+        "action_suggestion_rows_after_prefix_gate": 3059,
+        "manual_review_fallback_rows_after_prefix_gate": 804,
+        "metric_boundary": "retrieve_utterance is scored only as next-step type; no reply text/rank is generated or evaluated",
+        "next_step_prediction_accuracy": 0.781864,
+        "predicted_take_action_rows": 3863,
+        "rows": 12373,
+        "step_type_plus_exact_action_accuracy": 0.723592
+      },
+      "sequence_status_counts": {
+        "candidate_ready": 8110,
+        "history_not_kb_prefix": 3116,
+        "kb_sequence_complete": 1147
+      }
+    }
+  },
+  "rule_contract": {
+    "candidate_rule": "emit the first KB action only when all prior action events exactly match a prefix of that intent's pinned KB sequence",
+    "fallback": "no automatic action suggestion when the prior action log is off the KB list prefix, the list is complete, or the KB list is missing",
+    "intent_source": "gold target0 only in the explicitly labeled oracle route; otherwise the train-fitted subflow classifier top-1",
+    "state_source": "structured action labels from prior completed action turns; current action target is excluded"
+  },
+  "scope": "dev only; test predictions and labels are not used",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "status": "local_dev_rule_baseline"
+}

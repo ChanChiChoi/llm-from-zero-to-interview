@@ -1,48 +1,99 @@
 # 第 21 章 MCP Resources：可发现的上下文资源
 
-上一章讨论了 MCP Tool 如何描述和执行一项操作。本章转向另一种能力：让 Host 能按地址发现并读取一段数据。MCP 将它称为 Resource。读到 Resource 并不等于内容已经进入模型会话；Client 取得内容后，仍由 Host 决定是否展示给用户、交给模型，或保留在应用侧。[第 19 章](19-MCP服务端合同与最小实现.md)介绍了 Server 的通用发现和读取合同。这里用一份虚构的软件发布说明，串起 Resource 的标识、读取、选择与更新。
+假设用户问：“这个版本为什么要增加灰度发布？”答案在团队发布说明里。MCP Resource 提供一条让 Host 发现并读取这份说明的协议路径。记住三件事：Server 描述资源，Client 读取资源，Host 决定读到的内容是否进入模型会话。列出资源不等于读了内容，读到内容也不等于模型已经看见。
+
+本章继续用发布说明说明 Resource、ResourceTemplate、选择、更新和缓存。这样看完后，遇到“模型引用了旧文档”或“用户能看到目录但读不到文件”时，能沿着实际调用链逐项排查。
 
 ## 21.1 Resource、ResourceTemplate 与 URI
 
-一个 Resource 是可用 URI 标识的数据入口。固定资源可以对应一份具体发布说明，例如 `release://2026.11/notes`。如果 Server 要提供许多版本的说明，可以发布模板 `release://{version}/notes`：模板描述一族可构造的 URI；Client 选定版本后，仍要对具体 URI 发起读取。两者在 MCP 中分别通过 `resources/list` 和 `resources/templates/list` 发现。
+Resource 是一份具体数据的可读取入口，可以用 URI 唯一标识。例如：
 
-| 对象 | 标识形式 | 表示什么 | 后续读取 |
+```text
+release://2026.11/notes
+```
+
+如果发布说明有很多版本，Server 可以公布一个 ResourceTemplate：
+
+```text
+release://{version}/notes
+```
+
+模板是地址的构造规则，不是已经取到的正文。Client 先发现模板，再把 `version` 换成具体值，形成 `release://2026.11/notes`，之后仍要请求读取这个 URI。
+
+| 对象 | 示例 | 含义 | 后续步骤 |
 | --- | --- | --- | --- |
-| Resource | `uri` | 一个具体、可读取的资源 | `resources/read` 携带该 URI |
-| ResourceTemplate | `uriTemplate` | 一类可由参数构造的资源地址 | 先得到具体 URI，再调用 `resources/read` |
+| Resource | `release://2026.11/notes` | 一项具体可读的数据 | `resources/read` 传入这个 URI |
+| ResourceTemplate | `release://{version}/notes` | 一族可构造的数据地址 | 选定版本并构造 URI，再读取 |
 
-Resource 描述可包含 `name`，以及用于展示的 `title`、`description`、`icons`、`mimeType`、`annotations` 和大小（字节）等可选字段。Template 也有名称和描述；只有匹配资源都共享同一种 MIME 类型时，模板才适合公布统一 MIME 类型。`annotations` 中的 `audience`、`priority` 和 `lastModified` 是帮助客户端筛选、排序或展示的提示，不是权限授予，也不能证明内容真实或未被修改。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
+`name`、`title` 和 `description` 帮 Host 把资源显示成人能辨认的名称；`mimeType` 提示内容格式；`annotations` 可提供面向对象、优先级或更新时间等提示。它们帮助展示或筛选，不是访问许可，也不能证明正文可信。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
 
-URI 的作用是标识和定位，不自动构成访问权限。Resource 可以使用自定义 scheme；`file://` 表示类似文件系统的资源，不保证它对应某个物理文件。规范对 `https://` 的使用也有特定建议：只有当 Client 能自行直接获取该网页时，Server 才应把它作为这种网络资源地址；若内容需要经 MCP Server 读取，应使用合适的其他 URI scheme。客户端或服务器可以按自己的规则校验 URI 和用户权限，但不能只凭字符串就认定访问安全。
-
-容易混淆的是 MCP Roots。它曾用于 Client 告诉 Server 哪些文件目录与工作有关，但 `2026-07-28` 版已将 Roots 弃用；规范明确它只是信息提示，不是访问控制，也不强制 Server 限制在这些目录内。新实现不应把 Roots 当成文件授权边界。[MCP Roots 规范](https://modelcontextprotocol.io/specification/2026-07-28/client/roots)
+URI 只标识资源，不会自动授予权限。特别是 `file://`，它描述的是类似文件系统的数据入口，不保证背后一定是一个物理文件；Server 处理路径时仍要检查调用者权限并防止目录穿越。`https://` 也有明确用途边界：如果 Client 能自行从网页读取，Server 才应把网页 URI 作为 Resource 地址；如果必须经过 MCP Server 才能取得内容，应使用合适的 MCP 资源 URI。不要只凭 `uri` 字符串判断文件安全或用户有权读取。
 
 ## 21.2 List、Read 与内容块
 
-Resource 的发现和取回是两个动作。Server 可以通过 `resources/list` 返回当前可见的固定资源；通过 `resources/templates/list` 返回可参数化的地址模式。Client 读取其中一项时，调用 `resources/read` 并传入具体 URI。列表给出的是可供应用选择的描述，不包含对话已经加载了哪些内容的信息。
+读取过程分两步。Client 先用 `resources/list` 发现固定资源，用 `resources/templates/list` 发现地址模板；确定目标后，再用 `resources/read` 传入具体 URI 读取正文。`list` 返回的是描述和地址，不是已经注入模型的内容。
 
-以发布说明为例，Client 可能先看到资源 `release://2026.11/notes`，名称为“11 月发布说明”，MIME 类型为 `text/markdown`；用户选中它后，Host 才读取正文。一次 `resources/read` 可以返回多个 `contents` 项，例如一个目录资源对应多份文件。每项都有自己的 URI 和可选 MIME 类型，正文可以是文本 `text`，也可以是 Base64 编码的二进制 `blob`。因此，图像可以由 `image/png` 与二进制内容表示；MIME 类型说明数据格式，实际如何解码、展示或传给某个模型 API，仍由 Host 的适配逻辑决定。MCP Resource 的 `contents` 结构不是一个自动适用于所有模型 API 的多模态输入格式。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
+例如 Host 发现发布说明后，用户选中 2026 年 11 月版本，Client 再读取 `release://2026.11/notes`。一次读取可以返回一个或多个 `contents` 项：
 
-这也解释了 Resource 与 Tool 的差异：Resource 描述的是按地址读取的数据接口；Tool 描述的是一次可调用操作。某个 Host 可以用 Tool 执行检索，再把检索到的文档作为 Resource 暴露或读取，但协议没有要求所有搜索结果都采用 Resource，也没有要求所有 Resource 都由模型主动请求。一个 Resource 读取请求可以成功返回内容；模型是否会看到它，是后续 Host 决策。
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "resultType": "complete",
+    "contents": [
+      {
+        "uri": "release://2026.11/notes",
+        "mimeType": "text/markdown",
+        "text": "增加灰度发布比例配置，并支持按指标自动回滚。"
+      }
+    ],
+    "ttlMs": 60000,
+    "cacheScope": "private"
+  }
+}
+```
+
+文本放在 `text` 字段；二进制内容（例如图片）放在 Base64 编码的 `blob` 字段，并可配 `image/png` 这样的 MIME 类型。MIME 类型告诉 Host 数据是什么格式，不保证 Host 或当前模型 API 都能直接处理它。Host 必须按目标模型 API 转换内容，或选择不把它交给模型。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
+
+若读取失败，排查时先确认 URI 是否精确对应列表或模板、资源是否被当前身份允许、分页是否漏掉目标项，再看 Server 返回的是资源不存在还是内部错误。当前规范用 JSON-RPC 错误表示不存在的资源；Server 不应拿空 `contents` 冒充“找不到”，因为空内容也可能表示资源确实存在但正文为空。
 
 ## 21.3 Host 驱动的资源选择
 
-MCP 把 Resource 的使用设计成 application-driven：Host 决定怎样把上下文纳入应用。Host 可以提供文件树或资源选择器，让用户明确挑选；也可以让用户搜索、过滤列表；还可以根据当前任务或模型的选择自动加载。协议不要求采用哪一种界面，也不替产品决定是否自动读取。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
+资源是否进入模型上下文由 Host 决定。MCP 允许应用提供选择器、搜索或过滤界面，也允许应用按规则或模型选择自动加载；协议不规定哪一种用户体验。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
 
-仍以发布说明为例，Host 可以在用户问“本月改了什么”时，展示可用版本让用户选择，再把所选说明加入对话。另一种 Host 可能依据用户当前打开的版本页面自动读取对应 URI。两种流程都要由应用决定资源内容如何进入模型会话；Server 返回列表不会替应用完成检索相关性排序、上下文预算或模型输入转换。MCP 官方 Filesystem Server 也把“Client 读取文件后选择附到模型上下文或显示给用户”作为 Resource 的使用方式之一，而不是自动把文件经 Tool 结果转交模型。[Filesystem Server 文档](https://github.com/modelcontextprotocol/servers/blob/main/src/filesystem/README.md)
+还是看发布说明。Host 可以让用户从版本列表中选一份；也可以根据用户当前打开的发布版本自动读取；文档很多时，还可以先通过搜索找到候选 URI，再按权限和上下文预算决定读取哪些。不同策略都要回答同样的问题：
 
-资源列表可按当前请求的授权信息变化，因此 Client 看到的资源只说明 Server 在这次请求中公布了哪些描述。Host 仍要在实际读取时使用合适身份；列表可见性本身不构成对内容的授权。协议中的 URI、MIME 类型和注解也不能替代 Host 的权限判断或 Server 的内容访问控制。
+- 当前任务需要哪份材料？把目录全部读进上下文可能浪费 token，也会让模型更难聚焦。
+- 当前用户能读这份内容吗？资源列表可能按请求授权范围变化；列表中出现一项，不代表稍后读取时身份仍然有权限。
+- 读完后以什么方式交给模型？Host 需要处理内容类型、截取范围、上下文长度和来源标识。
+
+Resource 与 Tool 的区别也可以放在这条链里理解：Resource 是按地址读取数据；Tool 是请求 Server 执行一项操作。若系统需要搜索文档，搜索本身可以是应用内逻辑或 Tool；搜索结果怎样表示、是否再读取为 Resource，由 Host 设计。MCP 不规定检索相关性、排序质量或模型上下文拼接策略。
 
 ## 21.4 更新通知、订阅与缓存
 
-“可发现”不代表列表和内容永远不变。MCP 区分资源集合变化与某个资源内容变化：Server 若在 `resources` 能力中声明 `listChanged`，并且 Client 在 `subscriptions/listen` filter 中请求 `resourcesListChanged`，集合变化时 Server 可发送对应通知。单个 URI 的更新则要求 Server 同时声明 `resources.subscribe`；Client 把关注的 URI 列入 `resourceSubscriptions`，再通过 `subscriptions/listen` 接收 `notifications/resources/updated`。MCP `2026-07-28` 用同一个长请求流承载两类通知，Server 不应发送 Client 未请求的通知类型。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)；[MCP Subscriptions 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)
+资源目录和资源正文可能分别变化。MCP 把两类更新分开：
 
-两种通知让 Client 知道“列表或某个资源需要重新查看”，但通知本身不携带新正文。收到列表变更后，Client 可以再次调用 `resources/list`；收到单项更新后，可以再次调用 `resources/read`。协议不会因为通知就替 Host 清掉已经缓存的模型上下文，或保证下游模型立刻看到新版本。旧版 `resources/subscribe` RPC 不应和 `2026-07-28` 的 `subscriptions/listen` 混作同一合同。
+| 变化情况 | Client 收到什么 | 收到后通常做什么 |
+| --- | --- | --- |
+| 可用资源清单变化 | `resourcesListChanged` 通知 | 重新请求 `resources/list` |
+| 某个已关注 URI 的正文变化 | `notifications/resources/updated`，带更新的 URI | 重新请求该 URI 的 `resources/read` |
 
-当前版本还在 `resources/list`、`resources/templates/list` 和 `resources/read` 的结果中提供缓存提示。`ttlMs` 表示 Server 建议 Client 将该结果视为新鲜的时间长度；`0` 表示应立即视为过期。`cacheScope` 为 `public` 或 `private`，指示缓存能否跨授权上下文共享；`private` 结果不能和另一组凭据下的缓存混用。这些字段帮助 Client 做缓存决策，但不是数据一致性协议，也不保证通知及时送达或缓存一定自动刷新。[MCP `2026-07-28` schema](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/schema/2026-07-28/schema.json)；[MCP 修订记录](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+Server 只有在声明相应能力、Client 通过 `subscriptions/listen` 请求对应通知类型时，才按该订阅发送通知。通知本身告诉 Client“需要重新看一眼”，不会把新正文直接送进模型。收到通知后，Host 还要重新读取、更新自己的缓存，并决定是否刷新已经建立的模型上下文。[MCP Subscriptions 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)
+
+列表较大时，Server 可以返回 `nextCursor`。Client 把它原样带到下一次 `resources/list` 请求，直到没有 `nextCursor`；Cursor 是不透明的位置标记，Client 不应解析或改写它，页面大小由 Server 决定。[MCP Pagination 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination)
+
+MCP 也用两个字段给缓存提示：
+
+- `ttlMs` 表示 Client 可以把结果视为新鲜多长时间。它是新鲜度提示，不保证数据在这段时间内绝不改变；`0` 表示应立即视为过期。
+- `cacheScope` 是 `public` 或 `private`。`public` 表示响应可以被不同调用者共享缓存；`private` 表示缓存不能跨授权上下文共享。Server 必须正确标注范围，Client 不能只用 URI 当缓存键而忽略请求身份。
+
+通知和 TTL 配合使用：TTL 到期后，Client 下次需要该数据时应重新读取；若提前收到该资源的更新通知，相关缓存应立即视为过期。两者都不会保证已交给模型的旧文本自动消失。缓存刷新、上下文重建和当前回答如何处理，仍由 Host 决定。[MCP Caching 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)
 
 ## 21.5 资源与检索、来源信任的分工
 
-Resource 解决“应用怎样发现并读取这份数据”，不解决“哪份数据最相关”。RAG 系统可以先用检索、过滤或排序找候选内容，再决定由 Tool 返回结果、由 Resource URI 暴露片段，或直接由 Host 组织模型输入；这些选择属于应用的检索和上下文设计，MCP 不规定向量索引、排序指标或检索质量。读取某个 URI 也不自动生成段落级引用；Host 如果要在回答中提供出处，还需要保留来源标识、片段位置等适合自身数据源的信息。
+Resource 解决“怎样发现和读取数据”，RAG 解决“怎样从大量数据中找到对当前问题有用的内容”。一个系统可以先用搜索或向量检索缩小候选，再读取对应 Resource；也可以由检索 Tool 直接返回片段。MCP 不规定用哪种检索算法、怎样评估排序，也不保证最相关的文档会排在前面。
 
-Resource 内容同样不因使用 MCP 而成为可信指令。网页、文件或数据库记录里可能有过期陈述或面向模型的恶意文字；MIME 类型、URI 和 `lastModified` 注解都不能证明内容可信。Host 应按来源和任务处理这些数据，让模型把它们作为待分析内容，而不是自动提升为更高优先级的指令。提示注入和资源来源追踪分别见[第 42 章](42-不可信内容与提示注入边界.md)和[第 43 章](43-工具结果来源追踪与引用.md)。
+读到内容后还要保留来源。若回答需要可核验出处，Host 应记录资源 URI、版本或片段位置，并把这些信息一并提供给模型或界面；MCP 的读取成功本身不等于生成了引用。网页、文件和数据库记录也可能过期，甚至含有诱导模型执行指令的文字。Host 应把它们当作待分析的数据，根据来源和权限处理，不要让资源正文变成更高优先级的系统指令。更细的提示注入与来源追踪分别见[第 42 章](42-不可信内容与提示注入边界.md)和[第 43 章](43-工具结果来源追踪与引用.md)。
+
+面试时可以这样说明：MCP Resource 由 URI 标识；Client 先发现再读取，Host 再决定如何展示或放入模型上下文。模板、分页、更新通知和缓存只帮助定位与刷新数据，不负责检索质量、授权或内容可信度。生产排查我会检查读取 URI、请求身份、MIME/编码、缓存范围和来源记录，并确认通知后 Host 是否真的重新读取和刷新上下文。

@@ -58,3 +58,55 @@
 - 解释 Parquet 的列式布局但不宣称其必然适合大模型训练；将小文件/分片调整写成需对照服务与 worker 并行度的实验。
 - 区分 GDS 的 direct path、CPU control path 和 compatibility fallback；不承诺性能倍增。
 - 删除 16 个硬编码失败样本、指标覆盖率门槛、任意吞吐/恢复时限、通用成本数字与伪精确公式；将 checkpoint 细节移交第10章。
+
+## 2026-12-08 当前资料核验补充
+
+### 新核实的事实与边界
+
+1. NVIDIA 当前 GPUDirect Storage 文档把文件系统访问的 cuFile 与对象存储解决方案的 cuObject 分成不同接口入口。GDS 描述的是 storage 与 GPU memory 之间的 DMA 路径；支持条件、安装、实际路径和性能验证仍依具体文件系统或对象存储集成、驱动、平台和 API。路径条件不满足时，cuFile 可按兼容模式经过 CPU system-memory bounce buffer；“直接”不表示 CPU 控制工作消失，也不保证端到端训练必然加速。
+2. PyTorch 2.15.0+cu132 的数据加载教程将多进程 worker、prefetch、pinned memory、worker 持久化和 H2D overlap 作为可分别评估的数据路径控制点；教程也说明 worker/预取会增加内存和共享内存使用，基准结果只对应其示例数据集与环境。可据此解释观测位置和测量方法，不能把示例 worker 数或 speedup 当作通用配置。
+3. Svogor 等人的 2022 年技术报告研究 PyTorch 在高时延存储和大量图像文件访问下的数据加载问题。摘要报告其特定分类任务与 ConcurrentDataloader 的测试结果；这支持“loader 和文件访问模式可共同影响 GPU 等待”的问题判断，但不支持将其加速比例推广到其他模型、数据集、存储或训练栈。
+4. 当前 AWS FSx for Lustre 性能文档仍将 metadata IOPS 与文件数据吞吐分开说明，并具体定义 MDT 存 metadata、OST 存文件内容。这是该服务当前的可观测模型，不是所有共享文件系统的通用内部结构。
+5. AWS 当前 S3 用户指南明确：对象 PUT/DELETE 的 read-after-write 强一致性、单 key 更新原子、同时 PUT 同 key 的 last-writer-wins，以及跨 key 无原子更新均为 S3 自身语义；bucket 配置有不同的一致性模型。不能推广到所有对象存储或兼容 API。
+6. Iceberg 当前 Reliability 文档说明其表提交以原子地切换当前 table metadata 为基础，支持快照一致读取和并发写入的乐观冲突处理。底层 catalog/表跟踪实现如何提供原子更新仍需按使用的实现核验；该表级协议不把底层对象存储变成通用多对象事务系统。
+7. Parquet 文件格式文档说明 reader 先读文件 metadata 来定位所需 column chunks，随后读取对应列块。该事实支持解释列式读取和 metadata 的关系，但不决定某个训练 loader 的最佳文件格式或 shard 粒度。
+
+### 来源与证据边界
+
+#### NVIDIA GPUDirect Storage 当前文档
+
+- GPUDirect Storage 文档入口：<https://docs.nvidia.com/gpudirect-storage/>
+- Functional Overview：<https://docs.nvidia.com/gpudirect-storage/overview-guide/functional-overview.html>
+- O_DIRECT Requirements：<https://docs.nvidia.com/gpudirect-storage/o-direct-guide/gpudirect-storage-requirements.html>
+- 支持：当前文档的 cuFile / cuObject 分工、storage—GPU DMA 路径、兼容模式、文件系统和 I/O 条件。
+- 边界：NVIDIA GDS 支持矩阵和当前 API；不代表任意对象服务自动支持 GDS，也不证明完整训练的端到端收益。
+
+#### PyTorch 2.15 数据加载教程
+
+- 标题：Data Loading Optimization in PyTorch
+- URL：<https://docs.pytorch.org/tutorials/intermediate/intermediate_data_loading_tutorial.html>
+- 版本：PyTorch Tutorials 2.15.0+cu132。
+- 支持：DataLoader worker、prefetch、共享内存、pinned memory 与 H2D overlap 的配置关系，以及教程样例中的内存/性能观察。
+- 边界：教程 benchmark 使用其自己的 dataset、代码与环境；不用于给目标任务承诺 speedup 或通用 worker 数。
+
+#### 高时延存储下的 PyTorch loader 技术报告
+
+- 作者：Ivan Svogor、Christian Eichenberger、Markus Spanring、Moritz Neun、Michael Kopp。
+- 标题：Profiling and Improving the PyTorch Dataloader for high-latency Storage: A Technical Report (2022)。
+- URL：<https://arxiv.org/abs/2211.04908>
+- 支持：作者摘要所描述的高时延存储、大量图像文件和数据加载管线问题；提供专项基准与并发加载器的研究线索。
+- 边界：报告中的任务和实验结果限于作者声明的分类负载、数据和环境；不外推加速数字。
+
+#### AWS 存储文档
+
+- S3 对象模型和一致性：<https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html>
+- FSx for Lustre performance：<https://docs.aws.amazon.com/fsx/latest/LustreGuide/performance.html>
+- 支持：AWS 当前服务对 key、PUT/DELETE、版本、MDT/OST、metadata IOPS 与数据指标的明确说明。
+- 边界：仅为 AWS 产品语义和观测方式示例，不代表所有 S3-compatible 服务或并行文件系统。
+
+#### Apache 格式与表可靠性文档
+
+- Parquet File Format：<https://parquet.apache.org/docs/file-format/>
+- Iceberg Reliability（当前文档为 1.12.0）：<https://iceberg.apache.org/docs/latest/reliability/>
+- 支持：Parquet metadata 与 column chunk 读取关系；Iceberg table metadata 原子提交、snapshot 读取和冲突重试机制。
+- 边界：具体提交行为依 Iceberg format version、catalog 和实现；Parquet 规范不决定训练系统的格式选型。

@@ -1,67 +1,75 @@
 # 第 27 章 A2A Task 生命周期与多轮交互
 
-[第 25 章](25-A2A解决的问题与协议边界.md)介绍了 A2A 如何约定远端 Agent 之间的消息和任务对象，[第 26 章](26-A2AAgentCard能力描述与发现.md)说明调用方如何先发现服务。连接建立后，调用方发出一条 Message，服务端可以直接回复一条 Message，也可以建立一个有状态的 Task，让双方继续跟踪这项工作。两种返回方式解决的交互需要不同；A2A v1.0.1 没有规定任务超过多少秒就必须创建 Task。[A2A v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)；本文讨论的是规范修订版 `1.0.1`，其中的线协议版本为 `1.0`。
+[第 25 章](25-A2A解决的问题与协议边界.md)介绍了 A2A 的通信合同，[第 26 章](26-A2AAgentCard能力描述与发现.md)说明了怎样发现并连接服务。连接后，采购系统发出一条 Message，远端 Agent 可以直接回复，也可以把需要持续跟踪的工作建成 Task。
 
-以下继续使用供应商准入的例子：采购方先询问某个供应商还缺哪些材料，之后再委托远端 Agent 对提交的证书做逐项比对。这个过程可以看清一条 Message、一个 Task 和一组相关交互各自代表什么。
+沿用供应商准入场景：采购方先询问要准备哪些证书，之后提交多份文件，请远端 Agent 核对名称、有效期和缺失项。如果材料不齐，采购方还要补交文件；如果核对结束，采购方可能再发起一项新的审查。下面会用这个过程区分 Message、Task 和几个常见标识。
+
+本章按 A2A v1.0.1 规范说明对象和状态；规范修订号是 `1.0.1`，接口使用的线协议版本是 `1.0`。A2A 没有规定工作超过几秒必须建立 Task，选择取决于服务的能力，以及调用方是否需要单独跟踪、继续补充输入或观察状态。[A2A v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)
 
 ## 27.1 立即消息与可跟踪任务
 
-采购方第一次问“这类供应商通常要提交哪些证书”，远端 Agent 可以直接用一条 Message 回答。若问题自包含，双方不需要持续观察一个工作的状态，Task 就没有提供必要价值。即使不创建 Task，Message 仍可带 `contextId`，参与一组相关交互；“直接消息”不等于此后的对话必然互不相关。
+如果采购方只问“这类供应商通常要提交哪些证书”，Agent 可以直接返回一条 Message。问题简单、答案能立即给出时，额外创建 Task 可能只会增加一个需要记录和查询的对象。
 
-当采购方进一步提交多份证书，要求 Agent 比对名称、有效期和缺失项，并希望之后补交材料、查看进展或取回一份结果时，服务端可以把这项工作作为 Task 返回。Task 为这项工作提供可查询的状态和后续交互位置。Message 仍是双方传递的一条通信内容；Task 则是有生命周期的工作对象，能关联状态、后续消息和任务结果。A2A 的 `SendMessage` 操作允许 Agent 在直接回复 Message 与创建 Task 之间选择；Task 返回后，处理还可以在该次响应结束后继续。[A2A Send Message 与异步处理语义](https://a2a-protocol.org/v1.0.1/specification/)
+如果采购方交来多份证书，要求逐项核对有效期，并希望稍后查看进展、补充缺失文件或取回审查报告，Agent 可以把这项工作表示为 Task。Task 有自己的状态和标识，调用方可以继续查询或交互；Message 则负责传递一轮请求、说明或补充信息。结果文件通常作为该 Task 的 Artifact 返回。
 
-所以选择标准不是“快请求用 Message，慢请求用 Task”，而是这项工作是否需要被单独跟踪、后续输入或状态更新。一个简单的询问可以立即用 Message 完成；一个复杂请求也可能不需要暴露 Task；有些 Agent 会先用 Message 澄清范围，确认要做的工作后再创建 Task。A2A 指南把这些实现概括为 message-only、task-generating 和混合模式，并用 Message 澄清后转 Task 的方式展示混合交互。[Life of a Task 指南](https://a2a-protocol.org/v1.0.1/topics/life-of-a-task/) 开发者文章也以航班和酒店两个目标说明：所有来回都只靠 Message 时，后续指代容易含混；反过来，每轮都建 Task 又会把交互切得过细。该文章发表于 v1.0.1 之前，可用于理解这个设计取舍，协议字段和规则仍以当前规范为准。[Tasks 与 Messages 的开发者讲解](https://discuss.google.dev/t/a2a-protocol-demystifying-tasks-vs-messages/255879)
+选择时不要只看响应快慢。更实际的问题是：这项工作是否需要被单独跟踪？是否可能等待输入或授权？调用方是否需要收到处理中状态？完成后是否要取得可关联的结果？如果都不需要，直接 Message 可能足够；如果需要持续跟踪，Task 更合适。不同 Agent 可以只返回 Message、每次都返回 Task，或先用 Message 澄清，再创建 Task。A2A 指南把这几种方式都作为可行的实现模式。[A2A Life of a Task](https://a2a-protocol.org/v1.0.1/topics/life-of-a-task/)
 
 ## 27.2 messageId、taskId 与 contextId 的不同范围
 
-这些标识回答的是不同问题：`messageId` 指明哪条通信，`taskId` 指明哪项有状态的工作，`contextId` 则把若干相关消息和任务归到同一组交互中。它们不是三个可互换的“会话 ID”。
+一轮交互中常会出现几个看起来相似的标识。可以把它们记成三个问题：`messageId` 回答“哪条消息”，`taskId` 回答“哪项工作”，`contextId` 回答“这些消息和工作属于哪组相关交互”。
 
-| 标识 | 标识对象 | 由谁产生 | 适合回答的问题 |
-| --- | --- | --- | --- |
-| `messageId` | 一条 Message | 创建这条 Message 的一方 | 这条具体通信是哪一条？ |
-| `taskId` | 一个 Task | 创建新 Task 的服务端 | 当前要查询或续接的是哪项工作？ |
-| `contextId` | 多条相关 Message 和一个或多个 Task 的逻辑集合 | Agent 可以生成；Client 也可以提供由 Agent 接受的值 | 这次交互与哪些上下文相关？ |
+- **`messageId`：** 标识一条 Message，由创建该消息的一方生成。用户补交文件时，这条新消息有自己的 `messageId`。
+- **`taskId`：** 标识服务端创建的一项 Task。新任务的 `taskId` 由 Server 生成；Client 后续携带它时，是在指向一个已经存在的任务，不是自行给新任务指定 ID。
+- **`contextId`：** 把相关 Message 和一个或多个 Task 逻辑上归在一起。Server 可以生成并返回它；Client 也可以提供，但只有 Server 接受时才能使用。调用方通常应把 Server 生成的值当作不透明标识，不解析其中含义。
 
-假设服务端建立了 `task-C42`，并把它放进 `context-C7`。随后采购方补交一份文件时，新 Message 会有自己的 `messageId`，并可携带 `taskId=task-C42` 与 `contextId=context-C7`，表示这条消息是针对该任务、且属于同一组交互。这里的 ID 仅为教学用标签，不是 A2A 规定的格式。规范规定新建 Task 的 ID 由服务端生成；Client 提交一个 ID 来创建新 Task 并不受支持。Client 若只在续接消息中提供 `taskId`，服务端可从被引用的 Task 推得其 `contextId`；两者都提供时必须一致。[A2A 多轮交互与标识语义](https://a2a-protocol.org/v1.0.1/specification/)
+例如，远端 Agent 创建了 `task-C42`，并把它放在 `context-C7` 中。采购方补交一张证书时，新 Message 生成新的 `messageId`，并携带已有的 `taskId=task-C42`，告诉 Server 这是原任务的补充。Client 也可以同时提供 `contextId=context-C7`；如果同时提供，两者必须指向同一个 Task 上下文。只提供 `taskId` 时，Server 会从该 Task 推出对应 `contextId`。[A2A 多轮交互与 ID 语义](https://a2a-protocol.org/v1.0.1/specification/)
 
-`referenceTaskIds` 是 Message 上可选的任务引用列表。它适合在一个新请求中明确指出相关的前序 Task，例如“基于刚才的证书比对，再补查制裁名单”。这个字段表达关联线索，并不把原 Task 改成新工作，也不自动保证服务端存有完整对话或能访问此前的全部材料。`contextId` 同样只表示逻辑分组：Agent 可以用它来管理自己的对话上下文，但协议本身不规定必须保存什么内部记忆、保存多久或怎样取回。任务关联与实际保留范围仍要分别理解。
+如果采购方要开始一项相关但不同的新工作，例如“在证书审核之外，再检查供应商制裁名单”，可以沿用同一个 `contextId`，但不要复用已完成的 `taskId`。新消息还可以使用 `referenceTaskIds` 指明它依赖哪一个前序 Task。这样既能看出两项工作相关，也能分别查询它们的状态和结果。
+
+这些 ID 只提供协议层的关联。`contextId` 不会自动带上完整对话、已上传文件或远端的内部记忆。Client 应明确说明新请求依赖什么信息，不能只因为 ID 相同就假定所有内容都被保存并可继续使用。
 
 ## 27.3 Task 状态：处理中、等待与结束
 
-Task 的 `status.state` 表明服务端报告的当前生命周期类别。A2A v1.0 定义了以下枚举；线上名称包含 `TASK_STATE_` 前缀：
+Task 的 `status.state` 告诉调用方 Server 报告的工作处于哪一类状态。入门时可以按“接收与处理、等待条件、结束”来理解：
 
-| Task 状态 | 含义 | 生命周期类别 |
+| 状态 | 直白解释 | 类别 |
 | --- | --- | --- |
-| `TASK_STATE_UNSPECIFIED` | 状态未知或无法判定；这是枚举的零值 | 未知，不是一个实际处理阶段 |
-| `TASK_STATE_SUBMITTED` | Task 已成功提交并获确认 | 已受理 |
-| `TASK_STATE_WORKING` | Agent 正在处理 Task | 处理中 |
-| `TASK_STATE_INPUT_REQUIRED` | Agent 需要额外输入才能继续 | 中断，等待输入 |
-| `TASK_STATE_AUTH_REQUIRED` | 继续所需的认证或授权条件尚待满足 | 中断，等待外部条件 |
-| `TASK_STATE_COMPLETED` | Task 已成功结束 | 终态 |
-| `TASK_STATE_FAILED` | Task 因错误结束 | 终态 |
-| `TASK_STATE_CANCELED` | Task 在完成前被取消 | 终态 |
-| `TASK_STATE_REJECTED` | Agent 决定不执行该 Task | 终态 |
+| `TASK_STATE_UNSPECIFIED` | 状态未知或不确定 | 未知值，不代表处理已经开始 |
+| `TASK_STATE_SUBMITTED` | Server 已接收并确认任务 | 已受理 |
+| `TASK_STATE_WORKING` | Agent 正在处理 | 处理中 |
+| `TASK_STATE_INPUT_REQUIRED` | Agent 需要更多输入才能继续 | 等待输入，可继续交互 |
+| `TASK_STATE_AUTH_REQUIRED` | Agent 正等待认证或授权条件 | 等待外部条件，可继续处理授权请求 |
+| `TASK_STATE_COMPLETED` | Server 报告任务成功结束 | 终态 |
+| `TASK_STATE_FAILED` | 任务因错误结束 | 终态 |
+| `TASK_STATE_CANCELED` | 任务在完成前取消 | 终态 |
+| `TASK_STATE_REJECTED` | Agent 决定不执行任务 | 终态 |
 
-`UNSPECIFIED` 常见于协议枚举的默认值，但其含义是“未知或不确定”，不能拿来表示“刚刚开始”。`SUBMITTED` 只说明任务已提交并获确认，也不能直接解读成 Agent 已开始执行；表示正在积极处理的是 `WORKING`。`INPUT_REQUIRED` 与 `AUTH_REQUIRED` 是等待外部条件的中断状态，不等同于失败。若因缺少证书而进入 `INPUT_REQUIRED`，状态所附的 Message 可以说明需要补交哪份文件。
+不要把这些状态理解为每个任务都必须逐一经过的固定路线。一个简单任务可能很快结束；一个需要补材料的任务会停在 `INPUT_REQUIRED`；也有任务会直接失败或被拒绝。`SUBMITTED` 表示任务已被接收和确认，不保证 Agent 已经开始处理；明确表示正在处理的是 `WORKING`。`UNSPECIFIED` 的意思是状态未知，不能拿来当作“刚开始”。
 
-`AUTH_REQUIRED` 的枚举说明用“需要认证”概括，但 v1.0.1 的任务内授权章节还用它表示 Agent 在工作途中请求调用方协助满足授权条件。例如，Agent 可能需要 OAuth access token 才能访问下游 API，也可能需要人类批准某项破坏性操作。因此它不只是“A2A 客户端尚未登录”的状态。Agent 应在状态附带的 Message 中说明所需授权，除非双方已通过带外方式或扩展约定；状态本身只报告工作正在等待授权条件，并不代表某个操作已经获准。[A2A TaskState 与任务内授权语义](https://a2a-protocol.org/v1.0.1/specification/)
+`INPUT_REQUIRED` 不是错误。如果 Agent 发现供应商缺少有效期证明，可以把 Task 置于这个状态，并通过随状态返回的 Message 说明需要补什么；采购方随后可以把文件发到同一个 Task。
 
-状态类别不是一张适用于所有 Agent 的完整迁移图。协议列出每种状态的含义，也规定终态 Task 不能再接收消息；但不能仅凭状态名称就推断每个实现都必须沿某条固定序列经过全部状态。阅读一次状态更新时，还要把 `TaskStatus` 的三个组成部分分开：必需的 `state` 是生命周期状态；可选的 `message` 是与该状态关联的说明或请求；可选的 `timestamp` 记录状态被记下的时间。说明文字不是状态本身，时间戳也不是完整事件历史。Task 进入 `COMPLETED` 说明协议工作已成功结束，并不证明证书比对结论准确、完整或符合采购方的业务标准。[A2A TaskState、TaskStatus 与任务内授权定义](https://a2a-protocol.org/v1.0.1/specification/)
+`AUTH_REQUIRED` 的字段名容易让人只想到“用户还没登录”。规范的任务内授权流程还可能表示 Agent 需要调用方协助取得下游 API 凭证，或需要人工批准一项敏感动作。看到这个状态，要查看随状态提供的说明，再决定由谁联系用户、获取凭证或拒绝授权；不能把“状态变成 AUTH_REQUIRED”理解成操作已经获批。[A2A TaskState 与任务内授权](https://a2a-protocol.org/v1.0.1/specification/)
+
+状态里还有两个辅助信息：可选的 `message` 解释这个状态或提出请求；可选的 `timestamp` 记录该状态被记录的时间。阅读时要把状态、说明和时间分开。尤其是 `TASK_STATE_COMPLETED` 只表示 Server 报告协议任务成功结束，不代表报告事实准确、审核完整或符合采购规则，业务系统仍要检查 Artifact 和相应证据。
 
 ## 27.4 多轮交互、任务细化与终态不可重启
 
-多轮交互可能发生在同一 Task 内，也可能在同一 `contextId` 下开始一个新 Task。两者的区别取决于原工作是否仍在进行，以及新消息要继续哪一项工作。
+如果任务还没结束，Client 可以用新 Message 继续这项工作。比如 Task 进入 `INPUT_REQUIRED`，采购方补交材料时，把新消息关联到原 `taskId` 和 `contextId`。这样 Server 知道这份文件是为原来的证书核对补交的，而不是一项全新的请求。
 
-在证书比对的例子中，Agent 发现缺少一份有效期证明，可以把现有 Task 状态更新为 `INPUT_REQUIRED` 并附上说明。采购方补交材料时，将新 Message 指向原 `taskId` 和 `contextId`，就是针对该项仍未结束的工作提供输入。v1.0 规范明确规定，处于 `INPUT_REQUIRED` 的 Task 可通过携带相同 `taskId` 与 `contextId` 的新消息继续交互；这使补交材料仍属于原来那项比对工作，而不另造一项结果记录。[A2A 多轮交互模式](https://a2a-protocol.org/v1.0.1/specification/)
+如果任务已经进入 `COMPLETED`、`FAILED`、`CANCELED` 或 `REJECTED`，它就处于终态，不能再往里面添加新消息，也不能把旧任务重新打开。采购方若想基于已完成结果继续做制裁名单检查，应发起一条新的 Message，并可以：
 
-等到 Task 进入 `COMPLETED`、`FAILED`、`CANCELED` 或 `REJECTED`，它就已到终态，不能重新启动，也不能接受后续消息。如果采购方之后要求“在已完成的证书检查基础上，再比对供应商的制裁名单”，这是一项新的工作：Client 在新 Message 中沿用原 `contextId`，并可用 `referenceTaskIds` 明确引用旧 Task；服务端再按请求返回 Message，或创建一个有新 `taskId` 的 Task。旧 Task 的终态仍代表原始工作的结局，新 Task 代表新的细化或后续工作。A2A 的 Life of a Task 指南明确把终态后的 refinement 表述为同一 context 下的新交互，不能重启旧 Task。[Task refinement 与不可变终态](https://a2a-protocol.org/v1.0.1/topics/life-of-a-task/)
+1. 沿用原 `contextId`，把它放在同一组相关交互中；
+2. 在 `referenceTaskIds` 中列出前一个 Task，说明新请求参考什么；
+3. 让 Server 为新工作返回 Message，或创建有新 `taskId` 的 Task。
 
-因此，`contextId` 可以把这两个 Task 放在同一相关交互组里，`referenceTaskIds` 则能在新 Message 上指明具体依赖哪一个旧 Task。前者是较宽的分组，后者是明确引用；它们都不会把两个 Task 合并为一个，也不意味着服务端一定保有可供新请求重放的全部输入和结果。调用方需要明确指出想继续的工作，服务端仍依据实际可用的上下文处理；若信息不足，可以要求进一步澄清。
+旧 Task 保留原来的状态和 Artifact，新 Task 表示新的工作。这样在审计或排查时，可以分清“第一次核对提交了什么、产生了什么结果”和“后来又要求了什么”。A2A 任务指南也把终态后的修改建模为同一个 `contextId` 下的新交互，而不是重启旧任务。[A2A Task refinement 与终态语义](https://a2a-protocol.org/v1.0.1/topics/life-of-a-task/)
+
+`contextId` 和 `referenceTaskIds` 用途也不同：前者把一组交互关联起来，后者指出某条新消息具体参考哪些旧任务。若新请求依赖某个旧文件或报告，应用还应明确引用那个 Artifact；不能指望 Agent 仅凭相同的 `contextId` 就猜对需要使用的版本。
 
 ## 27.5 Task 历史与协议上下文的边界
 
-Task 可以带有 `history`，其中保存与该 Task 执行有关的部分 Message。但 `history` 是可选字段，而且规范明确说明，并非所有 Message 都保证被持久化：任务创建前的消息可能不在历史中，执行期间的临时信息也可能不保存。Agent 决定哪些消息写入 Task history。因此，“同一个 `contextId`”不能被当作“服务端保留了完整聊天记录”的承诺。
+Task 可以包含 `history`，用于返回与任务执行相关的 Message。但它不保证是完整聊天记录。任务开始前的消息可能不在里面，处理中用于说明进度的临时消息也可能不会保存；哪些消息进入历史由 Agent 实现决定。客户端断开后再重连，还可能错过一部分流式状态消息。因此，不能把“有 `contextId`”理解成“服务端永久保存了整个对话”。[A2A Task history 规范](https://a2a-protocol.org/v1.0.1/specification/)
 
-获取 Task 时，Client 可以用 `historyLength` 请求返回最近多少条历史消息。这个参数给的是返回条数上限；服务器可以施加更低的限制。未设置该参数也不保证返回所有历史，服务器可以采用自己的默认范围。[A2A Task history 与 historyLength 语义](https://a2a-protocol.org/v1.0.1/specification/) 因而，Task history 适合作为协议交互的一部分供客户端查看，不能自动充当可审计、可完整重放的记录。
+Client 查询 Task 时可以通过 `historyLength` 指定最多返回多少条最近消息。设置为 `0` 表示不请求历史；设置为正数时，Server 返回的数量不能超过这个数，但可以更少。省略参数只表示客户端没有设置上限，Server 仍可按自己的默认策略决定返回多少条，不等于一定返回全部历史。
 
-如果采购应用需要在争议发生时复原“当时提交了哪些材料、Agent 看到了哪些指令、每一轮具体返回了什么”，它必须另行约定并实现自己的保存、访问和保留规则。A2A 提供 Task、Message、Context 之间的关联标识，也提供可选的任务历史；是否完整持久化、怎样查询以及保存多久，仍是部署双方或应用自身的合同。把这层边界讲清，才能正确使用 Task 做跟踪，同时避免把协议中的关联能力误当成记忆、审计或质量保证。
+如果采购应用需要复原一次审核的完整过程，例如提交过哪些证书、用户何时批准、Agent 使用了哪一版结果，就要在 A2A 之外设计审计记录和保存期限。可以用 `taskId`、`contextId` 和 `messageId` 作为关联键，但还要单独定义哪些事件必须落库、哪些结果需要长期保留，以及谁能查看。A2A 提供任务追踪和可选历史，不自动提供完整审计、无限期记忆或可重放能力。

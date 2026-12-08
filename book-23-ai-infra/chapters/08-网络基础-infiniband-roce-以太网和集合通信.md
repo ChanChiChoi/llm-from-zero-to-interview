@@ -1,213 +1,214 @@
 # 第 8 章 网络基础：InfiniBand、RoCE、以太网和集合通信
 
+训练任务的 GPU 能互相通信，不代表通信就不会拖慢训练。每个 GPU 上的进程都要按模型配置计算和交换数据；到了需要同步的地方，作业会等相关进程把这一步做完。
+
+本章用一次多卡训练步串起网络知识：先确认哪些进程在等，再看它们执行了什么集合通信，接着查 GPU、主机、网卡和网络 fabric 的路径，最后用真实模型复核。这样遇到“通信慢”时，你能判断该找训练工程师、主机管理员，还是网络工程师一起排查。
+
 ## 8.0 范围、证据与层次
 
-分布式训练不是把 GPU 连接起来就能自动扩展。每个 rank 运行计算并交换数据；当程序到达同步点时，快 rank 可能要等慢 rank，网络路径、设备放置、通信库和任务本身都会影响训练步时间。
+**rank** 是分布式任务中一个工作的逻辑编号；它常对应一个 GPU 进程，但编号不等于机器上的 GPU 编号。**集合通信（collective）** 是一组 rank 必须共同参与的数据操作，例如把各 rank 的梯度合并后发回所有 rank。
 
-因此，排查“通信慢”要先拆开几个层次：
+一次通信经过四层：
 
-1. **网络与 fabric**：链路、交换网络、拥塞管理和路由。
-2. **主机与 GPU 数据路径**：GPU、PCIe、CPU/NUMA、NIC 之间的实际路径。
-3. **通信语义与实现**：AllReduce 等操作由什么 rank 参与，通信库选择怎样的算法和传输。
-4. **应用关键路径**：通信是否与计算重叠，是否有 rank 落后，最终是否限制训练步或服务 SLO。
+1. **应用和并行配置**决定哪些 rank 互相通信、交换什么数据。
+2. **通信库**（例如 NCCL）组织集合操作，并按可用条件选择实现路径。
+3. **主机与 GPU 数据路径**连接 GPU 内存、CPU/NUMA、PCIe 和 NIC。
+4. **网络 fabric**通过网卡、链路和交换设备把数据送到其他节点。
 
-本章按这些层次说明 RDMA、InfiniBand、RoCE、Ethernet 和集合通信。具体带宽与配置要以目标机器、驱动、通信库和工作负载的实测为准。
-
-研究证据与版本边界见 [book23-network-collectives-2026-12-01.md](../../research/book23-network-collectives-2026-12-01.md)。
+本章的命令和机制以 [NCCL 当前文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html)、[CUDA GPUDirect RDMA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/)、[NVIDIA Cumulus Linux 5.19 RoCE 文档](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 和 [InfiniBand Trade Association 概览](https://infinibandta.org/about-infiniband/)为据。公开云服务示例会注明厂商和边界；完整来源见[本章研究记录](../../research/book23-network-collectives-2026-12-01.md)。
 
 ## 8.1 为什么网络会成为关键路径
 
-数据并行训练中，各 rank 往往需要同步梯度或其分片。张量并行会在模型层内部交换激活或部分结果；流水线并行在阶段之间传递张量；专家并行会分发 token 并收集专家输出。不同策略产生的通信频率、消息大小和 rank 组各不相同。
+想象一次四个 rank 参加的训练步：每个 rank 先处理自己拿到的数据，随后需要执行一次同步操作，完成后才能继续下一步。若 rank 2 的数据加载或计算比其他 rank 慢，其他 rank 即使网络正常，也可能在同步点等它。若所有 rank 几乎同时到达，但通信很久才结束，才更值得检查通信路径和 fabric。
 
-计算与通信可以部分重叠时，通信时间不一定全部加到训练步上。但在同步边界，某个 rank 尚未完成所需通信，其他 rank 就可能等待。此时可见的“通信时间”可能同时受到网络传输、collective 调度、GPU/NIC 路径、rank 放置和其他 rank 进度影响。
+| 看到的现象 | 先理解成什么 | 下一步查什么 |
+| --- | --- | --- |
+| 少数 rank 到同步点明显更晚 | 它们在通信开始前已经落后 | 数据加载、CPU/NUMA、GPU 计算、主机负载 |
+| 各 rank 到达时间接近，但 collective 结束慢 | 通信本身或共同资源可能变慢 | rank/GPU/NIC 映射、NCCL、链路和拥塞计数器 |
+| collective 看起来正常，但训练步仍变慢 | 瓶颈可能在计算、数据或通信与计算的衔接 | profiler 时间线、数据等待、计算重叠和检查点 |
 
-要区分三种观察：
-
-- **链路吞吐较高**，说明链路正在传送数据，不足以证明训练效率高。
-- **collective 基准较快**，说明特定进程布局、消息形状和当前环境下测试路径表现良好，不足以证明真实训练没有其他瓶颈。
-- **训练步变慢**，是应用层结果；需要结合 rank 时间线和通信轨迹，才能判断网络是不是原因。
+通信只有在能和计算重叠时，才可能部分隐藏在训练步里。到达同步边界时，如果某个 rank 还没完成，其他 rank 就不能越过需要全组结果的那一步。因此，全组推进速度常由关键路径上的慢 rank 决定；“链路很忙”或“通信库有输出”都不能单独证明训练有效吞吐高。
 
 ## 8.2 带宽、时延和拥塞
 
-链路标称速率是物理连接能力的描述；应用实际看到的 payload 吞吐还受协议开销、并发流量、消息大小、通信模式、NIC 和 GPU 路径等因素影响。注意单位：Gb/s 是每秒十亿比特，GB/s 是每秒十亿字节，二者不能直接按同一个数字比较。
+先把两个常被混淆的指标分开：**带宽**关注一段时间能搬多少数据；**时延**关注一条消息或一个操作多久完成。小消息更容易被启动和排队时间影响，大消息更容易暴露持续传输能力。平均时延可能掩盖少数很慢的请求，而同步训练常会被这样的慢消息拖住。
 
-时延关注一次通信或操作完成所需时间。小消息通常更容易受到启动、同步和排队开销影响；大消息更容易暴露持续传输能力。平均时延也可能掩盖尾部停顿：少数很慢的通信就可能在同步作业中拖住一整步。
+单位也要分清。链路标称的 400 Gb/s 是每秒 400 千兆比特；换成字节是 50 GB/s 的原始上限。协议头、控制信息、共享流量和设备开销都会让应用可用的 payload 吞吐更低。这个换算只帮助识别单位，不是 NCCL 或训练吞吐预测。
 
-排查时要结合观察：
-
-- **吞吐**：应用有效数据量与时间的关系，或网卡/链路的传输统计。
-- **时延分布**：平均值之外，也看高分位和抖动。
-- **rank 偏斜**：不同 rank 的计算、通信和等待时间是否明显不同。
-- **拥塞与错误**：队列、丢包、重传、PFC、ECN/CNP、链路错误或降速计数器是否随问题增长。
-- **应用结果**：训练步时间、样本吞吐或推理 SLO 是否随通信变化。
-
-这些信号需要在同一时间段、相同工作负载和相同设备布局下对照。单独看到高带宽、非零 PFC 计数或一次时延尖峰，都不能直接定位根因。
+**拥塞**是多个发送方同时争用有限链路或队列时发生的排队。排查时将以下信息放在同一时间线上：训练步时间、rank 到达同步点的先后、collective 时间、网卡/交换机队列和错误计数器、链路速率与丢包/重试。只看一个高速率数字、一个 PFC 计数或一次时延尖峰，通常不能确定根因。
 
 ## 8.3 RDMA 和 GPU Direct RDMA
 
-RDMA 允许网络设备在受控的内存注册和队列语义下，直接在远端或本地注册内存之间移动数据，减少某些数据路径中的 CPU 拷贝和内核参与。应用仍需要创建通信上下文、注册内存、提交工作并处理完成与同步；因此“有 RDMA”不等于“CPU 完全不参与”。
+普通网络程序有时会把数据在 GPU 内存、主机内存和网卡之间搬运多次；具体路径取决于框架、驱动和通信库。RDMA（Remote Direct Memory Access）让网卡在应用预先登记并授权的内存区域上执行数据传输，减少数据移动过程中的部分 CPU 和内核开销。CPU 仍要参与初始化通信、提交工作、处理完成状态和同步。
 
-GPUDirect RDMA 是 NVIDIA GPU 与第三方设备之间的一种直接数据路径能力。受支持的平台可通过 GPU BAR 映射让 NIC 访问 GPU 内存，但内存注册、PCIe/系统配置和 CUDA 同步语义都需要满足条件。并非每个程序、缓冲区或部署都会自动采用这条路径；实现也可能使用其他缓冲或传输路径。[NVIDIA GPUDirect RDMA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/) 专门说明映射、注册和内存顺序要求。
+GPUDirect RDMA 再把受支持 GPU 内存纳入这条路径。下面是便于理解的两种示意，真实系统不一定采用图中的每个中转步骤：
 
-实际验证可以回答三个不同问题：
+```text
+可能经过主机暂存的路径：GPU 内存 → 主机内存 → NIC 网卡 → 网络
+满足平台条件的 GPU Direct 路径：GPU 内存 ↔ NIC 网卡 → 网络
+控制工作：CPU/驱动/通信库仍需建立连接、提交传输并协调同步
+```
 
-1. 当前 NIC 与 GPU 是否具备所需的硬件和驱动支持？
-2. 目标通信库是否探测到并使用预期的 GPU-NIC 路径？
-3. 在真实任务的消息大小、并发和放置条件下，这条路径是否改善关键路径？
-
-不能把“驱动安装成功”或“集群支持 RDMA”当作这三个问题的共同答案。
+GPU Direct 路径依赖 GPU/NIC 支持、PCIe 和系统配置、内存映射、驱动以及正确的同步可见性。NVIDIA 文档还提醒，理论上满足某个拓扑条件，并不保证所有芯片组和平台运行良好。[GPUDirect RDMA 条件](https://docs.nvidia.com/cuda/gpudirect-rdma/) 因此，不能从“有 RDMA 网卡”推断“GPU 数据自动零拷贝”，也不能假设 CPU 完全不参与。
 
 ## 8.4 InfiniBand fabric
 
-InfiniBand 是一套互连架构与 fabric 体系，应用可借助 RDMA 传输和集合通信库在节点间交换数据。它不是集合通信算法本身：AllReduce、AllGather 等仍由通信库和应用定义。
+InfiniBand 是一整套互连 fabric，不只是插在服务器上的一张网卡。主机上的 HCA（Host Channel Adapter，可理解为 InfiniBand 网卡）接入交换网络；子网管理器（Subnet Manager，SM）负责发现和初始化 fabric，并为网络运行提供管理信息。NCCL 当前文档指出，InfiniBand fabric 需要有运行中的 SM。
 
-InfiniBand fabric 需要 Subnet Manager 初始化并维护子网。NVIDIA NCCL 的当前网络排障文档建议检查端口是否 Active、链路层和速率是否符合预期，并检查 SM 状态、端口错误计数器及低层链路测试。[InfiniBand Trade Association 概览](https://infinibandta.org/about-infiniband/) 描述了其作为服务器、通信设备和存储等互连的行业标准 I/O 架构；具体能力仍应以所部署设备和软件为准。
+第一次排查先确认基础状态，不急着调 NCCL 参数：
 
-选用 InfiniBand 时应核实：
+```bash
+ibstatus
+sminfo
+perfquery -x <lid>
+```
 
-- GPU、NIC、交换机、驱动和通信库是否互相兼容；
-- 端口速率、布线、交换层次、Subnet Manager 和故障恢复是否满足目标规模；
-- 低层链路基准和目标 collective 基准能否达到任务要求；
-- 团队是否有能力运营、监控和排查这套 fabric。
+`ibstatus`/`ibstat` 可查看端口状态、链路层和速率；`sminfo` 用于确认子网管理器；`perfquery` 查看端口错误计数器。若这些基础信息看起来正常但节点仍不通，再按目标环境运行低层连通或带宽测试，例如 NCCL 文档列出的 `ibping`、`ib_write_bw`。命令权限和参数按集群工具版本确认。[NCCL InfiniBand 排查步骤](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/networking_troubleshooting.html)
 
-“使用 InfiniBand”本身不是应用性能承诺，链路是否健康、rank 如何放置、通信库是否走预期路径仍然重要。
+InfiniBand 集成了自己的 fabric 管理和 RDMA 语义，但它不替应用决定 AllReduce 的输入输出，也不保证模型训练一定达到预期吞吐。设备兼容、布线、交换层次、SM、端口健康和团队运维能力都要一起评估。
 
 ## 8.5 RoCE：在 Ethernet 上承载 RDMA
 
-RoCE 将 RDMA 通信放到 Ethernet 网络上。RoCEv1 运行在链路层，不能像 IP 流量那样跨三层路由；RoCEv2 使用 UDP/IP 封装，可在支持的 IP 网络中路由。不同 NIC、交换机和软件版本对配置、拥塞反馈和诊断的支持范围会不同。
+RoCE 是在 Ethernet 链路上承载 RDMA 的方式。RoCEv1 在 Ethernet 链路层工作，通常只能在同一二层网络范围内通信；RoCEv2 把 RDMA 流量封装在 UDP/IP 中，允许支持它的网络按 IP 路由。设备和软件版本会决定具体可用能力，不能只凭名称判断部署条件。[NVIDIA RoCE 协议说明](https://networking-docs.nvidia.com/mlnxenswum/581121lts/rdma-over-converged-ethernet-roce)
 
-RoCE 常见部署讨论 PFC、ECN、CNP、队列和流控，因为拥塞会影响 RDMA 流量表现。但“RoCE 所有部署都必须使用完全无损 Ethernet”不是可靠的通用规则。以 NVIDIA Cumulus Linux 文档为例，其特定版本描述了配置 lossless（PFC 与 ECN）以及 lossy（ECN）的模式；这只说明该产品有这些配置路径，不能直接推广为所有厂商的最佳实践。[Cumulus Linux RoCE 文档](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/)
+RoCE 网络常会出现三个名字：
 
-RoCE 问题可能出现在链路，也可能来自拥塞管理或配置不匹配。排查时应将训练/collective 的时延和吞吐，与 NIC 和交换机可见的 PFC、ECN、CNP、队列、丢包和端口错误计数器对齐。[NCCL 网络排障文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/networking_troubleshooting.html) 提供了按 RoCE fabric 检查这些信号的建议。不要只为消除一个计数器而盲目修改网络参数；先确认信号是否与应用异常同时出现。
+- **PFC（Priority Flow Control）**：网络队列承压时，按流量优先级暂停一类流量。
+- **ECN（Explicit Congestion Notification）**：链路标记拥塞，而不一定先丢弃数据包。
+- **CNP（Congestion Notification Packet）**：RoCEv2 中接收端看到拥塞标记后，可向发送端回传的拥塞通知包，帮助发送端降低发送速率。
+
+不同厂商和版本可以采用不同配置。NVIDIA Cumulus Linux 5.19 文档同时描述了使用 PFC/ECN 的 lossless 配置和使用 ECN 的 lossy 配置；这是该交换系统支持的配置模式，不是所有 RoCE 网络必须采用的一套参数。[Cumulus Linux 5.19 RoCE 配置](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 端系统、交换机、队列和拥塞反馈必须按完整部署验证。
+
+看到 PFC、ECN 或 CNP 计数器增长时，先检查它是否与训练时延尾部、吞吐波动、队列丢弃或作业异常同时出现。非零计数不自动表示网络配置错误；为消除单个计数器而改动 PFC/ECN，也可能让系统的拥塞行为更差。
 
 ## 8.6 Ethernet、RoCE 与 InfiniBand 如何比较
 
-“Ethernet”可以指许多不同的链路、网络设计和传输方式。普通 IP 通信、Ethernet 上的 RoCE RDMA、InfiniBand fabric 是不同方案；不应把它们混成“以太网对 InfiniBand”的单一性能比较。
+“Ethernet”是链路和网络生态的总称；普通 IP/Ethernet、在 Ethernet 上跑 RDMA 的 RoCE、InfiniBand fabric 是不同选择。比较时不要问“哪一种绝对最好”，而要问当前任务、设备和团队能否把所需通信稳定地跑出来。
 
-| 方案 | 可确认的特点 | 需要按部署核实的事项 |
-|---|---|---|
-| InfiniBand | 专用 fabric 架构；RDMA 集成在该体系中 | 设备兼容性、Subnet Manager、端口与交换层次、运维工具、目标任务的实测表现 |
-| RoCE | 在 Ethernet 上承载 RDMA；RoCEv1 与 RoCEv2 的网络范围不同 | NIC/交换机支持、PFC/ECN/CNP 策略、路由和 QoS、共享流量影响、端到端计数器 |
-| 普通 IP/Ethernet | 可以使用广泛的 Ethernet/IP 设备和运维能力 | 通信栈、CPU 与内存路径、消息模式、规模、拥塞、collective 实测和目标 SLO |
+| 方案 | 读者可以先这样理解 | 需要实地核对 |
+| --- | --- | --- |
+| InfiniBand | 采用 InfiniBand 自己的 fabric、端口和管理机制，支持相应 RDMA 通信 | HCA/交换机兼容、SM、端口健康、低层测试、NCCL 版本和团队运营能力 |
+| RoCE | 复用 Ethernet 网络承载 RDMA，RoCEv1/v2 的路由范围不同 | NIC/交换机版本、PFC/ECN/CNP 策略、QoS、共享流量、队列和端到端诊断 |
+| 普通 IP/Ethernet | 通过常见 IP 协议栈通信；适不适合取决于消息量、并发和应用目标 | CPU/内存路径、通信库后端、集群规模、拥塞、目标任务实测 |
 
-选型时把问题写成可验证条件：任务需要的有效吞吐和时延是多少？通信组如何跨节点？目标网络和通信库能否实现？共享流量和拥塞如何管理？团队能否监控和恢复？设备、软件、供应、成本和迁移约束是什么？
-
-普通 Ethernet 并不会只因名称而天然不适合大规模任务。是否足够，取决于网络实现、工作负载、规模、并发流量、软件栈和运维能力；这些条件必须在目标环境验证。也不要因为方案支持 RDMA，就假设它一定比其他路径更快或更易运营。
+选型时至少把五件事写在一起：通信形状和目标 SLO、现有 NIC/交换机和软件兼容、真实消息模式下的 collective 测试、团队的告警与故障处理能力，以及成本和故障恢复要求。Ethernet 不因名字就天然不能跑大规模训练；RDMA 也不意味着配置更简单或总会更快。
 
 ## 8.7 集合通信的语义
 
-集合通信是在一组 rank 之间共同执行的数据操作。NCCL 文档要求参与 rank 以兼容的调用、数据类型和元素数量组成同一个 collective；不匹配可能导致挂起、崩溃或数据错误。rank 是通信组中的逻辑编号，不必等于物理 GPU 编号。[NCCL 集合操作文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)
+看懂集合通信，先把它当作 rank 之间的数据搬运规则。下面用三个 rank 做一组很小的演算；这些数字只用于说明输入怎样变成输出。
 
-| 操作 | 结果语义 | 常见使用场景 |
-|---|---|---|
-| AllReduce | 各 rank 的对应元素先按指定操作归约，每个 rank 都得到相同结果 | 数据并行梯度同步的一种常见形式 |
-| AllGather | 每个 rank 提供一段数据，所有 rank 都得到按 rank 次序拼接的完整结果 | 参数或激活分片后的重建 |
-| ReduceScatter | 各 rank 数据先归约，再把结果分块分发，每个 rank 获得其中一块 | 分片梯度或分布式优化器的一种通信形式 |
-| Broadcast | root rank 的数据复制到组内所有 rank | 参数、缓冲区或状态初始化 |
+| 操作 | 各 rank 输入 | 操作结束后得到什么 |
+| --- | --- | --- |
+| AllReduce 求和 | rank 0 `[1, 10]`；rank 1 `[2, 20]`；rank 2 `[3, 30]` | 三个 rank 都得到 `[6, 60]` |
+| AllGather | rank 0 `[A]`；rank 1 `[B]`；rank 2 `[C]` | 三个 rank 都得到按 rank 排列的 `[A, B, C]` |
+| ReduceScatter 求和 | rank 0 `[1, 10, 100]`；rank 1 `[2, 20, 200]`；rank 2 `[3, 30, 300]` | 先按位置求和为 `[6, 60, 600]`，再分块给各 rank：`[6]`、`[60]`、`[600]` |
+| Broadcast | root rank 0 输入 `[7, 8]` | rank 0、1、2 都得到 `[7, 8]` |
 
-例如，三个 rank 分别输入向量 [1, 10]、[2, 20]、[3, 30]，求和 AllReduce 后每个 rank 都得到 [6, 60]。AllGather 与 ReduceScatter 的数据布局不同：前者每个 rank 得到全量拼接，后者每个 rank 只得到归约结果的一块。
+AllReduce 常用于把各 rank 的梯度合并并让每个 rank 继续使用同一结果；AllGather 把各 rank 的分片拼到每个 rank；ReduceScatter 把归约结果拆开分给各 rank；Broadcast 把 root rank 的内容发给全组。NCCL 文档要求各 rank 以兼容的操作、数据类型和元素数量共同调用；不匹配可能导致挂起、崩溃或数据错误。[NCCL Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)
 
-NCCL 文档指出 ReduceScatter 后接 AllGather 在语义上可组成 AllReduce；这并不意味着两个单独调用与库内某个 AllReduce 实现具有相同性能或调度行为。具体性能由消息布局、拓扑、通信库和配置决定。
+ReduceScatter 后接 AllGather 可以在语义上组成 AllReduce，但这不代表两次调用和 NCCL 内部某个 AllReduce 算法速度相同。语义说明“结果是什么”，通信库实现说明“数据怎样移动”。
 
 ## 8.8 Ring、Tree 与拓扑感知实现
 
-Ring 和 Tree 是理解 collective 的两种直观算法模型：
+以刚才的 AllReduce 为例，一种 Ring 实现会把数据切成小块，让 rank 沿环逐轮传递和归约。常见的环形 AllReduce 可先完成归约并把结果分散到各 rank，再把各分片继续传一圈，让每个 rank 得到完整结果。
 
-- **Ring** 把 rank 组织成环，数据分块并在相邻 rank 间逐步传递。它可以形成流水传输，但步骤数、链路利用和耗时会随 rank 数、拓扑和消息大小变化。
-- **Tree** 把 rank 组织成树状阶段，数据沿树汇聚或分发。树形深度可随组大小变化，但实际收益取决于链路、分支、负载与具体实现。
-- **分层或硬件协助实现** 可以利用节点内互联、跨节点网络或交换设备能力，将操作拆成多个阶段。
+```text
+Ring 示意：rank 0 ↔ rank 1 ↔ rank 2 ↔ rank 3 ↔ rank 0
 
-不能据此总结“Ring 总比 Tree 快”或“消息超过某固定大小就一定切 Tree”。NCCL 当前文档列有 Ring、Tree、CollNet、NVLS、PAT 等版本相关算法选项；未手动指定时，NCCL 会依据可用拓扑和架构选择算法。[NCCL 环境变量文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html) 说明具体支持项随版本演进。
+Tree 示意：          rank 0
+                    /       \
+                 rank 1     rank 2
+                              /
+                           rank 3
+```
 
-如果怀疑算法选择影响性能，应记录 NCCL/CUDA/驱动版本、拓扑、rank 映射、消息大小和并发负载，先取得应用和 collective 基线，再做单变量对照。不要把手工固定算法当作通用优化。
+在 Tree 的概念模型里，部分结果先沿分支汇总到根节点，最终结果再沿树分发回来。真实库会根据链路和设备把通信映射到硬件路径；上面的环与树只讲数据组织，不表示某个集群实际的 rank 排列。
+
+两种组织方式都可能有用处，也都有与 rank 数、消息大小、拓扑和竞争相关的代价。当前 NCCL 文档还列有 CollNet、NVLS、PAT 等版本相关实现；默认情况下 NCCL 会根据可用拓扑和架构选择算法。不要只因为某个消息或 rank 数就写死 Ring 或 Tree，先保留基线并用目标任务复测。[NCCL 算法选项](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)
 
 ## 8.9 并行策略怎样产生不同通信
 
-通信模式要从训练策略和框架配置看，不能仅根据“数据并行”或“张量并行”名称推断唯一操作。
+并行策略决定模型和数据怎样分到 GPU，也由此产生不同通信形状。以 Megatron Core 和 PyTorch FSDP 为例，常见关系如下；具体调用序列仍以当前框架、模型和配置为准。
 
-- **数据并行（DP）**：常见做法是在副本之间同步梯度；实现可以使用 AllReduce，也可以使用 ReduceScatter 等分片形式。
-- **FSDP/ZeRO 与分布式优化器**：参数或优化器状态分片后，框架可能按层进行参数 AllGather 和梯度 ReduceScatter，并与计算重叠。实际序列取决于分片策略、框架版本和配置。
-- **张量并行（TP）**：层内分块运算需要交换部分结果或激活，可能使用 AllReduce、AllGather、ReduceScatter 等操作。通信组通常较局部且频繁，但规模、模型结构和实现会改变流量。
-- **流水线并行（PP）**：主要在相邻阶段间传递激活和梯度，常涉及点对点通信与流水调度；它不等于每一步都执行相同的全局 AllReduce。
-- **专家并行（EP）**：路由 token 到专家并收集输出，常见流量包括 AllToAll 或等价的数据交换；热点专家和路由分布也会影响负载。
+| 训练做法 | 可以这样理解 | 常见通信形状 |
+| --- | --- | --- |
+| 数据并行（DP） | 多份模型处理不同批次，再让更新保持一致 | 梯度 AllReduce，或分片方案里的 ReduceScatter/AllGather |
+| FSDP/ZeRO 一类状态分片 | GPU 只保存部分参数、梯度或优化器状态，需要时取回当前层参数 | AllGather 参数、ReduceScatter 梯度；有些实现会和计算重叠 |
+| 张量并行（TP） | 把单层的计算或矩阵切到多张 GPU | 交换中间结果，常见操作包括 AllReduce、AllGather 或 ReduceScatter |
+| 流水线并行（PP） | 不同 GPU 负责模型的不同层段 | 相邻阶段之间传递激活和梯度 |
+| 专家并行（EP） | MoE 模型把不同专家放到不同 GPU | 把 token 发给对应专家，再收集结果；AllToAll 是一种常见实现 |
 
-NVIDIA Megatron Core 文档展示了张量并行中的 AllReduce、ReduceScatter 及其与计算重叠的实现；Megatron Core 的 MoE 文档也展示了分布式优化器和并行策略中的通信重叠例子。[Megatron Core 张量并行文档](https://docs.nvidia.com/megatron-core/developer-guide/latest/apidocs/core/core.tensor_parallel.layers.html) [Megatron Core 并行与通信优化文档](https://docs.nvidia.com/megatron/moe) PyTorch FSDP 文档进一步展示了参数 AllGather、梯度 ReduceScatter 和预取/重叠配置。[PyTorch FSDP 文档](https://docs.pytorch.org/docs/stable/fsdp.html)
+Megatron Core 展示了数据、张量、流水线和专家并行可组合；其 MoE 文档也提供 AllToAll、AllGather 和其他 dispatcher 后端。PyTorch FSDP 文档说明分片参数会在需要时进行 AllGather、梯度会进行 ReduceScatter，并可用预取实现通信与计算重叠。[Megatron Core 并行策略](https://docs.nvidia.com/megatron/parallelism-guide) [Megatron Core MoE dispatch](https://docs.nvidia.com/megatron/moe) [PyTorch FSDP](https://docs.pytorch.org/docs/stable/fsdp.html)
 
-提高并行度可能增加通信组规模或改变消息布局，缩小单卡计算量后也可能减少可供重叠的计算时间。因此应同时观察模型吞吐、内存占用、通信等待、rank 偏斜和收敛质量，而不是只优化网络带宽。
+这张表是理解入口，不是“某种并行永远只用某个 collective”的对照表。要判断目标任务的通信量和频率，应读训练配置、通信库日志和 profiler trace。
 
 ## 8.10 通信优化的顺序
 
-一次优化应能回答“哪个证据说明当前问题属于这一层”。可按以下顺序推进：
+发现通信慢时，按“先找到慢在哪里，再改变配置”的顺序做：
 
-1. **定义目标**：确定要改善的是训练步时间、样本吞吐、每轮时间、推理时延还是单位任务成本，并记录任务规模和并行策略。
-2. **定位关键路径**：用框架 profiler、训练 trace 或 NCCL 日志确认哪些 collective 在关键路径上，以及哪些 rank 在等待。
-3. **检查布局与设备路径**：核对 rank 到 GPU/NIC 的映射、GPU-NIC/PCIe 路径、NUMA 绑定和通信库实际选择。
-4. **隔离通信路径**：在相同机器、rank 组和消息形状下运行 NCCL 或低层 RDMA/IB 基准，与目标应用对照。
-5. **对照 fabric 信号**：检查链路速率、错误、队列、丢包、重传和拥塞反馈是否与问题同时发生。
-6. **提出单一可证伪的改动**：例如改变 rank 放置、并行组或某个通信策略；记录版本和配置，避免一次修改多个变量。
-7. **回到完整工作负载**：重新测训练步、吞吐和任务质量，确认收益在目标负载中存在，并评估故障恢复和资源成本。
+1. **写清目标。** 是训练 step 变慢、样本吞吐下降，还是服务时延变高？保存模型、并行配置、规模和软件版本。
+2. **读应用时间线。** 找出慢在哪个 rank、哪一个 collective；判断 rank 是进得晚，还是进入后通信时间长。
+3. **核对路径。** 对照 rank 到 GPU/NIC 的映射、GPU-NIC/PCIe 拓扑、主机绑定和网络路径。
+4. **隔离测试。** 用 nccl-tests 或低层 RDMA/InfiniBand 工具测相同节点、rank 数、消息大小和通信操作。
+5. **对照设备计数器。** 在相同测量时段查看端口速率、错误、重试、队列和 RoCE 拥塞反馈。
+6. **一次改一个变量。** 例如改 rank 放置、消息分组或并行策略；记录改前改后配置，不要同时改算法、网络和模型。
+7. **回到完整任务。** 重新测 step、吞吐、等待和内存，并确认训练质量或服务目标没有受损。
 
-可以尝试通信与计算重叠、调整 bucket、改变并行策略或改善 placement，但这些措施都有内存、调度或资源代价。基准若与应用的消息大小、并发程度或 rank 位置不同，结果就不能直接迁移。
+计算与通信重叠、改变 bucket 大小、改并行策略都可能改变内存和调度代价。NCCL 环境变量按版本变化；没有 profiler 证据时，不要先复制别人的参数。
 
 ## 8.11 从慢 rank 向下排查
 
-遇到“通信慢”时，先确定异常发生在哪个层次。NCCL 当前网络排障文档建议对 InfiniBand 和 RoCE 分别使用相应的端口、SM、链路、RDMA 与网卡计数器检查方式；这些工具和计数器名称需按安装的软件栈核实。[NCCL 网络排障文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/networking_troubleshooting.html)
+先问“谁先慢”：如果有的 rank 还没到 collective，优先查它前面的数据和计算；如果各 rank 一起到达、都在 collective 内耗时，再检查通信设备和 fabric。
 
-| 观察到的现象 | 优先检查 | 不能直接得出的结论 |
-|---|---|---|
-| 所有 rank 的 collective 都变慢 | 共享链路/队列、全局拥塞、通信库版本和共同配置 | 不能仅凭同步变慢就断定交换机故障 |
-| 少数 rank 明显落后 | 节点负载、数据加载、CPU/NUMA、GPU/NIC 路径、局部链路和异常作业 | 不能把 rank 等待都归因于网络 |
-| 低层带宽或时延基准也异常 | 端口状态、链路速率、线缆/交换端口、PCIe 和 RDMA 统计 | 不能只靠提高 NCCL 日志级别修复物理或配置问题 |
-| 微基准正常而训练仍慢 | profiler 中的通信与计算重叠、消息形状、同步边界、rank 负载和 CPU 调度 | 不能认为微基准已证明训练通信健康 |
-| RoCE 下延迟尾部增大且吞吐波动 | 结合 NIC/交换机的 PFC、ECN、CNP、队列和丢包计数器 | 单独看到 PFC 或 ECN 计数不等于配置错误 |
+| 证据 | 排查方向 | 可用的下一步 |
+| --- | --- | --- |
+| 少数 rank 比其他 rank 晚到 | rank 本地工作或设备路径不均 | 看数据加载、CPU/NUMA、GPU 时间线和主机负载 |
+| rank 同时进入 collective，但用时都变长 | 共享通信路径或库配置 | 用相同 rank 布局跑 NCCL Tests，并查看 NCCL 日志 |
+| InfiniBand 端口不是 Active 或速率不对 | HCA、链路、线缆、交换端口或子网管理 | 用 `ibstatus`、`sminfo`、`perfquery` 和相应低层测试 |
+| RoCE 延迟尾部变高且吞吐波动 | 队列拥塞或流控配置需核对 | 对照 `ethtool -S <nic>` 以及交换机/NIC 的 PFC、ECN、CNP、队列丢弃计数器 |
+| NCCL Tests 正常但模型仍慢 | 基准与应用的消息、并发、放置或计算重叠不同 | 回到模型 profiler、rank 等待和数据供给；不要把微基准当端到端结论 |
 
-建议将排查切成几层：
-
-- **应用层**：训练步或请求的变化何时开始？受影响的是所有 rank，还是少数 rank？数据供给、CPU、GPU 计算是否同时改变？
-- **通信库层**：collective 类型、消息大小、组大小、rank 调用顺序和 NCCL 版本是什么？使用匹配版本的 NCCL Tests 检查所需通信。
-- **主机和 NIC 层**：确认端口/设备状态、速率和 PCIe/GPU Direct 路径；必要时用低层 RDMA 工具测端到端连接。
-- **fabric 层**：InfiniBand 检查 SM 与端口错误；RoCE 检查与该网络设计对应的拥塞和流控计数器。
-- **复测层**：在与异常相同的机群、并行组、消息大小和并发条件下复测，再回到完整应用验证。
+NCCL 网络诊断建议对不同 fabric 使用不同工具：InfiniBand 可查端口、SM、错误计数器和 `ib_write_bw`；RoCE 可查 `ethtool`、RDMA 统计以及交换机/NIC 的 PFC、ECN、CNP 和队列计数器。计数器要与异常时段对齐；单个非零值不等于根因。[NCCL 网络排查文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/networking_troubleshooting.html)
 
 ## 8.12 案例：AllReduce 延迟抖动
 
-假设多节点训练的 step 时间时快时慢，日志显示部分 AllReduce 等待时间波动。此时不要先改网络或固定某个算法，而应整理同一时段的证据。
+假设训练日志显示 AllReduce 有时很快、有时很慢。不要先改算法，先按以下顺序分清现象：
 
-| 证据 | 可检验的假设 | 下一步 |
-|---|---|---|
-| 少数 rank 在进入 AllReduce 前已落后 | 计算、数据加载或节点负载不均 | 对照 GPU 利用时间线、数据等待和 CPU/NUMA 负载 |
-| 所有 rank 同时进入通信，但通信时延一起变差 | 共享网络排队或共同资源争用 | 对照 NIC、交换机队列/错误统计与其他作业流量 |
-| 只有经过特定节点或 NIC 的 rank 变慢 | 路径、链路或设备健康差异 | 检查 rank-NIC 映射、端口速率、PCIe 和低层测试 |
-| NCCL Tests 正常，应用仍然抖动 | 消息形状、并发、overlap 或应用负载与测试不同 | 用应用 profiler 标出实际 collective、等待与计算依赖 |
+1. 从训练 trace 记录每个 rank 到达 AllReduce 的时间。若某个 rank 一直最后到，先看它的数据加载、CPU/GPU 工作和节点状态。
+2. 若各 rank 到达时间接近，比较它们在 collective 里的耗时，并确认异常是否只出现在特定节点、网卡或 rail。
+3. 用相同 rank 数、节点、消息大小和时段运行 NCCL Tests。若微基准也异常，继续看对应 NIC/fabric 证据；若基准正常，回到应用消息形状、并发和计算重叠。
+4. 复测时只改变一个候选原因。记录环境和证据，确认训练 step 是否稳定改善，而不是只让单个通信测试变快。
 
-每一步都记录当时的拓扑、软件版本、并行策略和作业负载。若证据不支持假设，就回退并换一个可区分的测试。这个案例没有预设唯一根因；最终判断应能由重复测量支持。
+云上部署也会把网络局部性和故障范围绑在一起。以 Amazon EKS 的 EFA 多节点训练说明为例，参与通信的节点必须在同一个 Availability Zone；AWS 建议用 cluster placement group 尽量缩短物理距离，但该 placement group 不是 EFA 可用的硬性前提。AWS 同时提醒，同区放置提高局部性也会扩大 AZ 级故障的影响，长时间训练要考虑 checkpoint 和恢复。[Amazon EKS EFA 网络建议](https://docs.aws.amazon.com/eks/latest/best-practices/aiml-networking.html)
+
+这个例子是 AWS EFA 的部署约束，不适用于所有云或自建集群。它提醒我们：选网络和放置时，除了 AllReduce 用时，也要一起讨论可用容量、故障恢复、数据损失窗口和运维能力。
 
 ## 8.13 面试回答、常见误区与练习
 
-面试回答可以按五步组织：
+面试官问“多节点训练变慢，你怎么查”时，可以这样组织回答：
 
-1. 先说明模型任务的通信形状和关键路径；
-2. 列出候选网络及设备、兼容性与运维条件；
-3. 解释集体操作和 rank 放置；
-4. 说明怎样从应用 trace、collective 基准、NIC 与 fabric 计数器分层验证；
-5. 比较达到目标性能所需的成本、可维护性和故障恢复能力。
+> 我先看应用 trace，确认是少数 rank 到 collective 晚，还是大家同时进入后通信变慢。然后核对 rank 到 GPU/NIC 的映射和通信库版本，用相同布局与消息大小的 NCCL Tests 隔离 collective。最后把 InfiniBand 的 SM/端口错误，或 RoCE 的 PFC/ECN/CNP/队列计数器，与异常时段对齐；根因确认后一次改一个配置，再用完整训练 step 验证性能、稳定性和恢复代价。
 
 常见误区：
 
-- **“RDMA 把 CPU 和内核完全绕开。”** RDMA 可减少数据路径中的某些参与和拷贝，但 CPU 仍负责控制、提交和同步等职责。
-- **“有 GPUDirect RDMA，任何 GPU 数据都自动零拷贝。”** 路径受硬件、注册、驱动、通信库和同步条件约束。
-- **“RoCE 一定要求全网使用同一种无损配置。”** 配置要依据 RoCE 版本、NIC/交换设备和厂商网络设计；需以官方部署文档和实测确认。
-- **“普通 Ethernet 天生不适合大规模训练。”** 这把多种网络实现混为一谈；需用目标应用、规模与 SLO 验证。
-- **“Ring 永远比 Tree 快。”** 算法收益随消息、rank、拓扑、库版本和资源争用改变。
-- **“NCCL 基准就是训练吞吐。”** 它隔离 collective 路径，训练结果还受计算、数据、调度、放置与重叠影响。
+- **“RDMA 绕过 CPU，所以 CPU 不重要。”** CPU 仍负责控制、提交、内存注册和同步等工作。
+- **“GPU 支持 GPUDirect，就自动零拷贝。”** 还需硬件、拓扑、驱动、库和同步条件满足，且应用真的使用该路径。
+- **“RoCE 一定要全网统一配置成无损。”** 配置取决于 RoCE 版本、交换系统和完整网络设计；要查对应版本文档并验证。
+- **“Ethernet 一定比 InfiniBand 慢。”** 名称不能替代具体 fabric、消息模式和应用测试。
+- **“Ring 总比 Tree 快。”** 具体选择依 rank、消息、拓扑、硬件和库版本。
+- **“NCCL Tests 的结果就是训练吞吐。”** 它能隔离 collective 路径，不能替代真实模型与并发条件下的端到端测量。
 
 练习：
 
-1. 用三个 rank 的输入举例，分别写出 AllReduce、AllGather 和 ReduceScatter 的结果形状。
-2. 为一个多节点训练集群比较 InfiniBand 与 RoCE，列出必须查证的 NIC、交换机、版本、链路和诊断条件，不写未验证的带宽数字。
-3. 设计一个“少数 rank 等待 AllReduce”的排查流程，至少区分应用负载、GPU-NIC 路径、collective 和 fabric 四层。
-4. 说明为什么一次正常的低层带宽测试不能证明目标训练步没有通信瓶颈。
+1. 用三个 rank 的向量手算一次 AllReduce 和 ReduceScatter，再说清为什么两者每个 rank 得到的数据不同。
+2. 给一项多节点训练任务做网络选择清单：列出需要确认的 NIC、交换机、版本、fabric 管理、拥塞计数器和实际验证。
+3. 对“少数 rank 等待 AllReduce”画一条排查路径，区分到达晚、通信中慢、基准与真实训练不一致三种情况。
+4. 参考 EFA 案例，比较把长任务放在同一故障域内追求局部性，与跨故障域部署的恢复和通信代价。
 
 ## 8.14 本章小结
 
-网络性能取决于端到端数据路径和通信语义，不能只看链路标称速率。RDMA 与 GPUDirect RDMA 有具体的注册、硬件和同步条件；InfiniBand、RoCE 和 Ethernet 应按部署、工作负载与运维能力比较。集合通信的算法和表现随消息形状、拓扑及版本变化。排障从应用关键路径出发，逐层检查 rank、设备、通信库和 fabric，再用完整任务验证结论。下一章转向训练数据、checkpoint 和模型文件所依赖的存储体系。
+先用 rank 时间线判断通信是否真的位于关键路径，再分开理解 RDMA、GPUDirect RDMA、网络 fabric 和 collective。InfiniBand、RoCE 和普通 Ethernet 要按工作负载、设备、运维与恢复条件比较。AllReduce 等操作规定数据结果，Ring、Tree 等实现决定数据怎样移动，通信库会按版本和拓扑选择路径。排查时从慢 rank 开始，结合微基准、设备计数器和真实任务复核。下一章转向训练数据、checkpoint 和模型文件所依赖的存储体系。
+
+## 证据与教学边界
+
+AllReduce、AllGather、ReduceScatter、Broadcast 的定义以 [NCCL 2.32.3 Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)为准；Ring、Tree、CollNet、NVLS 和 PAT 的名称及选择行为以相应 [NCCL 版本文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)为准。RoCE 的配置示例仅适用于 [Cumulus Linux 5.19](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 等明确标出的产品版本；AWS EFA 的同区和 placement group 约束仅适用于其云服务。正文中的数字轨迹是教学演算，未声称真实网络性能。完整证据和边界见[本章研究记录补充](../../research/book23-network-collectives-2026-12-01.md)。

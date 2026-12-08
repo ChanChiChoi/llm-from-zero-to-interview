@@ -1,83 +1,95 @@
 # 第 32 章 A2A 协议 Binding 与服务实现边界
 
-假设采购系统要调用“供应商资质审核 Agent”，提交一份供应商资料，请它检查营业资质并返回审核报告。调用方可以通过 JSON-RPC、gRPC 或 HTTP+JSON/REST 访问这个服务；传输形式变了，双方仍需要对同一个请求、同一个任务状态和同一份结果达成一致。本章沿这次调用拆开三层：A2A 规定的对象和操作、把它们送上网络的 binding，以及服务内部把请求交给业务逻辑的实现。
+采购系统准备接入“供应商资质审核 Agent”：提交营业执照和供应商资料，持续查看审核进度，最后取回审核报告。接入时工程师要先回答四个实际问题：服务公开了哪些入口？客户端应选哪一个？不同入口送来的请求怎样进入同一段审核业务？怎样确认换了入口以后，任务状态、错误和权限仍然一致？
+
+本章沿这条接入路径讲 A2A 的协议 binding（传输绑定）。可以先把 binding 理解成“同一份业务请求在网络上使用的不同包装”：JSON-RPC、gRPC 和 HTTP+JSON/REST 的外层格式不同，但它们要保留 A2A 共同定义的操作和对象含义。这里以 A2A v1.0.1 规范为资料版本；它对应的线协议版本是 `1.0`。
 
 ## 32.1 规范数据模型与协议操作层
 
-A2A 的中心不是某一种 HTTP 路径或 RPC 函数，而是共同理解的一组对象和操作。以本次资质审核为例，客户端先用 `Message` 表达“请检查这个供应商”以及资料内容；如果服务需要持续处理，就以 `Task` 表达这项有状态的工作，`TaskStatus` 表示当前进度，最终结果可以作为 `Artifact` 返回。`Part` 承载消息或产物中的文本、文件等内容；`AgentCard` 则告诉客户端服务公开了哪些能力、接口与认证方式。对象细节见[第 28 章](28-A2AMessagePart与Artifact数据模型.md)，任务状态与多轮关系见[第 27 章](27-A2ATask生命周期与多轮交互.md)，能力发现见[第 26 章](26-A2AAgentCard能力描述与发现.md)。
+先看一次请求经过哪些地方。调用方从 AgentCard 读到接口和版本，选择一个能使用的入口；它把“请审核这家供应商”连同资料作为 `Message` 发出，文本或文件等内容放在消息的 `Part` 中。网络上的包装由 binding 决定。服务收到后，将请求交给自己的审核程序；如果任务需要持续处理，服务维护一个 `Task`，并用任务状态和 `Artifact` 向调用方报告进度与结果。最后，所选 binding 再把响应或事件送回来。
 
-A2A 将规范数据模型、抽象操作和传输 binding 分开。协议 v1.0.1 指定 Protocol Buffers 定义为数据对象及请求/响应消息的规范依据；每种 binding 都要给这些对象提供功能等价的表示。操作层规定客户端可以做什么，例如 `SendMessage`、`GetTask`、`CancelTask`、`SendStreamingMessage` 和 `SubscribeToTask`；binding 层再规定这些操作具体如何编码和传输。这样，换一种 binding 不会自动换掉 `Task` 的含义或任务操作规则。[A2A v1.0.1 规范](https://a2a-protocol.org/v1.0.1/specification/)的第 1、4、5 章明确了这套分层及功能等价要求；规范实现应以固定版本的 [a2a.proto](https://github.com/a2aproject/A2A/blob/v1.0.1/specification/a2a.proto) 为准。
+这条路径可以拆成四层：
 
-| 层 | 双方共享什么 | 资质审核中的例子 |
+| 层 | 工程师要确认什么 | 资质审核中的例子 |
 | --- | --- | --- |
-| 数据模型 | 对象类型、字段含义及对象关系 | 一条审核请求是 `Message`；可持续追踪的处理是 `Task`；报告是 `Artifact` |
-| 抽象操作 | 请求的作用、响应种类和任务语义 | 提交消息、查询任务、取消任务、订阅任务更新 |
-| Binding | 网络上的调用格式、参数位置、流和错误表示 | JSON-RPC 的 method/params、gRPC 的 RPC、REST 的 HTTP 路径 |
-| 服务实现 | 如何做审核、如何存状态、如何调用业务系统 | 队列、工作流、数据库和供应商登记系统 |
+| A2A 数据对象 | 双方怎样表示请求、任务和交付物 | `Message` 是请求内容，`Task` 是可跟踪的审核工作，`Artifact` 可以是审核报告 |
+| A2A 操作 | 客户端能要求服务做什么 | `SendMessage` 提交请求，`GetTask` 查任务，`CancelTask` 申请取消 |
+| Binding | 对象和操作怎样变成网络消息 | JSON-RPC 方法与 `params`、gRPC RPC 与 Protobuf 消息、REST 路径与 JSON 请求体 |
+| 服务实现 | 审核实际由什么程序完成 | 队列、数据库、人工复核流程、工商信息查询服务 |
 
-最后一层不属于 A2A 的规范数据模型。服务可以用队列调度审核、在数据库中保存进度，也可以由一个进程直接完成工作；这些做法只要将结果映射回协议对象，就不会改变外部看到的 A2A 操作合同。反过来，某个 SDK 内部有 `AgentExecutor` 或 `TaskStore`，也不表示这些名称是 A2A 网络协议必须暴露的对象。
+例如，三种客户端都可以表达“提交这份审核请求”，服务可以根据处理方式返回一条即时 `Message`，也可以返回可继续追踪的 `Task`。binding 负责让消息通过网络到达服务；它不改变 `Message` 和 `Task` 各自的含义。第 27、28 章分别解释 Task 生命周期以及 Message、Part、Artifact 的关系，本章主要关注这些对象怎样经过不同接口。
+
+前面三层属于 A2A 的互操作合同；最后一层由应用团队实现。协议不会规定审核必须由模型、队列还是人工完成，也不会要求所有服务都使用某个名为 `AgentExecutor` 或 `TaskStore` 的类。只要服务对外正确实现 A2A 的对象和操作，内部可以采用适合业务的程序结构和存储方案。
 
 ## 32.2 JSON-RPC、gRPC 与 HTTP+JSON/REST Binding
 
-三种标准 binding 用不同的外层格式承载同一类 A2A 请求。假设三位客户端都提交同一份规范 `Message`，并要求服务检查营业执照、税务登记与供应商名单。变化的是消息怎么发到服务器、流怎么读、错误怎么装进响应；服务收到后仍应按同一组 A2A 操作和数据模型处理。
+同一个 `SendMessage` 请求，在三种标准 binding 中有不同的外层结构：
 
-| 方面 | JSON-RPC | gRPC | HTTP+JSON/REST |
-| --- | --- | --- | --- |
-| 普通请求 | JSON-RPC 2.0 over HTTP(S)，内容类型为 `application/json`；method 写 `SendMessage`，params 放 A2A 请求对象 | 通过 HTTP/2 调用 `A2AService.SendMessage`，请求体使用 Protocol Buffers 3 消息；生产部署必须使用 TLS | `POST /message:send`，JSON 请求体放 A2A 请求对象；建议使用 `application/a2a+json` 内容类型 |
-| 参数与协议元数据 | 请求对象放在 JSON-RPC params；`A2A-Version` 等服务参数放 HTTP 请求头 | 业务字段在 Protobuf 请求消息中；`A2A-Version` 等服务参数通过 gRPC metadata 携带 | 业务字段在 JSON 请求体、资源标识在路径或查询参数；服务参数放 HTTP 请求头 |
-| 流式更新 | 使用 Server-Sent Events（SSE） | 使用服务端流式 RPC | 使用 SSE |
-| 错误外壳 | JSON-RPC error 对象含数值 code、可读 message 和结构化 data | gRPC 状态码及 `google.rpc.Status` 的 details | HTTP 状态码及 `google.rpc.Status` JSON；A2A 错误类型放在 `ErrorInfo` 等 details 中 |
+| 客户端使用的入口 | 请求怎样表达 | 服务端返回什么样的响应 |
+| --- | --- | --- |
+| JSON-RPC | HTTP(S) 请求使用 `application/json`，放 JSON-RPC 2.0 对象；`method` 写 `SendMessage`，`params` 放 A2A 请求对象 | JSON-RPC 的 `result` 或 `error`；流式操作使用 SSE |
+| gRPC | 调用 `A2AService.SendMessage`，请求字段按固定版 Protobuf 定义编码，通过带 TLS 的 HTTP/2 传输 | Protobuf 响应或 gRPC 状态；流式操作使用服务端流 |
+| HTTP+JSON/REST | 例如 `POST /message:send`，JSON 请求体直接放 A2A 请求对象；请求和响应建议使用 `application/a2a+json` | HTTP 状态码和 JSON 响应；流式操作使用 SSE |
 
-例如同一项提交操作分别表现为 JSON-RPC 的 `SendMessage` 方法、gRPC 的 `SendMessage` RPC，以及 REST 的 `POST /message:send`。JSON-RPC 和 HTTP+JSON 都走 HTTP，但它们仍是不同 binding：前者按 JSON-RPC 2.0 组织 method、id、params 和 result/error；后者按资源路径、HTTP 动词及 JSON 请求体组织操作。gRPC 则使用 `A2AService` 与 Protobuf 请求类型。REST 的请求和响应建议采用 `application/a2a+json` 内容类型。
+三种方式都要传入同一类审核请求，但网络外壳不同。JSON-RPC 与 REST 都可能使用 HTTP，却不是同一种 binding：JSON-RPC 还要带 `jsonrpc`、`id`、`method` 和 `params`；REST 则依据 HTTP 路径、方法及 JSON 请求体表达操作。gRPC 使用类型化的 RPC 和 Protobuf 消息。若服务参数要求声明 A2A 协议版本，HTTP binding 使用 HTTP 服务参数，gRPC 使用 metadata；客户端应按所选 binding 的规则传递。
 
-流式操作更能看出“同一语义、不同线格式”。三个 binding 都承载 A2A 的流更新对象，但 JSON-RPC 与 REST 用 SSE，gRPC 用服务端流式 RPC。客户端需要读取自己选定 binding 的流格式，再还原其中的 `Task`、状态更新或产物更新；不能把某一种 binding 的事件外壳当作 A2A 的通用数据模型。
+需要持续更新时，客户端从 SSE 或 gRPC 流里读取事件，并把事件还原为 `Task`、状态更新或产物更新。选择哪种流格式，不应改变事件代表的意思。A2A v1.0.1 还要求事件按生成顺序送达。是否支持流式操作要看 AgentCard 的能力声明；如果服务没有声明支持，客户端应选用服务支持的查询方式，例如 `GetTask` 轮询。事件有序不代表断线后一定能取回所有历史事件，恢复合同仍要单独确认，见[第 31 章](31-A2A异步更新与失败恢复.md)。
 
-错误也要分两层理解。服务端可能都在表达“找不到任务”，但 JSON-RPC 以 `error.code` 等字段编码，gRPC 映射到 gRPC 状态及结构化 details，REST 则映射到 HTTP 状态及错误 JSON。客户端不应只看 HTTP 400 或 gRPC FAILED_PRECONDITION 就推断具体原因，而要从 A2A 错误类型及其细节恢复语义。规范要求多 binding 实现对同一请求返回语义等价结果、以各自原生格式一致映射错误，并支持卡片中声明的认证方案；这并不承诺各 binding 的延迟、吞吐或部署成本完全相同。[规范第 5、9–11 章](https://a2a-protocol.org/v1.0.1/specification/)和 [Agentic AI Foundation 的 v1.0 builder guide](https://aaif.io/blog/a2a-v1-0-a-builder-s-guide-part-2-migration-security-and-production)都用同一操作的跨 binding 映射展示了这种差别。
+错误也要按“外壳”和“原因”两层读取。比如“找不到任务”可以映射为 JSON-RPC 错误码 `-32001`、gRPC `NOT_FOUND` 或 HTTP `404`。这些原生码便于各自的客户端和网关工作；A2A 错误细节则帮助客户端识别共同原因。JSON-RPC 错误数据、gRPC `Status.details` 和 REST 的错误 `details` 中可携带 `google.rpc.ErrorInfo`，其 `reason` 能表明 `TASK_NOT_FOUND` 等具体错误。工程上不能只依据 `404`、`400` 或某个 RPC 状态码就假设业务原因相同，应同时检查 A2A 错误类型和说明。
 
-如果实现者另加 WebSocket 等自定义 binding，必须支持核心操作并保持数据和语义等价，同时写明对象编码、服务参数传递、错误映射和认证方式。若服务不支持流式操作，应在 AgentCard 中声明这一限制，让客户端改用轮询等受支持的更新方式；若支持流式操作，binding 还须说明事件顺序、断线后的恢复和流结束信号。自定义 binding 在 AgentCard 的 `supportedInterfaces` 中应以 URI 标识，破坏兼容的 binding 版本须使用新 URI。这样客户端才能判断一次取消、断线或版本错误在该 binding 下代表什么。完整要求可对照[A2A 官方 Custom Protocol Bindings 指南](https://a2a-protocol.org/v1.0.1/topics/custom-protocol-bindings/)。
+当同一个 AgentCard 声明多个标准 binding 时，各入口必须提供相同操作和能力，对相同请求返回语义等价结果，并支持卡片声明的相同认证方案。这并不表示它们具有相同延迟、吞吐、连接开销或客户端兼容性；这些要按目标部署环境实测与比较。[A2A v1.0.1 规范第 5 章](https://a2a-protocol.org/v1.0.1/specification/)定义功能等价与错误映射，第 9–11 章列出三种标准 binding 的请求方式。
+
+如果确实要增加 WebSocket 或 MQTT 这样的自定义 binding，不能只把现有 HTTP 路由换成另一种传输就算完成。实现者还要写清数据字段和二进制内容怎样映射、服务参数怎样传、每类 A2A 错误怎样表达、流事件如何排序和终止、断线后可以期待什么，以及认证和授权如何生效；并提供样例请求和互操作检查。AgentCard 的 `supportedInterfaces.protocolBinding` 按规范建议使用 URI 标识；binding 发生破坏兼容的变化时，必须使用新的 URI。官方[自定义 Binding 指南](https://a2a-protocol.org/v1.0.1/topics/custom-protocol-bindings/)提供了需要说明的项目清单。
 
 ## 32.3 AgentCard 的接口声明与协议兼容
 
-客户端在发送请求前要知道服务在哪个 URL 接受哪种 binding、理解哪个 A2A 协议版本。`AgentCard.supportedInterfaces` 按优先顺序列出这些接口；每项包含 URL、`protocolBinding` 与 `protocolVersion`。例如供应商审核 Agent 可以把 JSON-RPC 列为首选，再列 HTTP+JSON。客户端从前向后选择自身同时支持的 binding 和协议版本，并使用被选中条目的 URL；“排在第一”代表服务偏好，不意味着所有客户端都能调用它。
+调用方不应靠猜 URL 或试错来选择接口。AgentCard 的 `supportedInterfaces` 会按优先顺序列出可用接口；每项给出服务地址、`protocolBinding` 和 `protocolVersion`。采购系统读取这些条目，挑选自己支持、且版本符合需求的一项，再向该条目的地址发请求。排在最前表示服务的首选，不代表所有调用方都能使用它。若有备选接口，客户端可以按明确定义的策略尝试；不要在一次任务已经发出后，未经幂等判断就换入口重复提交。
 
-这里有两个容易混淆的版本字段：`AgentCard.version` 是 Agent 本身的版本，`AgentInterface.protocolVersion` 才是该接口采用的 A2A 版本。客户端还要在每个请求中用所选 binding 支持的服务参数机制声明协议版本：HTTP binding 通过 `A2A-Version` 请求头，gRPC 通过 metadata。A2A 版本按 `Major.Minor` 协商。因此，依据 v1.0.1 规范实现时，请求值应为 `1.0`；`1.0.1` 是规范文档的补丁版本号，不能作为接口的协议协商值。若接口不支持请求的版本，服务必须返回 `VersionNotSupportedError`。如果调用方依赖新版本功能，也不应让客户端静默退回到旧协议版本。
+这里有两个版本需要分开记录：`AgentCard.version` 是这个 Agent 产品或实现的版本；`AgentInterface.protocolVersion` 是 A2A 线协议版本。请求还要用所选 binding 规定的服务参数声明协议版本，例如 HTTP 请求头 `A2A-Version: 1.0`，或 gRPC metadata 中的对应值。版本值按 `Major.Minor` 协商；`1.0.1` 是规范文档的修订号，协议版本仍写 `1.0`。若服务不支持请求的协议版本，应返回 `VersionNotSupportedError`。
 
-接口声明、Agent 自身版本与协议版本解决的是不同问题。服务发布新 Agent 能力时可以更新 Agent 版本；只要 A2A wire contract 仍兼容，协议版本无需随之改变。协议语义发生不兼容变化时，服务需要明确公布可用的协议版本接口并制订迁移策略，而不是用 `latest` 猜测客户端与服务端会如何解释请求。A2A v1.0.1 规范第 3.6、8.3 节分别规定版本协商和接口选择；`AgentCard.version` 与 `AgentInterface.protocolVersion` 的字段含义也分别列在数据模型中。
+落地时，团队应把 AgentCard 声明、服务实际路由和版本处理放在同一组发布检查里：声明了 gRPC，就要确认该地址确实提供 gRPC；声明支持 `1.0`，就要确认服务按 `1.0` 的字段和语义解释请求；新版本不兼容时，要并行开放或明确迁移旧接口，而不是让客户端使用 `latest` 推断行为。SDK 或客户端如果依赖新版本功能，也不能悄悄降级到旧协议后仍假装请求含义不变。A2A 规范第 3.6 节解释 `Major.Minor` 版本协商，第 4.4.6 和 8.3 节解释接口字段及 `supportedInterfaces` 的顺序。
 
 ## 32.4 服务侧任务处理与应用状态映射
 
-协议服务的工作，是把传输请求解析成规范请求对象，再把执行结果转换成符合协议的数据或事件。用 Python SDK 的一种实现来观察：路由把 JSON-RPC 或 REST 请求交给 `DefaultRequestHandler`；handler 持有一个 `AgentExecutor` 和 `TaskStore`；`AgentExecutor.execute` 接收请求上下文与事件队列，调用资质校验业务，再通过事件队列发出 `Task`、`TaskStatusUpdateEvent` 或 `TaskArtifactUpdateEvent`；handler 管理协议任务，binding 层最后把响应编码回客户端。
+服务收到请求以后，协议处理和审核业务仍然是两件事。可以按下面的顺序检查自己的服务：
 
-这是一条 SDK 教程里的实现路径，不是 A2A 规定所有服务必须采用的类和调用顺序。A2A 官方 Python 教程使用路由工厂把 AgentCard、协议路由和 Starlette/FastAPI 组合起来，并以 `InMemoryTaskStore` 演示任务存取；SDK 的 `TaskStore` 本身是存取 `Task` 的抽象接口。换成其他语言、服务框架或存储产品时，仍可以实现同样的协议合同。[Python Agent Executor 教程](https://a2a-protocol.org/v1.0.1/tutorials/python/4-agent-executor/)、[Start Server 教程](https://a2a-protocol.org/v1.0.1/tutorials/python/5-start-server/)和 [TaskStore API](https://a2a-protocol.org/v1.0.1/sdk/python/api/a2a.server.tasks.task_store.html)展示了 SDK 如何划分这些职责。
+1. **接收并解析。** JSON-RPC、gRPC 或 REST 路由把网络消息解析为对应的 A2A 请求；认证组件识别调用主体。
+2. **检查访问范围。** 服务按用户、租户和任务权限判断这个主体能否创建或读取任务。只解析出合法 `Task` 请求，不代表用户已经获得业务授权。
+3. **进入应用逻辑。** 请求处理器把 A2A 请求交给实际的审核程序。审核程序查询内部系统、等待人工复核，或启动异步作业。
+4. **维护协议可见状态。** 如果审核需要持续处理，服务将自己的业务作业映射到 A2A `Task`。它要能根据协议 `taskId` 找回对应作业，并将执行、等待补料、人工复核、完成或失败映射为正确的协议状态。
+5. **送回结果。** 审核程序产生消息、状态变化或报告；服务将它们表示为 `Message`、任务更新事件或 `Artifact`，再由当前 binding 编码和返回。
 
-真正需要应用团队决定的是本地业务对象怎样映射到协议对象，以及这些映射如何跨进程和重启维持一致。例如：
+官方 Python SDK 教程展示了一种实现：Web 框架路由创建请求处理器；处理器使用 `AgentExecutor` 执行业务逻辑，并通过事件队列发送 A2A 对象。另一个教程用 `InMemoryTaskStore` 管理示例任务。这样的结构有助于看清路由、请求处理、执行逻辑和任务存取的分工，但这些类名属于 Python SDK 教学实现，并不是 A2A 网络协议要求的固定架构。[Agent Executor 教程](https://a2a-protocol.org/v1.0.1/tutorials/python/4-agent-executor/)和[启动服务教程](https://a2a-protocol.org/v1.0.1/tutorials/python/5-start-server/)展示了这条实现路径。
 
-- 服务何时创建 A2A `Task`，怎样把本地工作流标识与服务生成的 `taskId` 关联起来，后续查询如何从任务 ID 找回本地作业。
-- 本地等待、执行、等待人工审核、完成或失败，分别在什么时点映射为协议中的任务状态；什么结果应作为消息返回，什么结果应作为 `Artifact` 发布。
-- 任务记录由内存、关系数据库还是其他存储维护；进程重启、多个副本并行更新或重复请求时，如何防止客户端看到过期状态或业务副作用重复执行。
-- 用户身份、租户与本地访问控制如何关联；只有通过授权的客户端，才能读取对应的任务、历史或产物。
+从示例迁移到企业服务时，至少要明确以下应用合同：
 
-这些是实现和部署边界。一个使用内存存储的教程可以展示请求怎样流经处理器，却不能据此推断生产服务重启后仍能恢复任务。协议要求服务在 wire 上正确表示任务和结果，但不替应用选择事务、队列、数据库模式或身份系统。有关 A2A 的身份与授权边界见[第 30 章](30-A2A身份授权与信任边界.md)。
+- `taskId` 如何关联内部审核单或工作流 ID；查询请求如何找到正确租户下的业务记录。
+- 服务重启或副本切换后，任务和报告是否仍可查询；状态写入、业务副作用和事件发布如何避免互相矛盾。
+- 客户端重试同一个提交时，服务是否会重复创建审核单或重复触发外部查询；如果承诺去重，依据哪个稳定标识和保存期限。
+- 取消请求会让内部审核停止到什么程度；已经发出的登记、通知或账务操作是否可能无法撤回。
+- 不同用户或租户如何隔离任务历史和 Artifact，且所有 binding 是否执行相同的访问检查。
+
+这些决定不能从 A2A Task 对象或 SDK 的内存存储自动推导出来。协议规定网络上怎样表达任务和结果；应用团队仍要设计任务持久化、事务、授权、重试和外部副作用的责任。
 
 ## 32.5 Binding 互操作与兼容性验证
 
-同一服务同时声明多个 binding 时，需要验证客户端换用不同 binding 后仍能理解同一份协议合同。最简单的做法是准备一组固定的资质审核请求和预期语义结果，让 JSON-RPC、gRPC、REST 客户端分别执行；比较对象和行为是否等价，而不要求不同请求生成相同的 `taskId` 或时间戳。下面的矩阵可作为一次互操作检查的起点：
+如果 Agent 只开放一种 binding，仍要测试它是否符合 A2A 合同；如果 Agent 同时开放多种 binding，还要验证同一项业务在每个入口的含义一致。建议从一份固定的资质审核请求和可控的审核结果开始，再按下面顺序检查：
 
-| 检查项 | 怎么验证 | 通过的观察点 |
+| 检查步骤 | 具体做法 | 重点观察 |
 | --- | --- | --- |
-| AgentCard 与版本选择 | 读取 `supportedInterfaces`；用客户端支持的 binding/版本选择 URL，并分别发送匹配和不匹配的协议版本 | 所用接口确实声明该 binding 和版本；版本不支持时返回可识别的 A2A 版本错误 |
-| 请求与任务结果 | 用三种 binding 发送相同逻辑 `Message`，再查询新建或更新的 Task | 各响应中的对象关系、任务状态和审核报告含义一致，只有封装和动态标识不同 |
-| 流式更新 | 在声明支持 streaming 的接口上提交请求或订阅任务 | 客户端用 SSE 或 gRPC 流正确解析事件，事件含义与顺序一致，终态处理一致 |
-| 操作错误 | 对三种接口提交同类无效请求或查询不存在的任务 | 各 binding 的原生错误码/外壳不同，但客户端还原出的 A2A 错误类型和可操作信息一致 |
-| 能力与认证 | 检查 AgentCard 声明的能力和认证方案，再分别使用各接口调用 | 每个接口的实际能力、认证与卡片声明相符，不出现换 binding 后绕过鉴权的情况 |
-| 断线、重试与取消 | 先明确服务承诺的去重、重连和取消行为，再跨 binding 触发超时、断连和重复提交 | 实际表现符合该服务公开的额外合同；协议没有承诺的行为不被错误标成标准保证 |
+| 1. 验证接口声明 | 读取 AgentCard，按客户端支持范围选择每个接口 | 地址、binding、协议版本和能力声明能与真实路由对应 |
+| 2. 发送同一请求 | 用 JSON-RPC、gRPC 和 REST 提交相同业务内容 | 服务都创建了预期的消息或任务；租户、身份和输入含义没有改变 |
+| 3. 比较任务与交付物 | 查询任务或读取终态结果 | 状态含义、产物内容和消息/Artifact 关系一致；动态 `taskId` 和时间戳可以不同 |
+| 4. 检查更新通道 | 对声明支持的流式接口读取状态与产物事件 | 客户端能解析 SSE 或 gRPC 流；事件按顺序到达，终态处理一致 |
+| 5. 检查错误与版本 | 发送错误参数、查询不存在的任务、请求不支持的协议版本 | 各入口原生错误包装不同，但客户端能还原相同的 A2A 错误原因 |
+| 6. 检查身份和故障 | 使用无权身份，并演练超时、断线、重复提交和取消 | 各入口执行相同授权；重试和取消结果符合服务明确公布的额外合同 |
 
-测试时要把“同一逻辑请求的等价性”与“字段值逐字相同”分开。每次创建的新任务可以有不同的 ID，生成时间也自然不同；真正需要核对的是状态的含义、消息与产物的对应关系、事件顺序，以及错误指向的规范问题。对于传输恢复、重复提交或外部副作用，更不能只看三种客户端是否返回了 HTTP、JSON-RPC 或 gRPC 响应：应先确认服务实际提供的合同。A2A 的互操作要求不自动补出 exactly-once 执行、所有断线事件重放或业务数据库事务保证；这些实现能力必须单独设计和说明。第 31 章进一步讨论异步更新、重连与失败恢复。
+比较“语义等价”时，不要要求每次响应逐字相同。独立创建的任务可以有不同 ID 和时间；需要一致的是输入对象代表什么、任务状态代表什么、报告属于哪个任务，以及错误说明了什么。对于重复请求、断线后的事件补发、取消后的外部操作等行为，先写清服务承诺，再测试承诺是否兑现；不能把 A2A 的跨 binding 等价要求误当成 exactly-once 执行、完整事件重放或业务事务保证。
 
-最后，协议兼容性测试与 Agent 的业务质量评估目标不同。前者回答“另一个客户端能否按声明的接口发送请求、理解任务结果和解释错误”；后者才回答“审核报告是否准确、证据是否充分、处理时间是否可接受”。一个服务可以完全通过 binding 互操作检查，却仍给出错误的审核结论。
+面试时可以把验证分成三类回答：**符合规范**，看一个实现是否按 A2A 版本履行操作和字段合同；**能与其他实现互通**，看两端能否交换请求、任务和事件；**业务结果合格**，看审核是否准确、有证据、在时限内完成。官方 A2A Integration Testing Kit（集成测试工具）也区分“SDK 对规范的一致性检查”和“多个 SDK 之间的互操作检查”，并覆盖 JSON-RPC、gRPC 与 HTTP+JSON。它可作为设计测试范围的参考；自己的网关、IAM、数据库和业务规则仍要单独验证。[官方 A2A Integration Testing Kit](https://github.com/a2aproject/a2a-itk)。
 
 ## 32.6 与跨 Agent 协作平台设计的边界
 
-单个 A2A 服务负责发布自己的 AgentCard、接受规范操作、维护对外可见的 Task 状态，并通过选定的 binding 返回消息、状态或产物。服务内部可以调用模型、人工审核和供应商数据库，但客户端只需要理解协议对象与已声明的能力。
+到这里，我们讨论的是一个 A2A 服务怎样公开接口、接收任务、调用本地业务，并把状态和产物送回调用方。服务内部可以组合模型、审核人员、队列和数据库，但外部客户端只依赖 AgentCard 声明的能力、A2A 对象及所选 binding。
 
-跨 Agent 协作平台还要决定调用哪个 Agent、怎样把大任务拆成子任务、如何把权限传到下游、怎样合并多个 Agent 的证据，以及由谁裁定冲突。这些是平台的路由、工作流、授权和治理逻辑；A2A 提供 Agent 之间交换任务与结果的协议边界，并不替平台给出唯一的调度算法或审核规则。单个协议服务的实现问题到此为止，多个服务如何协同见[第 50 章](50-跨Agent协作平台系统设计.md)。
+如果采购任务还要委派给税务核验 Agent、制裁名单 Agent 和法务 Agent，就进入跨 Agent 平台问题：由谁选择下游 Agent、怎样拆分任务、权限怎样传递、多个报告怎样合并、证据冲突由谁裁定。这些是协调平台的策略与治理责任。A2A 让 Agent 之间有共同的任务和结果交换合同，却不规定唯一的调度算法或报告验收标准。单个服务的 binding 与状态实现到此为止；多个 Agent 如何协作与治理见[第 50 章](50-跨Agent协作平台系统设计.md)。

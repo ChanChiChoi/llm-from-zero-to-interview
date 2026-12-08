@@ -65,3 +65,28 @@
 - 明确异步只改变 staging/写入的调度方式，不消除快照一致性、CPU/GPU copy、资源争用、future 完成和提交流程。
 - 区分模型权重导出、训练状态 checkpoint 与 activation checkpointing；把 RNG、dataloader 和用户状态列为需要应用显式管理的候选。
 - 在 commit 流程里按后端语义提交完整版本，不依赖对象存储 rename 或多 key 原子事务。
+
+## 2026-12-08 官方资料复核补充
+
+本补充记录本次精修时重新核对的当前官方资料。它更新框架能力和版本边界，不记录章节进度或编辑决定。
+
+### PyTorch Distributed Checkpoint 与异步 staging
+
+- Distributed Checkpoint 主文档：<https://docs.pytorch.org/docs/main/distributed/checkpoint.html>；稳定文档：<https://docs.pytorch.org/docs/stable/distributed.checkpoint.html>。本次检索日期：2026-12-08。当前主文档描述多 rank 并行保存/加载、受支持状态的加载时重分片，以及 `AsyncStager`/`DefaultStager` 的 staging 选项；API 组合和 staging 行为须按使用的 PyTorch 版本核对。
+- PyTorch 2.15 DCP 文档：<https://docs.pytorch.org/docs/2.15/distributed.checkpoint.html>；教程：<https://docs.pytorch.org/tutorials/recipes/distributed_checkpoint_recipe.html>。文档说明 DCP 通常生成多个文件，并要求加载前创建目标状态布局；保存的 state dict 不保证跨 PyTorch 版本向后兼容。适用边界是 DCP 支持的 state dict、planner 和并行布局，不是任意框架的通用转换能力。
+- PyTorch 2.15 异步保存教程：<https://docs.pytorch.org/tutorials/recipes/distributed_async_checkpoint_recipe.html>，页面说明 `async_stager` 与 `DefaultStager` 自 PyTorch 2.9 引入。教程区分 staging completion 与 upload completion，说明默认异步保存中的设备到主机 staging 仍可能阻塞训练线程；异步 staging 可在计算期间安排复制，但会占用后台线程、CPU 和内存。训练更新快照依赖的原状态前，应按具体 stager/API 等待 staging 完成；上传 future 完成前仍不能将 checkpoint 当作已持久化版本。教程和 API 会随版本变化，需以实际部署版本复核。
+
+### DeepSpeed Universal Checkpointing 与格式边界
+
+- DeepSpeed Universal Checkpointing 实践指南：<https://www.deepspeed.ai/tutorials/universal-checkpointing/>。本次检索日期：2026-12-08，页面标注近期更新。指南给出普通 DeepSpeed checkpoint、转换为 Universal 格式、再通过相应加载选项恢复的流程。不同并行方式的支持条件并不相同；指南中的 AutoEP 拓扑调整要求目标模型参数名称、形状和专家数等条件匹配，且只支持所列的数据并行规模与 AutoEP 布局变化，不代表可在任意模型家族、参数命名或并行布局之间转换。
+- DeepSpeed 配置文档：<https://www.deepspeed.ai/docs/config-json/>。当前配置说明将旧的 ZeRO-3 elastic checkpoint 配置标为弃用并指向 Universal Checkpointing。旧 elastic 选项不能用来承诺新部署环境下的任意弹性恢复；应按当前 DeepSpeed 版本和 Universal 格式的具体支持路径验证。
+- DeepSpeed 模型 checkpoint 文档：<https://deepspeed.readthedocs.io/en/latest/model-checkpointing.html>。ZeRO 分片状态的训练恢复接口与合并成普通模型 state dict 的权重导出是不同用途；合并过程有额外内存要求。相关细节随 DeepSpeed 版本、ZeRO 阶段和模型布局变化。
+
+### 存储提交、终止窗口和恢复语义
+
+- Amazon S3 一致性模型：<https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html>。S3 官方说明单 key 更新是原子的、成功 PUT 后可读，但不提供跨多个 key 的原子更新。该结论只适用于 Amazon S3 当前服务语义；其他对象存储需分别核对。
+- Kubernetes 容器生命周期 Hooks：<https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/>；Pod 生命周期：<https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/>。`PreStop` 执行时间包含在 Pod 的 termination grace period 中；期限耗尽后容器仍会被终止。因此终止 hook 是有限的收尾窗口，不是 checkpoint 一定完成的保证。结论只描述 Kubernetes 生命周期行为，不替代具体调度器的抢占协议。
+- PyTorch deterministic algorithms：<https://docs.pytorch.org/docs/2.15/generated/torch.use_deterministic_algorithms.html>。该选项会在可用时选择确定性操作，或对没有确定性实现的操作报错；文档明确说明单独开启它不足以保证整个应用可复现。
+- PyTorch activation checkpointing：<https://docs.pytorch.org/docs/2.15/checkpoint.html>。该机制在反向传播时重新运行部分前向计算，以计算开销换取激活内存；它不等同于持久化训练状态以应对进程中断。
+
+以上内容为官方文档核对，未执行训练保存/恢复、跨布局迁移、存储后端故障或 Kubernetes 抢占实验；实际耗时、可恢复性和版本兼容需在目标环境验证。

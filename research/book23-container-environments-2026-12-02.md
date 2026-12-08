@@ -42,3 +42,24 @@
 14. Docker Docs, SBOM attestations: <https://docs.docker.com/build/metadata/attestations/sbom/>
 15. PyTorch Docs, torch.cuda.is_available: <https://docs.pytorch.org/docs/stable/generated/torch.cuda.is_available.html>
 16. PyTorch Docs, C++/CUDA Extensions: <https://docs.pytorch.org/docs/stable/cpp_extension.html>
+
+## 2026-12-08 官方资料复核补充
+
+本节是本次正文精修前重新核对的官方资料。记录当前文档的事实和边界；它不把示例的版本号当成项目推荐矩阵。
+
+### CUDA、驱动和 GPU 容器运行时
+
+- NVIDIA CUDA Compatibility Guide：<https://docs.nvidia.com/deploy/cuda-compatibility/latest/>；Minor Version Compatibility：<https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html>；Forward Compatibility：<https://docs.nvidia.com/deploy/cuda-compatibility/latest/forward-compatibility.html>；CUDA Toolkit Release Notes：<https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html>。检索日期：2026-12-08。当前指南列出 CUDA 11 及之后同一大版本系列的小版本兼容机制，同时标明最低驱动、功能限制、PTX 与目标架构等条件；Forward Compatibility 需使用特定 compatibility package，适用平台和 GPU 受限。正文不复制固定驱动数字表，要求按实际 Toolkit Release Notes 和 GPU/平台核对。
+- NVIDIA `nvidia-smi` 文档：<https://docs.nvidia.com/deploy/nvidia-smi/index.html>。当前文档将旧字段 `CUDA Version` 标为弃用，以 `CUDA UMD Version` 表示驱动支持的最新 CUDA 版本；通常但不总是等于主机安装的 Toolkit 版本。该字段不代表容器框架实际加载的库。
+- NVIDIA Container Toolkit Install Guide：<https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html>；Specialized Docker Configurations：<https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html>；CDI Support：<https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html>。当前文档要求先有宿主机 NVIDIA 驱动，说明运行时配置、CDI 设备注入和 driver capabilities；其中 `compute` 对应 CUDA/OpenCL，`utility` 对应 NVML 和 `nvidia-smi`。具体配置随容器引擎、Toolkit 和集群设备管理方式变化。
+- PyTorch 安装选择器：<https://docs.pytorch.org/get-started/>；PyTorch 2.15 `torch.cuda` 文档：<https://docs.pytorch.org/docs/2.15/cuda.html>。检索时安装页显示 PyTorch Stable 2.15 并提供多个 compute platform 选项。安装组合随当前稳定版变化；章节不把某条安装命令推广为固定方案，部署时应依据实际 PyTorch build 选择并在目标镜像验证。
+- PyTorch C++/CUDA Extensions：<https://docs.pytorch.org/docs/stable/cpp_extension.html>。文档说明加载 CUDA 扩展需要对应 Toolkit/`nvcc` 及编译依赖，并涉及 compiler ABI 与 `TORCH_CUDA_ARCH_LIST` 等目标架构设置。不能从 Python 包版本号相同推断二进制扩展可加载。
+
+### Docker 镜像、构建与密钥
+
+- Docker 镜像层和构建缓存：<https://docs.docker.com/learn/content/how-image-layers-and-the-build-cache-work/>。当前文档说明镜像层只读，运行容器增加可写层；删除容器会删除其可写层内容。持久数据使用 volume 或 bind mount 等独立生命周期存储。
+- Docker Build Best Practices：<https://docs.docker.com/build/building/best-practices/>。文档说明 `.dockerignore` 排除构建上下文内容、Dockerfile 指令顺序影响缓存复用，并建议 digest pin 与更新管理结合使用。
+- Docker Build Secrets：<https://docs.docker.com/build/building/secrets/>；Build Variables：<https://docs.docker.com/build/building/variables/>。官方文档明确不应以 `ARG` 或 `ENV` 传入构建凭据；BuildKit secret/SSH mounts 在具体构建指令期间提供秘密，不把它们持久化到最终镜像。构建命令仍可能打印或复制凭据，需另行审查日志和脚本。
+- Docker Build Attestations：<https://docs.docker.com/build/metadata/attestations/>。SBOM 与 provenance 是不同的构建证据，生成它们本身不等于漏洞已处置或部署策略已验证。
+
+本次只核对官方文档，没有在不同宿主机、GPU、镜像和运行时组合上构建/启动容器，也没有运行 CUDA 扩展、多卡通信或集群故障演练。兼容性判断和镜像性能仍须在目标硬件、驱动、框架与运行时版本上实测。

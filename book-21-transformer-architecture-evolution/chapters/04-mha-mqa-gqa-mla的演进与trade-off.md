@@ -2,126 +2,166 @@
 
 ## 4.1 为什么注意力结构要改变 K/V 的保存方式
 
-第二章解释了一个 attention head 如何用 Query、Key 和 Value 读取信息；第三章补充了多头注意力中各 head 如何从完整输入学习自己的投影。本章继续追问：如果每个 query head 都保存一套 K/V，生成长文本时会发生什么？
+假设你负责一项文本生成服务。模型有 32 个 Query heads，每个 head 宽 128；用户上传的文档越来越长，同时在线请求也越来越多。服务开始遇到两个现象：GPU 显存先被历史状态占满，可接入的并发请求变少；长上下文生成时，每一步都要读取越来越多的历史数据。
 
-自回归模型每生成一个 token，都会让新 Query 读取前文。推理系统通常把过去各层的 Key 和 Value 缓存起来，供后续 token 重用，这份运行时状态叫 **KV cache**。历史越长、同时服务的请求越多，缓存就越大；decode 每一步还需要读取这些历史 K/V。因此，注意力架构改动 K/V 时，通常同时影响缓存容量和读取流量。
+这里的历史状态就是 KV cache。模型处理一个 token 时会生成它的 Key 和 Value。生成后续 token 时，模型可以复用先前 token 的 K/V，不必重新计算整段前缀。代价是每个请求、每一层都要保存这些数据；解码每一步也要读取可见历史。
 
-本章沿一条主线比较四种结构：MHA 为每个 query head 保留独立 K/V；MQA 让所有 query heads 共用一套 K/V；GQA 在两者之间分组共享；MLA 则把每个 token 的 K/V 相关信息联合压缩成较低维的 latent，并额外处理位置信息。第十一章再完整计算不同请求长度、并发和数据类型下的缓存容量。
+本章沿用“32 个 Query heads、每头宽 128”的服务例子，逐步回答一个工程问题：**在 Query 数不变时，能不能少存一些 K/V，又不让模型损失太多能力？**
+
+- **MHA**：32 个 Query heads 各自保存一套 K/V。
+- **MQA**：32 个 Query heads 共用一套 K/V。
+- **GQA**：把 Query heads 分组，每组共用一套 K/V，例如 4 个 Query heads 共用一套，总共 8 套。
+- **MLA**：不按 Query head 逐套保存完整 K/V，而是保存 K/V 的低维联合表示，并单独保留位置相关部分。
+
+这四者改的是模型表示与缓存方式。它们可能降低 KV cache 容量，但不能单凭结构推断服务会快多少。本章先把账算清，第十一章再把层数、请求数、上下文长度、数据类型和缓存管理放在一起估算。
 
 ## 4.2 MHA：每个 Query Head 都有自己的 K/V
 
-标准多头注意力（Multi-Head Attention，MHA）有相同数量的 query heads 和 K/V heads。记 query head 数为 $H_q$，K/V head 数为 $H_{\mathrm{kv}}$；MHA 满足 $H_{\mathrm{kv}}=H_q$。每个 head 使用自己的查询、键和值投影，这是标准 Transformer 的多头结构。
+先看基线多头注意力（Multi-Head Attention，MHA）。32 个 Query heads 各有一套自己的 Key 和 Value。一个 Query 先与自己的历史 Key 比较，再按比较结果从自己的历史 Value 中取信息。模型把这些 head 的输出合并后继续计算。
 
-如果每个 Key 和 Value head 的宽度都为 $d_h$，那么一个 token 在一层中需要缓存的元素数为：
+如果每头的 Key 和 Value 各有 128 个数，那么单个 token 在单层需要保存：
 
-```math
+- 32 份 Key，每份 128 个数；
+- 32 份 Value，每份 128 个数。
+
+合计是 $2\times32\times128=8192$ 个数。若使用 BF16，每个数占 2 字节，所以这里示意的单 token、单层缓存约为 16 KiB。实际模型会有很多层，也会同时处理多条请求，所有请求中的历史 token 都要计入。
+
+把例子换成一般配置，若每个 K/V head 宽度相同，单 token、单层缓存元素数是：
+
+$$
 E_{\mathrm{KV}}=2H_{\mathrm{kv}}d_h
-```
+$$
 
-这里的 $2$ 表示一份 Key 和一份 Value。若 Key 与 Value 的宽度不同，应把 $2d_h$ 换成 $d_k+d_v$。只有在每头宽度 $d_h$ 固定时，增加 K/V heads 才会增加缓存元素；如果固定的是总 K/V 投影宽度 $H_{\mathrm{kv}}d_h$，仅把它切成更多 heads 并不会增加总缓存量。MQA/GQA 节省缓存，是因为它们在 query head 数量不变时减少了独立 K/V heads。
+其中 $H_{\mathrm{kv}}$ 是 K/V head 数，$d_h$ 是每个 K/V head 的宽度。公式里的 2 是一份 Key 加一份 Value。若两者宽度不同，应使用 $H_{\mathrm{kv}}(d_k+d_v)$。
+
+这个公式只在问“要存多少 K/V 数值”。它还没有乘层数、token 数、请求数，也没有换算成字节。工程师先确认比较条件：如果每头宽度固定，减少 K/V heads 会减少缓存；如果只把相同总宽度切成不同数量的 heads，元素总数不会因此改变。
 
 ## 4.3 MQA：保留多个 Query，共享一套 K/V
 
-多查询注意力（Multi-Query Attention，MQA）保留 $H_q$ 个 query heads，但只保留一个 K/V head，即 $H_{\mathrm{kv}}=1$。它们读取同一组历史 Key 和 Value，不过每个 query head 仍有自己的 Query。
+MHA 的显存账很清楚，但 32 个 Query heads 各保存一份 K/V，历史越长越占空间。多查询注意力（Multi-Query Attention，MQA）采取最直接的共享方式：Query 仍有 32 个，K/V 却只有一组。
 
-例如，四个 query heads 都可以使用同一组 $K_0,V_0$。由于四个 Query 不同，它们与 $K_0$ 计算出的注意力权重也可以不同，最终从共享的 Value 序列中读出不同内容。共享 K/V 不等于多个 head 被合并成一个 query head。
+想象前文中有 100 个 token。MHA 会保留 32 组历史 Key 和 32 组历史 Value；MQA 只保留一组历史 Key 和 Value。当前 token 的 32 个 Query 仍分别计算与历史 Key 的匹配分数，所以它们可以用不同权重，从同一组历史 Value 中读出不同结果。**共享的是 K/V 表示，不是 Query，也不是最后的读取结果。**
 
-在 head 宽度相同的条件下，MQA 每个 token 的 K/V 缓存约为对应 MHA 的 $1/H_q$。Shazeer 提出 MQA 时，关注的是增量解码反复读取历史 K/V 所造成的内存带宽开销；论文在当时的模型、任务和 TPU 设置中报告了更快的 decode，也报告了较小的质量变化。这是该论文实验的结论，不是所有模型都能获得相同速度或质量结果的保证（[Shazeer，2019](https://arxiv.org/html/1911.02150)）。
+在前面固定的 head 宽度下，MQA 单 token、单层只需 $2\times1\times128=256$ 个缓存元素，是对应 MHA 的 $1/32$。这是缓存元素数的比例，不是端到端延迟一定降低 32 倍。真实 decode 还要读取模型权重、运行 kernel 并处理批次；这些成本不会按 K/V head 比例一起消失。
+
+Shazeer 提出 MQA 时，把增量解码反复加载历史 K/V 的内存带宽开销作为主要动机。论文报告在其模型、任务和 TPU 设置中，MQA 解码更快，质量变化较小；这不能直接变成现代 GPU 服务的速度承诺，也不能保证所有任务都只有很小的质量变化（[Shazeer，2019](https://arxiv.org/html/1911.02150)）。
 
 ## 4.4 GQA：用 K/V 组数调节共享程度
 
-分组查询注意力（Grouped-Query Attention，GQA）把 query heads 分成若干组，每组共享一对 K/V heads。设有 $H_q$ 个 query heads 和 $H_{\mathrm{kv}}$ 个 K/V heads；当 $H_q$ 能被 $H_{\mathrm{kv}}$ 整除时，每组包含 $g=H_q/H_{\mathrm{kv}}$ 个 query heads。
+MQA 把 32 个 Query heads 全部放进同一组，缓存最小，但共享最多。分组查询注意力（Grouped-Query Attention，GQA）允许工程师在 MQA 与 MHA 之间选择 K/V 组数。
 
-假设 $H_q=4$ 且 $H_{\mathrm{kv}}=2$。那么 $Q_0,Q_1$ 共用 $K_0,V_0$， $Q_2,Q_3$ 共用 $K_1,V_1$。同一组内的两个 Query 仍分别计算自己的注意力权重，所以共享 K/V 会减少可学习的 K/V 表示数量，但不会让组内的查询行为完全相同。
+沿用 32 个 Query heads，假设配置为 8 个 K/V heads：每 4 个 Query heads 共用一个 K/V head。分组关系是：
 
-把 K/V head 数从少到多排列，MQA 是 $H_{\mathrm{kv}}=1$ 的端点，MHA 是 $H_{\mathrm{kv}}=H_q$ 的端点，中间取值就是 GQA。若 head 宽度和其他条件相同，GQA 的每 token 缓存量相对 MHA 约为 $H_{\mathrm{kv}}/H_q$。例如， $H_q=32$ 且 $H_{\mathrm{kv}}=8$ 时，K/V 缓存约为对应 MHA 的四分之一。
+| Query heads | 共用的 K/V head |
+| --- | --- |
+| Q0–Q3 | K0、V0 |
+| Q4–Q7 | K1、V1 |
+| Q8–Q11 | K2、V2 |
+| Q12–Q15 | K3、V3 |
+| Q16–Q19 | K4、V4 |
+| Q20–Q23 | K5、V5 |
+| Q24–Q27 | K6、V6 |
+| Q28–Q31 | K7、V7 |
 
-GQA 也会改变训练得到的参数。Ainslie 等人展示了一种把已有 MHA checkpoint 转成 MQA/GQA 的做法：先将每组原 K/V 投影做平均池化，再继续预训练使模型适应新结构。论文报告其 T5 设置使用约 5% 的原始预训练计算量进行 uptraining；这个比例绑定论文中的 checkpoint、训练配方和 encoder-decoder 实验，不是通用转换成本（[Ainslie 等，2023](https://aclanthology.org/2023.emnlp-main.298/)）。
+组内的 Query 还是各自打分、各自读取。因此 GQA 降低 K/V 表示的份数，但没有把 4 个 Query 合并成一个 Query。
+
+在每头宽度相同的例子中，8 个 K/V heads 需要 $2\times8\times128=2048$ 个元素，也就是对应 MHA 的四分之一。一般地，当 $H_q$ 个 Query heads 平均分给 $H_{\mathrm{kv}}$ 组，且每个 K/V head 宽度一致时，缓存比例是 $H_{\mathrm{kv}}/H_q$。$H_{\mathrm{kv}}=1$ 时是 MQA；$H_{\mathrm{kv}}=H_q$ 时是 MHA。
+
+这个选择还涉及模型质量。Ainslie 等人研究了把已有 MHA checkpoint 转成 MQA/GQA 的方法：将一组原 K/V 投影做平均池化，再继续预训练，让模型适应改过的结构。论文在 T5 encoder-decoder 设置中报告使用约 5% 的原预训练计算量进行 uptraining，并观察到 GQA 质量接近 MHA、速度接近 MQA。该比例和结论都绑定论文的模型与训练配方，不是任意 checkpoint 的通用转换承诺；作者也指出其实验没有覆盖 decoder-only 模型（[Ainslie 等，2023](https://aclanthology.org/2023.emnlp-main.298/)）。
 
 ## 4.5 MLA：压缩 K/V 表示，并单独保存位置部分
 
-多头潜变量注意力（Multi-head Latent Attention，MLA）与 GQA 的主要差别不在“再选一个更小的 K/V head 数”，而在于缓存什么表示。DeepSeek-V2 的 MLA 把当前 token 的隐藏表示先投影到一个较低维的 K/V latent，再由这个 latent 生成各 head 所需的内容相关 Key 和 Value：
+MHA、MQA、GQA 都能用 K/V head 数描述：每个 token 留下几组 Key 和 Value。多头潜变量注意力（Multi-head Latent Attention，MLA）换了一个问题：**能否把 K/V 相关信息先压缩，再把压缩结果留在缓存里？**
 
-```math
-c_t^{KV}=W^{DKV}h_t
-```
+以 DeepSeek-V2 的 MLA 为例，可以按一次 token 的处理顺序理解：
 
-```math
-k_t^C=W^{UK}c_t^{KV},\qquad v_t^C=W^{UV}c_t^{KV}
-```
+1. 模型收到这个 token 的隐藏表示 $h_t$。
+2. 一个下投影把它压成较短的 K/V latent $c_t^{KV}$。
+3. 在计算 attention 时，模型从 latent 对应地取得各 Query head 需要的内容 Key 和 Value；推理实现可把上投影与 Query、输出投影合并计算，不必把所有完整 K/V 重新展开。
+4. 生成结束后，缓存保留 latent，而不是为每个 head 保存一整套内容 Key、Value。
 
-其中， $c_t^{KV}$ 是同一 token 的压缩表示，$k_t^C$ 和 $v_t^C$ 分别表示由它得到的内容 Key 和 Value。推理时可以缓存 $c_t^{KV}$，而不必为每个 head 分别保存完整的 K/V。DeepSeek-V2 还指出，推理实现可将部分上投影吸收到 Query 和输出投影计算中，避免显式展开全部 K/V 张量。
+先只看内容部分：
 
-MLA 还需要保留位置信息。普通 RoPE 会让 Key 随 token 位置旋转；若把所有 Key 都压进同一个与位置无关的 latent，就不能直接沿用原来的位置计算。DeepSeek-V2 因此把内容部分与 RoPE 部分拆开：每个 head 使用内容 Key 与 Value，同时各 token 另有一份位置相关 Key $k_t^R$，并对它应用 RoPE：
+$$
+c_t^{KV}=W^{DKV}h_t,\qquad
+k_t^C=W^{UK}c_t^{KV},\qquad
+v_t^C=W^{UV}c_t^{KV}
+$$
 
-```math
-k_t^R=\mathrm{RoPE}(W^{KR}h_t)
-```
+$W^{DKV}$ 把输入压短，$W^{UK}$ 和 $W^{UV}$ 表示如何从 latent 还原各 head 所需的内容 Key、Value。这些公式描述数据流，不意味着推理时必须真的把每个 K/V 张量完整物化。
 
-Query 也有对应的内容与位置部分。把当前位置的 Query 记为 $q_t$，历史位置 $j$ 的 Key 记为 $k_j$，两者都由内容部分和 RoPE 部分拼接而成，因此注意力点积同时包含内容匹配和位置匹配：
+还剩位置问题。DeepSeek-V2 使用 RoPE；RoPE 会根据 token 的位置改变 Key。如果把 Key 的所有信息都塞进同一份压缩 latent，位置变换会与上投影纠缠，使论文所述的投影合并计算失效。DeepSeek-V2 的处理方式是把内容部分与位置部分拆开：缓存内容 latent，同时为每个 token 另存一份带有 RoPE 的位置 Key。Query 也分成内容和位置两部分，两边共同参与匹配。
 
-```math
-q_t^{\top}k_j=(q_t^C)^{\top}k_j^C+(q_t^R)^{\top}k_j^R
-```
+因此，在 DeepSeek-V2 这套 MLA 形式中，每 token、每层缓存元素数约为：
 
-推理缓存因此包含 K/V latent 和位置 Key。按 DeepSeek-V2 论文的记号，每 token、每层需保存约 $d_c+d_h^R$ 个元素，其中 latent 宽度记为 $d_c$，位置 Key 宽度记为 $d_h^R$。这个记账方式说明 MLA 与 MQA/GQA 不是同一种“减少 head 数”的操作（[DeepSeek-V2，§2.1](https://arxiv.org/html/2405.04434v5)）。
+$$
+E_{\mathrm{MLA}}=d_c+d_h^R
+$$
+
+$d_c$ 是 K/V latent 宽度，$d_h^R$ 是单独缓存的位置 Key 宽度。不能把 MLA 简单叫作“一个 KV head”：它缓存的是另一种表示，宽度要按 latent 与位置 Key 实际配置计算（[DeepSeek-V2，第 2.1 节](https://arxiv.org/html/2405.04434v5)）。
+
+MLA 的省缓存效果也要和实现一起看。serving runtime 需要理解这类 cache 格式，并使用适配的 attention 实现；只看模型名字或纸面元素数，不能确认目标引擎、硬件和并行方式已经支持同样的执行路径。
 
 ## 4.6 按每个 Token 的 K/V 状态比较
 
-在 K/V 宽度相同且不计数据类型字节数时，几种结构的每 token、每层缓存元素数可写成：
+现在把刚才的账放在一起。表格比较的是**单 token、单层缓存中的元素数**，还没有乘层数、序列长度、并发请求数和每个元素的字节数。
 
-| 结构 | 缓存的历史表示 | 每 token、每层缓存元素数 |
+| 结构 | 一个 token 在一层中缓存什么 | 缓存元素数 |
 | --- | --- | ---: |
-| MHA | 每个 query head 一组 Key 和 Value | $2H_qd_h$ |
-| MQA | 所有 query heads 共用一组 Key 和 Value | $2d_h$ |
-| GQA | 每组 query heads 共用一组 Key 和 Value | $2H_{\mathrm{kv}}d_h$ |
-| MLA（DeepSeek-V2 形式） | K/V latent 加一份位置 Key | $d_c+d_h^R$ |
+| MHA | 每个 Query head 一组 Key 和 Value | $2H_qd_h$ |
+| MQA | 所有 Query heads 共用一组 Key 和 Value | $2d_h$ |
+| GQA | 每组 Query heads 共用一组 Key 和 Value | $2H_{\mathrm{kv}}d_h$ |
+| MLA（DeepSeek-V2 形式） | K/V latent 与位置 Key | $d_c+d_h^R$ |
 
-前三种公式假设每个 K/V head 的 Key、Value 宽度相等，且各结构使用相同的 head 宽度。只有在这些条件对齐时，MQA/GQA 相对 MHA 的缓存比例才是 $H_{\mathrm{kv}}/H_q$。这个比例描述的是 K/V 缓存元素数，不是全模型参数量或端到端延迟的节省比例。MLA 没有可直接代入的 K/V head 数；应比较 latent 宽度和位置 Key 宽度之和与显式 K/V 宽度，而不是把它当作“一个 KV head”。
+表中的前三行假设每头 K/V 宽度相同。MLA 不用 K/V head 数来记账；应读取实际配置中的 latent 和位置维度。比较两种配置时，也要确认层数、缓存精度和请求 token 数相同。否则“比例”并不是同口径的比较。
 
-若所有层结构一致、每个请求的缓存长度都是 $T$、同时有 $B$ 条请求、元素占 $b$ 字节，则可以将每 token、每层元素数 $E_{\mathrm{KV}}$ 扩展为：
+若所有层结构相同，每个请求缓存 $T$ 个 token，同时处理 $B$ 条请求，每个缓存元素占 $b$ 字节；再把本章所选结构的单 token、单层缓存元素数记为 $E_{mathrm{state}}$（MHA/MQA/GQA 代入对应的 $E_{mathrm{KV}}$，DeepSeek-V2 MLA 代入 $E_{mathrm{MLA}}$），就可以得到粗略容量估算：
 
-```math
-M_{\mathrm{KV}}=B\times L\times T\times b\times E_{\mathrm{KV}}
-```
+$$
+M_{\mathrm{KV}}=B\times L\times T\times b\times E_{\mathrm{state}}
+$$
 
-这个简式只说明架构改变 $E_{\mathrm{KV}}$ 的方式。真实服务还要考虑请求长度分布、滑动窗口、层间差异、分页与量化；这些容量和分配问题由[第十一章](./11-kv-cache长上下文推理和显存增长问题.md)完整展开。
+这个估算适用于理解变化方向，不是完整显存预算。服务还有模型权重、临时工作区和运行时开销；不同请求长度、滑动窗口、混合架构、分页和量化也会改变实际占用。[第十一章](./11-kv-cache长上下文推理和显存增长问题.md)会系统计算这些项目。
 
 ## 4.7 论文结果说明了什么，又没有说明什么
 
-不同实验对 MQA、GQA、MLA 的质量与速度取舍并不完全相同。它们使用的模型、训练方式、任务和硬件不同，因此应把结果连同条件一起阅读。
+结构账能告诉我们“少存了多少元素”，不能单独告诉我们模型回答是否变差，也不能给出生产环境的实际速度。比较论文时，先看模型、训练方式、任务和硬件是否对齐。
 
-| 来源与实验 | 作者报告的结果 | 适用边界 |
+| 来源与实验 | 作者报告的结果 | 读者应保留的条件 |
 | --- | --- | --- |
-| [Shazeer，2019](https://arxiv.org/abs/1911.02150)：翻译与语言建模实验 | MQA 在论文的 TPU 增量解码设置中更快，质量变化较小 | 旧模型、任务、固定形状与 TPU 条件；不是现代 GPU serving 的速度承诺 |
-| [Ainslie 等，2023](https://aclanthology.org/2023.emnlp-main.298/)：T5 checkpoint 转换与 uptraining | GQA 在所测任务中接近 MHA 的质量和 MQA 的解码速度 | 论文明确只评估 encoder-decoder 模型；转换成本取决于具体 recipe |
-| [DeepSeek-V2，附录 D.1](https://arxiv.org/html/2405.04434v5)：约 7B 的 dense MHA/GQA/MQA 对比 | 四个 hard benchmarks 上 MHA 高于 GQA-8 和 MQA | 为对齐参数量调整了层数；结果限于论文模型和四项任务 |
-| [DeepSeek-V2，附录 D.2](https://arxiv.org/html/2405.04434v5)：两种规模的 MoE MLA/MHA 对比 | 作者报告 MLA 的缓存分别约为对应 MHA 变体的 14% 和 4%，并在所列 benchmark 上分数更高 | 激活参数量有差异，仍是特定 MoE、token 预算与 benchmark；不能把整模型吞吐提升归因于 MLA 单一机制 |
-| [MHA2MLA，ACL 2025](https://aclanthology.org/2025.acl-long.1597/)：将已有模型适配到 MLA | 通过 partial-RoPE 与联合 SVD 等步骤微调；论文报告特定 Llama2-7B 实验缓存减少 92.19%、LongBench 约下降 1% | 不是零样本替换；数据量、质量和缓存比例绑定论文方法与模型 |
+| [Shazeer，2019](https://arxiv.org/html/1911.02150)：翻译和语言建模 | 其 TPU 增量解码设置中，MQA 解码更快，质量变化较小 | 论文的模型、任务和 TPU 设置，不是现代服务的固定收益 |
+| [Ainslie 等，2023](https://aclanthology.org/2023.emnlp-main.298/)：T5 checkpoint 转换 | uptraining 后，GQA 在所测任务中质量接近 MHA、速度接近 MQA | 仅评估 encoder-decoder；5% 指定 recipe 的附加训练成本 |
+| [DeepSeek-V2 附录 D.1](https://arxiv.org/html/2405.04434v5)：约 7B 的 dense 模型 | 四个 hard benchmarks 上，MHA 得分高于 GQA-8 和 MQA | 各模型训练 1.33T tokens，并通过调整层数对齐参数量；结论限于这些模型和任务 |
+| [DeepSeek-V2 附录 D.2](https://arxiv.org/html/2405.04434v5)：两种规模的 MoE 消融 | MLA 缓存约为对应 MHA 模型的 14% 和 4%；所列 benchmark 分数更高 | 激活参数量不完全相同；结果不能归因于 MLA 单一因素或外推到所有模型 |
 
-因此，不能从这些论文推出“GQA 一定接近 MHA”或“MLA 总是更好”。可以得到的稳定结论是：减少独立 K/V 状态或压缩其表示，会减少按该公式计算的缓存元素；任务质量与实际解码速度仍需结合训练方法和目标实现判断。
+这些结果不支持“GQA 一定保住 MHA 的质量”，也不支持“MLA 在所有任务上都比 MHA 好”。较稳妥的结论是：**减少显式 K/V 状态或压缩缓存表示，会减少按配置计算的缓存元素；质量和速度必须在目标模型、任务与部署路径上单独核验。**
 
 ## 4.8 架构、Kernel 与 Cache 管理不是同一种优化
 
-| 方法 | 所在层面 | 主要改变什么 |
-| --- | --- | --- |
-| MQA、GQA、MLA | 模型的 attention 架构 | 改变 K/V head 的共享方式，或改变历史 K/V 的缓存表示 |
-| FlashAttention | attention kernel | 通过分块和在线 softmax 减少计算 attention 时的 HBM 读写；dense 版本仍计算完整 attention，不会改变历史 K/V 的总元素数（[FlashAttention](https://arxiv.org/html/2205.14135v2)） |
-| PagedAttention | serving cache 管理 | 通过 block/page 管理变长请求的 KV 内存；不改变模型的 attention 公式（[PagedAttention](https://arxiv.org/abs/2309.06180)） |
-| MoE | Transformer 的 FFN 路径 | 通过路由改变每个 token 使用哪些专家；可以与 MQA、GQA 或 MLA 组合，但它不是一种 attention cache 格式，详见[第五章](./05-ffn-swiglu-gated-mlp与moe-ffn.md) |
+调优时容易把几个不同层面的技术都叫作“attention 优化”。可以用一次 decode 的历史 K/V 读取来区分：
 
-同一个系统可以同时使用这些方法，因为它们解决的问题不同。[第十章](./10-o-n2-attention的计算与显存瓶颈.md)展开 attention 计算与 FlashAttention；第十一章讲 cache 管理和推理服务成本。线性注意力、SSM、KDA 与门控 MLA 则改变或组合了历史状态表示，分别见[第二十四章](./24-Linear-Attention基本思想与核技巧.md)、[第二十九章](./29-SSM数学直觉.md)、[第四十二章](./42-替代架构横向对比.md)及[第六十三章](./63-gated-mla门控潜变量注意力.md)。
+| 方法 | 它改动的位置 | 对历史 K/V 做什么 |
+| --- | --- | --- |
+| MQA、GQA、MLA | 模型架构 | 改变 K/V 的共享方式或缓存表示 |
+| FlashAttention | attention kernel | 改变计算过程中的分块与读写方式；dense 版本仍计算完整 attention，不会自动删掉历史 K/V |
+| PagedAttention | serving cache 管理 | 把历史 K/V 按块组织和分配，不改模型 attention 公式 |
+| MoE | FFN 路径 | 为 token 选择专家；可以与这些 attention 结构组合 |
+
+PyTorch 工程团队公开的 INT4 GQA 实践提供了一个有用提醒：最初的低精度实现虽然读取的数据少了，但没有观察到延迟改善；他们随后通过面向 A100/H100 的 kernel 优化，相对该文给出的基线实现在自己的测试中报告最高约 1.8× 和 1.9× 的加速。这个案例不用于预测其他设备的加速倍数，而是说明“缓存变小”与“kernel 能高效读取”是两项需要分别验证的事情（[PyTorch：INT4 Decoding GQA CUDA Optimizations](https://pytorch.org/blog/int4-decoding/)）。
+
+同一模型可以同时使用 GQA、FlashAttention 和分页缓存，因为它们解决的是不同问题。第十章讲 attention 计算与 FlashAttention；第十一章讲 KV cache 容量和推理服务；第五章讲 MoE FFN。线性注意力、SSM 和混合架构会改变或组合历史状态表示，分别见[第二十四章](./24-Linear-Attention基本思想与核技巧.md)、[第二十九章](./29-SSM数学直觉.md)、[第四十二章](./42-替代架构横向对比.md)及[第六十三章](./63-gated-mla门控潜变量注意力.md)。
 
 ## 4.9 比较架构时需要核对的条件
 
-读论文或模型配置时，可按以下顺序判断 K/V 结构带来的实际变化：
+读模型配置或评估一个新模型时，可以按这个顺序做一次工程核对：
 
-1. **先看表示。** 记录 $H_q$、 $H_{\mathrm{kv}}$ 和每头宽度；如果是 MLA，则记录 latent 宽度和单独的位置 Key 宽度。确认模型的配置与技术报告描述的是同一版本。
-2. **再看训练来源。** 模型是原生按该结构训练，还是从其他结构转换后 uptraining/微调？转换后的质量不能仅由目标结构名称推断。
-3. **区分缓存节省与服务速度。** 结构公式能估算缓存元素，但实际 decode 速度还取决于 kernel、并行布局、请求长度与 batch。若实现显式复制共享 K/V，架构上的共享也不必然等于目标硬件上的同等流量节省。
-4. **在同一任务上复核质量。** 对齐模型规模、训练 token、上下文长度、数据、评测和解码设置；不能把不同论文中的单项分数拼成统一排名。
+1. **从配置确认实际结构。** 找到 Query head 数和 K/V head 数；常见配置字段可能是 num_attention_heads 与 num_key_value_heads，但字段名要以该模型和实现为准。若看到 32 和 8，先判断这是 32 个 Query heads、8 个 K/V heads，再算每组几个 Query；不要仅凭架构名称猜。
+2. **把缓存账写全。** 记录每层的 head 宽度、K/V 或 latent/位置维度、层数、精度，以及服务中活动请求的历史 token 总数。先用公式算元素，再乘元素字节数；标清估算未包括什么。
+3. **核对模型怎样得到这种结构。** 它是原生按 GQA/MLA 训练，还是由已有 checkpoint 转换后继续训练？转换办法、数据和训练量会影响质量，不能只看结构标签。
+4. **确认部署路径真实支持。** 查目标推理引擎的模型支持、attention backend、cache layout 和硬件条件。若实现会把共享 K/V 展开或在 kernel 中重复读取，理论缓存比例不一定等于实际流量节省。
+5. **用同一服务负载测结果。** 固定模型版本、提示长度分布、输出长度、并发、batch 与硬件，分别看 KV 显存、decode 延迟、吞吐、并发上限和任务质量。只报一个 token/s 数字，无法说明该优化对目标业务是否有效。
 
-缓存更小只是结构成本的一部分。实际选择还要同时看质量要求、训练或转换代价、目标硬件实现和服务负载；本章不规定适用于所有模型的 MHA、GQA 或 MLA 默认值。
+如果面试官追问“你会选哪种”，先问服务主要受什么限制：显存容量、长上下文 decode 带宽、质量目标，还是现有模型和 kernel 的兼容性。再用目标工作负载的测量结果作决定，不把某一种结构当成所有系统的默认答案。
 
 ## 4.10 面试问题与练习
 
@@ -129,29 +169,34 @@ M_{\mathrm{KV}}=B\times L\times T\times b\times E_{\mathrm{KV}}
 
 **问题一：MHA、MQA 和 GQA 的核心区别是什么？**
 
-MHA 每个 query head 有独立 K/V；MQA 让所有 query heads 共用一组 K/V；GQA 则让若干 query heads 共用一组 K/V。Query heads 数量可以保持不变，因此组内不同 Query 仍能得到不同的注意力权重。
+MHA 为每个 Query head 保留独立 K/V；MQA 让所有 Query heads 共用一组 K/V；GQA 让每组 Query heads 共用一组 K/V。Query heads 可以保持不变，所以共用 K/V 的 Query 仍然可以各自计算注意力权重。
 
-**问题二：MLA 与 GQA 的缓存思路有什么不同？**
+**问题二：32 个 Query heads、8 个 K/V heads、head width 为 128 时，GQA 每 token、每层要缓存多少元素？**
 
-GQA 仍缓存显式 K/V，但减少 K/V heads 数；MLA 把 K/V 相关信息联合映射到低维 latent，并在 DeepSeek-V2 设计中另缓存位置相关的 RoPE Key。因此不能用一个“KV head 数”完整描述 MLA 的缓存大小。
+有 8 组 K/V，每组各保存 Key 和 Value，所以是 $2\times8\times128=2048$ 个元素。在对应的 MHA 设置中需要 $2\times32\times128=8192$ 个元素，因此缓存元素数为四分之一。若使用 BF16，再乘每个元素 2 字节得到字节数；若还要估整批服务，再乘层数与活动历史 token 数。
 
-**问题三：为什么不能说 GQA 总是质量接近 MHA、MLA 总是比 MHA 好？**
+**问题三：MLA 与 GQA 的缓存思路有什么不同？**
 
-质量结果依赖模型规模、训练 recipe、微调/转换方式、任务和评测。GQA 原论文的 uptraining 证据来自 T5 encoder-decoder，而 DeepSeek-V2 的 7B dense 消融在特定 hard benchmarks 上由 MHA 得分更高。每个结果都应按原论文条件解释。
+GQA 缓存显式的 Key/Value，但减少 K/V heads 数；DeepSeek-V2 的 MLA 缓存 K/V 的联合低维 latent，并另外保存位置相关 Key。因此 MLA 的缓存要按 latent 与位置宽度计算，不是“一个 K/V head”。
 
-**问题四：FlashAttention 和 PagedAttention 是否能替代 GQA？**
+**问题四：为什么缓存元素减少，不代表服务一定同比变快？**
 
-不能。FlashAttention 改进 attention kernel 的 IO；PagedAttention 管理推理时的 KV 内存；GQA 则改变模型中 K/V heads 的共享结构。它们可以组合使用。
+实际延迟还包括权重读取、kernel 效率、内存布局、并行策略和请求调度。实现可能无法充分利用共享的 K/V；即使搬运字节减少，kernel 的访存效率或其他瓶颈也可能主导延迟。应在目标模型、硬件和负载上测量。
+
+**问题五：FlashAttention、PagedAttention 和 GQA 能互相替代吗？**
+
+不能。GQA 改变模型的 K/V 结构；FlashAttention 改 attention kernel 的计算与读写方式；PagedAttention 管理 serving 时的缓存块。它们处在不同层，可以组合。
 
 ### 练习
 
-1. 假设 $H_q=8$ 且 $H_{\mathrm{kv}}=2$。写出每组 query heads 共用的 K/V，并在 K/V head 宽度不变时推导它相对 MHA 的缓存比例。
-2. 用一两段话解释为什么两个共用同一 K/V head 的 Query 仍可关注不同历史位置。
-3. 对照 MQA、GQA、MLA 的原始论文，分别写出它们改变的是共享 head 数、缓存表示，还是 checkpoint 训练方式，并标注各结果的模型和任务范围。
-4. 把 FlashAttention、PagedAttention、GQA、MLA、MoE 放到“kernel / serving cache 管理 / attention 架构 / FFN 路由”四个层面中，并解释哪些方法可以组合。
+1. 设 $H_q=8$、$H_{\mathrm{kv}}=2$、$d_h=64$。画出 Query 与 K/V head 的分组，再计算单 token、单层 K/V 缓存元素数。
+2. 用两句话说明：同一组内的两个 Query 为什么可以从同一组历史 K/V 中读出不同结果？
+3. 阅读一个公开模型的配置，记录 Query head 数、K/V head 数、每头宽度、层数和 KV cache 数据类型。按本章公式估算单请求缓存，并注明估算边界。
+4. 比较 MQA、GQA、MLA 的原始研究：各自改的是共享 head 数还是缓存表示？实验中的模型、任务和训练条件是什么？
+5. 把 GQA、FlashAttention、PagedAttention、MoE 分别归到“模型架构、kernel、serving cache 管理、FFN 路由”层，并说明哪些能组合使用。
 
 ## 4.11 本章总结
 
-MHA 为每个 query head 保留独立 K/V。MQA 让所有 query heads 共享一组 K/V，GQA 再用组数调节共享程度；这两种结构仍然保留不同的 Query。MLA 改为缓存低维 K/V latent，并额外保存位置相关的 RoPE Key。
+MHA 为每个 Query head 保存独立 K/V。MQA 让 Query heads 共用一组 K/V；GQA 用 K/V 组数控制共享程度。MLA 改为缓存 K/V 的低维 latent，并在 DeepSeek-V2 的设计中额外保存位置相关 Key。
 
-在宽度、层数、长度和数据类型等条件对齐时，减少 K/V heads 会按比例降低显式 K/V 缓存元素数；MLA 则按 latent 与位置 Key 的宽度估算。缓存容量公式本身不能推出任务质量或端到端 decode 加速。论文结果、训练方式、kernel 和服务设置都要分别核对。FlashAttention、PagedAttention 与 MoE 作用于不同层面，也可以和这些 attention 架构组合。
+判断显存变化时，先从模型配置确认 K/V head 或 latent 维度，再按 token、层、活动历史长度和数据类型估算。这个结构账不能单独预测任务质量或端到端 decode 延迟。训练方式、kernel、硬件、请求形状和服务负载都要放到实际评估中。

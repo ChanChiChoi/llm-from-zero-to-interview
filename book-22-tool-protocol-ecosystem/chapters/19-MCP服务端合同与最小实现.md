@@ -1,48 +1,46 @@
 # 第 19 章 MCP 服务端合同与最小实现
 
-上一章把 Host、Client、Server 和请求消息放进同一条连接路径。本章进一步回答：领域里的数据和操作，怎样变成一个 Client 能发现、按约定读取或调用的 MCP Server？下文以 MCP `2026-07-28` 规范和官方 TypeScript SDK v2 为参照。协议规定线上消息合同；TypeScript、Zod 和 SDK 注册函数是这一实现的选择，不是其他语言 Server 的必选形式。[第 18 章](18-MCP角色消息与无会话生命周期.md)；[MCP TypeScript SDK v2](https://ts.sdk.modelcontextprotocol.io/v2/)
+假设团队维护一份大模型术语表，客服助手、IDE 插件和内部知识助手都想使用它。有的用户想查一个词，有的产品想挑选一段资料放进上下文，还有的用户希望套用统一的解释方式。把现有函数包成 MCP Server，关键不是多写几层协议代码，而是把这几种用途说清楚，让不同 Client 都能发现并按约定调用。
+
+本章用一份很小的术语表走完“选择能力 → 注册接口 → 收到请求 → 返回结果 → 检查互操作”的过程。协议参照 MCP `2026-07-28`；代码参照官方 TypeScript SDK `2.4.0`。SDK 的语言和注册 API 是一种实现方式，不是 MCP 对其他语言的要求。[MCP TypeScript SDK v2.4.0 发布记录](https://github.com/modelcontextprotocol/typescript-sdk/releases)
 
 ## 19.1 把领域操作映射为 MCP 能力
 
-设计 Server 时，先从读者或调用者要完成的事出发，再选合适的原语。一个知识库服务可以提供“按关键词查词条”的 Tool、“可读取的词条目录”Resource，以及“请按指定风格解释一个术语”的 Prompt。三者可能引用同一批领域数据，但对 Client 的用途不同。
+先从使用者要完成的事出发，不要照搬内部函数名。术语表可以把同一批资料提供为三种不同能力：
 
-| MCP 原语 | 适合暴露的领域对象 | 典型操作 | 控制归属 |
+| 能力 | 用户要做什么 | MCP 怎么表达 | 谁决定何时使用 |
 | --- | --- | --- | --- |
-| Tool | 需要执行的查询、计算或动作 | `tools/list` 发现能力，`tools/call` 传入参数并取得结果 | 模型可提出调用；Host 决定是否呈现、批准或发送 |
-| Resource | 可按 URI 定位并读取的数据或文档 | `resources/list` 发现 URI，`resources/read` 读取内容 | 应用决定怎样呈现或加入上下文 |
-| Prompt | 需要带参数生成的一组可复用消息 | `prompts/list` 发现模板，`prompts/get` 取得填充后的消息 | 通常由用户选择何时使用 |
+| Tool | 查一个词或执行一次计算 | `tools/list` 发现，`tools/call` 调用 | 模型可以提出调用；Host 负责产品策略、授权和必要的用户确认 |
+| Resource | 浏览词条目录，或把选中的资料放进上下文 | `resources/list` 发现，`resources/read` 读取 | Host/应用决定读哪项资源、是否交给模型 |
+| Prompt | 选择一套固定的提问或解释方式 | `prompts/list` 发现，`prompts/get` 取得填好参数的消息 | 通常由用户在菜单、命令面板等界面选择 |
 
-这种划分描述交互用途，不是把内部代码函数一对一挂牌。比如，一个内部查询函数可以支撑 Tool，也可以供 Resource 的读取回调使用；它是否应该被暴露，取决于外部调用者需要的输入、输出、授权和副作用边界。Tool 的名称和描述应让调用者知道它做什么、输入是什么、结果代表什么；如果操作会写入或触发外部副作用，也应在描述和 Host 的交互中保持清楚。不要仅因内部方法叫 `db.query_v2`，就把这个实现名直接当成稳定的领域合同。[MCP Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)；[MCP Resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)；[MCP Prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts)
+可以把差异记成一句话：Tool 是“请服务替我做一次事”，Resource 是“请给我一份可读资料”，Prompt 是“请给我一段可复用的对话模板”。一个内部查询函数可以同时供 Tool 和 Resource 回调使用，但对外要分别设计输入、输出和控制边界。MCP 不会因为某个函数被注册，就替团队决定谁有权调用、结果是否可信或副作用是否安全。[MCP Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)；[MCP Resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)；[MCP Prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts)
 
 ## 19.2 声明能力与处理 list/call/read/get
 
-现代 Server 通过 `server/discover` 说明自己支持哪些协议版本和能力族。`2026-07-28` 规范要求 Server 实现发现方法；Client 可以先查询，也可以直接发起操作并处理版本不支持的错误。能力声明表示 Server 承诺哪些操作合同，不表示某个具体条目此刻一定可用。[MCP Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+Client 接入 Server 时，可以用 `server/discover` 了解协议版本和 Server 声明的能力。发现结果回答“这个 Server 提供哪些能力类型”，具体有哪些词条、工具或模板，仍由相应的 list 方法返回。拿到列表也不等于已经执行操作：查词要 `tools/call`，取目录要 `resources/read`，得到模板要 `prompts/get`。[MCP Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
 
-能力声明之后，Client 按原语调用不同方法。SDK 会把注册项映射为协议操作；Server 作者仍要保证注册回调能兑现领域语义。
+| 调用目的 | 发现方法 | 实际操作 | Client 收到什么 |
+| --- | --- | --- | --- |
+| 查一个词 | `tools/list` | `tools/call` | Tool 的 `content` 内容块，供 Host/模型继续处理 |
+| 浏览资料 | `resources/list` | `resources/read` | 与 URI 对应的文本或二进制内容 |
+| 使用解释模板 | `prompts/list` | `prompts/get` | 按参数填好的消息序列 |
 
-| 能力 | 声明后对应的发现与执行/读取方法 | 成功结果的主要内容 |
-| --- | --- | --- |
-| Tools | `tools/list` → `tools/call` | 工具返回的 `content` 内容块；可选结构化结果 |
-| Resources | `resources/list` → `resources/read`；URI 模板另由 `resources/templates/list` 发现 | 一个或多个 URI 对应的文本或二进制内容 |
-| Prompts | `prompts/list` → `prompts/get` | 根据参数填好的消息序列 |
+列表和资源读取都要考虑权限与数据变化。现代 MCP 的结果可以带分页游标；Client 应把游标当作不透明值原样传回，不能自己拆解。同一个 Server 可以根据每条请求携带的授权信息返回不同工具集合；列表里的权限过滤是帮助 Client 发现能力，真正 `call`、`read` 或 `get` 时仍要重新执行权限检查。`2026-07-28` 版还要求可缓存的完整列表、资源读取和 discover 结果带 `ttlMs` 与 `cacheScope`：前者是 Client 可以把结果视为新鲜多久的提示，不保证数据在这段时间内不变；后者说明缓存能否跨授权上下文共享。Client 是否真的缓存由 Client 或中间层决定，Server 不会因为返回提示就自动得到一套缓存。TypeScript SDK v2 对未设置的提示使用保守默认值 `ttlMs: 0`、`cacheScope: "private"`。如果列表会随用户权限变化，就不要宣告为可跨用户共享的 `public` 结果。[MCP Tools：按请求授权过滤](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)；[MCP Pagination](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination)；[MCP Caching](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)；[TypeScript SDK v2：2026-07-28 支持说明](https://ts.sdk.modelcontextprotocol.io/v2/migration/support-2026-07-28)
 
-`list` 回答“本次请求方能发现什么”，不等于执行。列表可分页、随时间变化，也可以按每个请求上的授权信息筛出不同集合。对 `2026-07-28` 的可缓存结果，Server 会提供 `ttlMs` 和 `cacheScope`：前者是 Client 可把结果视为新鲜的时长提示，不保证内容在这段时间里绝不变化；后者说明结果能否跨授权上下文复用。`cacheScope: "private"` 时只能在相同授权上下文内复用；只有结果不含用户专属内容时，才适合标为 `"public"`。这两个字段不授予访问权限，Client 缓存了列表后，Server 仍须在实际 `call`、`read` 或 `get` 时验证操作和权限。[SEP-2549：TTL for List Results](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2549)；[MCP Python SDK：Caching hints](https://py.sdk.modelcontextprotocol.io/client/caching/)
+列表缓存提示和变更通知解决不同问题：提示让 Client 知道可以多长时间不重新拉取；若 Client 还希望在列表变更时收到通知，它需要主动打开 `subscriptions/listen` 并订阅相应的变更类型。最后，实际调用仍需重新检查权限；“列表里看得到”不代表“当前用户此刻获准执行”。[MCP Subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)
 
-缓存提示与变更通知可以同时使用。若 Server 声明支持 `listChanged`，Client 还可以主动打开 `subscriptions/listen` 并选择接收的变更类型；列表发生变化时，Server 在该订阅流上发送通知。这样 Client 既可用 `ttlMs` 判断旧列表何时需要重新获取，也可在订阅期间及时获知变化。[MCP `2026-07-28` 发布说明](https://blog.modelcontextprotocol.io/posts/2026-07-28/)；[SEP-2549：TTL for List Results](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2549)
-
-下面用一个本地术语表把三类注册放在同一 Server 中。Tool 按词条查询；Resource 返回可读目录；Prompt 将用户提供的术语放进一条解释请求。实际工作仍由各自 callback 完成，MCP 不会替代码决定词条的含义。
-
-先创建 ESM 项目并安装 Node.js 20 或更新版本所需依赖：
+现在把术语表写成一个最小 Server。运行环境是 Node.js 20 或更新版本，TypeScript 通过 `tsx` 直接执行；示例固定使用 SDK v2.4.0，并使用 Zod 4 描述参数。[官方 TypeScript Server 教程](https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server)
 
 ```sh
 mkdir glossary-mcp && cd glossary-mcp
 npm init -y
 npm pkg set type=module
-npm install @modelcontextprotocol/server zod tsx
+npm install @modelcontextprotocol/server@2.4.0 zod@4 tsx
 mkdir -p src
 ```
 
-将以下代码保存为 `src/index.ts`：
+将下面代码保存为 `src/index.ts`：
 
 ```ts
 import { McpServer } from '@modelcontextprotocol/server';
@@ -62,6 +60,11 @@ const entries: Record<string, Entry> = {
   }
 };
 
+function findEntry(term: string): Entry | undefined {
+  const key = term.trim().toLowerCase();
+  return Object.hasOwn(entries, key) ? entries[key] : undefined;
+}
+
 function createServer(): McpServer {
   const server = new McpServer({ name: 'glossary', version: '1.0.0' });
 
@@ -72,10 +75,15 @@ function createServer(): McpServer {
       inputSchema: z.object({ term: z.string().min(1).describe('The term to look up.') })
     },
     async ({ term }) => {
-      const key = term.toLowerCase();
-      const entry = Object.hasOwn(entries, key) ? entries[key] : undefined;
+      const entry = findEntry(term);
       if (!entry) {
-        return { content: [{ type: 'text', text: `No glossary entry for "${term}".` }], isError: true };
+        return {
+          content: [{
+            type: 'text',
+            text: `No glossary entry for "${term}". Known terms: ${Object.keys(entries).join(', ')}`
+          }],
+          isError: true
+        };
       }
       return { content: [{ type: 'text', text: `${entry.title}\n${entry.summary}` }] };
     }
@@ -97,15 +105,24 @@ function createServer(): McpServer {
   server.registerPrompt(
     'explain-term',
     {
-      description: 'Create a request to explain a glossary term to a beginner.',
-      argsSchema: z.object({ term: z.string().describe('The term to explain.') })
+      description: 'Prepare a beginner-friendly explanation request using the glossary entry.',
+      argsSchema: z.object({ term: z.string().min(1).describe('The term to explain.') })
     },
-    ({ term }) => ({
-      messages: [{
-        role: 'user' as const,
-        content: { type: 'text' as const, text: `Explain the term "${term}" to a beginner.` }
-      }]
-    })
+    ({ term }) => {
+      const entry = findEntry(term);
+      const reference = entry
+        ? `${entry.title}\n${entry.summary}`
+        : `No glossary entry exists for "${term}".`;
+      return {
+        messages: [{
+          role: 'user' as const,
+          content: {
+            type: 'text' as const,
+            text: `Explain "${term}" to a beginner using this glossary information. If the entry is missing, say so instead of inventing a definition.\n\n${reference}`
+          }
+        }]
+      };
+    }
   );
 
   return server;
@@ -115,42 +132,49 @@ void serveStdio(createServer);
 console.error('glossary MCP server is ready on stdio');
 ```
 
-查询先将术语转换成小写，再只接受词条表自身列出的键；这样 `constructor` 等继承属性不会被误认成词条。命中时返回标题和摘要，未命中时则返回带 `isError` 的工具结果。[ECMAScript `Object.hasOwn`](https://tc39.es/ecma262/2026/multipage/fundamental-objects.html#sec-object.hasown)
+`findEntry` 先标准化输入，再确认键确实来自词条表。这样 `constructor` 这类 JavaScript 对象继承属性不会被误认成词条；这是 JavaScript 自有属性检查提供的能力，不是 MCP 的功能。[ECMAScript：`Object.hasOwn`](https://tc39.es/ecma262/2026/multipage/fundamental-objects.html#sec-object.hasown) Tool 负责一次查询；Resource 返回整份可读目录；Prompt 则把词条和“面向初学者解释、不要编造”的要求一起放进消息模板。三个接口复用同一份业务数据，但把调用方式和使用目的分开。
 
-此实现沿用官方 SDK v2 的 `registerTool`、`registerResource`、`registerPrompt` 和 `serveStdio` API。运行命令是 `npx tsx src/index.ts`。通过 Inspector 或兼容 Client 检查时，预期能发现 `lookup-entry`、`book://glossary/index` 和 `explain-term`；对 `mcp` 调用 Tool 会返回标题与摘要，读取 Resource 会返回完整目录，获取 Prompt 会得到带术语参数的 user message。SDK 的 Zod schema 会生成并校验工具输入；SDK 的注册函数与 callback 返回形状见[官方首个 Server 教程](https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server.html)、[Resources 教程](https://ts.sdk.modelcontextprotocol.io/v2/servers/resources)和[Prompts 教程](https://ts.sdk.modelcontextprotocol.io/v2/servers/prompts)。
-
-代码状态：**待验证**。安装命令和 Server 启动流程已在 Node.js 20.20.2 环境执行；Tool、Resource 与 Prompt 的发现及调用/读取结果尚未完成逐项核验。示例依赖 Node.js 20+、ESM、`@modelcontextprotocol/server`、`zod` 与 `tsx`；stdout 专供协议消息，普通日志写入 stderr。该例只有本地合成数据，展示 API 形态，不包含远端 API、身份认证或真实业务授权。
+要在本地启动，可运行 `npx tsx src/index.ts`。开发时也可让 MCP Inspector 启动此命令，分别查看工具、资源和 Prompt 列表，并执行一次调用、读取和获取。注意运行条件是两套：示例 Server 本身可在 Node.js 20+ 启动；截至 2026-12-07，Inspector 文档列出的环境为 Node.js 22.23.4+、24.22.1+ 或 26.12.1+，需按当前文档选择。[MCP Inspector 与环境要求](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector) 代码状态：**静态审阅，未运行**。示例固定到 Node.js 20+、ESM、`@modelcontextprotocol/server` 2.4.0、Zod 4 和 `tsx`；它使用合成词条，不包含真实用户数据、认证、业务授权或外部 API。上述命令和预期现象是给读者的操作步骤，不代表本轮已执行或已验证。
 
 ## 19.3 Tool 输入、结果内容与协议错误
 
-Tool 的 `inputSchema` 是 Client 发现工具时看到的输入合同；在 MCP wire 上它是 JSON Schema。上述 SDK 接受 Zod schema，由 SDK 生成线上 schema，并在调用 handler 前校验参数结构。这能挡住缺字段、类型不符等输入，但不能证明参数在业务上有效，也不能代替当前用户的访问检查。比如 `term` 是字符串并且非空，仍不表示该用户一定有权查询任意词条；执行写操作时也仍要在业务服务里校验权限和副作用条件。[MCP Tools：Tool Definition](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)；[SDK v2：Build your first server](https://ts.sdk.modelcontextprotocol.io/v2/get-started/first-server.html)
+`inputSchema` 是对外输入合同。TypeScript SDK 从 Zod schema 生成 Client 可见的 JSON Schema，并在运行 handler 前验证参数形状；例如 `term` 必须是至少 1 个字符的字符串。验证只能回答“参数长得对不对”，不能回答“当前用户有没有权限”“这个数据在业务上是否存在”或“执行写操作是否安全”。后几项必须在业务服务或运行时检查，不能寄托在模型看过一段工具描述上。[TypeScript SDK v2：Schema libraries](https://ts.sdk.modelcontextprotocol.io/v2/advanced/schema-libraries)
 
-成功的 Tool 调用返回 `CallToolResult`。最小结果可以是一组 `content` 块，如样例中的文本；如果 Client 与工具需要结构化数据，还可声明 `outputSchema` 并返回 `structuredContent`。返回内容应告诉调用者结果代表什么，而不只是把内部对象原样倾倒出去。Resources 返回的是 URI 关联的 `contents`，Prompts 返回的是消息列表；它们分别遵循自己的结果结构，不要把三种返回值硬套成同一个“工具结果”。
+结果也要按调用者能采取的动作来设计。对 Tool 来说，查不到词条是模型可能据此换词或停止的业务结果；当前 SDK 可以用 `isError: true` 返回一个可恢复、不过度泄露内部信息的说明。成功时返回 `content`；如果 Client 需要稳定字段而不只是文本，也可进一步声明输出 schema 并返回结构化内容。Resource 回调返回 URI 对应的 `contents`，Prompt 回调返回填好的 `messages`，它们不是同一种结果对象。[MCP Tools：Tool Results](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 
-还需要分清协议调用失败与工具执行失败。找不到工具、请求结构不符合 MCP 合同等问题使用 JSON-RPC `error`；一个已识别的 `tools/call` 若在业务执行时遇到 API 错误、业务限制或可修正的输入条件，可以在正常 JSON-RPC `result` 中返回说明，并标记 `isError: true`。前者说明这条 RPC 没能按协议处理；后者说明请求已到达工具，但工具没有完成业务操作。样例中“术语不存在”属于后一种情况。MCP 规范给出了这两种错误通道；SDK 如何把具体校验失败映射到 wire，需要按所用 SDK 与协议版本核对，不能把某个 SDK 的异常包装说成全协议统一格式。[MCP Tools：Error Handling](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+实现时要区分三种常见失败，具体封装要注明 SDK 与版本：
+
+| 失败 | 这份 SDK 实现中的处理方式 | 调用方该做什么 |
+| --- | --- | --- |
+| Tool 参数 schema 不通过，或 Tool handler 返回/抛出可处理的错误 | TypeScript SDK v2 把工具失败作为正常 JSON-RPC `result` 返回，并用 `isError: true` 让模型看到 | 给出足够修正输入或停止重试的信息；不要把堆栈、令牌或内部地址直接回传 |
+| MCP 方法不存在、消息结构或协议版本不支持 | 通过 JSON-RPC `error` 或传输层规定的错误响应报告；工具 handler 不应伪装成成功业务结果 | 由 Client/Host 处理方法、版本或连接问题，不要要求模型猜协议怎么修 |
+| Resource 或 Prompt 的回调无法完成请求 | 对应请求返回协议错误；这些接口的错误由请求它们的 Host/Client 处理 | 让应用按错误码或状态决定重试、提示用户或记录故障 |
+
+这里特意说明 SDK 行为：TypeScript SDK v2 会把工具参数校验失败和 handler 异常转成模型可见的 `isError` 结果；Prompt 参数验证失败则走 JSON-RPC `Invalid params`。不要把这个具体映射说成所有语言 SDK 都完全相同。[TypeScript SDK v2：Errors](https://ts.sdk.modelcontextprotocol.io/v2/servers/errors)；[TypeScript SDK v2：Prompts](https://ts.sdk.modelcontextprotocol.io/v2/servers/prompts)
 
 ## 19.4 MRTR 与需要额外输入的操作
 
-`2026-07-28` 的多轮往返请求（Multi Round-Trip Requests，MRTR）让一次 `tools/call`、`resources/read` 或 `prompts/get` 在处理过程中请求 Client 补充输入。它延续原操作的参数和结果合同，不是在响应之外另开一个由 Server 任意发起的 JSON-RPC 请求通道。[MCP Multi Round-Trip Requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr)
+一些调用要在处理中向用户问一个问题，例如：“发送这条回复前，确认要发给客户吗？”现代 MCP 用多轮往返请求（Multi Round-Trip Requests，MRTR）把补充输入放回原操作，不让 Server 在调用中途另起一个独立 JSON-RPC 请求。
 
-以“删除临时数据前需要确认”为例，一次交互可以按下面顺序走：
+以确认一次发送操作为例，链路如下：
 
 1. Client 用 JSON-RPC ID `1` 发送 `tools/call`。
-2. Server 发现缺少确认，返回 `resultType: "input_required"`，并在 `inputRequests` 中附上确认请求；若后续处理还需要上下文，可以附上 `requestState`。
-3. Client 按自己的产品交互收集用户答复，将其放进 `inputResponses`，再重试原来的 `tools/call`。这是一个新的 JSON-RPC 请求，必须使用新的 ID，例如 `2`。
-4. Server 根据本次请求中的原参数、答复和可选状态重新处理；信息足够时返回最终工具结果，否则可以再次请求缺少的输入。
+2. Server 返回 `resultType: "input_required"`，并在 `inputRequests` 中描述需要的确认；如果下一轮还需要处理上下文，可以附带 `requestState`。
+3. Client 展示确认界面，收集用户选择；用户拒绝时应按产品规则停止。
+4. 用户确认后，Client 用新的 ID（例如 `2`）重发原来的 `tools/call`，将回答放入 `inputResponses`，并原样带回可选的 `requestState`。
+5. Server 重新执行处理逻辑，验证回答、当前身份与业务权限，再决定是否执行发送并返回结果。
 
-重试会重新进入处理逻辑，不能依赖原函数栈或同一进程中的临时变量保存上轮上下文。`requestState` 对 Client 是 opaque 字符串：Client 必须原样回传，不得查看或改写；Server 则须把收到的值视为不可信输入。如果它会影响授权、资源访问或业务逻辑，Server 必须验证其完整性并拒绝无效状态。`inputResponses` 也需要按预期类型和业务条件验证。MRTR 提供一次操作补充输入的往返，不自动定义长任务状态机、动作幂等规则或应用如何保存业务数据。[MCP MRTR 规范：Workflow 与 State](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr)；[SDK v2：Input Required](https://ts.sdk.modelcontextprotocol.io/v2/servers/input-required)
+因为重试是一条新的独立请求，Server 不能依赖上轮函数栈里的临时变量。`requestState` 对 Client 是不透明字符串，但 Server 收回它时必须视为不可信输入；如果它影响权限、资源访问或业务判断，就要保护其完整性、验证后再用。若重复发送会造成重复副作用，应在业务/API 一侧用幂等键或操作记录控制，不能依赖 JSON-RPC ID 提供“只执行一次”的保证。MRTR 支持 `tools/call`、`prompts/get` 和 `resources/read`；它解决的是一次调用补充输入，不是长时间任务的状态机。[MCP Multi Round-Trip Requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr)
 
 ## 19.5 传输绑定和互操作检查
 
-传输决定 MCP 消息怎样抵达 Server、响应如何回到 Client，以及如何取消或结束连接。它不改变 Tool、Resource 或 Prompt 的名称、参数和领域含义。当前两种常见绑定在进程与消息承载上不同：
+前面的注册代码描述能力合同；传输决定这些 JSON-RPC 消息怎么从 Client 到达 Server、响应怎样回来、取消和关闭怎样表示。使用相同 Tool/Resource/Prompt 合同，不代表两种传输的进程和网络处理方式相同。
 
-| 绑定 | 启动与消息承载 | 日志、响应和取消的要点 |
-| --- | --- | --- |
-| stdio | Client 启动 Server 子进程；JSON-RPC 消息逐行经 stdin/stdout 双向传送 | stdout 只能写协议消息，普通日志写 stderr；Client 用 `notifications/cancelled` 取消处理中请求，关闭输入流可结束子进程 |
-| Streamable HTTP | Server 暴露一个接收 POST 的 MCP endpoint；每条请求使用独立 POST，响应是一个 JSON 对象或该请求自己的 SSE 流 | 每个请求按 HTTP 携带版本等元数据；请求正在 SSE 流响应时，关闭该流可取消工作。`2026-07-28` 移除了旧式 GET stream endpoint 和协议级 session |
+| 传输 | 请求怎样到达 | 响应与停止方式 | 服务端要留意什么 |
+| --- | --- | --- | --- |
+| stdio | Client 启动 Server 子进程；每条 JSON-RPC 消息单独占一行，经 stdin/stdout 双向传递 | Client 通过 `notifications/cancelled` 表达取消；关闭输入流是正常结束子进程的重要信号 | stdout 只能输出 MCP 消息；普通日志写 stderr。代码中的 `serveStdio(createServer)` 负责这层 framing |
+| Streamable HTTP | Client 将每条请求作为独立 POST 发到 MCP endpoint | Server 对该请求返回一个 JSON 对象或它自己的 SSE 响应流；若响应是 SSE，现代版可通过关闭对应响应流取消请求 | 每个请求携带匹配的 `MCP-Protocol-Version` 请求头；现代版不再有旧式 GET 订阅 endpoint 和协议 session |
 
-因此，同一个能力合同要在目标传输上逐项确认。stdio 检查时确认 Client 能启动子进程、stdout 没有调试文本、discover/list 与调用往返正常；HTTP 检查时确认 endpoint、请求头与版本一致，JSON/SSE 响应都能被目标 Client 处理，并确认流关闭时的取消行为符合当前 revision。stdio 与 Streamable HTTP 的准确 framing、元数据和取消规则见[stdio 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)及[Streamable HTTP 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)。
+线上互操作至少按目标协议版本逐项看：Client 能否 discover 并识别声明的能力；`tools/list` 能否看到 `lookup-entry`；`tools/call` 能否得到预期词条和清楚的未命中结果；`resources/read` 的 URI 与内容是否匹配；`prompts/get` 是否返回带词条的消息。最后检查无效参数、取消和传输断开时调用方能观察到什么。Inspector 的一次成功只能证明 Inspector 与这个 Server 的一次交互可用，不是对所有 Host 的兼容认证。
 
-开发期可用官方 [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) 连接本地或远端 Server，先查看能力列表，再分别对 Tool 执行、Resource 读取和 Prompt 获取发出请求。还要在目标 Client 与目标协议版本上核对同一组操作，因为 Inspector 的成功只说明它与当前服务的一次交互可用，不是对所有 Host 的兼容认证，也不代替业务授权或结果正确性检查。本章示例已完成进程启动检查，但尚未完成上述协议操作的逐项核验。
+stdio 规范要求以换行分隔 JSON-RPC 消息，且 Server 不得向 stdout 写调试文本。Streamable HTTP 的 `2026-07-28` 绑定则要求每条请求 POST，并允许 JSON 或请求级 SSE 响应；在该传输上，关闭 SSE 响应流是取消信号。HTTP Server 还需按规范验证 `Origin`，并为连接实现适当认证。具体部署和授权设计留给相应章节展开。[MCP stdio Transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)；[MCP Streamable HTTP Transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)

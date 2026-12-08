@@ -1,89 +1,95 @@
 # 第 24 章 MCP 集成模式与部署边界
 
-本章沿着一个假设的订单查询任务看 MCP 集成：订单系统已有 REST API，内部文档系统也有自己的接口；一个 Host 想让助手先查订单，再读对应的退款规则。问题不只是把两个 API 改写成工具，还包括如何保留它们原来的输入、错误和权限语义，Host 如何管理两个 Server，以及何时值得增加 Adapter 或聚合代理。
+假设订单系统已经有 REST API，退款规则放在文档系统里。助手要回答“这个订单能不能退款”，需要先查订单，再读对应规则。工程师面对的任务不是把所有接口机械改名，而是决定哪些能力要由 MCP 暴露、Host 怎样连接它们、身份和错误如何传递，以及是否值得再加一个统一网关。
 
-MCP 的 data layer 统一了客户端和服务端之间的发现与消息合同，transport 决定消息如何到达对端。协议适配能复用连接方式，但不会自动统一底层服务的业务规则、授权、可靠性或数据格式。[MCP 架构概览](https://modelcontextprotocol.io/docs/2026-07-28/learn/architecture)明确把范围放在 context exchange；应用如何使用模型上下文仍由 Host 和应用实现决定。
+本章按这条调用路径讲四种常见选择：给既有系统加 Adapter、让 Host 连接多个 Server、选择 stdio 或 Streamable HTTP、在多个 Server 前加聚合网关。最后用复用、数据位置、权限和维护成本判断 MCP 是否值得采用。
 
 ## 24.1 既有系统的 MCP Adapter
 
-多数集成不是从零开发一个业务系统，而是在已有服务前面加一层 MCP Adapter。Adapter 接收 MCP 请求，将它映射到原 REST API、数据库或领域服务，再把结果转换回 MCP 内容。假设订单系统原有按订单编号查询、读取事件和取消订单三个接口，Adapter 可以把它们呈现为三个语义明确的 MCP Tools；若订单记录还可通过稳定 URI 读取，也可以暴露为 Resource。适合解释“如何按订单流程总结问题”的 Prompt 则是消息模板，不负责执行查询或取消。
+大多数团队已经有 REST API、数据库或内部服务。MCP Adapter 是一层翻译程序：它接收 MCP 请求，将参数交给已有系统，再把结果转换成 MCP Client 能理解的响应。订单系统不需要因为接入 MCP 就重写业务逻辑，但 Adapter 必须准确说明旧接口在做什么。
 
-三类能力解决不同的问题：Tool 表示可以请求执行的操作，Resource 表示可寻址并可读取的内容，Prompt 表示一组可发现的消息模板。它们不是 REST 动词的机械映射。一个 GET 接口可能提供 Tool 查询，也可能返回一个 URI Resource；关键是 Host 和模型看到的合同是否准确表达了底层能力。更详细的 primitive 定义见[第 20 章：MCP 工具与 Function Calling 的分工](20-MCP工具与FunctionCalling的分工.md)、[第 21 章：MCP Resources](21-MCPResources上下文资源.md)和[第 22 章：MCP Prompts](22-MCPPrompts可发现的提示模板.md)。
+例如订单 API 已经能按订单编号查询、读取事件和取消订单。Adapter 可以把这些能力分别暴露为 MCP Tool；退款规则文档可以按 URI 读取为 Resource；“检查退款资格并列出证据”可以做成可选的 Prompt 模板。不要仅按 REST 的 GET/POST 机械决定类型：选择对象时要看它的实际职责。
 
-Adapter 转换请求时，至少要检查这些语义有没有改变：
-
-| 转换位置 | 要保留的含义 | 常见失真 |
+| 需要保留的含义 | Adapter 要检查什么 | 失真后会怎样 |
 | --- | --- | --- |
-| 输入参数 | 字段必填性、标识符格式、日期与时区、枚举值、分页方式 | 把内部订单 ID 当成用户可见编号；把本地日期默认为 UTC |
-| 输出结果 | 字段含义、空值、分页、时间戳、来源和适用范围 | 把“没有权限”或“结果不完整”压成“没找到订单” |
-| 身份与权限 | 实际调用者、所访问的数据对象和动作 | 用 Adapter 的服务身份覆盖所有终端用户，导致下游失去用户隔离 |
-| 错误 | 是输入无效、业务拒绝、上游失败还是请求合同错误 | 把所有失败都返回为空结果，或把暂时失败当成确定的“无数据” |
+| 输入 | 订单编号格式、必填项、时区、分页和枚举 | 把内部 ID 当成用户看到的订单号，查错对象 |
+| 身份与权限 | 当前真实用户、租户、订单归属和动作权限 | 所有人都用 Adapter 的服务账号访问，绕过用户隔离 |
+| 输出 | 空值、结果范围、时间和来源 | “没有权限”被改成“订单不存在”，后续判断出错 |
+| 错误 | 参数不合规、业务拒绝、服务超时和请求协议错误 | 所有失败都变成空结果，模型无法选择正确恢复方式 |
 
-MCP Tools 规范把请求结构问题和工具执行失败分开：未知工具或不符合调用 schema 的请求属于 JSON-RPC 协议错误；API 失败、参数校验和业务规则失败可以作为带错误标记的工具结果返回，让 Client 有机会把可行动信息交还模型。Adapter 应保留足以判断“该改参数、该换权限还是稍后重试”的信息，而不是把所有上游状态改写成同一种成功文本。[Tools 规范的错误处理部分](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)说明了这一 wire-level 区分。
+MCP 把请求结构错误和工具执行失败分开。未知工具或不合规请求属于 JSON-RPC 协议错误；上游 API 失败、参数校验失败或业务规则拒绝可以作为 `isError: true` 的 Tool 结果返回。Adapter 应保留足够信息，让 Host 知道该改参数、检查权限，还是稍后重试。[MCP Tools 错误处理规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 
-映射完成后，MCP Server 仍然是现有服务的适配层，而不是新的业务事实来源。订单 API 决定订单能否被读取或取消；Adapter 负责说明 MCP 参数对应哪个业务输入、输出保留什么信息，并把身份和错误沿调用链传递。若底层系统更新字段、权限或错误规则，Adapter 也要随之维护。协议的标准化边界减少了每个 Host 重新实现连接协议的需要，但不会消除每个 Adapter 对后端语义的理解和维护成本。
+做第一个 Adapter 时，可以先选一个只读、调用频率高的场景，从头走一遍：确认业务接口、写出 MCP 参数、把调用用户身份带到正确的权限检查、明确成功与失败结果，再用 Host 检查调用链是否按预期路由。不要一开始就把整个后端 API 目录全部公开；那会扩大授权和维护范围，也让 Host 很难筛选。
 
 ## 24.2 Host 连接多个 Server 与能力组合
 
-一个 Host 连接多个 MCP Server 时，通常为每个 Server 建立独立 MCP Client。Client 分别发现对应 Server 支持的版本和 capabilities，再请求它的 Tools、Resources 或 Prompts。Host 汇总这些结果，筛选出与当前任务相关的能力，交给模型或应用流程使用。Server 之间不因接入同一个 Host 就变成了一个共同的服务，也不会自动共享凭据或用户权限。[MCP 架构概览](https://modelcontextprotocol.io/docs/2026-07-28/learn/architecture)用 VS Code 连接远程 Sentry 和本地文件系统 Server 展示了这种一对多 Host/client 结构。
+一个 Host 可以连接订单 Server、文档 Server 等多个 MCP Server。通常 Host 为每个 Server 建立对应的 MCP Client，由 Client 分别发现该 Server 的版本、能力和工具列表。它们只是由同一个 Host 协调，并不会因此共享身份、凭据、业务数据或运行状态。[MCP 架构概览](https://modelcontextprotocol.io/docs/2026-07-28/learn/architecture)
 
-设想订单 Server 和文档 Server 都提供名为 search 的 Tool。MCP 规范建议 tool name 在单个 Server 内唯一，但不同 Server 可以独立使用相同名字。Host 因而需要为路由保留足够的来源信息，例如以“Server 标识 + Server 内原始 tool name”作为内部键。提供给模型的名字可以加前缀来避免碰撞；收到调用后，Host 再用内部映射将它送回原 Server 和原工具名。
+假如订单 Server 和文档 Server 都有一个叫 `search` 的工具，Host 需要知道每次模型调用应回到哪一个 Server。可以把模型可见名称变成 `orders__search` 和 `docs__search`，同时保留“模型别名 → 原 Server → 原始工具名”的内部映射。
 
-| 模型可见名称示例 | 内部来源与原名称 |
+| 模型看到的名称 | Host 应保留的来源映射 |
 | --- | --- |
-| orders__search | 订单 Server / search |
-| docs__search | 文档 Server / search |
+| `orders__search` | 订单 Server / `search` |
+| `docs__search` | 文档 Server / `search` |
 
-前缀只是应用层消歧方式，不是 MCP wire protocol 强制格式。OpenAI Agents SDK 的 MCP 配置就提供可选的 Server 名称前缀，并在实际调用时映射回原 Server/tool name；这能说明一种实现路径，不能推成所有 Host 必须这样做。[OpenAI Agents SDK MCP 文档](https://openai.github.io/openai-agents-python/mcp/)还展示多个 Server 的连接管理、连接失败时选择严格失败或仅暴露成功子集，以及按 Agent 或运行筛选工具的做法。
+前缀是 Host 的一种命名方式，不是 MCP 消息格式的强制字段。OpenAI Agents SDK 就提供可选的 Server 前缀，执行时仍会调用原 Server 和原工具名；这只是一个具体产品的实现例子。[OpenAI Agents SDK MCP 文档](https://openai.github.io/openai-agents-python/mcp/)
 
-Host 组合能力时需要保留三种关系：能力来自哪个 Server、模型看到的别名指向哪个原始定义、执行结果属于哪次请求和哪个来源。若模型看到经过裁剪或重命名的 schema，Host 还要确保参数回传时对应的原始 schema 和下游工具保持一致。Resource 的 URI 和 Prompt 的名称也应保留来源，避免两个 Server 都有“当前文档”或“总结”时，Host 无法确定内容来自哪里。
-
-不必把所有已连接能力都放进每次模型请求。Host 可以按任务筛选、静态配置可见集合，或提供按需发现机制；这些做法会改变上下文大小、发现步骤和模型可见范围，适合性需针对任务评估。Rodrigues 与 Vas 论文 v2 撤回了其 v1 中无法追溯的工具数量与选择准确率分析，以及依赖该分析提出的 10–15 个工具预算；本章不从这项研究推出通用工具数阈值。目录、能力目录治理和更广的接入控制面分别由[第 10 章](10-能力发现与模型可见工具集.md)、[第 16 章](16-企业能力接入控制面.md)和[第 49 章](49-MCP企业能力平台系统设计.md)展开；本节只处理 Host 管理 MCP 连接和调用映射的责任。
+Host 也不必每次把所有已发现能力都交给模型。它可以按当前任务只暴露订单查询和规则读取，避免无关工具占用上下文，也减少模型选错入口的机会。对每个已暴露能力，Host 要保留来源、模型可见 schema 与原始 schema 的对应关系，以及结果属于哪一次调用。遇到“模型调错 Server”或“看起来有权限却被拒绝”时，检查这几项映射和当前调用者，而不是只看模型生成的工具名。
 
 ## 24.3 stdio、Streamable HTTP 与服务边界
 
-stdio 和 Streamable HTTP 使用同一 MCP data-layer message semantics，差异在于进程如何启动、请求怎样传输，以及凭据和连接落在哪个边界。可把它们理解为同一套 MCP 请求换了两种通道，而不是两套不同的 Tool/Resource 语义。
+stdio 和 Streamable HTTP 是把 MCP 消息送到 Server 的两种方式。它们使用相同的 MCP 消息语义，差别在于 Server 如何运行、Client 如何连接，以及由谁管理网络和凭据。[MCP 架构概览](https://modelcontextprotocol.io/docs/2026-07-28/learn/architecture)
 
-| 维度 | stdio | Streamable HTTP |
+| 问题 | stdio | Streamable HTTP |
 | --- | --- | --- |
-| 常见部署 | Host 在本机启动 Server 子进程 | Client 连接本地或远程 HTTP endpoint |
-| 消息通道 | Client/Server 通过 stdin/stdout 交换换行分隔的 JSON-RPC 消息；日志可写 stderr | 每条 Client JSON-RPC 请求通过独立 HTTP POST 发送 |
-| 生命周期 | Client 负责启动、关闭、等待退出和进程异常后的处理 | Server 独立运行；HTTP 请求/响应由服务端点处理 |
-| 数据层 | MCP methods、请求和结果合同 | 相同 MCP methods、请求和结果合同 |
-| 部署依赖 | 进程用户、环境、文件和本机网络权限 | 网络可达性、HTTP 路由、TLS 与适用的认证方式 |
+| Server 在哪里运行 | 通常由 Host 在本机启动为子进程 | 作为独立服务，Client 通过 MCP endpoint 访问 |
+| 消息怎么走 | Client 写入 stdin，Server 从 stdout 返回换行分隔的 JSON-RPC 消息；普通日志写 stderr | Client 对每条 JSON-RPC 请求发送 HTTP POST；Server 返回 JSON，或返回与该请求关联的 SSE 流 |
+| 谁管生命周期 | Host 启动、监控和关闭本地进程 | 服务运维方负责部署、升级、可用性和网络入口 |
+| 重点边界 | 本地程序能访问的文件、环境变量和网络权限 | TLS、认证、用户/租户隔离、网络路由和服务端可用性 |
 
-[stdio 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)规定 Server 的 stdout 只能写有效 MCP 消息；普通日志应走 stderr。Client 管理本地进程的生命周期。Streamable HTTP 则要求请求发到 MCP endpoint 的 POST 路径，Server 可对一条请求返回单个 JSON 对象，或返回与该请求关联的 SSE 流。[Streamable HTTP 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)的 2026-07-28 修订移除了 GET stream 和协议层 session；持续变更通知通过 Client 选择订阅的 subscriptions/listen 流传递。
+使用 stdio 时，Server 不能把调试日志写入 stdout，否则 Client 可能把日志误当成 MCP 消息；Server 进程异常退出时，Host 还要处理断连和重启。[stdio 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)
 
-该版本把协议设计为无状态：每条请求带所需的 protocol metadata，Server 不应靠某个 HTTP 连接隐式记住工具调用之间的应用状态。若一个应用任务需要多轮关联，状态由应用显式管理，或使用另行定义的扩展合同；不能假设所有 transport 都天然提供同一种长会话。对 Server 的安装、凭据和运行时权限仍要按具体部署判断，MCP 的 data-layer 兼容不意味着 stdio 与 HTTP 的安全边界相同。授权和本机进程风险的进一步说明见[第 23 章：MCP 授权、安全与信任边界](23-MCP授权安全与信任边界.md)。
+使用 Streamable HTTP 时，Client 每条请求都用 POST，Server 可以返回一个 JSON 对象，也可以返回这条请求对应的 SSE 流。MCP `2026-07-28` 移除了 GET stream 和协议层 session；需要跨请求保留业务状态的系统应明确管理业务状态，不能假设 HTTP 连接替它记住了前一次调用。[Streamable HTTP 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 
-因此，选择 transport 时要问：Server 必须读取用户本机文件或调用本机程序吗？是否需要由服务提供方集中升级？Client 能否访问远程 endpoint？凭据由谁保管、如何按调用者隔离？这些问题决定部署方式；没有可靠依据可以仅凭协议 overhead 给所有工作负载排序。本地通信通常少一段网络路径；远端部署则增加网络与服务端运维边界，但可以让多个 Client 访问同一个运行中的服务。具体结果取决于部署，而不是 MCP 对某个 transport 的通用性能保证。
+选择时先看数据和调用环境：能力只需要访问用户本机文件，stdio 常更直接，但需要管理进程来源和本地权限；多个用户要访问同一个远程订单服务，Streamable HTTP 更符合部署边界，但要设计服务身份、用户授权、租户隔离、监控和升级。两者没有跨部署场景都成立的性能排序；实际延迟和可用性取决于网络、服务位置和运维方式。
 
 ## 24.4 聚合代理与能力网关
 
-当一个 Host 要逐个配置许多下游 MCP Server 时，团队可能在前面放一个 Proxy Aggregator：聚合器分别连接多个下游 Server，向上游 Client 提供一个 MCP endpoint，并把收到的调用路由到正确的 Server。这样可以简化 Client 配置，也能在一个位置组织能力发现和管理；同时它增加一个网络跳点，并成为新的可用性与兼容性边界。
+如果 Host 要分别配置和管理很多远程 Server，团队可以在前面加一个聚合代理或 MCP Gateway：Host 只连接这个入口，Gateway 再把请求路由到订单、文档等下游 Server。
 
-路由首先需要命名空间。若订单 Server 和文档 Server 都暴露 search，聚合器可以把它们呈现为 orders__search 和 docs__search，并保存别名到原始 Server、原始工具名和原始 schema 的映射。对 Resources 和 Prompts，也要保留来源标识，不能只合并显示名称后丢掉真实拥有者。名称改写、schema 转换和版本兼容都属于聚合器自己的合同，不能声称由 MCP 自动完成。
+```text
+Host / MCP Clients
+        |
+        v
+MCP Gateway
+   /         \
+订单 Server   文档 Server
+   |              |
+订单 API       文档系统
+```
 
-聚合器还需要把错误边界讲清。订单 Server 超时、文档 Server 拒绝访问、模型提供了不合规参数，代表不同原因；如果它们都被折叠成“未找到结果”，模型和调用者就无法采取正确恢复动作。MCP Tools 规范已经区分 JSON-RPC 层面的请求错误与 Tool 执行错误，聚合器应在增加映射时保留来源和失败类别。对有副作用的调用，超时只说明聚合器没有及时收到响应，不能据此断定下游尚未执行。AWS Builders’ Library 以资源创建为例说明，响应丢失后重试可能重复产生副作用；安全重试需要下游 API 明确的幂等合同和稳定请求标识。这是下游 API 的工程合同，不能因调用封装在 MCP Tool 中就假定自动去重。聚合器应依据该合同决定是否重试。[AWS Builders’ Library：Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
+统一入口的好处是减少 Host 配置点，并能集中实现连接路由、认证策略或调用观测。代价是多了一段网络请求和一处故障边界；Gateway 需要为同名工具建立命名空间，并保留原 Server、schema、身份和错误来源。若订单服务超时、文档服务拒绝访问、Gateway 请求格式错误都被压成“无结果”，Host 就无法决定是改参数、检查权限还是重试。
 
-身份和授权也不能因为单一 endpoint 而合并成一个全局权限。聚合器收到的凭据面向聚合器自身；每个下游 Server 仍有自己的认证、授权和业务对象策略。聚合器若代用户访问下游，必须按各服务的 OAuth/身份合同取得适合该下游的凭据并保留调用者关联，不能把面向聚合器的入站 token 直接转发。[第 23 章](23-MCP授权安全与信任边界.md)讨论了该 token 边界。
+还要处理不确定的执行结果：Gateway 调用下游创建退款申请后超时，只能说明 Gateway 没及时收到回复，不能断定下游没有执行。是否可以安全重试，要看下游 API 有没有幂等键或其他去重合同；MCP 不会自动为副作用调用去重。[AWS Builders’ Library：Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
 
-架构模式论文把 Proxy Aggregator 作为样本中的一种设计模式，并指出集中路由可简化客户端配置、但会带来单点故障、额外调用跳点、上游失败映射与名称碰撞等代价。[Rodrigues 与 Vas 的论文 v2](https://arxiv.org/abs/2606.30317)基于 15 个 Server 样本提出这一分类；它是设计语言，不是规范或最佳实践标准。v2 已撤回无法追溯的工具数量分析和据此提出的工具数预算，因此这里不采用固定工具阈值，也不声称聚合器必然改善工具选择。
+Gateway 也不能把所有用户变成一个共用的“系统账号”。它必须保留当前调用者和租户，按下游服务的身份合同使用对应凭据；面向 Gateway 的入站 token 不能直接转发给下游。身份和 token 边界的详细检查见[第 23 章](23-MCP授权安全与信任边界.md)。
 
-采用聚合器前，可以先确认自己确实需要单入口、统一路由或共同治理。若只有少数彼此独立的 Server，Host 直接连接可能更容易保持清晰的身份和故障边界；若统一代理变成唯一必经点，就要为其单独设计升级、配置、版本兼容、连接失败时的部分可用策略和运营责任。大型 Gateway 控制面与 Registry 的设计属于[第 49 章](49-MCP企业能力平台系统设计.md)的主线，本节只讨论调用路径上的代理取舍。
+有些研究把 Proxy Aggregator 作为一种 MCP Server 架构模式。相关论文 v2 对 15 个独立 Server 样本进行模式归纳，并明确撤回了 v1 中无法追溯的工具数量分析；它适合提供设计词汇，不是行业部署比例或 Gateway 必然更优的证据。[MCP Server Architecture Patterns 论文 v2](https://arxiv.org/abs/2606.30317)
+
+公开案例也只能说明特定组织怎么选。Cloudflare 描述了由平台团队维护远程 Server 模板和集中入口的内部方案；AWS 把本地、远程和 Gateway 并列为托管选项，并指出不同选择都有代价。[Cloudflare 企业 MCP 案例](https://blog.cloudflare.com/enterprise-mcp/)、[AWS MCP Hosting Strategy](https://docs.aws.amazon.com/prescriptive-guidance/latest/mcp-strategies/mcp-hosting-strategy.html)。可以从这些案例发现值得评估的做法，但不能直接推成所有团队的最佳架构。
 
 ## 24.5 何时采用 MCP 与仍需承担的工作
 
-是否采用 MCP，取决于它能否提供有价值的复用边界。若同一个能力要供不同 Host 或 Agent 使用，且工具/资源定义需要通过协议发现和调用，MCP Adapter 可以将连接合同集中维护。若只有一个应用、一个稳定的内部 API 和一套调用方，直接调用 API 可能更简单；额外添加 MCP Server 会增加适配层、进程或服务部署、错误映射和版本维护。
+是否使用 MCP，先看要复用什么，以及谁来维护接口：
 
-| 情况 | 可考虑的选择 | 主要原因 |
+| 当前情况 | 可以先评估 | 主要原因 |
 | --- | --- | --- |
-| 一个应用内部直接调用已有业务 API | 直接 API | 调用路径短，不必为了协议复用再维护一层 Adapter |
-| 多个兼容 Host 需要复用同一能力合同 | MCP Server | 可复用发现与请求/结果交互；各 Host 仍需实现自己的 MCP Client |
-| 能力访问本机文件、CLI 或本地应用 | stdio 等本地集成 | Server 与数据所在的操作系统环境接近；进程权限和分发由操作者负责 |
-| 多个 Client 访问统一托管的服务 | Streamable HTTP | 可从网络访问同一 MCP endpoint；服务端身份、凭据、更新和租户边界需要明确设计 |
-| 许多独立 Server 需要单入口和集中路由 | 评估聚合 Gateway | 可减少连接配置，但会增加路由、授权、兼容和故障管理职责 |
+| 一个应用直接调用少量自有 API | 直接 API 或 Function Calling | 路径短，避免为了协议复用多维护一层 Adapter |
+| 同一能力需要被不同 Host 发现和调用 | MCP Server | Host 可按共同协议发现并请求能力；Server 仍由能力团队维护 |
+| 能力依赖用户本机文件或 CLI | 本地 stdio 集成 | Server 可在文件或程序所在机器运行；必须处理本地进程权限与分发 |
+| 多个用户访问同一个托管业务服务 | Streamable HTTP | Client 可以连接独立 MCP endpoint；需要明确认证、租户和服务运维 |
+| Server 数量多且确有统一路由、审计或访问治理需求 | 评估 MCP Gateway | 可减少入口配置，但会增加一个需要维护的路由和故障边界 |
 
-表中的选择是评估起点，不代表协议路线图。MCP 只规范 Client 与 Server 之间的交互合同；你仍需判断底层 API 是否稳定、Adapter 有没有保留用户与业务对象的权限、工具输出是否足以恢复错误、Host 如何选择上下文，以及新增服务由谁升级和维护。接入 MCP 不是业务数据模型统一、调用者已获授权、模型已选对工具或运行时已隔离的证明。
+落地时可以先接一个只读业务流程，确认四件事：Host 是否能找到能力；调用是否被送到正确 Server；用户身份和业务对象权限是否保留；失败时是否能判断应修改、重试还是停止。之后再量模型请求中的工具描述大小、端到端延迟、Server 故障率、授权/审批流程、升级工作量和问题排查成本。只看到“接入标准”并不能证明这些指标变好了。
 
-Cloudflare 在 2026 年公开的一个内部案例选择由平台团队集中维护远程 Server 模板，并用目录门户处理发现和工具可见性；AWS 的托管策略材料则并列讨论 local、remote 和 gateway。两个来源分别展示特定组织与厂商的方案，都没有证明所有团队应该采用同一拓扑。[Cloudflare 工程案例](https://blog.cloudflare.com/enterprise-mcp/)可作为一个组织如何权衡本地维护与集中治理的例子；[AWS MCP hosting strategy](https://docs.aws.amazon.com/prescriptive-guidance/latest/mcp-strategies/mcp-hosting-strategy.html)也明确说各托管方式有取舍、没有适用于所有场景的单一选择。最终应按复用对象、用户身份、数据位置、网络边界和维护能力作决定，并把未由 MCP 解决的工作留在对应的应用、Server 和运行时层。
+面试时可以这样回答：我先看有多少 Host 要复用能力、后端数据在哪、身份由谁持有，再决定是直接 API、MCP Adapter、本地 stdio、远程 HTTP 还是 Gateway。MCP 统一的是 Client—Server 的发现和消息合同，不会替我统一业务数据、权限或失败恢复。若加 Adapter 或 Gateway，我会把用户身份、工具来源、错误类型和副作用重试合同逐项保留下来，并用目标系统的调用量、延迟、失败率和维护工作评估收益。

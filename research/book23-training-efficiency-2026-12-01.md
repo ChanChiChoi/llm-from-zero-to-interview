@@ -81,3 +81,15 @@
 - HFU 改为方法相关、不可单独排名的术语说明；不再声称更高 HFU 代表更好训练效率。
 - 将 scaling efficiency 分成固定总工作量和固定每卡工作量的口径；通信 ratio 只用关键路径暴露，不能加总重叠阶段。
 - 删除虚构审计评分、硬门槛与大段 toy Python demo，改为指标选择表、可复现的测量记录、假设案例和练习。
+
+## 2026-12-08 正文精修补充核验
+
+本轮重新核对正文涉及的指标定义、采样边界和工程观测方式。下列资料用于复核第 5 章讲解，不代表在本地集群运行过测量。
+
+1. [NVML API Reference Guide 6.20 — `nvmlUtilization_t`](https://docs.nvidia.com/deploy/nvml-api/620/api/structnvmlUtilization__t.html) 将 GPU utilization 定义为采样窗口内至少有一个 kernel 执行的时间比例；采样周期随产品不同，文档范围约为 1/6 秒至 1 秒。memory utilization 描述设备全局内存读写活动时间，不是已分配显存容量。该语义只适用于对应 NVML 字段。
+2. [NVIDIA DCGM Feature Overview](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/feature-overview.html) 将 SM、Tensor、DRAM、PCIe 和 NVLink 等活动作为不同字段；活动值是窗口测量而非通用的峰值算力百分比，SM active 也可能包含等待内存的 warp。字段可用性与工具、硬件、驱动和权限有关。
+3. [PaLM, JMLR 2023](https://www.jmlr.org/papers/volume24/22-1144/22-1144.pdf) 复核了 MFU 的有效模型 FLOPs 与硬件峰值关系、dense decoder-only 的约 $6N$ matmul FLOPs/token 近似及其不含 self-attention 项的边界。论文认为 HFU 会受到重计算和实现/计数方法影响，不能作为跨系统统一排名。
+4. [UC Berkeley Scalable AI Fall 2026 Lecture 8](https://scalable-ai.eecs.berkeley.edu/F2026/assets/lecture_slides/lecture8.pdf) 用训练运行时的 goodput 解释有效 tokens/day 与墙钟停顿的关系，列举数据等待、评估、checkpoint、失败恢复与调度等损耗。各系统必须明确 training time 的口径；若吞吐已经按完整 wall-clock 窗口计算，不应再次乘 goodput。
+5. [PyTorch Profiler recipe](https://docs.pytorch.org/tutorials/recipes/recipes/profiler_recipe.html)、[Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/UserGuide/index.html) 和 [Megatron Core metrics](https://docs.nvidia.com/megatron/metrics) 核验了当前工具可见的 operator/kernel、CPU/GPU timeline 和项目指标字段。工具视图不自动等于根因；Megatron 字段是具体项目的日志口径，不是行业标准。
+
+边界：公式结果依赖模型结构、精度、有效 token 规则、峰值规格和测量窗口。本轮没有获取目标集群 trace、计数器或 benchmark 结果；章节中的训练面板和故障过程是用于教学的假设情境。

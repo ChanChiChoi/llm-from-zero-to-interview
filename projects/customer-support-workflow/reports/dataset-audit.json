@@ -1,0 +1,2206 @@
+{
+  "decompressed_json_bytes": 121548569,
+  "exact_delexed_conversation_text_duplicates_within_split": {
+    "dev": 0,
+    "test": 0,
+    "train": 0
+  },
+  "exact_delexed_conversation_text_overlaps": {
+    "dev_vs_test": 0,
+    "train_vs_dev": 0,
+    "train_vs_test": 0
+  },
+  "file_bytes": 36985084,
+  "file_name": "book25-abcd-v1.1.json.gz",
+  "next_step_cds_expanded_baseline_train_to_dev": {
+    "chosen_label_from_train": "retrieve_utterance",
+    "dev_accuracy": 0.661704,
+    "dev_correct": 9600,
+    "dev_last_visible_speaker_rule_accuracy": 0.615522,
+    "dev_rows": 14508,
+    "scope": "source-expanded CDS decision rows; terminal-derived rows excluded; majority chosen from train, assessed on dev",
+    "train_accuracy": 0.661113,
+    "train_correct": 75985,
+    "train_rows": 114935
+  },
+  "next_step_majority_baseline_train_to_dev": {
+    "chosen_label_from_train": "retrieve_utterance",
+    "dev_accuracy": 0.722674,
+    "dev_correct": 9600,
+    "dev_rows": 13284,
+    "scope": "majority label chosen from train and assessed on dev only",
+    "train_accuracy": 0.722463,
+    "train_correct": 75985,
+    "train_rows": 105175
+  },
+  "ontology_file_name": "book25-abcd-ontology.json",
+  "ontology_sha256": "2e1c1d763518ba084ada7f7bc8b54f0b489c81da3b170875cf9340891e06524c",
+  "privacy_note": "No dialogue text, scenario values, target values, or text hashes are written to this report.",
+  "sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_path": "data/abcd_v1.1.json.gz",
+  "split_convo_id_overlaps": {
+    "dev_vs_test": 0,
+    "train_vs_dev": 0,
+    "train_vs_test": 0
+  },
+  "split_summaries": {
+    "dev": {
+      "action_counts": {
+        "ask-the-oracle": 185,
+        "enter-details": 213,
+        "instructions": 37,
+        "log-out-in": 95,
+        "make-password": 35,
+        "make-purchase": 59,
+        "membership": 141,
+        "notify-team": 55,
+        "offer-refund": 90,
+        "promo-code": 64,
+        "pull-up-account": 708,
+        "record-reason": 166,
+        "search-boots": 30,
+        "search-faq": 235,
+        "search-jacket": 30,
+        "search-jeans": 22,
+        "search-membership": 53,
+        "search-policy": 37,
+        "search-pricing": 49,
+        "search-shirt": 32,
+        "search-timing": 36,
+        "select-faq": 151,
+        "send-link": 85,
+        "shipping-status": 108,
+        "subscription-status": 68,
+        "try-again": 68,
+        "update-account": 72,
+        "update-order": 148,
+        "validate-purchase": 229,
+        "verify-identity": 383
+      },
+      "action_text_target_overlap_audit": {
+        "action_labels_found_in_same_turn_text": 670,
+        "action_turns": 3684,
+        "action_turns_with_any_value_target_sequence": 1403,
+        "interpretation": "lexical overlap only; not proof of semantic leakage or exact feature visibility",
+        "method": "casefolded_token_sequence_triage_not_official_tokenizer",
+        "value_target_sequences_found_in_same_turn_text": 1403,
+        "value_targets_checked": 3736,
+        "value_targets_skipped_null_or_empty": 11
+      },
+      "action_value_arity_counts": {
+        "ask-the-oracle": {
+          "0": 185
+        },
+        "enter-details": {
+          "1": 213
+        },
+        "instructions": {
+          "0": 37
+        },
+        "log-out-in": {
+          "0": 95
+        },
+        "make-password": {
+          "0": 35
+        },
+        "make-purchase": {
+          "1": 59
+        },
+        "membership": {
+          "1": 141
+        },
+        "no_action_label": {
+          "0": 18696
+        },
+        "notify-team": {
+          "1": 55
+        },
+        "offer-refund": {
+          "1": 90
+        },
+        "promo-code": {
+          "0": 64
+        },
+        "pull-up-account": {
+          "1": 708
+        },
+        "record-reason": {
+          "1": 166
+        },
+        "search-boots": {
+          "0": 30
+        },
+        "search-faq": {
+          "0": 235
+        },
+        "search-jacket": {
+          "0": 30
+        },
+        "search-jeans": {
+          "0": 22
+        },
+        "search-membership": {
+          "0": 53
+        },
+        "search-policy": {
+          "0": 37
+        },
+        "search-pricing": {
+          "0": 49
+        },
+        "search-shirt": {
+          "0": 32
+        },
+        "search-timing": {
+          "0": 36
+        },
+        "select-faq": {
+          "1": 151
+        },
+        "send-link": {
+          "0": 85
+        },
+        "shipping-status": {
+          "1": 108
+        },
+        "subscription-status": {
+          "0": 68
+        },
+        "try-again": {
+          "0": 68
+        },
+        "update-account": {
+          "1": 72
+        },
+        "update-order": {
+          "1": 148
+        },
+        "validate-purchase": {
+          "3": 229
+        },
+        "verify-identity": {
+          "3": 383
+        }
+      },
+      "action_value_domain_audit": {
+        "action_turns": 3684,
+        "actions_with_value_fields": 2523,
+        "actions_without_value_fields": 1161,
+        "by_action": {
+          "ask-the-oracle": {
+            "action_turns": 185,
+            "actions_without_value_fields": 185
+          },
+          "enter-details": {
+            "action_turns": 213,
+            "actions_with_value_fields": 213,
+            "candidate_with_any_source_mapping_path": 180,
+            "candidate_with_multiple_mapping_paths": 1,
+            "enumerable_value_matches": 32,
+            "null_or_empty_value_candidates": 1,
+            "possible_copy_from_context_marker": 149,
+            "raw_value_entries": 213,
+            "source_value_slot_candidates": 213,
+            "unresolved_value_targets": 33
+          },
+          "instructions": {
+            "action_turns": 37,
+            "actions_without_value_fields": 37
+          },
+          "log-out-in": {
+            "action_turns": 95,
+            "actions_without_value_fields": 95
+          },
+          "make-password": {
+            "action_turns": 35,
+            "actions_without_value_fields": 35
+          },
+          "make-purchase": {
+            "action_turns": 59,
+            "actions_with_value_fields": 59,
+            "candidate_with_any_source_mapping_path": 47,
+            "enumerable_value_matches": 47,
+            "null_or_empty_value_candidates": 2,
+            "raw_value_entries": 59,
+            "source_value_slot_candidates": 59,
+            "unresolved_value_targets": 12
+          },
+          "membership": {
+            "action_turns": 141,
+            "actions_with_value_fields": 141,
+            "candidate_with_any_source_mapping_path": 141,
+            "enumerable_value_matches": 141,
+            "raw_value_entries": 141,
+            "source_value_slot_candidates": 141
+          },
+          "notify-team": {
+            "action_turns": 55,
+            "actions_with_value_fields": 55,
+            "candidate_with_any_source_mapping_path": 53,
+            "enumerable_value_matches": 53,
+            "raw_value_entries": 55,
+            "source_value_slot_candidates": 55,
+            "unresolved_value_targets": 2
+          },
+          "offer-refund": {
+            "action_turns": 90,
+            "actions_with_value_fields": 90,
+            "candidate_with_any_source_mapping_path": 51,
+            "null_or_empty_value_candidates": 4,
+            "possible_copy_from_context_marker": 51,
+            "raw_value_entries": 90,
+            "source_value_slot_candidates": 90,
+            "unresolved_value_targets": 39
+          },
+          "promo-code": {
+            "action_turns": 64,
+            "actions_without_value_fields": 64
+          },
+          "pull-up-account": {
+            "action_turns": 708,
+            "actions_with_value_fields": 708,
+            "candidate_with_any_source_mapping_path": 697,
+            "candidate_with_multiple_mapping_paths": 89,
+            "enumerable_value_matches": 676,
+            "possible_copy_from_context_marker": 110,
+            "raw_value_entries": 708,
+            "source_value_slot_candidates": 708,
+            "unresolved_value_targets": 11
+          },
+          "record-reason": {
+            "action_turns": 166,
+            "actions_with_value_fields": 166,
+            "candidate_with_any_source_mapping_path": 122,
+            "candidate_with_multiple_mapping_paths": 5,
+            "enumerable_value_matches": 107,
+            "null_or_empty_value_candidates": 2,
+            "possible_copy_from_context_marker": 20,
+            "raw_value_entries": 166,
+            "source_value_slot_candidates": 166,
+            "unresolved_value_targets": 44
+          },
+          "search-boots": {
+            "action_turns": 30,
+            "actions_without_value_fields": 30
+          },
+          "search-faq": {
+            "action_turns": 235,
+            "actions_without_value_fields": 235
+          },
+          "search-jacket": {
+            "action_turns": 30,
+            "actions_without_value_fields": 30
+          },
+          "search-jeans": {
+            "action_turns": 22,
+            "actions_without_value_fields": 22
+          },
+          "search-membership": {
+            "action_turns": 53,
+            "actions_without_value_fields": 53
+          },
+          "search-policy": {
+            "action_turns": 37,
+            "actions_without_value_fields": 37
+          },
+          "search-pricing": {
+            "action_turns": 49,
+            "actions_without_value_fields": 49
+          },
+          "search-shirt": {
+            "action_turns": 32,
+            "actions_without_value_fields": 32
+          },
+          "search-timing": {
+            "action_turns": 36,
+            "actions_without_value_fields": 36
+          },
+          "select-faq": {
+            "action_turns": 151,
+            "actions_with_value_fields": 151,
+            "candidate_with_any_source_mapping_path": 151,
+            "enumerable_value_matches": 151,
+            "raw_value_entries": 151,
+            "source_value_slot_candidates": 151
+          },
+          "send-link": {
+            "action_turns": 85,
+            "actions_without_value_fields": 85
+          },
+          "shipping-status": {
+            "action_turns": 108,
+            "actions_with_value_fields": 108,
+            "candidate_with_any_source_mapping_path": 97,
+            "enumerable_value_matches": 97,
+            "raw_value_entries": 108,
+            "source_value_slot_candidates": 108,
+            "unresolved_value_targets": 11
+          },
+          "subscription-status": {
+            "action_turns": 68,
+            "actions_without_value_fields": 68
+          },
+          "try-again": {
+            "action_turns": 68,
+            "actions_without_value_fields": 68
+          },
+          "update-account": {
+            "action_turns": 72,
+            "actions_with_value_fields": 72,
+            "candidate_with_any_source_mapping_path": 69,
+            "candidate_with_multiple_mapping_paths": 5,
+            "enumerable_value_matches": 54,
+            "null_or_empty_value_candidates": 1,
+            "possible_copy_from_context_marker": 20,
+            "raw_value_entries": 72,
+            "source_value_slot_candidates": 72,
+            "unresolved_value_targets": 3
+          },
+          "update-order": {
+            "action_turns": 148,
+            "actions_with_value_fields": 148,
+            "candidate_with_any_source_mapping_path": 122,
+            "candidate_with_multiple_mapping_paths": 5,
+            "enumerable_value_matches": 117,
+            "null_or_empty_value_candidates": 1,
+            "possible_copy_from_context_marker": 10,
+            "raw_value_entries": 148,
+            "source_value_slot_candidates": 148,
+            "unresolved_value_targets": 26
+          },
+          "validate-purchase": {
+            "action_turns": 229,
+            "actions_with_value_fields": 229,
+            "candidate_with_any_source_mapping_path": 675,
+            "possible_copy_from_context_marker": 675,
+            "raw_value_entries": 687,
+            "source_value_slot_candidates": 687,
+            "unresolved_value_targets": 12
+          },
+          "verify-identity": {
+            "action_turns": 383,
+            "actions_with_value_fields": 383,
+            "candidate_with_any_source_mapping_path": 1096,
+            "candidate_with_multiple_mapping_paths": 319,
+            "enumerable_value_matches": 338,
+            "possible_copy_from_context_marker": 1077,
+            "raw_value_entries": 1149,
+            "source_value_slot_candidates": 1149,
+            "unresolved_value_targets": 53
+          }
+        },
+        "candidate_with_any_source_mapping_path": 3501,
+        "candidate_with_multiple_mapping_paths": 424,
+        "check": "source-shaped value slot candidates; exact enumerable membership or a matching non-enumerable field marker in prior raw delexed text",
+        "enumerable_value_matches": 1813,
+        "multi_value_actions": [
+          "validate-purchase",
+          "verify-identity"
+        ],
+        "multi_value_actions_not_arity_three": 0,
+        "no_value_actions_with_nonempty_target_values": 0,
+        "not_a_check_of": "exact tokenizer result, marker retention after token filtering/truncation, slot position correctness, value correctness in context, or business-policy correctness",
+        "null_or_empty_value_candidates": 11,
+        "possible_copy_from_context_marker": 2112,
+        "raw_value_entries": 3747,
+        "single_value_actions_not_arity_one": 0,
+        "source_value_slot_candidates": 3747,
+        "unknown_action_turns": 0,
+        "unresolved_value_targets": 246,
+        "value_target_non_list_fields": 0
+      },
+      "average_turns_per_conversation": 22.29,
+      "cds_sample_key_audit": {
+        "collision_group_kinds": {
+          "action_decision+terminal_derived": 16,
+          "action_value_a+action_value_b+action_value_c": 612,
+          "agent_decision+terminal_derived": 761
+        },
+        "duplicate_conversation_turn_key_groups": 1389,
+        "duplicate_rows_beyond_first": 2001,
+        "emitted_rows_by_kind": {
+          "action_decision": 3072,
+          "action_value_a": 612,
+          "action_value_b": 612,
+          "action_value_c": 612,
+          "agent_decision": 9600,
+          "terminal_derived": 1004
+        },
+        "expanded_decision_stage_summary": {
+          "last_visible_speaker_rule_accuracy": 0.615522,
+          "last_visible_speaker_rule_correct": 8930,
+          "next_step_counts": {
+            "retrieve_utterance": 9600,
+            "take_action": 4908
+          },
+          "rows": 14508,
+          "scope": "source-expanded CDS decision rows; terminal rows excluded",
+          "status": "computed_on_train_or_dev"
+        },
+        "history_feature_handling": {
+          "action_turn_history_appended_from": "raw delexed action turn text after the current sample is built",
+          "feature_conversion_drops_speaker_prefix": true,
+          "history_source": "prior delexed speaker|text turns",
+          "target_action_or_values_appended_separately": false
+        },
+        "last_visible_speaker_stage_baseline": {
+          "accuracy": 0.664258,
+          "by_context_last_speaker": {
+            "action": {
+              "correct": 2318,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 2318,
+                "take_action": 678
+              }
+            },
+            "agent": {
+              "correct": 944,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 1720,
+                "take_action": 944
+              }
+            },
+            "customer": {
+              "correct": 4682,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 4682,
+                "take_action": 2062
+              }
+            },
+            "empty_context": {
+              "correct": 880,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 880
+              }
+            }
+          },
+          "correct": 8824,
+          "input_view": "uses raw speaker metadata; fixed CDS feature conversion drops speaker prefixes",
+          "rows": 13284,
+          "rule": "read prior speaker metadata; predict take_action after agent, otherwise retrieve_utterance",
+          "scope": "raw agent/action decision rows only; terminal-derived rows excluded",
+          "status": "computed_fixed_heuristic"
+        },
+        "method": "source_logic_reconstruction_not_official_processor_execution",
+        "multi_value_action_position_handling": {
+          "loop_positions": [
+            "a",
+            "b",
+            "c"
+          ],
+          "note": "Position is inferred from source loop order for this audit; attach it as project metadata if rows are exported.",
+          "position_preserved_in_feature_target": false,
+          "source_computes_position_specific_action_name": true,
+          "source_passes_position_specific_action_name_to_example": false
+        },
+        "primary_key_recommendation": [
+          "sample_id"
+        ],
+        "recommended_lineage_columns": [
+          "split",
+          "convo_id",
+          "turn_count",
+          "sample_kind",
+          "source_target_index",
+          "value_position_if_applicable"
+        ],
+        "rows_total": 15512,
+        "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97"
+      },
+      "conversations": 1004,
+      "decision_next_step_counts": {
+        "retrieve_utterance": 9600,
+        "take_action": 3684
+      },
+      "distinct_value_combinations_by_action": {
+        "ask-the-oracle": 1,
+        "enter-details": 145,
+        "instructions": 1,
+        "log-out-in": 1,
+        "make-password": 1,
+        "make-purchase": 25,
+        "membership": 4,
+        "no_action_label": 1,
+        "notify-team": 5,
+        "offer-refund": 29,
+        "promo-code": 1,
+        "pull-up-account": 41,
+        "record-reason": 75,
+        "search-boots": 1,
+        "search-faq": 1,
+        "search-jacket": 1,
+        "search-jeans": 1,
+        "search-membership": 1,
+        "search-policy": 1,
+        "search-pricing": 1,
+        "search-shirt": 1,
+        "search-timing": 1,
+        "select-faq": 44,
+        "send-link": 1,
+        "shipping-status": 13,
+        "subscription-status": 1,
+        "try-again": 1,
+        "update-account": 30,
+        "update-order": 43,
+        "validate-purchase": 227,
+        "verify-identity": 374
+      },
+      "duplicate_convo_ids_within_split": 0,
+      "intent_subflow_counts": {
+        "bad_price_competitor": 455,
+        "bad_price_yesterday": 350,
+        "boots": 433,
+        "cost": 732,
+        "credit_card": 468,
+        "jacket": 453,
+        "jeans": 282,
+        "manage": 606,
+        "manage_cancel": 445,
+        "manage_change_address": 161,
+        "manage_change_name": 115,
+        "manage_change_phone": 102,
+        "manage_create": 360,
+        "manage_dispute_bill": 639,
+        "manage_downgrade": 269,
+        "manage_extension": 333,
+        "manage_pay_bill": 434,
+        "manage_payment_method": 133,
+        "manage_upgrade": 177,
+        "membership": 544,
+        "missing": 724,
+        "mistimed_billing_already_returned": 310,
+        "mistimed_billing_never_bought": 272,
+        "out_of_stock_general": 166,
+        "out_of_stock_one_item": 299,
+        "policy": 503,
+        "pricing": 564,
+        "promo_code_invalid": 266,
+        "promo_code_out_of_date": 298,
+        "recover_password": 711,
+        "recover_username": 648,
+        "refund_initiate": 463,
+        "refund_status": 411,
+        "refund_update": 387,
+        "reset_2fa": 770,
+        "return_color": 539,
+        "return_size": 644,
+        "return_stain": 277,
+        "search_results": 558,
+        "shirt": 433,
+        "shopping_cart": 520,
+        "slow_speed": 625,
+        "status": 518,
+        "status_active": 42,
+        "status_credit_missing": 295,
+        "status_delivery_time": 433,
+        "status_due_amount": 683,
+        "status_due_date": 377,
+        "status_mystery_fee": 163,
+        "status_payment_method": 462,
+        "status_quantity": 316,
+        "status_service_added": 336,
+        "status_service_removed": 179,
+        "status_shipping_question": 313,
+        "timing": 384
+      },
+      "last_turn_speaker_counts": {
+        "action": 16,
+        "agent": 761,
+        "customer": 227
+      },
+      "max_turns_per_conversation": 65,
+      "next_step_counts": {
+        "\"retrieve_utterance\"": 9600,
+        "\"take_action\"": 3684,
+        "null": 9096
+      },
+      "next_step_counts_by_speaker": {
+        "action": {
+          "\"take_action\"": 3684
+        },
+        "agent": {
+          "\"retrieve_utterance\"": 9600
+        },
+        "customer": {
+          "null": 9096
+        }
+      },
+      "original_vs_delexed": {
+        "conversation_length_mismatches": 0,
+        "speaker_sequence_mismatches": 0,
+        "text_aligned_turns": 22380,
+        "text_changed_turns": 19483
+      },
+      "retrieve_utterance_integrity": {
+        "candidate_count_mismatches_from_100": 0,
+        "candidate_list_lengths": {
+          "100": 9600
+        },
+        "rank_out_of_range": 0,
+        "rank_wrong_type": 0
+      },
+      "scenario_keys": [
+        "flow",
+        "order",
+        "personal",
+        "product",
+        "subflow"
+      ],
+      "speaker_counts": {
+        "action": 3684,
+        "agent": 9600,
+        "customer": 9096
+      },
+      "target_absent_position_counts": {
+        "action": 0,
+        "intent_subflow": 0,
+        "next_step": 0,
+        "utterance_rank": 0,
+        "values": 0
+      },
+      "target_absent_position_counts_by_speaker": {
+        "action": {},
+        "intent_subflow": {},
+        "next_step": {},
+        "utterance_rank": {},
+        "values": {}
+      },
+      "target_distinct_serialized_outputs": {
+        "action": 31,
+        "intent_subflow": 55,
+        "next_step": 3,
+        "utterance_rank": 101,
+        "values": 990
+      },
+      "target_kinds_by_speaker": {
+        "action": {
+          "action": {
+            "string": 3684
+          },
+          "agent": {
+            "null": 9600
+          },
+          "customer": {
+            "null": 9096
+          }
+        },
+        "intent_subflow": {
+          "action": {
+            "string": 3684
+          },
+          "agent": {
+            "string": 9600
+          },
+          "customer": {
+            "string": 9096
+          }
+        },
+        "next_step": {
+          "action": {
+            "string": 3684
+          },
+          "agent": {
+            "string": 9600
+          },
+          "customer": {
+            "null": 9096
+          }
+        },
+        "utterance_rank": {
+          "action": {
+            "number": 3684
+          },
+          "agent": {
+            "number": 9600
+          },
+          "customer": {
+            "number": 9096
+          }
+        },
+        "values": {
+          "action": {
+            "list": 3684
+          },
+          "agent": {
+            "list": 9600
+          },
+          "customer": {
+            "list": 9096
+          }
+        }
+      },
+      "target_null_counts": {
+        "action": 18696,
+        "intent_subflow": 0,
+        "next_step": 9096,
+        "utterance_rank": 0,
+        "values": 0
+      },
+      "target_null_counts_by_speaker": {
+        "action": {
+          "agent": 9600,
+          "customer": 9096
+        },
+        "intent_subflow": {},
+        "next_step": {
+          "customer": 9096
+        },
+        "utterance_rank": {},
+        "values": {}
+      },
+      "turn_integrity": {
+        "duplicate_turn_count_conversations": 0,
+        "empty_turn_texts": 0,
+        "non_monotonic_turn_count_conversations": 0
+      },
+      "turn_keys": [
+        "candidates",
+        "speaker",
+        "targets",
+        "text",
+        "turn_count"
+      ],
+      "turns": 22380
+    },
+    "test": {
+      "action_counts": {
+        "ask-the-oracle": 171,
+        "enter-details": 211,
+        "instructions": 49,
+        "log-out-in": 92,
+        "make-password": 42,
+        "make-purchase": 59,
+        "membership": 136,
+        "notify-team": 75,
+        "offer-refund": 73,
+        "promo-code": 53,
+        "pull-up-account": 709,
+        "record-reason": 172,
+        "search-boots": 25,
+        "search-faq": 242,
+        "search-jacket": 27,
+        "search-jeans": 26,
+        "search-membership": 35,
+        "search-policy": 44,
+        "search-pricing": 36,
+        "search-shirt": 34,
+        "search-timing": 30,
+        "select-faq": 171,
+        "send-link": 57,
+        "shipping-status": 86,
+        "subscription-status": 53,
+        "try-again": 60,
+        "update-account": 92,
+        "update-order": 142,
+        "validate-purchase": 233,
+        "verify-identity": 373
+      },
+      "action_text_target_overlap_audit": {
+        "action_labels_found_in_same_turn_text": 585,
+        "action_turns": 3608,
+        "action_turns_with_any_value_target_sequence": 1383,
+        "interpretation": "lexical overlap only; not proof of semantic leakage or exact feature visibility",
+        "method": "casefolded_token_sequence_triage_not_official_tokenizer",
+        "value_target_sequences_found_in_same_turn_text": 1383,
+        "value_targets_checked": 3729,
+        "value_targets_skipped_null_or_empty": 15
+      },
+      "action_value_arity_counts": {
+        "ask-the-oracle": {
+          "0": 171
+        },
+        "enter-details": {
+          "1": 211
+        },
+        "instructions": {
+          "0": 49
+        },
+        "log-out-in": {
+          "0": 92
+        },
+        "make-password": {
+          "0": 42
+        },
+        "make-purchase": {
+          "1": 59
+        },
+        "membership": {
+          "1": 136
+        },
+        "no_action_label": {
+          "0": 18561
+        },
+        "notify-team": {
+          "1": 75
+        },
+        "offer-refund": {
+          "1": 73
+        },
+        "promo-code": {
+          "0": 53
+        },
+        "pull-up-account": {
+          "1": 709
+        },
+        "record-reason": {
+          "1": 172
+        },
+        "search-boots": {
+          "0": 25
+        },
+        "search-faq": {
+          "0": 242
+        },
+        "search-jacket": {
+          "0": 27
+        },
+        "search-jeans": {
+          "0": 26
+        },
+        "search-membership": {
+          "0": 35
+        },
+        "search-policy": {
+          "0": 44
+        },
+        "search-pricing": {
+          "0": 36
+        },
+        "search-shirt": {
+          "0": 34
+        },
+        "search-timing": {
+          "0": 30
+        },
+        "select-faq": {
+          "1": 171
+        },
+        "send-link": {
+          "0": 57
+        },
+        "shipping-status": {
+          "1": 86
+        },
+        "subscription-status": {
+          "0": 53
+        },
+        "try-again": {
+          "0": 60
+        },
+        "update-account": {
+          "1": 92
+        },
+        "update-order": {
+          "1": 142
+        },
+        "validate-purchase": {
+          "3": 233
+        },
+        "verify-identity": {
+          "3": 373
+        }
+      },
+      "action_value_domain_audit": {
+        "action_turns": 3608,
+        "actions_with_value_fields": 2532,
+        "actions_without_value_fields": 1076,
+        "by_action": {
+          "ask-the-oracle": {
+            "action_turns": 171,
+            "actions_without_value_fields": 171
+          },
+          "enter-details": {
+            "action_turns": 211,
+            "actions_with_value_fields": 211,
+            "candidate_with_any_source_mapping_path": 178,
+            "candidate_with_multiple_mapping_paths": 3,
+            "enumerable_value_matches": 31,
+            "null_or_empty_value_candidates": 3,
+            "possible_copy_from_context_marker": 150,
+            "raw_value_entries": 211,
+            "source_value_slot_candidates": 211,
+            "unresolved_value_targets": 33
+          },
+          "instructions": {
+            "action_turns": 49,
+            "actions_without_value_fields": 49
+          },
+          "log-out-in": {
+            "action_turns": 92,
+            "actions_without_value_fields": 92
+          },
+          "make-password": {
+            "action_turns": 42,
+            "actions_without_value_fields": 42
+          },
+          "make-purchase": {
+            "action_turns": 59,
+            "actions_with_value_fields": 59,
+            "candidate_with_any_source_mapping_path": 51,
+            "enumerable_value_matches": 51,
+            "null_or_empty_value_candidates": 1,
+            "raw_value_entries": 59,
+            "source_value_slot_candidates": 59,
+            "unresolved_value_targets": 8
+          },
+          "membership": {
+            "action_turns": 136,
+            "actions_with_value_fields": 136,
+            "candidate_with_any_source_mapping_path": 134,
+            "enumerable_value_matches": 134,
+            "raw_value_entries": 136,
+            "source_value_slot_candidates": 136,
+            "unresolved_value_targets": 2
+          },
+          "notify-team": {
+            "action_turns": 75,
+            "actions_with_value_fields": 75,
+            "candidate_with_any_source_mapping_path": 70,
+            "enumerable_value_matches": 70,
+            "null_or_empty_value_candidates": 1,
+            "raw_value_entries": 75,
+            "source_value_slot_candidates": 75,
+            "unresolved_value_targets": 5
+          },
+          "offer-refund": {
+            "action_turns": 73,
+            "actions_with_value_fields": 73,
+            "candidate_with_any_source_mapping_path": 43,
+            "null_or_empty_value_candidates": 1,
+            "possible_copy_from_context_marker": 43,
+            "raw_value_entries": 73,
+            "source_value_slot_candidates": 73,
+            "unresolved_value_targets": 30
+          },
+          "promo-code": {
+            "action_turns": 53,
+            "actions_without_value_fields": 53
+          },
+          "pull-up-account": {
+            "action_turns": 709,
+            "actions_with_value_fields": 709,
+            "candidate_with_any_source_mapping_path": 699,
+            "candidate_with_multiple_mapping_paths": 102,
+            "enumerable_value_matches": 685,
+            "possible_copy_from_context_marker": 116,
+            "raw_value_entries": 709,
+            "source_value_slot_candidates": 709,
+            "unresolved_value_targets": 10
+          },
+          "record-reason": {
+            "action_turns": 172,
+            "actions_with_value_fields": 172,
+            "candidate_with_any_source_mapping_path": 133,
+            "candidate_with_multiple_mapping_paths": 1,
+            "enumerable_value_matches": 121,
+            "null_or_empty_value_candidates": 8,
+            "possible_copy_from_context_marker": 13,
+            "raw_value_entries": 172,
+            "source_value_slot_candidates": 172,
+            "unresolved_value_targets": 39
+          },
+          "search-boots": {
+            "action_turns": 25,
+            "actions_without_value_fields": 25
+          },
+          "search-faq": {
+            "action_turns": 242,
+            "actions_without_value_fields": 242
+          },
+          "search-jacket": {
+            "action_turns": 27,
+            "actions_without_value_fields": 27
+          },
+          "search-jeans": {
+            "action_turns": 26,
+            "actions_without_value_fields": 26
+          },
+          "search-membership": {
+            "action_turns": 35,
+            "actions_without_value_fields": 35
+          },
+          "search-policy": {
+            "action_turns": 44,
+            "actions_without_value_fields": 44
+          },
+          "search-pricing": {
+            "action_turns": 36,
+            "actions_without_value_fields": 36
+          },
+          "search-shirt": {
+            "action_turns": 34,
+            "actions_without_value_fields": 34
+          },
+          "search-timing": {
+            "action_turns": 30,
+            "actions_without_value_fields": 30
+          },
+          "select-faq": {
+            "action_turns": 171,
+            "actions_with_value_fields": 171,
+            "candidate_with_any_source_mapping_path": 171,
+            "enumerable_value_matches": 171,
+            "raw_value_entries": 171,
+            "source_value_slot_candidates": 171
+          },
+          "send-link": {
+            "action_turns": 57,
+            "actions_without_value_fields": 57
+          },
+          "shipping-status": {
+            "action_turns": 86,
+            "actions_with_value_fields": 86,
+            "candidate_with_any_source_mapping_path": 78,
+            "enumerable_value_matches": 78,
+            "raw_value_entries": 86,
+            "source_value_slot_candidates": 86,
+            "unresolved_value_targets": 8
+          },
+          "subscription-status": {
+            "action_turns": 53,
+            "actions_without_value_fields": 53
+          },
+          "try-again": {
+            "action_turns": 60,
+            "actions_without_value_fields": 60
+          },
+          "update-account": {
+            "action_turns": 92,
+            "actions_with_value_fields": 92,
+            "candidate_with_any_source_mapping_path": 84,
+            "candidate_with_multiple_mapping_paths": 3,
+            "enumerable_value_matches": 67,
+            "possible_copy_from_context_marker": 20,
+            "raw_value_entries": 92,
+            "source_value_slot_candidates": 92,
+            "unresolved_value_targets": 8
+          },
+          "update-order": {
+            "action_turns": 142,
+            "actions_with_value_fields": 142,
+            "candidate_with_any_source_mapping_path": 114,
+            "candidate_with_multiple_mapping_paths": 6,
+            "enumerable_value_matches": 107,
+            "null_or_empty_value_candidates": 1,
+            "possible_copy_from_context_marker": 13,
+            "raw_value_entries": 142,
+            "source_value_slot_candidates": 142,
+            "unresolved_value_targets": 28
+          },
+          "validate-purchase": {
+            "action_turns": 233,
+            "actions_with_value_fields": 233,
+            "candidate_with_any_source_mapping_path": 672,
+            "possible_copy_from_context_marker": 672,
+            "raw_value_entries": 699,
+            "source_value_slot_candidates": 699,
+            "unresolved_value_targets": 27
+          },
+          "verify-identity": {
+            "action_turns": 373,
+            "actions_with_value_fields": 373,
+            "candidate_with_any_source_mapping_path": 1061,
+            "candidate_with_multiple_mapping_paths": 311,
+            "enumerable_value_matches": 334,
+            "possible_copy_from_context_marker": 1038,
+            "raw_value_entries": 1119,
+            "source_value_slot_candidates": 1119,
+            "unresolved_value_targets": 58
+          }
+        },
+        "candidate_with_any_source_mapping_path": 3488,
+        "candidate_with_multiple_mapping_paths": 426,
+        "check": "source-shaped value slot candidates; exact enumerable membership or a matching non-enumerable field marker in prior raw delexed text",
+        "enumerable_value_matches": 1849,
+        "multi_value_actions": [
+          "validate-purchase",
+          "verify-identity"
+        ],
+        "multi_value_actions_not_arity_three": 0,
+        "no_value_actions_with_nonempty_target_values": 0,
+        "not_a_check_of": "exact tokenizer result, marker retention after token filtering/truncation, slot position correctness, value correctness in context, or business-policy correctness",
+        "null_or_empty_value_candidates": 15,
+        "possible_copy_from_context_marker": 2065,
+        "raw_value_entries": 3744,
+        "single_value_actions_not_arity_one": 0,
+        "source_value_slot_candidates": 3744,
+        "unknown_action_turns": 0,
+        "unresolved_value_targets": 256,
+        "value_target_non_list_fields": 0
+      },
+      "average_turns_per_conversation": 22.08,
+      "cds_sample_key_audit": {
+        "collision_group_kinds": {
+          "action_decision+terminal_derived": 25,
+          "action_value_a+action_value_b+action_value_c": 606,
+          "agent_decision+terminal_derived": 753
+        },
+        "duplicate_conversation_turn_key_groups": 1384,
+        "duplicate_rows_beyond_first": 1990,
+        "emitted_rows_by_kind": {
+          "action_decision": 3002,
+          "action_value_a": 606,
+          "action_value_b": 606,
+          "action_value_c": 606,
+          "agent_decision": 9544,
+          "terminal_derived": 1004
+        },
+        "expanded_decision_stage_summary": {
+          "last_visible_speaker_rule_accuracy": null,
+          "last_visible_speaker_rule_correct": 0,
+          "next_step_counts": {},
+          "rows": 0,
+          "scope": "source-expanded CDS decision rows; terminal rows excluded",
+          "status": "not_run_on_test"
+        },
+        "history_feature_handling": {
+          "action_turn_history_appended_from": "raw delexed action turn text after the current sample is built",
+          "feature_conversion_drops_speaker_prefix": true,
+          "history_source": "prior delexed speaker|text turns",
+          "target_action_or_values_appended_separately": false
+        },
+        "last_visible_speaker_stage_baseline": {
+          "accuracy": 0.6618,
+          "by_context_last_speaker": {
+            "action": {
+              "correct": 2278,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 2278,
+                "take_action": 662
+              }
+            },
+            "agent": {
+              "correct": 918,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 1758,
+                "take_action": 918
+              }
+            },
+            "customer": {
+              "correct": 4637,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 4637,
+                "take_action": 2028
+              }
+            },
+            "empty_context": {
+              "correct": 871,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 871
+              }
+            }
+          },
+          "correct": 8704,
+          "input_view": "uses raw speaker metadata; fixed CDS feature conversion drops speaker prefixes",
+          "rows": 13152,
+          "rule": "read prior speaker metadata; predict take_action after agent, otherwise retrieve_utterance",
+          "scope": "raw agent/action decision rows only; terminal-derived rows excluded",
+          "status": "computed_fixed_heuristic"
+        },
+        "method": "source_logic_reconstruction_not_official_processor_execution",
+        "multi_value_action_position_handling": {
+          "loop_positions": [
+            "a",
+            "b",
+            "c"
+          ],
+          "note": "Position is inferred from source loop order for this audit; attach it as project metadata if rows are exported.",
+          "position_preserved_in_feature_target": false,
+          "source_computes_position_specific_action_name": true,
+          "source_passes_position_specific_action_name_to_example": false
+        },
+        "primary_key_recommendation": [
+          "sample_id"
+        ],
+        "recommended_lineage_columns": [
+          "split",
+          "convo_id",
+          "turn_count",
+          "sample_kind",
+          "source_target_index",
+          "value_position_if_applicable"
+        ],
+        "rows_total": 15368,
+        "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97"
+      },
+      "conversations": 1004,
+      "decision_next_step_counts": {
+        "retrieve_utterance": 9544,
+        "take_action": 3608
+      },
+      "distinct_value_combinations_by_action": {
+        "ask-the-oracle": 1,
+        "enter-details": 150,
+        "instructions": 1,
+        "log-out-in": 1,
+        "make-password": 1,
+        "make-purchase": 23,
+        "membership": 6,
+        "no_action_label": 1,
+        "notify-team": 8,
+        "offer-refund": 32,
+        "promo-code": 1,
+        "pull-up-account": 33,
+        "record-reason": 65,
+        "search-boots": 1,
+        "search-faq": 1,
+        "search-jacket": 1,
+        "search-jeans": 1,
+        "search-membership": 1,
+        "search-policy": 1,
+        "search-pricing": 1,
+        "search-shirt": 1,
+        "search-timing": 1,
+        "select-faq": 45,
+        "send-link": 1,
+        "shipping-status": 11,
+        "subscription-status": 1,
+        "try-again": 1,
+        "update-account": 33,
+        "update-order": 48,
+        "validate-purchase": 228,
+        "verify-identity": 359
+      },
+      "duplicate_convo_ids_within_split": 0,
+      "intent_subflow_counts": {
+        "bad_price_competitor": 373,
+        "bad_price_yesterday": 378,
+        "boots": 395,
+        "cost": 424,
+        "credit_card": 505,
+        "jacket": 369,
+        "jeans": 368,
+        "manage": 720,
+        "manage_cancel": 326,
+        "manage_change_address": 120,
+        "manage_change_name": 158,
+        "manage_change_phone": 126,
+        "manage_create": 479,
+        "manage_dispute_bill": 481,
+        "manage_downgrade": 308,
+        "manage_extension": 600,
+        "manage_pay_bill": 408,
+        "manage_payment_method": 77,
+        "manage_upgrade": 232,
+        "membership": 404,
+        "missing": 659,
+        "mistimed_billing_already_returned": 276,
+        "mistimed_billing_never_bought": 252,
+        "out_of_stock_general": 299,
+        "out_of_stock_one_item": 547,
+        "policy": 539,
+        "pricing": 371,
+        "promo_code_invalid": 230,
+        "promo_code_out_of_date": 168,
+        "recover_password": 881,
+        "recover_username": 504,
+        "refund_initiate": 572,
+        "refund_status": 278,
+        "refund_update": 378,
+        "reset_2fa": 659,
+        "return_color": 670,
+        "return_size": 561,
+        "return_stain": 386,
+        "search_results": 831,
+        "shirt": 587,
+        "shopping_cart": 273,
+        "slow_speed": 545,
+        "status": 786,
+        "status_active": 75,
+        "status_credit_missing": 251,
+        "status_delivery_time": 425,
+        "status_due_amount": 408,
+        "status_due_date": 330,
+        "status_mystery_fee": 295,
+        "status_payment_method": 236,
+        "status_quantity": 281,
+        "status_service_added": 317,
+        "status_service_removed": 370,
+        "status_shipping_question": 202,
+        "timing": 476
+      },
+      "last_turn_speaker_counts": {
+        "action": 25,
+        "agent": 753,
+        "customer": 226
+      },
+      "max_turns_per_conversation": 56,
+      "next_step_counts": {
+        "\"retrieve_utterance\"": 9544,
+        "\"take_action\"": 3608,
+        "null": 9017
+      },
+      "next_step_counts_by_speaker": {
+        "action": {
+          "\"take_action\"": 3608
+        },
+        "agent": {
+          "\"retrieve_utterance\"": 9544
+        },
+        "customer": {
+          "null": 9017
+        }
+      },
+      "original_vs_delexed": {
+        "conversation_length_mismatches": 0,
+        "speaker_sequence_mismatches": 0,
+        "text_aligned_turns": 22169,
+        "text_changed_turns": 19273
+      },
+      "retrieve_utterance_integrity": {
+        "candidate_count_mismatches_from_100": 0,
+        "candidate_list_lengths": {
+          "100": 9544
+        },
+        "rank_out_of_range": 0,
+        "rank_wrong_type": 0
+      },
+      "scenario_keys": [
+        "flow",
+        "order",
+        "personal",
+        "product",
+        "subflow"
+      ],
+      "speaker_counts": {
+        "action": 3608,
+        "agent": 9544,
+        "customer": 9017
+      },
+      "target_absent_position_counts": {
+        "action": 0,
+        "intent_subflow": 0,
+        "next_step": 0,
+        "utterance_rank": 0,
+        "values": 0
+      },
+      "target_absent_position_counts_by_speaker": {
+        "action": {},
+        "intent_subflow": {},
+        "next_step": {},
+        "utterance_rank": {},
+        "values": {}
+      },
+      "target_distinct_serialized_outputs": {
+        "action": 31,
+        "intent_subflow": 55,
+        "next_step": 3,
+        "utterance_rank": 101,
+        "values": 991
+      },
+      "target_kinds_by_speaker": {
+        "action": {
+          "action": {
+            "string": 3608
+          },
+          "agent": {
+            "null": 9544
+          },
+          "customer": {
+            "null": 9017
+          }
+        },
+        "intent_subflow": {
+          "action": {
+            "string": 3608
+          },
+          "agent": {
+            "string": 9544
+          },
+          "customer": {
+            "string": 9017
+          }
+        },
+        "next_step": {
+          "action": {
+            "string": 3608
+          },
+          "agent": {
+            "string": 9544
+          },
+          "customer": {
+            "null": 9017
+          }
+        },
+        "utterance_rank": {
+          "action": {
+            "number": 3608
+          },
+          "agent": {
+            "number": 9544
+          },
+          "customer": {
+            "number": 9017
+          }
+        },
+        "values": {
+          "action": {
+            "list": 3608
+          },
+          "agent": {
+            "list": 9544
+          },
+          "customer": {
+            "list": 9017
+          }
+        }
+      },
+      "target_null_counts": {
+        "action": 18561,
+        "intent_subflow": 0,
+        "next_step": 9017,
+        "utterance_rank": 0,
+        "values": 0
+      },
+      "target_null_counts_by_speaker": {
+        "action": {
+          "agent": 9544,
+          "customer": 9017
+        },
+        "intent_subflow": {},
+        "next_step": {
+          "customer": 9017
+        },
+        "utterance_rank": {},
+        "values": {}
+      },
+      "turn_integrity": {
+        "duplicate_turn_count_conversations": 0,
+        "empty_turn_texts": 0,
+        "non_monotonic_turn_count_conversations": 0
+      },
+      "turn_keys": [
+        "candidates",
+        "speaker",
+        "targets",
+        "text",
+        "turn_count"
+      ],
+      "turns": 22169
+    },
+    "train": {
+      "action_counts": {
+        "ask-the-oracle": 1392,
+        "enter-details": 1671,
+        "instructions": 313,
+        "log-out-in": 712,
+        "make-password": 285,
+        "make-purchase": 365,
+        "membership": 1157,
+        "notify-team": 454,
+        "offer-refund": 663,
+        "promo-code": 464,
+        "pull-up-account": 5653,
+        "record-reason": 1276,
+        "search-boots": 257,
+        "search-faq": 1942,
+        "search-jacket": 244,
+        "search-jeans": 255,
+        "search-membership": 383,
+        "search-policy": 311,
+        "search-pricing": 320,
+        "search-shirt": 216,
+        "search-timing": 271,
+        "select-faq": 1381,
+        "send-link": 621,
+        "shipping-status": 746,
+        "subscription-status": 513,
+        "try-again": 591,
+        "update-account": 566,
+        "update-order": 1288,
+        "validate-purchase": 1956,
+        "verify-identity": 2924
+      },
+      "action_text_target_overlap_audit": {
+        "action_labels_found_in_same_turn_text": 5137,
+        "action_turns": 29190,
+        "action_turns_with_any_value_target_sequence": 10883,
+        "interpretation": "lexical overlap only; not proof of semantic leakage or exact feature visibility",
+        "method": "casefolded_token_sequence_triage_not_official_tokenizer",
+        "value_target_sequences_found_in_same_turn_text": 10883,
+        "value_targets_checked": 29753,
+        "value_targets_skipped_null_or_empty": 107
+      },
+      "action_value_arity_counts": {
+        "ask-the-oracle": {
+          "0": 1392
+        },
+        "enter-details": {
+          "1": 1671
+        },
+        "instructions": {
+          "0": 313
+        },
+        "log-out-in": {
+          "0": 712
+        },
+        "make-password": {
+          "0": 285
+        },
+        "make-purchase": {
+          "1": 365
+        },
+        "membership": {
+          "1": 1157
+        },
+        "no_action_label": {
+          "0": 147244
+        },
+        "notify-team": {
+          "1": 454
+        },
+        "offer-refund": {
+          "1": 663
+        },
+        "promo-code": {
+          "0": 464
+        },
+        "pull-up-account": {
+          "1": 5653
+        },
+        "record-reason": {
+          "1": 1276
+        },
+        "search-boots": {
+          "0": 257
+        },
+        "search-faq": {
+          "0": 1942
+        },
+        "search-jacket": {
+          "0": 244
+        },
+        "search-jeans": {
+          "0": 255
+        },
+        "search-membership": {
+          "0": 383
+        },
+        "search-policy": {
+          "0": 311
+        },
+        "search-pricing": {
+          "0": 320
+        },
+        "search-shirt": {
+          "0": 216
+        },
+        "search-timing": {
+          "0": 271
+        },
+        "select-faq": {
+          "1": 1381
+        },
+        "send-link": {
+          "0": 621
+        },
+        "shipping-status": {
+          "1": 746
+        },
+        "subscription-status": {
+          "0": 513
+        },
+        "try-again": {
+          "0": 591
+        },
+        "update-account": {
+          "1": 566
+        },
+        "update-order": {
+          "1": 1288
+        },
+        "validate-purchase": {
+          "3": 1956
+        },
+        "verify-identity": {
+          "3": 2924
+        }
+      },
+      "action_value_domain_audit": {
+        "action_turns": 29190,
+        "actions_with_value_fields": 20100,
+        "actions_without_value_fields": 9090,
+        "by_action": {
+          "ask-the-oracle": {
+            "action_turns": 1392,
+            "actions_without_value_fields": 1392
+          },
+          "enter-details": {
+            "action_turns": 1671,
+            "actions_with_value_fields": 1671,
+            "candidate_with_any_source_mapping_path": 1434,
+            "candidate_with_multiple_mapping_paths": 25,
+            "enumerable_value_matches": 258,
+            "null_or_empty_value_candidates": 14,
+            "possible_copy_from_context_marker": 1201,
+            "raw_value_entries": 1671,
+            "source_value_slot_candidates": 1671,
+            "unresolved_value_targets": 237
+          },
+          "instructions": {
+            "action_turns": 313,
+            "actions_without_value_fields": 313
+          },
+          "log-out-in": {
+            "action_turns": 712,
+            "actions_without_value_fields": 712
+          },
+          "make-password": {
+            "action_turns": 285,
+            "actions_without_value_fields": 285
+          },
+          "make-purchase": {
+            "action_turns": 365,
+            "actions_with_value_fields": 365,
+            "candidate_with_any_source_mapping_path": 276,
+            "enumerable_value_matches": 276,
+            "null_or_empty_value_candidates": 9,
+            "raw_value_entries": 365,
+            "source_value_slot_candidates": 365,
+            "unresolved_value_targets": 89
+          },
+          "membership": {
+            "action_turns": 1157,
+            "actions_with_value_fields": 1157,
+            "candidate_with_any_source_mapping_path": 1142,
+            "enumerable_value_matches": 1142,
+            "raw_value_entries": 1157,
+            "source_value_slot_candidates": 1157,
+            "unresolved_value_targets": 15
+          },
+          "notify-team": {
+            "action_turns": 454,
+            "actions_with_value_fields": 454,
+            "candidate_with_any_source_mapping_path": 409,
+            "enumerable_value_matches": 409,
+            "null_or_empty_value_candidates": 11,
+            "raw_value_entries": 454,
+            "source_value_slot_candidates": 454,
+            "unresolved_value_targets": 45
+          },
+          "offer-refund": {
+            "action_turns": 663,
+            "actions_with_value_fields": 663,
+            "candidate_with_any_source_mapping_path": 416,
+            "null_or_empty_value_candidates": 26,
+            "possible_copy_from_context_marker": 416,
+            "raw_value_entries": 663,
+            "source_value_slot_candidates": 663,
+            "unresolved_value_targets": 247
+          },
+          "promo-code": {
+            "action_turns": 464,
+            "actions_without_value_fields": 464
+          },
+          "pull-up-account": {
+            "action_turns": 5653,
+            "actions_with_value_fields": 5653,
+            "candidate_with_any_source_mapping_path": 5554,
+            "candidate_with_multiple_mapping_paths": 715,
+            "enumerable_value_matches": 5407,
+            "possible_copy_from_context_marker": 862,
+            "raw_value_entries": 5653,
+            "source_value_slot_candidates": 5653,
+            "unresolved_value_targets": 99
+          },
+          "record-reason": {
+            "action_turns": 1276,
+            "actions_with_value_fields": 1276,
+            "candidate_with_any_source_mapping_path": 966,
+            "candidate_with_multiple_mapping_paths": 11,
+            "enumerable_value_matches": 856,
+            "null_or_empty_value_candidates": 24,
+            "possible_copy_from_context_marker": 121,
+            "raw_value_entries": 1276,
+            "source_value_slot_candidates": 1276,
+            "unresolved_value_targets": 310
+          },
+          "search-boots": {
+            "action_turns": 257,
+            "actions_without_value_fields": 257
+          },
+          "search-faq": {
+            "action_turns": 1942,
+            "actions_without_value_fields": 1942
+          },
+          "search-jacket": {
+            "action_turns": 244,
+            "actions_without_value_fields": 244
+          },
+          "search-jeans": {
+            "action_turns": 255,
+            "actions_without_value_fields": 255
+          },
+          "search-membership": {
+            "action_turns": 383,
+            "actions_without_value_fields": 383
+          },
+          "search-policy": {
+            "action_turns": 311,
+            "actions_without_value_fields": 311
+          },
+          "search-pricing": {
+            "action_turns": 320,
+            "actions_without_value_fields": 320
+          },
+          "search-shirt": {
+            "action_turns": 216,
+            "actions_without_value_fields": 216
+          },
+          "search-timing": {
+            "action_turns": 271,
+            "actions_without_value_fields": 271
+          },
+          "select-faq": {
+            "action_turns": 1381,
+            "actions_with_value_fields": 1381,
+            "candidate_with_any_source_mapping_path": 1381,
+            "enumerable_value_matches": 1381,
+            "raw_value_entries": 1381,
+            "source_value_slot_candidates": 1381
+          },
+          "send-link": {
+            "action_turns": 621,
+            "actions_without_value_fields": 621
+          },
+          "shipping-status": {
+            "action_turns": 746,
+            "actions_with_value_fields": 746,
+            "candidate_with_any_source_mapping_path": 697,
+            "enumerable_value_matches": 697,
+            "raw_value_entries": 746,
+            "source_value_slot_candidates": 746,
+            "unresolved_value_targets": 49
+          },
+          "subscription-status": {
+            "action_turns": 513,
+            "actions_without_value_fields": 513
+          },
+          "try-again": {
+            "action_turns": 591,
+            "actions_without_value_fields": 591
+          },
+          "update-account": {
+            "action_turns": 566,
+            "actions_with_value_fields": 566,
+            "candidate_with_any_source_mapping_path": 528,
+            "candidate_with_multiple_mapping_paths": 33,
+            "enumerable_value_matches": 410,
+            "null_or_empty_value_candidates": 2,
+            "possible_copy_from_context_marker": 151,
+            "raw_value_entries": 566,
+            "source_value_slot_candidates": 566,
+            "unresolved_value_targets": 38
+          },
+          "update-order": {
+            "action_turns": 1288,
+            "actions_with_value_fields": 1288,
+            "candidate_with_any_source_mapping_path": 1017,
+            "candidate_with_multiple_mapping_paths": 67,
+            "enumerable_value_matches": 962,
+            "null_or_empty_value_candidates": 21,
+            "possible_copy_from_context_marker": 122,
+            "raw_value_entries": 1288,
+            "source_value_slot_candidates": 1288,
+            "unresolved_value_targets": 271
+          },
+          "validate-purchase": {
+            "action_turns": 1956,
+            "actions_with_value_fields": 1956,
+            "candidate_with_any_source_mapping_path": 5736,
+            "possible_copy_from_context_marker": 5736,
+            "raw_value_entries": 5868,
+            "source_value_slot_candidates": 5868,
+            "unresolved_value_targets": 132
+          },
+          "verify-identity": {
+            "action_turns": 2924,
+            "actions_with_value_fields": 2924,
+            "candidate_with_any_source_mapping_path": 8336,
+            "candidate_with_multiple_mapping_paths": 2445,
+            "enumerable_value_matches": 2618,
+            "possible_copy_from_context_marker": 8163,
+            "raw_value_entries": 8772,
+            "source_value_slot_candidates": 8772,
+            "unresolved_value_targets": 436
+          }
+        },
+        "candidate_with_any_source_mapping_path": 27892,
+        "candidate_with_multiple_mapping_paths": 3296,
+        "check": "source-shaped value slot candidates; exact enumerable membership or a matching non-enumerable field marker in prior raw delexed text",
+        "enumerable_value_matches": 14416,
+        "multi_value_actions": [
+          "validate-purchase",
+          "verify-identity"
+        ],
+        "multi_value_actions_not_arity_three": 0,
+        "no_value_actions_with_nonempty_target_values": 0,
+        "not_a_check_of": "exact tokenizer result, marker retention after token filtering/truncation, slot position correctness, value correctness in context, or business-policy correctness",
+        "null_or_empty_value_candidates": 107,
+        "possible_copy_from_context_marker": 16772,
+        "raw_value_entries": 29860,
+        "single_value_actions_not_arity_one": 0,
+        "source_value_slot_candidates": 29860,
+        "unknown_action_turns": 0,
+        "unresolved_value_targets": 1968,
+        "value_target_non_list_fields": 0
+      },
+      "average_turns_per_conversation": 21.96,
+      "cds_sample_key_audit": {
+        "collision_group_kinds": {
+          "action_decision+terminal_derived": 182,
+          "action_value_a+action_value_b+action_value_c": 4871,
+          "action_value_a+action_value_b+action_value_c+terminal_derived": 9,
+          "agent_decision+terminal_derived": 6160
+        },
+        "duplicate_conversation_turn_key_groups": 11222,
+        "duplicate_rows_beyond_first": 16111,
+        "emitted_rows_by_kind": {
+          "action_decision": 24310,
+          "action_value_a": 4880,
+          "action_value_b": 4880,
+          "action_value_c": 4880,
+          "agent_decision": 75985,
+          "terminal_derived": 8034
+        },
+        "expanded_decision_stage_summary": {
+          "last_visible_speaker_rule_accuracy": 0.613564,
+          "last_visible_speaker_rule_correct": 70520,
+          "next_step_counts": {
+            "retrieve_utterance": 75985,
+            "take_action": 38950
+          },
+          "rows": 114935,
+          "scope": "source-expanded CDS decision rows; terminal rows excluded",
+          "status": "computed_on_train_or_dev"
+        },
+        "history_feature_handling": {
+          "action_turn_history_appended_from": "raw delexed action turn text after the current sample is built",
+          "feature_conversion_drops_speaker_prefix": true,
+          "history_source": "prior delexed speaker|text turns",
+          "target_action_or_values_appended_separately": false
+        },
+        "last_visible_speaker_stage_baseline": {
+          "accuracy": 0.662686,
+          "by_context_last_speaker": {
+            "action": {
+              "correct": 18104,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 18104,
+                "take_action": 5601
+              }
+            },
+            "agent": {
+              "correct": 7563,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 13850,
+                "take_action": 7563
+              }
+            },
+            "customer": {
+              "correct": 37070,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 37070,
+                "take_action": 16023
+              }
+            },
+            "empty_context": {
+              "correct": 6961,
+              "gold_next_step_counts": {
+                "retrieve_utterance": 6961,
+                "take_action": 3
+              }
+            }
+          },
+          "correct": 69698,
+          "input_view": "uses raw speaker metadata; fixed CDS feature conversion drops speaker prefixes",
+          "rows": 105175,
+          "rule": "read prior speaker metadata; predict take_action after agent, otherwise retrieve_utterance",
+          "scope": "raw agent/action decision rows only; terminal-derived rows excluded",
+          "status": "computed_fixed_heuristic"
+        },
+        "method": "source_logic_reconstruction_not_official_processor_execution",
+        "multi_value_action_position_handling": {
+          "loop_positions": [
+            "a",
+            "b",
+            "c"
+          ],
+          "note": "Position is inferred from source loop order for this audit; attach it as project metadata if rows are exported.",
+          "position_preserved_in_feature_target": false,
+          "source_computes_position_specific_action_name": true,
+          "source_passes_position_specific_action_name_to_example": false
+        },
+        "primary_key_recommendation": [
+          "sample_id"
+        ],
+        "recommended_lineage_columns": [
+          "split",
+          "convo_id",
+          "turn_count",
+          "sample_kind",
+          "source_target_index",
+          "value_position_if_applicable"
+        ],
+        "rows_total": 122969,
+        "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97"
+      },
+      "conversations": 8034,
+      "decision_next_step_counts": {
+        "retrieve_utterance": 75985,
+        "take_action": 29190
+      },
+      "distinct_value_combinations_by_action": {
+        "ask-the-oracle": 1,
+        "enter-details": 1051,
+        "instructions": 1,
+        "log-out-in": 1,
+        "make-password": 1,
+        "make-purchase": 90,
+        "membership": 16,
+        "no_action_label": 1,
+        "notify-team": 32,
+        "offer-refund": 76,
+        "promo-code": 1,
+        "pull-up-account": 247,
+        "record-reason": 300,
+        "search-boots": 1,
+        "search-faq": 1,
+        "search-jacket": 1,
+        "search-jeans": 1,
+        "search-membership": 1,
+        "search-policy": 1,
+        "search-pricing": 1,
+        "search-shirt": 1,
+        "search-timing": 1,
+        "select-faq": 48,
+        "send-link": 1,
+        "shipping-status": 36,
+        "subscription-status": 1,
+        "try-again": 1,
+        "update-account": 169,
+        "update-order": 261,
+        "validate-purchase": 1926,
+        "verify-identity": 2801
+      },
+      "duplicate_convo_ids_within_split": 0,
+      "intent_subflow_counts": {
+        "bad_price_competitor": 2814,
+        "bad_price_yesterday": 2591,
+        "boots": 3785,
+        "cost": 4900,
+        "credit_card": 4355,
+        "jacket": 3490,
+        "jeans": 3466,
+        "manage": 5131,
+        "manage_cancel": 2674,
+        "manage_change_address": 1054,
+        "manage_change_name": 951,
+        "manage_change_phone": 873,
+        "manage_create": 2558,
+        "manage_dispute_bill": 3607,
+        "manage_downgrade": 2498,
+        "manage_extension": 3048,
+        "manage_pay_bill": 3030,
+        "manage_payment_method": 795,
+        "manage_upgrade": 2202,
+        "membership": 3996,
+        "missing": 5629,
+        "mistimed_billing_already_returned": 2662,
+        "mistimed_billing_never_bought": 2803,
+        "out_of_stock_general": 2366,
+        "out_of_stock_one_item": 1882,
+        "policy": 3727,
+        "pricing": 3568,
+        "promo_code_invalid": 2201,
+        "promo_code_out_of_date": 2023,
+        "recover_password": 6081,
+        "recover_username": 5433,
+        "refund_initiate": 3921,
+        "refund_status": 2911,
+        "refund_update": 3677,
+        "reset_2fa": 5791,
+        "return_color": 3902,
+        "return_size": 4444,
+        "return_stain": 4114,
+        "search_results": 4191,
+        "shirt": 2960,
+        "shopping_cart": 4078,
+        "slow_speed": 4041,
+        "status": 5697,
+        "status_active": 674,
+        "status_credit_missing": 1895,
+        "status_delivery_time": 2568,
+        "status_due_amount": 3659,
+        "status_due_date": 3606,
+        "status_mystery_fee": 2736,
+        "status_payment_method": 2517,
+        "status_quantity": 2538,
+        "status_service_added": 2232,
+        "status_service_removed": 2890,
+        "status_shipping_question": 2015,
+        "timing": 3184
+      },
+      "last_turn_speaker_counts": {
+        "action": 191,
+        "agent": 6160,
+        "customer": 1683
+      },
+      "max_turns_per_conversation": 75,
+      "next_step_counts": {
+        "\"retrieve_utterance\"": 75985,
+        "\"take_action\"": 29190,
+        "null": 71259
+      },
+      "next_step_counts_by_speaker": {
+        "action": {
+          "\"take_action\"": 29190
+        },
+        "agent": {
+          "\"retrieve_utterance\"": 75985
+        },
+        "customer": {
+          "null": 71259
+        }
+      },
+      "original_vs_delexed": {
+        "conversation_length_mismatches": 0,
+        "speaker_sequence_mismatches": 0,
+        "text_aligned_turns": 176434,
+        "text_changed_turns": 153413
+      },
+      "retrieve_utterance_integrity": {
+        "candidate_count_mismatches_from_100": 0,
+        "candidate_list_lengths": {
+          "100": 75985
+        },
+        "rank_out_of_range": 0,
+        "rank_wrong_type": 0
+      },
+      "scenario_keys": [
+        "flow",
+        "order",
+        "personal",
+        "product",
+        "subflow"
+      ],
+      "speaker_counts": {
+        "action": 29190,
+        "agent": 75985,
+        "customer": 71259
+      },
+      "target_absent_position_counts": {
+        "action": 0,
+        "intent_subflow": 0,
+        "next_step": 0,
+        "utterance_rank": 0,
+        "values": 0
+      },
+      "target_absent_position_counts_by_speaker": {
+        "action": {},
+        "intent_subflow": {},
+        "next_step": {},
+        "utterance_rank": {},
+        "values": {}
+      },
+      "target_distinct_serialized_outputs": {
+        "action": 31,
+        "intent_subflow": 55,
+        "next_step": 3,
+        "utterance_rank": 101,
+        "values": 6761
+      },
+      "target_kinds_by_speaker": {
+        "action": {
+          "action": {
+            "string": 29190
+          },
+          "agent": {
+            "null": 75985
+          },
+          "customer": {
+            "null": 71259
+          }
+        },
+        "intent_subflow": {
+          "action": {
+            "string": 29190
+          },
+          "agent": {
+            "string": 75985
+          },
+          "customer": {
+            "string": 71259
+          }
+        },
+        "next_step": {
+          "action": {
+            "string": 29190
+          },
+          "agent": {
+            "string": 75985
+          },
+          "customer": {
+            "null": 71259
+          }
+        },
+        "utterance_rank": {
+          "action": {
+            "number": 29190
+          },
+          "agent": {
+            "number": 75985
+          },
+          "customer": {
+            "number": 71259
+          }
+        },
+        "values": {
+          "action": {
+            "list": 29190
+          },
+          "agent": {
+            "list": 75985
+          },
+          "customer": {
+            "list": 71259
+          }
+        }
+      },
+      "target_null_counts": {
+        "action": 147244,
+        "intent_subflow": 0,
+        "next_step": 71259,
+        "utterance_rank": 0,
+        "values": 0
+      },
+      "target_null_counts_by_speaker": {
+        "action": {
+          "agent": 75985,
+          "customer": 71259
+        },
+        "intent_subflow": {},
+        "next_step": {
+          "customer": 71259
+        },
+        "utterance_rank": {},
+        "values": {}
+      },
+      "turn_integrity": {
+        "duplicate_turn_count_conversations": 0,
+        "empty_turn_texts": 0,
+        "non_monotonic_turn_count_conversations": 0
+      },
+      "turn_keys": [
+        "candidates",
+        "speaker",
+        "targets",
+        "text",
+        "turn_count"
+      ],
+      "turns": 176434
+    }
+  },
+  "test_behavioral_diagnostic_note": "Test was read during exploratory structural audits, including a fixed last-visible-speaker heuristic and aggregate action-text/target overlap checks. These diagnostics were not used for model or threshold selection; subsequent iteration should use train/dev only."
+}

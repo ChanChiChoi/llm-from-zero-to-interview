@@ -1,0 +1,250 @@
+{
+  "status": "source_backed_candidates_pending_business_review",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_file": "data/guidelines.json",
+  "purpose": "Track candidate condition, ordering, cross-flow, and closure relationships found in guideline text. This register is not an approved policy or executable state machine.",
+  "execution_gate": {
+    "executable": false,
+    "required_before_execution": [
+      "named reviewer approval",
+      "applicable policy/version",
+      "runtime precondition",
+      "success and failure outcomes",
+      "retry and idempotency decision",
+      "terminal or human-handoff destination"
+    ],
+    "default_review_status": "pending_business_review"
+  },
+  "candidate_edges": [
+    {
+      "edge_id": "refund_status-status-rejected-manager",
+      "intent": "refund_status",
+      "source_path": "Product Defect.subflows.Refund Status.actions[3].subtext[0]",
+      "candidate_type": "conditional_action",
+      "source_summary": "If the customer does not like the refund status, the guide says to enter manager into Notify Internal Team and explain the escalation.",
+      "candidate_actions": ["notify-team"],
+      "target_scope": "direct_menu",
+      "ordering_claim": "No order with another system action is established by this branch.",
+      "open_questions": ["Does notifying the manager end this flow or allow later actions?", "What result confirms the escalation succeeded?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "refund_status-payment-method-change",
+      "intent": "refund_status",
+      "source_path": "Product Defect.subflows.Refund Status.actions[3].subtext[1]",
+      "candidate_type": "nested_conditional_action_reference",
+      "source_summary": "If the customer does not like the payment method, the nested text references Update Order with change method.",
+      "candidate_actions": ["update-order"],
+      "target_scope": "KB_only_nested_action_not_direct_menu",
+      "ordering_claim": "The text is nested under Notify Internal Team, but does not say Notify Internal Team must run first.",
+      "open_questions": ["Is Update Order permitted from this flow?", "Is manager notification required before or after the update?", "What result and recovery path apply?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "manage_pay_bill-unknown-amount",
+      "intent": "manage_pay_bill",
+      "source_path": "Subscription Inquiry.subflows.Manage Pay Bill.actions[2].subtext[0..2]",
+      "candidate_type": "conditional_lookup_then_field_capture",
+      "source_summary": "When the customer does not know the amount, the guide references Subscription Status to generate an amount due; a zero amount is changed to 99, then the amount is entered with Enter Details.",
+      "candidate_actions": ["subscription-status", "enter-details"],
+      "target_scope": "nested_KB_reference_then_direct_menu_action",
+      "ordering_claim": "The guide says to obtain/normalize the amount before entering it; it does not define the lookup result contract.",
+      "open_questions": ["What is the authoritative lookup result and amount type?", "How is a failed lookup handled?", "Does the later Update Account action require a separate approval or result?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "manage_extension-eligibility-branch",
+      "intent": "manage_extension",
+      "source_path": "Subscription Inquiry.subflows.Manage Extension.actions[2..4]",
+      "candidate_type": "explicit_conditional_branch_and_order",
+      "source_summary": "Membership level and lateness determine eligibility. Eligible members follow Update Account; the ineligible escalation branch asks for a phone number, records it with Enter Details, then references Notify Internal Team.",
+      "candidate_actions": ["update-account", "enter-details", "notify-team"],
+      "target_scope": "mixed_direct_menu_and_cross_menu_reference",
+      "ordering_claim": "The guide states order within each branch, but does not say that manager notification must succeed before the flow closes.",
+      "open_questions": ["Which source supplies the verified membership level and lateness?", "What happens if manager notification fails?", "Is the eligible Update Account action reversible or safe to retry?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "promo_code_invalid-oracle-yes-skip-membership",
+      "intent": "promo_code_invalid",
+      "source_path": "Purchase Dispute.subflows.Promo Code Invalid.actions[2].subtext[3]",
+      "candidate_type": "conditional_skip_to_action",
+      "source_summary": "When the Oracle says the customer is right, the guide says to skip the membership check and go to Promo Code.",
+      "candidate_actions": ["ask-the-oracle", "promo-code"],
+      "target_scope": "direct_menu",
+      "ordering_claim": "The guide explicitly skips the membership branch for Oracle Yes.",
+      "open_questions": ["What exact Oracle result values and freshness rules apply?", "What happens if the generated code action fails?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "promo_code_invalid-oracle-no-membership-branch",
+      "intent": "promo_code_invalid",
+      "source_path": "Purchase Dispute.subflows.Promo Code Invalid.actions[3]",
+      "candidate_type": "conditional_branch_with_communication_outcome",
+      "source_summary": "When the Oracle says No, the guide asks for membership level. Gold, Silver, and Bronze lead to Promo Code; Guest leads to an apology and no remedy.",
+      "candidate_actions": ["membership", "promo-code"],
+      "target_scope": "direct_menu_plus_communication_branch",
+      "ordering_claim": "The membership check precedes the branch; the Guest communication is not an explicit end_conversation action label.",
+      "open_questions": ["How is membership level verified?", "Does the Guest branch require an explicit close or human handoff?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "status_credit_missing-oracle-branch",
+      "intent": "status_credit_missing",
+      "source_path": "Manage Account.subflows.Status Credit Missing.actions[2..4]",
+      "candidate_type": "conditional_action_or_communication_branch",
+      "source_summary": "Oracle Yes leads to Promo Code; Oracle No leads to customer-interface guidance and says the conversation may end.",
+      "candidate_actions": ["ask-the-oracle", "promo-code"],
+      "target_scope": "direct_menu_plus_communication_branch",
+      "ordering_claim": "The no-credit branch is communication guidance, not a referenced Log Out/In action button.",
+      "open_questions": ["What evidence confirms credit status?", "Is customer-interface guidance sufficient for closure or is human handoff needed?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "reset_2fa-credential-fallback-and-send-link",
+      "intent": "reset_2fa",
+      "source_path": "Account Access.subflows.Reset Two-Factor Auth.actions[1..2]",
+      "candidate_type": "credential_fallback_then_actions",
+      "source_summary": "If email is unavailable, the guide offers PIN or a security answer for Enter Details, then references sending a link.",
+      "candidate_actions": ["enter-details", "send-link"],
+      "target_scope": "direct_menu",
+      "ordering_claim": "The guide puts credential collection before Send Link; it does not report external email delivery outcome or retry limits.",
+      "open_questions": ["Which credential alternatives are acceptable under the applicable policy?", "How is delivery confirmed and a failed send recovered?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "recover_username-cross_flow-context",
+      "intent": "recover_username",
+      "source_path": "Account Access.subflows.Recover Username.actions[2].subtext[2]",
+      "candidate_type": "cross_flow_context_reference",
+      "source_summary": "The guide says this flow may occur as part of Validate Purchase or another external flow and instructs the agent to continue in that context.",
+      "candidate_actions": ["validate-purchase"],
+      "target_scope": "cross_flow_reference_not_in_direct_menu",
+      "ordering_claim": "This is contextual guidance; it does not establish a predecessor/successor edge or an unconditional action recommendation.",
+      "open_questions": ["How is the active parent flow represented?", "Which completion event returns control to the parent flow?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    },
+    {
+      "edge_id": "status_credit_missing-no_resolution-close_wording",
+      "intent": "status_credit_missing",
+      "source_path": "Manage Account.subflows.Status Credit Missing.instructions[1]",
+      "candidate_type": "closure_wording_without_explicit_action_label",
+      "source_summary": "The instruction says to apologize and end the conversation if nothing works.",
+      "candidate_actions": [],
+      "target_scope": "instruction_text_no_action_button",
+      "ordering_claim": "No explicit end_conversation action button appears in this instruction; the pinned CDS processor derives terminal rows separately.",
+      "open_questions": ["What operational condition counts as no resolution?", "Is closure agent-controlled, system-controlled, or a handoff?"],
+      "review": {
+        "status": "pending_business_review",
+        "approved_by": null,
+        "policy_version": null,
+        "runtime_precondition": null,
+        "success_transition": null,
+        "failure_transition": null,
+        "retry_policy": "not_adjudicated",
+        "idempotency": "not_adjudicated",
+        "terminal_or_handoff": "not_adjudicated",
+        "executable": false
+      }
+    }
+  ]
+}

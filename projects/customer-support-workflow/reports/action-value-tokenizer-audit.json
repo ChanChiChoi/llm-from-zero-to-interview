@@ -1,0 +1,725 @@
+{
+  "dataset_audit_sha256": "625efa24a4a16bc704c509ed71de5bd10a0444ec1184da88670a8a3e969155f7",
+  "ontology_sha256": "2e1c1d763518ba084ada7f7bc8b54f0b489c81da3b170875cf9340891e06524c",
+  "raw_dataset_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "scope": "Aggregate train/dev/test value-mapper replay only; no dialogue text, target value, scenario value, or sample-level token sequence is written. The test counts are descriptive audit results; prior project work has already inspected test for fixed structural diagnostics, and no model or threshold is selected here.",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_mapper_semantics": "Replays the pinned CDS value_to_id behavior: tokenize action and prior context; preserve first occurrence while deduplicating tokens; retain only token strings longer than two characters; keep the final 100-(action_tokens+3) context tokens; select the first enumerable or entity-marker mapping in ontology field order.",
+  "splits": {
+    "dev": {
+      "action_rows_with_value_fields": 2523,
+      "action_rows_without_value_fields": 1161,
+      "action_token_length_made_context_limit_nonpositive": 0,
+      "all_cds_feature_rows_including_agent_and_terminal_rows": 15512,
+      "by_action": {
+        "ask-the-oracle": {
+          "action_rows_without_value_fields": 185,
+          "raw_action_events": 185
+        },
+        "enter-details": {
+          "action_rows_with_value_fields": 213,
+          "cds_feature_rows": 213,
+          "mapping_route_context_copy": 149,
+          "mapping_route_enumerable": 31,
+          "mapping_route_unmapped": 33,
+          "raw_action_events": 213,
+          "source_value_slot_candidates": 213,
+          "value_label_minus_one_for_candidate_slot": 33,
+          "value_label_nonnegative": 180
+        },
+        "instructions": {
+          "action_rows_without_value_fields": 37,
+          "raw_action_events": 37
+        },
+        "log-out-in": {
+          "action_rows_without_value_fields": 95,
+          "raw_action_events": 95
+        },
+        "make-password": {
+          "action_rows_without_value_fields": 35,
+          "raw_action_events": 35
+        },
+        "make-purchase": {
+          "action_rows_with_value_fields": 59,
+          "cds_feature_rows": 59,
+          "mapping_route_enumerable": 47,
+          "mapping_route_unmapped": 12,
+          "raw_action_events": 59,
+          "source_value_slot_candidates": 59,
+          "value_label_minus_one_for_candidate_slot": 12,
+          "value_label_nonnegative": 47
+        },
+        "membership": {
+          "action_rows_with_value_fields": 141,
+          "cds_feature_rows": 141,
+          "mapping_route_enumerable": 141,
+          "raw_action_events": 141,
+          "source_value_slot_candidates": 141,
+          "value_label_nonnegative": 141
+        },
+        "notify-team": {
+          "action_rows_with_value_fields": 55,
+          "cds_feature_rows": 55,
+          "mapping_route_enumerable": 53,
+          "mapping_route_unmapped": 2,
+          "raw_action_events": 55,
+          "source_value_slot_candidates": 55,
+          "value_label_minus_one_for_candidate_slot": 2,
+          "value_label_nonnegative": 53
+        },
+        "offer-refund": {
+          "action_rows_with_value_fields": 90,
+          "cds_feature_rows": 90,
+          "mapping_route_context_copy": 51,
+          "mapping_route_unmapped": 39,
+          "raw_action_events": 90,
+          "source_value_slot_candidates": 90,
+          "value_label_minus_one_for_candidate_slot": 39,
+          "value_label_nonnegative": 51
+        },
+        "promo-code": {
+          "action_rows_without_value_fields": 64,
+          "raw_action_events": 64
+        },
+        "pull-up-account": {
+          "action_rows_with_value_fields": 708,
+          "cds_feature_rows": 708,
+          "mapping_route_context_copy": 21,
+          "mapping_route_enumerable": 676,
+          "mapping_route_unmapped": 11,
+          "raw_action_events": 708,
+          "source_value_slot_candidates": 708,
+          "value_label_minus_one_for_candidate_slot": 11,
+          "value_label_nonnegative": 697
+        },
+        "record-reason": {
+          "action_rows_with_value_fields": 166,
+          "cds_feature_rows": 166,
+          "mapping_route_context_copy": 16,
+          "mapping_route_enumerable": 106,
+          "mapping_route_unmapped": 44,
+          "raw_action_events": 166,
+          "source_value_slot_candidates": 166,
+          "value_label_minus_one_for_candidate_slot": 44,
+          "value_label_nonnegative": 122
+        },
+        "search-boots": {
+          "action_rows_without_value_fields": 30,
+          "raw_action_events": 30
+        },
+        "search-faq": {
+          "action_rows_without_value_fields": 235,
+          "raw_action_events": 235
+        },
+        "search-jacket": {
+          "action_rows_without_value_fields": 30,
+          "raw_action_events": 30
+        },
+        "search-jeans": {
+          "action_rows_without_value_fields": 22,
+          "raw_action_events": 22
+        },
+        "search-membership": {
+          "action_rows_without_value_fields": 53,
+          "raw_action_events": 53
+        },
+        "search-policy": {
+          "action_rows_without_value_fields": 37,
+          "raw_action_events": 37
+        },
+        "search-pricing": {
+          "action_rows_without_value_fields": 49,
+          "raw_action_events": 49
+        },
+        "search-shirt": {
+          "action_rows_without_value_fields": 32,
+          "raw_action_events": 32
+        },
+        "search-timing": {
+          "action_rows_without_value_fields": 36,
+          "raw_action_events": 36
+        },
+        "select-faq": {
+          "action_rows_with_value_fields": 151,
+          "cds_feature_rows": 151,
+          "mapping_route_enumerable": 151,
+          "raw_action_events": 151,
+          "source_value_slot_candidates": 151,
+          "value_label_nonnegative": 151
+        },
+        "send-link": {
+          "action_rows_without_value_fields": 85,
+          "raw_action_events": 85
+        },
+        "shipping-status": {
+          "action_rows_with_value_fields": 108,
+          "cds_feature_rows": 108,
+          "mapping_route_enumerable": 97,
+          "mapping_route_unmapped": 11,
+          "raw_action_events": 108,
+          "source_value_slot_candidates": 108,
+          "value_label_minus_one_for_candidate_slot": 11,
+          "value_label_nonnegative": 97
+        },
+        "subscription-status": {
+          "action_rows_without_value_fields": 68,
+          "raw_action_events": 68
+        },
+        "try-again": {
+          "action_rows_without_value_fields": 68,
+          "raw_action_events": 68
+        },
+        "update-account": {
+          "action_rows_with_value_fields": 72,
+          "cds_feature_rows": 72,
+          "mapping_route_context_copy": 16,
+          "mapping_route_enumerable": 53,
+          "mapping_route_unmapped": 3,
+          "raw_action_events": 72,
+          "source_value_slot_candidates": 72,
+          "value_label_minus_one_for_candidate_slot": 3,
+          "value_label_nonnegative": 69
+        },
+        "update-order": {
+          "action_rows_with_value_fields": 148,
+          "cds_feature_rows": 148,
+          "mapping_route_context_copy": 5,
+          "mapping_route_enumerable": 117,
+          "mapping_route_unmapped": 26,
+          "raw_action_events": 148,
+          "source_value_slot_candidates": 148,
+          "value_label_minus_one_for_candidate_slot": 26,
+          "value_label_nonnegative": 122
+        },
+        "validate-purchase": {
+          "action_rows_with_value_fields": 229,
+          "cds_feature_rows": 687,
+          "mapping_route_context_copy": 675,
+          "mapping_route_unmapped": 12,
+          "raw_action_events": 229,
+          "source_value_slot_candidates": 687,
+          "value_label_minus_one_for_candidate_slot": 12,
+          "value_label_nonnegative": 675
+        },
+        "verify-identity": {
+          "action_rows_with_value_fields": 383,
+          "cds_feature_rows": 1149,
+          "mapping_route_context_copy": 758,
+          "mapping_route_enumerable": 338,
+          "mapping_route_unmapped": 53,
+          "raw_action_events": 383,
+          "source_value_slot_candidates": 1149,
+          "value_label_minus_one_for_candidate_slot": 53,
+          "value_label_nonnegative": 1096
+        }
+      },
+      "candidate_slot_mapping_routes": {
+        "context_copy": 1691,
+        "enumerable": 1810,
+        "unmapped": 246
+      },
+      "candidate_slots_excluded_from_value_evaluator": 246,
+      "cds_rows_with_value_label_minus_one_or_not_applicable": 12011,
+      "comparison_with_prior_static_value_triage": {
+        "exact_nonnegative_labels_minus_static_any_path": 0,
+        "static_candidates_with_any_mapping_path": 3501,
+        "static_triage_scope": "case-insensitive raw text/ontology membership only; it does not apply BERT token filtering, deduplication, or context truncation"
+      },
+      "conversations": 1004,
+      "denominator_definition": "The exact count of emitted CDS value labels >= 0; the pinned evaluator uses the same predicate for Value_Accuracy, and CrossEntropyLoss(ignore_index=-1) excludes -1 targets.",
+      "independent_source_derived_count_checks": {
+        "candidate_slots_match_static_audit": true,
+        "expanded_cds_rows_match_static_audit": true
+      },
+      "raw_action_events": 3684,
+      "source_value_slot_candidates": 3747,
+      "terminal_derived_rows": 1004,
+      "validity_boundary": "A nonnegative label means the pinned mapper assigned an enumerable class or a context-copy token position. It does not establish that the chosen value is semantically correct or policy-approved.",
+      "value_evaluator_denominator": 3501,
+      "value_label_nonnegative": 3501
+    },
+    "test": {
+      "action_rows_with_value_fields": 2532,
+      "action_rows_without_value_fields": 1076,
+      "action_token_length_made_context_limit_nonpositive": 0,
+      "all_cds_feature_rows_including_agent_and_terminal_rows": 15368,
+      "by_action": {
+        "ask-the-oracle": {
+          "action_rows_without_value_fields": 171,
+          "raw_action_events": 171
+        },
+        "enter-details": {
+          "action_rows_with_value_fields": 211,
+          "cds_feature_rows": 211,
+          "mapping_route_context_copy": 150,
+          "mapping_route_enumerable": 28,
+          "mapping_route_unmapped": 33,
+          "raw_action_events": 211,
+          "source_value_slot_candidates": 211,
+          "value_label_minus_one_for_candidate_slot": 33,
+          "value_label_nonnegative": 178
+        },
+        "instructions": {
+          "action_rows_without_value_fields": 49,
+          "raw_action_events": 49
+        },
+        "log-out-in": {
+          "action_rows_without_value_fields": 92,
+          "raw_action_events": 92
+        },
+        "make-password": {
+          "action_rows_without_value_fields": 42,
+          "raw_action_events": 42
+        },
+        "make-purchase": {
+          "action_rows_with_value_fields": 59,
+          "cds_feature_rows": 59,
+          "mapping_route_enumerable": 51,
+          "mapping_route_unmapped": 8,
+          "raw_action_events": 59,
+          "source_value_slot_candidates": 59,
+          "value_label_minus_one_for_candidate_slot": 8,
+          "value_label_nonnegative": 51
+        },
+        "membership": {
+          "action_rows_with_value_fields": 136,
+          "cds_feature_rows": 136,
+          "mapping_route_enumerable": 134,
+          "mapping_route_unmapped": 2,
+          "raw_action_events": 136,
+          "source_value_slot_candidates": 136,
+          "value_label_minus_one_for_candidate_slot": 2,
+          "value_label_nonnegative": 134
+        },
+        "notify-team": {
+          "action_rows_with_value_fields": 75,
+          "cds_feature_rows": 75,
+          "mapping_route_enumerable": 70,
+          "mapping_route_unmapped": 5,
+          "raw_action_events": 75,
+          "source_value_slot_candidates": 75,
+          "value_label_minus_one_for_candidate_slot": 5,
+          "value_label_nonnegative": 70
+        },
+        "offer-refund": {
+          "action_rows_with_value_fields": 73,
+          "cds_feature_rows": 73,
+          "mapping_route_context_copy": 43,
+          "mapping_route_unmapped": 30,
+          "raw_action_events": 73,
+          "source_value_slot_candidates": 73,
+          "value_label_minus_one_for_candidate_slot": 30,
+          "value_label_nonnegative": 43
+        },
+        "promo-code": {
+          "action_rows_without_value_fields": 53,
+          "raw_action_events": 53
+        },
+        "pull-up-account": {
+          "action_rows_with_value_fields": 709,
+          "cds_feature_rows": 709,
+          "mapping_route_context_copy": 14,
+          "mapping_route_enumerable": 685,
+          "mapping_route_unmapped": 10,
+          "raw_action_events": 709,
+          "source_value_slot_candidates": 709,
+          "value_label_minus_one_for_candidate_slot": 10,
+          "value_label_nonnegative": 699
+        },
+        "record-reason": {
+          "action_rows_with_value_fields": 172,
+          "cds_feature_rows": 172,
+          "mapping_route_context_copy": 12,
+          "mapping_route_enumerable": 121,
+          "mapping_route_unmapped": 39,
+          "raw_action_events": 172,
+          "source_value_slot_candidates": 172,
+          "value_label_minus_one_for_candidate_slot": 39,
+          "value_label_nonnegative": 133
+        },
+        "search-boots": {
+          "action_rows_without_value_fields": 25,
+          "raw_action_events": 25
+        },
+        "search-faq": {
+          "action_rows_without_value_fields": 242,
+          "raw_action_events": 242
+        },
+        "search-jacket": {
+          "action_rows_without_value_fields": 27,
+          "raw_action_events": 27
+        },
+        "search-jeans": {
+          "action_rows_without_value_fields": 26,
+          "raw_action_events": 26
+        },
+        "search-membership": {
+          "action_rows_without_value_fields": 35,
+          "raw_action_events": 35
+        },
+        "search-policy": {
+          "action_rows_without_value_fields": 44,
+          "raw_action_events": 44
+        },
+        "search-pricing": {
+          "action_rows_without_value_fields": 36,
+          "raw_action_events": 36
+        },
+        "search-shirt": {
+          "action_rows_without_value_fields": 34,
+          "raw_action_events": 34
+        },
+        "search-timing": {
+          "action_rows_without_value_fields": 30,
+          "raw_action_events": 30
+        },
+        "select-faq": {
+          "action_rows_with_value_fields": 171,
+          "cds_feature_rows": 171,
+          "mapping_route_enumerable": 171,
+          "raw_action_events": 171,
+          "source_value_slot_candidates": 171,
+          "value_label_nonnegative": 171
+        },
+        "send-link": {
+          "action_rows_without_value_fields": 57,
+          "raw_action_events": 57
+        },
+        "shipping-status": {
+          "action_rows_with_value_fields": 86,
+          "cds_feature_rows": 86,
+          "mapping_route_enumerable": 78,
+          "mapping_route_unmapped": 8,
+          "raw_action_events": 86,
+          "source_value_slot_candidates": 86,
+          "value_label_minus_one_for_candidate_slot": 8,
+          "value_label_nonnegative": 78
+        },
+        "subscription-status": {
+          "action_rows_without_value_fields": 53,
+          "raw_action_events": 53
+        },
+        "try-again": {
+          "action_rows_without_value_fields": 60,
+          "raw_action_events": 60
+        },
+        "update-account": {
+          "action_rows_with_value_fields": 92,
+          "cds_feature_rows": 92,
+          "mapping_route_context_copy": 17,
+          "mapping_route_enumerable": 67,
+          "mapping_route_unmapped": 8,
+          "raw_action_events": 92,
+          "source_value_slot_candidates": 92,
+          "value_label_minus_one_for_candidate_slot": 8,
+          "value_label_nonnegative": 84
+        },
+        "update-order": {
+          "action_rows_with_value_fields": 142,
+          "cds_feature_rows": 142,
+          "mapping_route_context_copy": 7,
+          "mapping_route_enumerable": 107,
+          "mapping_route_unmapped": 28,
+          "raw_action_events": 142,
+          "source_value_slot_candidates": 142,
+          "value_label_minus_one_for_candidate_slot": 28,
+          "value_label_nonnegative": 114
+        },
+        "validate-purchase": {
+          "action_rows_with_value_fields": 233,
+          "cds_feature_rows": 699,
+          "mapping_route_context_copy": 672,
+          "mapping_route_unmapped": 27,
+          "raw_action_events": 233,
+          "source_value_slot_candidates": 699,
+          "value_label_minus_one_for_candidate_slot": 27,
+          "value_label_nonnegative": 672
+        },
+        "verify-identity": {
+          "action_rows_with_value_fields": 373,
+          "cds_feature_rows": 1119,
+          "mapping_route_context_copy": 727,
+          "mapping_route_enumerable": 334,
+          "mapping_route_unmapped": 58,
+          "raw_action_events": 373,
+          "source_value_slot_candidates": 1119,
+          "value_label_minus_one_for_candidate_slot": 58,
+          "value_label_nonnegative": 1061
+        }
+      },
+      "candidate_slot_mapping_routes": {
+        "context_copy": 1642,
+        "enumerable": 1846,
+        "unmapped": 256
+      },
+      "candidate_slots_excluded_from_value_evaluator": 256,
+      "cds_rows_with_value_label_minus_one_or_not_applicable": 11880,
+      "comparison_with_prior_static_value_triage": {
+        "exact_nonnegative_labels_minus_static_any_path": 0,
+        "static_candidates_with_any_mapping_path": 3488,
+        "static_triage_scope": "case-insensitive raw text/ontology membership only; it does not apply BERT token filtering, deduplication, or context truncation"
+      },
+      "conversations": 1004,
+      "denominator_definition": "The exact count of emitted CDS value labels >= 0; the pinned evaluator uses the same predicate for Value_Accuracy, and CrossEntropyLoss(ignore_index=-1) excludes -1 targets.",
+      "independent_source_derived_count_checks": {
+        "candidate_slots_match_static_audit": true,
+        "expanded_cds_rows_match_static_audit": true
+      },
+      "raw_action_events": 3608,
+      "source_value_slot_candidates": 3744,
+      "terminal_derived_rows": 1004,
+      "validity_boundary": "A nonnegative label means the pinned mapper assigned an enumerable class or a context-copy token position. It does not establish that the chosen value is semantically correct or policy-approved.",
+      "value_evaluator_denominator": 3488,
+      "value_label_nonnegative": 3488
+    },
+    "train": {
+      "action_rows_with_value_fields": 20100,
+      "action_rows_without_value_fields": 9090,
+      "action_token_length_made_context_limit_nonpositive": 0,
+      "all_cds_feature_rows_including_agent_and_terminal_rows": 122969,
+      "by_action": {
+        "ask-the-oracle": {
+          "action_rows_without_value_fields": 1392,
+          "raw_action_events": 1392
+        },
+        "enter-details": {
+          "action_rows_with_value_fields": 1671,
+          "cds_feature_rows": 1671,
+          "mapping_route_context_copy": 1189,
+          "mapping_route_enumerable": 244,
+          "mapping_route_unmapped": 238,
+          "raw_action_events": 1671,
+          "source_value_slot_candidates": 1671,
+          "value_label_minus_one_for_candidate_slot": 238,
+          "value_label_nonnegative": 1433
+        },
+        "instructions": {
+          "action_rows_without_value_fields": 313,
+          "raw_action_events": 313
+        },
+        "log-out-in": {
+          "action_rows_without_value_fields": 712,
+          "raw_action_events": 712
+        },
+        "make-password": {
+          "action_rows_without_value_fields": 285,
+          "raw_action_events": 285
+        },
+        "make-purchase": {
+          "action_rows_with_value_fields": 365,
+          "cds_feature_rows": 365,
+          "mapping_route_enumerable": 276,
+          "mapping_route_unmapped": 89,
+          "raw_action_events": 365,
+          "source_value_slot_candidates": 365,
+          "value_label_minus_one_for_candidate_slot": 89,
+          "value_label_nonnegative": 276
+        },
+        "membership": {
+          "action_rows_with_value_fields": 1157,
+          "cds_feature_rows": 1157,
+          "mapping_route_enumerable": 1142,
+          "mapping_route_unmapped": 15,
+          "raw_action_events": 1157,
+          "source_value_slot_candidates": 1157,
+          "value_label_minus_one_for_candidate_slot": 15,
+          "value_label_nonnegative": 1142
+        },
+        "notify-team": {
+          "action_rows_with_value_fields": 454,
+          "cds_feature_rows": 454,
+          "mapping_route_enumerable": 409,
+          "mapping_route_unmapped": 45,
+          "raw_action_events": 454,
+          "source_value_slot_candidates": 454,
+          "value_label_minus_one_for_candidate_slot": 45,
+          "value_label_nonnegative": 409
+        },
+        "offer-refund": {
+          "action_rows_with_value_fields": 663,
+          "cds_feature_rows": 663,
+          "mapping_route_context_copy": 414,
+          "mapping_route_unmapped": 249,
+          "raw_action_events": 663,
+          "source_value_slot_candidates": 663,
+          "value_label_minus_one_for_candidate_slot": 249,
+          "value_label_nonnegative": 414
+        },
+        "promo-code": {
+          "action_rows_without_value_fields": 464,
+          "raw_action_events": 464
+        },
+        "pull-up-account": {
+          "action_rows_with_value_fields": 5653,
+          "cds_feature_rows": 5653,
+          "mapping_route_context_copy": 147,
+          "mapping_route_enumerable": 5407,
+          "mapping_route_unmapped": 99,
+          "raw_action_events": 5653,
+          "source_value_slot_candidates": 5653,
+          "value_label_minus_one_for_candidate_slot": 99,
+          "value_label_nonnegative": 5554
+        },
+        "record-reason": {
+          "action_rows_with_value_fields": 1276,
+          "cds_feature_rows": 1276,
+          "mapping_route_context_copy": 114,
+          "mapping_route_enumerable": 852,
+          "mapping_route_unmapped": 310,
+          "raw_action_events": 1276,
+          "source_value_slot_candidates": 1276,
+          "value_label_minus_one_for_candidate_slot": 310,
+          "value_label_nonnegative": 966
+        },
+        "search-boots": {
+          "action_rows_without_value_fields": 257,
+          "raw_action_events": 257
+        },
+        "search-faq": {
+          "action_rows_without_value_fields": 1942,
+          "raw_action_events": 1942
+        },
+        "search-jacket": {
+          "action_rows_without_value_fields": 244,
+          "raw_action_events": 244
+        },
+        "search-jeans": {
+          "action_rows_without_value_fields": 255,
+          "raw_action_events": 255
+        },
+        "search-membership": {
+          "action_rows_without_value_fields": 383,
+          "raw_action_events": 383
+        },
+        "search-policy": {
+          "action_rows_without_value_fields": 311,
+          "raw_action_events": 311
+        },
+        "search-pricing": {
+          "action_rows_without_value_fields": 320,
+          "raw_action_events": 320
+        },
+        "search-shirt": {
+          "action_rows_without_value_fields": 216,
+          "raw_action_events": 216
+        },
+        "search-timing": {
+          "action_rows_without_value_fields": 271,
+          "raw_action_events": 271
+        },
+        "select-faq": {
+          "action_rows_with_value_fields": 1381,
+          "cds_feature_rows": 1381,
+          "mapping_route_enumerable": 1381,
+          "raw_action_events": 1381,
+          "source_value_slot_candidates": 1381,
+          "value_label_nonnegative": 1381
+        },
+        "send-link": {
+          "action_rows_without_value_fields": 621,
+          "raw_action_events": 621
+        },
+        "shipping-status": {
+          "action_rows_with_value_fields": 746,
+          "cds_feature_rows": 746,
+          "mapping_route_enumerable": 697,
+          "mapping_route_unmapped": 49,
+          "raw_action_events": 746,
+          "source_value_slot_candidates": 746,
+          "value_label_minus_one_for_candidate_slot": 49,
+          "value_label_nonnegative": 697
+        },
+        "subscription-status": {
+          "action_rows_without_value_fields": 513,
+          "raw_action_events": 513
+        },
+        "try-again": {
+          "action_rows_without_value_fields": 591,
+          "raw_action_events": 591
+        },
+        "update-account": {
+          "action_rows_with_value_fields": 566,
+          "cds_feature_rows": 566,
+          "mapping_route_context_copy": 120,
+          "mapping_route_enumerable": 407,
+          "mapping_route_unmapped": 39,
+          "raw_action_events": 566,
+          "source_value_slot_candidates": 566,
+          "value_label_minus_one_for_candidate_slot": 39,
+          "value_label_nonnegative": 527
+        },
+        "update-order": {
+          "action_rows_with_value_fields": 1288,
+          "cds_feature_rows": 1288,
+          "mapping_route_context_copy": 58,
+          "mapping_route_enumerable": 959,
+          "mapping_route_unmapped": 271,
+          "raw_action_events": 1288,
+          "source_value_slot_candidates": 1288,
+          "value_label_minus_one_for_candidate_slot": 271,
+          "value_label_nonnegative": 1017
+        },
+        "validate-purchase": {
+          "action_rows_with_value_fields": 1956,
+          "cds_feature_rows": 5868,
+          "mapping_route_context_copy": 5730,
+          "mapping_route_unmapped": 138,
+          "raw_action_events": 1956,
+          "source_value_slot_candidates": 5868,
+          "value_label_minus_one_for_candidate_slot": 138,
+          "value_label_nonnegative": 5730
+        },
+        "verify-identity": {
+          "action_rows_with_value_fields": 2924,
+          "cds_feature_rows": 8772,
+          "mapping_route_context_copy": 5710,
+          "mapping_route_enumerable": 2618,
+          "mapping_route_unmapped": 444,
+          "raw_action_events": 2924,
+          "source_value_slot_candidates": 8772,
+          "value_label_minus_one_for_candidate_slot": 444,
+          "value_label_nonnegative": 8328
+        }
+      },
+      "candidate_slot_mapping_routes": {
+        "context_copy": 13482,
+        "enumerable": 14392,
+        "unmapped": 1986
+      },
+      "candidate_slots_excluded_from_value_evaluator": 1986,
+      "cds_rows_with_value_label_minus_one_or_not_applicable": 95095,
+      "comparison_with_prior_static_value_triage": {
+        "exact_nonnegative_labels_minus_static_any_path": -18,
+        "static_candidates_with_any_mapping_path": 27892,
+        "static_triage_scope": "case-insensitive raw text/ontology membership only; it does not apply BERT token filtering, deduplication, or context truncation"
+      },
+      "conversations": 8034,
+      "denominator_definition": "The exact count of emitted CDS value labels >= 0; the pinned evaluator uses the same predicate for Value_Accuracy, and CrossEntropyLoss(ignore_index=-1) excludes -1 targets.",
+      "independent_source_derived_count_checks": {
+        "candidate_slots_match_static_audit": true,
+        "expanded_cds_rows_match_static_audit": true
+      },
+      "raw_action_events": 29190,
+      "source_value_slot_candidates": 29860,
+      "terminal_derived_rows": 8034,
+      "validity_boundary": "A nonnegative label means the pinned mapper assigned an enumerable class or a context-copy token position. It does not establish that the chosen value is semantically correct or policy-approved.",
+      "value_evaluator_denominator": 27874,
+      "value_label_nonnegative": 27874
+    }
+  },
+  "status": "exact_source_mapper_replay_with_pinned_bert_tokenizer",
+  "tokenizer": {
+    "class": "transformers.BertTokenizer",
+    "do_lower_case": true,
+    "new_tokens_added": 11,
+    "non_enumerable_entity_tokens_registered": 11,
+    "repo": "google-bert/bert-base-uncased",
+    "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+    "tokenizers": "0.21.4",
+    "transformers": "4.48.3",
+    "vocab_sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+    "vocab_size_after_added_entity_tokens": 30533,
+    "vocab_size_before_added_entity_tokens": 30522
+  },
+  "upstream_configuration_boundary": "The pinned ABCD CDS run.sh selects model_type=bert, while load_tokenizer calls BertTokenizer.from_pretrained('bert-base-uncased') without a model revision. This replay freezes the current Hugging Face tokenizer revision and library versions for this project; it does not claim to recover the exact tokenizer artifact used for the authors' original run."
+}

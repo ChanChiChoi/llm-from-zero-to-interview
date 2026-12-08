@@ -89,3 +89,23 @@
 - 删除将 HBM、PCIe、NVLink 和网络标称带宽直接拼成时间估算、但未说明单向/双向口径与争用的 toy 数字演示。
 - 区分容量不足与带宽受限；保留训练/推理对象的简要对照，不重复详细 KV cache 模型和第 5 章效率指标。
 - 将观察工具写成各自回答的问题与边界，禁止把拓扑图或利用率单指标当作瓶颈根因。
+
+## 2026-12-08 正文精修补充核验
+
+本轮围绕“多卡训练扩容后为什么没有按预期提速”重新核对数据路径、GPU P2P、拓扑工具和直连 I/O 能力，并加入可追踪的教学路径。案例未在集群上运行，不报告真实吞吐。
+
+1. **拓扑视图和 P2P 能力矩阵不是带宽测试。** [当前 nvidia-smi topology 文档](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)说明 `nvidia-smi topo -m` 可以展示 GPU/NIC 连接与 CPU/memory affinity；`nvidia-smi topo -p2p <capability>` 报告 PCIe (`p`) 或 NVLink (`n`) 等 P2P 能力。[NCCL 2.32.3 GPU troubleshooting](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/gpu_troubleshooting.html)确认 GPU 间可在拓扑和驱动允许时走 PCIe 或 NVLink，并说明 VM/container 配置等可能导致 P2P 失败或性能问题。
+2. **DCGM 需要区分拓扑、端口状态和实测。** [DCGM Topology and NVLink 文档](https://docs.nvidia.com/datacenter/dcgm/latest/learn/core-services/topology-and-links.html)明确指出拓扑只反映 DCGM 已知关系，不能预测应用性能、证明所有链路当前 active 或测量带宽；端口状态和主动诊断是单独的证据。
+3. **Nsight Systems GPU Metrics 依硬件而异。** 当前 [Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/UserGuide/index.html#gpu-metrics)列出 PCIe 与 NVLink 相关计数和带宽字段，并在指标表中注明支持的 GPU 型号。采集能力、权限和范围须按目标设备/工具版本核对；设备指标要关联到 workload 的时间线，不能直接归因具体进程。
+4. **host-device 优化有条件及资源代价。** 当前 [CUDA C++ Best Practices Guide 13.5](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/)支持减少来回复制和合并小传输；pinned memory 有助于较高 host-device 传输带宽，但属于稀缺主机资源；异步传输要求 pinned memory，重叠还依赖设备能力、stream 和依赖设置。
+5. **GPUDirect RDMA/GDS 依赖具体平台。** [GPUDirect RDMA overview](https://docs.nvidia.com/cuda/gpudirect-rdma/)说明它提供 GPU 与第三方 peer device 间的 PCIe DMA 路径，并受共享 PCIe root complex 等条件限制。[GPUDirect Storage overview](https://docs.nvidia.com/gpudirect-storage/)支持 storage-to-GPU DMA 路径说明；[O_DIRECT requirements](https://docs.nvidia.com/gpudirect-storage/o-direct-guide/gpudirect-storage-requirements.html)与[功能概览](https://docs.nvidia.com/gpudirect-storage/overview-guide/functional-overview.html)说明文件系统、驱动、对齐和配置会影响直达路径，条件不足时可使用经过 CPU bounce buffer 的兼容回退。不能据 API 可用推断每次 I/O 都 direct 或有收益。
+6. **微基准是定位路径的局部证据。** 当前 [NCCL 2.32 performance/tuning 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/performance_and_tuning.html)建议组合拓扑、P2P 检查和 `nvbandwidth` 测试 GPU 设备间通信；[NVIDIA GB200 NVL Multi-Node Tuning Guide: Benchmarking](https://docs.nvidia.com/multi-node-nvlink-systems/multi-node-tuning-guide/measuring-performance.html)说明 NVBandwidth 测量 host/GPU 与 GPU/GPU 传输，而 NCCL-tests 检查集合通信。它们都不能代表完整模型训练 workload。
+7. **NVLink/NVSwitch 的描述仍限定在 NVIDIA 产品。** [NVIDIA Fabric Manager User Guide](https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/)将 NVLink 描述为 GPU 间互联，并说明 NVSwitch 将多条 NVLink 连接组织为交换结构；具体系统 topology 和版本边界不作行业通用推论。
+8. **CPU/NUMA affinity 可能影响通信测量与任务时间。** 同一份 [NCCL performance and tuning 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/performance_and_tuning.html)指出错误的进程 CPU 与 memory placement 会严重影响性能，建议结合 `nvidia-smi topo -m` 和 `lscpu --extended=CPU,NODE,SOCKET,CORE` 检查 GPU、NIC、CPU 和 NUMA locality。rank 绑定需按部署和启动器配置核验，不据此推断某种 affinity 在所有平台上最优。
+
+### 正文结论边界
+
+- 按容量、带宽、延迟和有效吞吐分别作定义；有效吞吐以同一测量边界的实际 payload 与耗时计算，说明方向、数据大小、并发、同步和重叠条件。
+- 使用训练 step 的输入数据、主机/设备内存、GPU P2P、checkpoint 路径作为主支架，并以 prefill/decode 做负载对照。
+- 诊断流程结合 workload 时间线、topology/P2P、链路状态和指标、路径 microbenchmark，再在原 workload 上复测。
+- 本轮未使用任何真实 GPU 集群，没有运行 benchmark，没有提供链路或任务速度数据，也没有给通用的 direct I/O 配置建议。

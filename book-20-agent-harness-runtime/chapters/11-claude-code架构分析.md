@@ -1,10 +1,10 @@
 # 第十一章：Claude Code 架构分析
 
-## 0. 本讲范围与证据等级
+## 0. 本章范围与证据等级
 
-Claude Code 的公开资料可以帮助我们分析一个真实的 AI 编码代理（coding agent）产品，但公开产品行为不能直接还原闭源内部实现。本章以 Anthropic 官方文档截至 2026-11-18 的描述为证据，沿一项明确标记为教学构造的登录测试修复任务，练习怎样区分产品合同、可观察行为、系统设计推断和未知细节。
+本章沿用一个教学构造的登录测试修复任务，用 Anthropic 官方公开文档分析 Claude Code 的产品行为。资料核对截至 2026-12-07。公开产品行为不能直接还原闭源内部实现；本章重点练习区分官方说明、单次观察、系统设计推断和未知细节。
 
-本讲里的“可观察行为”指使用者可以在具体版本、配置和执行环境中亲自检查的界面、工具回执、文件变化或运行记录。本章不声称执行过 Claude Code；合成任务中的测试输出和文件状态只用于讲清审计方法。
+这里的“可观察行为”指使用者在固定版本、配置和执行环境中能查看到的界面、工具回执、文件差异或运行记录。本章没有实际启动 Claude Code；合成任务中的测试输出和文件状态只用来讲清审计方法。
 
 | 证据等级 | 可以怎样写 | 不能据此推出什么 |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Claude Code 的公开资料可以帮助我们分析一个真实的 AI 编码代�
 
 ## 11.1 本章要回答的问题
 
-读者已经在前十章学习了代理运行框架（Harness）、运行时（Runtime）、编码代理工作流、工具、文件编辑、终端执行、上下文、权限、运行轨迹（Trace）和评估框架（Evaluation Harness）。本章不再重复讲一套通用架构，而是用 Claude Code 这个公开产品案例回答：
+前十章已经讲过搭建编码代理时常见的运行流程、工具、文件与命令执行、权限、运行记录和验收。本章不重讲通用部件，而用 Claude Code 这个公开产品案例回答：
 
 > 面对一个内部实现并未完全公开的编码代理，怎样用公开证据分析它的工作流和控制边界，又不把合理的系统设计推断误说成产品事实？
 
@@ -41,7 +41,7 @@ Claude Code 的公开资料可以帮助我们分析一个真实的 AI 编码代�
 
 ## 11.3 Claude Code 对外呈现的产品形态
 
-早期把 Claude Code 简称为“终端型编码代理”有助于理解它的起点，但已经不足以描述目前公开的产品形态。官方文档把它描述为可通过命令行界面（CLI）、Desktop、VS Code、JetBrains、Web、移动端和其他集成使用的编码代理产品。文档还区分代码实际运行的位置：本机、Anthropic 管理或组织自管的云环境，以及由浏览器控制但仍在本机运行的 Remote Control。界面不同，代码所在环境和配置合同也可能不同。[Platforms and integrations](https://code.claude.com/docs/en/platforms)；[How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works)
+如果只把 Claude Code 说成“终端里的编码代理”，会漏掉官方目前列出的其他产品入口和执行环境。它可以从命令行界面（CLI）、Desktop、VS Code、JetBrains、Web、移动端和 CI/CD 等入口使用；代码则可能运行在本机、Anthropic 管理的云虚拟机、组织自管环境，或由浏览器控制但仍保留在本机的 Remote Control 会话。入口决定用户怎样操作和查看结果，执行位置决定文件、进程、网络和凭据在哪里；这两件事要分开确认。[Platforms and integrations](https://code.claude.com/docs/en/platforms)；[How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works)
 
 | 维度 | 读者要查什么 | 为什么不能只看界面名称 |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ flowchart LR
 
 图里的权限检查与操作系统沙箱（OS sandbox）必须分开看：前者决定某项工具动作是否被允许或需要确认；后者在特定设置和平台上限制受保护的 shell 命令及其子进程。扩展、记录和其他工具不因此自动处于同一隔离范围。后文会逐项说明这些边界。
 
-## 11.6 交互控制面和模型工具调用不是一件事
+## 11.6 用户操作和模型工具调用要分开看
 
 在命令行界面中，用户输入的普通任务请求与产品控制命令承担不同职责。普通请求会进入代理工作循环；像 `/permissions`、`/sandbox`、`/resume` 这样的可见命令则用于调整、检查或恢复产品会话。文件读取、搜索、编辑和 `Bash` 等工具调用是模型在工作循环中使用的能力。把它们分开，才能判断一个操作是用户在管理产品，还是模型提议了任务动作。
 
@@ -131,9 +131,9 @@ flowchart LR
 
 ## 11.8 文件 checkpoint 只恢复一部分状态
 
-官方文档说明，本机工作时 Claude Code 会将会话消息、工具调用和结果保存为 `~/.claude/projects` 下的明文 JSON Lines（JSONL）transcript，并支持恢复、继续或分叉会话；检查点（checkpoint）会在启动新一轮的 prompt 前捕获文件状态，并记录产品文件编辑工具在当前会话中的文件变化。[How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works)；[Checkpointing](https://code.claude.com/docs/en/checkpointing)
+官方文档说明，本机工作时 Claude Code 会把消息、工具调用和结果写入 `~/.claude/projects/` 下的本地明文 JSONL（逐行保存 JSON 的文本文件），并支持继续或分叉会话。新会话使用新的上下文窗口；继续旧会话则会接着原来的 session ID 记录。产品也会为它通过文件编辑工具改过的文件保存检查点。[How Claude Code works](https://code.claude.com/docs/en/how-claude-code-works)；[Checkpointing](https://code.claude.com/docs/en/checkpointing)
 
-这两个机制不能合称为“完整快照”。例如，在教学任务里，模型用文件编辑工具修改了 `src/login.py`，随后在 shell 中运行测试。文件编辑可以被 checkpoint 机制追踪；测试进程可能已写日志、更新缓存或访问外部服务，这些副作用并不会因为恢复文件就自动撤销。文档也说明只由 `Bash` 改过的文件、外部手工修改及部分并行子 Agent 编辑不一定能通过当前会话 `rewind` 恢复。
+会话记录和文件检查点不能合称为“完整快照”。例如，Claude 用文件编辑工具修改了 `src/login.py`，随后运行 `pytest`。若测试命令只生成了新日志文件，`/rewind` 不会自动撤销这个仅由命令创建的文件；若命令改了 Claude 已经编辑过的文件，恢复时则可能连命令后来写入的改动也一起撤销。官方文档还指出，子代理在其他文件上的编辑通常不会被当前会话检查点捕获；恢复被 Claude 编辑过的文件时，用户或另一会话后来写入的内容也可能被覆盖。[Checkpointing](https://code.claude.com/docs/en/checkpointing)
 
 所以恢复一次 coding agent 任务时，要分别检查：
 
@@ -157,24 +157,26 @@ Claude Code 当前权限文档描述了 `allow`（允许）、`ask`（询问）�
 
 ### OS 沙箱只覆盖文档列明的执行路径
 
-截至本章核对日期，Claude Code 的沙箱文档说明：本机沙箱在启用且依赖可用时，通过操作系统边界限制 `Bash`、`PowerShell`、`Monitor` 命令及其子进程；默认关闭。文档同时列出内建文件与 Web 工具、MCP servers、hooks、plugin monitors、LSP servers 和辅助进程在沙箱之外运行。原生 Windows 下命令也不在此沙箱中运行；出错时还存在请求无沙箱重试的路径。[Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing)
+沿用登录修复任务：如果 Claude 提议运行 `pytest`，产品权限规则先决定这条命令是允许、询问还是拒绝；在本机已启用且受支持的沙箱中，`Bash`、`PowerShell`、`Monitor` 命令及其子进程才受操作系统边界限制。内建的 Read、Edit、Web 工具，MCP server、hook、插件监控和辅助进程不在这个 shell 沙箱里。官方文档还说明，子代理与父会话运行在同一进程并使用同一沙箱配置；它们有独立上下文或工具权限，不代表另有一层操作系统隔离。[Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing)；[Create custom subagents](https://code.claude.com/docs/en/sub-agents)
 
-这使审计问题变得具体：测试命令是不是受沙箱约束？文件编辑工具是否在同一边界内？MCP server 自己访问外部系统的权限是什么？hook 的脚本和凭据由谁控制？不能从“`Bash` sandbox 已开启”推出“所有 Agent 动作都被同一个 OS 边界包住”。
+沙箱有两个需要单独检查的退路：默认关闭；若当前平台不支持或启动依赖检查失败，默认会在无沙箱下继续运行；如果命令在沙箱里失败，Claude Code 还可能请求在无沙箱下重试。原生 Windows 命令也不在本机沙箱中运行。若要求本机 shell 命令在没有沙箱时就不执行，应设置 `sandbox.failIfUnavailable=true`、关闭 `sandbox.allowUnsandboxedCommands`，并确认没有把目标命令列入 `sandbox.excludedCommands`。官方说明，在 Anthropic 托管环境中会话仍可能启动，但受限 shell 命令会被拒绝。另外，用户在 `!` shell-mode 手动输入的命令默认也在沙箱外运行，除非启用 strict sandbox mode；沙箱进程还会继承 Claude Code 的环境变量，其中可能包含密钥。[Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing)
+
+因此要分别查：测试命令是否真的在沙箱里运行？文件编辑是否使用同一边界？MCP server、hook 和子代理各自在哪个进程或权限边界内？不能只看到“sandbox 已启用”就推断所有 Agent 动作都受到了同一隔离。
 
 ### 扩展增加能力，也引入新的执行者
 
 Claude Code 文档介绍了若干不同扩展点：
 
-- **钩子（Hooks）** 可以在会话或工具生命周期事件上触发命令、HTTP、Model Context Protocol（模型上下文协议，MCP）、prompt 或 agent hook handler。不同类型有不同输入、控制和执行语义；“配置了 hook”不代表它必然是确定性、失败关闭的安全控制。[Hooks reference](https://code.claude.com/docs/en/hooks)
+- **钩子（Hooks）** 可以在会话或工具生命周期事件上触发命令、HTTP、MCP 工具、模型判断或子代理检查。不同类型和事件有不同控制方式；官方文档说明，多数 hook 在失败或超时后仍会让原动作继续，只有配置了 `onFailure: "block"` 等明确阻断行为时才会挡住动作。需要依赖 hook 执行安全检查时，要核对失败处理并实际验证拦截结果。[Hooks reference](https://code.claude.com/docs/en/hooks)
 - **MCP** 让 Claude Code 连接外部工具、数据源和 API；要继续追查 server 身份、连接方式、认证和每个 tool 的授权。[Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp)
-- **子代理（subagent）** 使用独立上下文，并可配置各自的工具访问和权限。它们适合隔离子任务信息，但也需要追踪委派目标、实际写入和返回结果。[Create custom subagents](https://code.claude.com/docs/en/sub-agents)
+- **子代理（subagent）** 使用独立上下文，并可配置各自的工具访问和权限。它们适合把子任务的信息分开；官方同时说明子代理仍与父会话共用进程和沙箱，所以这种上下文分开不等于操作系统隔离。还要追踪委派目标、实际写入和返回结果。[Create custom subagents](https://code.claude.com/docs/en/sub-agents)；[Configure the sandboxed Bash tool](https://code.claude.com/docs/en/sandboxing)
 - **技能（skill）** 提供可复用工作流和相关指令；**插件（plugin）** 可以把 skills、agents、hooks、MCP servers 等组件打包成一个安装单元。[Extend Claude with skills](https://code.claude.com/docs/en/skills)；[Plugins overview](https://code.claude.com/docs/en/plugins)
 
-这些功能是公开的产品扩展合同，不是一个统一的“插件权限”。审计时要为每类扩展分别记来源、加载范围、执行位置、可访问资源、权限来源、失败行为和 trace 证据；尤其不能假定扩展进程自动继承 shell sandbox。
+这些功能是公开的产品扩展合同，不是一个统一的“插件权限”。审计时要为每类扩展分别记来源、加载范围、执行位置、可访问资源、权限来源、失败行为和运行记录。记住文档明确说明的例外：子代理共享父会话的 shell 沙箱；MCP server、hook、插件监控等则可能在该边界之外运行。
 
 ## 11.10 观察产品运行和评估任务结果
 
-产品运行留下的记录有不同用途。Claude Code 的本地 transcript 保存会话消息和工具交互；组织也可以配置 OpenTelemetry（OTel，可观测性框架与工具集）导出 metrics（指标）、events/logs（事件/日志）和可选 traces（轨迹）。OpenTelemetry 用于生成、收集和导出遥测数据，本身不是存储或可视化后端。[What is OpenTelemetry?](https://opentelemetry.io/docs/what-is-opentelemetry/) 监控文档把分布式 traces 标为 beta，并说明部分工具路径、命令或内容字段需要显式配置才会导出。因而“有遥测（telemetry）”不等于“有完整可重放轨迹”；导出内容也需要按敏感数据和保留策略审查。[Monitoring](https://code.claude.com/docs/en/monitoring-usage)
+产品运行留下的记录有不同用途。Claude Code 可写本地会话 transcript；组织也可以配置 OpenTelemetry（OTel，可观测性工具集）导出指标、事件/日志和分布式轨迹。OpenTelemetry 负责生成、收集和导出遥测数据，本身不是存储或可视化后端。[What is OpenTelemetry?](https://opentelemetry.io/docs/what-is-opentelemetry/) 核对日的监控文档把分布式轨迹标为 beta，且默认关闭。启用后，用户输入、工具参数和工具内容默认会被隐藏；只有再设置相应开关才会导出这些内容。因此，能导出监控数据不代表能完整重放一次运行；内容字段也要按敏感数据和保留策略审查。[Monitoring](https://code.claude.com/docs/en/monitoring-usage)
 
 审阅一项运行时，至少分开找这些证据：
 
@@ -227,6 +229,10 @@ Claude Code 文档介绍了若干不同扩展点：
 5. **未知项**：明确不推断未公开的 planner、内部模块、完整 prompt 或路由策略；对权限模式、沙箱和环境差异按版本与配置限定。
 
 面试官若追问“测试通过是不是代表任务完成”，回答应回到验收条件：测试回执支持它实际覆盖的行为；还需要检查改动范围和题目要求，并对没有测试覆盖的条件保留未知。若追问“打开 sandbox 后是否所有操作都安全”，应明确当前文档描述的本机 sandbox 作用在特定 shell 路径，其他工具和扩展要另查。
+
+可以用下面这段话作面试回答，再根据追问展开：
+
+> 我会先说清分析的是哪个 Claude Code 入口、版本和执行环境。官方公开的工作循环是收集上下文、采取行动、验证结果。拿这个登录修复任务来说，我会追踪它读取了哪些相关文件、提出了什么修改、`pytest` 命令是否经过权限确认、命令实际在哪个环境执行，最后查看文件差异和测试回执。这里有几个不能混为一谈的边界：本机 shell 沙箱默认关闭，只覆盖 shell 命令及子进程；文件工具、MCP 和 hook 要分别核对；会话 checkpoint 也不等于回滚数据库等外部副作用。我会把官方文档说明、某次运行的观察、自己的职责模型和未公开的内部细节分开写。这样既能解释产品行为，也不会把推测说成源码事实。
 
 ## 11.14 练习
 

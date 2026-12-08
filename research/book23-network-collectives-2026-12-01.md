@@ -71,3 +71,59 @@
 - 将 RDMA 与 GPUDirect RDMA 分开说明，保留 CPU 控制和 GPU 内存同步约束。
 - 以当前 NCCL 语义与版本文档解释集合操作和算法选择；删去固定 Ring/Tree 性能判词和任意算法切换阈值。
 - 用应用关键路径、rank 偏斜、collective 基准、NIC/fabric 计数器组成诊断流程；不生成伪造阈值和虚构性能数据。
+
+## 2026-12-08 正文精修补充核验
+
+- 核验日期：2026-12-08
+- 核验目标：补充当前 NCCL collective/诊断行为、RoCE 配置与版本边界、云上 EFA 部署实践及训练框架中的通信映射。厂商和云服务资料只支持对应版本与产品主张。
+
+### NCCL 2.32.3 当前 collective、算法与诊断
+
+- Collective Operations：<https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html>
+  - 支持：AllReduce、Broadcast、AllGather、ReduceScatter 和 AlltoAll 的输入输出语义；rank 需使用兼容的 collective 调用、count 和 datatype，否则可能产生挂起、崩溃或数据错误；rank 顺序会影响 AllGather 数据布局及 root 的映射。
+  - 边界：NCCL API 语义，不代表所有通信库都以同样方式实现或具有相同性能。
+- Environment Variables：<https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html>
+  - 支持：当前文档列出 Ring、Tree、CollNet、NVLS、PAT 等算法与其引入版本；默认未指定 NCCL_ALGO 时，会按节点拓扑和架构自动选择可用算法。
+  - 边界：算法集合和行为依 NCCL 版本变化；手动设置会限制自动选择，算法名不提供通用性能排序。
+- Networking Troubleshooting：<https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/networking_troubleshooting.html>
+  - 支持：InfiniBand 需要运行的 Subnet Manager；文档建议核对 ibstatus/ibstat、sminfo、perfquery、ibping/ib_write_bw 等。RoCE 可使用 ethtool 与 RDMA statistics 检查端口/传输信号，并对照 PFC、ECN、CNP、队列丢弃和时延尾部。
+  - 边界：工具依机器驱动、权限和 fabric 选择；计数器需要与目标应用异常时段对照，不能单独确定根因。
+
+### RoCE 协议和产品配置
+
+- NVIDIA MLNX_EN documentation：<https://networking-docs.nvidia.com/mlnxenswum/581121lts/rdma-over-converged-ethernet-roce>
+  - 支持：RoCEv1 使用 Ethernet EtherType，属于二层通信；RoCEv2 使用 UDP/IP，可穿越支持的 IP 路由。
+  - 边界：NVIDIA 适配器和该驱动版本文档，实际协议支持取决于 NIC、端系统和网络配置。
+- NVIDIA Cumulus Linux 5.19：<https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/>
+  - 支持：该版本显示 lossless（PFC/ECN）和 lossy（ECN）配置路径，也说明交换机 ASIC/配置间有适用边界。
+  - 边界：Cumulus 5.19 产品实现，不构成所有 RoCE fabric 的标准配置或安全的参数复制来源。
+- NVIDIA WinOF-2 v26.1：<https://docs.nvidia.com/networking/display/nvidia-winof-2-documentation-v26-1-50000-february-2026-ga-release.pdf>
+  - 支持：RoCEv2 的拥塞反馈可由交换路径的 ECN 标记、接收端生成 CNP、发送端据此降低发送速率构成。
+  - 边界：对应 Windows 驱动实现的概念说明，不代替其他 NIC/交换机的参数和运行行为。
+
+### 云服务中的 EFA 与 NCCL 测试实践
+
+- Amazon EKS AI/ML Networking：<https://docs.aws.amazon.com/eks/latest/best-practices/aiml-networking.html>
+  - 支持：AWS EFA 多节点通信要求位于同一 Availability Zone；cluster placement group 是缩短物理距离的推荐项，但不是 EFA 工作的硬性前提；同区共置会增加 AZ 故障影响范围，长训练需要考虑 checkpoint。
+  - 边界：Amazon EKS/EFA/EC2 约束，不能套用到其他云网络或自建集群。
+- Amazon EC2 EFA + NCCL setup：<https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-start-nccl.html>
+  - 支持：AWS 流程先配置 EFA、Libfabric、NCCL 和 nccl-tests，再运行多机测试并从 NCCL_DEBUG 日志确认 `NET/OFI` 选择 EFA provider。
+  - 边界：该测试步骤和 provider 名称仅适用于 AWS EFA 及其软件栈；微基准不能代替应用性能。
+
+### 并行策略与通信操作映射
+
+- Megatron Core Parallelism Guide：<https://docs.nvidia.com/megatron/parallelism-guide>
+  - 支持：Megatron Core 对 DP、TP、PP、CP、EP 的分工说明以及多种策略组合。
+  - 边界：当前 Megatron Core 文档及其实现，不证明其他框架采用完全相同 rank group/通信频率。
+- Megatron Core MoE：<https://docs.nvidia.com/megatron/moe>
+  - 支持：当前文档列出 alltoall、allgather 和 flex dispatcher 后端，并说明 token dispatch 与 combine 的职责。
+  - 边界：后端和支持条件依 Megatron Core 版本、模型配置、容器与硬件。
+- PyTorch FSDP 2.14：<https://docs.pytorch.org/docs/stable/fsdp>
+  - 支持：FSDP 使用 AllGather/ReduceScatter 管理分片参数和梯度，预取可与计算重叠但会改变峰值内存需求。
+  - 边界：PyTorch FSDP 实现及配置行为，不可直接外推为所有 ZeRO/FSDP 版本的精确执行顺序。
+
+### 行业定义来源
+
+- InfiniBand Trade Association：<https://infinibandta.org/about-infiniband/>
+  - 支持：InfiniBand 是服务器、通信基础设施、存储和嵌入式系统使用的互连架构。
+  - 边界：协会概览，非完整标准文本或具体设备性能承诺。

@@ -114,3 +114,7 @@ DevOps、SRE、Data Platform 和 Model Platform 也可能横跨上述工作。De
 5. 真实团队可能合并或拆分上述责任。判断主责时，应追踪用户、产物、接口、验收证据和事故响应约定。
 
 下一章转向 AI Infra 的硬件基础，观察 GPU、NPU、TPU 等加速器的计算、内存与软件生态差异。
+
+## 证据与教学边界
+
+Google Cloud 的 MLOps 资料支持生命周期自动化视角，但主要针对预测型 AI；CNCF Platforms White Paper 支持内部平台体验与后端运行责任可以分离；MLflow 只作为 LLM trace 和 prompt evaluation 的产品实例；OpenTelemetry 用于核准遥测信号术语。这些资料不规定唯一的团队组织图。本章的能力映射是一种可用于讨论交付和交接的分析框架。[本章研究记录](../../research/book23-platform-roles-2026-12-01.md)

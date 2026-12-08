@@ -1,0 +1,464 @@
+{
+  "action_value_mapping_triage": {
+    "action_turns": 3684,
+    "actions_with_value_fields": 2523,
+    "actions_without_value_fields": 1161,
+    "by_action": {
+      "ask-the-oracle": {
+        "action_turns": 185,
+        "actions_without_value_fields": 185
+      },
+      "enter-details": {
+        "action_turns": 213,
+        "actions_with_value_fields": 213,
+        "candidate_with_any_source_mapping_path": 180,
+        "candidate_with_multiple_mapping_paths": 1,
+        "enumerable_value_matches": 32,
+        "null_or_empty_value_candidates": 1,
+        "possible_copy_from_context_marker": 149,
+        "raw_value_entries": 213,
+        "source_value_slot_candidates": 213,
+        "unresolved_value_targets": 33
+      },
+      "instructions": {
+        "action_turns": 37,
+        "actions_without_value_fields": 37
+      },
+      "log-out-in": {
+        "action_turns": 95,
+        "actions_without_value_fields": 95
+      },
+      "make-password": {
+        "action_turns": 35,
+        "actions_without_value_fields": 35
+      },
+      "make-purchase": {
+        "action_turns": 59,
+        "actions_with_value_fields": 59,
+        "candidate_with_any_source_mapping_path": 47,
+        "enumerable_value_matches": 47,
+        "null_or_empty_value_candidates": 2,
+        "raw_value_entries": 59,
+        "source_value_slot_candidates": 59,
+        "unresolved_value_targets": 12
+      },
+      "membership": {
+        "action_turns": 141,
+        "actions_with_value_fields": 141,
+        "candidate_with_any_source_mapping_path": 141,
+        "enumerable_value_matches": 141,
+        "raw_value_entries": 141,
+        "source_value_slot_candidates": 141
+      },
+      "notify-team": {
+        "action_turns": 55,
+        "actions_with_value_fields": 55,
+        "candidate_with_any_source_mapping_path": 53,
+        "enumerable_value_matches": 53,
+        "raw_value_entries": 55,
+        "source_value_slot_candidates": 55,
+        "unresolved_value_targets": 2
+      },
+      "offer-refund": {
+        "action_turns": 90,
+        "actions_with_value_fields": 90,
+        "candidate_with_any_source_mapping_path": 51,
+        "null_or_empty_value_candidates": 4,
+        "possible_copy_from_context_marker": 51,
+        "raw_value_entries": 90,
+        "source_value_slot_candidates": 90,
+        "unresolved_value_targets": 39
+      },
+      "promo-code": {
+        "action_turns": 64,
+        "actions_without_value_fields": 64
+      },
+      "pull-up-account": {
+        "action_turns": 708,
+        "actions_with_value_fields": 708,
+        "candidate_with_any_source_mapping_path": 697,
+        "candidate_with_multiple_mapping_paths": 89,
+        "enumerable_value_matches": 676,
+        "possible_copy_from_context_marker": 110,
+        "raw_value_entries": 708,
+        "source_value_slot_candidates": 708,
+        "unresolved_value_targets": 11
+      },
+      "record-reason": {
+        "action_turns": 166,
+        "actions_with_value_fields": 166,
+        "candidate_with_any_source_mapping_path": 122,
+        "candidate_with_multiple_mapping_paths": 5,
+        "enumerable_value_matches": 107,
+        "null_or_empty_value_candidates": 2,
+        "possible_copy_from_context_marker": 20,
+        "raw_value_entries": 166,
+        "source_value_slot_candidates": 166,
+        "unresolved_value_targets": 44
+      },
+      "search-boots": {
+        "action_turns": 30,
+        "actions_without_value_fields": 30
+      },
+      "search-faq": {
+        "action_turns": 235,
+        "actions_without_value_fields": 235
+      },
+      "search-jacket": {
+        "action_turns": 30,
+        "actions_without_value_fields": 30
+      },
+      "search-jeans": {
+        "action_turns": 22,
+        "actions_without_value_fields": 22
+      },
+      "search-membership": {
+        "action_turns": 53,
+        "actions_without_value_fields": 53
+      },
+      "search-policy": {
+        "action_turns": 37,
+        "actions_without_value_fields": 37
+      },
+      "search-pricing": {
+        "action_turns": 49,
+        "actions_without_value_fields": 49
+      },
+      "search-shirt": {
+        "action_turns": 32,
+        "actions_without_value_fields": 32
+      },
+      "search-timing": {
+        "action_turns": 36,
+        "actions_without_value_fields": 36
+      },
+      "select-faq": {
+        "action_turns": 151,
+        "actions_with_value_fields": 151,
+        "candidate_with_any_source_mapping_path": 151,
+        "enumerable_value_matches": 151,
+        "raw_value_entries": 151,
+        "source_value_slot_candidates": 151
+      },
+      "send-link": {
+        "action_turns": 85,
+        "actions_without_value_fields": 85
+      },
+      "shipping-status": {
+        "action_turns": 108,
+        "actions_with_value_fields": 108,
+        "candidate_with_any_source_mapping_path": 97,
+        "enumerable_value_matches": 97,
+        "raw_value_entries": 108,
+        "source_value_slot_candidates": 108,
+        "unresolved_value_targets": 11
+      },
+      "subscription-status": {
+        "action_turns": 68,
+        "actions_without_value_fields": 68
+      },
+      "try-again": {
+        "action_turns": 68,
+        "actions_without_value_fields": 68
+      },
+      "update-account": {
+        "action_turns": 72,
+        "actions_with_value_fields": 72,
+        "candidate_with_any_source_mapping_path": 69,
+        "candidate_with_multiple_mapping_paths": 5,
+        "enumerable_value_matches": 54,
+        "null_or_empty_value_candidates": 1,
+        "possible_copy_from_context_marker": 20,
+        "raw_value_entries": 72,
+        "source_value_slot_candidates": 72,
+        "unresolved_value_targets": 3
+      },
+      "update-order": {
+        "action_turns": 148,
+        "actions_with_value_fields": 148,
+        "candidate_with_any_source_mapping_path": 122,
+        "candidate_with_multiple_mapping_paths": 5,
+        "enumerable_value_matches": 117,
+        "null_or_empty_value_candidates": 1,
+        "possible_copy_from_context_marker": 10,
+        "raw_value_entries": 148,
+        "source_value_slot_candidates": 148,
+        "unresolved_value_targets": 26
+      },
+      "validate-purchase": {
+        "action_turns": 229,
+        "actions_with_value_fields": 229,
+        "candidate_with_any_source_mapping_path": 675,
+        "possible_copy_from_context_marker": 675,
+        "raw_value_entries": 687,
+        "source_value_slot_candidates": 687,
+        "unresolved_value_targets": 12
+      },
+      "verify-identity": {
+        "action_turns": 383,
+        "actions_with_value_fields": 383,
+        "candidate_with_any_source_mapping_path": 1096,
+        "candidate_with_multiple_mapping_paths": 319,
+        "enumerable_value_matches": 338,
+        "possible_copy_from_context_marker": 1077,
+        "raw_value_entries": 1149,
+        "source_value_slot_candidates": 1149,
+        "unresolved_value_targets": 53
+      }
+    },
+    "candidate_with_any_source_mapping_path": 3501,
+    "candidate_with_multiple_mapping_paths": 424,
+    "check": "source-shaped value slot candidates; exact enumerable membership or a matching non-enumerable field marker in prior raw delexed text",
+    "enumerable_value_matches": 1813,
+    "multi_value_actions": [
+      "validate-purchase",
+      "verify-identity"
+    ],
+    "multi_value_actions_not_arity_three": 0,
+    "no_value_actions_with_nonempty_target_values": 0,
+    "not_a_check_of": "exact tokenizer result, marker retention after token filtering/truncation, slot position correctness, value correctness in context, or business-policy correctness",
+    "null_or_empty_value_candidates": 11,
+    "possible_copy_from_context_marker": 2112,
+    "raw_value_entries": 3747,
+    "single_value_actions_not_arity_one": 0,
+    "source_value_slot_candidates": 3747,
+    "unknown_action_turns": 0,
+    "unresolved_value_targets": 246,
+    "value_target_non_list_fields": 0
+  },
+  "dataset_audit_sha256": "625efa24a4a16bc704c509ed71de5bd10a0444ec1184da88670a8a3e969155f7",
+  "ontology_sha256": "2e1c1d763518ba084ada7f7bc8b54f0b489c81da3b170875cf9340891e06524c",
+  "raw_dataset_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "scope": "dev split metrics only; no dialogue text, raw values, scenario content, or target values are written; test rows are not included in counters or decisions",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "status": "dev_action_value_terminal_repeat_audit",
+  "terminal_and_repeat_diagnostics": {
+    "action_event_count": 3684,
+    "adjacent_repeated_action_event_occurrences": 22,
+    "by_action": {
+      "ask-the-oracle": {
+        "action_events": 185,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 176,
+        "repeated_after_first_event_in_conversation": 9
+      },
+      "enter-details": {
+        "action_events": 213,
+        "adjacent_repeated_action_events": 2,
+        "conversations_with_action": 206,
+        "repeated_after_first_event_in_conversation": 7
+      },
+      "instructions": {
+        "action_events": 37,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 37,
+        "repeated_after_first_event_in_conversation": 0
+      },
+      "log-out-in": {
+        "action_events": 95,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 94,
+        "repeated_after_first_event_in_conversation": 1
+      },
+      "make-password": {
+        "action_events": 35,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 32,
+        "repeated_after_first_event_in_conversation": 3
+      },
+      "make-purchase": {
+        "action_events": 59,
+        "adjacent_repeated_action_events": 6,
+        "conversations_with_action": 53,
+        "repeated_after_first_event_in_conversation": 6
+      },
+      "membership": {
+        "action_events": 141,
+        "adjacent_repeated_action_events": 1,
+        "conversations_with_action": 134,
+        "repeated_after_first_event_in_conversation": 7
+      },
+      "notify-team": {
+        "action_events": 55,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 55,
+        "repeated_after_first_event_in_conversation": 0
+      },
+      "offer-refund": {
+        "action_events": 90,
+        "adjacent_repeated_action_events": 1,
+        "conversations_with_action": 87,
+        "repeated_after_first_event_in_conversation": 3
+      },
+      "promo-code": {
+        "action_events": 64,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 64,
+        "repeated_after_first_event_in_conversation": 0
+      },
+      "pull-up-account": {
+        "action_events": 708,
+        "adjacent_repeated_action_events": 3,
+        "conversations_with_action": 698,
+        "repeated_after_first_event_in_conversation": 10
+      },
+      "record-reason": {
+        "action_events": 166,
+        "adjacent_repeated_action_events": 3,
+        "conversations_with_action": 161,
+        "repeated_after_first_event_in_conversation": 5
+      },
+      "search-boots": {
+        "action_events": 30,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 30,
+        "repeated_after_first_event_in_conversation": 0
+      },
+      "search-faq": {
+        "action_events": 235,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 231,
+        "repeated_after_first_event_in_conversation": 4
+      },
+      "search-jacket": {
+        "action_events": 30,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 30,
+        "repeated_after_first_event_in_conversation": 0
+      },
+      "search-jeans": {
+        "action_events": 22,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 21,
+        "repeated_after_first_event_in_conversation": 1
+      },
+      "search-membership": {
+        "action_events": 53,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 50,
+        "repeated_after_first_event_in_conversation": 3
+      },
+      "search-policy": {
+        "action_events": 37,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 35,
+        "repeated_after_first_event_in_conversation": 2
+      },
+      "search-pricing": {
+        "action_events": 49,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 46,
+        "repeated_after_first_event_in_conversation": 3
+      },
+      "search-shirt": {
+        "action_events": 32,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 31,
+        "repeated_after_first_event_in_conversation": 1
+      },
+      "search-timing": {
+        "action_events": 36,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 33,
+        "repeated_after_first_event_in_conversation": 3
+      },
+      "select-faq": {
+        "action_events": 151,
+        "adjacent_repeated_action_events": 1,
+        "conversations_with_action": 143,
+        "repeated_after_first_event_in_conversation": 8
+      },
+      "send-link": {
+        "action_events": 85,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 82,
+        "repeated_after_first_event_in_conversation": 3
+      },
+      "shipping-status": {
+        "action_events": 108,
+        "adjacent_repeated_action_events": 3,
+        "conversations_with_action": 104,
+        "repeated_after_first_event_in_conversation": 4
+      },
+      "subscription-status": {
+        "action_events": 68,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 63,
+        "repeated_after_first_event_in_conversation": 5
+      },
+      "try-again": {
+        "action_events": 68,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 67,
+        "repeated_after_first_event_in_conversation": 1
+      },
+      "update-account": {
+        "action_events": 72,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 71,
+        "repeated_after_first_event_in_conversation": 1
+      },
+      "update-order": {
+        "action_events": 148,
+        "adjacent_repeated_action_events": 2,
+        "conversations_with_action": 143,
+        "repeated_after_first_event_in_conversation": 5
+      },
+      "validate-purchase": {
+        "action_events": 229,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 217,
+        "repeated_after_first_event_in_conversation": 12
+      },
+      "verify-identity": {
+        "action_events": 383,
+        "adjacent_repeated_action_events": 0,
+        "conversations_with_action": 353,
+        "repeated_after_first_event_in_conversation": 30
+      }
+    },
+    "conversations_with_any_repeated_action": 95,
+    "dev_conversations": 1004,
+    "dev_raw_turns": 22380,
+    "final_raw_action_label_counts": {
+      "ask-the-oracle": 1,
+      "log-out-in": 1,
+      "notify-team": 1,
+      "promo-code": 1,
+      "pull-up-account": 1,
+      "record-reason": 1,
+      "select-faq": 6,
+      "shipping-status": 1,
+      "try-again": 1,
+      "update-account": 1,
+      "update-order": 1
+    },
+    "final_raw_turn_speaker_counts": {
+      "action": 16,
+      "agent": 761,
+      "customer": 227
+    },
+    "last_turn_next_step_target_counts": {
+      "None": 227,
+      "retrieve_utterance": 761,
+      "take_action": 16
+    },
+    "raw_end_conversation_targets": 0,
+    "raw_next_step_target_counts_by_speaker": {
+      "action": {
+        "take_action": 3684
+      },
+      "agent": {
+        "retrieve_utterance": 9600
+      },
+      "customer": {
+        "None": 9096
+      }
+    },
+    "repeated_action_event_occurrences_after_first_per_conversation": 137,
+    "retry_idempotency_interpretation": "Observed repeated labels are event-trace counts only. They do not establish retry intent, action safety, or idempotency.",
+    "source_processor_terminal_derived_rows_expected": 1004,
+    "terminal_derived_behavior": "The pinned CDS processor appends one end_conversation decision after each non-empty conversation, using the final turn count; this is derived supervision, not a raw terminal event label."
+  },
+  "valid_denominator_boundary": "source_value_slot_candidates are candidate slots before exact model-tokenizer mapping. Enumerable matches and prior entity-marker presence are diagnostic; the final retained training/evaluation denominator depends on the selected tokenizer and its filtering/truncation behavior."
+}

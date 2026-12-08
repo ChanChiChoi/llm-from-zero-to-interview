@@ -4,9 +4,11 @@
 
 一个 Agent 同时负责检索、规划、执行、验证和写报告时，可能遇到上下文过长、工具过多、角色冲突和单一路径错误。把任务拆成多个专门 Agent，确实可以让不同节点分别处理检索、代码分析、事实核查和结果整理。
 
+本章用一个合成代码任务贯穿关键机制：在基线 `repo@abc123` 中排查 cache refresh 与读取之间的竞态。目标不是让多个 Agent 同时改主分支，而是并行收集日志、源码和复现证据；各自提交带基线版本的候选 patch；最后由一个合并 owner 和独立 verifier 决定是否可以进入受控提交。教学任务中的仓库、commit 和日志均为示例。
+
 但把同一个 prompt 复制十份，不叫协作。多个 Agent 之间还需要通信、共享证据、隔离可变状态、处理冲突、管理预算，并决定谁有权改变外部世界。没有这些机制，系统只是并行生成多段文本，最后仍然要靠一个模型猜哪段更可信。
 
-本章把这种系统称为 Agent Swarm。这里先把 swarm 作为协作架构的通用称呼，不特指单一产品：多个具有明确角色和权限的策略节点，围绕任务图生产 artifact，由协调器或固定 workflow 合并，并由独立 verifier 判断是否可以产生外部副作用。厂商也会把 Agent Swarm 用作具体产品描述；§14.25 的 Kimi K2.6 案例按其官方材料单独引用，不把发布方规模数字当作通用定义。
+本章把这种系统称为 Agent Swarm。这里先把 swarm 作为协作架构的通用称呼，不特指单一产品：多个具有明确角色和权限的策略节点，围绕任务图生产 artifact，由协调器或固定 workflow 合并，并由独立 verifier 判断是否可以产生外部副作用。厂商也会把 Agent Swarm 用作具体产品描述；§14.24 的 Kimi K2.6 案例是一个有明确发布日期的产品快照，不能代表当前所有 Swarm 产品的能力或通用定义。
 
 因此，评估协作系统时要区分“生成了多少份结果”和“增加了多少独立证据”。如果所有 worker 使用相同模型、相同检索结果和相同错误假设，十票赞成也可能只是一次错误被复制了十遍。并行只有在任务依赖、观察来源、权限边界和验收责任都被明确时，才可能带来可解释的收益。
 
@@ -48,28 +50,30 @@ Swarm 不一定比固定 workflow 更自主，也不一定比单 Agent 更可靠
 
 ## 14.3 用任务图表达依赖
 
-把 Agent 看成节点，把消息、artifact 和依赖看成边，可以得到协作图：
-
-~~~math
-\mathcal{G}=(V,E),\qquad
-V=\{\mathrm{planner},\mathrm{researcher},\mathrm{builder},\mathrm{tester},\mathrm{reviewer}\}
-~~~
-
-如果节点 u 的输出是节点 v 的输入，就存在依赖边 u→v。没有依赖的节点可以并行；需要前一节点产物的节点必须等待。真正的任务图应该表示 artifact 和版本，而不是只表示角色名称。
-
-例如，合同助手可以有以下依赖：
+先把 cache-race 任务画成一张图。日志检查、源码检查和最小复现都从同一个基线 `repo@abc123` 开始，彼此不依赖，可以并行；候选 patch 要等它们产出证据后再生成；测试必须针对具体 patch；合并与最终 verifier 则在测试后串行执行：
 
 ```mermaid
 flowchart LR
-    contract["合同读取"] --> rule["规则检查"]
-    policy["政策读取"] --> rule
-    permission["权限检查"] --> rule
-    rule -->|证据与权限通过| ticket["待审核工单准备"]
-    ticket -->|受控提交| executor["外部执行器"]
-    executor -->|状态回读| verifier["外部 verifier"]
+    baseline["repo@abc123 基线"] --> logs["日志检查"]
+    baseline --> source["源码与调用链检查"]
+    baseline --> repro["隔离环境最小复现"]
+    logs --> diagnosis["带证据的诊断 artifact"]
+    source --> diagnosis
+    repro --> diagnosis
+    diagnosis --> patch["独立 workspace 候选 patch"]
+    patch --> tests["针对该 diff 的测试"]
+    tests --> merge["合并 owner"]
+    merge --> verifier["外部 verifier 与受控提交"]
 ```
 
-contract_read、policy_read 和 permission 可以在满足权限条件时并行；rule_check 必须等到三者的结果都达到所需状态；ticket_prepare 只能接收已验证的合同和政策版本；external_verify 必须重新读取工单，而不能只相信 ticket_prepare 的返回文本。
+把 Agent 当作节点、把消息、artifact 和依赖当作边，可以把这张图压缩为一个任务图记号：
+
+~~~math
+\mathcal{G}=(V,E),\qquad
+V=\{\mathrm{log\_reader},\mathrm{source\_reviewer},\mathrm{reproducer},\mathrm{patcher},\mathrm{tester},\mathrm{merge\_owner},\mathrm{verifier}\}
+~~~
+
+若节点 u 产出的 artifact 是节点 v 的输入，就在两者之间画一条边。没有依赖的节点可以并行；需要前序结果的节点必须等待。真正有用的图要标出 artifact 与版本，而不是只列出 planner、researcher 这类角色名称。
 
 任务图还要区分数据依赖和副作用依赖。两个节点可以共享同一份只读合同，但不能同时对同一个订单执行写操作。把所有节点都连接成串行图会失去并行收益；把有写冲突的节点都标成并行，则会把竞争条件当成优化。
 
@@ -114,15 +118,15 @@ worker 的所有权表示谁负责产出和解释结果，不表示它可以拥�
 ~~~~json
 {
   "kind": "evidence_claim",
-  "task_id": "research-17",
-  "parent_id": "report-3",
+  "task_id": "cache-race-source-review",
+  "parent_id": "issue-cache-race",
   "claim_id": "cache-race",
   "claim": "cache refresh may race with read",
   "evidence_ids": ["trace-42", "src/cache.py:81"],
   "status": "hypothesis",
   "owner": "worker-a",
   "input_revision": "repo@abc123",
-  "expires_at": "2026-08-14T12:00:00Z"
+  "expires_at": "<runtime timestamp>"
 }
 ~~~~
 
@@ -155,18 +159,18 @@ worker 的所有权表示谁负责产出和解释结果，不表示它可以拥�
 
 ## 14.7 Map—Reduce 结构：并行读取，集中合并
 
-很多研究任务适合用 map—reduce 思路理解。map 阶段让多个 worker 分别读取不同来源，输出统一 schema 的候选证据；reduce 阶段按 claim_id 聚合，检查来源版本、冲突和证据独立性；最后 verifier 再决定哪些结论可以发布。
+很多任务可以用 map—reduce 思路理解。拿 cache-race 排查来说，map 阶段让不同 worker 从日志、源码和隔离复现中各自生成同一 schema 的候选证据；reduce 阶段按 `claim_id` 聚合，检查版本、冲突和来源是否共享上游；最后由 verifier 判断哪些结论可以用于合并。
 
-例如用户要求比较三家公司对某技术的公开声明：
+具体步骤是：
 
-1. planner 为每家公司建立独立 task；
-2. researcher 只记录官方来源、发布时间、原文 claim 和定位；
-3. auditor 检查来源级别、版本和是否混入媒体转述；
-4. reducer 按同一 claim_id 合并；
-5. verifier 处理冲突和缺失；
-6. writer 只读取经过验证或明确标为不确定的 artifact。
+1. planner 为日志、源码和复现建立三个独立 task，并固定共同基线 `repo@abc123`；
+2. 每个 worker 只发布带来源、版本和定位的 artifact，不修改共享分支；
+3. auditor 检查证据新鲜度、是否真的支持“cache refresh 与读取可能竞态”这一 claim，以及不同来源是否依赖同一份数据；
+4. reducer 按同一 `claim_id` 合并支持、反例和未解决问题；
+5. verifier 依据最小复现或测试结果确认诊断；
+6. patcher 只能在诊断通过后提出候选修改，writer 或合并 owner 只消费已验证或明确标为不确定的 artifact。
 
-如果某项“架构结论”只有社区截图支持，auditor 应把它标为 unverified。writer 可以写“公开资料尚不足以确认”，但不能把截图内容改写成确定事实。并行的价值在于减少独立读取的等待，而不是让更多节点共同制造确定语气。
+例如，源码和日志都指向同一缓存失效路径，但最小复现没有触发竞态时，结论应标成“有迹象、尚未验证”，而不能因为两个 worker 一致就写成确定根因。并行的价值在于缩短相互独立的证据读取时间，而不是让更多节点共同制造确定语气。
 
 ## 14.8 代码 swarm：把并行限制在候选生成阶段
 
@@ -271,7 +275,9 @@ cancelled 不等于 rolled_back。一个 worker 可以被取消，但它已经�
 
 ### 14.11.1 exactly-once 副作用的工程表达
 
-并行分析可以很宽，生产写入必须很窄。外部 executor 可以用幂等键 k 记录提交结果：
+回到 cache-race：几个 worker 已经给出候选 patch，但它们都没有权限写共享主分支。合并 owner 选定一个经过测试的版本后，external executor 才能按固定 idempotency key 发起提交。如果请求超时，不能假设“没回执就是没提交”；先查这个 key 的提交记录和 patch hash。查到同 key、同 hash，返回已有结果；同 key、不同 hash，拒绝冲突；仍查不清，就保持 unknown 并暂停；只有确认没有既有提交且本次权限检查通过，才重新执行。
+
+这套业务规则可以写成一个状态转移表达：
 
 ~~~math
 \mathrm{commit}(a,k)=
@@ -288,11 +294,13 @@ cancelled 不等于 rolled_back。一个 worker 可以被取消，但它已经�
 
 这里的 K_committed 是已经被持久化记录的幂等键集合，H_k 是记录在该键上的规范化 action hash，H(a) 是当前请求的 hash；A(a)=1 表示 action a 的 schema、权限、版本、前置条件和预算都已通过独立检查；`state(a)` 是外部状态查询的结果。相同幂等键对应不同动作时，不能返回旧结果，否则会把客户端错误隐藏成成功。若 k 不存在但 state(a)=unknown，不能仅因为“尚未看到提交记录”就执行写入。提交前应检查候选 artifact 的基线、证据、测试、冲突和当前权限；提交后要查询外部对象并记录 verified_state。多个 worker 可以并行提出候选，但不应并行对同一个生产资源执行写操作。
 
-例如，第一次提交返回超时后，若状态查询仍是 `unknown`，相同幂等键进入 hold；若查到同键同 hash 已提交，返回已有结果；若同键对应不同 hash，拒绝冲突；只有查询确认没有提交且 `A(a)=1` 时，执行器才可以创建一次新写入。这个序列说明幂等键解决重复副作用，不能替代权限校验和外部状态查询。
+这个序列说明幂等键解决重复副作用，不能替代权限校验和外部状态查询。`unknown` 是需要先查询或交给人工的状态，不是一个可直接重试的失败标签。
 
 ## 14.12 通信成本和上下文传输
 
-设 n\ge 0 个 worker 的本地成本为 C_i，消息和上下文传输成本为 C_message，合并与验证成本为 C_merge、C_verify，重复或丢弃工作为 C_wasted，则总成本可以近似写成：
+先用 token 账本估算：3 个 worker 各消耗 10,000 tokens，消息和上下文传输 5,000，合并 8,000，验证 12,000，废弃的重复工作 3,000，总计 `3×10,000+5,000+8,000+12,000+3,000=58,000` tokens。再把一般账本写成公式，便于检查有没有漏项。
+
+若有 `n` 个 worker，本地成本为 `C_i`，通信为 `C_message`，合并与验证分别为 `C_merge`、`C_verify`，重复或废弃工作为 `C_wasted`，可以用下面的式子做账：
 
 ~~~math
 C_{\mathrm{swarm}}
@@ -303,13 +311,13 @@ C_{\mathrm{swarm}}
 +C_{\mathrm{wasted}}
 ~~~
 
-这些成本项都必须使用同一计量单位或经过明确的成本换算，并且每一项都要有实际观测；缺少消息、合并或验证成本时，总成本不能被写成精确的 0。若 n=0，公式中的 worker 求和为 0，但这只表示没有启动 worker，不表示任务已经完成。如果每个 worker 都接收完整历史，C_message 会随上下文复制迅速增长。更好的方式是传递最小必要字段和 artifact 引用，worker 需要原文时再按权限拉取。引用必须带 revision 和 hash，否则同一个 artifact 可能在重试期间被悄悄替换。
-
-四个 worker 各自耗时 10 秒，理想并行计算接近 10 秒；如果还需要协调 3 秒、两轮消息 2 秒、冲突合并 4 秒和验证 5 秒，整体可能接近 24 秒。并行依然可能提高成功率，但不能只报告 worker 计算时间。
+这些成本项必须使用同一计量单位或经过明确换算，并且每一项都要有实际观测；缺少通信、合并或验证账单时，不能把成本写成 0。如果 `n=0`，worker 成本求和为零，但这只表示没有启动 worker，不表示任务已经完成。如果每个 worker 都接收完整历史，通信成本会随上下文复制快速增长。更好的方式是传递最小必要字段和带 revision、hash 的 artifact 引用，需要原文时再按权限拉取。并行依然可能提高成功率，但不能只报告 worker 的计算时间。
 
 ## 14.13 关键路径和并行收益
 
-若任务图中每个节点 v 的计算、工具和等待时间为 T_v，关键路径集合为 P，则墙钟时间可近似写成：
+假设日志检查、源码检查和最小复现互不依赖，各自需要 10 秒，可以同时启动，因此诊断阶段约需 10 秒；候选 patch 和测试再串行花 10 秒、10 秒；合并与最终验证另花 5 秒，总墙钟时间约 35 秒。若把所有步骤都串行运行，则约需 55 秒。这个估算暂不计调度与排队开销，先帮工程师判断哪些步骤值得并行，再用统一的时间口径记录实际结果。
+
+一般地，若任务图中每个节点 `v` 的计算、工具和等待时间为 `T_v`，而 `P` 表示起点到终点的所有有向路径，则墙钟时间可以近似写成：
 
 ~~~math
 T_{\mathrm{wall}}
@@ -326,17 +334,17 @@ T_{\mathrm{wall}}
 
 ## 14.14 预算分配和容量
 
-对一个总预算 B，可以先分配各 worker、合并和验证的上限：
+例如总预算 `B=100,000` token，3 个 worker 各最多 `20,000`，合并最多 `15,000`，验证最多 `20,000`，已经分配 `3×20,000+15,000+20,000=95,000`，还剩 5,000 token 未分配。这个小账本只比较 token；如果还要计美元、GPU 秒或人工时间，必须先采用明确的换算口径。
+
+把总预算 `B` 分成 worker 的上限 `B_i`、合并上限和验证上限，可以写成：
 
 ~~~math
 \sum_{i=1}^{n}B_i+B_{\mathrm{merge}}+B_{\mathrm{verify}}\le B
 ~~~
 
-B 可以包含 token、工具调用、GPU 时间、网络请求和人工审核额度；B 与各个 B_i 必须使用同一计量单位，且均为非负值。若预算记录不完整，不能声称系统满足预算约束。应该预留验证预算，否则所有 worker 都把预算花在候选生成上，最后没有资源确认哪个候选真的有效。
+B 可以表示 token、工具调用、GPU 时间、网络请求或人工审核额度，但一次计算中必须统一单位；各项均为非负值。若预算记录不完整，不能声称系统满足预算约束。应该预留验证预算，否则所有 worker 都把资源花在生成候选上，最后没有预算确认哪个候选有效。
 
 可以采用分层分配：先给少量 worker 一个小预算，若结果冲突或证据不足，再增加独立 worker；若第一个 worker 已经得到充分证据，继续复制任务只增加成本。扩大预算前要检查新增 worker 是否获得了独立观察，否则只是重复采样。
-
-例如，把总预算设为 `B=100,000` token，3 个 worker 各最多 `20,000`，合并最多 `15,000`，验证最多 `20,000`，则已分配 `3×20,000+15,000+20,000=95,000` token，还剩 5,000 token 作为未分配余量。这个玩具账本只说明各项相加和上限关系；若统计中混入美元、GPU 秒或未计价人工，就不能继续直接相加。
 
 容量实验还要观察共享 GPU、KV cache、工具连接、API rate limit、文件系统 I/O 和人工审核队列。一个并发策略在离线小任务上有效，不代表峰值流量下仍然有效。
 
@@ -388,7 +396,9 @@ B 可以包含 token、工具调用、GPU 时间、网络请求和人工审核�
 
 ### 14.17.1 用净收益而不是角色数量做结论
 
-设相对于单 Agent baseline 的质量变化为 ΔQ，额外成本为 ΔC，额外延迟为 ΔL，风险变化为 ΔR，则可以用一个分析式表达净收益：
+先问一个实际问题：和单 Agent baseline 比，并行后质量是否提高，花费和等待是否增加，风险是否变化？例如，假设一个固定任务集上的质量提高 `0.08`，token 成本增加 `0.4`，延迟增加 `0.2`，风险指标变化 `0.1`；这些量和相应权重都必须按同一评测协议归一化，才有资格合到一个教学分析式里。
+
+把相对单 Agent baseline 的质量变化记为 `ΔQ`，额外成本、延迟和风险分别记为 `ΔC`、`ΔL`、`ΔR`，可以写成：
 
 ~~~math
 \mathrm{NetLift}
@@ -399,7 +409,7 @@ B 可以包含 token、工具调用、GPU 时间、网络请求和人工审核�
 
 这个式子不是通用评分标准，也不能把严重安全事件简单换算成 token。它的作用是迫使实验报告写清：质量提高了多少，花了多少额外资源，延迟和人工负担如何变化，风险是否发生了结构性变化。
 
-为演示计算，假设质量、成本、延迟和风险都已按同一协议归一化，`(ΔQ,ΔC,ΔL,ΔR)=(0.08,0.4,0.2,0.1)`，权重为 `(λ_c,λ_l,λ_r)=(0.05,0.10,0.30)`，则 `NetLift=0.08-0.05×0.4-0.10×0.2-0.30×0.1=0.01`。这是正的教学净收益，但只要并行触发禁止的外部副作用或其他硬风险门槛，系统仍不能据此获准上线。
+继续用这组假设数值，若成本、延迟、风险权重为 `(λ_c,λ_l,λ_r)=(0.05,0.10,0.30)`，则 `NetLift=0.08-0.05×0.4-0.10×0.2-0.30×0.1=0.01`。这是正的教学净收益，但只要并行触发禁止的外部副作用或其他硬风险门槛，系统仍不能据此获准上线。
 
 ## 14.18 什么时候不该使用 Swarm
 
@@ -433,7 +443,7 @@ B 可以包含 token、工具调用、GPU 时间、网络请求和人工审核�
 
 下面的 demo 使用标准库的线程池模拟三个独立读取 worker。它不调用外部模型，也不声称实现了生产级调度；它只演示三个设计点：worker 返回结构化 artifact，合并器检查证据是否来自不同来源，候选结论即使得到一致支持，也不能直接获得外部提交权限。
 
-代码状态：静态审阅，未运行（2026-11-16）；仅使用 Python 标准库。下方输出按代码分支手工推演，不是运行日志；示例和边界断言均未执行。
+代码状态：静态审阅，未运行（2026-12-04）；仅使用 Python 标准库。下方输出按代码分支手工推演，不是运行日志；示例和边界断言均未执行。
 
 ~~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -555,11 +565,20 @@ def merge_artifacts(artifacts, external_verifier=False):
     revisions = {artifact.revision for artifact in artifacts}
     evidence = [item for artifact in artifacts for item in artifact.evidence]
     source_groups = {item.source_group for item in evidence}
-    upstream_groups = {item.upstream_group for item in evidence}
     audited = all(item.independence_audited for item in evidence)
+    upstreams_by_source = {}
+    for item in evidence:
+        upstreams_by_source.setdefault(item.source_group, set()).add(item.upstream_group)
+    unique_upstreams = {
+        next(iter(upstreams))
+        for upstreams in upstreams_by_source.values()
+        if len(upstreams) == 1
+    }
     independent_support = (
-        len(source_groups)
-        if audited and len(source_groups) == len(upstream_groups)
+        len(upstreams_by_source)
+        if audited
+        and all(len(upstreams) == 1 for upstreams in upstreams_by_source.values())
+        and len(unique_upstreams) == len(upstreams_by_source)
         else 0
     )
 
@@ -626,7 +645,7 @@ tasks = [
         claim="cache refresh may race with read",
         evidence=(
             Evidence(
-                "metric-2026-08-14",
+                "metric-cache-refresh-p95",
                 "metrics",
                 "metrics-store",
                 "repo@abc123",
@@ -741,33 +760,27 @@ else:
 
 ## 14.23 资料入口与可信边界
 
-- [Anthropic：Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)：官方工程文章，讨论 workflow、路由、并行和 evaluator 的设计取舍；它是公开设计经验，不是所有生产系统的安全保证。
+- [Anthropic：Building effective agents](https://www.anthropic.com/research/building-effective-agents)：官方工程文章，讨论顺序、并行和 evaluator-optimizer 等 workflow 取舍；它是公开设计经验，不是所有生产系统的安全保证。
 - [OpenAI Agents SDK：Handoffs](https://openai.github.io/openai-agents-python/handoffs/)：官方 SDK 中 handoff 的接口语义入口；接口支持角色转移，不等于自动具备权限隔离、外部状态验收和幂等写入。
 - [Microsoft AutoGen：Selector Group Chat](https://microsoft.github.io/autogen/stable/user-guide/agentchat-user-guide/selector-group-chat.html) 与 [Swarm](https://microsoft.github.io/autogen/stable/user-guide/agentchat-user-guide/swarm.html)：官方框架文档，支持理解多角色消息和选择机制；框架 API 不能替代任务契约和独立 verifier。
 - [MapReduce 论文入口](https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean_html/)：经典 map—reduce 并行数据处理模型，可帮助理解“并行读取—集中合并”的结构；它不是 LLM Agent 协议。
 - [AI Safety via Debate](https://arxiv.org/abs/1805.00899)：关于通过对抗式辩论辅助判断的研究入口；论文中的实验设定不能直接证明多个同质 worker 就拥有独立证据。
 - [AgentBench](https://arxiv.org/abs/2308.03688)：多环境 Agent 评估论文入口，可用于任务环境和工具交互的评估背景；其结果依赖具体环境、权限、工具和 harness。
 - [AutoGen 源码仓库](https://github.com/microsoft/autogen)：公开实现入口，适合核对框架演进和示例；仓库内容不等于目标系统的安全审计结论。
-- [Kimi K2.6 官方博客](https://www.kimi.com/en/blog/kimi-k2-6)、[模型卡](https://huggingface.co/moonshotai/Kimi-K2.6)与[固定 config](https://huggingface.co/moonshotai/Kimi-K2.6/resolve/7eb5002f6aadc958aed6a9177b7ed26bb94011bb/config.json)：区分发布方 Swarm 规模/长时程案例、模型内部 MoE 字段和 `preserve_thinking` 接口；博客数据是厂商展示，不是独立并行对照。
-- [xAI Grok 4.20 模型文档](https://docs.x.ai/developers/models/grok-4.20) 与 [Multi-agent 文档](https://docs.x.ai/developers/model-capabilities/text/multi-agent.md)：当前 model ID、beta、leader 输出、4/16 Agent 数和 effort 映射的官方 API/runtime 入口（2026-11-16 核阅）；文档不证明一般性能或生产 SLO。
+- [Kimi K2.6 官方博客](https://www.kimi.com/en/blog/kimi-k2-6)、[Agent Swarm 帮助中心](https://www.kimi.com/en/help/agent/agent-swarm)、[模型卡](https://huggingface.co/moonshotai/Kimi-K2.6)、[固定配置快照](https://huggingface.co/moonshotai/Kimi-K2.6/resolve/7eb5002f6aadc958aed6a9177b7ed26bb94011bb/config.json)和[当前配置](https://huggingface.co/moonshotai/Kimi-K2.6/blob/main/config.json)：分别支持 K2.6 发布方 Swarm/长时程案例、核验日帮助中心所述当前 Swarm 版本、模型内部 MoE 字段和 `preserve_thinking` 接口；发布方案例不是独立并行对照。
+- [Grok 4.20 Multi-agent 文档](https://docs.grok.com/developers/model-capabilities/text/multi-agent)与[Beta 模型页](https://docs.grok.com/developers/models/grok-4.20-multi-agent-beta-0309)：截至 2026-12-04 的 model alias、4/16 Agent 配置、effort 映射、leader 输出和加密 sub-agent 状态入口；动态文档不证明一般性能或生产 SLO。
 
 本章区分四种证据：经典并行模型的定义、官方框架的接口语义、论文中的受控实验和本地系统的实测结果。官方文档能说明 API 怎么工作，不能证明模型的内部推理；论文能支持特定实验结论，不能自动支持生产场景；教学 demo 只展示机制，不能替代容量、安全和故障注入测试。
 
-## 14.24 小结
-
-Agent Swarm 的核心不是 worker 数量，而是协作协议。任务图决定哪些工作可以并行；角色契约决定谁负责什么；artifact schema 让事实、证据、假设和测试可合并；只读共享和隔离 workspace 减少污染；独立 verifier 和单一 external executor 保护外部状态；租约、取消、幂等和 checkpoint 让失败可恢复；固定预算和结构消融才有资格说明并行是否创造了真实收益。
-
-可以先记住：多人一起写报告，不等于多人一起证明事实。工程审查还要继续追问：这些 worker 是否真的独立，是否看到了相同错误来源，候选是否经过外部验证，谁能够提交副作用，取消时外部状态是什么，以及并行带来的质量提升是否值得通信、延迟、GPU 和治理成本。
-
-当所有重要结论都能回到带版本的 artifact，当所有外部写入都经过受控执行和状态回读，swarm 才从“同时生成很多答案”变成了可审计的并行系统。
-
 接下来的 Kimi K2.6 与 Grok 4.20 是两个特定厂商的运行时案例，用来观察模型内部路由与外部 Agent 编排、leader 汇总和状态回放的区别；其中的数量与接口字段只适用于所引版本资料，不能替代前文的通用设计原则。
 
-## 14.25 Kimi K2.6：Agent Swarm 数量不是模型内部结构
+## 14.24 Kimi K2.6：Agent Swarm 数量不是模型内部结构
 
-Moonshot 官方博客把 Kimi K2.6 的 Agent Swarm 描述为最多 300 个 sub-agents、4,000 个 coordinated steps；这是发布方对编排能力的描述，不是独立 benchmark 结果。[官方博客](https://www.kimi.com/en/blog/kimi-k2-6)还展示了两个长时程编码案例：Mac 上优化 Qwen3.5-0.8B 的案例报告 4,000 多次 tool call 和超过 12 小时；`exchange-core` 案例报告运行 13 小时和超过 1,000 次 tool call。文章没有说明这些案例都使用了 300 个 Agent，也未提供可比较的受控吞吐实验，因此 tool call 数、运行时长和 swarm 并发规模要分开记。
+Kimi K2.6 的发布快照日期是 2026-04-20。Moonshot 当时的官方材料把它的 Agent Swarm 描述为最多 300 个 sub-agents、4,000 个 coordinated steps；这是发布方对当时编排能力的描述，不是独立 benchmark 结果。[官方博客](https://www.kimi.com/en/blog/kimi-k2-6)还展示两个长时程编码案例：Mac 上优化 Qwen3.5-0.8B 的案例报告 4,000 多次 tool call 和超过 12 小时；`exchange-core` 案例报告运行 13 小时和超过 1,000 次 tool call。文章没有说明这些案例都使用了 300 个 Agent，也没有提供可比较的受控吞吐实验，因此 tool call 数、运行时长和最大并发规模要分开记录。
 
-另一个数量属于模型内部结构：[K2.6 固定 config](https://huggingface.co/moonshotai/Kimi-K2.6/resolve/7eb5002f6aadc958aed6a9177b7ed26bb94011bb/config.json)列出 384 个 routed experts、每 token 选择 8 个 expert 和 1 个 shared expert。按公开材料的层级区分，MoE expert 是模型中的路由单元，sub-agent 是 harness 组织的外部执行实例；二者不能互换。外部 worker 仍需自己的任务图、上下文、权限、预算、workspace、取消和 artifact verifier。
+产品接口还会继续变化。截至 2026-12-04，Kimi 帮助中心称当前 Agent Swarm 由 Kimi K3（K3 Swarm）驱动；因此，下文的 300 个 sub-agents、长时程案例和 K2.6 模型配置只说明 K2.6 发布材料中的具体证据，不能直接写成当前 Kimi Swarm 的配置。[Kimi Agent Swarm 帮助中心](https://www.kimi.com/en/help/agent/agent-swarm)
+
+另一个数量属于模型内部结构：[K2.6 配置快照](https://huggingface.co/moonshotai/Kimi-K2.6/resolve/7eb5002f6aadc958aed6a9177b7ed26bb94011bb/config.json)列出 384 个 routed experts、每 token 选择 8 个 expert 和 1 个 shared expert；[模型仓库当前配置](https://huggingface.co/moonshotai/Kimi-K2.6/blob/main/config.json)也展示这些字段。按公开材料的层级区分，MoE expert 是模型中的路由单元，sub-agent 是 harness 组织的外部执行实例；二者不能互换。外部 worker 仍需自己的任务图、上下文、权限、预算、workspace、取消和 artifact verifier。
 
 一个可审计的 K2.6 swarm trace 至少记录：
 
@@ -777,11 +790,11 @@ model/revision -> subtask DAG -> worker context/permission
 -> artifact revision -> coordinator merge/retry/cancel
 ```
 
-K2.6 [模型卡](https://huggingface.co/moonshotai/Kimi-K2.6)说明 `preserve_thinking` 可把 `reasoning_content` 保留到后续轮次，且默认关闭；这是该模型接口的对话状态合同。Swarm 系统还应另行回放工具 schema、工具结果和权限决定，因为模型提出调用不等于宿主执行。K2.6 相关参数、部署验收与评测边界见[第二十一册第 90 章](../../book-21-transformer-architecture-evolution/chapters/90-kimi-k2.6-native-multimodal-agent-swarm与推理验收.md)；不能迁移 K2.7 Code/K3 的 Agent 结果。
+K2.6 [模型卡](https://huggingface.co/moonshotai/Kimi-K2.6)说明 `preserve_thinking` 可把 `reasoning_content` 保留到后续轮次，且默认关闭；这是该模型接口的对话状态合同。Swarm 系统还应另行回放工具 schema、工具结果和权限决定，因为模型提出调用不等于宿主执行。K2.6 相关参数、部署验收与评测边界见[第二十一册第 90 章](../../book-21-transformer-architecture-evolution/chapters/90-kimi-k2.6-native-multimodal-agent-swarm与推理验收.md)；不能把该模型或该 harness 的结果直接迁移到别的模型、产品或运行时。
 
-## 14.26 Grok 4.20：研究型 Multi-agent 的运行时账本
+## 14.25 Grok 4.20：研究型 Multi-agent 的运行时账本
 
-xAI 的[官方文档](https://docs.x.ai/developers/model-capabilities/text/multi-agent.md)将 `grok-4.20-multi-agent` 定义为 Realtime Multi-agent Research beta。一次请求不是简单复制 16 份 prompt，而是由多个专门 Agent 搜索、分析、交叉核验，再由 leader agent 综合。可观察的系统图应写成：
+截至 2026-12-04，Grok 的[官方 multi-agent 文档](https://docs.grok.com/developers/model-capabilities/text/multi-agent)将 `grok-4.20-multi-agent` 描述为 Realtime Multi-agent Research；模型页列出的当前 beta 版本为 `grok-4.20-multi-agent-0309`。一次请求不是简单复制 16 份 prompt，而是由多个专门 Agent 搜索、分析、交叉核验，再由 leader agent 综合。可观察的系统图应写成：
 
 ```text
 user goal
@@ -793,8 +806,16 @@ user goal
   -> verifier / final response
 ```
 
-文档列出 4/16 两种运行规模，并把 `reasoning.effort=low/medium` 与 `high/xhigh` 映射到相应 Agent 数量；这是该 beta 服务的编排配置，不是普通模型内部推理深度。[Grok 4.20 模型页](https://docs.x.ai/developers/models/grok-4.20)和 Multi-agent 文档均为动态官方资料（2026-11-16 核阅）。生产 trace 至少要保存 sub-agent role、prompt/revision、工具调用、来源、重试、汇总依据和 leader 的最终引用。
+文档列出 4/16 两种运行规模，并把 `reasoning.effort=low/medium` 与 `high/xhigh` 映射到相应 Agent 数量；这是该服务的编排配置，不是普通模型内部推理深度。[Grok 4.20 beta 模型页](https://docs.grok.com/developers/models/grok-4.20-multi-agent-beta-0309)和 [Multi-agent 文档](https://docs.grok.com/developers/model-capabilities/text/multi-agent)均为动态官方资料（2026-12-04 核验）。生产 trace 至少要保存 sub-agent role、prompt/revision、工具调用、来源、重试、汇总依据和 leader 的最终引用。
 
 xAI 文档称默认只把工具调用和 leader 最终响应返回给调用方；设置 `use_encrypted_content` 后，响应才会包含加密的 sub-agent 状态。它能帮助多轮延续，但不意味着客户端可以读取、编辑或重排隐藏 reasoning。内置 server-side tools 与宿主 function calling 还必须分账：前者由 xAI 执行，后者只产生模型提案，权限、数据库/API 副作用和幂等仍由宿主控制。
 
 评测时至少做 4-agent/16-agent/单 Agent 三组消融，并固定来源白名单、工具版本、问题集、预算、超时和 verifier。输出不仅包括最终质量，还包括证据召回、引用覆盖、重复检索率、错误汇总率、工具成本、p95 延迟和单位成功成本。更多 Agent 只有在这些指标的 Pareto 曲线改善时才是收益；多数票不能替代独立来源和外部验证。
+
+## 14.26 小结
+
+Agent Swarm 的核心不是 worker 数量，而是协作协议。任务图决定哪些工作可以并行；角色契约决定谁负责什么；artifact schema 让事实、证据、假设和测试可合并；只读共享和隔离 workspace 减少污染；独立 verifier 和单一 external executor 保护外部状态；租约、取消、幂等和 checkpoint 让失败可恢复；固定预算和结构消融才有资格说明并行是否创造了真实收益。
+
+可以先记住：多人一起写报告，不等于多人一起证明事实。工程审查还要继续追问：这些 worker 是否真的独立，是否看到了相同错误来源，候选是否经过外部验证，谁能够提交副作用，取消时外部状态是什么，以及并行带来的质量提升是否值得通信、延迟、GPU 和治理成本。
+
+当所有重要结论都能回到带版本的 artifact，当所有外部写入都经过受控执行和状态回读，swarm 才从“同时生成很多答案”变成了可审计的并行系统。Kimi K2.6 发布案例与 Grok 4.20 beta 文档都展示了具体产品如何暴露并行运行时；它们的配置和规模只对相应版本成立，不能用来替代本文的工程验收方法。

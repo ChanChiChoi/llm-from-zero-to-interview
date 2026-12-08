@@ -1,76 +1,109 @@
-# 17. LLaMA、GPT、Mistral 风格架构对比
+# 第十七章：LLaMA、GPT、Mistral 风格架构对比
 
-“GPT 用什么架构？”这个问题需要先补上版本。GPT-3 的论文公开了层数、宽度和注意力模式；GPT-4 技术报告说它是预测下一个 token 的 Transformer，却没有披露内部 block 规格；OpenAI 后来公开的 gpt-oss 又采用了 MoE、GQA 和局部/全局注意力组合。它们都叫 GPT，但不能据此认为内部结构相同。
+“GPT 用什么架构？”这句话少了一个关键条件：你问的是哪一版？GPT-3 论文公开了不少结构细节，GPT-4 的 2023 技术报告只披露有限信息，OpenAI 后来公开的 gpt-oss 又有 MoE、GQA 和局部/全局 attention。名字相近，不代表 block 相同。
 
-LLaMA 和 Mistral 也一样。本章不把品牌名当作架构模板，而是用公开版本说明怎样读 block 选择、配置字段和证据边界。我们要回答的是“这个版本采用什么结构”，而不是“哪个家族更强”。
+读架构不是为了背品牌参数，而是为了回答工程问题：这个版本的历史状态大概怎样增长？每层能直接读到多远？配置里哪个数字只是上限，哪个是经过验证的使用范围？本章用公开版本练习这套判断。
 
-## 17.1 先问“哪一个版本”，再问“什么架构”
+## 17.1 先确认模型版本，再读结构
 
-模型家族名通常包含多个时期、规模和用途不同的模型。比较之前，先锁定模型 ID、版本，以及它是基础模型还是指令微调版本。论文描述的方法、模型卡公开的配置、固定版本配置文件记录的字段，能支持的结论也不一样。
+模型名只是查找线索。记录模型时，至少要同时记下模型 ID、版本或文件 revision、基础版还是指令微调版，以及使用的来源。论文、模型卡和代码配置各自能证明的事情不同。
 
-以 GPT 为例，GPT-3 论文把 175B 模型描述为沿用 GPT-2 架构，特别指出层间交替使用密集注意力和局部稀疏注意力；报告还给出层数、隐藏宽度和注意力头数。GPT-4 技术报告只说明模型以预测文档下一个 token 为预训练目标，并能接收图像和文本输入；报告明确不提供架构、模型规模等细节，因此不能从 GPT-3 或产品表现反推出 GPT-4 的内部结构。[GPT-3 论文](https://arxiv.org/abs/2005.14165)；[GPT-4 技术报告](https://cdn.openai.com/papers/gpt-4.pdf)
+看几个 GPT 相关的公开例子：
 
-gpt-oss-20b 则有不同的公开模型卡：它是 24 层的 MoE Transformer，每个 token 激活约 3.6B 参数，并采用 GQA 与局部/全局注意力交替。这个版本能用于讨论 OpenAI 公布的架构，但不能据此推断 GPT-4 或其他 API 模型也使用相同结构。[gpt-oss 模型卡](https://deploymentsafety.openai.com/gpt-oss/architecture)
-
-因此，读到“GPT 使用某种注意力”时，要继续追问来源指的是 GPT-2、GPT-3、gpt-oss，还是一个没有公开配置的产品模型。相同做法也适用于 LLaMA 与 Mistral。
-
-## 17.2 用同一张 decoder block 图确定比较坐标
-
-本书第十六章已经说明，decoder-only 模型沿因果方向处理 token：当前层的表示经过注意力子层和前馈子层，再进入下一层。各版本常共享这个大体骨架，却可以替换或调整其中的部件。读模型卡时，下面这些坐标能帮助我们分清它们改了哪里：
-
-| 比较坐标 | 读配置时要问什么 | 它描述什么 |
+| 指定对象 | 公开来源能确认什么 | 不能据此推断什么 |
 | --- | --- | --- |
-| 位置表示 | 位置向量加在什么位置，或位置关系怎样进入注意力？ | 模型怎样获得 token 顺序信息 |
-| 归一化 | 用什么归一化函数，放在子层之前还是之后？ | block 中激活值如何被规范化 |
-| 注意力头 | query heads 与 key/value heads 各有多少，是否分组共享？ | 注意力通道的组织方式及 KV 状态规模 |
-| 可见范围 | 每层读取全部前文，还是只读取局部窗口？不同层的规则是否不同？ | 当前表示能从哪些较早位置取得信息 |
-| 前馈子层 | 是普通稠密 FFN、门控 FFN，还是 MoE 专家层？ | 注意力之后怎样变换表示、是否按 token 路由到专家 |
-| 上下文相关字段 | 来源写的是训练序列长度、`context_len`、`max_position_embeddings`，还是 `sliding_window`？ | 这些字段各自描述的范围，不应被压成一个数字 |
+| GPT-3 175B | 论文给出 96 层、96 个 attention heads、2048-token context，并说明层间使用 dense 与局部稀疏 attention | 不能把这些参数套到后来 GPT 产品模型 |
+| GPT-4（2023 技术报告） | 报告称它是 Transformer-based、以预测下一个 token 预训练，能接收图像和文本输入 | 报告明确未披露内部架构和模型规模；缺失字段应记为未知 |
+| gpt-oss-20b | 官方模型卡公开它是 24 层 MoE Transformer，64 个 query heads、8 个 KV heads，局部窗口与 dense attention 交替 | 这是 gpt-oss 的公开结构，不代表 GPT-4 或其他服务模型 |
 
-这些字段是比较工具，不是每个模型都必须填满的检查表。来源没有公开某个部件时，标记为未知比从家族名补全更可靠。归一化和注意力机制的细节分别见[第六章](06-residual-layernorm-rmsnorm-prenorm与训练稳定性.md)和[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)；本章只解释它们怎样帮助我们读具体版本。
+对应来源是 [GPT-3 论文](https://arxiv.org/abs/2005.14165)、[GPT-4 2023 技术报告](https://cdn.openai.com/papers/gpt-4.pdf)和 [gpt-oss 官方模型卡](https://deploymentsafety.openai.com/gpt-oss/architecture)。报告不公开某项结构时，不要用模型表现、名称或相邻版本替它补答案。
 
-## 17.3 位置、归一化与前馈子层：同一主干里的不同部件
+同样的核验方法适用于 LLaMA 和 Mistral。后文所有数字都绑定在具体公开版本上，不把一个版本的字段扩展成整个家族的定义。
 
-GPT-2 的公开参考实现把 token embedding 与可学习的位置表相加，在注意力和 MLP 子层前使用 LayerNorm，MLP 使用 GELU。GPT-3 论文说明它沿用 GPT-2 架构，只有注意力模式是特别指出的例外。因此，把这些细节作为 GPT-3 公开设计基线，是由论文和参考实现共同支持的判断；它不代表后来的闭源 GPT 模型。[OpenAI GPT-2 参考实现](https://github.com/openai/gpt-2/blob/master/src/model.py)；[GPT-3 论文 §2.1](https://arxiv.org/abs/2005.14165)
+## 17.2 把 decoder block 看成一条重复的信息处理线
 
-原始 LLaMA 论文报告了另一组选择：在 Transformer 子层前进行预归一化，归一化函数采用 RMSNorm；前馈子层采用 SwiGLU；位置信息通过每层的旋转位置嵌入 RoPE 加入，而不是使用可学习的绝对位置表。Meta 后续的 Llama 3 技术报告称其仍是标准稠密 Transformer，并在公开的 8B 配置表中列出 SwiGLU、RoPE 与 GQA；表中 RoPE 基频为 500,000。Llama 3.1 官方模型卡另外列出 128K 上下文和 GQA。这里引用的论文表与模型卡各自对应不同的公开说明，不应把某个字段悄悄挪到所有 LLaMA 版本上。[原始 LLaMA 论文](https://arxiv.org/abs/2302.13971)；[Llama 3 技术报告](https://arxiv.org/abs/2407.21783)；[Llama 3.1 官方模型卡](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md)
+读一个 decoder-only 模型时，可以先用这条简化流程定位部件：
 
-Mistral 7B v0.1 也采用预归一化。它的固定配置记录 `rms_norm_eps=1e-5`、`rope_theta=10000` 和 `hidden_act=silu`；与之对应的 Transformers v4.34.0 参考实现显示，block 在 attention 与 MLP 子层前使用 RMSNorm，RoPE 作用于 Q/K，MLP 将 SiLU 门控分支与另一投影逐元素相乘。这里的实现核验只解释这一固定配置，不代表后续 Mistral 版本都使用相同组件。[Mistral v0.1 固定配置](https://huggingface.co/mistralai/Mistral-7B-v0.1/blob/93bc63fc98d90b891e2ab513e1ebb7480424cec3/config.json)；[Transformers v4.34.0 Mistral 实现](https://github.com/huggingface/transformers/blob/v4.34.0/src/transformers/models/mistral/modeling_mistral.py)
+```text
+token → 位置线索 → 注意力读取历史 → 前馈层变换表示 → 重复多层 → 预测下一个 token
+```
 
-gpt-oss 的模型卡则明确记录了 RMSNorm、RoPE 和带 SwiGLU 激活的 MoE 前馈层。它仍使用 Transformer decoder 主干，但前馈子层不再是每个 token 都经过同一组稠密权重：路由器为 token 选择专家。专家路由机制见[第二十一章](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)，Dense 与 MoE 的训练/服务成本见[第二十二章](22-Dense与MoE训练服务trade-off.md)。
+真实 block 还会有残差连接、归一化和实现细节，顺序也可能变化。对工程选型，先认清这几类字段就能问出有用的问题：
 
-位置编码决定模型如何把顺序线索放进计算，归一化和前馈子层则决定每层表示怎样变化。它们是可分别替换的设计点，不是“GPT”“LLaMA”这些名字自带的定义。RoPE 的位置关系与扩展方法见[第七章](07-position-encoding总览-sinusoidal-learned-relative-rope-alibi.md)和[第十八章](18-RoPE与长上下文位置外推.md)。
-
-## 17.4 MHA 与 GQA：看清 Q 头和 KV 头是否一一对应
-
-注意力配置中，query heads 负责提出不同的查询；key 和 value heads 提供被查询的位置表示和值。MHA 为每个 query head 配有各自的 K/V head。MQA 让所有 query heads 共用一组 K/V。GQA 位于两者之间：先把 query heads 分组，每组共享一组 K/V。GQA 论文把这种中间方案作为降低 KV 状态读取量的设计，并在其特定的 T5 uptraining 实验中报告：GQA 的质量接近 MHA，速度接近 MQA。这个结果受实验配置约束，不等于所有 GQA 模型在所有硬件上都会达到同样的速度或质量。[GQA 原论文](https://arxiv.org/abs/2305.13245)
-
-配置里的头数能让这层关系变得具体。Llama 3 8B 和 Mistral 7B v0.1 的论文都列出 32 个 query heads、8 个 KV heads；按 GQA 分组时，每组对应 4 个 query heads。gpt-oss-20b 的模型卡列出 64 个 query heads、8 个 KV heads，每组对应 8 个 query heads。KV heads 少于 query heads，意味着不同 query 组复用同一组 K/V；它直接改变注意力的结构和缓存中的 KV 数量，但模型质量、实际吞吐仍受其他因素影响。
-
-GPT-3 175B 论文列出 96 个注意力头，并称其架构沿用 GPT-2、只有 attention pattern 例外。GPT-2 参考实现为各个头分别生成 Q、K、V，因此可以把这两个来源合起来，将 GPT-3 公开基线视为 MHA 设计。这里是对指定公开版本的来源推断；它不能用于猜测未披露 GPT 模型的 KV 头数。KV cache 的容量计算与推理阶段影响由[第十一章](11-kv-cache长上下文推理和显存增长问题.md)主讲。
-
-## 17.5 Dense 与滑动窗口：局部窗口不等于总上下文
-
-注意力头的数量描述了通道怎样组织，可见范围则描述每层能从哪些 token 读信息。普通因果注意力允许位置查看全部较早 token。局部窗口注意力只开放附近一段位置。即使某层只看局部范围，上一层的表示也可能已经汇集更远处的信息；层层传递后，一个 token 的影响可以跨出单层窗口。它说明“局部可见”不等于“模型永远看不到窗口外的信息”，但这种间接传递不保证模型能可靠检索任意距离的内容。
-
-Mistral 7B v0.1 论文给出的滑动窗口宽度为 4,096，模型有 32 层；论文据此报告约 131K token 的理论 attention span，同时在表格中把 `context_len` 列为 8,192。理论 span 描述信息在层间可能传播的最远范围，不等同于该版本训练和声明的上下文窗口。固定 revision 的官方配置还把 `max_position_embeddings` 写为 32,768，并单独记录 `sliding_window=4096`。这几个值来自不同字段与材料，不能把配置上限直接解释成已训练、已验证或可靠使用的上下文长度。[Mistral 7B 论文](https://arxiv.org/abs/2310.06825)；[固定 revision 的 Mistral 配置](https://huggingface.co/mistralai/Mistral-7B-v0.1/blob/93bc63fc98d90b891e2ab513e1ebb7480424cec3/config.json)
-
-局部与全局层也可以交替。GPT-3 论文和 gpt-oss 模型卡都报告局部窗口与密集注意力交替；gpt-oss 的模型卡把局部带宽列为 128。全局层提供跨序列读取路径，局部层则限制该层的直接可见范围。Mistral 7B v0.1 论文使用的是滑动窗口设计，并报告在特定窗口、序列长度和经过修改的 attention 实现下的速度与缓存收益。这些收益是该论文的实验结果，不是仅凭“使用 SWA”就能推出的普遍结论。
-
-LLaMA 的长上下文版本也显示，窗口、位置机制和训练长度必须分开看。Llama 3 的技术报告描述从原始 8K 上下文继续训练到 128K；Llama 3.1 官方模型卡列出 128K context length。长上下文的 RoPE 扩展、训练适配和评测边界详见[第十八章](18-RoPE与长上下文位置外推.md)。本章只要求读者辨认来源中的字段，不把一个最大数字当成模型能可靠利用所有位置的证据。
-
-## 17.6 用版本化对照得出有限结论
-
-下表把论文和模型卡中可核验的版本放在一起。它用来练习定位结构与辨认未知项，不构成质量或推理速度排名。
-
-| 指定对象 | 来源支持的结构事实 | 读取时要保留的边界 |
+| 配置位置 | 白话解释 | 可能影响什么 |
 | --- | --- | --- |
-| GPT-3 175B | 96 层、96 个注意力头；GPT-2 架构基线；层间交替 dense 与局部稀疏 attention；上下文窗口 2,048（[论文](https://arxiv.org/abs/2005.14165)） | GPT-2 参考实现可补充公开基线的可学习绝对位置、LayerNorm、GELU 与 MHA（[实现](https://github.com/openai/gpt-2/blob/master/src/model.py)）；不能推广到 GPT-4 等未披露模型 |
-| GPT-4 技术报告 | 说明 Transformer、自回归 next-token 预训练、图像/文本输入（[技术报告](https://cdn.openai.com/papers/gpt-4.pdf)） | 报告未披露 block 结构或模型规模；应记录为未知 |
-| gpt-oss-20b | 24 层 MoE；64 个 query heads、8 个 KV heads；RoPE；局部窗口与 dense 层交替（[模型卡](https://deploymentsafety.openai.com/gpt-oss/architecture)） | 模型卡列出 128K 上下文和 128-token 局部带宽；仅代表 gpt-oss 版本 |
-| Llama 3 / 3.1 8B | 论文列出 32 层、32 个 query heads、8 个 KV heads、SwiGLU、RoPE（[Llama 3 报告](https://arxiv.org/abs/2407.21783)）；官方 3.1 卡列出 GQA 和 128K context（[模型卡](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md)） | 论文表、3.1 卡和具体 config 是不同证据对象；引用时注明用的是哪一项 |
-| Mistral 7B v0.1 | 32 层、32 个 query heads、8 个 KV heads、4,096 窗口；论文表列 `context_len=8,192`（[论文](https://arxiv.org/abs/2310.06825)）；固定配置与 v4.34.0 实现记录 RMSNorm、RoPE 和 SiLU 门控 MLP（[配置](https://huggingface.co/mistralai/Mistral-7B-v0.1/blob/93bc63fc98d90b891e2ab513e1ebb7480424cec3/config.json)、[实现](https://github.com/huggingface/transformers/blob/v4.34.0/src/transformers/models/mistral/modeling_mistral.py)） | 固定配置另列 `max_position_embeddings=32,768`；不能将字段合并成同一“有效上下文” |
+| 位置机制，如 RoPE | 模型怎样得到 token 的顺序或距离线索 | 长序列位置处理和外推能力，需要结合训练与评测看 |
+| 归一化，如 RMSNorm | 每层在什么位置规范化激活值 | 训练稳定性和具体实现，不直接告诉你模型质量 |
+| Q heads 与 KV heads | 有多少组查询在读取历史；多少组历史表示被共享 | KV cache 的规模和读取量；实际速度仍要实测 |
+| Attention 可见范围 | 当前层能直接读取全历史，还是只读附近窗口 | 远处信息的直接读取路径和缓存保留方式 |
+| 前馈层，如 Dense FFN 或 MoE | 注意力之后怎样处理当前 token 的表示 | 参数存放、每 token 激活计算和服务调度方式 |
 
-表中一个版本比另一个版本多了局部窗口、GQA 或 MoE，只能说明这些公开配置的结构不同。若要比较能力、质量或速度，还必须对齐模型规模、tokenizer、训练数据与训练配方、长上下文训练、后训练、软件和硬件、输入负载与评测协议。模型间的 benchmark 分数或单次吞吐差异不能单独证明某个 block 设计更优。
+这张表是读模型卡的入口，不表示所有论文都提供了全部字段。归一化和注意力头的原理分别见[第六章](06-residual-layernorm-rmsnorm-prenorm与训练稳定性.md)和[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)；本章关注这些部件在具体版本里怎样对应到工程问题。
 
-实际阅读模型架构时，可以按这样的顺序推进：先锁定模型名、版本和来源；再把位置表示、归一化、头数、可见范围与 FFN 对齐；对每个字段确认它的定义和适用版本；最后把来源明确写出的事实与自己的推断分开。家族名帮助我们找入口，具体版本和公开证据才支持架构结论。GPT 谱系的变化见[第五十一章](51-GPT-decoder-only-scaling-ICL.md)；注意力变体、归一化、位置机制、KV cache 与 MoE 的完整解释分别见本册[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)、[第六章](06-residual-layernorm-rmsnorm-prenorm与训练稳定性.md)、[第七章](07-position-encoding总览-sinusoidal-learned-relative-rope-alibi.md)、[第十一章](11-kv-cache长上下文推理和显存增长问题.md)、[第十八章](18-RoPE与长上下文位置外推.md)、MoE 路由和 Dense/MoE 成本的[第二十一章](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)/[第二十二章](22-Dense与MoE训练服务trade-off.md)，以及小模型和端侧效率的[第二十三章](23-小模型边缘模型与高效Transformer.md)。
+## 17.3 头数和可见范围，会改变历史读取路径
+
+先看 Q heads 和 KV heads。Query head 可以理解成提出一种查询；KV head 提供可供读取的历史表示。它们的组织方式不同：
+
+| 方式 | Query heads 怎样共享 KV | 直观取舍 |
+| --- | --- | --- |
+| MHA | 每个 query head 有自己的 KV head | 头之间保留独立 KV 表示，缓存较大 |
+| GQA | 一组 query heads 共用一个 KV head | 减少 KV 表示数量，兼顾多组查询 |
+| MQA | 所有 query heads 共用一个 KV head | KV 状态最少，但是否适合要看质量和实现 |
+
+Llama 3 8B 和 Mistral 7B v0.1 都报告 32 个 query heads、8 个 KV heads。平均分组后，每 4 个 query heads 共用一组 KV。gpt-oss-20b 报告 64 个 query heads、8 个 KV heads，即每 8 个 query heads 共用一组 KV。GQA 论文把它作为 MHA 与 MQA 之间的方案，并在特定 uptraining 实验中报告了接近 MHA 的质量和接近 MQA 的速度。[GQA 原论文](https://arxiv.org/abs/2305.13245)
+
+KV heads 较少通常意味着每个 token 要保存的 K/V 表示较少，但实际显存还受层数、head dimension、上下文长度、精度、batch 和缓存布局影响。仅凭“用了 GQA”不能承诺每个服务都更快；容量估算方法见[第十一章](11-kv-cache长上下文推理和显存增长问题.md)。
+
+再看注意力的可见范围。全 attention 的位置可以直接读取允许范围内的历史；滑动窗口层只直接看附近一段。多层叠加后，较远的信息可能逐层传递过来，但“理论上能影响输出”不保证模型能准确回忆远处的原文。
+
+| 公开版本 | 每层的可见范围 | 读数字时要留意 |
+| --- | --- | --- |
+| Mistral 7B v0.1 | 论文报告 sliding window 为 4096；32 层堆叠后，论文计算出约 131K 的理论信息传播范围 | 同一论文表格的 `context_len` 是 8192；理论传播范围不等于训练长度或可靠检索长度 |
+| gpt-oss-20b | 官方模型卡说明 banded window 与全局 dense attention 交替，窗口带宽为 128；dense 层扩展至 131,072 | 128 是局部层带宽，不是模型总上下文；全局层是另一条读取路径 |
+| Llama 3.1 | 官方模型卡列出 128K context length，并标出 GQA | 这个公开字段仍需和具体权重、runtime、长上下文任务评测一起看 |
+
+Mistral 7B 的窗口机制、`context_len` 和理论传播范围来自[原论文](https://arxiv.org/abs/2310.06825)；Llama 3.1 的上下文长度和 GQA 来自[官方模型卡](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md)。
+
+## 17.4 跟着一个固定配置读字段
+
+打开固定 revision 的 Mistral 7B v0.1 `config.json`，会看到类似这些字段：
+
+```json
+{
+  "hidden_act": "silu",
+  "max_position_embeddings": 32768,
+  "num_attention_heads": 32,
+  "num_hidden_layers": 32,
+  "num_key_value_heads": 8,
+  "rms_norm_eps": 1e-05,
+  "rope_theta": 10000.0,
+  "sliding_window": 4096
+}
+```
+
+这份配置固定在 [Mistral-7B-v0.1 的 revision `93bc63f`](https://huggingface.co/mistralai/Mistral-7B-v0.1/blob/93bc63fc98d90b891e2ab513e1ebb7480424cec3/config.json)。可以先读成白话：32 层；每层 32 个 Q heads；8 个 KV heads 由查询头分组共享；每层直接看的滑动窗口为 4096；前馈激活为 SiLU；位置相关字段使用 RoPE。
+
+这里有个很好的验收问题：`max_position_embeddings=32768`、`sliding_window=4096` 和论文表格里的 `context_len=8192` 不是同一个量。前者是配置字段，第二个是每层窗口，第三个是论文报告的上下文长度。Mistral 论文还讨论了层间理论传播范围约 131K；这也不是“模型已经在 131K 长度上训练并可靠找回信息”的证明。
+
+同样地，Llama 3 论文给出 8B 版本 32 层、32 个 attention heads、8 个 KV heads、SwiGLU 和 RoPE 基频 500,000；Llama 3.1 模型卡则列出 128K context length。论文和模型卡是不同来源，要在笔记里写清楚每个数字对应哪个版本、哪个字段。[Llama 3 技术报告](https://arxiv.org/abs/2407.21783)
+
+## 17.5 把结构字段变成上线前的检查项
+
+如果团队正在为长对话服务选模型，可以按下面顺序检查，而不是只看架构名称：
+
+1. **锁定权重。**记录模型 ID、revision、基础版或指令版、tokenizer 和 runtime 版本。
+2. **核对配置与实现。**把层数、Q/KV heads、窗口、位置字段、Dense/MoE 前馈层从模型卡或固定配置中摘出来；确认 serving runtime 真的按这些字段执行。
+3. **估算缓存。**用层数、KV heads、head dimension、精度、上下文长度和并发量估算 KV cache，再用实际运行值核对。
+4. **测历史读取。**把同一事实放在短、中、长 prompt 的不同位置，测引用准确率；局部窗口或理论传播范围不能替代这项测试。
+5. **测服务表现。**用真实请求长度和并发量对比 TTFT、后续 token 间隔、吞吐、尾延迟和显存；结构差异只提供测试假设，不直接给出性能结论。
+6. **标记未知项。**来源没有公开的字段就留空，不能从模型家族名、benchmark 分数或其他版本补齐。
+
+对推理工程师来说，配置表的价值在于形成可验证的假设：KV heads 可能改变缓存预算；滑动窗口改变单层直接读取范围；MoE 影响权重存放和每 token 计算。真正的业务选择还要看质量、容量、延迟、硬件和 runtime 版本。
+
+## 17.6 面试时，先讲来源，再讲工程影响
+
+面试官问“LLaMA、GPT 和 Mistral 分别是什么架构”，可以这样回答：
+
+> 我会先问具体版本，因为家族名不能确定 block。然后看论文、模型卡和固定 revision 的配置，确认注意力头、KV 头、可见窗口、位置机制和前馈层。例如 Mistral 7B v0.1 的论文报告 32 个 Q heads、8 个 KV heads 和 4096 窗口；GPT-4 的 2023 技术报告没有披露这些内部配置；gpt-oss-20b 的官方卡则明确公开了 MoE、GQA 和局部/全局注意力。最后我会把字段转换成缓存和长历史回查的测试假设，并在目标 runtime 与请求负载下验证，不会从架构名字直接推断质量或速度。
+
+这种答法包含三个企业项目需要的能力：能找到确切来源；能说明结构字段可能影响哪里；能把尚未验证的推断转成测试。各部件机制见本册[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)、[第六章](06-residual-layernorm-rmsnorm-prenorm与训练稳定性.md)、[第七章](07-position-encoding总览-sinusoidal-learned-relative-rope-alibi.md)、[第十一章](11-kv-cache长上下文推理和显存增长问题.md)、[第十八章](18-RoPE与长上下文位置外推.md)、[第二十一章](21-MoE路线Switch-GShard-Mixtral-DeepSeek.md)和[第二十二章](22-Dense与MoE训练服务trade-off.md)。

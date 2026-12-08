@@ -44,3 +44,23 @@
 - MIG、时间片、GPU 专属节点等设备边界和能力已在第 12 章讨论，不从 Namespace 推断。
 - 法规、数据保留、跨区域、模型产物分类和导出限制须按实际司法辖区、合同和组织政策核对；本文不宣称通用法律结论。
 
+## 2026-12-08 官方资料复核补充
+
+本次重核 Kubernetes 多租户、RBAC、网络、运行时、Secret 和配额语义，并确认 NIST AI RMF Generative AI Profile 中关于来源与隐私风险的依据。结论适用于对应上游机制；云厂商、CNI、CSI、身份服务和组织政策仍需单独验证。
+
+### 隔离架构、身份和策略执行
+
+- Kubernetes Multi-tenancy：<https://kubernetes.io/docs/concepts/security/multi-tenancy/>。当前文档将 Namespace per tenant 与虚拟控制面列为主要共享集群模式，并强调数据面隔离仍需独立设计。Namespace 有助于 API 对象分组和策略作用域，但不隔离共享内核、网络、存储、节点或非 namespaced API。专用节点可减少 noisy neighbor 并改变故障/访问范围，但 kubelet、API 服务和其他共享组件仍是需要评估的边界。对不受信任代码可评估 sandboxed container、虚拟控制面或专用集群，取舍取决于威胁模型和成本。
+- RBAC Good Practices：<https://kubernetes.io/docs/concepts/security/rbac-good-practices/>。可创建 Pod 或 workload 的身份可能间接使用同 Namespace 的 Secret、ConfigMap、PVC，并以该 Namespace 中的 ServiceAccount 运行；`get/list/watch` Secret 本身也可揭示内容。RBAC 的允许对象动作不自动验证 PodSpec 的业务属性。
+- Kubernetes Application Security Checklist：<https://kubernetes.io/docs/concepts/security/application-security-checklist/>。建议按 workload 需要配置 ServiceAccount；不需要访问 API 时关闭自动 token 挂载；限制权限提升并验证镜像来源。
+- Pod Security Standards：<https://kubernetes.io/docs/concepts/security/pod-security-standards/>。Privileged、Baseline、Restricted 是对 PodSpec 运行时安全字段的策略标准，不能替代网络、数据授权、镜像供应链或更强租户边界。
+- Network Policies：<https://kubernetes.io/docs/concepts/services-networking/network-policies/>。NetworkPolicy 需要 CNI 支持并执行；NetworkPolicy 对象存在不能证明当前数据面已加载规则。当前上游文档说明默认 pod 通信模型和规则应用生命周期具有实现相关条件；NetworkPolicy 主要表达 L4 连接控制，不提供通用传输加密或应用身份认证。还应验证新 Pod 启动与策略传播之间的窗口。
+- Resource Quotas：<https://kubernetes.io/docs/concepts/policy/resource-quotas/>。除 CPU/GPU 等申请量，还可以对 Namespace 中的对象数量设 quota 以保护 API 控制面。Quota 不等于设备专属或端到端性能保障。
+
+### Secret、静态加密和数据产物
+
+- Secrets：<https://kubernetes.io/docs/concepts/configuration/secret/>；Secrets Good Practices：<https://kubernetes.io/docs/concepts/security/secrets-good-practices/>。Secret data 的 Base64 表示不是加密；Secret 默认未加密地保存在 etcd。获准创建 Namespace 内 Pod 的身份可通过 Pod spec 间接挂载/读取该 Namespace Secret。访问 `get/list/watch`、etcd 和 workload creation 应分别治理。
+- Encrypting Confidential Data at Rest：<https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/>。Kubernetes API 资源静态加密需显式配置，保护写入 etcd 的 API 数据；它不加密挂载给容器的文件系统数据，也不阻止获准 API identity 在运行时读取 Secret。密钥保管、轮换和存储层加密分别核对。
+- NIST AI RMF Generative AI Profile (NIST AI 600-1)：<https://doi.org/10.6028/NIST.AI.600-1>。出版物建议记录数据来源、数据质量、模型用途和训练上下文，并通过评估/红队关注训练样本输出、模型提取、成员推断与敏感信息暴露。它不规定所有模型/Checkpoint 自动继承训练数据最高分类；产物授权需结合组织政策、许可和风险评估。
+
+本次只核对官方资料，没有配置或测试目标集群的 RBAC、admission、NetworkPolicy/CNI、Secret encryption provider、PVC/对象存储、GPU sandbox 或多租户观测隔离。正文将“配置存在”和“执行面有效”作为不同检查项。

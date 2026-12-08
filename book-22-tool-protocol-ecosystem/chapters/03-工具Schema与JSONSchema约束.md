@@ -10,7 +10,7 @@
 
 不同 API 对这些字段的命名和放置方式并不统一：OpenAI function 工具把输入约束放在 `parameters`，Anthropic Messages 使用 `input_schema`，Gemini Function Calling 使用 `parameters`。这些字段描述的是工具输入；不要因它们使用 JSON Schema 或相近格式，就推断结果也被同一 schema 约束。[OpenAI Function Calling 指南](https://developers.openai.com/api/docs/guides/function-calling)、[Anthropic 工具定义](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)、[Gemini Function Calling 指南](https://aistudio.google.com/docs/function-calling)
 
-在 JSON Schema 中，`description` 是解释性信息，帮助理解 schema 或引导模型；它不等同于 `type`、`required` 或 `maximum` 这类结构断言。比如写着“数量最多 20”的描述，并不会自动让所有 validator 拒绝数量 21。要检查这样的值，须使用受支持的约束关键字，并确认实际 validator 或生成 API 确实执行了它。[JSON Schema Core](https://json-schema.org/draft/2020-12/json-schema-core)
+在 JSON Schema 中，`description` 是解释性注释，能帮助人或模型理解字段，但它不等同于 `type`、`required` 或 `maximum` 这类可验证条件。比如描述写着“最多查 20 条”，不会自动让 validator 拒绝 21。要检查这样的值，必须使用受支持的约束关键字，并确认实际 validator 或生成 API 确实执行了它。[JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/)、[Annotations](https://json-schema.org/understanding-json-schema/reference/annotations)
 
 ## 3.2 JSON 对象、字段存在性与值约束
 
@@ -25,20 +25,50 @@ JSON Schema 描述的是数据结构和值。工具参数常是 `object`：`prop
 | `enum` | 值必须等于列举项之一 | 只能检查候选值是否属于集合，不能判断该选项是否符合当前业务意图 |
 | `minimum`、`maximum`、`minItems` | 数字范围或数组长度 | API 端未必支持，或未必在生成时强制执行 |
 
-例如，若 `required` 只列出 `query`，那么缺少 `limit` 可以仍然符合 schema；但若 `limit` 的 schema 是整数，显式提供 `"limit": null` 就不符合这个类型。只有把 `null` 列入允许的类型，`null` 才是有效值。`default` 也是 schema 中的注释信息；是否补上默认值，需要消费数据的程序另行实现。[JSON Schema 对象指南](https://json-schema.org/understanding-json-schema/reference/object)、[JSON Schema 验证词汇](https://json-schema.org/draft/2020-12/json-schema-validation)
+把这些规则放回 `find_order`：它必须收到订单号，可选地返回摘要或事件明细。以下是标准 Draft 2020-12 schema 的示意，展示的是参数对象，不是可原样复制到任一家 API 的完整工具定义：
 
-字符串和数字也有相应关键字，例如 `pattern`、`minimum` 和 `maximum`。按 Draft 2020-12，`pattern` 中的正则表达式不默认锚定到整个字符串；若要表达整个值都必须匹配，应按需要加 `^` 和 `$`。`format` 的角色还取决于 validator 使用的 vocabulary：它可能提供日期、邮箱等语义注释，也可能作为断言执行。因此，不能只看到 schema 写了 `format: date` 就断言所有验证器都会拒绝无效日期。[JSON Schema 验证词汇](https://json-schema.org/draft/2020-12/json-schema-validation)
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "pattern": "^ORD-[0-9]{6}$"
+    },
+    "view": {
+      "type": "string",
+      "enum": ["summary", "events"]
+    }
+  },
+  "required": ["order_id"],
+  "additionalProperties": false
+}
+```
+
+按这份 schema，`{"order_id":"ORD-104208","view":"events"}` 通过：订单号是符合格式的字符串，`view` 也是列出的选项。`{"view":"events"}` 不通过，因为 `order_id` 没出现；`{"order_id":"ORD-104208","view":null}` 不通过，因为 `view` 只允许字符串枚举；多传 `tenant_id` 也不通过，因为这里明确关闭了额外字段。若希望缺少 `view` 时使用默认视图，消费参数的程序要自行设置；JSON Schema 的 `default` 注释不会在校验时自动补值。[JSON Schema 对象指南](https://json-schema.org/understanding-json-schema/reference/object)、[Annotations](https://json-schema.org/understanding-json-schema/reference/annotations)
+
+字符串和数字还有 `pattern`、`minimum`、`maximum` 等约束。`pattern` 默认只要求表达式能在字符串中匹配；上例加上 `^` 和 `$`，才要求整个订单号符合格式。`format` 则要看 validator 使用的 vocabulary 和配置：它可以只是日期、邮箱等语义注释，也可以作为断言执行。因此，看到 `format: date` 不能直接推断所有验证器都会拒绝无效日期。[JSON Schema Validation vocabulary](https://json-schema.org/draft/2020-12/json-schema-validation)
 
 ## 3.3 组合、条件与互斥字段的表达
 
-当参数结构有分支时，可以用组合 schema 表达不同条件。理解这些关键字时，可以先把它们和普通逻辑对应起来：
+当参数有分支时，组合 schema 用来说明输入必须通过哪些条件。可以先把关键字对应到熟悉的逻辑：
 
 - `allOf`：数据必须同时通过列出的每个子 schema。
 - `anyOf`：数据通过其中一个或多个子 schema 即可。
 - `oneOf`：数据必须恰好通过一个子 schema。
 - 条件 schema `if`、`then`、`else`：某个条件成立时，再应用对应分支的约束。
 
-设想一个查找工具可以按订单号或邮箱查询。若接口规定恰好选择一种查找方式，`oneOf` 可描述互斥分支；若业务允许两种条件同时出现，`anyOf` 的逻辑不同。只有写清分支中哪些字段必填、哪些字段不允许同时出现，schema 才表达了预期的输入关系。若所有分支都宽松地忽略额外字段，同一个对象可能同时匹配多个分支，从而不符合 `oneOf`。
+继续看订单查询：假设工具可以按订单号查，也可以按邮箱查；每个分支都要求自己的字段，并且没有禁止出现另一个分支的字段。结果如下：
+
+| 输入参数 | 匹配分支数 | `oneOf` | `anyOf` |
+| --- | ---: | --- | --- |
+| 只有 `order_id` | 1 | 通过 | 通过 |
+| 只有 `email` | 1 | 通过 | 通过 |
+| 同时有 `order_id` 和 `email` | 2 | 不通过：必须恰好匹配一个分支 | 通过：至少匹配一个分支即可 |
+| 两个字段都没有 | 0 | 不通过 | 不通过 |
+
+因此，`oneOf` 不只是“二选一”的文字说明：validator 会检查输入到底通过了几个分支。若产品规定两种查询条件不能同时出现，就要在 schema 中明确该规则；仅在描述里写“选一个”不能强制执行。分支还要列明必填字段和额外字段规则，否则实际匹配结果可能和设计者预想不同。[JSON Schema 组合指南](https://json-schema.org/understanding-json-schema/reference/combining)
 
 `allOf` 也不是面向对象语言里的继承。它只是要求同一份输入分别满足多个 schema；对象属性是否额外，还要结合 `properties`、`additionalProperties` 等关键字各自所在的 schema 位置理解。把几个简单 schema 拼在一起，不保证就能得到想象中的“子类”。[JSON Schema 组合指南](https://json-schema.org/understanding-json-schema/reference/combining)、[JSON Schema 条件指南](https://json-schema.org/understanding-json-schema/reference/conditionals)
 
@@ -46,28 +76,34 @@ JSON Schema 描述的是数据结构和值。工具参数常是 `object`：`prop
 
 ## 3.4 标准 schema 与模型 API 支持子集
 
-JSON Schema Draft 2020-12 规定了一套通用语义；模型 API 只实现其中一部分，或在 schema 输入到生成机制前进行转换。以下是截至 2026-11-30 核验的几种具体合同：
+JSON Schema Draft 2020-12 定义关键字的通用含义，但这还不能告诉你一个工具请求一定能否发出去。接入模型 API 时分开核对三个问题：validator 按标准怎样解释 schema；当前端点接受哪些关键字和组合；启用的生成模式是否真的强制这些条件。`strict` 是各家 API 的参数名，不是一个跨平台、含义完全相同的开关。
 
-| 接口 | 工具输入 schema 的公开约束 | 额外注意 |
+截至 2026-12-07，主要 API 的工具参数合同有这些差异：
+
+| 接口 | 参数入口与受约束生成 | 关键兼容条件 |
 | --- | --- | --- |
-| OpenAI Chat Completions / Responses function tools | 使用 JSON Schema 描述参数。strict 模式要求每个 object 设 `additionalProperties: false`，并把 `properties` 中所有字段列为 `required`；若业务上可选，可用包含 `null` 的类型表示。 | Chat Completions 默认非 strict；Responses 在省略 strict 时会尝试规范化成 strict 兼容形式，不兼容时可能回退到 best-effort 非 strict。strict 子集不支持全部标准关键字。[Function Calling](https://developers.openai.com/api/docs/guides/function-calling)、[Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses) |
-| Anthropic Messages tool use | 工具使用 `input_schema`；`strict: true` 可以对受支持子集启用符合 schema 的受约束生成。 | 当前文档列出 `oneOf`、数值上下界、字符串长度等限制。Anthropic SDK helper 可把部分不支持的约束移入描述文字，并在相应 helper 验证时再按原 schema 检查；描述文字本身不是硬约束。[Strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)、[Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) |
-| Gemini Function Calling | 函数参数放在 `parameters`；官方文档说明其只支持 OpenAPI schema 的子集。 | 复杂或深层 schema 可能被接口拒绝，须针对当前端点检查。[Function calling](https://aistudio.google.com/docs/function-calling) |
+| OpenAI Chat Completions / Responses function tools | 参数使用 JSON Schema；模型实际生成工具调用时，`strict: true` 会让参数遵循受支持的 schema。 | strict 要求每个 object 设 `additionalProperties: false`，并把 `properties` 中所有字段列入 `required`。业务上可选的值，要把 `null` 作为允许类型，同时仍列入 `required`。Chat Completions 未设置时默认非 strict；Responses 未设置时会尝试规范化为 strict 兼容形式，无法兼容时回退到 best-effort 非 strict。strict 不支持标准中的全部关键字。[Function Calling](https://developers.openai.com/api/docs/guides/function-calling)、[Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses) |
+| Anthropic Messages tool use | 工具参数放在 `input_schema`；`strict: true` 对受支持子集使用受约束生成。 | 当前共享限制文档支持有限形式的 `anyOf`、`allOf`，但不支持 `oneOf`、数值上下界和字符串长度约束；对象须设 `additionalProperties: false`。包含不支持特性的 schema 会被拒绝。需要互斥判断或这些数值/长度条件时，应用仍须自行验证，不能把它们只写进描述文字。[Strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)、[JSON Schema limitations](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) |
+| Gemini Function Calling | 函数参数放在 `parameters`；该入口只接受 OpenAPI schema 的一个子集。 | 深层或复杂 schema 可能超过生成约束的复杂度上限并返回 `400`。先缩小对象和分支，再按当前端点核对关键字。[Function calling](https://aistudio.google.com/docs/function-calling) |
 
-Gemini 的 `response_format.schema` 用于 structured output，是另一种输入位置和用途；该模式支持 JSON Schema 子集，但官方也指出部分约束（例如 `minLength`、`maxLength`、`uniqueItems`）不会由其受约束生成机制强制执行，需要调用方自行验证。不要把 structured-output schema 的关键词表直接当作 Gemini 工具参数 `parameters` 的完整支持表。[Gemini Structured Outputs](https://aistudio.google.com/docs/structured-output)
+回看 3.2 的 `view`：标准 schema 允许调用方省略它，但 OpenAI strict 要求 `properties` 中的字段都出现在 `required`。要保留“用户可以不选视图”的语义，就把 `view` 列入 `required`，并允许它的类型为字符串或 `null`；应用再把 `null` 解释成默认视图。线上字段此时是显式 `null`，不是缺失字段。这个差异会影响参数解析与默认值逻辑，不能只改 schema 而不改消费代码。[OpenAI Function Calling](https://developers.openai.com/api/docs/guides/function-calling)
 
-这类差异不只是字段名不同：API 可能限制哪些 schema 能提交，选择是否启用 strict 约束生成，或由 SDK 转换 schema。Anthropic 文档例如说明其 helper 会把部分不支持的约束从实际 schema 中移除并写入描述，再由本地验证 helper 检查原 schema；Google structured-output 文档则列出生成机制不会强制的约束。应用应确认实际发送的 schema 和后续验证行为，而不是把“本地 schema 文件”误当成服务端一定按原样执行的合同。[Anthropic Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Gemini Structured Outputs](https://aistudio.google.com/docs/structured-output)
+还要分清工具参数与结构化输出。Gemini 的 `response_format.schema` 是约束模型文本输出的另一条入口，不是函数工具的 `parameters`；它也有独立的 JSON Schema 支持表。当前 structured-output 文档明确说明 `minLength`、`maxLength`、`uniqueItems` 等关键字不会由受约束生成机制执行，需要应用校验。不能用这张表推断 Gemini 函数参数的完整能力。[Gemini Structured Outputs](https://aistudio.google.com/docs/structured-output)
+
+SDK 也可能在发送前改写 schema。Anthropic 的 structured-output helper 文档说明，特定 helper 会移除不支持的约束、把约束信息补进字段描述，并在该 helper 执行校验时按原 schema 检查结果；描述文字本身仍不是 API 的硬约束。这种 helper 行为不能泛化到所有工具调用路径。直接发送工具 schema 时，应用要按端点文档检查并补做未受支持条件的本地验证。[Anthropic Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
+
+schema 也会影响请求处理成本。Anthropic 文档说明首次使用某个 schema 时要编译 grammar，之后缓存 24 小时；改变结构或工具集合会让缓存失效。OpenAI 文档将“首次处理后缓存、变动可能增加延迟”的说明限定在微调模型上。Gemini 文档说明复杂函数 schema 可能因状态机分支或嵌套超过限制而被拒绝。这些是特定 API 的行为，不可拿来推算跨平台固定延迟。根据这些合同，一个实用做法是让结构保持稳定，把订单号作为参数值传入，而不是每次请求都把不同订单号改写成新的枚举 schema；部署前用目标端点测首请求延迟、稳定请求延迟和拒绝错误。[OpenAI Function Calling](https://developers.openai.com/api/docs/guides/function-calling)、[Anthropic Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)、[Gemini Function calling](https://aistudio.google.com/docs/function-calling)
 
 ## 3.5 结构合规并不等于调用正确
 
-回到 `find_order`：参数中的 `order_id` 是字符串，结构上可能有效，但订单号可能不存在；订单也可能不属于当前用户，或当前状态不允许执行后续操作。Schema 只能检查它所表达、并且实际 validator 执行的结构条件，无法仅凭参数对象确认这些业务事实。
+回到 `find_order`：`{"order_id":"ORD-104208"}` 可以通过前面的格式检查，但数据库里未必有这笔订单；即便订单存在，它也可能属于另一个租户，或者当前状态不允许继续操作。Schema 无法仅凭参数对象查询数据库、推断当前用户，或裁定业务是否允许。
 
 可以把检查分成三层：
 
-1. **数据结构**：参数是否是可解析的 JSON，字段和类型是否符合实际使用的 schema。
+1. **数据结构**：参数是否是可解析的 JSON，字段、类型和值约束是否符合本地实际执行的 schema。Provider strict 模式只覆盖它所支持的子集，应用需要在执行边界再次检查关键条件。
 2. **业务语义**：引用的对象是否存在，状态是否允许当前动作，参数是否符合用户实际请求。
-3. **授权策略**：当前用户、租户或主体是否有权读取该对象或执行该动作。
+3. **授权策略**：当前用户、租户或主体是否有权读取该对象或执行该动作。租户身份最好从已验证的认证上下文取得，而不是接受模型在参数中自行声明的 `tenant_id`。
 
-例如 `status: "cancelled"` 可以是合法枚举值，但不能说明这位用户有权取消对应订单；`order_id` 也可以是合规字符串，却不一定是用户所指的订单。应用应依据实际数据、业务状态和授权关系作出后续判断。OpenAI strict 与 Anthropic strict tool use 描述的是受支持 schema 下的参数结构符合性；Google 文档也提醒调用方仍需验证 schema 合规但语义错误的输出。[OpenAI Function Calling 指南](https://developers.openai.com/api/docs/guides/function-calling)、[Anthropic Strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)、[Gemini Structured Outputs](https://aistudio.google.com/docs/structured-output)
+例如某个状态字符串可以符合 `enum`，但不代表当前用户有权取消对应订单；`order_id` 也可能是格式正确但不存在的编号。应用要结合实际数据、状态和认证身份再决定是否执行。OpenAI strict 与 Anthropic strict tool use 提供的是受支持 schema 子集上的结构约束，Google 也提醒结构合规不等于语义正确。[OpenAI Function Calling 指南](https://developers.openai.com/api/docs/guides/function-calling)、[Anthropic Strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)、[Gemini Structured Outputs](https://aistudio.google.com/docs/structured-output)
 
 因此，“通过 schema 校验”只回答参数是否符合某些可检查的形状和值约束。它不证明工具选择正确、参数符合用户意图、业务允许该操作或调用者已获授权。下一章讨论模型怎样选择工具与调用方式；参数的业务语义校验和工具权限分别在第五章与第十二章展开。

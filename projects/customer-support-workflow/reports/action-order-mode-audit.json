@@ -1,0 +1,141 @@
+{
+  "action_order_modes_sha256": "9bc34591580f3859b2ceed1eb2ae54e8c0f592413595c7faf83a73b64160f736",
+  "by_intent": {
+    "credit_card": {
+      "counts": {
+        "gold_action_rows": 67,
+        "strict_state:candidate_ready": 34,
+        "strict_state:history_not_kb_prefix": 33,
+        "unordered_set_valid_rows": 40,
+        "unresolved_rows": 27
+      },
+      "strict_prefix_comparison_on_unordered_set_valid_rows": {
+        "strict_prefix_differs_but_set_allows_action": 8,
+        "strict_prefix_exact_observed_action": 18,
+        "strict_prefix_refuses_but_set_allows_action": 14
+      },
+      "unresolved_reason_counts_disjoint_by_precedence": {
+        "gold_action_already_seen": 1,
+        "gold_action_not_in_kb": 10,
+        "prior_action_outside_kb_set": 16
+      }
+    },
+    "search_results": {
+      "counts": {
+        "gold_action_rows": 64,
+        "strict_state:candidate_ready": 29,
+        "strict_state:history_not_kb_prefix": 35,
+        "unordered_set_valid_rows": 50,
+        "unresolved_rows": 14
+      },
+      "strict_prefix_comparison_on_unordered_set_valid_rows": {
+        "strict_prefix_differs_but_set_allows_action": 20,
+        "strict_prefix_exact_observed_action": 5,
+        "strict_prefix_refuses_but_set_allows_action": 25
+      },
+      "unresolved_reason_counts_disjoint_by_precedence": {
+        "duplicate_prior_actions": 1,
+        "gold_action_already_seen": 1,
+        "gold_action_not_in_kb": 8,
+        "prior_action_outside_kb_set": 4
+      }
+    },
+    "shopping_cart": {
+      "counts": {
+        "gold_action_rows": 70,
+        "strict_state:candidate_ready": 45,
+        "strict_state:history_not_kb_prefix": 24,
+        "strict_state:kb_sequence_complete": 1,
+        "unordered_set_valid_rows": 49,
+        "unresolved_rows": 21
+      },
+      "strict_prefix_comparison_on_unordered_set_valid_rows": {
+        "strict_prefix_differs_but_set_allows_action": 9,
+        "strict_prefix_exact_observed_action": 31,
+        "strict_prefix_refuses_but_set_allows_action": 9
+      },
+      "unresolved_reason_counts_disjoint_by_precedence": {
+        "gold_action_already_seen": 1,
+        "gold_action_not_in_kb": 12,
+        "prior_action_outside_kb_set": 8
+      }
+    },
+    "slow_speed": {
+      "counts": {
+        "gold_action_rows": 82,
+        "strict_state:candidate_ready": 34,
+        "strict_state:history_not_kb_prefix": 48,
+        "unordered_set_valid_rows": 70,
+        "unresolved_rows": 12
+      },
+      "strict_prefix_comparison_on_unordered_set_valid_rows": {
+        "strict_prefix_differs_but_set_allows_action": 26,
+        "strict_prefix_exact_observed_action": 5,
+        "strict_prefix_refuses_but_set_allows_action": 39
+      },
+      "unresolved_reason_counts_disjoint_by_precedence": {
+        "duplicate_prior_actions": 1,
+        "gold_action_not_in_kb": 4,
+        "prior_action_outside_kb_set": 7
+      }
+    }
+  },
+  "guidelines_sha256": "9264557941df24fe075138a632a2345172971573124a354ccb2ceee2a12e4c2a",
+  "kb_sha256": "7b1cdb1002e3353451f9a3c3f389f1eabd8ae5d46c1d76f567c71819711f3857",
+  "limitations": [
+    "The mode labels are a manually curated reading of pinned dataset task instructions, not production policy approval.",
+    "The unordered-set check verifies membership and prior-action bookkeeping only; it does not rank actions, judge dialogue appropriateness, validate values, or assess completion.",
+    "Rows outside the simple set criterion are unresolved by this audit and are not automatically treated as bad labels.",
+    "Gold subflow is used only to isolate the action-order question; these metrics are not end-to-end results."
+  ],
+  "mapping_sha256": "03b222175856bae2a90846378e124ad7259a5d5b112a14c895022c8f71c0d0a5",
+  "mode_contract": {
+    "boundary": "This records pinned ABCD task-instruction wording; it is not an approved production policy or proof that all other intents require a fixed order.",
+    "evidence_kind": "explicit_free_order_instruction",
+    "evidence_path": "instructions[0]",
+    "intents": [
+      "credit_card",
+      "search_results",
+      "shopping_cart",
+      "slow_speed"
+    ],
+    "interpretation": "The KB action list is treated as an allowed set for this diagnostic. The audit does not rank or recommend one action from the remaining set.",
+    "mode": "unordered_action_set"
+  },
+  "overall": {
+    "gold_action_rows": 283,
+    "strict_prefix_comparison_on_unordered_set_valid_rows": {
+      "emits_different_action_while_observed_action_is_also_allowed": 63,
+      "exact_observed_action": 59,
+      "refuses_but_allowed_set_contains_observed_action": 87
+    },
+    "strict_prefix_state_counts": {
+      "candidate_ready": 142,
+      "history_not_kb_prefix": 140,
+      "kb_sequence_complete": 1
+    },
+    "unordered_set_valid_rate": 0.738516,
+    "unordered_set_valid_rows": 209,
+    "unresolved_reason_counts_disjoint_by_precedence": {
+      "duplicate_prior_actions": 2,
+      "gold_action_already_seen": 3,
+      "gold_action_not_in_kb": 34,
+      "prior_action_outside_kb_set": 35
+    },
+    "unresolved_rows": 74
+  },
+  "scope": "dev only; customer-context gold take_action rows in explicitly unordered flows; gold subflow is an oracle diagnostic; test is not read",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "stable_example_ids": {
+    "strict_prefix_differs_but_set_allows_action": [
+      "6a60128e66d2cc635017b14d538c0c4144259ab10e04e380ed433215a3c58b9e",
+      "5566bf67798225c9232b5800f0d3a31cbbbe6a89e4b3e53623ef28b33fa5c462"
+    ],
+    "strict_prefix_refuses_but_set_allows_action": [
+      "f9f842db233c4112cebafc60cc10395ef10eb564edd2ed034738c9a78da7938d",
+      "fbabadebcef1a01727fc56ead09bbf581bd9bea638e02973e2dd8368c4ee4260"
+    ]
+  },
+  "status": "local_dev_action_order_diagnostic"
+}

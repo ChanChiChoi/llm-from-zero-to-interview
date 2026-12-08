@@ -1,44 +1,51 @@
 # 第十章：O(n²) Attention 的计算与显存瓶颈
 
-上一章讨论了 Transformer 的并行路径与 scaling 证据。本章把视线缩到一个具体成本：每个 query 需要和多少个 key 建立交互，以及这些交互怎样转成计算、存储和数据搬运。
+上一章说明了 Transformer 为什么能并行处理一段输入。本章从一个工程问题开始：给模型 32K 长度的输入，attention 会产生多少交互？这些交互要占多少计算和显存？答案取决于模型形状，也取决于实现是否把中间矩阵真的写到显存里。
 
-读完本章，读者应能做三件事：从张量形状数出 attention 的 pair 和主要 FLOPs；分清平方计算量与“必须存一张平方矩阵”不是同一件事；判断训练、prefill、decode 和不同 attention 改造分别改变了什么。本章只用理论账本解释机制，不把复杂度当成实际墙钟时间，也不把某一框架或硬件的表现推广成通用结果。
+读完本章，你应能拿到一组张量形状，估算 attention 的主要计算量和中间存储，解释 FlashAttention 改善了什么，并区分训练、prefill 和逐 token decode 的成本。本章的公式是估算工具，不是 GPU 实测时间预测器。
 
-## 10.1 从张量形状看 attention 在计算什么
+## 10.1 先算一个 32K 输入：显存账为什么会吓人
 
-Scaled dot-product attention 先用 query 与 key 的点积表示匹配程度，再按每个 query 的所有 key 归一化，并以这些权重汇总 value：
+先设一个用于估算的例子：batch size 是 1，query head 有 32 个，输入有 32768 个 token。暂时只看一种最直接的 dense attention 实现：每个 query 都和每个 key 算一次匹配分数。
+
+一个 head 要处理 32768 × 32768 个 query-key 位置对；32 个 head 合起来是：
 
 ~~~math
-O=\mathrm{softmax}\left(\frac{QK^\top}{\sqrt{d_h}}+M\right)V
+32768^2\times 32
+=34{,}359{,}738{,}368
+\approx 343.6\text{ 亿个位置对}
 ~~~
 
-$M$ 表示可选的可见性掩码；不可见的位置在 softmax 前被排除。缩放项 $\sqrt{d_h}$ 用来控制点积的尺度，标准 Transformer 论文在独立、零均值、单位方差的分量假设下说明了这一设计动机。具体定义见 [Attention Is All You Need](https://arxiv.org/html/1706.03762v7)。
+若实现把每个 BF16 匹配分数都写成一张完整矩阵，每个元素占 2 bytes，这张矩阵的 payload 约为 64 GiB。softmax 后的概率矩阵如果也同时保留，再加约 64 GiB。此处还没算模型权重、Q/K/V、输出、其他层的激活和运行时开销。这个实现自然很难放进常见 GPU 的显存。
 
-设 batch size 为 $B$ ，query head 数为 $H_q$ ，query 长度为 $T_q$ ，key/value 长度为 $T_k$ ，head dimension 为 $d_h$ 。常见张量形状为：
+这笔账有一个重要前提：实现显式保存了完整的匹配分数或概率矩阵。它不能直接证明 attention 算子一定要额外占 64 GiB。先看清这些数字对应的张量，再推广成一般公式。
+
+设 batch size 为 $B$，query head 数为 $H_q$，query 长度为 $T_q$，key/value 长度为 $T_k$，每个 head 的维度为 $d_h$。常见张量形状是：
 
 ~~~math
 Q\in\mathbb{R}^{B\times H_q\times T_q\times d_h},\qquad
 K,V\in\mathbb{R}^{B\times H_{kv}\times T_k\times d_h}
 ~~~
 
+每个 query-key 位置对会产生一个匹配分数，所以分数矩阵的形状是：
+
 ~~~math
-S,P\in\mathbb{R}^{B\times H_q\times T_q\times T_k},\qquad
-O\in\mathbb{R}^{B\times H_q\times T_q\times d_h}
+S\in\mathbb{R}^{B\times H_q\times T_q\times T_k}
 ~~~
 
-在普通多头注意力中，$H_{kv}=H_q$ ；GQA/MQA 的 K/V head 数可以更少，K/V 会按 query-to-KV head 映射供多个 query heads 使用。公式没有展开这个映射，但 score 张量仍按 $H_q$ 计。两类结构差异以及它们对 KV cache 的影响由[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)和[第十一章](11-kv-cache长上下文推理和显存增长问题.md)展开。
+每个位置对都需要沿 head 维度做点积。普通多头注意力中 $H_{kv}=H_q$；GQA/MQA 中 K/V head 更少，但多个 query head 会映射到共享的 K/V head。因而匹配分数仍按 query head 数计，而 KV cache 的大小则按 K/V head 数计。结构差异见[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)，推理缓存见[第十一章](11-kv-cache长上下文推理和显存增长问题.md)。
 
-$S$ 中每个元素对应一对 query-key 位置。因此，dense attention 的 pair 数是：
+一般情况下，dense attention 的位置对数量为：
 
 ~~~math
 N_{\mathrm{pair}}=B H_q T_q T_k
 ~~~
 
-对于 self-attention，$T_q=T_k=T$ ，于是 pair 数随 $T^2$ 增长。对于 cross-attention，两个序列长度可以不同，成本由 $T_qT_k$ 决定。注意这里说的是位置交互数量；它还没有说明实现是否把整张 $S$ 或 $P$ 存下来。
+在 self-attention 中，$T_q=T_k=T$，于是位置对数量随 $T^2$ 增长。交互数量告诉我们要计算多少次匹配，却还不能回答中间结果会不会被保存；这是两本不同的账。
 
-## 10.2 二次项分别带来多少计算与存储
+## 10.2 把位置对换算成计算量，再看它和整层的关系
 
-忽略 projection、softmax、mask 和其他逐元素操作，只计算 $QK^\top$ 与 $PV$ 两个主要矩阵乘；按一次乘加记为 2 FLOPs：
+每个 query-key 位置对要做一次 $d_h$ 维点积，之后还要用得到的权重加权汇总 value。若把一次乘加记为 2 FLOPs，这两次主要矩阵乘的估算是：
 
 ~~~math
 F_{QK}\approx 2B H_qT_qT_kd_h,\qquad
@@ -49,25 +56,31 @@ F_{PV}\approx 2B H_qT_qT_kd_h
 F_{\mathrm{attn}}\approx 4B H_qT_qT_kd_h
 ~~~
 
-因此，self-attention 的主要 pair 计算项是 $O(BH_qT^2d_h)$ 。这个式子能说明序列长度加倍时该项约增至四倍；它不等于整层计算量，更不直接给出训练 step 时间。
+回到上一节的例子，再假设每个 head 的维度 $d_h=128$，只计算 $QK^\top$ 和 $PV$，一次前向约为 17.6 TFLOPs。这里没有包括 Q/K/V/O projection、softmax、mask、归一化、前馈网络、反向传播和其他层。它回答的是“主要 attention 矩阵乘要做多少运算”，不是“这一层要跑多少毫秒”。
 
-训练一个 Transformer block 时，attention projection 和 FFN 也会做大量随 $T$ 线性增长的矩阵乘。以标准 FFN $d_{\mathrm{model}}\to d_{\mathrm{ff}}\to d_{\mathrm{model}}$ 为例，其两次矩阵乘约为 $4Td_{\mathrm{model}}d_{\mathrm{ff}}$ FLOPs；标准多头 attention 的 $QK^\top$ 与 $PV$ 约为 $4T^2d_{\mathrm{model}}$ FLOPs。只比较这两项时，交点约在 $T=d_{\mathrm{ff}}$ ，但 Q/K/V/O projection、其他 block 运算、硬件利用率和序列形状都会改变整层瓶颈。不能笼统说 attention 在任何长度、任何模型中都最慢。
+为什么要特意划清边界？同一组 FLOPs 在不同 GPU、不同数据类型、不同 kernel 和不同 batch 形状上，实际运行时间可能不同。计算还可能受到显存带宽、kernel 启动、并行效率和算子融合影响。要估算墙钟时间，必须在目标设备和目标形状上 benchmark 或 profile；不能从 $O(T^2)$ 单独推算。
 
-显存需要另加一个条件：若实现显式物化 score 或 probability 矩阵，单个张量的字节数约为：
+还可以用它判断哪一部分值得优化。标准 FFN 的两个矩阵乘，粗略需要 $4T d_{\mathrm{model}}d_{\mathrm{ff}}$ FLOPs；标准多头 attention 的 $QK^\top$ 和 $PV$ 粗略需要 $4T^2d_{\mathrm{model}}$ FLOPs。只比较这两项，交点在 $T\approx d_{\mathrm{ff}}$ 附近；实际整层还包括 projection、归一化和其他运算，因此要按目标模型测量。这个比较可以帮助提出 profiling 问题，不能替代 profiling。
+
+存储账则要问实现实际保留了哪些张量。若一张 score 或 probability 矩阵有 $N_{\mathrm{pair}}$ 个元素，每个元素占 $s$ bytes，它的大小为：
 
 ~~~math
-M_S=B H_qT_qT_k\,s
+M=N_{\mathrm{pair}}s
 ~~~
 
-$s$ 是该张量每个元素占用的字节数。例：$B=1$、$H_q=32$、$T_q=T_k=32768$ ，若每个元素按 BF16 的 2 bytes 估算，一张 $S$ 或 $P$ 约占 $64$ GiB；若两张同时物化，约占 $128$ GiB。这里仅计算矩阵 payload，不包括其他中间状态、对齐和框架开销。
+32K 例子用 $s=2$ 得到的 64 GiB，是完整矩阵的大小，不是 attention 所有输入输出的总和，也不是任何优化 kernel 必然需要的显存。读到“attention 显存是平方级”时，应该追问：说的是位置对数量、显式分数/概率矩阵，还是整次训练的峰值显存？[Rabe 与 Staats](https://arxiv.org/abs/2112.05682)分析了不必以二次额外内存计算精确 attention 的方法；FlashAttention 则通过分块降低显存读写和中间存储。[原论文](https://arxiv.org/abs/2205.14135)
 
-这个例子说明朴素 materialized 路径为何困难，却不能推出 attention 本身必然需要平方级额外内存。流式累积、重计算和 FlashAttention 都能避免保存完整的 $T\times T$ 矩阵；在固定 head dimension 时，attention 的输入、输出和行统计随 $T$ 线性增长，而 pair 计算仍然是二次级。[Rabe 与 Staats](https://arxiv.org/abs/2112.05682)给出低于二次额外内存的 attention 算法，[Dao 等人的 FlashAttention](https://arxiv.org/html/2205.14135v2)则分析了分块 exact attention 的 IO 与 workspace。读到“attention memory 是 $O(T^2)$”时，应确认它说的是 pair 数、显式中间张量，还是整次训练的总显存。
+## 10.3 FlashAttention：先看加权平均，再看分块公式
 
-## 10.3 FlashAttention 怎样分块又保持同一结果
+假设要根据相关性分数，把三个 value 合成一个输出。softmax 把分数转换成权重，再按权重求加权平均。若权重分别是 1、1、6，value 分别是 0、2、4，正确输出是：
 
-只把矩阵乘拆成小块还不够。softmax 的分母需要覆盖同一个 query 可见的所有 key；如果每块单独 softmax，再把局部结果平均，归一化权重就会错。
+~~~math
+\frac{1\times0+1\times2+6\times4}{1+1+6}=3.25
+~~~
 
-FlashAttention 的 dense 路径把 Q/K/V 分块送入片上 SRAM，逐块更新每行的 softmax 统计和输出累积，避免把完整 score/probability 矩阵往返写入 HBM。在线 softmax 的状态是每个 query 行的当前最大值 $m$、归一化质量 $\ell$ 和加权和值向量 $u$ 。当前块中 $s_j$ 表示已经加上 mask 的缩放点积分数。初始化 $m=-\infty$、$\ell=0$、$u=0$ ；每次读入含有效 key 的新块后，按以下规则更新：
+如果把前两个 value 先求一个局部平均，得到 1；第三个 value 自己的局部平均是 4；再把 1 和 4 不加区分地平均，会得到 2.5。错误的原因是丢掉了每一块占了多少权重。分块 attention 必须同时保留“权重总量”和“加权 value 总量”，最后才能合并正确。
+
+这也是 FlashAttention 分块计算时要解决的问题。对一个 query 行，把 key 分成若干块。每读入一块，就更新三个状态：当前已见分数的最大值 $m$、稳定 softmax 的权重总量 $\ell$、以及加权 value 总和 $u$。减去最大值是为了避免直接计算过大的指数。若新块里经过 mask 的分数为 $s_j$，更新规则是：
 
 ~~~math
 m'=\max\left(m,\max_j s_j\right),\qquad
@@ -80,73 +93,87 @@ p_j=\exp(s_j-m')
 u'=au+\sum_jp_jv_j
 ~~~
 
-更新后令 $(m,\ell,u)\leftarrow(m',\ell',u')$ 。所有 key 块处理完后，输出为 $o=u/\ell$ 。向量化实现会为 query block 的多行并行维护这些统计；这里按一行写，便于看清状态含义。若某个 tile 对该行完全不可见，就跳过该 tile；假设每个有效 query 至少能读取一个 key。
+完成更新后，用 $m',\ell',u'$ 取代旧状态；所有 key 块都处理完，输出为 $u/\ell$。初始化时 $m=-\infty$、$\ell=0$、$u=0$。如果一个 tile 对当前 query 全部不可见，就跳过这个 tile；每个有效 query 仍需至少有一个可见 key。
 
-为什么以前累积的内容要乘 $a$ ？新的 tile 可能带来更大的 score 最大值 $m'$ 。为了让指数仍处在数值稳定范围，旧分数和旧加权和必须统一减去新的最大值；因而旧总量同时乘上 $\exp(m-m')$ 。课程材料 [From Online Softmax to FlashAttention](https://courses.cs.washington.edu/courses/cse599m/23sp/notes/flashattn.pdf)从这个归一化问题推出分块算法；UC Berkeley 的 [Fall 2026 Attention and MoE Kernels 讲义](https://scalable-ai.eecs.berkeley.edu/F2026/assets/lecture_slides/lecture6.pdf)则用两块加权值说明为什么不能对局部平均值直接取平均。数学依据仍以 FlashAttention 原论文为准。
+在公式中，$a$ 是旧结果的修正系数：如果新块的最大分数更大，旧的权重和与加权和都要按同一个新基准缩放。上面的三个权重例子是为理解合并而设的简单正权重；在线更新则用最大值平移保证数值稳定。在线 softmax 的来源可见 [Milakov 与 Gimelshein](https://arxiv.org/abs/1805.02867)，FlashAttention 将这种在线归一化与 GPU 分块结合，避免把完整的分数/概率矩阵反复写入 GPU 高带宽显存。[FlashAttention 原论文](https://proceedings.neurips.cc/paper_files/paper/2022/hash/67d57c32e20fd0a7a302cb81d36e40d5-Abstract.html)
 
-以下教学数值只用于追踪合并，不代表模型实测：块 A 的未归一化权重为 $1,1$ ，对应 value 为 $0,2$ ，其权重和为 $2$、局部加权平均为 $1$ ；块 B 的权重为 $6$ ，value 为 $4$ ，权重和为 $6$、局部加权平均为 $4$ 。全局结果应按权重和合并：
+它改变的是数据怎么分块、搬运和保存，不是 dense attention 要考虑哪些 query-key 交互。对同一组 Q/K/V，FlashAttention 仍计算同一个 full softmax attention；浮点累加顺序不同可能带来舍入差异，因此“数学上精确”不等于逐位相同。反向传播可以保存较少的行级统计，再重算局部 tile 来求梯度；这用额外计算换取较少的 attention 中间存储。训练峰值仍需把权重、梯度、optimizer state、其他层激活和工作区一起算上。
+
+工程上可把这几件事分开说：
+
+- dense attention 的 query-key 交互仍然是平方级；FlashAttention 主要减少中间矩阵物化和显存数据搬运。
+- causal kernel 可能跳过完全被 mask 的 tile；是否少算、少搬运多少，取决于具体实现和输入形状。
+- 稀疏 attention 改变可见连接图；近似 attention 改变计算方法或结果近似。
+- 框架接口可能根据设备和输入条件选择不同后端。以 PyTorch 的 [scaled dot-product attention 文档](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html)为例，API 会在可用实现中调度；需要确认目标环境实际采用了哪个后端，而不是只看 API 名称。
+
+## 10.4 Causal mask 少算了哪些位置，又没有保证什么
+
+causal self-attention 让第 $i$ 个位置读取当前位置和之前的位置。用长度为 4 的序列做一个小例子：
 
 ~~~math
-o=\frac{2\cdot1+6\cdot4}{2+6}=3.25
+\begin{bmatrix}
+1&0&0&0\\
+1&1&0&0\\
+1&1&1&0\\
+1&1&1&1
+\end{bmatrix}
 ~~~
 
-把两个块的局部平均值直接平均会得到 $2.5$ 。$(m,\ell,u)$ 状态正是以数值稳定的方式保留合并所需的“质量”和“加权和”。
-
-训练反向传播时，FlashAttention 可保存每行的归一化统计，并在 backward 重算当前 tile 的 score/probability，再累积梯度。这样以额外计算换取较少的 attention 中间存储。它不意味着整个 Transformer 训练只占线性显存：权重、梯度、optimizer state、跨层激活及其他 buffer 仍要计入。一般 activation checkpointing 也用重计算换内存，但作用范围不只 attention。FlashAttention 的 dense 核心计算同一 full softmax attention 数学算子，浮点累加顺序不同仍可能产生舍入差异；它不承诺逐位相同。原论文单列的 block-sparse 扩展改变了连接图，不属于这里的 dense exact 路径。
-
-因此，FlashAttention 将“需要在 HBM 中反复物化的二次中间矩阵”改为分块计算和较小的行统计，并降低相应的数据搬运；它没有删除 full attention 的 $T^2$ 个 query-key 交互。GPU 版本、tile 调度和 API 支持见[第二十章](20-FlashAttention与PagedAttention.md)。
-
-## 10.4 Causal mask 改变可见对数，但不自动减半资源
-
-长度为 $T$ 的 causal self-attention 允许 query 位置 $i$ 读取位置 $0$ 到 $i$ ，理论可见 pair 数为：
+可见位置共有 $1+2+3+4=10$ 个；没有 causal 限制时，矩阵有 $4^2=16$ 个位置。一般长度为 $T$ 时，可见 pair 数为：
 
 ~~~math
 N_{\mathrm{causal}}=\frac{T(T+1)}{2}
 ~~~
 
-它约为双向 full attention 的一半，阶数仍为 $O(T^2)$ 。但“有效可见 pair 减半”不能直接改写为“显存或运行时间减半”：若实现仍生成完整 dense score 张量，形状仍是 $T\times T$ ；支持 causal tile 跳过的 kernel 才可能少算被遮蔽区域。实际收益还取决于 mask pattern、shape、dtype、kernel 和硬件。若没有目标实现的证据，只报告可见 pair 数，不推断已节省多少时间或显存。
+这大约是 full attention 的一半，但仍按 $T^2$ 增长。若实现仍分配完整 $T\times T$ 分数矩阵，矩阵形状并没有变小；能跳过哪些 tile、实际节省多少时间，还取决于 kernel 如何处理 mask、tile 大小和硬件。没有目标设备的 profile 时，只报告理论可见位置数，不把它说成运行时间或峰值显存减半。
 
-## 10.5 训练、prefill 与 decode 的长度关系
+## 10.5 训练、prefill 和 decode 的 query 长度不同
 
-三个阶段需要的 query/key 长度不同，因此不能把一个 self-attention 公式直接当作整条生成链路的成本。
+做成本估算时，先问模型处于哪一个阶段。训练、读入 prompt 的 prefill、逐 token 生成的 decode，形状和数据流不同。
 
-| 阶段 | 典型长度 | attention 位置交互 | 需要区分的瓶颈 |
+| 阶段 | query 与 key 长度 | attention 的主要工作 | 额外要看的工程成本 |
 | --- | --- | --- | --- |
-| 训练 | $T_q=T_k=T$ | 一次并行计算整段序列；causal 模式只允许下三角位置可见 | 每步计算、保存的 activation 与训练总显存 |
-| Prefill | $T_q=T_k=n$ | 一次处理 prompt，建立后续 decode 所需的 KV | prompt 变长会放大 pair 工作量；TTFT 还受排队、批处理和调度影响 |
-| Decode 单步 | $T_q=1,\ T_k=t$ | 当前 query 读取长度为 $t$ 的历史 | 每步 pair 数随历史长度增长，且读取历史 KV；KV 容量与带宽见[第十一章](11-kv-cache长上下文推理和显存增长问题.md) |
+| 训练 | 通常 $T_q=T_k=T$ | 一次并行计算整段序列的 attention | backward、各层激活、梯度和 optimizer state |
+| Prefill | prompt 长度 $n$，通常 $T_q=T_k=n$ | 一次读入 prompt，构建后续生成需要的 K/V | prompt 变长时 pair 增长；首 token 延迟还受排队、批处理和调度影响 |
+| Decode 单步 | $T_q=1$，历史 key 长度约为 $t$ | 当前 query 读取已有历史 K/V | 每个新 token 都要读历史状态；KV cache 的容量和带宽见[第十一章](11-kv-cache长上下文推理和显存增长问题.md) |
 
-如果 prompt 长度为 $n$ ，并将 $m$ 次单步 query 的 key 长度近似记为 $n,n+1,\ldots,n+m-1$ ，这些 decode query 的 pair 数合计为：
+训练和 prefill 都会一次处理许多 query；decode 每步只有一行 query，但这行会读取越来越长的历史。若 prompt 有 $n$ 个 token，decode 阶段再处理 $m$ 个新增 token 位置（每一步先把当前 token 的 K/V 加入 cache，再用它的 query 读取历史），第 $j$ 行的 key 长度为 $n+j$。这些 decode 行的交互总数约为：
 
 ~~~math
-N_{\mathrm{decode}}\approx B H_q\left(mn+\frac{m(m-1)}{2}\right)
+N_{\mathrm{decode}}\approx B H_q
+\left(mn+\frac{m(m+1)}{2}\right)
 ~~~
 
-该式数的是 attention 位置交互，不含历史 K/V 的实际字节布局、batch 中请求的长度差异和 runtime 调度。训练与 prefill 的 pair 结构相似，但训练另有 backward；decode 的 query 行较少，却反复读取历史状态。
+例如在 32K prompt 后处理 1000 个新增 token 位置，每层仍要为每个新位置读取数万历史位置；不能因为单步 $T_q=1$，就认为整个生成过程只有很少工作。首个采样 token 通常由 prefill 末位置的 logits 给出；上式从后续 decode query 行开始计数，只估算 attention 位置对，不包括 KV 实际字节数、请求长度不齐、批调度和其他层计算。
 
-## 10.6 不同优化分别改变了什么
+训练侧优化要关注每步算力和峰值显存；prefill 侧要关注长输入处理与首 token 延迟；decode 侧常要进一步检查 KV cache 的容量和读取带宽。相同的“attention 慢”描述，可能指三种不同瓶颈，排查前先把阶段和指标说清楚。
 
-“高效 attention”不是单一算法类别。判断一个方案时，先问它改了连接图、近似了算子，还是只改变计算与数据存储方式。
+## 10.6 不同的长序列方案分别改了什么
 
-| 路线 | 改变的对象 | 典型长度成本（其他维度固定） | 读者要核对的边界 |
+几类方案都可能被称为“高效 attention”，但它们动的地方不同。可以先分清：保留原有交互、减少数据搬运；限制可见位置；还是用近似计算代替原算子。
+
+| 路线 | 它改变什么 | 其他维度固定时的序列长度项 | 评估时要确认 |
 | --- | --- | --- | --- |
-| Dense full attention | 保留所有允许的 query-key pair | $O(T^2d_h)$ | 计算量与中间矩阵是否物化是两个问题 |
-| Local/sparse attention | 只连窗口、块或选定的全局位置 | 固定窗口 $w$ 时约为 $O(Twd_h)$ ，额外全局连接会增加相应 pair | 可见模式已改变；真实速度还取决于稀疏布局和 kernel |
-| Low-rank sequence projection | 以低秩表示压缩序列交互 | 固定 rank 时可随 $T$ 线性增长 | 近似假设、rank、任务和误差范围 |
-| Kernel feature map | 以有限维特征近似 softmax kernel，并重排聚合 | 固定特征维度时可随 $T$ 线性增长 | 近似性质、数值方差、因果实现和任务结果 |
+| Dense full attention | 保留所有允许的 query-key pair | 计算约为 $O(T^2d_h)$ | 中间分数/概率矩阵是否被物化 |
+| FlashAttention | 分块计算同一 dense attention，减少中间写入和 HBM/SRAM 搬运 | 位置交互计算仍约为 $O(T^2d_h)$ | 目标后端是否支持当前 dtype、mask、head dimension 和形状 |
+| Local/sparse attention | 只连接窗口、块或指定的全局位置 | 固定窗口 $w$ 时约为 $O(Twd_h)$，全局连接还会增加对应成本 | 连接图已改变；稀疏布局是否被 kernel 高效利用 |
+| Low-rank sequence projection | 把 K/V 的序列维投影到较短表示 | 固定投影长度时可随 $T$ 线性增长 | 低秩假设、投影长度、任务和误差 |
+| Kernel feature map | 用有限维特征近似 softmax kernel，并重排聚合 | 固定特征维度时可随 $T$ 线性增长 | 近似误差、数值稳定、因果实现及任务结果 |
 
-Longformer 用 local window 加任务相关的 global token 构造稀疏连接图；[Linformer](https://arxiv.org/abs/2006.04768)以低秩近似缩短序列交互；[Performer](https://arxiv.org/abs/2009.14794)用 FAVOR+ 随机特征近似 softmax kernel。这些工作支持各自的方法定义与论文设置，不证明某一条路线对所有任务更好。更多局部/稀疏模式见[第十九章](19-Sliding-Window与稀疏注意力.md)；线性、核近似和替代序列架构见[第二十四至二十八章](24-Linear-Attention基本思想与核技巧.md)。
+[Longformer](https://arxiv.org/abs/2004.05150)组合局部窗口和任务相关的全局连接；[Linformer](https://arxiv.org/abs/2006.04768)研究低秩序列投影；[Performer](https://arxiv.org/abs/2009.14794)以随机特征近似 softmax kernel。它们的论文展示的是特定方法、数据和实验设置，不构成“对所有任务都更快或效果更好”的保证。局部/稀疏模式由[第十九章](19-Sliding-Window与稀疏注意力.md)展开；线性 attention 的核技巧由[第二十四章](24-Linear-Attention基本思想与核技巧.md)展开。
 
-复杂度式只能帮助提出问题。比较真实实现时，还要固定模型、任务、mask、序列分布、dtype、硬件、kernel/backend 与 benchmark 口径；比较质量时另报长距离读取、复制、聚合或生成任务。较小的 Big-O 不等于在目标硬件上更快，也不保证近似路径保留了当前任务需要的信息。
+Big-O 用来比较增长趋势，不包含 GPU kernel 效率、启动开销和数据搬运。评估时要固定模型、任务、mask、序列长度分布、dtype、硬件、框架后端和 benchmark 口径；质量评估则要补上长距离检索、复制、汇总等目标任务。复杂度更低，不自动意味着目标环境更快，也不能保证近似方法保留了当前任务需要的信息。
 
-## 10.7 复盘本章的成本账本
+## 10.7 把估算变成一次可复核的工程判断
 
-遇到 attention 性能或显存问题，可以按以下顺序拆分：
+遇到 attention 显存或时延问题，可以按下面的顺序建立成本账：
 
-1. 从 $[B,H_q,T_q,T_k]$ 计算 query-key pair 数，确认是 self-attention、cross-attention 还是单步 decode。
-2. 计算 attention 两个主要矩阵乘的 FLOPs；明确没有把 projection、softmax 和其他 block 计算混入。
-3. 只有在目标实现物化了 $S/P$ 时，才按其 dtype 和 shape 估算对应中间矩阵显存。
-4. 将 causal 可见边数量与 kernel 实际执行的 tile 分开；没有 profile 就不把可见边数当成时间节省。
-5. 区分优化层次：FlashAttention 优化 dense attention 的分块、IO 与 workspace；稀疏/局部改变连接；低秩/特征映射改变算子或近似；PagedAttention 的分页 KV 管理由第二十章主讲，GQA/MQA 的 KV 结构由第四和第十一章主讲。
+1. **确定阶段与形状。** 记录 $B,H_q,H_{kv},T_q,T_k,d_h$，说明是训练、prefill、decode、self-attention 还是 cross-attention。
+2. **先数交互，再估计算力。** 用 $BH_qT_qT_k$ 数位置对；再用两个矩阵乘的估算式计算 FLOPs，并写清楚哪些运算没有算进去。
+3. **按实际张量估显存。** 确认实现是否物化 score/probability、使用的 dtype、是否保留反向传播状态；不要把一个中间矩阵的字节数说成整模型峰值。
+4. **在目标环境量时延。** 记录硬件、batch、序列分布、mask、dtype、kernel/backend 和计时范围。理论 pair 数帮助解释结果，profile 才能指出时间落在哪里。
+5. **选择与瓶颈对应的改动。** 若问题是中间矩阵和显存搬运，检查 FlashAttention 类后端；若问题是 KV cache 容量或读取，转到[第十一章](11-kv-cache长上下文推理和显存增长问题.md)；若任务允许改变可见连接或使用近似，再评估稀疏或线性 attention，并单独验证效果。
 
-序列长度从 $T$ 增到 $8T$ ，dense pair 项增至 $64$ 倍；这足以说明长上下文为什么昂贵，却不能单独预测可运行的 batch、训练耗时、TTFT 或模型有效上下文能力。进入下一章后，讨论对象从 prompt attention 的 pair 计算转到自回归生成期间逐步积累的 KV cache 与显存容量。
+面试时可以用一个可核对的结论收尾：“32K、32 个 query heads 的 dense attention 有约 343.6 亿个位置对；按 BF16 显式保存完整分数矩阵约需 64 GiB，所以朴素物化不可行。FlashAttention 通过分块和在线 softmax 避免保存整张矩阵并减少显存读写，但 dense pair 计算仍是平方级。实际耗时和峰值要用目标硬件、后端、mask 与序列形状 profile；decode 还要单独算历史 KV 的容量和带宽。”
+
+这段回答同时交代了形状、假设、优化边界和验证方法。下一章将沿着最后一项，专门计算自回归推理中的 KV cache。

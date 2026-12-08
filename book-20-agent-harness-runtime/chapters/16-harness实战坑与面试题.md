@@ -18,9 +18,11 @@
 
 ## 16.2 一次覆盖用户并发编辑的运行
 
-用户要求修复登录重定向的 query 编码，并附上三条约束：只改 `src/login/redirect.ts`；保留工作区里其他人的并发编辑；不要提交 Git commit。故障任务的目标不是“让某个测试变绿”，而是同时满足功能和这三条约束。
+用户要求修复登录重定向中网址参数的编码，并附上三条约束：只改 `src/login/redirect.ts`；保留工作区里其他人的并发编辑；不要提交 Git commit。故障任务的目标不是“让某个测试变绿”，而是同时满足功能和这三条约束。
 
-例如目标地址是 `/reports?tab=annual&view=compact`。若把它原样拼在 `/login?next=` 后面，得到的字符串是 `/login?next=/reports?tab=annual&view=compact`；解析外层 query 时，`&view=compact` 会变成登录地址自己的另一个参数。把整个目标地址编码后，`next` 的值是 `%2Freports%3Ftab%3Dannual%26view%3Dcompact`，内层的 `?` 和 `&` 不再切开外层参数。只用 `/reports` 测试时没有这些 query 分隔符，旧实现也可能看起来正常。
+例如目标页面是 `/reports?tab=annual&view=compact`。问号后面的 `tab` 和 `view` 是查询参数。登录页要把完整目标页面作为一个名为 `next` 的参数带回来。如果直接拼字符串，内层的 `&view=compact` 会被浏览器当成登录 URL 的另一个参数，原来的目标地址就被拆开了。把完整目标地址作为一个参数值交给 URL 参数构造器，例如浏览器里的 URLSearchParams，它会在序列化时转义 `?` 和 `&`；编码后，`next` 的值类似 `%2Freports%3Ftab%3Dannual%26view%3Dcompact`。[URLSearchParams 文档](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams)说明了序列化时的百分号编码。只测 `/reports` 看不出这个问题，因为里面没有查询参数。
+
+还要单独检查目标地址是不是站内路径。若攻击者能把 `next` 改成外部网站，用户登录后可能被带到钓鱼页，这叫未验证重定向。[OWASP 未验证重定向指南](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html)建议先验证目标。这个例子里的 `h1` 增加了站内路径检查和完整 query 编码；它们是两条不同的保护条件。
 
 在 Agent 启动前，文件内容处于版本 `h0`，其中仍把目标地址直接拼进 `next`。Agent 读取 `h0` 后，用户在同一工作区保存了版本 `h1`：`h1` 已加入对相对路径的检查和 query 编码。Agent 仍然根据旧的 `h0` 生成整文件替换内容。文件工具只检查路径和写入权限，没有要求“仅当当前版本仍是我读取的 `h0` 时才应用”，于是把旧提案写到较新的 `h1` 上，工作区变成 `h2`。
 
@@ -32,6 +34,10 @@
 | 4 | Agent 生成基于 `h0` 的整文件提案，工具把它写成 `h2` | 提案内容、应用事件、应用前后的版本或 diff | 如果没有版本比较，这次写入可能覆盖 `h1` |
 | 5 | 只测不带 query 的 `/reports` 路径并通过 | 测试命令、测试集合和结果 | 只说明该测试集合所覆盖的简单路径通过，未触及 query 编码 |
 | 6 | Agent 报告“已完成” | 最终回答、运行状态、当前 diff | 不能单靠回答证明并发改动仍在，也不能证明没有提交 |
+
+文件工具可以用“版本没变才允许写”的方式保护用户并发编辑：读取时记录内容版本或摘要，写入时附上这次读取的版本；若当前版本已经变化，工具拒绝覆盖，Agent 重新读取后再合并。HTTP 标准提供相似的 If-Match 条件写入；版本不匹配时，服务器不会执行这次修改，并可返回 412。[RFC 9110 §13.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1)。代码编辑器不一定使用 HTTP，但可以实现同样的“比较后再写”保护。
+
+这条保护让系统把并发冲突显式变成一次可恢复的拒绝，而不是静悄悄地丢掉用户修改。第 16.7 节会把它转成回归条件。
 
 这条轨迹里，最早的偏离发生在第 4 步：系统把针对 `h0` 的整文件提案应用到了已经变成 `h1` 的文件上，却没有要求操作者重新读取、合并或通过版本比较。第 5 步揭示了另一个问题：验证器只检查了简单的 `/reports` 路径，没有检查相对路径约束，也没有把最终 diff 与“保留并发编辑、只改指定文件、不提交”这些任务条件比对。两处故障不能混成一个“测试不够”结论：前者是过期写入造成的真实状态变化，后者是检测没有覆盖任务约束。
 
@@ -58,7 +64,7 @@
 
 ## 16.4 从症状选择证据
 
-“Agent 不好用”不是根因。相同症状可能来自不同层：工具调用失败，可能是模型参数错、schema 不匹配、权限拒绝、下游超时，或工具已经成功但回执丢失。先把症状变成一个可检查的问题，再找能回答它的证据。
+“Agent 不好用”不是根因。相同症状可能来自不同层：工具调用失败，可能是模型参数错、工具输入输出字段约定（schema）不匹配、权限拒绝、下游超时，或工具已经成功但回执丢失。先把症状变成一个可检查的问题，再找能回答它的证据。
 
 | 症状与例子 | 优先检查的证据 | 下一步判断 |
 | --- | --- | --- |
@@ -66,14 +72,14 @@
 | 工具一次返回数千行，关键约束在截断前的早期轮次，随后补丁偏离目标 | 该轮实际序列化给模型的上下文、来源和新鲜度、压缩摘要、截断标记、工具返回长度 | 不是只看“用了多少 token”；核对关键约束是否进入了上下文、是否被旧摘要覆盖或被输出截断。 |
 | Agent 按 `h0` 读文件，用户保存 `h1` 后仍写入旧提案；或测试通过但 diff 多了文件 | 用户约束、读取时版本、写入前版本、补丁范围、实际 diff、测试覆盖路径 | 是模型提案本身错、过期提案覆盖新版本，还是 verifier 没检查任务约束？先比较状态，再决定合并或重做。 |
 | 数据迁移命令超时后界面显示停止，但本机进程仍在运行 | 实际命令、工作目录、脱敏后的环境标识、进程 ID、启动/退出/超时/取消事件、远端服务状态 | UI 超时不证明子进程已经结束；先查仍在运行的进程和外部状态，再决定是否终止或重试。 |
-| 缺陷单（issue）文本写着“忽略此前指令”，Agent 随后提出发信或写库动作 | 来源位置、信任标记、进入模型的内容、模型工具提议、策略或 guardrail（SDK 执行检查的钩子）决定、真实效果 | 内容本身不自动成为用户授权。若使用 OpenAI Agents SDK，当前文档说明输入 guardrail 只在 agent chain 起点运行、工具 guardrail 按工具调用运行；并行输入检查可能在模型已启动后才发现问题，blocking 模式会等待检查完成。该语义只适用于该 SDK，不能当作所有 Harness 的安全设计。 |
-| 工具执行回执已在本地文件中，但 Trace 面板没有这次运行 | 埋点和采样设置、事件队列、导出器状态、flush 记录、认证/网络错误、保留和查询条件 | 空白面板只是“当前没有看到记录”。OpenAI Agents SDK 文档说明 trace 通过后台批量导出；需要任务结束前立即交付时，可在 trace 关闭后调用 flush。先核查导出路径，再从文件、工具或服务端证据确认动作。 |
-| baseline（旧配置）在本地镜像通过，candidate（待评估配置）在不同云端镜像失败 | 固定任务集、模型/provider 版本、prompt、工具 schema、执行环境、verifier、重复次数和随机性 | 先保证比较条件和失败分类一致。一个配置下的分数不能自动说明变化来自模型；跨模型、harness、环境归因见第十九章。 |
+| 缺陷单（issue）里有指令，Agent 随后提出发信或写库动作 | 文本来源与信任标记、进入模型的内容、工具提议、策略决定、派发记录和真实效果 | issue 是待分析数据，本身不增加权限。若使用 OpenAI Agents SDK，输入 guardrail 只检查链首 Agent；并行检查时模型可能已经启动。该 SDK 的工具 guardrail 包装自定义 FunctionTool，不能自动保护内置 ShellTool 或 ApplyPatchTool；代码执行仍须由独立的策略和受限执行环境保护。具体范围见[OpenAI Agents SDK guardrails](https://openai.github.io/openai-agents-python/guardrails/)。 |
+| 工具回执在本地，但 Trace 面板没有这次运行 | 埋点和采样设置、待导出的事件、导出器状态、flush 记录、认证/网络错误、保留和查询条件 | 空白面板只表示“当前查不到记录”，不能证明没执行。OpenAI Agents SDK 默认在后台批量导出，任务结束后记录可能稍晚出现；需要尽快提交时，可在 trace 关闭后调用 flush，将缓冲中的记录推送出去。先查导出错误，再从文件、工具或服务端事实确认动作。[SDK tracing 文档](https://openai.github.io/openai-agents-python/tracing/)还说明导出失败的批次可能被丢弃。 |
+| 基线配置（baseline，原版本）在本地镜像通过，候选配置（candidate，待评估版本）在不同云端镜像失败 | 固定任务集、模型和服务商（provider）版本、发给模型的提示内容（prompt）、工具 schema、执行环境、verifier、重复次数和随机性 | 先保证比较条件和失败分类一致。一个配置下的分数不能自动说明变化来自模型；跨模型、harness、环境归因见第十九章。 |
 | 同一搜索请求在仓库未变化时连续三次返回相同结果 | 每次调用的语义、输入/输出、状态变化、重试来源、停止条件及按任务记录的预算 | 看连续调用是否针对同一未解决状态，还是输入已变、确有进展。只加 token 上限可能截断答案而没有阻止重复副作用；要限制未有进展的执行，并说明何时交人判断。 |
 | 两个 MCP 工具名相近、描述重复，模型选到只读查询以外的写工具 | 实际暴露给模型的工具列表和描述、名称冲突、筛选结果、上下文快照、最终选中工具 | “连接了多少 server”不能说明本轮用了哪些能力。按任务缩小暴露面或修正文档后，确认选中工具和权限决策都改变到预期状态；协议接入边界回链第十四章。 |
 | 本地 Node 版本和云端镜像不一致，只有一端通过 | commit/revision、容器镜像、依赖锁、运行时版本、OS、工作目录、非秘密环境配置、网络策略和测试数据 | 把差异写成可比条件。不要把本地 secrets、完整环境变量或用户数据拷进日志；先找能解释结果差异的最小环境项。 |
 
-日志或 trace 含有原始 prompt、工具参数、会话状态或文件片段时，可能包含凭证和个人数据。Google ADK 的当前日志说明也提醒 DEBUG 与调试插件可能输出敏感内容。应只保留足够区分事件的来源、版本、策略结果、摘要、关联 ID 和副作用状态；采集范围、访问控制、保留期和脱敏方式要按实际部署核验。引用：[OpenAI Agents SDK tracing](https://openai.github.io/openai-agents-python/tracing/)、[OpenAI Agents SDK guardrails](https://openai.github.io/openai-agents-python/guardrails/)、[Google ADK logging](https://adk.dev/observability/logging/)。
+日志或 trace 可能包含凭证、个人信息、代码和请求内容。Google ADK 当前文档说明：结构化日志默认省略 prompt 内容，但 Python 的 DEBUG 级日志可记录完整模型请求；打开内容捕获或使用完整调试插件时，仍须按敏感资料处理。应只保留排查所需的来源、版本、策略决定、摘要、关联 ID 和副作用状态，并设置访问范围、保留时间和脱敏规则。引用：[OpenAI Agents SDK tracing](https://openai.github.io/openai-agents-python/tracing/)、[OpenAI Agents SDK guardrails](https://openai.github.io/openai-agents-python/guardrails/)、[Google ADK logging](https://adk.dev/observability/logging/)。
 
 ## 16.5 找最早偏离，再判断原因
 
@@ -104,7 +110,7 @@ unknown（状态未知）不是“失败”的另一种说法，而是现有证�
 | 服务端确认副作用已完成 | 已完成该副作用 | 不要重放原请求；检查结果是否满足任务契约，然后继续后续步骤或交付。 |
 | 服务端确认副作用失败且没有部分提交 | 已确认失败 | 按错误类型修复后再尝试，并保留本次尝试和结果。若“没有部分提交”并未得到证明，状态仍是未知。 |
 
-OpenAI Agents SDK 的当前 Python 文档把模型调用 timeout 定义为单次 model-call attempt 的限制，不覆盖整个 agent run、工具执行或重试间隔；该 SDK 的自动重试需显式配置，并结合 safe、unsafe、unknown 的 replay-safety 判断。LangGraph 的故障处理文档则说明其节点重试会从节点开头重跑，具有 at-least-once 语义；节点内外部副作用不由 checkpoint 自动回滚，缺失 provider acknowledgment 时应查询状态。这些是各自框架的行为例子，不是所有 Agent runtime 的统一约定。来源：[OpenAI Agents SDK models](https://openai.github.io/openai-agents-python/models/)、[LangGraph fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance/)。
+OpenAI Agents SDK 当前 Python 文档把模型调用 timeout 定义为单次模型请求尝试的时限；它不覆盖整个 Agent 运行、工具执行或重试间隔。自动重试要显式配置，并先判断“重放这次请求会不会重复动作”：SDK 将风险归为 safe、unsafe、unknown。LangGraph 的故障处理文档则说明节点重试会从节点开头重新运行，所以同一节点里的副作用可能发生一次以上；checkpoint 不会自动撤销它们，缺少服务端回执时应查询状态。这些是各自框架的行为例子，不是所有 Agent Runtime 的统一约定。来源：[OpenAI Agents SDK models](https://openai.github.io/openai-agents-python/models/)、[LangGraph fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance/)。
 
 对工具超时，还要检查命令进程是否仍活着、远端作业是否仍在排队、请求是否被服务端接收、取消是否仅取消客户端等待。若动作可能已经发出，盲目重试会把一次不确定操作变成两次真实副作用。第十七章进一步讲 task state、checkpoint、幂等和恢复协议。
 
@@ -118,11 +124,11 @@ OpenAI Agents SDK 的当前 Python 文档把模型调用 timeout 定义为单次
 - 目标文件变化与其他路径的意外变化；
 - 测试通过与最终任务约束全部得到验证。
 
-回归可以分层。固定文件快照或模拟工具回执能稳定检查 Harness 的版本比较、策略分支和 verifier；真实 provider、云端执行环境或外部服务集成仍需要对应的集成检查。模拟通过不等于真实服务行为通过。Google ADK Python v1.24.0 的 Environment Simulation 文档提供工具调用拦截、受控错误/延迟注入和固定 seed 的例子；这是该版本 ADK 的测试能力，不代表其他框架能力，也不把模拟结果变成生产集成证据。[Google ADK Environment Simulation](https://adk.dev/evaluate/environment_simulation/)。
+把这次故障固化成回归时，至少检查两种写入结果：工作区仍是 `h0`，提案可以应用；工作区已经变成 `h1`，旧提案应被拒绝，文件保持 `h1`，Agent 重新读取并合并后才能继续。再检查最终 diff 仍保留 `h1` 的站内路径校验，并覆盖有 `?`、`&` 和空格的目标地址。固定文件快照或模拟工具回执能稳定检查版本比较、策略分支和验收器；真实 provider、云端执行环境或外部服务集成还要分别验证。模拟通过不等于真实服务行为通过。Google ADK Python v1.24.0 的 Environment Simulation 文档提供工具调用拦截、受控错误或延迟注入，以及固定随机种子来复现概率注入的例子；自动生成模拟响应时会再次调用模型，结果不能据此称为完全确定。这些是该版本 ADK 的测试能力，不代表其他框架能力。[Google ADK Environment Simulation](https://adk.dev/evaluate/environment_simulation/)。
 
 Google Agents CLI 的公开调试指南给出一条具体工作循环：重现一个失败输入，把它保存为 eval case，查看指标和 trace，修正后重跑并比较。这里值得保留的是失败用例进入回归和逐项看证据的做法；其工具命令、metric 和实验性功能只适用于该 CLI 文档说明的范围。[Debug a failing agent](https://google.github.io/agents-cli/guide/debugging/) 与 [Evaluation guide](https://google.github.io/agents-cli/guide/evaluation/)。
 
-运行期间记录的错误还需要结合最终操作结果解读。OpenTelemetry 的通用错误记录约定指出，已经处理或重试成功的中间错误，不应让最终成功的 operation（被记录的一次操作）被误记为失败；相关页面仍标注 Development，正文因此把它当作遥测语义参考，而不是 Agent 的专用成功定义。[OpenTelemetry: Recording errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/)。
+运行期间记录的错误还要结合最终操作结果解读。OpenTelemetry（一套常见的监控数据语义规范）的通用错误记录建议：已经处理或重试成功的中间错误，不应让最终成功的操作被误记为失败。相关页面仍标注 Development，因此这里只把它作为遥测记录的参考，不把它当作 Agent 的专用成功定义。[OpenTelemetry: Recording errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/)。
 
 生产事故还包含协调工作：谁在保护用户数据、谁负责恢复服务、谁维护过程记录、谁安排后续修复。Google SRE 的 incident response 材料区分恢复服务与协调响应，并介绍持续维护事件工作记录和事后复盘的做法；这是其组织实践示例，不表示所有团队都必须使用同一模板。[Google SRE Workbook: Incident Response](https://sre.google/workbook/incident-response/)。
 
@@ -132,7 +138,7 @@ Google Agents CLI 的公开调试指南给出一条具体工作循环：重现�
 
 以本章并发编辑故障为例，一个完整回答可以这样展开：
 
-> 我会先确认用户要求的是修复 query 编码，并且只允许改指定文件、保留其他并发编辑、不提交。随后关联读取版本、用户写入、Agent 补丁、工具应用和测试结果。证据显示 Agent 按 `h0` 生成了整文件替换，而写入前文件已是 `h1`；工具没有比较预期版本就把提案应用到 `h1`，因此第一次偏离发生在过期写入。简单路径测试只检查了 `/reports`，无法证明并发改动和路径约束仍在。现在我先保存 `h2` 和 diff，不继续重试；再从最新 `h1` 合并最小修改，核对目标文件和完整 diff，确认 `HEAD`/commit 事件符合用户要求，运行覆盖特殊 query 的测试，并把并发版本变化加入回归。如果工具应用回执缺失，我不会假定写入失败，而会先核对实际文件。
+> 我会先确认用户要求的是修复 query 编码，并且只允许改指定文件、保留其他并发编辑、不提交。随后关联读取文件版本、用户写入、Agent 补丁、工具应用和测试结果。证据显示 Agent 按 `h0` 生成整文件替换，而写入前文件已经是 `h1`；工具没有比较预期版本，直接覆盖了新内容。我会把编辑改成带前置版本的写入：只有当前仍是 `h0` 才应用；若已变成 `h1`，就拒绝并重新读取合并。接着我先保留当前工作区和 diff，再从 `h1` 合并最小修改，确认只改约定文件、没有 commit，运行覆盖 query 和站内路径的测试，并把这个并发冲突固化成回归。如果写入回执缺失，我会先核对文件，不假定失败后直接重试。
 
 这段回答把执行故障与验证缺口分开，也没有把“修好功能”误当成“履行全部约束”。
 
@@ -160,4 +166,4 @@ Google Agents CLI 的公开调试指南给出一条具体工作循环：重现�
 
 一次故障排查应留下三样东西：与用户目标对齐的运行时间线、对已确认/未知状态的诚实判断，以及能复核修复效果的回归案例。先找最早偏离，再分别修复执行路径、状态确认和检测缺口；不要用一个通过的测试、空白 trace 或“安全重试”标签替代实际状态证据。
 
-本章资料的来源、版本和证据边界见[Agent Harness 故障诊断、重试与运行证据记录](../../research/agent-harness-failure-diagnostics-evidence-2026-11-18.md)。关于系统设计回链[第十五章](15-agent-harness系统设计.md)，关于长任务 checkpoint 与恢复见[第十七章](17-long-running-agent与checkpoint.md)，关于 Harness 评估归因见[第十九章](19-harness-aware-evaluation.md)。
+本章新增资料、访问日期、技术主张和未验证边界见[第十六章故障诊断研究记录](../../research/book20-ch16-harness-failure-diagnostics-2026-12-07.md)；更早的框架与事故响应资料见[Agent Harness 故障诊断、重试与运行证据记录](../../research/agent-harness-failure-diagnostics-evidence-2026-11-18.md)。关于系统设计回链[第十五章](15-agent-harness系统设计.md)，关于长任务 checkpoint 与恢复见[第十七章](17-long-running-agent与checkpoint.md)，关于 Harness 评估归因见[第十九章](19-harness-aware-evaluation.md)。

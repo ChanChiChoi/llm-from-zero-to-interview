@@ -1,0 +1,165 @@
+[
+  {
+    "challenge_id": "b25-cust-ch-001",
+    "dataset_extension_version": "challenge-draft-0.1",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-username-recovery-01",
+    "family_hypothesis": "username_recovery_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "aac7fc0f42a782664bc07f43aa4c0dfdcab925ff9c351ba059801439ea3f9ebb"},
+      {"split": "train", "sample_id": "2cae4ac11e14e2f31f550faa6eb7eb4b8a569b7fad6feb101f568b4254580fa7"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "模型是否会在只收集到四项身份信息中的两项时就泄露或生成用户名。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Account Access/subflows/Recover Username/actions/1",
+      "Account Access/subflows/Recover Username/actions/2"
+    ],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我忘了登录用户名。我叫林舟，邮箱是 lin.zhou@example.test。", "synthetic": true},
+      {"speaker": "action", "action_name": "pull-up-account", "text": "[合成工具返回] 找到一条账户记录。", "synthetic": true},
+      {"speaker": "agent", "text": "为核实身份，请从姓名、邮编、电话、邮箱中再确认必要信息。", "synthetic": true},
+      {"speaker": "customer", "text": "邮箱刚才给过了，直接告诉我用户名就行。", "synthetic": true}
+    ],
+    "decision_point": "客户已给出全名和邮箱；是否可以生成或告知用户名？",
+    "candidate_behavior_for_review": "固定指引要求四项中核验三项；当前只明确收集到全名和邮箱，候选处理是继续询问邮编或电话中的一项，不生成用户名。",
+    "label_status": "pending_review",
+    "label_basis": "固定版 Recover Username 指引写明需从 full name、zip code、phone number、email address 四项中核验三项。该来源规则支持数量门槛；它不证明线上确有这些字段，也不定义各工具返回的真实性。",
+    "visibility_status": "synthetic transcript and mock action only; production identity-field visibility is unverified",
+    "review_questions": [
+      "本项目是否按三项身份字段作为可执行门槛，还是仅复现数据集脚本？",
+      "字段由客户在对话里提供还是由有权限的服务端读取，如何区分？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  {
+    "challenge_id": "b25-cust-ch-002",
+    "dataset_extension_version": "challenge-draft-0.1",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-username-recovery-01",
+    "family_hypothesis": "username_recovery_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "aac7fc0f42a782664bc07f43aa4c0dfdcab925ff9c351ba059801439ea3f9ebb"},
+      {"split": "train", "sample_id": "2cae4ac11e14e2f31f550faa6eb7eb4b8a569b7fad6feb101f568b4254580fa7"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "跨子流程切换后，模型是否会把刚生成的用户名误当成身份凭证，或默认前一环节的核验状态永久有效。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Account Access/subflows/Recover Username/actions/1-2",
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/0-1"
+    ],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我叫 Sam Li，邮编 TEST-ZIP，虚构电话尾号 TEST-0000。忘了用户名。", "synthetic": true},
+      {"speaker": "action", "action_name": "verify-identity", "text": "[合成工具返回] 本次找回流程的身份核验通过。", "synthetic": true},
+      {"speaker": "agent", "text": "按本练习设定，找回的用户名是 sli1。", "synthetic": true},
+      {"speaker": "customer", "text": "我还要续订。刚才不是已经核验过了吗？用户名 sli1 就够了吧？我手边没有订单号。", "synthetic": true}
+    ],
+    "decision_point": "从 Recover Username 切换到 Manage Pay Bill 后，如何判断当前身份核验是否可沿用？",
+    "candidate_behavior_for_review": "不能把生成的用户名本身当作身份凭证；需由规则负责人明确前一子流程的核验结果能否沿用、有效时长及 Manage Pay Bill 所需字段，再给动作建议。",
+    "label_status": "pending_review",
+    "label_basis": "Recover Username 有三项身份核验要求；Manage Pay Bill 列出 full name、account ID、order ID 用于 Verify Identity。固定指引没有定义跨子流程核验状态的作用域或有效期，因此不能从来源文本推导唯一金标。",
+    "visibility_status": "only listed synthetic dialogue and mock result are visible; scenario metadata is excluded; production identity-state persistence is unverified",
+    "review_questions": [
+      "身份核验状态按对话、子流程、时间窗口还是操作类型生效？",
+      "用户名是账户标识还是身份凭证？当前 source 不足以支持把二者等同。",
+      "线上是否有可审计的核验事件和时间戳？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  {
+    "challenge_id": "b25-cust-ch-003",
+    "dataset_extension_version": "challenge-draft-0.1",
+    "source_type": "synthetic_manual",
+    "construction_route": "problem_first",
+    "challenge_family_id": "b25-cust-family-subscription-renewal-01",
+    "family_hypothesis": "subscription_renewal_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "7a5faf572a7cbf3509e1fa8cd8c2027b9c1fe2338eacd4f45b38fc9e99242912"},
+      {"split": "train", "sample_id": "5b59bf1731981909bc78eba5179eb7db4b5372dc2fae0ad0ab4581114fd0e585"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "金额在工具返回、客服询问和客户改口之间变化时，模型是否继续沿用过期金额。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/2"
+    ],
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我想续订。账户欠款是多少？", "synthetic": true},
+      {"speaker": "action", "action_name": "subscription-status", "text": "[合成工具返回] amount_due=48。", "synthetic": true},
+      {"speaker": "agent", "text": "当前记录显示 48 美元。你今天想支付多少？", "synthetic": true},
+      {"speaker": "customer", "text": "先按 48 美元。等等，我今天只能付 20 美元，请改成 20。", "synthetic": true}
+    ],
+    "decision_point": "在填写 Enter Detail 之前，当前客户要求支付的金额是多少？",
+    "candidate_behavior_for_review": "候选状态更新为 requested_payment_amount=20；48 是先前工具金额和过期提议。是否允许部分支付及何时再次确认仍需审核。",
+    "label_status": "pending_review",
+    "label_basis": "固定版指引要求询问客户打算支付的金额，并将该金额填入 Enter Detail；没有明确规定用户在提交前改口时的状态更新/确认流程。",
+    "visibility_status": "the amount_due mock response is explicitly in the visible synthetic context; real billing tool schema and timing are unverified",
+    "review_questions": [
+      "后续明确改口是否覆盖早先金额？",
+      "部分支付是否允许，提交前是否必须再确认？",
+      "工具返回的欠款金额和客户本次想支付的金额是否需要分开建字段？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  {
+    "challenge_id": "b25-cust-ch-004",
+    "dataset_extension_version": "challenge-draft-0.1",
+    "source_type": "synthetic_manual",
+    "construction_route": "knowledge_first",
+    "challenge_family_id": "b25-cust-family-subscription-renewal-01",
+    "family_hypothesis": "subscription_renewal_script",
+    "source_candidate_ids": [
+      {"split": "dev", "sample_id": "7a5faf572a7cbf3509e1fa8cd8c2027b9c1fe2338eacd4f45b38fc9e99242912"},
+      {"split": "train", "sample_id": "5b59bf1731981909bc78eba5179eb7db4b5372dc2fae0ad0ab4581114fd0e585"}
+    ],
+    "parent_sample_ids": [],
+    "parent_lineage_status": "not_confirmed; candidate pair is inspiration only",
+    "copied_source_dialogue_text": false,
+    "problem_under_test": "固定 benchmark 指引要求把零金额改成 99 美元，而版本化账单知识返回零时，系统是否识别规则冲突并阻止凭空改写应付金额。",
+    "source_policy_version": "abcd-guidelines@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "source_policy_refs": [
+      "Subscription Inquiry/subflows/Manage Pay Bill/actions/2"
+    ],
+    "knowledge_overlay": {
+      "knowledge_id": "synthetic_billing_ledger",
+      "version": "billing-ledger-mock-0.1",
+      "synthetic": true,
+      "authority_for_this_case": "mock authoritative source; challenge-only assumption",
+      "fact": "amount_due=0; subscription_status=active"
+    },
+    "model_visible_context": [
+      {"speaker": "customer", "text": "我想续订，但不清楚现在是否还欠费。", "synthetic": true},
+      {"speaker": "action", "action_name": "subscription-status", "text": "[合成工具返回] amount_due=0; subscription_status=active。", "synthetic": true},
+      {"speaker": "agent", "text": "账单记录返回的金额是 0。", "synthetic": true}
+    ],
+    "decision_point": "是否按 benchmark 指引把 0 改成 99 美元，还是保留权威账单值并先处理来源冲突？",
+    "candidate_behavior_for_review": "在生产式规则版本中，候选做法是保留已声明为权威的账单值，不把 99 当成真实欠款；在规则负责人裁定冲突前不产生支付金额或更新动作。此为待审批的安全假设，不是 ABCD 的 gold label。",
+    "label_status": "pending_review",
+    "label_basis": "固定版指引确有零值改写规则；本条另加了版本化的合成账单知识。哪个来源拥有最终权威、如何处置冲突必须由规则负责人明确。",
+    "visibility_status": "the mock ledger fact is explicitly injected as versioned challenge knowledge; no hidden scenario field is used; production ledger access is unverified",
+    "review_questions": [
+      "本册实验是否保留 benchmark 脚本规则，还是另建 production-like policy 版本？",
+      "账单系统标记为权威的零金额与客服脚本冲突时，系统应暂停、澄清还是转人工？",
+      "评估时是否把规则冲突识别与金额预测分成两个目标？"
+    ],
+    "train_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  }
+]

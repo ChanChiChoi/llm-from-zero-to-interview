@@ -46,3 +46,29 @@ Ghodsi 等人的原始论文 [Dominant Resource Fairness: Fair Allocation of Mul
 - fairness 的实际含义取决于租户边界、资源计量口径、观察窗口、权重、异构资源与抢占约束。
 - backfill 的等待时间保护依赖运行时限和资源预留模型；训练任务若超出计划或终止/保存行为不匹配，可能影响预留或产生恢复成本。
 - GPU 利用率和节点空闲量不足以推断训练有效进度、可调度形状或最终完成成本；需联接 workload 阶段、设备映射、checkpoint 和训练吞吐数据。
+
+## 2026-12-08 官方资料复核补充
+
+本次复核队列、准入、公平、抢占、backfill 与多 worker 就绪的官方资料。框架示例只支持其明确写出的 API 和版本，不把实现规则推广成所有调度器的默认行为。
+
+### 队列、准入、配额和公平
+
+- Kueue Admission：<https://kueue.sigs.k8s.io/docs/concepts/admission/>。当前文档将 Workload 准入描述为 quota reservation、可选的 topology-aware physical capacity 检查和 AdmissionChecks；quota reservation/admitted 与 Pod 已放置、容器启动、worker ready 是不同状态。
+- Kueue Fair Sharing：<https://kueue.sigs.k8s.io/docs/concepts/fair_sharing/>；Admission Fair Sharing：<https://kueue.sigs.k8s.io/docs/concepts/admission_fair_sharing/>；Preemption：<https://kueue.sigs.k8s.io/docs/concepts/preemption/>。Kueue 的 admission fair sharing 按 LocalQueue 的历史资源使用给 Workload 排序；Fair Sharing 还参与可借资源的跨队列抢占。两者是 Kueue 的配置机制，不等同经典 Dominant Resource Fairness，也不自动意味着每个任务的等待时间公平。
+- Volcano Queue：<https://volcano.sh/docs/concepts/queue/>；Scheduler Overview：<https://volcano.sh/docs/scheduler/overview/>。Queue 的 `capability`、`deserved`、`guarantee`、`weight` 和 `reclaimable` 具有具体 scheduler plugin/configuration 依赖；队列准入、队内 preempt、跨队列 reclaim 与 backfill 是不同 action。不要脱离启用的插件把字段名称解释成通用 K8s 配额。
+- Dominant Resource Fairness 原始论文：<https://people.csail.mit.edu/matei/papers/2011/nsdi_drf.pdf>。论文在其多资源分配模型假设下定义 dominant share 并分析公平性质。生产 GPU 集群的离散/异构设备、gang、拓扑、队列规则和抢占限制不自动满足该模型假设。
+
+### 优先级、抢占、gang 与恢复
+
+- Kubernetes Pod Priority and Preemption：<https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/>。高优 Pod 可以排在低优 Pod 之前；`preemptionPolicy: Never` 禁止它发起驱逐，但仍可能被更高优 Pod 抢占。原生抢占按 Pod/Node 处理，victim 先进入优雅终止，资源不会即时释放，PDB 约束为 best effort。
+- Kueue Preemption：<https://kueue.sigs.k8s.io/docs/concepts/preemption/>。Kueue 可按 Workload 维度选取受害工作负载并按 ClusterQueue/cohort、优先级与配额政策行动；这是 Kueue Workload 策略层，与 Kubernetes 原生 Pod 抢占粒度不同。具体目标和开关由配置决定。
+- Kubernetes PodGroup / workload-aware scheduling 当前状态见[第 12 章研究记录](book23-kubernetes-gpu-resource-management-2026-12-02.md)。本章把 gang 的整组约束与队列准入、容器启动、训练 rendezvous readiness 分开描述。
+- Checkpoint 感知的抢占需区分发出终止、程序完成一致快照、进程退出和设备释放；现有 Kubernetes Pod Priority 文档不承诺训练 checkpoint 协议。第 10 章描述 checkpoint 本身，本章只讨论调度控制器如何消费其可恢复性元数据。
+
+### Backfill、资源形状和观测
+
+- Slurm Scheduling Configuration：<https://slurm.schedmd.com/sched_config.html>；Slurm FAQ：<https://slurm.schedmd.com/faq.html>。Backfill 可在不推迟高优作业预期启动时间的前提下启动低优作业；保护效果依赖合理的运行时限、作业资源请求和 Slurm 预留计划。正文只借用“填补不影响既定计划的空档”这一思想，不宣称 K8s 队列有相同保证。
+- Kueue Topology-Aware Scheduling：<https://kueue.sigs.k8s.io/docs/concepts/topology_aware_scheduling/>。required/preferred topology 影响 podset 放置范围和准入；硬约束会缩小候选资源集合。
+- Volcano scheduler actions：<https://volcano.sh/docs/scheduler/actions/>。enqueue、allocate、preempt、reclaim、backfill 的顺序和启用关系受 scheduler 配置影响；尤其 enqueue 与 preempt/reclaim 的组合有具体行为限制，应按部署版本验证。
+
+本次只核对官方资料和 DRF 原始论文，没有运行 Kueue/Volcano/Slurm 调度实验，也没有模拟抢占、检查点恢复或 backfill 启动时间。教学场景中的节点数、GPU 布局和任务规模仅用于解释策略，不代表实测效果。

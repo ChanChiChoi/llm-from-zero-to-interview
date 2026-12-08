@@ -47,7 +47,7 @@ RAG 输入常见 PDF、Word、演示文稿、电子表格、网页、Markdown、
 
 分块太小，条件和例外可能与主规则分离；太大，检索结果会包含很多不相关文字，消耗上下文和生成成本。窗口重叠也不是免费的修复：重叠过大让同一事实在候选中重复，过小则可能切断跨段条件。表格不宜只按字符数切割，需保持列名、单位和行的对应关系；多级标题应跟随正文片段保留。
 
-因此，分块实验应固定一组代表性问题，并同时检查检索到的支持证据、最终上下文中的重复与噪声、引用准确性、延迟和成本。只提高向量相似度或“召回数量”无法说明读者的答案更好。服务商会给出自己的默认切块配置，例如 OpenAI Retrieval 文档说明其 vector store 会自动分块、向量化和索引；此类配置是产品接口行为，不是适用于所有文档的最佳分块规则。[OpenAI Retrieval 指南](https://developers.openai.com/api/docs/guides/retrieval)
+因此，分块实验应固定一组代表性问题，并同时检查检索到的支持证据、最终上下文中的重复与噪声、引用准确性、延迟和成本。只提高向量相似度或“召回数量”无法说明读者的答案更好。服务商会给出自己的默认切块配置；截至 2026-12-04，[OpenAI Retrieval 指南](https://developers.openai.com/api/docs/guides/retrieval)说明文件加入 vector store 后会自动分块、向量化和索引。这只是该产品的接口行为，不是适用于所有文档的最佳分块规则。
 
 ## 6.6 检索组合要针对问题类型
 
@@ -57,7 +57,7 @@ RAG 输入常见 PDF、Word、演示文稿、电子表格、网页、Markdown、
 
 检索指标要关心“足以支持结论的证据是否到位”，不只是“结果与主题相关”。例如退款问题若只返回标准 14 天条款，漏掉年付客户的例外，候选看起来很相关，答案仍可能错。评估集应标注最小支持证据、例外条件和当前有效版本，让检索方案对比解决真实缺口。
 
-供应商文档可以帮助核对具体接口支持什么。以 OpenAI Retrieval API 文档为例，截至检索日它记录语义搜索、向量库文件属性过滤，以及可调节语义/关键词权重的混合检索；这只描述该 API 的公开行为和版本。[OpenAI Retrieval 指南](https://developers.openai.com/api/docs/guides/retrieval) 不代表所有 RAG 产品都具备同一实现，也不证明启用过滤就满足了企业授权要求。
+供应商文档可以帮助核对具体接口支持什么。以 OpenAI Retrieval API 文档为例，截至 2026-12-04，指南记录了语义搜索、向量库文件属性过滤，以及可调节语义/关键词权重的混合检索；这只描述该 API 的公开行为和版本。[OpenAI Retrieval 指南](https://developers.openai.com/api/docs/guides/retrieval) 不代表所有 RAG 产品都具备同一实现，也不证明启用过滤就满足了企业授权要求。
 
 ## 6.7 把文档授权放在证据进入模型之前
 
@@ -94,6 +94,8 @@ RAG 系统也必须能不回答。没有支持文档、权限阻断、文档冲�
 
 ## 6.10 把指标拆开解释，而不是拼成一个 RAG 分数
 
+先用一个退款问题区分两种常被混淆的情况。专家标出三项回答所需的证据：标准退款条款、年付例外和这位客户的工单事实。检索只找到前两项，就找回了 3 项必要证据中的 2 项，说明可能漏了客户事实。若最后交给模型的 10 段上下文里只有 2 段与这个任务相关，模型还会看到不少噪声。前者问“需要的证据找回多少”，后者问“送入模型的内容有多少相关”。
+
 设 `G_i` 为第 `i` 个问题的去重后标注支持片段集合，`K_i` 为检索到的去重后证据 ID，`E_i` 为最终放入模型上下文的片段位置列表。若一个问题没有标注支持证据，它的检索召回率没有可用分母，应转入拒答评估；不能把它当作检索失败或召回为零。
 
 检索召回率问“标注所需的支持片段中找回了多少”：
@@ -112,7 +114,7 @@ P_{\mathrm{ctx}}=\frac{N_{\mathrm{ctx,rel}}}{N_{\mathrm{ctx}}}
 
 $N_{\mathrm{ctx,rel}}$ 是所有问题最终上下文中被标为相关的片段位置总数，$N_{\mathrm{ctx}}$ 是上下文片段位置总数。一个重复片段仍占上下文，因此会进入分母。
 
-这两个比率不能相互替代：召回高但上下文相关片段占比低，说明找全了却带入太多噪声；占比高但召回低，说明模型看到的很干净，却可能漏掉例外条件。这里的简单片段占比也不等于 Ragas 的 `Context Precision` 排序指标；Ragas 指标会考虑相关片段在结果排序中的位置，具体定义和实现应按所用版本查看官方文档。
+在前面的单题简化例子里，召回率是 `2/3`，上下文相关片段占比是 `2/10=20%`。这两个比率不能相互替代：召回高但上下文相关片段占比低，说明找全了却带入太多噪声；占比高但召回低，说明模型看到的很干净，却可能漏掉例外条件。这里的简单片段占比也不等于 Ragas 的 `Context Precision` 排序指标；Ragas 指标会考虑相关片段在结果排序中的位置，具体定义和实现应按所用版本查看官方文档。
 
 为了在同一批结果里看到候选噪声，项目也可以报告“候选有效率”：非重复且命中标注支持证据的候选位置数 ÷ 候选位置总数。这是便于检查本地检索结果的简单比率，不是一个标准化的 RAG 指标；它不能替代按金标准计算的召回率，也不能与 Ragas 的 `Context Precision` 混称。
 
@@ -166,6 +168,8 @@ $N_{\mathrm{ctx,rel}}$ 是所有问题最终上下文中被标为相关的片段
 
 不同原因的修复路径不同。权限拒绝不能通过扩大搜索范围解决；资料不存在要由业务负责人补充；解析错误要按文件格式修复；检索漏召回再比较关键词、向量、过滤、分块和查询改写；回答证据不足则检查上下文选择、引用约束或更谨慎的拒答策略。每次修复后，用同一批问题做回归，并新增覆盖新失败类型的样本。
 
+面试中如果被问“客服收到旧版政策答案，你会先改 prompt 吗”，可以这样回答：先按请求轨迹确认当时读取了哪个文档版本，再检查源文件状态、解析产物、分块、索引和缓存是否同步；确认候选与最终上下文是否过滤掉旧版，最后核对引用指向和答案断言。只有证据链正确而生成仍错时，才优先调整提示或模型。修复后用原问题及版本冲突、权限变化等回归样例复测，并确认旧版本不再进入答案；在此之前不扩大范围。
+
 ## 6.14 本章小结
 
 RAG 产品的可靠性来自一条不断更新的证据链：来源可确认、解析可复核、片段可检索、权限能继承、结论有支持、拒答有原因、反馈能找到负责人。检索和生成指标要分别说明分母、样本切片和评估器边界；高质量回答不能抵消越权或过期知识。只有把版本、运行指标和修复流程连起来，文档问答才能成为可治理的知识产品。
@@ -175,8 +179,8 @@ RAG 产品的可靠性来自一条不断更新的证据链：来源可确认、�
 ## 资料与时效说明
 
 - [Lewis 等：Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://arxiv.org/abs/2005.11401)，2020 年论文，说明模型参数记忆与外部可检索文本索引相结合的一种研究方案；实验任务和知识库与企业系统不同。
-- [OpenAI Retrieval 指南](https://developers.openai.com/api/docs/guides/retrieval)，官方 API 文档，说明截至检索日该产品的语义检索、向量存储、属性过滤和混合检索接口；具体能力与参数需按当前版本复核。
+- [OpenAI Retrieval 指南](https://developers.openai.com/api/docs/guides/retrieval)，官方 API 文档，截至 2026-12-04 记录该产品的语义检索、自动分块、向量存储、属性过滤和混合检索接口；这些是动态产品行为，具体能力与参数需按当前版本复核。
 - [RAGAS: Automated Evaluation of Retrieval Augmented Generation](https://arxiv.org/abs/2309.15217)，2023 年论文，提出对上下文、回答忠实度等维度的自动化评估研究；其验证数据不能替代企业任务的人工核验。
 - [Ragas Faithfulness 指标](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/)和[Context Precision 指标](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/)，项目官方当前文档；评估定义与 API 可能随版本变化，LLM 评分需与人工样本校准。
 - [OWASP GenAI LLM Top 10 2026](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/)及[提示注入说明](https://genai.owasp.org/glossary/prompt-injection/)，用于应用威胁发现和讨论，不构成某产品通过安全审查的证据。
-- [OpenAI Working with evals](https://developers.openai.com/api/docs/guides/evals)与[API deprecations](https://developers.openai.com/api/docs/deprecations)：截至 2026 年 11 月 16 日，官方说明 Evals 于 2026 年 10 月 31 日对现有用户转为只读，并计划于 2026 年 11 月 30 日关闭。该状态是供应商平台的时间快照；任务定义、测试样本、评估和迭代是通用工作，不应依赖一个即将退役的平台作为唯一评估流程。
+- [OpenAI Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)说明如何为自己的应用定义任务评估；[OpenAI Evals 迁移指南](https://developers.openai.com/api/docs/guides/evals)截至 2026-12-04 说明 Evals API 与 dashboard 已于 2026-11-30 关闭。该状态仅描述一个供应商平台，任务样本、评估和迭代仍可由团队自行维护。

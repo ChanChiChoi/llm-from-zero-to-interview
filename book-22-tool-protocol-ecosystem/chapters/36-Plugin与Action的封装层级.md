@@ -1,89 +1,89 @@
 # 第 36 章 Plugin 与 Action 的封装层级
 
-[第 34 章](34-AgentSkills开放文件格式与渐进披露.md)介绍了 Skill 文件怎样组织，[第 35 章](35-宿主中的Skill发现触发与执行.md)追踪了宿主怎样发现和执行它们。本章再向外看一层：产品怎样把 Skill、可调用操作、连接配置和可选界面组合成一个可分发的扩展包。
+第 35 章跟着一个 Skill 看了宿主怎样找到并使用一套任务指引。本章再向外看一层：用户安装的扩展包里可以装什么，Agent 实际能调用什么，连接业务系统的程序又在哪里运行。
 
-理解这类系统时，先把三个问题分开：用户安装的是什么，Agent 实际可以调用什么，真正连接业务系统并执行读写的代码又运行在哪里。一个 Plugin package 可以包含或引用能力，但它本身不一定是 Agent 的执行器，也不一定承载后端服务。
+还是用“会议跟进”来说明。扩展包可以放入一份教 Agent 整理会议记录的 Skill，声明一个查询参会者的 Action，并配置一个独立运行的邮件服务。若用户还要检查并编辑草稿，产品可以再提供界面。这几样东西可以组合，但它们不是同一个对象，也不一定由同一套程序执行。
 
 ## 36.1 可安装扩展包与可调用动作
 
-假设产品团队要提供“会议跟进”能力。用户可以安装一个扩展包；Agent 读取其中的 Skill，知道怎样从纪要提取决定和负责人；Agent 还可能调用 `find_attendees` 查询参会者，或调用 `save_draft` 保存邮件草稿。实际查询和保存仍须交给宿主提供的工具或远端 API/MCP 服务。
+先分清用户装的包、Agent 发出的操作请求和真正处理请求的服务：
 
-这条链路涉及三个不同层次：
-
-| 对象 | 主要职责 | 读者要辨认什么 |
+| 对象 | 它负责什么 | 会议跟进中的例子 |
 | --- | --- | --- |
-| Plugin package | 让用户或管理员发现、安装、共享或发布一组能力 | 包的身份、包含哪些文件、引用哪些服务、面向哪些宿主 |
-| Action/Tool | 描述 Agent 可请求的一项操作及其输入、输出 | 操作名称和参数如何映射到 API 函数或 MCP Tool |
-| API/MCP 服务 | 接收请求、执行程序逻辑、访问业务数据并返回结果 | 服务部署位置、身份验证、业务授权及实际副作用 |
+| Plugin package | 让用户或管理员发现、安装、共享或发布一组能力 | 一份包含 Skill、连接配置和必要资源的扩展包 |
+| Action/Tool | 描述 Agent 可以请求的一项操作，以及它需要什么输入、会返回什么 | `find_attendees` 查询参会者，`save_draft` 保存邮件草稿 |
+| API/MCP 服务 | 接收宿主转来的请求，访问业务系统并返回结果 | 邮件服务校验用户身份后查询参会者或保存草稿 |
 
-用“Action”统称 Agent 能调用的一项操作，是本章的教学坐标；具体产品也可能称它为 Tool、Function 或 action。Package 的安装解决能力如何进入产品，Action 的调用解决一次请求怎样表达和路由，服务则执行真正的查询或更改。三者可能由不同团队维护，更新节奏和权限边界也可能不同。
+“Action”在本章只是方便读者对齐概念的统称；具体产品可能叫 Tool、Function 或 action。操作描述告诉模型可以请求什么，宿主负责按接口把请求交给服务，服务才访问日历或邮件数据。服务可能由另一个团队部署和维护。
 
-把一次会议跟进跑一遍：用户安装扩展包；宿主向 Agent 提供包中 Skill 和 Action 的描述；模型选择查询参会者的 Action 并构造参数；宿主依据接口调用远端服务；宿主或服务按产品/API 合同检查身份与权限，再由服务返回数据；模型再写草稿。用户“安装了 Plugin”并不表示这条链路的每一步都已完成，也不表示 `save_draft` 已经获得用户批准。
+把会议跟进跑一遍：管理员或用户安装扩展包后，宿主才有机会把其中的 Skill 和 Action 提供给 Agent；模型按指引整理记录，需要时请求 `find_attendees`；宿主检查请求并转给服务；服务按自己的身份与业务规则返回名单；模型再起草邮件。保存或发送邮件还要遵循相应的写入权限。安装包并不等于每一步都已配置，更不等于某个写操作已获批准。
 
 ## 36.2 Manifest 的分层与引用关系
 
-Manifest 是产品用来描述某一层对象的文件，不是一个跨产品通用的“Plugin 配置表”。同一个安装包里可以有包级清单、Agent 清单和 Action 集成清单；它们分别回答“这个包是谁”“Agent 能做什么”“某项操作怎样接到服务”。
+`Manifest` 可以理解为某一层的说明文件：它告诉产品这个对象是谁、包含或连接什么。它不是一份跨产品通用的“Plugin 总清单”。在一个扩展系统里，外层安装包、Agent 和 Agent 可调用的 API/MCP 集成，可能分别有自己的清单。
 
-Microsoft 365 Copilot 的文档把这几个层次明确分开：
+Microsoft 365 Copilot 的文档把这几层明确分开：
 
-| 清单层 | 描述对象 | 常见内容 |
+| 清单 | 它描述什么 | 会议跟进中要看什么 |
 | --- | --- | --- |
-| Microsoft 365 app manifest（`manifest.json`） | 可安装的 app/plugin package | 包身份、元数据及支持的能力入口 |
-| Declarative agent manifest | 包内的 Agent | Agent 指令、知识、能力和 actions；action 条目引用或内嵌 API/MCP plugin manifest |
-| API/MCP plugin manifest | Agent 可用的一类 Action 集成 | API 或 MCP Server 连接、函数/工具描述和认证配置 |
-| API/MCP Server | 运行中的远端服务 | 实际处理请求、检查身份并访问业务系统的程序 |
+| Microsoft 365 app manifest（`manifest.json`） | 可安装 app package 的身份、元数据和能力入口 | 包的身份、支持的能力，以及是否通过 `agentConnectors` 连接远端 MCP 服务 |
+| Declarative agent manifest | Agent 的指令、知识和 actions | 会议跟进流程，以及它能请求哪些 Action |
+| API/MCP plugin manifest | Agent 某个 Action 集成的连接方式 | API 或 MCP Server 地址、工具描述和认证配置 |
+| API/MCP Server | 正在处理请求的服务 | 身份校验、业务授权、日历或邮件系统的实际访问 |
 
-以支持客服查单的产品为例，外层 `manifest.json` 让 Microsoft 365 识别和安装这个包；Declarative agent manifest 说明 Agent 的任务指令，并列出它可用的 Action；被引用的 API/MCP plugin manifest 再描述某个操作怎样连接 REST API 或 MCP Server。API/MCP Server 本身独立运行，不会因为这几个 JSON 文件被打进 ZIP 就自动进入包里。Microsoft 当前文档也区分另一种 package-level MCP 连接：它通过 app manifest 的 `agentConnectors` 配置，不是 Agent actions 中引用的 API/MCP plugin manifest。[Microsoft 365 Copilot 插件与清单分层说明](https://learn.microsoft.com/en-us/plugins/overview)；[API 和 MCP plugin manifest schema](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/plugin-manifest-2.4)
+前面三行是不同层次的配置，最后一行是运行中的服务。Microsoft 文档还指出，Declarative agent manifest 可以引用 API/MCP plugin manifest；另一种做法是在 app manifest 中用 `agentConnectors` 配置 package-level 的远端 MCP 连接。这两条路线不是同一份 manifest 的不同写法，应该先确认目标产品表面支持哪一条。[Microsoft 365 Copilot 对 Plugin 与 Manifest 分层的说明](https://learn.microsoft.com/en-us/plugins/overview)；[API/MCP plugin manifest schema](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/plugin-manifest-2.4)。
 
-这个例子只说明 Microsoft 这套产品里的引用关系。其他产品也有包清单和服务连接描述，但文件名、嵌套方式、哪些字段引用哪些对象、哪些层可单独安装，都要以目标产品的文档为准。不能看到 `manifest.json` 或 `plugin.json` 就假定它们描述同一种对象。
+这个例子不代表其他产品也采用同样的文件名和嵌套关系。排查 Action 不可用时，先问自己正在看哪一层：包清单负责安装入口，Agent 清单负责可用能力，Action 清单负责连接描述，服务负责真正处理请求。看错层，就容易把正确的文件改到错误的位置。
 
 ## 36.3 Plugin 如何组合 Skill、MCP Server 与界面
 
-是否需要把多种能力放进一个 package，取决于用户任务。OpenAI 的 ChatGPT/Codex 插件文档把 Skill 和 MCP Server 的分工说得很清楚：Skill 提供可复用的流程、例子和参考资料；MCP Server 则连接外部系统，提供实时数据和受控操作。两者可以各自工作，也可以组合起来；界面只有在用户需要查看、比较、编辑或确认结构化结果时才增加价值。[OpenAI Plugin architecture](https://developers.openai.com/plugins/concepts/plugins)；[Skills 与 MCP Server 的配合](https://developers.openai.com/plugins/concepts/skills)
+组合方式取决于任务缺少什么。Skill 说明流程；MCP Server 可以提供实时数据和受控操作；界面帮助用户检查或编辑结构化结果。以会议跟进为例：
 
-对于会议跟进任务，可以按下面的需要选择组合：
+| 任务需要 | 可以采用的组成 | 为什么 |
+| --- | --- | --- |
+| 宿主已有所需工具，只缺少一套稳定的处理步骤 | 只放 Skill | Skill 教模型何时调用已有工具、按什么顺序处理、结果应包含什么 |
+| 需要查询实时参会者或保存邮件草稿，但流程简单 | 只接 MCP Server | 服务提供数据和操作，模型可以根据请求直接调用 |
+| 流程有多个步骤，还要访问实时数据 | Skill 加 MCP Server | Skill 说明怎样组合工具，Server 提供可控操作并执行请求 |
+| 用户需要检查、比较、编辑或确认草稿 | 在适合的 MCP 工作流上增加可选 UI | 只有交互能帮助用户完成任务时，界面才带来额外价值 |
 
-- 如果宿主已有可读会议记录、可写草稿等工具，只需告诉模型使用顺序和输出约定，可以只装一个或多个 Skill。
-- 如果模型需要查询新的参会者名单、日历或邮件系统，就需要能暴露相应操作并负责认证的 API/MCP 集成。
-- 如果模型要遵循“取回名单—提取待办—生成邮件—检查收件人”的固定流程，同时访问服务端数据，可以把 Skill 和 MCP Server 配在同一个 Plugin package 里。
-- 如果用户需要检查收件人、编辑正文并确认保存，交互界面可能有帮助；如果结果能用普通文本清楚表达，就不必为了 package 看起来完整而加 UI。
+如果宿主已有可用工具，打包一套指引就够了；如果要读写日历或邮件，就需要接入能认证用户并执行相应操作的服务。Skill 可以告诉模型“先查名单，再生成草稿”，但它本身不会访问名单。反过来，MCP Server 暴露了 `find_attendees`，也不会自动告诉模型在什么任务中调用它、怎样处理缺少的负责人。
 
-因此，“Plugin 包含 Skill”和“Plugin 包含 MCP Server”不是同义关系。前者告诉模型怎样工作，后者提供连接和动作；界面是面向用户的呈现选择，不是每个 Action 的必需组件。OpenAI 文档把“只含 Skills”“只含 MCP Server”“二者组合”和“MCP Server 加 UI”列为不同的产品形态。这是该产品的设计指南，不是每个 Plugin 标准都要求支持的四种类型。
+界面也不是每个 Plugin 的必需品。普通文本或结构化结果能让用户判断时，增加 UI 只会多出前端、部署和兼容工作；若用户需要逐项修改收件人或确认长列表，UI 才可能减少操作成本。OpenAI 当前 Plugin 文档把 Skills 作为工作流指引、MCP Server 作为实时数据与受控操作来源，并把 UI 作为可选组件；建议从满足任务的最小组合开始。[OpenAI Plugin architecture](https://developers.openai.com/plugins/concepts/plugins)；[Skills 与 MCP Server 的分工](https://developers.openai.com/plugins/concepts/skills)。
 
 ## 36.4 依赖安装与服务部署的边界
 
-打包时，要区分实际放进 package 的文件和指向外部环境的连接信息。Skill、图标、模板、工具描述文件等静态资源可以作为包内容；远端 API/MCP Server 的 URL、工具清单或认证引用则只是连接声明，除非包文档明确规定了服务代码的分发方式，否则不能当成服务本身。
+把文件装进包和把服务部署好，是两件事。扩展包可以携带 Skill、图标、模板、连接配置或工具描述；连接配置里写了一个 MCP Server 地址，并不会把服务器程序也放进 ZIP。服务仍要在某处运行，能被目标宿主访问，并完成自己的身份与业务授权配置。
 
-Microsoft 的 Copilot Cowork 打包指南说明，外层 ZIP 可以包含 `manifest.json`、图标、Skill 文件夹及被引用的工具描述文件；`agentConnectors` 指向的 MCP Server 仍独立运行。指南还提醒，ZIP 文件并不自动适用于所有 Microsoft 产品路线，组件和目标体验必须匹配。Microsoft 的 API/MCP plugin 文档也把服务端/API 描述为在 Microsoft 365 之外托管。[Package your plugin for Microsoft 365 Copilot](https://learn.microsoft.com/en-us/plugins/package-plugin)；[MCP 和 API plugins for declarative agents](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/overview-plugins?tabs=mcp)
+OpenAI 当前 Plugin 文档说明，一个包可以组合 Skills、MCP Server 和生命周期 Hook。Hook 会在配置的 Codex Runtime 阶段执行；其能力能否使用，取决于脚本是否在当前执行环境中。通过网页安装 Plugin 不会自动部署这些本地脚本，安装或启用 Plugin 也不会自动信任 Hook；用户仍需审阅并信任当前 Hook 定义。[OpenAI Plugin architecture](https://developers.openai.com/plugins/concepts/plugins)；[OpenAI Plugin 打包与 Hook 说明](https://developers.openai.com/plugins/build/plugins)。
 
-OpenAI 的 Plugin package 也能同时包含 Skill 目录、MCP 连接配置和可选资源；但包含 hook 脚本不等于所有产品表面都能运行它。当前打包指南说明，网页安装不会把 hook 脚本部署到本地执行环境，安装或启用也不会自动信任 hook。文档对具体支持面的几处说明并不完全一致：结构说明把随包 hooks 限定为手动安装的 Codex 桌面插件，后面的 Runtime 说明又称 hooks 可在包括 ChatGPT Work 与 Codex 的运行环境加载。两处共同确认的是脚本必须在目标执行环境中可用，且用户需审阅并信任当前 hook 定义；迁移时应按目标表面复核当前支持范围。[OpenAI Package your plugin](https://developers.openai.com/plugins/build/plugins)
+Microsoft 365 Copilot 的路径也把包和服务分开：外层 Microsoft 365 app package 通过 `manifest.json` 声明能力；若连接远端 MCP Server，包中保存连接信息和可选的静态工具描述，Server 仍独立运行。Declarative Agent 的 API/MCP Action 又有自己的 manifest。静态工具清单要与 Server 实际提供的工具一致；若使用动态发现，则要确认目标 app manifest 版本和宿主支持这种方式。[Microsoft Plugin packaging](https://learn.microsoft.com/en-us/plugins/package-plugin)；[远端 MCP Server 的配置与运行要求](https://learn.microsoft.com/en-us/plugins/configure-plugin-mcp-servers)。
 
-服务接口和包文件也可能按不同方式更新。Microsoft 当前文档称，Declarative Agent 中的 MCP Action 默认可在运行时从 Server 动态发现工具，也可由开发者固定工具集合；REST API Action 则使用 manifest 中定义的工具。这一默认只适用于 Declarative Agent 的 actions；app manifest 中 package-level `agentConnectors` 的动态发现还取决于 manifest 版本和目标宿主支持。它说明了一个产品里“更新服务端工具”和“重新打包 Agent”可能不是同一动作，但这不是 MCP 对所有宿主的统一更新语义。[Microsoft MCP 和 API plugin 文档](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/overview-plugins?tabs=mcp)
-
-所以安装包进入目录、用户安装包、用户完成服务认证、Agent 能调用 Action、服务端成功执行，是需要分别观察的状态。用户完成安装，仍可能缺少可用终端、正确凭据、管理员连接设置或相应的写入授权。
+因此，发布前至少分开确认这些状态：包是否可安装、连接配置是否有效、远端服务是否可达、用户是否完成认证、Agent 是否看到 Action、写操作是否获得相应权限。一个状态通过，不能证明下一个状态也已经通过。
 
 ## 36.5 产品中的 Plugin 多义性
 
-同一个产品文档里也可能在不同层次使用 Plugin。以下对照依据 2026-12-01 可查的产品文档；产品、API/CLI 和目标表面不同，支持范围也可能不同。比较时要先问它指的是“用户安装的包”，还是“Agent 调用的某项集成”。
+下表按 2026-12-08 核对的官方文档比较具体语境。它不是为所有产品规定统一术语。看到“Plugin”时，先确认文档说的是用户安装的扩展包，还是某个 Agent 调用的集成动作。
 
-| 产品语境 | Plugin 常指什么 | 相关 Action 如何归属 |
+| 产品语境 | Plugin 通常指什么 | Action 与服务在哪里 |
 | --- | --- | --- |
-| ChatGPT/Codex | 可发现、安装、分享和发布的扩展包；可组合 Skills、MCP Server、可选 UI 和特定 Runtime hooks | 操作通过包中配置的 MCP Server 或宿主工具暴露；不同产品表面对具体组件的支持可能不同 |
-| Microsoft 365 Copilot：外层 Plugin | 面向用户安装和管理的 app package | 包可以包含 Declarative Agent；其中引用的 API/MCP actions 仍通过 Agent 提供，并非变成与 Agent 并列的独立能力 |
-| Microsoft 365 Copilot：API/MCP plugin | 给 Declarative Agent 提供一组 API/MCP actions 的集成清单 | Agent 从该清单取得可调用操作；API/MCP Server 独立运行 |
-| Microsoft 365 Copilot：package-level `agentConnectors` | app manifest 中配置的远端 MCP 连接路径 | 这是直接在包级注册 Connector 的另一条路线，不应与 Declarative Agent 的 API/MCP plugin manifest 混为一谈 |
+| ChatGPT/Codex | 用户发现、安装、共享或发布的包；可以包含 Skill、MCP Server 和特定 Runtime Hook | MCP Tool 由 Server 提供；Hook 由目标 Codex Runtime 执行。不同表面不一定支持包内每项能力 |
+| Microsoft 365 Copilot：外层 app package | 用户安装和管理的 Microsoft 365 app package | 包可以声明 Skill、Connector 或 Agent；具体 Action 仍由其中的 Agent 或连接配置提供 |
+| Microsoft 365 Copilot：API/MCP plugin | 给 Declarative Agent 使用的一项 API/MCP Action 集成 | Action 经 Agent 提供，Server 在 Microsoft 365 之外运行；它本身不是可独立安装的外层包 |
+| Microsoft 365 Copilot：`agentConnectors` | app manifest 中直接配置远端 MCP 连接的路线 | 这是 package-level Connector，与 Declarative Agent 引用的 API/MCP plugin manifest 分开处理 |
 
-OpenAI 文档把 Plugin 作为产品分发包，并说明 ChatGPT 与 Codex 可共享目录中的条目，但具体能力仍可能只适用于某些表面。Microsoft 文档则同时称可安装 package 和 Agent 内 API/MCP action 集成为 Plugin，并明确区分两种清单。两者的 Plugin 一词都必须带着产品语境阅读；不能由名字推断安装方式、Action 是否独立，或服务代码是否打包。[OpenAI Plugin architecture](https://developers.openai.com/plugins/concepts/plugins)；[Microsoft 365 Copilot Extensibility FAQ](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/faq)
+OpenAI 文档把 Plugin 描述为 ChatGPT 和 Codex 可发现的分发包，也提醒包内某些能力取决于运行表面；Microsoft 文档同时使用外层安装包和 Agent 内 Action 集成这两种语境。名称相同不代表安装方式、清单结构、权限或服务生命周期相同。[OpenAI Plugin architecture](https://developers.openai.com/plugins/concepts/plugins)；[Microsoft 365 Copilot Plugin 分层说明](https://learn.microsoft.com/en-us/plugins/overview)；[Microsoft 365 MCP 与 API plugins](https://learn.microsoft.com/en-us/plugins/overview-plugins?tabs=mcp)。
 
 ## 36.6 从能力清单到可发布扩展
 
-把“会议跟进”整理成可发布扩展时，可先从目标体验和用户任务开始，再决定组合方式：
+把会议跟进做成可发布扩展，可以沿着一次真实任务准备和验收：
 
-1. 写清目标产品、宿主表面和用户希望完成的任务，例如在企业 Copilot 中根据会议纪要起草后续邮件。
-2. 列出任务需要的指引、数据和动作。区分可直接打包的 Skill/模板、引用的 API/MCP 操作、需要独立部署的服务，以及可选的用户界面。
-3. 按目标产品使用对应的 package、Agent 和 Action 清单，检查每层的身份与引用路径；确认 Skill 目录、图标、工具描述、服务地址和认证配置都指向实际存在的资源。
-4. 单独部署并检查外部服务，包括 endpoint、工具定义、认证和业务授权。若产品支持动态发现，确认它是否与固定清单的使用方式相符。
-5. 生成准备发布的精确包，在目标产品路线和测试身份下安装并走完真实链路：Agent 是否出现、Skill 是否可读、Action 是否可选、服务是否完成预期操作、结果是否返回；有 UI 时也要在声称支持的表面确认其可用。
-6. 记录包版本、引用的服务/工具版本、目标表面、已测场景和限制。商店提交、管理员审核或目录共享要求按该产品路线核对，不把一家厂商的发布策略写成全行业门槛。
+1. **确定使用范围。** 记录目标产品与界面、目标用户，以及要完成的任务，例如在企业 Copilot 中根据会议记录起草邮件。
+2. **列出任务需要的组件。** 明确哪些是流程指引、哪些是实时数据或写操作、哪些服务需要独立部署、用户是否需要编辑草稿的界面。
+3. **核对各层引用。** 确认包清单、Agent 清单、Action 清单分别指向实际存在的文件、endpoint、工具描述和认证配置；不要把密钥写进分发包。
+4. **准备测试环境。** 用目标产品支持的打包路线生成候选包，准备允许和受限的测试身份、非生产数据，以及可观察的预期结果。
+5. **安装确切版本并走真实任务。** 在要声称支持的每个产品表面安装同一个版本，测试正常查询、需要写入的操作、用户拒绝、数据缺失和服务超时；核对工具是否出现、权限提示是否符合预期、业务系统是否发生了正确副作用。
+6. **保存发布证据。** 记录包版本、清单引用、服务与工具版本、测试身份、目标表面、输入场景和结果。外层包与远端服务可独立更新，两边的版本要能还原。
 
-静态 Schema 检查只能说明某层清单符合相应的结构约束；它不能证明 ZIP 里的引用路径都有效、服务能连接、用户获得正确权限，或 Action 在目标宿主完成业务任务。Microsoft 当前验证指南要求把组件检查、准确的版本化 ZIP、安装身份、权限及目标体验中的真实运行行为对应起来；若 ZIP 未变但远端服务发生变化，也要复测相关运行链路。发布判断要落到这条端到端链路，而不是只检查包里有没有一个叫 `plugin` 的目录或文件。[Test and validate your plugin for Microsoft 365 Copilot](https://learn.microsoft.com/en-us/plugins/validate-plugin)
+静态 Schema 检查只能说明清单符合相应结构；它不能证明 ZIP 中的路径有效、Server 可以连接、用户有正确权限，或目标宿主真的完成了任务。Microsoft 的当前验证指南要求对准备发布的精确版本包、安装路线、测试身份和每个目标体验的运行结果留证；在 Cowork、Chat 或其他表面通过一次，不自动证明另外的表面也通过。[Microsoft Plugin testing and validation](https://learn.microsoft.com/en-us/plugins/validate-plugin)。
+
+面试中可以这样概括：我先按包、Agent、Action 和服务分清责任，再按目标宿主选择 Skill、MCP 和可选界面；最后用准确版本的包和真实身份验证发现、调用、授权和业务副作用。只校验 Manifest，不足以证明扩展可以发布。

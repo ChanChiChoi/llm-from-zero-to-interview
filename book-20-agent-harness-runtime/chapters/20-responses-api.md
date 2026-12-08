@@ -1,131 +1,142 @@
 # 第 20 章 Responses API：从消息接口到可编排的响应对象
 
-本章介绍 OpenAI Responses API 的公开接口合同。读者需要知道模型通过 API 接收输入并返回结果；工具调用的宿主执行经验可先回看[第四章](04-工具系统与tool-registry.md)。读完本章，读者应能辨认 Response 外层状态与 output item 的区别，沿一次自定义工具调用走完 API 往返，并判断续接、保留、流式和后台处理分别由谁负责。
+本章沿一项代码修复任务讲 OpenAI Responses API。假设用户报告“登录后页面又跳回登录页”，代码 Agent 需要读取路由代码、运行测试，再把发现告诉用户。我们会跟着这项任务看请求怎样发出、模型怎样提出工具调用、应用怎样回传结果，以及 API 的响应状态和对话记录分别能证明什么。
 
-这里讲的是 OpenAI 当前公开的 Responses API。字段、模型能力和保留策略都要以访问时的官方文档为准；通用 Runtime、任务 checkpoint 和 workspace 状态分别见[第十七章](17-long-running-agent与checkpoint.md)、[第十八章](18-context-folding上下文折叠.md)和[第二十一章](21-persistent-workspace与状态边界.md)。
+读完后，你应能读懂 Response 和输出项的基本结构，走完自定义工具的往返，选择多轮上下文的保存方式，并判断流式、后台、用量和数据保留的边界。这里讲的是供应商 API 合同；通用任务状态和 workspace 设计分别见[第十七章](17-long-running-agent与checkpoint.md)、[第十八章](18-context-folding上下文折叠.md)和[第二十一章](21-persistent-workspace与状态边界.md)。OpenAI 文档会变动，涉及字段、模型资格、价格和数据政策时，以部署时的[官方 API 文档](https://developers.openai.com/api/docs/)为准。
 
-## 20.1 为什么从一条回答字符串转向 Response 对象
+## 20.1 从一项代码修复任务开始
 
-对只生成一段文本的请求，应用把用户输入交给模型，再读取回答即可。Agent 应用还可能收到工具调用、拒绝、结构化输出、多模态内容和流式进度。此时若客户端只取“回答字符串”，就会丢掉回答由哪些部分组成、当前接口请求是否结束以及下一步是否要回传工具结果。
+应用先把用户任务和可用工具说明发给 Responses API。例如，代码 Agent 可以声明自己有一个 <code>read_file</code> 工具，参数是文件路径。模型可能先要求读取 <code>src/login.py</code>，也可能直接给出文字答复。
 
-Chat Completions 也支持工具调用等功能，所以迁移不是“旧接口不能做 Agent”。Responses API 提供统一的 Response 对象、typed output items 和语义化流式事件；需要新能力或更完整的对象状态时，客户端可按官方迁移指南逐步适配。真正的变化是应用需要按对象类型处理输出，不再假定每次调用都只有一段 assistant 文本。[迁移指南](https://developers.openai.com/api/docs/guides/migrate-to-responses)按输入、输出、工具、结构化输出和多轮状态分别列出差异。
+Responses API 把一次接口回复称作 Response。Response 不只是回答文字，它还可能包含工具调用、拒绝、结构化结果、多模态内容、状态和用量。应用要读懂这些部分，才能决定下一步怎么做。
 
-## 20.2 先读 Response 外层状态
+先记住整条调用链：
 
-一次请求的结果由 Response 封套包住。它有自己的 ID、请求模型、生成状态、output 数组、usage 和可能的 error/incomplete details。当前 API reference 列出的生成状态包括 <code>queued</code>、<code>in_progress</code>、<code>completed</code>、<code>failed</code>、<code>cancelled</code> 与 <code>incomplete</code>；具体请求是否经过后台模式也会影响可用状态与后续操作。[Create Response reference](https://developers.openai.com/api/reference/resources/responses/methods/create)
+1. 应用把用户任务和工具定义发给 API。
+2. API 返回一个 Response；其中可能有文字，也可能有一个或多个工具调用。
+3. 如果模型提出了自定义函数调用，应用检查参数和权限，再由自己的执行器实际运行它。
+4. 应用把执行结果交回 API，让模型根据结果继续回答。
+5. 应用检查最终 Response，并独立完成测试或其他任务验收。
 
-读结果时先回答两个问题：
+OpenAI 仍支持 Chat Completions；当前迁移指南建议新集成优先考虑 Responses。迁移时不能只替换 URL 和字段名，还要适配输出结构、工具往返、对话状态和流式事件。[迁移指南](https://developers.openai.com/api/docs/guides/migrate-to-responses)
 
-1. **这次 Response 生成到哪一步？** 检查外层 <code>status</code>、<code>error</code> 和 <code>incomplete_details</code>。
-2. **模型输出了哪些 item？** 遍历 <code>output</code>，按 item 的 <code>type</code> 处理。
+## 20.2 先看 Response 的整体状态
 
-不要把 <code>output[0]</code> 当成必然的最终文本。数组可能先有工具调用，随后才有 assistant message；一次 Response 也可能包含多个 item。SDK 的 <code>output_text</code> helper 适合明确只需要文本的场景，但不能替代对工具、拒绝或多模态 item 的读取。
+把 Response 想成一次接口调用的结果单。它带有响应 ID、模型、生成状态、输出项和用量。当前 API reference 列出的生成状态包括 <code>queued</code>、<code>in_progress</code>、<code>completed</code>、<code>failed</code>、<code>cancelled</code> 和 <code>incomplete</code>。前两个常见于后台请求；最终状态要结合错误和不完整原因一起看。[Create Response reference](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
-<code>status=completed</code> 只表示这次 API 响应已完成生成。它不表示应用已经执行模型提出的工具、不表示文件或数据库已提交，也不表示任务 verifier 已通过。对于 coding agent，这些事实仍由宿主执行器和外部验收负责。
+读到一个 Response，先问两件事：
 
-## 20.3 Output item 说明“这部分内容是什么”
+1. **这次 API 生成结束了吗？** 查看外层的 <code>status</code>、<code>error</code> 和 <code>incomplete_details</code>。
+2. **它返回了什么？** 查看 <code>output</code> 里的每一项，并按 <code>type</code> 处理。
 
-Response 的 <code>output</code> 是一组有类型的 item。常见结构包括：
+不要假设 <code>output[0]</code> 一定是最终文字，也不要假设一个 Response 只含一段消息。SDK 的 <code>output_text</code> 帮助字段适合只需要显示文字的场景；遇到工具、多模态内容或推理相关项时，应用仍要检查完整输出项。
 
-| Item | 含义 | 客户端需要注意 |
+<code>status=completed</code> 只说明这一次 API Response 已完成。它不能单独证明工具已经执行、文件已经写入、测试已经通过，或用户要求的任务已经验收。代码 Agent 的宿主应用还要检查真实的执行回执和验收结果。
+
+## 20.3 输出项告诉应用“这是什么”
+
+<code>output</code> 是一组有类型的输出项（item）。每项表达一种内容或动作。常见类型如下：
+
+| 输出项 | 它表示什么 | 应用要做什么 |
 |---|---|---|
-| <code>message</code> | assistant 面向用户或后续处理的消息 | <code>content</code> 里还可能有文本、拒绝、注释或其他内容部分 |
-| <code>function_call</code> | 模型提出的一次自定义函数调用 | 包含名称、参数和关联用的 <code>call_id</code>；它是调用提议，不是执行结果 |
-| Hosted tool item | 使用 OpenAI 托管工具的调用及结果 | 依具体工具文档解释状态和结果；不能套用自定义函数流程 |
-| <code>reasoning</code> | 与推理模型请求相关的结构化状态 | 不要把它当作可读的完整思维链；若采用无状态回放，按文档保留需要续接的返回 item |
-| 多模态 item | 输入或输出中的图像、音频、文件等内容 | 按内容类型和模型支持读取，不能当普通文本拼接 |
+| <code>message</code> | 面向用户或后续处理的消息 | 检查其中的内容部分；需要文字时再决定怎样显示 |
+| <code>function_call</code> | 模型要求应用执行某个自定义函数 | 校验函数名、参数、权限和业务条件；模型只是提出请求，还没有执行 |
+| 托管工具项 | 请求或记录 OpenAI 托管工具的工作 | 按该工具自己的合同读取状态和结果 |
+| <code>reasoning</code> | 与推理模型请求相关的状态 | 不要把它当作完整、可展示的思维过程；续接时按当前模型文档保留所需项 |
+| 多模态项 | 图像、音频、文件等内容 | 按内容类型和模型能力处理，不能当普通文字拼接 |
 
-Assistant message 的 <code>content</code> 也可能由多个内容部分组成，例如 <code>output_text</code> 或 <code>refusal</code>。因此，客户端可以为用户界面定义显示策略，但不能假定“一个 response 就有一个文本字段”。
+消息自身的 <code>content</code> 也可能分成多个部分，例如普通文字或拒绝标记。若要求模型按 JSON Schema 返回结构化结果，可以使用 Structured Outputs。Schema 能约束受支持条件下的输出形状，但拒绝、不完整响应、API 错误和业务规则仍要由应用处理；字段齐全不等于内容真实或操作安全。[Structured Outputs 指南](https://developers.openai.com/api/docs/guides/structured-outputs)
 
-如果应用要让模型输出符合一个 JSON Schema，可在 Responses 请求中通过 <code>text.format</code> 配置 Structured Outputs。它约束受支持条件下的输出结构；应用仍须处理拒绝、不完整响应、API 错误和 schema 无法表达的业务规则。JSON 形状正确并不代表数据真实、权限已通过或操作安全。[Structured Outputs 指南](https://developers.openai.com/api/docs/guides/structured-outputs)
+## 20.4 自定义函数调用要由应用真正执行
 
-## 20.4 Function call 是一次宿主与模型的往返
+继续看登录问题。模型请求读取 <code>src/login.py</code> 后，应用不能直接相信这个路径。它要确认工具名在允许列表中、路径仍位于授权 workspace 内，再执行读取。模型返回的参数符合 JSON Schema，也不能替代权限检查。
 
-看一个代码 Agent 检查 <code>src/parser.py</code> 的任务。模型返回 <code>function_call</code> item，表示它请求调用 <code>read_file</code>。应用用 <code>call_id</code> 找到对应调用，检查路径和权限，再由自己的工具执行器读取文件。结果通过 <code>function_call_output</code> 回传，模型之后才有机会根据文件内容继续回答。
-
-| 步骤 | 参与者与对象 | 发生的事 |
+| 步骤 | 谁在做什么 | 应用要留下什么证据 |
 |---|---|---|
-| 1 | 宿主 → Responses API | 发送用户输入和可用工具定义 |
-| 2 | API → 宿主 | 返回包含 <code>function_call</code> 的 Response；参数可能是 JSON 字符串 |
-| 3 | 宿主 → 工具执行器 | 按 <code>call_id</code> 关联调用，校验参数、权限和业务条件后执行 |
-| 4 | 执行器 → 宿主 | 返回工具结果或错误；宿主保存必要回执 |
-| 5 | 宿主 → Responses API | 以 <code>function_call_output</code> 回传结果，并保留原 <code>call_id</code> |
-| 6 | API → 宿主 | 返回后续 Response；应用继续解析 item 或呈现最终回答 |
+| 1 | 应用发送任务和工具定义 | 请求 ID、可用工具范围 |
+| 2 | API 返回 <code>function_call</code> | 工具名、参数和 <code>call_id</code> |
+| 3 | 应用检查参数及权限，调用本地工具 | 策略决定、执行开始和结束记录 |
+| 4 | 工具返回内容或错误 | 结果、错误类型和必要的操作回执 |
+| 5 | 应用以 <code>function_call_output</code> 回传结果，并带回原 <code>call_id</code> | 工具结果与调用的关联 |
+| 6 | API 根据结果生成后续 Response | 新输出项和最终生成状态 |
 
-如果模型一次提出多个函数调用，应用要逐项处理，并根据自己的执行策略决定是否并行。函数参数可以满足 API schema，却仍需要宿主执行前的权限和业务检查。自定义函数由应用执行；API 只传递调用和结果，不替应用访问它的数据库或文件系统。完整的返回格式和多工具示例见[Function Calling 指南](https://developers.openai.com/api/docs/guides/function-calling)。
+<code>call_id</code> 用来把工具结果对应到模型先前提出的调用。若一次 Response 包含多个调用，应用逐项验证；是否并行执行要由应用根据工具副作用和并发安全性决定。自定义函数由你的应用执行，Responses API 负责传递调用与结果。OpenAI 托管工具有自己的执行流程，不能把它们都套成“应用收到 function_call 后自行运行”。[Function Calling 指南](https://developers.openai.com/api/docs/guides/function-calling)
 
-## 20.5 流式事件让客户端看到生成过程
+## 20.5 流式输出是一串带名字的事件
 
-设置 <code>stream=true</code> 时，Responses API 通过 Server-Sent Events（SSE）逐步发送语义化事件。常见事件包括 <code>response.created</code>、<code>response.output_item.added</code>、<code>response.output_text.delta</code>、<code>response.function_call_arguments.delta</code>、<code>response.output_item.done</code> 和终态事件。完整名称和字段以[Streaming events reference](https://developers.openai.com/api/reference/resources/responses/streaming-events)为准。
+默认情况下，应用等模型生成完后才收到整个 Response。设置 <code>stream=true</code> 后，接口会通过服务器发送事件（Server-Sent Events，SSE）逐步发送进展。客户端可以先显示生成中的文字，也可以缓冲结构化数据，等完整后再处理。[Streaming API responses 指南](https://developers.openai.com/api/docs/guides/streaming-responses)
 
-| 事件 | 读者可以据此做什么 | 不能据此断言什么 |
+常见事件可以这样读：
+
+| 事件例子 | 可以做什么 | 还不能据此认定什么 |
 |---|---|---|
-| <code>response.created</code> / <code>response.in_progress</code> | 建立当前 response 的处理状态 | 用户请求最终成功 |
-| <code>response.output_item.added</code> | 为新 item 建立显示或缓冲位置 | item 内容已完整 |
-| <code>response.output_text.delta</code> | 增量显示文本或暂存为草稿 | 这段文字一定是最终答案 |
-| <code>response.function_call_arguments.delta</code> | 缓冲函数参数增量 | JSON 参数已闭合，可以立即执行 |
-| <code>response.output_item.done</code> | 读取该 item 的完整结果 | 自定义工具已经执行 |
-| <code>response.completed</code>、<code>response.failed</code>、<code>response.incomplete</code> | 处理 Response 的终态 | Agent 任务的外部副作用已提交 |
+| <code>response.created</code>、<code>response.in_progress</code> | 显示请求已开始或仍在生成 | 最终任务已经成功 |
+| <code>response.output_item.added</code> | 为新输出项创建缓冲区 | 输出项已经完整 |
+| <code>response.output_text.delta</code> | 逐段显示文字，或先暂存 | 当前文字一定是最终答复 |
+| <code>response.function_call_arguments.delta</code> | 累积函数参数片段 | JSON 已完整，可以马上执行 |
+| <code>response.output_item.done</code> | 读取完整输出项并进入下一步校验 | 自定义工具已经执行 |
+| <code>response.completed</code>、<code>response.failed</code>、<code>response.incomplete</code> | 更新 API Response 的最终状态 | 外部动作已提交或任务验收已通过 |
 
-例如，参数增量还只是 <code>{"path":"src/</code> 时，客户端必须继续缓冲；只有对应调用 item 完整后，才能解析并交给应用的校验流程。SSE 的 <code>sequence_number</code> 用来标记事件顺序，不是业务数据库的提交序号，也不是工具执行回执。流式传输和事件类型的细节见[Streaming API responses 指南](https://developers.openai.com/api/docs/guides/streaming-responses)。
+例如，函数参数刚收到 <code>{"path":"src/</code> 时还只是半段内容。应用应等到对应调用项完整，再解析、校验和执行。流事件中的 <code>sequence_number</code> 标识事件顺序，不是数据库提交编号或工具回执。[Streaming events reference](https://developers.openai.com/api/reference/resources/responses/streaming-events)
 
-## 20.6 三种方式管理多轮对话状态
+## 20.6 多轮对话有三种常见保存方式
 
-Responses API 提供几种不同的上下文续接方式。选择哪一种，取决于应用想由谁管理对话历史：
+登录问题可能需要多轮处理：先读文件，再查测试，再总结修复。下一次请求必须带上模型需要的历史信息。应用可以从三种路线中选一种：
 
-| 方式 | 下一轮如何带上上下文 | 适合的场景与边界 |
+| 做法 | 谁保存前文 | 适合什么情况 | 需要注意什么 |
+|---|---|---|---|
+| 手工回放 | 应用保存并挑选要带回的输入和输出项 | 想自己裁剪历史，或需要控制保存方式 | 不能只复制最终文字；工具项和推理模型所需内容要按当前合同保留 |
+| <code>previous_response_id</code> | OpenAI 按前一个 Response ID 关联上下文 | 想续接一条响应链 | 先前输入仍计入输入用量；顶层 <code>instructions</code> 不会自动延续 |
+| Conversations API | OpenAI 按 Conversation ID 保存对话项 | 要跨请求、设备或工作运行保存同一段对话 | 对话状态仍不是你的任务 checkpoint、代码 workspace 或测试回执 |
+
+若使用 <code>previous_response_id</code>，首轮 <code>input</code> 里的 developer message 会沿响应链保留；顶层 <code>instructions</code> 只作用于当前请求，下一轮需要时要重新发送。手工回放让应用能筛选上下文，但要自己保存、整理并提交所需的输出项。Conversations API 则用一个可持续使用的 ID 保存 message、工具调用和结果等对话项。[Conversation state 指南](https://developers.openai.com/api/docs/guides/conversation-state)
+
+这三种方式管理的是模型看到的对话。任务是否完成、仓库改了哪个版本、测试是否通过、外部工单是否更新，仍要保存在应用自己的状态系统里。
+
+## 20.7 <code>store</code> 只控制一部分数据保留
+
+部署前要分开问三个问题：API 数据是否用于训练、滥用监测日志保留多久、功能运行需要保存哪些应用状态。它们不是同一个开关。
+
+按当前文档，Responses Response 默认存储；设置 <code>store=false</code> 会关闭这类 Response 的常规应用状态存储。设置 <code>store=true</code> 时，响应数据至少保存 30 天，并受页面所列例外约束。滥用监测日志另有默认保留规则，符合资格的组织还可以申请 Modified Abuse Monitoring 或 Zero Data Retention。
+
+Conversation 对象和它保存的对话项是另一类状态：官方数据表将其列为保留到删除，且当前不符合 Zero Data Retention 资格。后台处理也需要临时存储请求数据，即使设置了 <code>store=false</code> 或启用了 Zero Data Retention。默认完成窗口的临时磁盘暂存约为 10 分钟；其他后台窗口的处理条件应查当前 Data controls 文档。API 数据默认不用于训练，与服务为完成请求而暂存或保留数据，是两个不同问题。
+
+因此，不能看到 <code>store=false</code> 就对用户承诺“平台没有保存任何数据”。敏感数据上线前，按组织和项目的实际保留配置、所用工具、文件类型与处理模式核对[Data controls 文档](https://developers.openai.com/api/docs/guides/your-data)。
+
+## 20.8 后台响应要按异步任务处理
+
+普通请求会等 Response 返回；耗时较长的请求可以设置 <code>background=true</code>，立即拿到 Response ID，再轮询查询或用 webhook 接收结果。拿到 ID 只表示 API 已接受请求，不表示生成完成。应用应持久化 ID，并处理排队、生成、完成、失败、不完整和取消等状态。[Background mode 指南](https://developers.openai.com/api/docs/guides/background)
+
+当前 API 还允许用 <code>background_options.completion_window</code> 选择 <code>soonest</code>、<code>2h</code> 或 <code>8h</code> 窗口。<code>2h</code> 和 <code>8h</code> 需要后台模式、Standard processing，并且创建请求时要省略流式设置或设为 <code>false</code>；可用模型和价格会变，部署时查看当期文档。默认 <code>soonest</code> 窗口才支持创建时同时设置 <code>stream=true</code> 的后台流式。若连接中断，可用最后收到的事件序号 <code>sequence_number</code> 作为 <code>starting_after</code> 续读；创建时没有打开流式，就不能事后补开。
+
+后台响应的取消接口只适用于后台请求。取消 Response 生成不等于撤销应用已经执行的函数、数据库写入或其他外部动作。应用要把 API 取消状态和它自己的副作用回执分别处理。后台模式即使使用 <code>store=false</code> 或 Zero Data Retention，也会为了处理请求和取回结果而临时存储数据；各完成窗口的具体条件见[Background mode](https://developers.openai.com/api/docs/guides/background)与[Data controls](https://developers.openai.com/api/docs/guides/your-data)。
+
+## 20.9 用量和错误要放回整条任务里看
+
+Response 的 <code>usage</code> 提供模型输入、输出和相关 token 细分。参考文档还列出可用时由托管工具上报的用量信息。应用自定义工具的服务成本、重试、数据库和人工处理则在应用自己的系统里核算；最终账单应以实际计费记录为准。使用 <code>previous_response_id</code> 也不会让链中以前的输入 token 自动免费。价格随模型和处理方式变化，查[官方 Pricing 页面](https://developers.openai.com/api/docs/pricing)，不要把旧价格写成长期规则。
+
+失败时同时检查 HTTP/API 错误和 Response 的 <code>status</code>、<code>error</code>、<code>incomplete_details</code>。<code>incomplete</code> 表示本次输出没有完整结束，要按具体原因决定是否重试、缩短输出或请求补充；<code>failed</code> 则要进入错误恢复。不要用失败前已经出现的一段文本，覆盖最终失败状态。
+
+反过来，即使 Response 是 <code>completed</code>，应用也要确认是否还有待执行的工具调用、工具结果是否有效、测试是否通过。接口完成只是整项工作的一个检查点。
+
+## 20.10 从 Chat Completions 迁移时按任务核对
+
+一次可控迁移可以先让旧、新客户端各跑一组相同任务，再逐步切流。重点是核对行为，不只是编译通过：
+
+| 原来的做法 | Responses 中的处理 | 发布前要验证 |
 |---|---|---|
-| 应用手工回放 | 把需要保留的前轮输入和完整 output items 放入下一次 <code>input</code> | 应用要自己筛选、裁剪和持久化历史；无状态推理请求应按文档保留续接所需 item |
-| <code>previous_response_id</code> | 在下一次请求引用前一 Response | 由 API 关联前序响应；前轮输入 token 仍计入后续调用的输入用量 |
-| Conversations API | 使用 conversation ID 让多个 response 关联到持久 conversation | 需要跨请求或跨会话保存 conversation items；它不是任务 checkpoint 或 workspace |
+| 从 <code>choices[0].message.content</code> 取文本 | 遍历 <code>response.output</code>；只要文字时可用 SDK 的 <code>output_text</code> | 拒绝、工具和多模态结果没有被丢掉 |
+| 在消息中查函数调用 | 处理 <code>function_call</code> 与关联的 <code>function_call_output</code> | 参数验证、调用 ID、并行执行和工具错误 |
+| 自己拼接多轮消息 | 手工回放、<code>previous_response_id</code> 或 Conversations API | 指令是否延续、历史怎么保存、token 用量如何变化 |
+| 假设一次请求只返回一个最终对象 | 处理不同类型和数量的输出项 | 工具项、结构化结果和最终状态 |
+| 按文本 delta 接收流 | 处理 Responses 的带类型事件 | 断流、不完整参数、终态和后台恢复 |
 
-这三条路径的历史由不同一方持有。官方的 <code>store=false</code> 手工续接示例由应用把前轮输出 item 加入自己的 history，再将累计历史放进下一次 <code>input</code>；<code>previous_response_id</code> 则让 API 按前序响应 ID 关联上下文。若要关闭 Response 的常规存储并继续多轮对话，应由应用保存和回放所需的输入与输出 item，不能把响应 ID 当作应用自己的历史副本。Conversations API 会持久化 conversation items，生命周期另见 20.7。[Conversation state 指南](https://developers.openai.com/api/docs/guides/conversation-state)
+准备发布时，至少覆盖纯文字、拒绝、结构化输出、一个和多个工具调用、工具失败、流式中断、后台轮询或 webhook、取消和状态续接。比较完整输出项、任务验收结果、延迟、用量和错误，不要只比较两段答复像不像。[官方迁移指南](https://developers.openai.com/api/docs/guides/migrate-to-responses)
 
-有一个容易漏掉的细节：如果把长期规则放在请求顶层 <code>instructions</code>，它不会自动沿 <code>previous_response_id</code> 传到下一次请求；而首轮 <code>input</code> 中的 developer message 会保留在链式历史中。迁移或续接时要选择合适的规则位置，或在需要时重新发送 instructions。[Conversation state 指南](https://developers.openai.com/api/docs/guides/conversation-state)
+## 20.11 面试回答与动手练习
 
-这些能力管理的是 OpenAI API 中的对话上下文。它们不替应用保存分支、工作区 revision、测试回执、用户授权或外部服务结果。关于模型输入的折叠见[第十八章](18-context-folding上下文折叠.md)；跨会话文件和外部状态见[第二十一章](21-persistent-workspace与状态边界.md)。
+面试官问“Responses API 和 Chat Completions 有什么区别”时，可以用登录问题沿调用链回答：Responses 返回一个带状态的 Response，其中 <code>output</code> 是若干有类型的输出项；模型提出自定义函数调用后，应用仍要校验并执行，再用原 <code>call_id</code> 回传结果；流式事件和多轮状态也要按各自的合同处理。最后说清边界：<code>completed</code> 不是任务验收，<code>store=false</code> 不是数据路径全关闭，API 会话也不是代码 workspace。
 
-## 20.7 <code>store</code>、Conversation 与数据保留不是同一设置
+再说明迁移时会怎样验证：固定同一批任务与工具权限，检查所有输出项和最终测试结果，记录延迟、用量、错误以及取消后的真实副作用。这样回答展示的是你知道系统哪一层负责什么，而不是只背字段名。
 
-Response 对象默认存储并可按 ID 检索；官方文档将一般 Response application-state 保留说明为 30 天。创建 Response 时使用 <code>store=false</code> 可以关闭该类 Response 存储。Conversation 对象及其 items 有不同的生命周期，官方 Conversation State 文档说明它们不适用 Response 的 30 天 TTL。
-
-这不表示一个布尔值就能概括整条数据路径。Zero Data Retention、Modified Abuse Monitoring、背景处理、音频/图像/文件、prompt cache、托管容器和第三方 MCP 服务都有自己的条件。尤其是 background mode 为了处理请求和提供结果会临时存储数据，即使请求设置了 <code>store=false</code>。官方 Data controls 文档把默认 <code>soonest</code> 完成窗口的后台响应磁盘暂存说明为约 10 分钟，用于运行请求并让响应可供检索；启用 Modified Abuse Monitoring 时，后台响应只有显式设置 <code>store=true</code> 才遵循标准保留期。因此，涉及敏感数据时要按组织资格、处理模式、工具和输入类型检查[Data controls 文档](https://developers.openai.com/api/docs/guides/your-data)，不能从 <code>store=false</code> 推断“数据没有被保存”或“所有下游都已删除”。
-
-“API 数据不用于训练，除非显式同意”与“服务会为提供功能暂存或保留数据”是不同问题。接口字段不能替代组织的数据处理约定或第三方工具的保留政策。
-
-## 20.8 Background mode 提供异步查询和取消合同
-
-普通请求可以等待一次前台响应；耗时较长的 Response 可以启用 <code>background=true</code>，收到 response ID 后通过 retrieve endpoint 查询状态，也可以配置 webhook 获得完成或失败通知。客户端要处理 <code>queued</code>、<code>in_progress</code> 和终态，不应把“已收到 ID”显示成“任务已完成”。[Background mode 指南](https://developers.openai.com/api/docs/guides/background)
-
-取消也有接口边界：Responses 的 cancel endpoint 只适用于以 background mode 创建的响应。对同步响应，客户端关闭连接；对后台响应，API 可接受取消，但这不会撤销应用已经执行的自定义工具或其他外部动作。取消状态应和先前已经收到、已经执行的工具调用分别记录。[Cancel a response reference](https://developers.openai.com/api/reference/resources/responses/methods/cancel)
-
-当前官方指南只在默认 <code>soonest</code> 完成窗口下支持创建时设置 <code>stream=true</code> 的后台流式；选择 <code>2h</code> 或 <code>8h</code> 窗口时，应省略 <code>stream</code> 或设为 <code>false</code>。若连接中断，可用最后收到的 <code>sequence_number</code> 作为 <code>starting_after</code> 续读；创建响应时没有启用 streaming，就不能之后再开启流式读取。这个重连合同针对后台 Response 的流；不要据此宣称所有普通同步流都能从任意断点恢复。完成窗口、模型资格、计费与 ZDR 暂存限制可能变化，部署时应以[当前 Background 文档](https://developers.openai.com/api/docs/guides/background)为准。本章不抄固定模型名单或折扣价。
-
-## 20.9 用量、错误与“响应完成”
-
-Response 的 <code>usage</code> 通常提供输入和输出 token 总量及细分信息，例如缓存输入或 reasoning token。它是接口返回的计量字段，不自动等于整次 Agent 任务的总成本：应用自有工具、重试、人工处理、基础设施，以及某些托管工具的独立计费，都要按相应合同核算。
-
-Conversation 链接也不会让既往输入免费。官方文档说明，即使使用 <code>previous_response_id</code>，链中以前的输入 token 仍按输入计量。准确价格随模型、服务档位、缓存与后台选项变化，核算时查看[官方 Pricing 页面](https://developers.openai.com/api/docs/pricing)，并记录实际请求的模型和 Response usage；不应从模型别名或旧榜单价格推断账单。
-
-错误处理时同时看 HTTP/API 错误和 Response 的 <code>status</code>、<code>error</code>、<code>incomplete_details</code>。<code>incomplete</code> 可能有具体原因，例如输出预算或内容过滤；<code>failed</code> 也不能用已经生成的一段文本掩盖。反过来，<code>completed</code> 只是 API 调用完成，仍需应用判断是否有待执行工具、工具结果是否有效以及任务验收是否通过。Responses API 只为调用提供对象和状态，应用要按这些字段决定显示、继续或失败恢复。
-
-## 20.10 从 Chat Completions 迁移时检查语义
-
-迁移时不要只改 endpoint 和字段名。官方指南提供了常见映射：
-
-| Chat Completions 中的用法 | Responses 中的对应处理 | 需要重新核对的语义 |
-|---|---|---|
-| <code>messages[]</code> | <code>input</code> 字符串或 input items | system/developer 指令是放顶层 <code>instructions</code> 还是作为历史 item |
-| 读取 <code>choices[0].message.content</code> | 遍历 <code>response.output</code>；只需文本时可用 SDK <code>output_text</code> | 输出可能有工具、拒绝、多模态等非文本 item |
-| function call / tool result | <code>function_call</code> 与带关联 ID 的 <code>function_call_output</code> | 参数、调用 ID、并行工具和往返状态 |
-| <code>response_format</code> | <code>text.format</code> | schema 支持范围、拒绝和不完整输出 |
-| 应用自行拼接历史 | <code>previous_response_id</code>、Conversations API 或手工回放 | instructions 是否延续、存储期限、前序输入用量 |
-| Chat Completions 流式 delta | Responses typed events | 事件名称、item 生命周期与终态处理 |
-
-发布前可用同一组任务比较旧、新适配器：纯文本、拒绝、结构化输出、单个和并行工具、工具错误、流式中断、背景查询、取消、状态续接和多模态输入。比较完整 item 序列与最终任务状态，而不只比较两段回答字符串。官方 migration guide 也建议在逐步迁移时检查行为、延迟、token 使用和错误。
-
-## 20.11 面试回答与本章练习
-
-回答“Responses API 和 Chat Completions 有什么区别”时，可以按一条真实调用过程作答：Responses 用 Response 封套承载有类型的 output items；自定义工具调用通过 <code>call_id</code> 与应用执行和结果回传关联；SSE 把生成过程拆成有类型事件；多轮上下文可手工回放、引用 previous response 或放入 Conversation。随后指出 API 的 <code>completed</code>、conversation state 和 <code>store</code> 都有各自边界，不等于任务完成、workspace 持久化或外部副作用提交。
-
-在[练习 35EO](../../EXERCISES.md)中，沿一次 <code>read_file</code> 工具请求检查 output item、call ID、参数 delta、工具结果回传、final message 和 response 终态，并根据约束选择多轮状态方式。若只保留一个要点：先辨认 API 对象和状态，再判断由哪个宿主组件执行或持久化下一步。
+在[练习 35EO](../../EXERCISES.md)中，沿一次 <code>read_file</code> 请求追踪模型提出调用、应用验证和执行、结果回传、最终 Response 状态；然后分别设想网络断流、后台取消和 <code>store=false</code>，写出应用还需要保存哪些状态。完成后，你应能在代码评审中指出接口结果、工具执行回执和任务验收证据各在哪里。

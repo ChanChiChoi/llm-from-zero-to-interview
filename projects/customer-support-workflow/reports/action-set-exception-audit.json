@@ -1,0 +1,590 @@
+{
+  "action_order_modes_sha256": "9bc34591580f3859b2ceed1eb2ae54e8c0f592413595c7faf83a73b64160f736",
+  "by_intent": {
+    "credit_card": {
+      "gold_action_already_seen": 1,
+      "gold_action_not_in_flow_set": 10,
+      "prior_action_outside_flow_set": 16
+    },
+    "search_results": {
+      "duplicate_prior_actions": 1,
+      "gold_action_already_seen": 1,
+      "gold_action_not_in_flow_set": 8,
+      "prior_action_outside_flow_set": 4
+    },
+    "shopping_cart": {
+      "gold_action_already_seen": 1,
+      "gold_action_not_in_flow_set": 12,
+      "prior_action_outside_flow_set": 8
+    },
+    "slow_speed": {
+      "duplicate_prior_actions": 1,
+      "gold_action_not_in_flow_set": 4,
+      "prior_action_outside_flow_set": 7
+    }
+  },
+  "counting_note": "Prior-action event_occurrences count appearances within decision histories across rows. A raw action turn may appear in multiple later decision prefixes; this is not a count of unique source action turns.",
+  "dev_samples_sha256": "6d8b1e5c9f092709caef243ed12ec8709a2b9e03e3b706392d0350a0535329ce",
+  "guideline_action_set_crosscheck": {
+    "credit_card": {
+      "action_count": 4,
+      "matches_kb_action_set": true
+    },
+    "search_results": {
+      "action_count": 5,
+      "matches_kb_action_set": true
+    },
+    "shopping_cart": {
+      "action_count": 4,
+      "matches_kb_action_set": true
+    },
+    "slow_speed": {
+      "action_count": 5,
+      "matches_kb_action_set": true
+    }
+  },
+  "guidelines_sha256": "9264557941df24fe075138a632a2345172971573124a354ccb2ceee2a12e4c2a",
+  "intent_mapping_sha256": "03b222175856bae2a90846378e124ad7259a5d5b112a14c895022c8f71c0d0a5",
+  "kb_sha256": "7b1cdb1002e3353451f9a3c3f389f1eabd8ae5d46c1d76f567c71819711f3857",
+  "limitations": [
+    "The guideline button-to-action mapping is manually enumerated and checked by set equality against pinned KB lists.",
+    "An action outside one flow's menu is not thereby a bad label; all reported labels are checked against the global pinned ontology, but their task role remains unresolved.",
+    "Ontology action families describe the dataset schema; they do not determine which events a production recommendation should expose.",
+    "The audit does not decide whether an out-of-menu event is a prelude, retrieval/tool operation, annotation convention, cross-flow event, or policy exception.",
+    "Repeated actions require action-specific repeatability and side-effect review; the counts do not authorize retries or duplicate execution.",
+    "Gold subflow is used only to isolate action-set questions; these figures are not end-to-end results or policy-compliance rates."
+  ],
+  "ontology_sha256": "2e1c1d763518ba084ada7f7bc8b54f0b489c81da3b170875cf9340891e06524c",
+  "overall": {
+    "disjoint_reason_counts_by_precedence": {
+      "duplicate_prior_actions": 2,
+      "gold_action_already_seen": 3,
+      "gold_action_not_in_flow_set": 34,
+      "prior_action_outside_flow_set": 35
+    },
+    "gold_action_rows": 283,
+    "independent_exception_row_counts_may_overlap": {
+      "history_contains_duplicate_action": 2,
+      "history_contains_outside_flow_action": 49,
+      "target_action_already_seen": 4,
+      "target_outside_flow_set": 34,
+      "union_of_exception_flags": 74
+    },
+    "prior_outside_action_event_occurrences": 73,
+    "prior_outside_action_event_occurrences_by_ontology_type": {
+      "faq_policy": 41,
+      "interaction": 31,
+      "kb_query": 1
+    },
+    "rows_with_any_prior_action_outside_flow_set": 49,
+    "target_outside_action_events_by_ontology_type": {
+      "faq_policy": 16,
+      "interaction": 16,
+      "kb_query": 2
+    },
+    "unique_prior_actions_outside_flow_set": 10,
+    "unique_target_actions_outside_flow_set": 10,
+    "unresolved_rows": 74
+  },
+  "prior_action_outside_flow_set": [
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 17,
+      "event_occurrences": 17,
+      "intent": "credit_card",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "233f03411bbdc765b514661fbb9ef0138cd6c41eaef726da4da2f63174a797dc",
+        "90d0264f5e69d5a43d7308f3f0582913d5d7a6961ba2e56fb87aec8dc652ce20"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 8,
+      "event_occurrences": 8,
+      "intent": "search_results",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "ff14cf861ba18792833f072820b0043319988249237d7d844671cda1320afe34",
+        "8236557dd275bf5f3062d881a48d0f56ceb32f5d8f18e5b70b3ee4ff1704bdd0"
+      ]
+    },
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 5,
+      "event_occurrences": 5,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "948a5697299ae8a9b4f6e3d51ec31dcf346ca65fad57bdd98dd554e85a535950",
+        "31e7cba89379e3608747324373c9d39ddb47c1c39dc5049eae8ecc9aeacc7b68"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 5,
+      "event_occurrences": 5,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "53b7769d42f5a4229ebc3237bbb2603348174464532f247e2219b07891c12205",
+        "12431a6c52689e70cae6f86e9990625bd67b86e59316bff8ecbcc7971d1b697f"
+      ]
+    },
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 4,
+      "event_occurrences": 4,
+      "intent": "slow_speed",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "0cdf30937fbeb52d4ff6e93ab14bbb013455625a7ae8cf76f8b45ca9bb90395f",
+        "f341181719c79c177ae633bb5c637b05162312db9eb97fa488e1a76260772063"
+      ]
+    },
+    {
+      "action": "search-pricing",
+      "action_type": "faq_policy",
+      "decision_rows": 4,
+      "event_occurrences": 4,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "ff14cf861ba18792833f072820b0043319988249237d7d844671cda1320afe34",
+        "f22f851bb0ee5e99b24a638aea46e758c850a8e6628a5da92243d6b1c1844416"
+      ]
+    },
+    {
+      "action": "search-pricing",
+      "action_type": "faq_policy",
+      "decision_rows": 4,
+      "event_occurrences": 4,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "53b7769d42f5a4229ebc3237bbb2603348174464532f247e2219b07891c12205",
+        "12431a6c52689e70cae6f86e9990625bd67b86e59316bff8ecbcc7971d1b697f"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 3,
+      "event_occurrences": 3,
+      "intent": "slow_speed",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "d68f367231ef71eec7442f3642ae51ac2da0d38063c7a2491ba2f14d8d746d43",
+        "6a9d9654938c348b8e4192a7f2c9432a277d50b8b3054e308ddd48d40f1f4f01"
+      ]
+    },
+    {
+      "action": "search-policy",
+      "action_type": "faq_policy",
+      "decision_rows": 3,
+      "event_occurrences": 3,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "53b7769d42f5a4229ebc3237bbb2603348174464532f247e2219b07891c12205",
+        "f10df1a902004048cc98dacfa8747552a95b997bcbec8301ca57a2e711e1969b"
+      ]
+    },
+    {
+      "action": "search-timing",
+      "action_type": "faq_policy",
+      "decision_rows": 3,
+      "event_occurrences": 3,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "ff14cf861ba18792833f072820b0043319988249237d7d844671cda1320afe34",
+        "72d3987995cfd9c8be310c267dd50e18a4c7480fb3ad4a0b3bfa00e23249defa"
+      ]
+    },
+    {
+      "action": "membership",
+      "action_type": "faq_policy",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 14,
+      "stable_example_ids": [
+        "d997fe5bf6f50504232b0ad127cb4b65f7210c8d4a042dcb97b3a14658ad9330",
+        "31e7cba89379e3608747324373c9d39ddb47c1c39dc5049eae8ecc9aeacc7b68"
+      ]
+    },
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "search_results",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "1918c28968beaf5081800a190673735a22a7047e96af451da22433705fe2ab57",
+        "59149f2e861877cb4556f3c6d14116e6df0815859be53c4bdc3c3aefe03153ee"
+      ]
+    },
+    {
+      "action": "record-reason",
+      "action_type": "interaction",
+      "decision_rows": 2,
+      "event_occurrences": 3,
+      "intent": "slow_speed",
+      "kb_intents_containing_action": 14,
+      "stable_example_ids": [
+        "3c0390310cfd4b52a85add84341040b97ef6fb87198ce5afc96f7fa41bac9901",
+        "9946890e0083aad07d6d496d9cda4042b3fe0c46b0a96475089c2a36d91e79b9"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "credit_card",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "484b4600bd60e8db2e4b9be612f64df38eedae222dba79aff825fb0e7b772035",
+        "567204d993f35b0e1e2737b6eee0c48e454966a26e6d8af9c0ba446df0be3a0f"
+      ]
+    },
+    {
+      "action": "search-membership",
+      "action_type": "faq_policy",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "ff14cf861ba18792833f072820b0043319988249237d7d844671cda1320afe34",
+        "5ba246467aec71b5bc85987ef815e6f319c45297393b9d5cbdc710a7fe3187d0"
+      ]
+    },
+    {
+      "action": "search-membership",
+      "action_type": "faq_policy",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "f10df1a902004048cc98dacfa8747552a95b997bcbec8301ca57a2e711e1969b",
+        "01e5ea87583a8dc673ca3ea067383d3ead44a2ba5504f693758396b040d1cdea"
+      ]
+    },
+    {
+      "action": "instructions",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 2,
+      "stable_example_ids": [
+        "f0b59f8110d0d1f1f49be24e74c233388089c090c573f9932ac537cd55751b43"
+      ]
+    },
+    {
+      "action": "search-policy",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "ff14cf861ba18792833f072820b0043319988249237d7d844671cda1320afe34"
+      ]
+    },
+    {
+      "action": "search-timing",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "01e5ea87583a8dc673ca3ea067383d3ead44a2ba5504f693758396b040d1cdea"
+      ]
+    },
+    {
+      "action": "verify-identity",
+      "action_type": "kb_query",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 22,
+      "stable_example_ids": [
+        "7b53eeb85ab595140126dc13b0dd62f9d8676a7077ddab03c343c0e44e9f5421"
+      ]
+    }
+  ],
+  "repeat_examples": {
+    "history_contains_duplicate_action": [
+      "9373c9aadb02ce59b9c8087e96a976cd4cde5042a86b80b4e3694d6d5f051873",
+      "9946890e0083aad07d6d496d9cda4042b3fe0c46b0a96475089c2a36d91e79b9"
+    ],
+    "target_action_already_seen": [
+      "1131ac2ea5f3feb22c731512b78094801551ef86cc71b085ffa74606b499f2fd",
+      "0cbf7c4102dfc7b29ed740aa8fc851120f40fac53d63eec7c77157c5bca622cc"
+    ]
+  },
+  "scope": "dev only; customer-context gold take_action rows in the four explicitly unordered flows; gold subflow is an oracle diagnostic; test is not read; report contains no dialogue text",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "status": "local_dev_unordered_flow_action_set_exception_audit",
+  "target_action_outside_flow_set": [
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 7,
+      "event_occurrences": 7,
+      "intent": "credit_card",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "36b27f6564fd2cbe431e0e3e3ba15a635e24d73b28cde8de9abdb3eea12d6af7",
+        "db1c7e301c39b86fff8ea9a43637a04dab481bc973393f7c94911e5a272803fc"
+      ]
+    },
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 4,
+      "event_occurrences": 4,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "dd98edb4e917644ffc4787afbef068039eeae615808a9bfffb69301eab0adc38",
+        "d997fe5bf6f50504232b0ad127cb4b65f7210c8d4a042dcb97b3a14658ad9330"
+      ]
+    },
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "search_results",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "9e45d59a17ec02de652dc4bd9b2cf2eb7a31db66033e2c72349a1eea841ffbd0",
+        "6b137599a45a8176c52e819784d2db8ad6c9667bb529b17ce5cd8382f79b11e2"
+      ]
+    },
+    {
+      "action": "record-reason",
+      "action_type": "interaction",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "slow_speed",
+      "kb_intents_containing_action": 14,
+      "stable_example_ids": [
+        "3c0390310cfd4b52a85add84341040b97ef6fb87198ce5afc96f7fa41bac9901",
+        "60540f27f7baff0b97fd35aba856fa945cb7306bb58ad3f972fc630134d1953c"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 2,
+      "event_occurrences": 2,
+      "intent": "search_results",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "e2ac649085fc6cfcf5c21a5c6ce5211d5252b26d4ccc5446236d28a3480169f0",
+        "d3d69c3e0aae65d2f42002b3f7d2dc0e69473928af3941c39620e0b95bc6fdf5"
+      ]
+    },
+    {
+      "action": "instructions",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 2,
+      "stable_example_ids": [
+        "fb0b72698c32623b58bdce76d9ee4ac4aeec38e8b52d41d4e84d446d3611aac4"
+      ]
+    },
+    {
+      "action": "membership",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "credit_card",
+      "kb_intents_containing_action": 14,
+      "stable_example_ids": [
+        "6f23d94f9bd5b9bb25b128bc27374ec5459df54c42d5351cdb1160c793fd4e34"
+      ]
+    },
+    {
+      "action": "membership",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 14,
+      "stable_example_ids": [
+        "4cd3858e9c03888fc725bd35c91124c37337a70b999bfdf20ed74fb4fa9446d7"
+      ]
+    },
+    {
+      "action": "pull-up-account",
+      "action_type": "interaction",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "slow_speed",
+      "kb_intents_containing_action": 43,
+      "stable_example_ids": [
+        "7a24c92129e16f05143160f5280c65297521bd93bd06eca9e5063cda1836c2e1"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "credit_card",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "d7691b1272ab3e06840713a71d51377f2021be363df73285ddab076226f0e79c"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "d860e11b97c7b637dec8abe3eb001cef75146f511fb3afaee5bdd9575562d596"
+      ]
+    },
+    {
+      "action": "search-faq",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "slow_speed",
+      "kb_intents_containing_action": 8,
+      "stable_example_ids": [
+        "1fa5b0bcda615f6c803a17c2ea8d7f1cf36a8863b037beb644208124ebc4f1eb"
+      ]
+    },
+    {
+      "action": "search-membership",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "72d3987995cfd9c8be310c267dd50e18a4c7480fb3ad4a0b3bfa00e23249defa"
+      ]
+    },
+    {
+      "action": "search-membership",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "53b7769d42f5a4229ebc3237bbb2603348174464532f247e2219b07891c12205"
+      ]
+    },
+    {
+      "action": "search-policy",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "5ba246467aec71b5bc85987ef815e6f319c45297393b9d5cbdc710a7fe3187d0"
+      ]
+    },
+    {
+      "action": "search-policy",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "12431a6c52689e70cae6f86e9990625bd67b86e59316bff8ecbcc7971d1b697f"
+      ]
+    },
+    {
+      "action": "search-pricing",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "df416465fe584f2f76603ca5085a112d62799d31ee1f7b3cfcbb9a2dd9b9c6a5"
+      ]
+    },
+    {
+      "action": "search-pricing",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "dcb47f5be0b2129cd7ff9c7a1c0ea9180be7c44502eb6bea59a8425deba42061"
+      ]
+    },
+    {
+      "action": "search-timing",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "search_results",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "f22f851bb0ee5e99b24a638aea46e758c850a8e6628a5da92243d6b1c1844416"
+      ]
+    },
+    {
+      "action": "search-timing",
+      "action_type": "faq_policy",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 1,
+      "stable_example_ids": [
+        "f10df1a902004048cc98dacfa8747552a95b997bcbec8301ca57a2e711e1969b"
+      ]
+    },
+    {
+      "action": "verify-identity",
+      "action_type": "kb_query",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "credit_card",
+      "kb_intents_containing_action": 22,
+      "stable_example_ids": [
+        "5c41ac4e941e09a983ecfcf2df1492e338fd8d738a9086756c3e38315e759a2c"
+      ]
+    },
+    {
+      "action": "verify-identity",
+      "action_type": "kb_query",
+      "decision_rows": 1,
+      "event_occurrences": 1,
+      "intent": "shopping_cart",
+      "kb_intents_containing_action": 22,
+      "stable_example_ids": [
+        "b655e9bac82485cb2b5eca6bac9f5ea38e94c8f197ffc9109e055852a6e5e831"
+      ]
+    }
+  ]
+}

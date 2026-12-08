@@ -73,7 +73,7 @@
 
 变更评审也不能只记录模型版本。提示模板、索引、工具参数 schema、权限策略和业务规则任何一项变化，都可能改变系统可见的数据或可执行的动作。把这些对象的版本与评估结果、发布范围关联起来，发生问题时才能定位是哪项变化改变了行为。
 
-[NIST 生成式人工智能风险管理画像（AI 600-1）](https://doi.org/10.6028/NIST.AI.600-1)把 AI RMF 的风险管理思路应用到生成式 AI，并说明组织应结合自己的目标、风险容忍度和资源调整做法。它是自愿使用的跨行业风险管理资料，不是法规合规证书。NIST 在 2026 年 11 月 16 日的框架页面说明 AI RMF 1.0 正在修订，因此引用时应保留版本和日期，不把它当作永不变化的验收清单。[NIST AI RMF 状态页](https://www.nist.gov/itl/ai-risk-management-framework)
+[NIST 生成式人工智能风险管理画像（AI 600-1）](https://doi.org/10.6028/NIST.AI.600-1)把 AI RMF 的风险管理思路应用到生成式 AI，并说明组织应结合自己的目标、风险容忍度和资源调整做法。它是自愿使用的跨行业风险管理资料，不是法规合规证书。NIST 页面截至 2026 年 12 月 4 日仍说明 AI RMF 1.0 正在修订，因此引用时应保留版本和日期，不把它当作永不变化的验收清单。[NIST AI RMF 状态页](https://www.nist.gov/itl/ai-risk-management-framework)
 
 ## 5.7 用一组分开的指标作决策
 
@@ -117,6 +117,8 @@
 
 这个结论展示了分开记录证据的价值：少量测试的满分不会掩盖上线运行缺口，好的平均体验也不会为越权或不可追溯开绿灯。实际放量目标需由组织根据任务、损失、用户承诺和适用要求制定，不能照抄本例数字。
 
+面试官若问“8 项权限测试全通过，为什么还不扩大”，可以按案例作答：8/8 只说明这些请求符合预期，不能覆盖所有人、资源、动作和撤权时序；此外，离线集发现过期政策引用，20 条必留痕请求缺少 1 条策略版本，p95 也超过本例预先设定的 4 秒目标。因此先保留只读和草稿，修复版本同步、审计字段与慢请求，再按相同口径复测并补充权限边界组合。自动发送和退款仍需另行授权与验收。
+
 ## 5.9 故障复盘从请求轨迹开始
 
 当用户报告“回答了错误内容”时，先沿同一请求的身份、数据、推理、动作和责任链回看：当时映射成什么主体和范围？授权策略是否最新？读到了哪份资料和版本？模型引用是否支持结论？是否触发工具或人工确认？业务系统最终状态是什么？哪个团队能修复这一步？
@@ -135,6 +137,6 @@
 
 - [NIST SP 800-207：Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final)，2020 年 8 月发布，提供企业资源访问的零信任架构定义与部署模型；不构成某个 LLM 应用已安全的证明。
 - [NIST AI 600-1：Generative AI Profile](https://doi.org/10.6028/NIST.AI.600-1)，2024 年 7 月发布，面向生成式 AI 的自愿使用风险管理资料；其风险建议需结合组织目标、资源和风险容忍度。
-- [NIST AI RMF 页面](https://www.nist.gov/itl/ai-risk-management-framework)，截至 2026 年 11 月 16 日说明 AI RMF 1.0 正在修订；此处的状态描述是带日期的资料快照。
-- [OWASP GenAI LLM Top 10 2026](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/)，截至 2026 年 11 月 16 日为该项目最新 LLM 应用风险指南；用于发现和讨论风险，不是安全认证或完整威胁模型。
+- [NIST AI RMF 页面](https://www.nist.gov/itl/ai-risk-management-framework)，截至 2026 年 12 月 4 日说明 AI RMF 1.0 正在修订；此处的状态描述是带日期的资料快照。
+- [OWASP GenAI LLM Top 10 2026](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/)，截至 2026 年 12 月 4 日可查到该年度 LLM 应用风险指南；用于发现和讨论风险，不是安全认证或完整威胁模型。
 - [Microsoft Learn：Understand Azure role assignments](https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments)，Azure RBAC 的官方实现说明；本文只用其说明主体、角色和作用范围如何组合，不把 Azure 的具体语义推广为所有企业 IAM 的定义。

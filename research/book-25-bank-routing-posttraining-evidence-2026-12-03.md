@@ -25,6 +25,15 @@ Qwen3-0.6B 作为小型 SFT 候选，不作为默认赢家。官方模型页列�
 - 版本：PolyAI/banking77 在 2026-12-03 查询；检索到当前数据集脚本 revision 96a234bd25c04939c4a79213eb764ae90e4d0d81，数据实现代码可能随 Datasets 生态演进，落地时应确认当前读取路径和数据文件哈希。
 - 引用入口：https://arxiv.org/abs/2003.04807
 
+### 1.1 源文件固定方式核验
+
+- Hugging Face 固定 revision 的数据加载脚本：https://huggingface.co/datasets/PolyAI/banking77/blob/96a234bd25c04939c4a79213eb764ae90e4d0d81/banking77.py
+- 同 revision 的数据元信息：https://huggingface.co/datasets/PolyAI/banking77/blob/96a234bd25c04939c4a79213eb764ae90e4d0d81/dataset_infos.json
+- PolyAI 源仓库固定 commit：https://github.com/PolyAI-LDN/task-specific-datasets/commit/9d081458ff52e53cf7e848f414e6e9344e4e6696
+- 证据发现：该 Hub revision 的脚本把原始 `train.csv` 和 `test.csv` 下载地址指向 GitHub `master`；固定脚本 revision 不会固定这两个外部文件的内容。Hub 的 `dataset_infos.json` 给出两个 CSV 的 SHA-256；PolyAI GitHub 初始 commit 的文件树包含 `banking_data/train.csv`、`test.csv` 和 `categories.json`。
+- 工程决定：数据获取直接使用 PolyAI 仓库固定 commit 的 raw file URL，并按 Hub 元信息中的 SHA-256 校验。CSV 原始列为 `text,category`；不执行 Python 数据集加载脚本，也不依赖 `datasets` 包的脚本加载行为。运行 manifest 同时记录上游 commit、来源文件哈希、许可入口和从官方训练集生成的验证拆分哈希。
+- 证据边界：该固定版本和哈希证明本项目输入与指定文件字节一致；不证明数据代表某家银行流量、标注无误或用于企业训练时满足其他组织要求。
+
 ### 2. Qwen3-0.6B 模型页与固定 revision
 
 - 官方模型页：https://huggingface.co/Qwen/Qwen3-0.6B
@@ -41,6 +50,15 @@ Qwen3-0.6B 作为小型 SFT 候选，不作为默认赢家。官方模型页列�
 - 支持：SFTTrainer 接受语言模型与 prompt-completion 数据格式；当前文档说明 PEFT/LoRA 集成，并展示 assistant/completion-only loss 与 Qwen 例子。
 - 不支持：未锁定版本的长期 API 兼容；文档示例默认设置等于当前项目最优配置；未运行代码能在读者机器上通过。
 - 落地要求：正文代码实现时锁定 Transformers、TRL、PEFT、PyTorch 等依赖；新版本文档只作发现入口，命令和代码需按固定版本复核。
+
+### 3.1 scikit-learn 线性基线工具
+
+- 官方版本页：https://scikit-learn.org/stable/
+- `LinearSVC` API 文档：https://scikit-learn.org/stable/modules/generated/sklearn.svm.LinearSVC.html
+- 类型：scikit-learn 官方版本页与 API 文档。
+- 支持：查询日稳定文档为 1.9.1；`LinearSVC` 接受稀疏输入，采用 one-vs-rest 处理多分类，并允许设定 `random_state`。这些适合实现小规模 TF-IDF 多分类基线。
+- 不支持：本项目的最优向量化参数、训练耗时/内存、分类质量是否满足业务门槛，或该配置比大模型更适合所有垂直分类任务。
+- 项目配置：把 `scikit-learn==1.9.1` 写入项目依赖并生成锁文件；首轮 `ngram_range=(1, 2)`、`C=1.0` 是固定比较起点，不宣称调优后最优。
 
 ### 4. Hugging Face Transformers Chat Templates 官方文档
 
@@ -79,9 +97,80 @@ Qwen3-0.6B 作为小型 SFT 候选，不作为默认赢家。官方模型页列�
 ## 尚待本地项目研究
 
 1. 在固定设备上验证 Qwen3-0.6B 基座加载、LoRA smoke run、完整训练和 checkpoint 恢复。
-2. 对照固定 TF-IDF/线性分类基线、基础模型和 LoRA SFT 的真实评估结果。
+2. 在同一锁定的训练/验证拆分上比较已运行的 TF-IDF/线性分类基线与基础模型、LoRA SFT 候选；官方测试集须留到候选和协议固定后再用。
 3. 核验训练器锁定版本的数据 schema、assistant mask、保存/恢复和评估 API。
 4. 实际记录训练所需显存、耗时、服务延迟、错误覆盖及训练成本。
 5. 研究从单一公开数据集迁移到企业数据前应完成的组织授权、隐私评审、标签确认与影子试点流程。
 
 上述项目结果没有完成前，不应宣称 LoRA 优于轻量分类器，不应给出未经测量的成本或 GPU 门槛，也不应称为生产级银行系统。
+
+## 第三章：意图目录与路由合同
+
+- 检索日期：2026-12-03
+- 研究问题：源数据里的意图类别怎样进入业务路由；怎样把模型类别、队列映射、复核阈值和下游工单交接分别约束。
+- 证据状态：source-backed。公开资料能支持数据字段、分类分数和具体联络中心实现示例；不包含本项目所需的真实银行标签审批、队列 ID、错分成本或自动路由阈值。
+
+### 1. BANKING77 源标签范围
+
+- 数据卡：https://huggingface.co/datasets/PolyAI/banking77
+- 固定训练文件：https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/9d081458ff52e53cf7e848f414e6e9344e4e6696/banking_data/train.csv
+- 支持：数据结构提供消息文本与意图类别，卡片列出 77 个 intent；固定训练 CSV 可核对各类别字符串和实际样本。
+- 不支持：组织内部的意图正式定义、某类错误的业务严重度、客服队列名称/优先级、类别与队列的实际对应关系。
+- 工程边界：保留源类别名作为本项目候选 `intent_id`，但把业务定义与队列审批设为独立字段；不依据词面或标签名推断真实工单政策。
+
+### 2. 分类分数与复核门槛
+
+- scikit-learn `LinearSVC` API：https://scikit-learn.org/stable/modules/generated/sklearn.svm.LinearSVC.html
+- scikit-learn 概率校准指南：https://scikit-learn.org/stable/modules/calibration.html
+- 支持：`LinearSVC.decision_function` 给出与决策超平面带符号距离成比例的分数；校准概率是单独的建模/验证步骤。当前基线只计算分类标签指标，没有存储分数。
+- 不支持：某个任意分数门槛可以跨类别、模型版本或系统直接复用；也不支持把本地 validation 的总体 F1 当成自动路由批准。
+- 工程影响：现行策略不设默认概率阈值；如果后续引入分数门槛，需记录模型版本、score 类型、验证协议/报告哈希，并看逐类错误和人工复核覆盖。
+
+### 3. 联络中心队列配置示例
+
+- Amazon Connect 队列配置：https://docs.aws.amazon.com/connect/latest/adminguide/connect-queues.html
+- Amazon Connect 路由流程：https://docs.aws.amazon.com/connect/latest/adminguide/about-routing.html
+- 支持：该产品将等待处理的 contacts 放在队列中，并用 routing profiles、工作时间与 flow 规则决定如何路由；它展示的是一个具体联络中心产品的配置分层。
+- 不支持：其他银行使用相同对象模型；本项目当前有可用的 Amazon Connect 账户、队列或集成。
+- 工程影响：书稿把 queue ID 与映射留在业务策略配置中，并要求下游回执；不把预测标签当作已完成的工单交接。
+
+### 4. 闭合输出对象与 fallback 行为
+
+- JSON Schema object reference：https://json-schema.org/understanding-json-schema/reference/object
+- Amazon Lex V2 confidence scores：https://docs.aws.amazon.com/lexv2/latest/dg/using-intent-confidence-scores.html
+- 支持：JSON Schema 可用固定 `enum` 约束值，并用 `additionalProperties: false` 拒绝未声明字段。Amazon Lex 是一个具体 NLU 实现，提供 fallback intent 和配置阈值，并提醒它返回的置信值是比较值而不是绝对值。
+- 不支持：只靠闭合 schema 就能保证业务正确；Lex 阈值的取值或含义可以迁移到 scikit-learn `LinearSVC`。
+- 工程影响：项目以标准库 allowlist 校验白名单字段，未知字段和未审批配置走人工复核；分数政策继续绑定当前模型和验证记录。
+
+## 第四章：先做不训练基线
+
+- 检索日期：2026-12-03
+- 研究问题：怎样从已经运行的基线报告判断差距、定位错误类别，并避免把公开 benchmark 的单次验证分数误当成业务上线门槛。
+- 范围：按当前锁定的 scikit-learn 1.9.1 文档核验本项目使用的 TF-IDF、LinearSVC、macro-F1、分类报告和混淆矩阵接口。下列文档不提供本项目的目标门槛、银行错分代价或生产 SLA。
+
+### 1. scikit-learn 文本特征与线性分类器
+
+- [TfidfVectorizer API](https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html)
+- [LinearSVC API](https://scikit-learn.org/stable/modules/generated/sklearn.svm.LinearSVC.html)
+- 类型：scikit-learn 1.9.1 官方 API 文档。
+- 支持：`TfidfVectorizer` 将原始文本转换为 TF-IDF 特征；`LinearSVC` 支持稀疏输入并以 one-vs-rest 处理多分类。本项目脚本显式锁定小写化、Unicode accent 处理、词级 unigram/bigram、`C=1.0` 与 `class_weight=None`，作为可复核初始基线。
+- 不支持：这组配置已经达到该任务最优；其他数据规模、语言或分布下有相同质量、速度或资源占用。
+
+### 2. 指标与错分定位
+
+- [F1 score API](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.f1_score.html)
+- [classification_report API](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.classification_report.html)
+- [confusion_matrix API](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.confusion_matrix.html)
+- 类型：scikit-learn 1.9.1 官方 metrics 文档。
+- 支持：macro 平均对每个类别等权；weighted 平均按各类别 support 加权。混淆矩阵元素表示某真实类别被预测为某类别的样本计数，行对应真实值、列对应预测值。分类报告可以给出每类 precision、recall、F1 与 support。
+- 不支持：某一平均指标本身就是业务损失；计数最多的错分必然是风险最高或值得训练修复的错分。
+- 项目影响：基线报告增加按真实标签→预测标签聚合的 top confusion pairs 和分母，供下一步人工审阅；报告不保存原始工单文本，也不把错分数自动转成训练样本。
+
+### 3. 验证集与冻结测试集的分工
+
+- [scikit-learn cross-validation guide](https://scikit-learn.org/stable/modules/cross_validation.html)
+- [scikit-learn common pitfalls: data leakage](https://scikit-learn.org/stable/common_pitfalls.html#data-leakage)
+- 类型：scikit-learn 1.9.1 官方模型选择和常见失误指南。
+- 支持：验证集可以用于训练过程外的候选迭代与模型选择；模型和选择协议确定后，再使用独立测试集做最终评估。用测试数据影响特征或模型选择会导致评估偏乐观。
+- 不支持：本项目已经达到可发布条件，或在被读取做完整性检查后仍可以无说明地称为完全未触碰的官方测试集。
+- 项目影响：后续方法选择继续只看固定 validation；官方测试集此前只参与完整性审计，未来报告应披露这一暴露，并在候选和口径冻结后再评估。

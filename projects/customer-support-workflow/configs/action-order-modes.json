@@ -1,0 +1,32 @@
+{
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_file": "data/guidelines.json",
+  "guidelines_sha256": "9264557941df24fe075138a632a2345172971573124a354ccb2ceee2a12e4c2a",
+  "kb_sha256": "7b1cdb1002e3353451f9a3c3f389f1eabd8ae5d46c1d76f567c71819711f3857",
+  "mode": "unordered_action_set",
+  "evidence_kind": "explicit_free_order_instruction",
+  "evidence_path": "instructions[0]",
+  "entries": [
+    {
+      "intent": "credit_card",
+      "guideline_flow": "Troubleshoot Site",
+      "guideline_subflow": "Invalid Credit Card"
+    },
+    {
+      "intent": "shopping_cart",
+      "guideline_flow": "Troubleshoot Site",
+      "guideline_subflow": "Cart Not Updating"
+    },
+    {
+      "intent": "search_results",
+      "guideline_flow": "Troubleshoot Site",
+      "guideline_subflow": "Search Not Working"
+    },
+    {
+      "intent": "slow_speed",
+      "guideline_flow": "Troubleshoot Site",
+      "guideline_subflow": "Website Too Slow"
+    }
+  ],
+  "boundary": "This records pinned ABCD task-instruction wording; it is not an approved production policy or proof that all other intents require a fixed order."
+}

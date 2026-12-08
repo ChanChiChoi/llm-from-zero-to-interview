@@ -45,3 +45,22 @@
 | [Model memory anatomy](https://huggingface.co/docs/transformers/main/model_memory_anatomy) | Hugging Face Transformers；main 文档，访问于 2026-12-01 | Training and inference memory categories | 权重、梯度、优化器状态与 activations 的概念分解；数值依配置 |
 | [All About Performance, Lecture 2](https://scalable-ai.eecs.berkeley.edu/S2026/assets/lecture_slides/lecture2.pdf) | UC Berkeley Scalable AI course staff；Spring 2026 | Learning goals / Roofline | 计算/带宽 ceiling 的教学组织样本；不证明普遍教学效果 |
 | [What makes ML workloads fast?, Lecture 5](https://cs336.stanford.edu/spring2025-lectures/nonexecutable/2025%20Lecture%205%20-%20GPUs.pdf) | Stanford CS336 course staff；Spring 2025 | GPU and Roofline slides | 模型性能课程的硬件组织样本；非厂商性能承诺 |
+
+## 2026-12-08 正文精修补充核验
+
+本轮围绕“一个团队如何为微调与在线推理选型”复核技术事实、解释材料和基准方法。正文采用明确标为教学设定的客服助手任务，不报告该任务的实测性能或成本。
+
+1. **编程抽象和产品名称仍需限定到具体来源。** [CUDA Programming Guide 的编程模型](https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html)继续说明 host/device、kernel、SM 与 thread block 等 CUDA 抽象，并指出真实硬件布局会随架构变化。[Google Cloud TPU 架构文档](https://docs.cloud.google.com/tpu/docs/system-architecture-tpu-vm)覆盖不同 TPU 代际的 TensorCore/MXU 等组成；代际参数不能互换。[Intel AI hardware](https://www.intel.com/content/www/us/en/learn/ai-hardware.html)用于举 Intel 产品中的 NPU 例子，不足以定义全行业 NPU。
+2. **软件栈需作为可运行性检查的一部分。** [AMD ROCm 10.2.0 文档](https://rocm.docs.amd.com/en/latest/about/what-is-rocm.html)仍把 ROCm 描述为包含 runtime、compiler、工具与优化库的 AMD GPU 软件栈；本章以此与 CUDA 作为厂商栈示例，不推断两者兼容性或迁移成本。具体判断须锁定设备与软件版本。
+3. **Roofline 只支撑 kernel 级分析。** [Nsight Compute Profiling Guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html)定义 Roofline 的 peak performance、memory bandwidth、arithmetic intensity 与 achieved value；当前 [Compute Triage Guide](https://docs.nvidia.com/nsight-compute/ComputeTriage/)建议从最小但具代表性的 workload 开始，避免孤立解释单一指标，及时重测并以绝对 kernel duration 核验优化。Profiler 收集配置也可能影响测量，因此不能把 profiler 图当端到端服务结论。
+4. **训练显存由多类状态共同构成，比例依配置变化。** 当前 [Hugging Face GPU memory usage](https://huggingface.co/docs/transformers/main/model_memory_anatomy)将训练内存分为权重、optimizer states、gradients、activations、临时 tensor 和额外开销，并明确指出 batch/sequence 长度等会改变激活占用。该链接当前指向 main 文档，页面提示该版本需要源码安装，并列出 v5.27.0 为稳定版；正文只采用状态类别与配置相关性，不把页面示例的 bytes/parameter 推广为普适值。[PyTorch optimizer memory tutorial](https://docs.pytorch.org/tutorials/intermediate/optimizer_step_in_backward_tutorial.html)提供另一种实现层面的内存追踪示例。
+5. **真实性能评估必须固定任务、输入和计时边界。** [PyTorch Benchmark 教程](https://docs.pytorch.org/tutorials/recipes/recipes/benchmark.html)当前文档为 PyTorch 2.15.0+cu132，指出简单计时若不等待 CUDA 完成，可能只测到 kernel launch；warmup、设备同步、重复测量与统计方式会影响结果。[MLPerf Inference: Datacenter](https://mlcommons.org/benchmarks/inference-datacenter/)当前页面列出按标准负载生成器、请求情景、指标、模型/数据集/质量目标组织的比较，并公开软件、系统和加速器信息。它提供受控 benchmark 的设计参照，不能替代目标服务的请求分布与 SLO 测量。
+6. **教学组织样本。** [Stanford CS336 Spring 2025 GPU lecture](https://cs336.stanford.edu/spring2025-lectures/nonexecutable/2025%20Lecture%205%20-%20GPUs.pdf)先讲硬件/内存层次，再引入 Roofline 与 GPU 工作负载表现，作为“先建图景、后看上限”的课程组织样本；它不证明该组织对所有读者的学习效果。
+
+### 本轮新增与收窄的正文判断
+
+- 将加速器选型组织成 workload → 可运行性/容量 → 局部瓶颈 → 代表性端到端评估 → 运营核算的工程路径。
+- 将训练与在线推理作为两个独立 workload 评估；不以其中一类的表现代表另一类。
+- Roofline 式中计算上限、内存带宽与算术强度的单位相容；该式只作指定 kernel 与内存边界的简化上限，不预测模型或服务性能。
+- 基准对比应固定模型、输入、精度、软件、拓扑、请求模式、质量和测量边界。公开 benchmark 的结果范围由其规定情景限定。
+- 本轮未运行 GPU/NPU/TPU 微基准或模型任务；未计算云租用和自建硬件的 TCO；未验证该教学情境的设备配置与性能数字。

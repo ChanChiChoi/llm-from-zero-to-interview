@@ -1,90 +1,110 @@
 # 第二十章：FlashAttention、PagedAttention 与 Attention Kernel 优化
 
-## 20.1 先分清四类优化对象
+一家支持助手服务同时处理很多请求：有的用户提交 30K token 的长文档，有的只问一句短问题；请求会逐 token 生成，许多请求还共用同一段系统提示词。显存里既要保存模型计算过程，也要保存每条会话逐渐变长的 KV。这里的挑战不是一个“attention 太慢”能概括的：prompt 阶段要处理很多 query，decode 阶段只有少量新 query 却要读取长历史，KV 状态还要随请求变化动态分配。
 
-第十章统计 attention 要计算多少 query-key 位置对，并解释 online softmax 怎样跨块归一化；第十一章估算生成期间每个请求保存多少 KV。这里继续追问：这些计算和状态在 GPU 上怎样移动、分工和寻址？
+本章沿一条请求从接入到生成的过程，分别说明 FlashAttention、Flash-Decoding、PagedAttention 和 prefix sharing 改变了什么。先记住它们处理不同问题：一个减少中间数据搬运，一个给 decode 增加并行工作，一个管理 KV block 的位置和共享。
 
-| 方法 | 改变什么 | 是否改变原 attention 的可见位置 | 主要缓解的问题 |
+## 20.1 先按请求所处阶段判断瓶颈
+
+大模型服务可以先分成两个阶段：
+
+- **Prefill**：处理用户已经提交的整段 prompt，在各层建立 KV。此时有许多 prompt 位置要算 query。
+- **Decode**：每次生成一个新 token，并将它的 KV 追加到会话状态。单个新 token 是少量 query，却要访问此前留下的许多 KV。
+
+沿着同一请求看三种优化：
+
+| 请求阶段或问题 | 正在发生什么 | 常用方法改变的对象 | 它没有自动做到什么 |
 | --- | --- | --- | --- |
-| FlashAttention | 把完整 attention 按 tile 计算，减少 score/probability 中间量在 HBM 与片上存储之间的往返 | 否 | 物化中间矩阵的数据搬运和额外存储 |
-| Flash-Decoding | 将 decode 时较长的 K/V 维度分段并行计算，再合并各段结果 | 否 | 单步 query 行少，GPU 并行度不足 |
-| PagedAttention | 用 block table 将逻辑 KV block 映射到不连续物理 block | 否 | 动态 KV 分配的连续预留浪费及前缀状态共享 |
-| Block-sparse attention | 跳过被 mask 排除的 query-key block | 是 | 计算较少的位置对；布局和 kernel 另有约束 |
+| Prefill 的 attention 计算 | Q/K/V 分块处理；每个位置仍按 dense attention 读取全部允许位置 | FlashAttention 调度 tile，减少中间 score/probability 的显存读写 | 不删除 query-key 连接，也不把 dense 计算变成稀疏计算 |
+| 长历史下的 Decode | 新 query 很少、KV 历史很长，单靠 query 行可能无法提供足够 GPU 并行 | Flash-Decoding 沿 K/V 历史拆分并行，再合并分块结果 | 不删除被允许的历史位置；需要额外归并 |
+| 多请求的 KV 管理 | 每条会话长度不同，生成中不断增长，显存块需要分配和回收 | PagedAttention 用 block table 映射逻辑 KV block 到物理 block | 不压缩每个活跃 token 的 KV，也不保证 kernel 单次访问更快 |
+| 重复 prompt 或多分支生成 | 多个请求有相同的 prompt 前缀，或一个请求分成多个候选 | prefix sharing 复用兼容的只读 KV block，分叉写入时隔离状态 | 不允许不同模型状态或不同 token 前缀仅凭文本相似就共享 |
 
-前三种改变计算的组织方式或 K/V 的存放与寻址；block-sparse 则改变 attention 连接图，见[第十九章](19-Sliding-Window与稀疏注意力.md)和[第二十六章](26-稀疏与块稀疏Attention.md)。把它们统称为“attention 加速”会遮住各自的成本和语义边界。
+Attention pattern 决定哪些位置可以互相读取，属于[第十九章](19-Sliding-Window与稀疏注意力.md)；kernel 是在既定连接规则下执行计算的 GPU 程序。本章假设读者知道 attention 与 KV 的基本过程，分别补上计算和内存布局这一层。
 
-## 20.2 FlashAttention：完整 attention 怎样减少中间数据往返
+## 20.2 FlashAttention：让中间结果少走一趟显存
 
-GPU 把 Q/K/V 和中间结果放在高带宽显存（HBM）中；寄存器与 shared memory 等片上存储离计算单元更近，但容量有限。kernel 是 GPU 上执行的一段计算程序。直接 attention 通常先算所有允许的 score，再对每行做 softmax，最后用概率加权汇总 value。若把 score 和 probability 都写入 HBM，两个中间矩阵在多个计算阶段之间来回读写；它们的 shape 和 pair 数已在[第十章](10-o-n2-attention的计算与显存瓶颈.md)说明。FlashAttention 的观察是，这些中间结果不必先存成完整的 $N\times N$ 矩阵。
+GPU 的高带宽显存（HBM）容量大，适合放模型和大量 token 状态；寄存器、shared memory 等片上空间更靠近计算单元、速度更快，但容量小。attention 的中间 score 矩阵和 softmax 后的权重矩阵可能很大。直接实现会先把这些矩阵写到 HBM，再由后续步骤读回。
 
-FlashAttention 按 tile 处理 Q、K、V。针对同一批 query 行，kernel 逐块读取对应的 K/V，计算局部 score，并把局部 softmax 结果并入每行的累计状态：
+FlashAttention 改变的是数据走的路线。它把 Q、K、V 分成 tile：先装入一小块 query，再分批读入 K/V tile，边计算局部 score 边更新少量行状态。一个 tile 用完就丢弃，不把完整 score 矩阵和 probability 矩阵写回 HBM；所有允许的 key 都处理完，才写出最终 attention 结果。
 
-| 每行状态 | 含义 | 后续用途 |
+为什么不能简单地算每个 tile 的局部答案，再把答案取平均？看一个只有一维 value 的教学例子：
+
+| K/V 分块 | 未归一化权重 | value | 分块内局部结果 | 权重总量 |
+| --- | --- | --- | --- | --- |
+| A | 1、1 | 0、2 | 1 | 2 |
+| B | 6 | 4 | 4 | 6 |
+
+两个分块合成的答案是 3.25，因为 B 的总权重是 A 的三倍；直接平均两个局部结果会得到 2.5，答案就错了。这些数字只是为了展示“分块结果要按权重质量合并”，不是某个模型的测量值。
+
+实际 softmax 还需要数值稳定性。FlashAttention 对每行保留三个小状态：目前见过的最大 score、相对这个最大值计算的权重总量，以及这些权重乘上 V 后的加权和。读入下一 tile 时，如果最大 score 变了，先把旧的权重总量和加权和换算到新基准，再与新 tile 合并。处理完所有 tile 后，用加权和除以总量得到输出。第十章推导这些在线 softmax 统计；这里要记住的是，状态很小、随 key tile 逐块更新，但仍保留完整 attention 结果。
+
+所以 FlashAttention 减少的是中间矩阵在 HBM 与片上空间间的往返，以及保存中间矩阵的额外内存；它没有跳过 dense attention 的位置对。浮点运算顺序变化会造成舍入差异，因此“exact attention”指同一 attention 语义，不表示每个浮点结果逐位相同。[FlashAttention 原论文](https://arxiv.org/html/2205.14135)给出了算法和 IO 分析；[Berkeley Scalable AI 课程讲义](https://scalable-ai.eecs.berkeley.edu/F2026/assets/lecture_slides/lecture6.pdf)用 HBM 中间矩阵和 tile 流程图展示了这条数据路径。
+
+训练时还可以不保存每个 tile 的完整 score/probability，而在 backward 需要时重新计算。这样用少量额外运算换更少的中间 activation 存储；它不会免掉模型权重、optimizer state 等其他训练显存。推理时没有这段 backward 重算，主要收益仍是减少中间数据搬运。
+
+## 20.3 从 FlashAttention 到 Flash-Decoding：让 GPU 有足够的工作可做
+
+FlashAttention 最初解决 HBM 中间结果的搬运问题。后来研究者继续看 GPU 的工作分配：如果一组 query 行太少，很多计算单元可能空着；warp 之间传数据也会占用资源。不同版本围绕不同 GPU 的实际瓶颈重新安排 tile 和并行工作。
+
+| 版本路线 | 当时突出的瓶颈 | 改动的直觉 |
 | --- | --- | --- |
-| $m$ | 已处理 score 的最大值 | 为指数运算保持数值稳定 |
-| $\ell$ | 相对该最大值的指数权重和 | 保留全局 softmax 的归一化分母 |
-| $u$ | 同一套指数权重对 V 的加权和 | 保留 attention 输出的分子 |
+| FlashAttention（2022） | score、probability 中间矩阵写回 HBM | 让 tile 在片上处理，保留紧凑行状态 |
+| FlashAttention-2（2023） | 工作分给的 thread block 少，warp 之间共享数据开销较大 | 增加沿序列的并行工作，重新安排 warp 分工 |
+| FlashAttention-3（2024） | Hopper GPU 上数据搬运、矩阵计算和 softmax 不能充分重叠 | 用异步流水让数据搬运与计算交错，并研究 FP8 低精度路径 |
+| FlashAttention-4（2026 研究报告） | Blackwell 上矩阵运算、共享内存和指数计算的吞吐增长不对称 | 按 B200 的硬件特点重新安排流水、tile 和 softmax 工作 |
 
-处理新 tile 时，局部最大值可能改变 $m$，因此旧的 $\ell$ 与 $u$ 必须按新的最大值重标定，再合入当前 tile。所有有效 K/V 块处理后，以 $u/\ell$ 得到该行输出。这个状态沿用第十章的在线 softmax 推导；本节关注的是：每块短暂留在片上完成计算，而不把完整 score/probability 写回 HBM。原始 [FlashAttention 论文](https://arxiv.org/abs/2205.14135)给出 exact attention 算法和 IO 分析；Berkeley 的[课程讲义](https://scalable-ai.eecs.berkeley.edu/F2026/assets/lecture_slides/lecture6.pdf)用 S/P 中间矩阵的 HBM 往返图示说明了问题。
+FA2、FA3 和 FA4 的论文分别描述了各自的 work partition、Hopper 异步执行和 Blackwell 流水设计。[FA2 原论文](https://arxiv.org/html/2307.08691)、[FA3 原论文](https://arxiv.org/html/2407.08608)、[FA4 研究报告](https://arxiv.org/abs/2603.05451)。FA4 报告在 B200、BF16 设置下，相对 cuDNN 9.13 最高报告 1.3 倍、相对 Triton 最高 2.7 倍；这些数字绑定论文的输入 shape、dtype 和基线，不是所有设备或实际请求的固定加速比。后续库也可能吸收新方法，改变基线排名。
 
-这里的 exact 表示它仍对同一个可见集合计算标准 softmax attention，没有用稀疏图或核近似替代 dense 连接。tile 顺序改变后浮点加法顺序也会变化，所以结果允许有舍入误差，不承诺逐位一致。训练 backward 可以重新计算 tile 的 score/probability，减少需要保存的中间结果，但代价是重复计算；权重、optimizer state 和其他层 activation 仍计入训练显存。
+接下来回到最初的长请求：用户已经提交了 32K token 的 prompt，模型每次只生成一个新 token。此时 query 行数可能很少，GPU 的并行工作不足；但历史 K/V 很长。Flash-Decoding 把历史 K/V 切成多个块，让多个计算单元同时处理不同块：
 
-FlashAttention 因而减少的是 attention 中间数据的 HBM 流量和额外存储，不会把 dense 的 query-key pair 计算从二次量级变成线性量级。若原实现已经受其他矩阵乘、短序列启动开销或服务调度限制，IO 改善也不必然成为同等幅度的端到端加速。
+1. 每个分块计算 query 对本块 key 的 score，并得到本块的最大 score、归一化统计和加权 value 总和。
+2. 各分块完成后，再统一最大 score 基准，重新缩放各块的统计并合并。
+3. 合并后得到与一次性处理全部允许历史相同语义的 attention 输出。
 
-## 20.3 Kernel 演进：并行划分、硬件流水与 decode
+不能把分块输出直接取平均；必须按各自的 softmax 权重总量合并。它增加一次归并 kernel，但在长历史、小 batch 时可以补上并行度。历史短或并行块太多时，拆分和归并也可能抵消收益。[PyTorch 团队的 Flash-Decoding 说明](https://pytorch.org/blog/flash-decoding/)展示了分块、并行计算和最终归并的执行顺序。
 
-FlashAttention 的版本演进主要是对不同 GPU 上的瓶颈重新安排工作，而不是改变 softmax attention 的数学定义。
+## 20.4 PagedAttention：block table 把逻辑位置接到物理显存
 
-| 路线 | 针对的瓶颈 | 主要变化 |
+一条请求的 KV 会随着生成逐渐变长。若服务一开始就给请求预留它可能达到的最大长度，大量显存会长时间空着；不同请求长度不一，还会形成难以利用的碎片。
+
+PagedAttention 把每条请求的 KV 切成固定容量的逻辑 block，再由 block table 记录每个逻辑 block 对应哪个物理显存 block。逻辑顺序保持连续，物理位置可以分散。attention kernel 按 block table 逐块取 K/V，按 token 顺序完成同一条逻辑序列的 attention。
+
+用一个块容量为 4 的示例：请求的 prompt 有 7 个 token。
+
+| 请求中的逻辑块 | 包含的 token 位置 | 物理块编号 | 块内已用位置 |
+| --- | --- | --- | --- |
+| 逻辑块 0 | 0–3 | 7 | 4 / 4 |
+| 逻辑块 1 | 4–6 | 1 | 3 / 4 |
+
+虽然 token 0–6 的逻辑顺序连续，物理 block 7 和 1 并不相邻。生成位置 7 时，请求先填满逻辑块 1 的空位；再生成 token 才需要新申请物理块。物理块号只是示例，真实编号由内存管理器分配。[PagedAttention 原论文](https://arxiv.org/html/2309.06180)描述了逻辑 KV block、物理 block、block table 和 kernel 如何共同访问非连续缓存。
+
+分页让服务按需申请 block，把每条请求的未用空间限制在最后一个未填满的 block 中；因此最后一个 block 最多会有 B−1 个空位。它没有减少活跃 token 本身的 KV 数据量。块太小会增加 block table 项目和管理工作；块太大则可能让更多末尾位置空着。读取多个物理块时，每块的局部 score 不能各自独立 softmax 后再拼接；同一 query 的归一化范围仍须覆盖所有有效逻辑位置，kernel 要逐块合并稳定的 softmax 统计，这与 20.2 节的合并思路一致。非连续读取和 block table 也有额外成本。PagedAttention 原论文报告，在其测试中，带 block table 的 attention kernel 比经过优化的 FasterTransformer 基线慢约 20%–26%；这是论文特定实现的 kernel 级比较，不代表当前 vLLM 或其他系统的固定开销。若更灵活的内存分配让系统可以同时放入更多请求，端到端吞吐仍可能获益，所以必须把 kernel 时间与系统并发、吞吐分开测量。[论文的 kernel microbenchmark](https://arxiv.org/html/2309.06180)
+
+## 20.5 Prefix sharing：共享只读前缀，分支写入时复制
+
+许多请求会使用同一段 system prompt，或者一个用户请求会生成多个候选答案。若这些请求确实得到相同的前缀 token 和 KV 状态，就可以让它们的 block table 暂时指向同一批只读物理 block，而不是为每个分支复制整段前缀。
+
+接着跟踪一个分叉：A、B 两个候选都引用物理块 7 和 1。它们先共享 prompt；开始生成后，若 A 写入的 token 要落到仍被 B 引用的最后一个共享 block，内存管理器先分配新物理块、复制该 block 的现有内容，再让 A 指向副本。B 继续使用原块。等所有引用都释放后，原物理块才能回收到空闲池。PagedAttention 原论文把这一机制称为 block 粒度的 copy-on-write，并用 parallel sampling 展示共享前缀与分支写入。[PagedAttention 原论文 §4.4](https://arxiv.org/html/2309.06180)
+
+自动 prefix cache 会额外决定怎样识别相同前缀、怎样命中和淘汰，这些都是推理引擎的版本行为。例如 [vLLM Automatic Prefix Caching 文档](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)说明了其当前前缀复用功能。能否复用要看实际生成 KV 的条件是否相同，包括模型状态、token 序列、位置规则及会影响计算的配置；“两段文字看起来一样”不等于它们的 KV 可以共用。
+
+## 20.6 组合与验证：kernel 快不等于服务整体更好
+
+这几种方法可以作用在同一服务的不同阶段：prefill 可能用 FlashAttention 减少中间张量往返；长历史、小 batch 的 decode 可以用 Flash-Decoding 增加 K/V 维并行；会话 KV 用 PagedAttention 按 block 分配，重复 prompt 再尝试安全共享。某个后端是否支持这些方法的组合，要看具体模型、shape、dtype、mask、硬件和实现版本。
+
+阅读性能结果时，至少分开记录三类指标：
+
+| 测量层次 | 要看什么 | 能回答什么 |
 | --- | --- | --- |
-| FlashAttention（2022） | 中间矩阵反复读写 HBM | 使用片上 tiling 和在线 softmax，减少中间矩阵物化 |
-| FlashAttention-2（2023） | thread block/warp 工作分配不均、共享内存通信和非矩阵乘操作 | 沿序列维增加并行工作，调整 warp 分工；论文的效率数据来自其 A100 等测试配置 |
-| FlashAttention-3（2024） | Hopper Tensor Core 与数据搬运能力未充分重叠 | 使用异步调度与 warp specialization 交叠搬运和矩阵计算，并研究 FP8 路径；H100 结果及数值误差比较绑定论文设置 |
-| FlashAttention-4（2026） | Blackwell 上矩阵计算吞吐与共享内存、指数运算等资源的扩展不对称 | 重新设计异步矩阵流水、tile 调度和 softmax 相关计算；性能结论绑定 B200、dtype、长度及对照库版本 |
+| Attention kernel | 固定 Q/K/V shape、dtype、mask 与设备的单次耗时 | 该 kernel 对这组输入执行得怎样 |
+| KV 管理 | 显存利用率、尾块浪费、活跃缓存和可接纳请求数 | 动态内存分配能否承载更多并发请求 |
+| 完整服务 | prefill 时间、首 token 延迟、生成中每 token 延迟、吞吐和失败率 | 用户负载下服务是否达到质量与 SLO |
 
-这些层次的变化见 [FlashAttention-2 原论文](https://arxiv.org/abs/2307.08691)、作者在 [Stanford CRFM 的说明](https://crfm.stanford.edu/2023/07/17/flash2)、[FlashAttention-3 原论文](https://arxiv.org/abs/2407.08608)和 [FlashAttention-4 原论文](https://arxiv.org/abs/2603.05451)。以 FA4 为例，论文将测试固定在 B200、FP16/BF16、指定长度与 head shape，并和 cuDNN 9.13、Triton 等基线比较；同一论文还注明后续 cuDNN 版本吸收了相关技术后表现接近 FA4。因此该数字只能说明对应实验里的实现比较，不能当作当前库或所有 GPU 的固定排名。
+比较前要固定 checkpoint、硬件、软件与 backend 版本、输入/输出长度、batch 和请求分布。短文本与长文本、prefill 与 decode、重复与不重复前缀要分别测。只拿 kernel latency 判断整个 serving 系统，会漏掉可接纳请求数和调度效果；只拿论文中的速度数字，也不能代表自己的工作负载。
 
-训练与 prefill 往往有较多 query 行可并行；decode 每一步通常只有一个或少量新 query，却要读取不断增长的历史 K/V。若只沿 query 行并行，batch 较小时可用工作可能不足。Flash-Decoding 将 K/V 序列切成若干分段，在各段上并行计算 query 的局部 attention。每段返回与 20.2 节相同类型的行统计 $(m_j,\ell_j,u_j)$：$m_j$ 是该段 score 最大值，$\ell_j$ 是相对该最大值的指数和，$u_j$ 是对应的加权 value 和。归并时先统一各段的指数参考点，再相加分母与分子：
+高层 attention API 也不等于特定 kernel。例如 PyTorch 2.15 的 SDPA 文档说明，函数会根据输入条件选择可用实现，融合 kernel 有各自的支持范围；调用 SDPA 本身不能证明一次请求一定运行了某个 FlashAttention 版本。[PyTorch 2.15 SDPA 文档](https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.scaled_dot_product_attention.html) 排查时要核对后端选择与 profiler/kernel trace，并记录 fallback 路径。
 
-```math
-m = \max_j m_j,\qquad
-\ell = \sum_j \exp(m_j-m)\ell_j,\qquad
-u = \sum_j \exp(m_j-m)u_j,\qquad
-o = \frac{u}{\ell}.
-```
+面试时可以这样概括：**“我会先判断瓶颈在哪个阶段。Prefill 主要看 attention tile 和 HBM 流量；长历史、小 batch 的 decode 看 K/V 维并行和归并；多请求生成看 KV 分配、block table 和前缀共享。然后分别测 kernel、KV 利用率和端到端服务指标，并固定设备、shape、dtype、版本和请求分布。这样才能说明收益来自计算、显存管理还是并发提升。”**
 
-因此分段结果不能直接做算术平均；按归一化统计加权后，才得到对全部允许 key 的同一次 softmax。这个拆分与归并过程见 [PyTorch 团队的 Flash-Decoding 说明](https://pytorch.org/blog/flash-decoding/)。它增加了一次跨分段归并，适用收益取决于上下文长度、并行规模和实际 kernel；它没有删掉被允许的历史位置，也不是 KV cache 分页本身。
-
-## 20.4 PagedAttention：逻辑连续的 KV 与物理分散的 block
-
-自回归生成的 K/V 随 token 逐步增加。如果系统为每条请求预留最大长度的一整段连续显存，短请求会占着尚未使用的位置；请求长度变化也让共享和回收困难。PagedAttention 把每条逻辑 KV 序列切成固定 token 数的 block，再用 block table 将逻辑位置映射到物理显存 block。相邻逻辑块可以放在物理上互不相邻的位置。
-
-设请求 $r$ 的 token 位置从 $0$ 开始，block 容量为 $B$。位置 $t$ 落在第 $b$ 个逻辑块内的偏移 $o$，该逻辑块对应的物理块编号为 $p$：
-
-```math
-b=\left\lfloor\frac{t}{B}\right\rfloor,\qquad
-o=t\bmod B,\qquad
-p=P_r[b].
-```
-
-其中 $P_r$ 是请求 $r$ 的 block table。比如 $B=4$ 时，逻辑块 $0$ 可以指向物理块 $12$，逻辑块 $1$ 指向物理块 $3$；逻辑顺序仍是 $0$ 至 $7$。这些物理编号仅用于说明映射关系。[PagedAttention 原论文](https://arxiv.org/abs/2309.06180v1)说明了 logical block、physical block 和 block table 的设计。
-
-decode kernel 沿请求的 table 找到每个 K/V block，按逻辑 token 顺序读取；分段 score 仍要对同一 query 的全部有效 key 做全局 softmax 归一化。把所有物理块先复制、拼成新的连续大张量再 attention，会重新引入分页原本要避免的数据移动。分页降低最大长度预留浪费并允许按需增长，不会减少每个活跃 token 的逻辑 KV payload；每条请求未填满的尾块仍可能留下最多 $B-1$ 个 token 槽位。块越小，尾部空槽上限越低，但同样数量的 token 需要更长的 block table；块越大则相反，因此 block size 是元数据、尾块浪费和访问成本之间的实现取舍。
-
-地址查找、变长处理和非连续访问也要付出成本。PagedAttention 原论文在其特定测试中报告，attention kernel latency 比优化过的 FasterTransformer 基线高约 20%–26%；论文也单独报告了更灵活的内存管理对系统并发与吞吐的作用。[原论文 §7.1](https://arxiv.org/abs/2309.06180v1)中的 kernel 差值不能当作当前 vLLM kernel 的常数，也不能据此否定或保证其他负载下的端到端收益。
-
-## 20.5 共享前缀：复用 KV 并保护分支写入
-
-并行采样、beam search 或重复 system prompt 会产生相同前缀。若前缀 KV blocks 完全相同且其计算条件兼容，多个请求可以在 block table 中引用同一组只读物理块，而不必各留一份副本。请求分叉后，新增 token 逐步写入自己的状态；若下一次写入会改动仍被其他请求引用的 block，就必须先复制该块或采用等价的隔离规则。引用计数归零后，物理块才可回到空闲池。[PagedAttention 原论文](https://arxiv.org/abs/2309.06180v1)以 parallel sampling 说明了共享前缀、引用计数与 copy-on-write。
-
-PagedAttention 提供了共享 block 的表示方式；自动 prefix cache 的 key、淘汰策略和适配器/多模态区分属于 engine 实现。例如 [vLLM 的 Automatic Prefix Caching 文档](https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/)按前缀和 block 内容识别可复用状态，并说明具体 KV cache group 与版本条件。复用前提是影响 K/V 的模型状态、token 序列、位置和相关配置一致；不兼容的 tokenization、位置规则或模型适配不能因为文本看起来相同就共享。活跃请求仍引用的 block 不能作为普通 cache 条目随意淘汰。
-
-## 20.6 组合与后端选择：名称不等于执行路径
-
-FlashAttention 与 PagedAttention 可以处理系统里的不同部分：前者计算 attention 时减少中间矩阵搬运，后者为动态 K/V 提供逻辑到物理的 block 映射。Flash-Decoding 还可以针对少量 query、长历史增加 K/V 维并行。是否能把分页读取、指定 FlashAttention 版本、mask 和某种 dtype 组合在一个 fused kernel 中，取决于具体后端是否支持那种布局和 shape；概念上互补不代表任一框架都会自动组合。
-
-高层 SDPA API 也不能单独证明 kernel 路径。以 PyTorch 2.15 文档为例，SDPA 会在可用实现间选择，融合 kernel 有输入限制，不同后端的浮点结果可能有细微差异；需要某个特定 backend 时，可通过[受控选择入口](https://docs.pytorch.org/docs/2.15/generated/torch.nn.attention.sdpa_kernel.html)限定路径，相关限制见 [SDPA API 文档](https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.scaled_dot_product_attention.html)。因此应按具体 PyTorch 版本、shape、dtype、mask 和设备解释实际路径，不凭 API 名称推断一定调用了 FlashAttention。
-
-比较效果时，先区分 kernel latency、端到端吞吐与延迟、KV 占用和可接纳请求数。PagedAttention 的 block table 可能增加单次访问开销，却减少为最长长度预留的空间；更多请求能同时放入设备时，系统结果可能与单 kernel 的快慢不同。服务调度与端到端压测由相应推理系统资料主讲，参见[第六册第六章《批处理与调度》](../../book-06-llm-deployment/chapters/06-批处理与调度.md)和[第二十四册第五十三章《构建 serving engine 的 benchmark 指标和调参实验框架》](../../book-24-llm-inference-engine/chapters/53-构建serving-engine的benchmark指标和调参实验框架.md)。其他 KV 分配路线，如 [vAttention](https://arxiv.org/abs/2405.04437v3)，也采用不同的映射和内存管理机制；分页是一种设计选择，不是所有推理系统的前提。
-
-因此，读到“用了 FlashAttention”时，追问它保留了哪些连接、实际采用哪个版本和 kernel；读到“用了 PagedAttention”时，追问 block table 和共享状态怎样维护、测量的是 kernel 还是系统结果。只有把算子计算、KV 寻址、设备版本和请求工作负载分别说清，才能判断一次优化究竟改变了什么。
+完整 serving 调度与压测方法见[第六册第六章《批处理与调度》](../../book-06-llm-deployment/chapters/06-批处理与调度.md)和[第二十四册第五十三章《构建 serving engine 的 benchmark 指标和调参实验框架》](../../book-24-llm-inference-engine/chapters/53-构建serving-engine的benchmark指标和调参实验框架.md)。本章关注的是 attention 计算路径与 KV block 寻址，block-sparse 和动态稀疏 kernel 则见[第二十六章](26-稀疏与块稀疏Attention.md)。

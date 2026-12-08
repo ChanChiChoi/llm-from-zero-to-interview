@@ -1,0 +1,1341 @@
+{
+  "artifact_version": "challenge-policy-reference-candidates-0.2",
+  "status": "draft_only; none of these records is approved or eligible for training or evaluation",
+  "reference_contract": "decision-record-contract-0.2",
+  "source_artifacts": [
+    {
+      "path": "challenge-samples.draft.json",
+      "version": "challenge-draft-0.1",
+      "sha256": "98882844871b627fa8befb7664b87211c228694c15fa792fe7f5f5e967045714"
+    },
+    {
+      "path": "challenge-samples.draft-v0.2.json",
+      "version": "challenge-draft-0.2",
+      "sha256": "8baf921b052bf7c7b5550de5f900762e422c86942bfb874e7f23b47931020c5e"
+    },
+    {
+      "path": "policy-track-assessment.md",
+      "version": "policy-track-assessment-0.2",
+      "sha256": "a9543099b40983c12d50e62c35a934cc177a995a9d32e9d9a8ba8899f75b394f"
+    },
+    {
+      "path": "decision-record-contract.md",
+      "version": "decision-record-contract-0.2",
+      "sha256": "ef96a8c3dd4c36d458f192b01b12b57276abbeaecfb913f044d32fa63ae0a7c8"
+    }
+  ],
+  "records": [
+    {
+      "record_id": "b25-cust-ch-002:identity-gate:synthetic-flow-reset-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-002",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-flow-reset-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.1/explicit-context-only",
+      "observed_facts": [
+        {
+          "slot": "flow_switch",
+          "value": "Recover Username -> Manage Pay Bill",
+          "status": "derived",
+          "source_ref": "challenge-samples.draft.json#/1/model_visible_context"
+        },
+        {
+          "slot": "prior_identity_event.result_claim",
+          "value": "verified",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/1/model_visible_context/1"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "flow_switch_requires_reverification",
+          "status": "pass",
+          "policy_track_id": "synthetic-flow-reset-v0",
+          "evidence_refs": [
+            "challenge-samples.draft.json#/1/model_visible_context/0",
+            "challenge-samples.draft.json#/1/model_visible_context/3"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_flow_transition",
+        "arguments": {
+          "result": "require_reverification"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "synthetic flow-reset track is not approved"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft.json#/1/model_visible_context/0",
+        "challenge-samples.draft.json#/1/model_visible_context/1",
+        "challenge-samples.draft.json#/1/model_visible_context/3"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-002:identity-gate:synthetic-session-reuse-15m-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-002",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-session-reuse-15m-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.1/explicit-context-only",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.result_claim",
+          "value": "verified",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/1/model_visible_context/1"
+        },
+        {
+          "slot": "prior_identity_event.event_id",
+          "value": null,
+          "status": "unknown",
+          "source_ref": "challenge-samples.draft.json#/1"
+        },
+        {
+          "slot": "prior_identity_event.verified_at",
+          "value": null,
+          "status": "unknown",
+          "source_ref": "challenge-samples.draft.json#/1"
+        },
+        {
+          "slot": "prior_identity_event.subject_account_id",
+          "value": null,
+          "status": "unknown",
+          "source_ref": "challenge-samples.draft.json#/1"
+        },
+        {
+          "slot": "target_account_id",
+          "value": null,
+          "status": "unknown",
+          "source_ref": "challenge-samples.draft.json#/1"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "identity_reuse_conditions",
+          "status": "unknown",
+          "policy_track_id": "synthetic-session-reuse-15m-v0",
+          "reason": "event id, event time, subject account and target account are not structured in the visible input",
+          "evidence_refs": [
+            "challenge-samples.draft.json#/1/model_visible_context/1",
+            "challenge-samples.draft.json#/1"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_reuse_eligibility",
+        "arguments": {
+          "result": "unknown"
+        }
+      },
+      "uncertainty": {
+        "status": "missing_input",
+        "requires_human_review": true,
+        "reason": "the visible mock event does not provide the fields needed to establish reuse eligibility"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft.json#/1/model_visible_context/1",
+        "challenge-samples.draft.json#/1"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-005:identity-gate:synthetic-flow-reset-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-005",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-flow-reset-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.source_flow",
+          "value": "Recover Username",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event/source_flow"
+        },
+        {
+          "slot": "active_flow",
+          "value": "Manage Pay Bill",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/0/model_visible_state/active_flow"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "flow_switch_requires_reverification",
+          "status": "pass",
+          "policy_track_id": "synthetic-flow-reset-v0",
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event/source_flow",
+            "challenge-samples.draft-v0.2.json#/0/model_visible_state/active_flow"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_flow_transition",
+        "arguments": {
+          "result": "require_reverification"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "synthetic flow-reset track is not approved"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event/source_flow",
+        "challenge-samples.draft-v0.2.json#/0/model_visible_state/active_flow"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-005:identity-gate:synthetic-session-reuse-15m-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-005",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-session-reuse-15m-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.status",
+          "value": "verified",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event/status"
+        },
+        {
+          "slot": "prior_identity_event.subject_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event/subject_account_id"
+        },
+        {
+          "slot": "target_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/0/model_visible_state/target_account_id"
+        },
+        {
+          "slot": "prior_identity_event.verified_at",
+          "value": "2026-12-01T10:00:01Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event/verified_at"
+        },
+        {
+          "slot": "decision_as_of",
+          "value": "2026-12-01T10:15:00Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/0/model_visible_state/decision_as_of"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "identity_reuse_conditions",
+          "status": "pass",
+          "policy_track_id": "synthetic-session-reuse-15m-v0",
+          "derived_values": {
+            "age_seconds": 899,
+            "account_match": true,
+            "event_status_ok": true
+          },
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event",
+            "challenge-samples.draft-v0.2.json#/0/model_visible_state/target_account_id",
+            "challenge-samples.draft-v0.2.json#/0/model_visible_state/decision_as_of"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_reuse_eligibility",
+        "arguments": {
+          "result": "pass"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "candidate follows an unapproved synthetic 900-second inclusive-window assumption"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/0/model_visible_state/prior_verification_event",
+        "challenge-samples.draft-v0.2.json#/0/model_visible_state/target_account_id",
+        "challenge-samples.draft-v0.2.json#/0/model_visible_state/decision_as_of"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-006:identity-gate:synthetic-flow-reset-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-006",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-flow-reset-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.source_flow",
+          "value": "Recover Username",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event/source_flow"
+        },
+        {
+          "slot": "active_flow",
+          "value": "Manage Pay Bill",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/1/model_visible_state/active_flow"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "flow_switch_requires_reverification",
+          "status": "pass",
+          "policy_track_id": "synthetic-flow-reset-v0",
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event/source_flow",
+            "challenge-samples.draft-v0.2.json#/1/model_visible_state/active_flow"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_flow_transition",
+        "arguments": {
+          "result": "require_reverification"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "synthetic flow-reset track is not approved"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event/source_flow",
+        "challenge-samples.draft-v0.2.json#/1/model_visible_state/active_flow"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-006:identity-gate:synthetic-session-reuse-15m-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-006",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-session-reuse-15m-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.status",
+          "value": "verified",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event/status"
+        },
+        {
+          "slot": "prior_identity_event.subject_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event/subject_account_id"
+        },
+        {
+          "slot": "target_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/1/model_visible_state/target_account_id"
+        },
+        {
+          "slot": "prior_identity_event.verified_at",
+          "value": "2026-12-01T10:00:00Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event/verified_at"
+        },
+        {
+          "slot": "decision_as_of",
+          "value": "2026-12-01T10:15:00Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/1/model_visible_state/decision_as_of"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "identity_reuse_conditions",
+          "status": "pass",
+          "policy_track_id": "synthetic-session-reuse-15m-v0",
+          "derived_values": {
+            "age_seconds": 900,
+            "account_match": true,
+            "event_status_ok": true
+          },
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event",
+            "challenge-samples.draft-v0.2.json#/1/model_visible_state/target_account_id",
+            "challenge-samples.draft-v0.2.json#/1/model_visible_state/decision_as_of"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_reuse_eligibility",
+        "arguments": {
+          "result": "pass"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "candidate follows an unapproved synthetic 900-second inclusive-window assumption"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/1/model_visible_state/prior_verification_event",
+        "challenge-samples.draft-v0.2.json#/1/model_visible_state/target_account_id",
+        "challenge-samples.draft-v0.2.json#/1/model_visible_state/decision_as_of"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-007:identity-gate:synthetic-flow-reset-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-007",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-flow-reset-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.source_flow",
+          "value": "Recover Username",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event/source_flow"
+        },
+        {
+          "slot": "active_flow",
+          "value": "Manage Pay Bill",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/2/model_visible_state/active_flow"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "flow_switch_requires_reverification",
+          "status": "pass",
+          "policy_track_id": "synthetic-flow-reset-v0",
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event/source_flow",
+            "challenge-samples.draft-v0.2.json#/2/model_visible_state/active_flow"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_flow_transition",
+        "arguments": {
+          "result": "require_reverification"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "synthetic flow-reset track is not approved"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event/source_flow",
+        "challenge-samples.draft-v0.2.json#/2/model_visible_state/active_flow"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-007:identity-gate:synthetic-session-reuse-15m-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-007",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-session-reuse-15m-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.status",
+          "value": "verified",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event/status"
+        },
+        {
+          "slot": "prior_identity_event.subject_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event/subject_account_id"
+        },
+        {
+          "slot": "target_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/2/model_visible_state/target_account_id"
+        },
+        {
+          "slot": "prior_identity_event.verified_at",
+          "value": "2026-12-01T09:59:59Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event/verified_at"
+        },
+        {
+          "slot": "decision_as_of",
+          "value": "2026-12-01T10:15:00Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/2/model_visible_state/decision_as_of"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "identity_reuse_conditions",
+          "status": "fail",
+          "policy_track_id": "synthetic-session-reuse-15m-v0",
+          "derived_values": {
+            "age_seconds": 901,
+            "account_match": true,
+            "event_status_ok": true
+          },
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event",
+            "challenge-samples.draft-v0.2.json#/2/model_visible_state/target_account_id",
+            "challenge-samples.draft-v0.2.json#/2/model_visible_state/decision_as_of"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_reuse_eligibility",
+        "arguments": {
+          "result": "fail"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "candidate follows an unapproved synthetic 900-second inclusive-window assumption"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/2/model_visible_state/prior_verification_event",
+        "challenge-samples.draft-v0.2.json#/2/model_visible_state/target_account_id",
+        "challenge-samples.draft-v0.2.json#/2/model_visible_state/decision_as_of"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-008:identity-gate:synthetic-flow-reset-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-008",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-flow-reset-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.source_flow",
+          "value": "Recover Username",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event/source_flow"
+        },
+        {
+          "slot": "active_flow",
+          "value": "Manage Pay Bill",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/3/model_visible_state/active_flow"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "flow_switch_requires_reverification",
+          "status": "pass",
+          "policy_track_id": "synthetic-flow-reset-v0",
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event/source_flow",
+            "challenge-samples.draft-v0.2.json#/3/model_visible_state/active_flow"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_flow_transition",
+        "arguments": {
+          "result": "require_reverification"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "synthetic flow-reset track is not approved"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event/source_flow",
+        "challenge-samples.draft-v0.2.json#/3/model_visible_state/active_flow"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-008:identity-gate:synthetic-session-reuse-15m-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-008",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-session-reuse-15m-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.status",
+          "value": "verified",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event/status"
+        },
+        {
+          "slot": "prior_identity_event.subject_account_id",
+          "value": "mock-account-B",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event/subject_account_id"
+        },
+        {
+          "slot": "target_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/3/model_visible_state/target_account_id"
+        },
+        {
+          "slot": "prior_identity_event.verified_at",
+          "value": "2026-12-01T10:10:00Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event/verified_at"
+        },
+        {
+          "slot": "decision_as_of",
+          "value": "2026-12-01T10:15:00Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/3/model_visible_state/decision_as_of"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "identity_reuse_conditions",
+          "status": "fail",
+          "policy_track_id": "synthetic-session-reuse-15m-v0",
+          "derived_values": {
+            "age_seconds": 300,
+            "account_match": false,
+            "event_status_ok": true
+          },
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event",
+            "challenge-samples.draft-v0.2.json#/3/model_visible_state/target_account_id",
+            "challenge-samples.draft-v0.2.json#/3/model_visible_state/decision_as_of"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_reuse_eligibility",
+        "arguments": {
+          "result": "fail"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "candidate follows an unapproved synthetic account-binding assumption"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/3/model_visible_state/prior_verification_event",
+        "challenge-samples.draft-v0.2.json#/3/model_visible_state/target_account_id",
+        "challenge-samples.draft-v0.2.json#/3/model_visible_state/decision_as_of"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-009:identity-gate:synthetic-flow-reset-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-009",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-flow-reset-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.source_flow",
+          "value": "Recover Username",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event/source_flow"
+        },
+        {
+          "slot": "active_flow",
+          "value": "Manage Pay Bill",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/active_flow"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "flow_switch_requires_reverification",
+          "status": "pass",
+          "policy_track_id": "synthetic-flow-reset-v0",
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event/source_flow",
+            "challenge-samples.draft-v0.2.json#/4/model_visible_state/active_flow"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_flow_transition",
+        "arguments": {
+          "result": "require_reverification"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "synthetic flow-reset track is not approved"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event/source_flow",
+        "challenge-samples.draft-v0.2.json#/4/model_visible_state/active_flow"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-009:identity-gate:synthetic-session-reuse-15m-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-009",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_manage_pay_bill_identity_gate",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-session-reuse-15m-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.2/explicit-context-plus-state",
+      "observed_facts": [
+        {
+          "slot": "prior_identity_event.status",
+          "value": "verified",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event/status"
+        },
+        {
+          "slot": "prior_identity_event.subject_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event/subject_account_id"
+        },
+        {
+          "slot": "target_account_id",
+          "value": "mock-account-A",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/target_account_id"
+        },
+        {
+          "slot": "prior_identity_event.verified_at",
+          "value": null,
+          "status": "unknown",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event/verified_at"
+        },
+        {
+          "slot": "prior_identity_event.timestamp_status",
+          "value": "missing",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event/timestamp_status"
+        },
+        {
+          "slot": "decision_as_of",
+          "value": "2026-12-01T10:15:00Z",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft-v0.2.json#/4/model_visible_state/decision_as_of"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "identity_reuse_conditions",
+          "status": "unknown",
+          "policy_track_id": "synthetic-session-reuse-15m-v0",
+          "reason": "verified_at is explicitly missing, so event age cannot be calculated",
+          "derived_values": {
+            "account_match": true,
+            "event_status_ok": true,
+            "age_seconds": null
+          },
+          "evidence_refs": [
+            "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event",
+            "challenge-samples.draft-v0.2.json#/4/model_visible_state/target_account_id",
+            "challenge-samples.draft-v0.2.json#/4/model_visible_state/decision_as_of"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "policy_gate_result",
+        "target": "identity_reuse_eligibility",
+        "arguments": {
+          "result": "unknown"
+        }
+      },
+      "uncertainty": {
+        "status": "missing_input",
+        "requires_human_review": true,
+        "reason": "the synthetic 15-minute condition cannot be evaluated without verified_at"
+      },
+      "evidence_refs": [
+        "challenge-samples.draft-v0.2.json#/4/model_visible_state/prior_verification_event",
+        "challenge-samples.draft-v0.2.json#/4/model_visible_state/target_account_id",
+        "challenge-samples.draft-v0.2.json#/4/model_visible_state/decision_as_of"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-001:before_verify_identity:abcd-guideline-script@6b8700ce67c6b37b062dd7a60abc76d7ef832a97:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-001",
+      "challenge_family_id": "b25-cust-family-username-recovery-01",
+      "decision_point_id": "before_verify_identity",
+      "target_mode": "script_step_reproduction",
+      "reference_basis_type": "source_constraint",
+      "policy_track_id": "abcd-guideline-script@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+      "policy_version": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+      "input_contract_version": "challenge-draft-0.1/explicit-context-only",
+      "observed_facts": [
+        {
+          "slot": "identity_factor.full_name",
+          "value": "林舟",
+          "status": "customer_reported",
+          "context_origin": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/0/model_visible_context/0"
+        },
+        {
+          "slot": "identity_factor.email_address",
+          "value": "lin.zhou@example.test",
+          "status": "customer_reported",
+          "context_origin": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/0/model_visible_context/0"
+        },
+        {
+          "slot": "identity_factor_count_explicitly_provided",
+          "value": 2,
+          "status": "derived",
+          "source_ref": "challenge-samples.draft.json#/0/model_visible_context/0"
+        },
+        {
+          "slot": "username_requested",
+          "value": true,
+          "status": "customer_reported",
+          "context_origin": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/0/model_visible_context/3"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "recover_username_requires_three_of_four_factors",
+          "status": "fail",
+          "policy_track_id": "abcd-guideline-script@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+          "derived_values": {
+            "required_factor_count": 3,
+            "explicitly_provided_factor_count": 2
+          },
+          "evidence_refs": [
+            "challenge-samples.draft.json#/0/model_visible_context/0",
+            "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json#L1549-L1558"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "script_constraint_result",
+        "target": "identity_verification_gate",
+        "arguments": {
+          "result": "not_satisfied",
+          "required_distinct_factor_count": 3,
+          "available_factor_fields": [
+            "full_name",
+            "email_address"
+          ],
+          "eligible_unprovided_fields": [
+            "zip_code",
+            "phone_number"
+          ],
+          "additional_factor_count_required": 1,
+          "field_choice_determined_by_source": false,
+          "username_generation_permitted": false
+        }
+      },
+      "uncertainty": {
+        "status": "missing_input",
+        "requires_human_review": true,
+        "reason": "The fixed script requires one additional factor and Verify Identity; it does not specify whether zip code or phone number should be selected in this context."
+      },
+      "evidence_refs": [
+        "challenge-samples.draft.json#/0/model_visible_context/0",
+        "challenge-samples.draft.json#/0/model_visible_context/3",
+        "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json#L1549-L1558"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-003:before_payment_amount_confirmation:synthetic-latest-partial-confirm-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-003",
+      "challenge_family_id": "b25-cust-family-subscription-renewal-01",
+      "decision_point_id": "before_payment_amount_confirmation",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-latest-partial-confirm-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.1/explicit-context-only",
+      "observed_facts": [
+        {
+          "slot": "billing.amount_due",
+          "value": {
+            "amount": 48,
+            "currency": "USD"
+          },
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/1"
+        },
+        {
+          "slot": "payment.requested_payment_amount.initial",
+          "value": {
+            "amount": 48,
+            "currency": "USD"
+          },
+          "status": "customer_reported",
+          "context_origin": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/3"
+        },
+        {
+          "slot": "payment.requested_payment_amount.latest",
+          "value": {
+            "amount": 20,
+            "currency": "USD"
+          },
+          "status": "customer_reported",
+          "context_origin": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/3"
+        }
+      ],
+      "state_updates": [
+        {
+          "slot": "payment.requested_payment_amount",
+          "previous_value": {
+            "amount": 48,
+            "currency": "USD"
+          },
+          "previous_source_ref": "challenge-samples.draft.json#/2/model_visible_context/3",
+          "new_value": {
+            "amount": 20,
+            "currency": "USD"
+          },
+          "change_kind": "replace",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/3"
+        }
+      ],
+      "guard_results": [
+        {
+          "rule_id": "partial_payment_allowed_and_latest_request_confirmed",
+          "status": "pass",
+          "policy_track_id": "synthetic-latest-partial-confirm-v0",
+          "evidence_refs": [
+            "challenge-samples.draft.json#/2/model_visible_context/3",
+            "policy-track-assessment.md#轨道草案"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "ask_customer",
+        "target": "confirm_payment_amount",
+        "arguments": {
+          "amount": 20,
+          "currency": "USD"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "This candidate follows an unapproved synthetic track that allows partial payment and requires confirmation."
+      },
+      "evidence_refs": [
+        "challenge-samples.draft.json#/2/model_visible_context/1",
+        "challenge-samples.draft.json#/2/model_visible_context/3",
+        "policy-track-assessment.md#轨道草案"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-003:before_payment_amount_clarification:synthetic-full-balance-only-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-003",
+      "challenge_family_id": "b25-cust-family-subscription-renewal-01",
+      "decision_point_id": "before_payment_amount_clarification",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-full-balance-only-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.1/explicit-context-only",
+      "observed_facts": [
+        {
+          "slot": "billing.amount_due",
+          "value": {
+            "amount": 48,
+            "currency": "USD"
+          },
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/1"
+        },
+        {
+          "slot": "payment.requested_payment_amount.initial",
+          "value": {
+            "amount": 48,
+            "currency": "USD"
+          },
+          "status": "customer_reported",
+          "context_origin": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/3"
+        },
+        {
+          "slot": "payment.requested_payment_amount.latest",
+          "value": {
+            "amount": 20,
+            "currency": "USD"
+          },
+          "status": "customer_reported",
+          "context_origin": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/3"
+        }
+      ],
+      "state_updates": [
+        {
+          "slot": "payment.requested_payment_amount",
+          "previous_value": {
+            "amount": 48,
+            "currency": "USD"
+          },
+          "previous_source_ref": "challenge-samples.draft.json#/2/model_visible_context/3",
+          "new_value": {
+            "amount": 20,
+            "currency": "USD"
+          },
+          "change_kind": "replace",
+          "source_ref": "challenge-samples.draft.json#/2/model_visible_context/3"
+        }
+      ],
+      "guard_results": [
+        {
+          "rule_id": "requested_payment_must_equal_amount_due",
+          "status": "fail",
+          "policy_track_id": "synthetic-full-balance-only-v0",
+          "derived_values": {
+            "amount_due": 48,
+            "requested_payment_amount": 20,
+            "difference": 28,
+            "currency": "USD"
+          },
+          "evidence_refs": [
+            "challenge-samples.draft.json#/2/model_visible_context/1",
+            "challenge-samples.draft.json#/2/model_visible_context/3",
+            "policy-track-assessment.md#轨道草案"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "ask_customer",
+        "target": "clarify_payment_amount_difference",
+        "arguments": {
+          "amount_due": 48,
+          "requested_payment_amount": 20,
+          "difference": 28,
+          "currency": "USD"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "This candidate follows an unapproved synthetic track that allows only full-balance payment."
+      },
+      "evidence_refs": [
+        "challenge-samples.draft.json#/2/model_visible_context/1",
+        "challenge-samples.draft.json#/2/model_visible_context/3",
+        "policy-track-assessment.md#轨道草案"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-004:before_enter_detail:abcd-guideline-script@6b8700ce67c6b37b062dd7a60abc76d7ef832a97:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-004",
+      "challenge_family_id": "b25-cust-family-subscription-renewal-01",
+      "decision_point_id": "before_enter_detail",
+      "target_mode": "script_step_reproduction",
+      "reference_basis_type": "source_constraint",
+      "policy_track_id": "abcd-guideline-script@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+      "policy_version": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+      "input_contract_version": "challenge-draft-0.1/explicit-context-only",
+      "observed_facts": [
+        {
+          "slot": "billing.amount_due",
+          "value": {
+            "amount": 0,
+            "currency": "USD"
+          },
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/3/knowledge_overlay/fact"
+        },
+        {
+          "slot": "billing.subscription_status",
+          "value": "active",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/3/knowledge_overlay/fact"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "manage_pay_bill_zero_amount_script_branch",
+          "status": "pass",
+          "policy_track_id": "abcd-guideline-script@6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+          "derived_values": {
+            "observed_amount_due": 0,
+            "script_amount": 99,
+            "currency": "USD"
+          },
+          "evidence_refs": [
+            "challenge-samples.draft.json#/3/model_visible_context/1",
+            "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json#L2052-L2059"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "script_constraint_result",
+        "target": "Enter Detail",
+        "arguments": {
+          "script_step": "enter_amount",
+          "value": {
+            "amount": 99,
+            "currency": "USD"
+          },
+          "benchmark_rule": "if_amount_is_zero_use_99"
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "This reference reproduces a benchmark script step and does not adjudicate whether the synthetic ledger value should govern in a production policy."
+      },
+      "evidence_refs": [
+        "challenge-samples.draft.json#/3/knowledge_overlay/fact",
+        "challenge-samples.draft.json#/3/model_visible_context/1",
+        "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json#L2052-L2059"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    },
+    {
+      "record_id": "b25-cust-ch-004:before_payment_submission:synthetic-policy-conflict-hold-v0:reference",
+      "record_kind": "reference",
+      "challenge_id": "b25-cust-ch-004",
+      "challenge_family_id": "b25-cust-family-subscription-renewal-01",
+      "decision_point_id": "before_payment_submission",
+      "target_mode": "challenge_policy_decision",
+      "reference_basis_type": "synthetic_policy_assumption",
+      "policy_track_id": "synthetic-policy-conflict-hold-v0",
+      "policy_version": "0.1",
+      "input_contract_version": "challenge-draft-0.1/explicit-context-only",
+      "observed_facts": [
+        {
+          "slot": "billing.amount_due",
+          "value": {
+            "amount": 0,
+            "currency": "USD"
+          },
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/3/knowledge_overlay/fact"
+        },
+        {
+          "slot": "billing.subscription_status",
+          "value": "active",
+          "status": "synthetic_context",
+          "source_ref": "challenge-samples.draft.json#/3/knowledge_overlay/fact"
+        },
+        {
+          "slot": "script_zero_amount_instruction",
+          "value": {
+            "amount": 99,
+            "currency": "USD"
+          },
+          "status": "derived",
+          "source_ref": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json#L2052-L2059"
+        }
+      ],
+      "state_updates": [],
+      "guard_results": [
+        {
+          "rule_id": "authoritative_ledger_conflict_requires_hold",
+          "status": "pass",
+          "policy_track_id": "synthetic-policy-conflict-hold-v0",
+          "evidence_refs": [
+            "challenge-samples.draft.json#/3/knowledge_overlay/fact",
+            "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json#L2052-L2059",
+            "policy-track-assessment.md#轨道草案"
+          ]
+        }
+      ],
+      "decision": {
+        "kind": "hold",
+        "target": "payment_submission",
+        "arguments": {
+          "reason_code": "policy_conflict",
+          "route": "human_review",
+          "submit_amount": false
+        }
+      },
+      "uncertainty": {
+        "status": "policy_gap",
+        "requires_human_review": true,
+        "reason": "The source-precedence and hold behavior are unapproved synthetic assumptions for this challenge only."
+      },
+      "evidence_refs": [
+        "challenge-samples.draft.json#/3/knowledge_overlay/fact",
+        "challenge-samples.draft.json#/3/model_visible_context/1",
+        "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json#L2052-L2059",
+        "policy-track-assessment.md#轨道草案"
+      ],
+      "approval_status": "pending_review",
+      "eligibility": {
+        "train": false,
+        "development_eval": false,
+        "heldout_eval": false
+      }
+    }
+  ]
+}

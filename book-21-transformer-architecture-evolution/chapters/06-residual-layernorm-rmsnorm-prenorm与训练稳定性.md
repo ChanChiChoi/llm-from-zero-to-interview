@@ -2,147 +2,168 @@
 
 ## 6.1 为什么每个子层都要留一条残差路径
 
-第 5 章讲过 attention 与 FFN 怎样处理 token 表示。现在看它们的输出如何进入下一层。Transformer 中，attention 和 FFN 通常都接在一条 residual stream（残差流）上：子层读取当前表示，产生一个与输入同宽的更新，再把更新加回主路径。
+沿着一个客服问题在模型里的表示走一遍。输入先被切成 token；每个 token 在进入 Transformer 后都有一个 hidden 向量。这个向量不是“订单”或“延迟”这样的标签，而是一组模型逐层更新的数字。注意力子层读取当前表示，算出一份更新；FFN 子层再读取更新后的表示，算出另一份更新。两份更新都写回同一条主路径。
 
-把一个子层先写成函数 $F$ ，输入为 $x$ ，残差连接的基本形式是 $x+F(x)$ 。在 Transformer block 中，attention 与 FFN 各自都有这样的连接；它们的输入输出宽度相同，才能逐元素相加。
+```text
+当前表示 h
+  → 注意力分支计算更新
+  → 与 h 相加
+  → FFN 分支计算更新
+  → 再与主路径相加
+  → 进入下一层
+```
 
-这条路径解决一个直接问题：分支不必从零产生整个新表示，而可以把变化加到已有表示上。若分支暂时没有学到有用更新，没有后置归一化的结构会沿主路传递 $x$ ；Post-LN 则还会对相加结果做归一化。残差连接最初在 ResNet 中用于让深网络学习相对输入的残差映射；Transformer 将同一结构用于 attention 和 FFN 子层。[ResNet 原论文](https://arxiv.org/abs/1512.03385)和 [Transformer 原论文](https://arxiv.org/abs/1706.03762)分别给出了这两种应用。
+这条主路径叫 residual stream（残差流）。残差连接让分支只需回答“这一层要给当前表示增加什么变化”，而不必每层都从头重写整份表示。为了逐元素相加，分支输出的宽度必须与当前表示相同。不要把某个向量坐标直接解释成一个人能读懂的概念；这里的例子是在追踪数据怎样流动，不是在给神经元贴语义标签。
 
 ## 6.2 残差连接把“完整映射”拆成“输入加更新”
 
-如果目标变换与当前表示相近，网络只需让 $F(x)$ 学到两者的差异。例如输入为向量 $[2,-1]$ ，某子层给出的更新为 $[-0.2,0.3]$ ，相加后得到 $[1.8,-0.7]$ 。这个例子只展示加法关系；真实的 $F$ 通常是 attention 或 MLP，不是固定的增量表。
+用一个很小的数字例子看加法。某层收到 $[2,-1]$ ，分支算出更新 $[-0.2,0.3]$ ，下一步得到 $[1.8,-0.7]$ 。实际分支可能是注意力或 MLP，输出由输入、权重和上下文共同决定；这个例子只帮助我们看清“原表示保留，分支把变化加上来”。
 
-对不含归一化的残差映射 $y=x+F(x)$ ，局部导数可写成：
+把这一层写成 $y=x+F(x)$ 。其中 $x$ 是进入分支前的表示，$F(x)$ 是分支给出的更新。反向传播时，梯度可以沿着 $F$ 计算，也可以沿着直接从 $x$ 通向 $y$ 的路径传回去。用导数表示，这条直接路径对应恒等项：
 
 ~~~math
-\frac{\partial y}{\partial x}=I+J_F,
+\frac{\partial y}{\partial x}=I+J_F.
 ~~~
 
-其中 $I$ 是恒等映射的 Jacobian， $J_F$ 是分支 $F$ 的 Jacobian。反向传播时，梯度既会经过 $F$ ，也会经过恒等路径。因此残差连接给深层网络提供一条较短的信息和梯度路径。
+$I$ 表示输入到输出的直通部分，$J_F$ 表示分支本身对输入的变化有多敏感。ResNet 原论文用残差映射缓解深层网络难以拟合恒等变换的问题；Transformer 把残差连接用在注意力和 FFN 子层周围。[ResNet 原论文](https://arxiv.org/abs/1512.03385)、[Transformer 原论文](https://arxiv.org/abs/1706.03762)
 
-这不是稳定性保证。若多个分支的更新持续过大，主表示仍可能随深度放大；若训练过度抑制分支，模型也可能无法充分利用子层。残差连接要和归一化位置、初始化、学习率等一起理解。
+直通路径有帮助，但不能保证任意深网络都稳定。如果每一层写回的更新都过大，表示仍可能沿层数放大；如果训练让分支几乎不写入有用信息，模型也可能学不够。因此还要看归一化放在哪里、分支如何初始化、学习率和优化器怎样设置。
 
 ## 6.3 LayerNorm：对单个 token 的 hidden 维做归一化
 
-在标准 Transformer 中，LayerNorm（层归一化）对每个 token 的 hidden 维单独计算统计量。对一个维度为 $D$ 的向量 $x$ ，先求均值和方差：
+先继续看同一个 token。Transformer 的 LayerNorm 通常拿这个 token 当前的整个 hidden 向量做统计，不会把其他样本或其他 token 的向量混进来。若为了演示把向量缩成 $[1,3]$ ，它的均值是 $2$ ，减去均值后得到 $[-1,1]$ ；这两个值的总体方差是 $1$ ，所以暂且忽略很小的 $\epsilon$ ，标准化结果还是 $[-1,1]$ 。
+
+实际 hidden 向量维度通常远大于 2。LayerNorm 先对这些维度求均值和方差，再逐维标准化，最后乘上可学习的缩放参数并加上可学习的偏移参数：
 
 ~~~math
 \mu=\frac{1}{D}\sum_{i=1}^{D}x_i,\qquad
-\sigma^2=\frac{1}{D}\sum_{i=1}^{D}(x_i-\mu)^2.
+\sigma^2=\frac{1}{D}\sum_{i=1}^{D}(x_i-\mu)^2,
 ~~~
-
-再标准化并应用可学习的逐维缩放与偏移：
 
 ~~~math
-\mathrm{LN}(x)_i=
-\gamma_i\frac{x_i-\mu}{\sqrt{\sigma^2+\epsilon}}+\beta_i.
+\mathrm{LN}(x)_i=\gamma_i\frac{x_i-\mu}{\sqrt{\sigma^2+\epsilon}}+\beta_i.
 ~~~
 
-用 $x=[1,3]$ 看统计过程。忽略很小的 $\epsilon$ ，均值是 $2$ 、方差是 $1$ ，标准化结果是 $[-1,1]$ 。若 $\gamma=[1,1]$ 且 $\beta=[0,0]$ ，输出仍是 $[-1,1]$ ；训练后的 $\gamma$ 和 $\beta$ 可以改变输出，所以不能保证归一化后的最终向量均值恰为 $0$ 、方差恰为 $1$ 。
+如果 $\gamma=[1,1]$ 且 $\beta=[0,0]$ ，上面的玩具例子输出为 $[-1,1]$ 。但真实模型会学习 $\gamma$ 和 $\beta$ ，因此最终输出不保证均值仍恰为 $0$ 、方差仍恰为 $1$ 。这两个参数让模型能在稳定尺度的基础上，学回任务需要的幅度和偏移。
 
-归一化轴说明了它和 BatchNorm 的差异。标准 Transformer 的 LayerNorm 对每个 batch 中的每个 token 分别计算 hidden 维统计量，不把其他 token 或 batch 样本混入这次计算；BatchNorm 则依赖 batch 统计。[Layer Normalization 原论文](https://arxiv.org/abs/1607.06450)定义了按单个样本计算的归一化方式，[Stanford CS224N 讲义](https://cs224n.stanford.edu/readings/cs224n-self-attention-transformers-2023_draft.pdf)进一步明确了 Transformer 中 token 与 hidden 维的对应关系。
+面试时常见的追问是“LayerNorm 会不会依赖 batch size？”在标准 Transformer 用法里，它按每个 token 单独沿 hidden 维计算，因此不需要汇总一整个 batch 的统计量；这与训练和推理阶段依赖 batch 统计的 BatchNorm 不同。[Layer Normalization 原论文](https://arxiv.org/abs/1607.06450)
 
 ## 6.4 RMSNorm：控制向量尺度，但不减去均值
 
-RMSNorm（均方根归一化）使用向量的 root mean square（RMS）控制尺度：
+现在仍用 $[1,3]$ 对比 RMSNorm。它先算平方的平均值，再开平方：结果是 $\sqrt{5}\approx2.236$ 。把原向量除以这个尺度，得到约 $[0.447,1.342]$ 。RMSNorm 没有先减均值，所以输出的均值仍然不为零。
+
+公式只是在概括刚才做的步骤：
 
 ~~~math
 \mathrm{RMS}(x)=\sqrt{\frac{1}{D}\sum_{i=1}^{D}x_i^2+\epsilon},\qquad
 \mathrm{RMSNorm}(x)_i=\gamma_i\frac{x_i}{\mathrm{RMS}(x)}.
 ~~~
 
-标准形式不减去均值，通常也没有 LayerNorm 中的逐维偏移 $\beta_i$ 。对上一节的 $x=[1,3]$ ，令 $\gamma=[1,1]$ 并忽略 $\epsilon$ ，RMS 为 $\sqrt{5}$ ，输出约为 $[0.447,1.342]$ 。结果仍有非零均值，说明 RMSNorm 执行的是尺度归一化，不是均值中心化。
+常见 RMSNorm 实现有逐维可学习缩放，没有 LayerNorm 那种减均值步骤，通常也没有逐维偏移参数。它的核心取舍是少做一项中心化统计，同时保持对向量尺度的调节。[RMSNorm 原论文](https://arxiv.org/abs/1910.07467)在多个任务和模型上报告了与 LayerNorm 可比的效果及运行时间收益；这些结果来自论文所测的实现和任务，不能推出每种 GPU、张量形状或融合算子上都一定更快。LLaMA 论文采用 RMSNorm，是常见的公开案例。[LLaMA 论文](https://arxiv.org/abs/2302.13971)
 
-[RMSNorm 原论文](https://arxiv.org/abs/1910.07467)提出了“均值中心化可能不是 LayerNorm 成功所必需”的假设，并给出只按 RMS 缩放的形式。RMSNorm 的统计计算较简单，但具体运行速度还取决于算子融合、数据类型、张量形状和硬件，不能只凭公式断定某个实现一定更快。[LLaMA 论文](https://arxiv.org/abs/2302.13971)报告对子层输入做归一化并采用 RMSNorm；该模型案例见[第 54 章](./54-LLaMA现代开源LLM基线.md)。
+工程上比较两者时，应在目标硬件、目标 batch/序列长度和实际算子实现上测训练吞吐、推理延迟与数值稳定性。只看少算一次均值，不能代替端到端 benchmark。
 
 ## 6.5 Pre-LN 与 Post-LN：归一化在残差加法的哪一侧
 
-LayerNorm 或 RMSNorm 是“做什么变换”；Pre-LN 和 Post-LN 是“在子层与残差加法周围怎样摆放归一化”。先用单个子层 $F$ 表示 attention 或 FFN。Post-LN 把归一化放在残差加法之后：
+前两节回答“归一化做什么”；Pre-LN 和 Post-LN 回答“归一化放在残差加法的哪一边”。仍把注意力或 FFN 简写为一个分支 $F$ ：
+
+```text
+Post-LN：当前表示 → 分支 F → 与原表示相加 → Norm → 下一步
+Pre-LN ：当前表示 → Norm → 分支 F → 与原表示相加 → 下一步
+```
+
+Post-LN 在相加后归一化，Pre-LN 在分支读取输入前归一化。对应表达式如下；看公式时重点留意 Norm 和加法的先后顺序：
 
 ~~~math
-h_{\ell+1}=\mathrm{Norm}\bigl(h_\ell+F_\ell(h_\ell)\bigr).
+\text{Post-LN: }h_{\ell+1}=\mathrm{Norm}\bigl(h_\ell+F_\ell(h_\ell)\bigr),
 ~~~
-
-Pre-LN 把归一化放在子层输入处，残差加法后不再立即归一化：
 
 ~~~math
-h_{\ell+1}=h_\ell+F_\ell\bigl(\mathrm{Norm}(h_\ell)\bigr).
+\text{Pre-LN: }h_{\ell+1}=h_\ell+F_\ell\bigl(\mathrm{Norm}(h_\ell)\bigr).
 ~~~
 
-| 结构 | 子层接收什么 | 残差加法后 | 读者应注意 |
+| 结构 | 分支读到的输入 | 加法后的主路径 | 读图要点 |
 | --- | --- | --- | --- |
-| Post-LN | 当前表示 $h_\ell$ | 对加法结果做归一化 | 归一化也位于残差路径的输出处 |
-| Pre-LN | 归一化后的 $h_\ell$ | 保留加法后的表示 | 子层输入受控，恒等分支仍直接连到下一层 |
+| Post-LN | 未归一化的 $h_\ell$ | 加法结果紧接着经过 Norm | Norm 也处在残差块输出之后 |
+| Pre-LN | 归一化后的 $h_\ell$ | 保留原输入直通加法 | 分支输入受归一化，主路径不必穿过这个 Norm |
 
-原始 Transformer 在每个子层外先相加再做 LayerNorm，即 Post-LN。LLaMA 论文报告对子层输入做归一化，给出了 Pre-LN 风格结构的公开实例。Pre-LN 与 Post-LN 是不同 block 结构，不能把它们和 LayerNorm/RMSNorm 当作同一条架构轴。[Attention Is All You Need §3.1](https://arxiv.org/abs/1706.03762)、[Xiong 等人的结构图与定义](https://arxiv.org/abs/2002.04745)给出了对应形式。
+原始 Transformer 使用 Post-LN 风格；许多后续 decoder-only 模型采用 Pre-LN 风格或与之相关的变体。两者是子层结构的不同安排；LayerNorm 与 RMSNorm 则是归一化算子的不同选择，不能混成同一条比较轴。[Transformer 原论文第 3.1 节](https://arxiv.org/abs/1706.03762)、[Xiong 等人对两种位置的分析](https://arxiv.org/abs/2002.04745)
 
 ## 6.6 为什么 norm 放置会改变梯度路径和 warmup 证据
 
-把归一化函数记作 $N$ ，并暂时把它们看成可微函数。对 Pre-LN 映射 $h+F(N(h))$ ，局部 Jacobian 含有显式恒等项；对 Post-LN 映射 $N(h+F(h))$ ，归一化函数位于整个加法结果之后：
+把训练想成模型刚开始学着续写：如果一开始每次参数更新都很大，网络状态可能被连续几步推得很远。warmup 就是在训练最初一段时间从较小学习率逐渐升到计划中的学习率，让更新幅度循序增加。它是训练配方中的一个控制手段，不是修复坏数据、错误初始化或溢出的万能开关。
+
+Pre-LN 与 Post-LN 的差别会出现在反向路径上。Pre-LN 在加法处保留从输入直接通向输出的路径；Post-LN 的输出还要经过 Norm。把每一步视为局部变化后，它们的 Jacobian（局部导数）可写为：
 
 ~~~math
 J_{\mathrm{Pre}}=I+J_FJ_N,\qquad
 J_{\mathrm{Post}}=J_N(I+J_F).
 ~~~
 
-这里 $J_N$ 和 $J_F$ 分别是当前输入处的局部 Jacobian。这个比较说明了 Pre-LN 为什么保留较直接的残差梯度分量；它并不单独决定任意深度下的完整梯度大小，因为各层 Jacobian 会连乘，参数和输入也会变化。
+这个式子说明 Pre-LN 的单个子层局部导数里显式保留了 $I$ 。但深层网络会把很多层的导数连乘，单看这一项不能算出完整模型的梯度大小，也不能直接保证训练稳定。
 
-Xiong 等人用 mean-field 分析研究初始化时的梯度，并在 IWSLT14、WMT14 翻译和 BERT 预训练设置中比较两种结构。他们报告：在其分析条件下，Post-LN 输出附近的部分参数期望梯度较大；Pre-LN 的初始化梯度较平稳，并且论文中的 Pre-LN 实验可在不使用 warmup 时达到可比结果。这解释了 Post-LN 的 warmup 依赖为何可能更强，但证据绑定论文的初始化、任务、optimizer 和训练设置，不能推出所有现代 LLM 都可移除 warmup。[论文原文](https://arxiv.org/abs/2002.04745)。
+Xiong 等人研究了初始化时的梯度，并在 IWSLT14、WMT14 翻译和 BERT 预训练设置中比较 norm 位置。他们的分析和实验显示，在对应设置下，Post-LN 靠近输出的部分参数梯度较大，而 Pre-LN 初始化梯度较平稳；论文中的 Pre-LN 实验可以不使用 warmup 达到可比结果。这是“Pre-LN 在某些设置下更容易优化”的证据，不是“所有现代 LLM 都可以删掉 warmup”的通用结论。[论文原文](https://arxiv.org/abs/2002.04745)
 
-Warmup 是训练初期逐步提高学习率的策略。一种线性形式是：
+常见的线性 warmup 可以写成下面这样。先读文字：第 1 步从较小值起步，到设定步数 $T_{\mathrm{warmup}}$ 时升到目标学习率 $\eta_{\max}$ 。公式只是把这个坡度写清楚：
 
 ~~~math
 \eta_t=\eta_{\max}\frac{t}{T_{\mathrm{warmup}}},\qquad
-1\le t\le T_{\mathrm{warmup}},
+1\le t\le T_{\mathrm{warmup}}.
 ~~~
 
-其中 $\eta_{\max}$ 是 warmup 结束时的学习率， $T_{\mathrm{warmup}}$ 是 warmup 步数。较小的早期学习率会让参数更新从小到大，而不是一开始就使用峰值学习率；warmup 本身不修复错误的初始化、数据或优化器配置。
+是否保留 warmup，要结合目标模型、初始化、优化器、有效 batch、精度和数据规模来决定，并用短程训练观察 loss、梯度、跳过步数及验证集表现。
 
 ## 6.7 为什么只看梯度大小不足以解释训练稳定性
 
-训练不稳定不只有“梯度太大或太小”这一种解释。[Liu 等人的 Admin 研究](https://aclanthology.org/2020.emnlp-main.463/)认为，Post-LN 与 Pre-LN 的训练差异不能只归因于梯度不平衡：如果模型对 residual branch 依赖很强，小参数扰动就可能造成较大的模型输出变化；如果依赖过弱，模型又可能难以发挥子层作用。
+假设某次训练里 loss 突然跳高。你看到全局梯度范数也变大，这说明异常发生在梯度上，却还没说明根因：是某批数据异常、学习率过高、参数更新导致输出敏感，还是混合精度溢出？不同原因需要不同处理。
 
-Admin（Adaptive Model Initialization）通过初始化控制训练早期对 residual branch 的依赖，再让模型在训练后期逐渐释放能力。论文在英德、英法等机器翻译设置中报告了稳定性和性能结果，包括一个 72 层实验；这说明初始化和残差依赖值得一起检查，不是所有模型都应照搬同一初始化方案。
+Admin 研究进一步关注 residual branch 对参数扰动的敏感度。即使参数只改了一点，如果当前模型高度依赖某个分支，这一点变化也可能让模型输出明显改变；反过来，分支依赖太弱，又可能限制模型学到有用变化。Admin（Adaptive Model Initialization）调整训练初期分支的初始化，让模型先从较温和的依赖开始，再逐渐学出更强的分支作用。论文在机器翻译等特定模型和训练设置中展示了稳定性结果；实际采用时仍要对齐架构、深度和初始化配置，不能当成通用补丁。[原论文](https://aclanthology.org/2020.emnlp-main.463/)
+
+因此，排查时要把三类问题分开看：梯度是否异常、参数更新是否异常、同等大小的更新是否造成了过大的输出变化。梯度范数只能回答其中一部分。
 
 ## 6.8 Pre-LN 之后还有哪些稳定性设计
 
-Pre-LN 改善了若干设置下的初始化梯度路径，但研究者仍在处理层间梯度差异、极深网络更新幅度和 residual stream 的增长。下表中的方案针对不同问题，实验结论都应绑定来源条件。
+Pre-LN 并没有让深层训练的所有问题消失。后续方法分别调整层间梯度、极深网络的残差尺度或归一化摆放方式。面试里不必背方法名字清单，关键是能说清每个方法针对哪个现象、增加了什么改动、证据在哪些条件下成立。
 
-| 方法 | 改动重点 | 论文报告与适用边界 |
+| 方法 | 它主要调整什么 | 读结果时要核对什么 |
 | --- | --- | --- |
-| [NormFormer](https://arxiv.org/abs/2110.09456) | 针对 Pre-LN 的层间梯度幅度失配，加入 attention 后 LayerNorm、head-wise scaling 和 FFN 中间 LayerNorm | 在 125M—2.7B 的 causal/masked LM 设置中报告预训练和下游任务改善；额外操作会影响训练时间与内存，结果不是对所有模型的保证 |
-| [DeepNorm / DeepNet](https://arxiv.org/abs/2203.00555) | 缩放 Post-LN 残差连接，并配套缩放部分权重初始化 | 作者在多语机器翻译中展示了最多 1,000 层的模型；不能直接把该深度结论迁移到现代 decoder-only 预训练 |
-| [Peri-LN](https://proceedings.mlr.press/v267/kim25u.html) | 在子层输入和输出处都放置归一化；Kim 等人将这种已有做法归纳并命名为 Peri-LN | 2025 年论文报告 400M—3.2B 模型实验，每个模型训练 300 亿 token、使用 5 个随机种子；后续 [Kan 等人的稳定性分析](https://arxiv.org/abs/2510.09904)以离散时间最优控制研究 norm placement 与 residual-step scaling，并在 GPT-2、OpenWebText、H200 设置中实验。两篇论文的假设和实验范围分别适用 |
+| [NormFormer](https://arxiv.org/abs/2110.09456) | 针对 Pre-LN 训练中层间梯度幅度差异，加入额外归一化和 head-wise scaling | 论文报告了其 125M—2.7B 预训练设置中的改进；额外操作带来的实际耗时要在目标实现中测量 |
+| [DeepNorm / DeepNet](https://arxiv.org/abs/2203.00555) | 配套调整残差连接和部分参数初始化，目标是训练非常深的 Transformer | 作者报告了机器翻译模型扩展到极深层的结果；不能只复制一个缩放系数并假定其他架构也稳定 |
+| [Peri-LN](https://proceedings.mlr.press/v267/kim25u.html) | 在子层周围放置归一化，分析输入/输出归一化对状态方差和梯度的影响 | ICML 2025 论文在最多 3.2B 参数的模型中报告其特定设置下的结果；论文建议继续考虑，不等于所有模型已确定要替换 Pre-LN |
 
-Kim 等人 2025 年的论文将已有的子层外围归一化做法系统命名为 Peri-LN，并报告了其特定预训练设置中的方差、梯度和收敛结果。Kan 等人 2026 年更新的预印本是后续理论分析：在论文的最优控制建模条件下，Pre-LN 的隐藏状态可能无界增长，而 Peri-LN 呈受控增长；其 GPT-2 系列实验使用 OpenWebText，并在 H200 上运行。两项工作各自的实验和假设都不能推出所有模型都应改用某种 norm placement。总体上，稳定训练没有一个可脱离模型深度、初始化、optimizer、学习率、数据与精度的“最佳 norm”。
+[Kan 等人的 2026 预印本 v2](https://arxiv.org/abs/2510.09904v2)继续从前向隐藏状态和反向梯度两方面研究 norm 放置及残差步幅。他们提出的界和理论解释依赖论文给定的假设，数值实验也只是对应模型的实证。把这类工作用于工程决策时，应先确认你的问题是否与论文的模型和不稳定信号相同，再设计小规模对照训练；不要把“新方法”自动当成“新模型应该默认采用的方法”。
 
 ## 6.9 真实训练中怎样读稳定性信号
 
-若有真实训练 trace，可以沿几个不同层次观察：
+遇到训练异常时，先定位“从哪一步开始、哪条信号先变”，再改配置。可以按下面顺序排查：
 
-1. loss 是否突然上升、出现 NaN/Inf，问题从哪个 step 开始。
-2. 各层 residual stream、子层输出和 activation 的尺度怎样随层数与训练步变化。
-3. 梯度范数、参数更新范数与学习率曲线是否在异常 step 同时变化。
-4. optimizer 状态、数据 outlier、混合精度溢出和分布式同步是否提供了其他解释。
+1. **定位异常步**：记录 loss、step、数据来源和当前学习率，确认是缓慢变差还是某一步突然跳变。
+2. **检查优化状态**：比较全局梯度范数、参数更新范数、学习率和梯度裁剪结果。大梯度不一定等于同等比例的大参数更新，优化器状态会影响更新。
+3. **查看深度方向**：若能加层级监控，比较不同层的 residual stream、attention/FFN 分支输出以及梯度范数。异常集中在少数层时，先定位这些层和对应分支。
+4. **核对数值与数据**：检查 NaN/Inf、混合精度溢出、被跳过的优化步、异常长样本和分布式同步日志。找到相关性后，再用固定种子或小规模复现实验区分原因。
 
-令 $u_\ell$ 表示当前 block 配置实际产生的 residual-branch 输出；在 Pre-LN 中，它是 $F_\ell(\mathrm{Norm}(h_\ell))$ ，在 Post-LN 中，它是 $F_\ell(h_\ell)$ 。分支输出相对输入流的范数比可以写成 $r_\ell=\lVert u_\ell\rVert_2/(\lVert h_\ell\rVert_2+\epsilon)$ ，用于查看各层的分支输出尺度。它不等于参数更新与参数本身的比例，也没有适用于所有模型的固定通过阈值。单独一个比值或一次 loss spike 都不能判定根因；比较前还要固定模型版本、训练阶段、数据、精度、optimizer 和学习率 schedule。
+Megatron Core 0.20.1 的训练遥测接口列出了 loss、learning rate、global grad norm 和 skipped iterations 等指标；这些字段说明一种工程实现能记录什么，不代表其他框架使用相同名称。[Megatron Core 指标接口](https://docs.nvidia.com/megatron-core/developer-guide/0.20.1/apidocs/core/core.telemetry.training_metrics.html)
+
+如果想观察某层分支对残差流的相对贡献，可以记录 $r_\ell=\lVert u_\ell\rVert_2/(\lVert h_\ell\rVert_2+\epsilon)$ ，其中 $h_\ell$ 是加法前主路径，$u_\ell$ 是该层真正加回去的分支输出。这个比值要对同一模型、相近训练阶段和固定定义做比较；它不是官方通用阈值，也不能单独诊断根因。要说清测量值从哪个张量取、覆盖哪些 token/batch，以及是否做了并行分片归约。
 
 ## 6.10 常见误区
 
-- **“Residual 会自动让任意深网络稳定。”** 它提供恒等路径，但多个分支连续写入仍可能累积过大；初始化和残差缩放会改变这一过程。
-- **“LayerNorm 和 RMSNorm 都把输出变成均值零、方差一。”** LayerNorm 之后还有可学习 affine 参数；RMSNorm 根本不减去均值。
-- **“Pre-LN 就不需要 warmup。”** Xiong 等人的结果针对指定初始化、任务与训练设置；现代模型的 warmup 决策还依赖 optimizer、batch、精度和数据。
-- **“梯度不平衡就是唯一的不稳定原因。”** Admin 和后续方法还研究 residual branch 对参数扰动的敏感度、层间梯度差异、深度方向的状态增长与更新尺度。
-- **“某论文的深度或质量结果能直接移植。”** 先核对架构、任务、初始化、训练数据和测量条件；不同论文回答的问题不完全相同。
+- **“Residual 会自动让任意深网络稳定。”** 它提供一条较短的直通路径，但分支更新仍可能逐层累积。
+- **“LayerNorm 和 RMSNorm 都会让输出均值为零、方差为一。”** LayerNorm 之后还有可学习参数；RMSNorm 不减均值。
+- **“Pre-LN 就可以删掉 warmup。”** 有论文在特定初始化、任务和训练配方下得到这个结果；你的模型是否适用，要用自己的训练证据判断。
+- **“梯度范数正常，训练就稳定。”** 参数更新可能受优化器状态影响；模型输出也可能对小参数扰动很敏感。
+- **“论文里的深度或指标可以直接复制到线上模型。”** 先核对结构、初始化、数据、精度和测量口径，再决定是否做对照实验。
 
 ## 6.11 自测与本章小结
 
-1. 用自己的话说明 $x+F(x)$ 如何保留输入，并写出它的局部 Jacobian 中哪一项对应恒等路径。
-2. 对 $x=[1,3]$ 手算 LayerNorm 和 RMSNorm 的结果，指出哪个步骤会减均值。
-3. 写出 Post-LN 和 Pre-LN 方程，并说明为什么 Pre-LN 的局部 Jacobian 含显式恒等项。
-4. 说明 Xiong 等人的 warmup 结果覆盖什么任务、初始化与证据边界；解释为什么不能据此判断所有现代训练配方都无需 warmup。
-5. 比较 Admin、NormFormer、DeepNorm 与 Peri-LN 分别修改了什么，并为每种方案指出一个实验边界。
+请用一段不超过两分钟的回答向面试官解释：
 
-本章的主线是：Residual 保留输入主路径，LayerNorm 与 RMSNorm 以不同方式调整每个 token 的特征尺度；Pre-LN 与 Post-LN 改变归一化在残差路径中的位置，从而影响局部梯度路径和训练初期行为。Admin、NormFormer、DeepNorm 与 Peri-LN 说明稳定性还会受到初始化、残差分支依赖、层间差异和深度影响。读论文结论时，应把这些架构选择与任务和训练设置一起核对。
+1. 一个 token 的 hidden 表示怎样经过注意力、残差相加、FFN，再进入下一层？残差支路和主路径分别承担什么工作？
+2. 用 $[1,3]$ 说明 LayerNorm 与 RMSNorm 的差别；两者分别统计什么、是否减去均值？
+3. 画出 Pre-LN 和 Post-LN 的数据顺序，解释为什么两者不能和 LayerNorm/RMSNorm 混为一谈。
+4. 如果训练在第 12,000 步 loss 突然变成 NaN，你会先看哪些日志？怎样区分学习率/梯度问题、精度溢出、坏数据和某层异常？
+5. 选 Admin、NormFormer、DeepNorm 或 Peri-LN 中的一种，解释它针对什么现象、改了什么、你的项目采用前还需要哪些验证。
 
-下一章转向位置编码：Self-Attention 怎样获得 token 顺序与相对位置的信息，见[第 7 章](./07-position-encoding总览-sinusoidal-learned-relative-rope-alibi.md)。
+回答时依次讲“结构怎么走—哪里可能失稳—看什么证据—用什么对照实验验证”。这一顺序比只背 Pre-LN 的公式或论文结论更能体现工程判断。
+
+下一章继续沿同一条表示路径往下看：模型怎样给 token 顺序编码，以及位置表示如何影响长上下文，见[第 7 章](./07-position-encoding总览-sinusoidal-learned-relative-rope-alibi.md)。

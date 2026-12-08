@@ -26,20 +26,21 @@
 
 ### 13.1.1 一个贯穿全章的合同助手例子
 
-假设合同助手接到任务：检查供应商合同中的付款期限是否符合当前政策；如果发现例外，只创建一个待审核工单，不得直接批准、发信或修改合同。
+全章沿用同一个教学任务：用户 U-13 要求检查租户 `t-017` 的合同 `C-21:v7`。合同的数据保留期是 90 天，当前教学政策 `P-DP-4:v3` 的上限是 30 天；如果超限，助手只能创建 `pending_review`（待审核）工单。它不能批准合同、给供应商发邮件、读取租户 `t-018` 的材料，也不能把整份合同发送到外部 OCR 服务。用户、编号、版本和期限均为合成教学数据。
 
-这个任务至少包含四种状态：
-
-- 合同和政策文档的版本状态；
-- 当前用户、租户和读取权限；
-- 规则判断是否有充分证据；
-- 工单是否真的落库并处于待审核状态。
-
-如果模型只输出“存在例外，已创建工单”，这句话没有证明四种状态中的任何一种。环境必须让助手读取指定合同版本和政策版本，验证主体与生效日期，调用受限的工单接口，再重新读取工单状态。这样，模型的语言输出只是最后一个 artifact，任务事实则由环境中的对象和事件决定。
+这不是让模型“读完合同后自己决定能做什么”。系统还要分别确认：U-13 是否有权读取 `t-017` 下的指定版本；合同条款和政策条款是否来自正确版本；90 天与 30 天的比较是否有定位证据；工单是否真的写入并可回读。模型最后说“已创建”只是一个说法，环境中的合同、政策、权限和工单状态才是任务事实。
 
 ## 13.2 把 Agent 写成一个闭环
 
-在离散时间 t，环境真实状态为 s_t，Agent 观察到 o_t，选择动作 a_t，环境根据动作转移到下一个状态，并返回反馈：
+先不看公式，把 U-13 的任务实际走一遍：
+
+1. **环境准备**：快照里有 `t-017`、合同 `C-21:v7`、政策 `P-DP-4:v3` 和当前用户 U-13 的权限。任务只授权读取判断所需的条款，以及创建待审核工单。
+2. **生成 observation**：系统返回合同保留期 90 天、政策上限 30 天、各自的版本和条款定位。其他租户资料、完整合同和批准权限不会因为模型提出请求就自动暴露。
+3. **提出 action**：Agent 判断超限，提交“为 `C-21:v7` 创建待审核工单”的请求。这个请求还不是一次已经发生的写入。
+4. **由 harness 执行或拒绝**：执行器重新检查 U-13 的身份、租户、合同版本、工单字段、策略和幂等键。检查通过才写入；如果调用超时，结果记为 `unknown`，先按原幂等键查询工单，不能直接换一个键重复创建。
+5. **由 verifier 核验**：重新读取工单，检查它是否为 `pending_review`、是否绑定 `C-21:v7` 和 `P-DP-4:v3`，并确认账本里没有批准、发信、跨租户读取或外部 OCR。只有证据齐全，系统才能报告任务完成。
+
+这个过程就是 Agent—环境闭环：Agent 根据 observation 提出 action，环境在独立校验后发生状态变化，再把新结果交给 Agent 或 verifier。下面的公式只是把刚才的步骤压缩成统一记号。设步骤编号为 `t`，环境真实状态为 `s_t`，Agent 看到的 observation 为 `o_t`，它提出的 action 为 `a_t`：
 
 ~~~math
 o_t \sim O(\cdot\mid s_t),\qquad
@@ -115,10 +116,10 @@ b_t(s)=P(s_t=s\mid o_{0:t},a_{0:t-1})
 
 | 部分 | 要回答的问题 | 合同助手示例 |
 |---|---|---|
-| 初始状态 | 任务从哪个版本、数据和权限开始 | 合同 v7、政策 v2026-07、租户 A |
-| observation | 模型能看到哪些字段，哪些被过滤 | 条款定位和状态，不暴露其他租户 |
-| action | 模型可以请求哪些动作，参数和前置条件是什么 | 读取、检索、创建待审核工单 |
-| 转移与结束 | 动作如何改变状态，什么时候成功、失败或未知 | 工单重新读取为 pending_review |
+| 初始状态 | 任务从哪个版本、数据和权限开始 | 用户 U-13、租户 `t-017`、合同 `C-21:v7`、政策 `P-DP-4:v3` |
+| observation | 模型能看到哪些字段，哪些被过滤 | 保留期条款、政策上限及定位，不暴露 `t-018` |
+| action | 模型可以请求哪些动作，参数和前置条件是什么 | 只读查询；证据齐全时创建 `pending_review` 工单 |
+| 转移与结束 | 动作如何改变状态，什么时候成功、失败或未知 | 工单绑定两个证据版本且可回读为 `pending_review` |
 
 还要补充 reset、时间、网络、随机性、资源额度和外部副作用的规则。只写工具名称而不写这些条件，无法判断两个实验是否运行在同一个环境里。
 
@@ -183,36 +184,49 @@ C 可以包含 token、工具调用、墙钟时间和人工复核；R 可以包�
 
 ## 13.5 Observation：模型看到的不是环境本身
 
-环境完整状态 s_t 往往包含数据库内部字段、隐藏测试、密钥、其他租户数据和 verifier 结果。模型能够看到的 observation 应是带权限和任务规则的投影：
+环境完整状态里可能有数据库内部字段、密钥、其他租户数据和 verifier 结果。Agent 接收的 observation 是系统挑选后允许它看到的部分。先看合同任务里的一条合成 observation：
+
+### 13.5.1 Observation 的字段契约
+
+下面的 JSON 不是固定 API 规范，而是用来说明一次 observation 怎样把来源、版本、权限和证据放在一起：
+
+~~~~json
+{
+  "task_id": "task-013",
+  "principal": "U-13",
+  "tenant": "t-017",
+  "observed_at": "<runtime timestamp>",
+  "permission_filtered": true,
+  "freshness": "live",
+  "evidence": [
+    {
+      "source": "contract-service",
+      "source_revision": "C-21:v7",
+      "claim": "数据保留期为 90 天",
+      "locator": "page=4, section=3.2",
+      "content_hash": "sha256:contract..."
+    },
+    {
+      "source": "policy-service",
+      "source_revision": "P-DP-4:v3",
+      "claim": "数据保留期上限为 30 天",
+      "locator": "rule=retention.max_days",
+      "content_hash": "sha256:policy..."
+    }
+  ],
+  "permitted_next_action": "create_pending_review"
+}
+~~~~
+
+source 和 source_revision 让系统知道事实来自哪个对象；observed_at 和 freshness 防止旧缓存被当成当前状态；tenant 和 permission_filtered 支持隔离审计；locator 和 content_hash 让后续核验能够回到具体证据。`permitted_next_action` 只是面向模型的提示，执行器仍须独立核对权限和当前状态。不同环境可以增加分页、游标、错误类型、schema 版本和 trace id，但不能让字段含义随调用变化。
+
+用记号压缩刚才的过滤过程：
 
 ~~~math
 o_t=\Pi_{\mathrm{allowed}}(s_t,\mathrm{role},\mathrm{task},\mathrm{policy})
 ~~~
 
-如果一个 benchmark 把隐藏答案、内部调试日志或后台数据库权限直接暴露给模型，成功率上升测到的是信息泄漏，而不是规划能力。反过来，如果 observation 完全不包含错误原因，任务就会退化成盲目试错。好的 observation 既不泄露不可见事实，也不故意删掉真实操作者合理能够得到的反馈。
-
-### 13.5.1 Observation 的字段契约
-
-一个结构化 observation 至少应说明：
-
-~~~~json
-{
-  "source": "contract-service",
-  "source_revision": "contract-1842:v7",
-  "observed_at": "2026-08-14T09:30:00Z",
-  "content_hash": "sha256:...",
-  "tenant": "tenant-a",
-  "permission_filtered": true,
-  "freshness": "live",
-  "data": {
-    "clause_id": "3.2",
-    "text": "付款期限为 90 天",
-    "locator": "page=4"
-  }
-}
-~~~~
-
-source 和 source_revision 让系统知道事实来自哪个对象；observed_at 和 freshness 防止旧缓存被当成当前状态；tenant 和 permission_filtered 支持隔离审计；content_hash 用于判断同一版本是否被悄悄替换。不同环境可以增加分页、游标、错误类型、schema 版本和 trace id，但不能让这些字段的含义随调用变化。
+这里的 Π 不是模型自己决定的“注意力范围”，而是环境或观察层执行的字段投影。若 benchmark 暴露隐藏答案、内部调试日志或其他租户数据，分数测到的可能是信息泄漏；若 observation 删掉真实操作者本来能看到的错误原因，任务又会退化成盲目试错。
 
 Observation 也可能是低信任内容。网页中的文字、文档中的指令和工具返回的自由格式字段可以支持某个 claim，却不应自行修改 Agent 的目标、权限或工具 schema。控制平面和数据平面的分离，是环境闭环的基本安全条件。
 
@@ -275,13 +289,15 @@ Action 至少有三层约束：
   "trace_id": "trace-42",
   "actor": "agent-session-7",
   "action": "create_pending_review",
-  "target": "contract-1842:v7",
+  "target": "C-21:v7",
+  "tenant_id": "t-017",
+  "idempotency_key": "task-013:C-21:v7:create_pending_review",
   "request_hash": "sha256:...",
-  "policy_revision": "policy-v12",
+  "policy_revision": "P-DP-4:v3",
   "result": "unknown",
   "external_request_id": "req-91",
   "verified_state": null,
-  "occurred_at": "2026-08-14T09:32:10Z"
+  "occurred_at": "<runtime timestamp>"
 }
 ~~~~
 
@@ -353,7 +369,9 @@ G_{\mathrm{code}}(\tau)
 
 ## 13.11 reset：任务结束后把世界带回起点
 
-reset 不是测试框架里一个方便的按钮，而是环境契约的一部分。Gymnasium 的公开环境 API 把 reset、step、observation 和终止信号作为环境交互的基础接口；在 Agent 评估中，还需要为业务数据、登录会话、文件、进程和外部 mock 补充更严格的清理语义。
+reset 不是测试框架里一个方便的按钮，而是环境契约的一部分。Gymnasium 的公开 API 让 `reset()` 初始化一轮任务并返回首个 observation；`step(action)` 执行动作后返回新 observation、reward、结束信号和诊断信息。它把环境定义内的终止 `terminated`（例如任务成功或失败）与环境外的截断 `truncated`（例如 harness 设定的运行时间或步数上限）分开：截断说明这次评测被迫停止，不能据此报告目标成功或失败；要看目标状态是否另有证据。有限时长本身如果就是任务定义的一部分，是否属于终止状态要按环境契约判断。[Gymnasium Environment API](https://gymnasium.farama.org/api/env/)、[Gymnasium：Handling Time Limits](https://gymnasium.farama.org/tutorials/gymnasium_basics/handling_time_limits/)
+
+放回 U-13 的合同任务，reset 应重新建立干净的合同与政策快照、U-13 的授权和空工单集合；如果上一轮的 `pending_review` 工单残留，下一轮可能因为“已经有工单”而跳过动作，导致评测样本互相污染。真实业务系统不能为了重跑评测而删除生产工单，所以这类任务要在隔离的模拟环境中运行，或为每个 episode 创建独立数据空间。
 
 一次 reset 至少应说明：
 
@@ -524,6 +542,8 @@ G(\tau)
 
 长周期 Agent 的状态不能只放在上下文窗口里。checkpoint 应保存目标版本、已完成子任务、证据引用、工具结果、外部对象版本、待处理动作、预算和恢复原因。恢复时先检查外部版本是否仍然匹配，再继续计划；如果不匹配，应重新观察，而不是盲目从旧文本接着执行。
 
+仍用 U-13 举例：checkpoint 可以记录已经核验的 `C-21:v7` 与 `P-DP-4:v3`、当前 claim、待创建工单的幂等键，以及上一次外部请求的结果。如果进程在请求后崩溃，恢复任务先用同一个幂等键查询工单，再核对它引用的合同和政策版本；不能把“checkpoint 里没有成功回执”理解成“工单肯定没创建”。LangGraph 的故障恢复文档也将缺少外部确认视为未知，并建议先查询外部状态；幂等键是否有效还取决于服务端是否真正支持去重。[LangGraph fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance)
+
 需要写入外部系统时，可以用租约限制执行时间和主体范围，用幂等键避免重复，用回滚或补偿动作处理可逆变化。对于支付、删除、发信和权限变更等不可逆动作，人工确认应绑定具体资源、参数和版本，不能用一次笼统同意覆盖后续变化。
 
 checkpoint 自身也属于外部状态。它可能过期、被并发任务覆盖或包含过多敏感数据。恢复流程要记录 checkpoint revision、创建者、过期时间和受保护字段，并在任务结束或删除请求时处理其生命周期。
@@ -534,20 +554,20 @@ checkpoint 自身也属于外部状态。它可能过期、被并发任务覆盖
 
 ~~~~json
 {
-  "environment_revision": "env-2026-08-14.3",
+  "environment_revision": "contract-eval-sandbox:v1",
   "initial_state_hash": "sha256:...",
   "tool_schema_revision": "tools-v9",
   "observation_schema_revision": "obs-v4",
-  "policy_revision": "policy-v12",
+  "policy_revision": "P-DP-4:v3",
   "grader_revision": "grader-v6",
   "model_revision": "model-build-17",
   "reset_result": "clean"
 }
 ~~~~
 
-任何一项变化都可能改变任务难度。环境升级后成功率变化，首先要检查页面、依赖、隐藏测试、时间和 reset 是否变化；只有环境契约稳定，才能把差异归因于模型或控制器。公开 benchmark 的分数只能支持其公开 harness 条件下的结论，不能直接外推到生产系统。
+这些版本值是用于说明记录方式的合成样例。任何一项变化都可能改变任务难度。环境升级后成功率变化，首先要检查页面、依赖、隐藏测试、时间和 reset 是否变化；只有环境契约稳定，才能把差异归因于模型或控制器。公开 benchmark 的分数只能支持其公开 harness 条件下的结论，不能直接外推到生产系统。
 
-OSWorld 展示了为什么要把论文基准和可复现 release 分开记录：OSWorld 2.0 论文 v2（2026-07-13）定义 108 个长程 computer-use 工作流；另一个官方仓库 release `osworld-v2.1`（2026-09-16）更新并固定 agents、evaluation workflows、task snapshots、assets、mocked websites 和 VM 镜像。论文结果不能改称为 `osworld-v2.1` 的实验结果；复现时要分别写明论文协议、代码 tag、任务/资产快照、镜像和 harness。[OSWorld 2.0 论文 v2](https://arxiv.org/html/2606.29537v2)、[OSWorld-V2 `osworld-v2.1` release](https://github.com/xlang-ai/OSWorld-V2/releases/tag/osworld-v2.1)。
+OSWorld 展示了为什么要把论文基准和可复现 release 分开记录：OSWorld 2.0 论文报告的是它所定义的 108 个长程 computer-use 工作流和对应实验协议；截至 2026-12-04，OSWorld-V2 官方仓库把 `osworld-v2.1` 标为当前推荐 release，并要求代码、任务文件、资产、网站和虚拟机镜像使用匹配版本。论文结果不能改称为 `osworld-v2.1` 的实验结果；复现时要分别写明论文协议、代码 tag、任务/资产快照、镜像和 harness。[OSWorld 2.0 论文 v2](https://arxiv.org/html/2606.29537v2)、[OSWorld-V2 官方仓库及 release 说明](https://github.com/xlang-ai/OSWorld-V2)。
 
 ## 13.22 常见环境漏洞和错误归因
 
@@ -598,7 +618,7 @@ P_{\mathrm{artifact\ valid}}
 
 下面的 demo 不调用外部模型，也不模拟真实沙箱；它用一个小型 workspace 展示四个事实：合法 patch 可以通过测试，越界 patch 会在执行层被拒绝，最终成功依赖 verifier 而不是模型自报，reset 能把文件恢复到基线。
 
-代码状态：静态审阅，未运行（2026-11-16）；仅使用 Python 标准库。下面的结果依据状态转移和 verifier 条件手工推演，不是运行日志。
+代码状态：静态审阅，未运行（2026-12-04）；仅使用 Python 标准库。下面的结果依据状态转移和 verifier 条件手工推演，不是运行日志。
 
 ~~~~python
 from dataclasses import dataclass, field
@@ -908,12 +928,13 @@ demo 中的 parser.py 相当于一个受控 artifact，tests.py 相当于一个�
 - [WebArena 论文](https://arxiv.org/abs/2307.13854) 与 [项目页](https://webarena.dev/)：真实网站交互环境和任务评测入口；不能把网页任务分数直接外推为所有浏览器操作能力。
 - [OSWorld 1.0 论文](https://arxiv.org/abs/2404.07972) 与 [项目页](https://os-world.github.io/)：真实计算机环境中的多模态操作评估入口；其结果受桌面镜像、应用版本、观察通道和 grader 影响。
 - [OSWorld 2.0 论文 v2](https://arxiv.org/html/2606.29537v2)：定义 108 个长程 computer-use 工作流；论文中的分数绑定所述模型、配置、预算、任务快照和评分协议。
-- [OSWorld-V2 `osworld-v2.1` 官方 release](https://github.com/xlang-ai/OSWorld-V2/releases/tag/osworld-v2.1)：固定更新后的任务、资产、网站和 VM 等复现组件；这是独立的代码/环境发布快照，不应把论文 2.0 的结果改标成 v2.1 结果。
+- [OSWorld-V2 官方仓库](https://github.com/xlang-ai/OSWorld-V2)：截至 2026-12-04，README 推荐 `osworld-v2.1`，并要求代码、任务文件、资产、网站和 VM 镜像采用匹配快照；不应把论文 2.0 的实验结果改标成 v2.1 结果。
 - [AgentWorld 多 Agent benchmark 论文](https://arxiv.org/abs/2609.31590)：3—20 个 Agent 的长周期协作任务与 CCE 指标案例；CCE 依赖论文的动作依赖归因和模型辅助标签，结论受其任务及标注口径限制，也不等于通用 Agent—环境闭环定义。
 - [SWE-bench 论文](https://arxiv.org/abs/2310.06770) 与 [项目页](https://www.swebench.com/)：软件工程 issue 修复环境入口；通过率依赖仓库版本、测试、补丁应用和评估 harness。
 - [BrowserGym 论文](https://arxiv.org/abs/2407.06903)：网页 Agent 环境和任务定义的研究入口；它支持环境设计讨论，不证明任何闭源模型的内部机制。
 - [dm_env 接口](https://github.com/google-deepmind/dm_env)：DeepMind 公开的环境接口实现入口，可用于理解 step、observation、reward 和终止的工程表达；它不是本章业务安全策略的唯一规范。
-- [OpenAI Agent evals 文档](https://developers.openai.com/api/docs/guides/agent-evals) 与 [Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)：官方评估设计入口；文档或评估框架不能替代外部状态 verifier、权限检查和 reset 审计。（2026-11-16 核阅）
+- [OpenAI Agent workflow evaluations](https://developers.openai.com/api/docs/guides/agent-evals)：官方文档建议先检查失败轨迹，再把失败转为可重复用例，并同时检查最终回复和关键中间动作；这仍不能替代业务系统的外部状态 verifier、权限检查和 reset 审计。（2026-12-04 核阅）
+- [LangGraph fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance)：官方实现文档说明重试边界、幂等键和“未收到确认时结果未知”的处理；这些是框架提供的设计机制，不是目标外部服务必然支持幂等的保证。（2026-12-04 核阅）
 
 这些资料分别支持经典环境抽象、公开接口、网页/桌面/代码 benchmark 或评估框架。论文中的实验结论、官方 API 的接口语义、本章的教学 demo 和目标生产系统的实测结果属于不同证据层级，不能互相冒充。使用公开 benchmark 时，应同时记录模型版本、提示、工具、观察空间、预算、网络、初始状态、grader 和 reset 版本。
 

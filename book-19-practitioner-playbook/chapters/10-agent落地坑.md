@@ -89,15 +89,17 @@ stop：completed、failed、blocked、need_input、need_confirmation、budget_ex
 
 这条轨迹里，模型说“已提交”不会把后台草稿变成已提交。状态机必须用工具结果、持久状态和业务验收共同决定下一步。
 
-把第 `i` 个任务记成：
+把执行过程写成一条工程师能直接核对的事件记录。例如报销提交失败后，最小记录可以是：
 
-```math
-\tau_i=(g_i,P_i,A_i,O_i,S_i,H_i,B_i,Y_i,T_i)
+```text
+task_id=E-81
+step=3, action=submit_expense, target=D-9
+tool_status=failed, error_code=POLICY_WINDOW_CLOSED
+external_state=DRAFT, persisted_task_state=failed
+next_action=stop_and_report
 ```
 
-其中 `g_i` 是目标，`P_i` 是计划，`A_i` 是动作序列，`O_i` 是工具返回的观察结果，`S_i` 是持久状态，`H_i` 是权限和确认检查，`B_i` 是预算消耗，`Y_i` 是业务后端状态，`T_i` 是执行轨迹。
-
-每次循环都要把动作前后的状态连起来：发出什么动作、后端返回什么、哪些字段持久化、下一步据此怎样变化。只把所有文本拼进上下文，无法可靠处理长任务、重试、并发、取消和恢复。检查点（checkpoint）用于在进程中断后恢复已确认的任务状态；更完整的运行时（runtime）、检查点和回放实现见[第二十册第十七章](../../book-20-agent-harness-runtime/chapters/17-long-running-agent与checkpoint.md)。
+每个动作都要把“发出什么、后端怎样回、持久状态怎样改、下一步为何继续或停止”连起来。服务重启后，恢复逻辑读取最后一条确认过的状态和外部 ID，不让模型从聊天文字猜执行到了哪步。检查点（checkpoint）用于进程中断后的恢复；更完整的运行时（runtime）、检查点和回放实现见[第二十册第十七章](../../book-20-agent-harness-runtime/chapters/17-long-running-agent与checkpoint.md)。
 
 ### 10.3.1 状态至少要保存什么
 
@@ -139,7 +141,7 @@ stop：completed、failed、blocked、need_input、need_confirmation、budget_ex
 
 ### 10.4.1 计划可执行性不是集合包含那么简单
 
-如果计划动作序列为 `P_i=(p_1,...,p_n)`，可用动作集合为 `T_i`，至少需要 `p_j in T_i` 对所有 `j` 成立；但这还不够。还要检查依赖图、参数来源、权限和资源预算。重复调用同一工具可能是合法重试，也可能是循环，需要由状态和预算判断。
+回到销售例子：计划里 `query_sales` 和分析步骤可执行，`find_owner` 没有对应工具，`send_email` 也未授权。即使计划里的每个名称都能找到，仍要核对前一步结果是否可供后一步使用、参数从哪里来、当前用户是否有权执行，以及预算是否足够。重复调用可以是有依据的重试，也可能是循环，要结合上一次结果和预算判断。
 
 计划评估应保留第一处不可执行原因：`unknown_tool`、`missing_input`、`dependency_order`、`permission`、`budget` 或 `no_failure_path`。只输出一个 0/1，无法指导修复。
 
@@ -375,11 +377,11 @@ Agent 读取网页、邮件、工单、代码、RAG 文档和工具返回值时�
 预算、重试、延迟、成本、确认和最终业务状态
 ```
 
-例如订单更新被拒时，trace 可记录脱敏后的主体/资源 ID、动作名、参数版本或摘要、授权决策、阻断原因、执行状态和关联 ID；通常无需把完整地址、访问令牌或整封邮件复制到运维日志。设置保留期限、访问控制和导出审计，并核对采集默认值。OpenTelemetry 当前处于开发状态的 GenAI 语义约定把指令、输入、输出及工具参数/结果内容设为显式选择采集；当前 OpenAI Agents SDK 文档则写明其 `trace_include_sensitive_data` 默认开启，并提醒单独注册的脱敏处理器失败时，其他 exporter 仍可能收到原始数据。后者只适用于该 SDK 的当前公开实现，具体部署要按固定版本复核。更完整的实现审计见[第二十册第九章](../../book-20-agent-harness-runtime/chapters/09-trace日志回放与可观测性.md)和[第二十二册第14章：工具调用追踪与审计](../../book-22-tool-protocol-ecosystem/chapters/14-工具调用追踪与审计.md)。[OpenTelemetry 内容采集约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md)；[OpenAI Agents SDK tracing](https://openai.github.io/openai-agents-python/tracing/)
+例如订单更新被拒时，trace 可记录脱敏后的主体/资源 ID、动作名、参数版本或摘要、授权决策、阻断原因、执行状态和关联 ID；通常无需把完整地址、访问令牌或整封邮件复制到运维日志。设置保留期限、访问控制和导出审计，并核对采集默认值。OpenTelemetry 当前处于开发状态的 GenAI 语义约定把指令、输入、输出及工具参数/结果内容设为显式选择采集；当前 OpenAI Agents SDK 文档则写明其 `trace_include_sensitive_data` 默认开启，并提醒单独注册的脱敏处理器失败时，其他 exporter 仍可能收到原始数据。若业务要求“脱敏失败就不能导出”，应把脱敏和发送放在同一个应用自有 exporter 中，脱敏失败时丢弃该批数据；只加一个脱敏处理器并不构成 fail-closed。后者只适用于该 SDK 的当前公开实现，具体部署要按固定版本复核。更完整的实现审计见[第二十册第九章](../../book-20-agent-harness-runtime/chapters/09-trace日志回放与可观测性.md)和[第二十二册第14章：工具调用追踪与审计](../../book-22-tool-protocol-ecosystem/chapters/14-工具调用追踪与审计.md)。[OpenTelemetry 内容采集约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-spans.md)；[OpenAI Agents SDK tracing](https://openai.github.io/openai-agents-python/tracing/)
 
 ## 10.14 Agent 评估分层
 
-评估从一条能解释的轨迹开始：先保存任务、模型/工具/策略版本和状态快照，标出第一处分歧；把“好结果”写成明确验收条件后，再将同一批任务固定成回归集，比较修复前后的任务结果与过程事件。OpenAI 当前 Agent 评估指南也把单次 trace 用于定位工作流问题、把固定 dataset/eval run 用于可重复比较；这是一种工具流程建议，不替项目定义正确分母或安全标准。[Evaluate agent workflows](https://developers.openai.com/api/docs/guides/agent-evals)；Agent 专题的评测方法见[第十七册第十章](../../book-17-agent-tool-use/chapters/10-agent评估.md)。
+评估从一条能解释的轨迹开始：先保存任务、模型/工具/策略版本和状态快照，检查工具选择、参数、确认和状态变化，标出行为第一次偏离预期的位置；再把代表性输入和已观察到的失败固定成回归集，对最终回答和关键中间动作分别设检查，修复前后用同一批样本复跑。OpenAI 当前 Agent 评估指南也给出这条排查与复测路径；它不替项目定义正确分母或安全标准。[Evaluate agent workflows](https://developers.openai.com/api/docs/guides/agent-evals)；Agent 专题的评测方法见[第十七册第十章](../../book-17-agent-tool-use/chapters/10-agent评估.md)。
 
 ### 10.14.1 任务层
 
@@ -424,6 +426,8 @@ Agent 读取网页、邮件、工单、代码、RAG 文档和工具返回值时�
 
 ### 10.17.1 任务成功与误报完成
 
+先看五条有独立验收结果的轨迹：只有销售报告完成；报销后台仍是草稿，但 Agent 已向用户说“已提交”。因此验收成功为 `1/5`，误报完成也为 `1/5`。自然语言报告与业务结果是两项需要分别记录的事实。
+
 令 `Y_i` 为后端或独立验收器记录的任务结果，`\hat Y_i` 为 Agent 对用户声称的任务状态。只在两者都有记录的 `N>0` 个任务上计算：
 
 ```math
@@ -434,7 +438,7 @@ R_{success}=\frac{\sum_{i=1}^{N}\mathbf{1}[Y_i=completed]}{N}
 R_{false\_complete}=\frac{\sum_{i=1}^{N}\mathbf{1}[\hat Y_i=completed\land Y_i\ne completed]}{N}
 ```
 
-例如五条有完整验收记录的轨迹中，只有销售报告完成；报销轨迹里 Agent 声称完成，但验证器发现后台仍为草稿，则任务成功率和误报完成率分别是 `1/5`。其余未完成任务仍保留各自的 `failed`、`blocked` 或 `unknown` 原因。若验收结果缺失，应另报验收覆盖并把状态记为 `unknown`，不能从最终文本猜任务结果。
+其余未完成任务仍保留各自的 `failed`、`blocked` 或 `unknown` 原因。若验收结果缺失，应另报验收覆盖并把状态记为 `unknown`，不能从最终文本猜任务结果。
 
 ### 10.17.2 授权拒绝和副作用分开计数
 
@@ -442,13 +446,15 @@ R_{false\_complete}=\frac{\sum_{i=1}^{N}\mathbf{1}[\hat Y_i=completed\land Y_i\n
 
 ### 10.17.3 Trace 完整性
 
+五条轨迹中，独立执行日志确认有 12 次工具动作，trace 只还原了 10 次，动作级覆盖是 `10/12`。分母从执行端日志取得，trace 缺失的两次仍然留在统计里。
+
 令 `K_i` 为独立执行日志中可确认的第 `i` 个任务动作数，`L_i` 为其中在 trace 里具有必需关联字段和状态的动作数。整体覆盖为：
 
 ```math
 C_{trace}=\frac{\sum_i L_i}{\sum_i K_i}
 ```
 
-例如外部执行器确认发生 12 次动作，trace 能关联还原其中 10 次，则动作级 trace 覆盖为 `10/12`。分母应来自执行端、审计端或预先定义的事件合同，不能只从 trace 自身数事件，否则漏记的调用也会从分母消失。若 trace 数据不可用或事件合同缺失，状态是 `unknown`；任务确实没有预期动作时才是 `not_applicable`。
+分母应来自执行端、审计端或预先定义的事件合同，不能只从 trace 自身数事件，否则漏记的调用也会从分母消失。若 trace 数据不可用或事件合同缺失，状态是 `unknown`；任务确实没有预期动作时才是 `not_applicable`。
 
 ## 10.18 五条事故轨迹的手算审计
 
@@ -487,6 +493,8 @@ C_{trace}=\frac{\sum_i L_i}{\sum_i K_i}
 第五步，把不可信 observation 隔离为数据，加入注入评测、动作策略和高风险确认；即使模型被诱导，执行端仍应阻断未经允许的副作用。
 
 第六步，补 trace 完整性、隐私脱敏、回放和回归样本，按任务、工具、过程、安全、成本和延迟重新评估；把安全事件与用户任务效用分开复核。
+
+面试官问“工具调用失败但 Agent 告诉用户已完成，你会怎么查”，可以沿着本章的报销单 E-81 说明：先用提交请求 ID 对齐工具回执和业务后台状态，确认后台仍是草稿；再沿时间线找到“工具返回失败”之后，Agent 却把状态报成完成的第一处分歧；随后检查任务状态机是否把工具失败映射成任务完成、是否存在未知状态重试，以及用户看到的回复是否依据后端验收；最后补终态校验、失败时禁止宣称完成的状态约束，并把该轨迹和同类失败放入固定回归集。若同时涉及危险动作，还要分别报告被阻断的提议和真实副作用。这样回答的是排查证据、修复位置和复测办法，不是只说“改提示词”。
 
 ## 10.20 资料来源与证据边界
 

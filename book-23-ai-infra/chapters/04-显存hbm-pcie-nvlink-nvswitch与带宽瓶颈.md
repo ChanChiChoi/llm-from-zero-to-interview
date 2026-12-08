@@ -1,159 +1,164 @@
 # 第 4 章 显存、HBM、PCIe、NVLink、NVSwitch 与带宽瓶颈
 
-GPU 有很高的计算能力，并不表示数据总能及时到达计算单元。模型权重、激活、梯度、KV cache、checkpoint 和训练数据会驻留在不同层级，也可能在 CPU、GPU、网卡和存储之间移动。理解这些路径，才能区分“装不下”和“搬得不够快”，也才能判断多卡任务是否真的受互联限制。
+团队把训练任务从一台机器扩到多张 GPU，吞吐却没有按预期增长。问题是 GPU 间链路太慢吗？现在还不知道。训练数据可能读得慢，某些 GPU 可能在等 host-device 复制，设备间通信也可能暴露在关键路径上；甚至问题根本不在互联，而在工作负载或同步方式。
+
+本章跟着一次多卡训练任务追踪数据：数据怎样到 GPU、权重和激活在哪里读写、梯度如何跨卡移动、checkpoint 怎样保存。再用同一张路径图对照推理请求，学习怎样把“跑得慢”转成可验证的假设。
 
 ## 4.0 本章范围与资料
 
-本章讨论 GPU 设备内存和设备之间的数据移动：HBM、PCIe、NVLink、NVSwitch，以及观察这些路径的基本方法。GPU 型号、链路代际、主板拓扑和驱动配置会改变实际能力；本章不列通用的带宽排名，也不从接口名称直接推断模型性能。
+本章聚焦 GPU 本地内存和设备之间的数据移动：HBM、PCIe、GPU P2P、NVLink、NVSwitch，以及检查这些路径的基本工具。先把一个边界说清：接口名称、拓扑图和厂商给出的链路规格都不是应用性能承诺。实际路径会随设备代际、主板、驱动、虚拟化和软件配置变化。
 
-[CUDA 编程模型](https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html)把 CPU 及其内存称为 host，把 GPU 及其内存称为 device，并说明两者可通过 PCIe 或 NVLink 等互联连接。这是 NVIDIA CUDA 的概念模型，不代表所有平台采用相同的物理实现。下文的工具命令和指标也以 NVIDIA 文档为例，使用时须核对本机硬件和软件版本。
+下文以 NVIDIA 工具和产品举例，因为相关命令、指标和链路名称来自 NVIDIA 文档；概念上的容量、数据量、延迟和实测吞吐也适用于通用的性能分析。机间网络细节在第 8 章展开，存储系统在第 9 章展开。
 
 ## 4.1 先追踪数据对象，再看互联名称
 
-先问数据是什么、目前在哪里、下一步要被谁使用。训练任务可能反复访问权重和激活，在反向传播时产生梯度，并维护优化器状态；推理任务要读取模型权重，还可能为每条请求保留 KV cache；checkpoint 则会从设备侧写向主机内存或存储。具体对象的大小会随精度、模型、批量、序列长度和实现变化。
+先不背 HBM 或 NVLink 的参数。看一次训练 step 里具体发生什么：数据集中的一批样本从存储被读出来，经主机侧处理后送到 GPU；模型计算从 GPU 本地内存读取权重和激活；反向传播产生的梯度可能要和其他 GPU 交换；任务按策略把 checkpoint 写回存储。训练状态的大小会随模型和策略变化，本章先关注它们移动的方向。
 
 ```mermaid
 flowchart LR
-    S["数据集 / checkpoint 存储"] --> H["CPU host memory"]
-    H -->|"host-device 复制：常见路径之一"| G["GPU device memory<br/>HBM、GDDR 等，依平台而定"]
-    G --> C["GPU 计算单元与片上缓存"]
-    G <-->|"GPU P2P：路径依拓扑和支持情况"| G2["另一 GPU 的 device memory"]
-    G2 --> N["网卡 / 机间网络"]
-    N --> R["另一节点的 GPU 或存储"]
+    S["数据集与 checkpoint 存储"] -->|"读取：路径依存储和系统而定"| H["CPU host memory"]
+    H -->|"host-device 复制：常见路径之一"| G0["GPU 0 device memory<br/>HBM、GDDR 等，依平台"]
+    G0 <-->|"kernel 读写本地数据"| C0["GPU 0 计算与片上缓存"]
+    G0 <-->|"P2P：需拓扑与软件支持"| G1["GPU 1 device memory"]
+    G0 <-->|"RDMA：平台支持时"| N["NIC / 机间网络"]
+    N --> R["另一节点"]
+    G0 -->|"checkpoint 写回"| H
+    H --> S
+    S -.->|"支持时可走 GDS 路径"| G0
 ```
 
-图中只表示常见的数据移动关系，并非所有平台都严格按这一条路径运行。例如，GPU 之间的 P2P 可能通过 PCIe，也可能通过 NVLink；GPU 与网卡或存储之间的直接数据路径还需要相应硬件、驱动和软件支持。跨机网络和存储体系分别在第 8、9 章展开。
+图中虚线表示特定条件下可能存在的 GPUDirect Storage 路径，不代表普通文件读取默认直接进入 GPU。GPU P2P 也可能经 PCIe 或 NVLink；能否直接访问、选了哪条路，要看设备拓扑和驱动。CUDA 文档用 host 与 device 描述 CPU/GPU 及其内存，并把复制、启动 kernel 作为 host 侧可执行的操作；这是 CUDA 编程模型，具体平台的物理路径仍要单独核对。[CUDA 编程模型](https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html)
 
-一份粗略的单 GPU 显存预算可以写成：
+因此先给数据对象贴上“从哪来、在哪用、会不会跨设备”的标签：训练数据通常需要输入路径；权重、激活和优化器状态在训练 step 中被计算反复读写；多卡训练可能交换梯度或其他模型状态；推理请求还可能维护 KV cache；checkpoint 会在保存时走向主机或存储。它们不是同一种流量，也未必发生在同一时间。
+
+设备内存容量可以先用一个预算式整理对象：
 
 ```math
-M_{\mathrm{device}} \approx
-M_{\mathrm{weights}} + M_{\mathrm{activations}} +
-M_{\mathrm{gradients}} + M_{\mathrm{optimizer}} +
-M_{\mathrm{KV}} + M_{\mathrm{workspace}} + M_{\mathrm{communication}}
+M_{\mathrm{device}} \approx M_{\mathrm{weights}} + M_{\mathrm{activations}} + M_{\mathrm{gradients}} + M_{\mathrm{optimizer}} + M_{\mathrm{KV}} + M_{\mathrm{workspace}} + M_{\mathrm{communication}}
 ```
 
-这是用于整理对象的预算式，不保证这些对象同时达到峰值，也没有自动计入框架保留、碎片、临时分配策略等实现细节。容量不足可能导致 OOM、限制 batch 或上下文，或迫使系统分片、卸载；它本身不能说明算子是否受带宽限制。训练状态的细项见本书前文，KV cache 的资源变化在第 28 章细讲。
+这只是列出可能占用的类别，不表示所有部分同时达到峰值，也没有完整描述框架保留和内存碎片。它回答“工作集大致由什么构成”，不回答“数据是否搬得够快”。第 3 章已介绍训练和推理常见状态，本册第 28 章会具体分析 KV cache 容量变化。
 
 ## 4.2 区分容量、带宽、延迟和有效吞吐
 
-这四个词回答的问题不同：
+这四个词回答不同的问题：
 
-| 概念 | 要回答的问题 | 常用单位或观察方式 |
+| 概念 | 直白解释 | 常见单位 |
 | --- | --- | --- |
-| 容量 | 同一时刻能驻留多少数据？ | byte、GB、GiB |
-| 带宽 | 某段时间内理论上或实际能搬运多少数据？ | byte/s；要注明链路、方向和测量口径 |
-| 延迟 | 一次操作或传输要等多久？ | 秒、毫秒、微秒 |
-| 有效吞吐 | 给定时间窗口里实际完成了多少传输？ | byte/s 或 token/s 等任务指标 |
+| 容量 | 同一时刻能放下多少数据 | $\mathrm{byte}$、$\mathrm{GB}$、$\mathrm{GiB}$ |
+| 带宽 | 理想或指定条件下，每秒能传多少数据 | $\mathrm{byte/s}$ |
+| 延迟 | 发起一次操作到它完成要等多久 | $\mathrm{s}$、$\mathrm{ms}$、$\mu\mathrm{s}$ |
+| 有效吞吐 | 在一段实际测量时间里完成了多少数据 | $\mathrm{byte/s}$，或任务指标如 $\mathrm{token/s}$ |
 
-对某段传输，可用下面的关系估算有效带宽：
+测一段传输时，可以先按下面的关系计算有效带宽：
 
 ```math
 B_{\mathrm{eff}} = \frac{D_{\mathrm{payload}}}{T_{\mathrm{elapsed}}}
 ```
 
-`D_payload` 是本次测量中实际传输的有效数据量，`T_elapsed` 是同一测量边界内的耗时。记录时还要说明是单向还是双向、是否包含同步和启动开销、传输是否与计算重叠、当时有多少任务争用链路。规格页上的峰值带宽与这个实测值口径不同，不能只比两个数字就断言某个应用“达到”或“没达到”硬件上限。
+$D_{\mathrm{payload}}$ 是测量边界内实际完成的有效数据量，单位是 $\mathrm{byte}$；$T_{\mathrm{elapsed}}$ 是同一边界内的耗时，单位是 $\mathrm{s}$。两者相除得到 $\mathrm{byte/s}$。记录时还要说明传输方向、数据块大小、是否计算启动与同步时间、测量期间有无其他任务争用链路，以及计算是否与复制重叠。
+
+例如，规格表里的峰值和一次小数据块传输的实测带宽不能直接比较：前者通常描述理想条件下的链路能力，后者可能把启动延迟也算进来。要比较设备，必须先统一数据量、方向、并发和计时口径。
 
 ## 4.3 HBM：GPU 本地高带宽内存
 
-HBM 是高带宽内存的一类实现，常用于需要在加速器附近提供较大容量和数据带宽的产品。厂商资料可以用来说明具体一代 HBM 的堆叠、封装和接口设计，例如 [Micron HBM3E 产品资料](https://www.micron.com/products/memory/hbm/hbm3e)；它展示的是一种 HBM 产品实现，不能据此推断所有 GPU 都采用 HBM，或不同代产品有相同容量和带宽。
+HBM 是一种高带宽内存实现，可用于某些加速器。它靠近计算设备，GPU kernel 可以从设备内存中读取权重和激活、写入中间结果。厂商资料展示的是具体实现，例如 [Micron HBM3E 产品资料](https://www.micron.com/products/memory/hbm/hbm3e)；不是每张 GPU 都使用 HBM，也不能从一个产品推断其他代际的容量和带宽。
 
-对使用 HBM 的 GPU 来说，HBM 通常承载模型运行时需要的权重、激活、梯度、优化器状态、KV cache 和临时张量。容量决定这些对象能否同时驻留；带宽影响设备持续读取和写入数据的能力。两者有关联，但不能互相替代：加大显存容量不必然提高单个 kernel 的数据供给速度，较高的规格带宽也不保证任意访问模式都能达到该数值。
+对前面的训练任务，HBM 容量和带宽要分开看。容量回答权重、训练状态、工作区等能否放进设备；带宽描述内存侧每秒可提供数据的能力。容量不够时，任务可能 OOM、减小 batch，或把状态分片/卸载；带宽成为限制时，计算单元可能因为等待读写而未充分工作。带宽瓶颈取决于访问量、数据复用、访问模式和并发，不能只看标称数字。
 
-实际是否受 HBM 带宽限制，取决于算子要搬运的数据量、数据复用、访问合并、计算量、并发和运行时调度。低算术强度的操作可能更敏感于数据搬运；具体判断应结合对应 kernel 的 profiler 结果。第 3 章已经用 Roofline 介绍计算上界与带宽上界的关系，本章不再把该简化模型当成整机性能预测。
+区分这两种情况时，先看工作集大小和峰值内存占用，再看 profiler 中目标 kernel 的数据访问与运行时间。某个 kernel 接近内存侧上限，也不能说明整段训练都受 HBM 限制；整机判断还要考虑其他计算、通信和输入阶段。第 3 章介绍的 Roofline 只分析特定 kernel 的上限。
 
 ## 4.4 PCIe：主机、设备与其他端点之间的通路
 
-在许多离散 GPU 系统中，CPU host memory 和 GPU device memory 是不同的物理内存，应用通过传输把数据送到设备，或者把结果取回主机。[CUDA Best Practices Guide 13.5](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/)建议减少不必要的主机与设备往返、把许多小传输合并；pinned memory 能支持较高带宽和异步传输，但它会占用不可换出的主机页，不应无节制使用。传输和计算能否重叠，还取决于设备的复制能力、内存类型、stream 及依赖关系。
+在常见的离散 GPU 机器里，CPU 的 host memory 和 GPU 的 device memory 是不同的内存区域。数据从主机内存复制到设备，或把结果取回，可能要经过 PCIe。小块数据频繁来回会反复付出传输开销；若数据复用不足，GPU 可能等输入。先减少不必要的往返、合并许多小块，是 CUDA 编程指南列出的优化方向。[CUDA C++ Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/)
 
-PCIe 也可能承载 GPU 间的 P2P 通信，但路径是否可用、会经过哪些桥接或 CPU/NUMA 互联、实际性能如何，都要看平台拓扑和驱动配置。因而，“使用 PCIe”不是“GPU 必须经 CPU 内存中转”的同义词；反过来，拓扑图里显示 PCIe 连接也不证明应用已经使用了预期的 P2P 路径。
+Pinned memory（页锁定内存）可以支持更高效的 host-device 传输和异步复制；在适用的设备上，配合不同 stream 可以尝试让复制和计算重叠。但 pin 住的主机内存不能随意换出，是有限的系统资源；重叠是否发生还取决于设备能力、stream、数据依赖和复制形状，不能只看到 `cudaMemcpyAsync` 就认定已实现重叠。[CUDA Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/)
 
-GPUDirect RDMA 等机制可让受支持的网卡等第三方 PCIe 设备直接访问 GPU 内存，减少某些路径中的主机内存中转。[NVIDIA GPUDirect RDMA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/)同时列出设备兼容、PCIe 路径、平台和 IOMMU 等条件。因此不能把“开了 GPUDirect”直接当作吞吐提升的证据；需要确认环境支持，并在实际 workload 下验证。
+PCIe 也可能是 GPU 与 GPU 之间的 P2P 路径。NCCL 文档说明，在拓扑和驱动允许时，GPU 对可以经 PCIe 或 NVLink 直接访问对方内存；拓扑图和 P2P 能力矩阵应作为排查入口。[NCCL GPU troubleshooting](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/gpu_troubleshooting.html)
+
+还有两类“绕开主机中转”的能力要谨慎理解：GPUDirect RDMA 面向支持的 GPU 与网络接口等第三方设备；GPUDirect Storage（GDS）面向支持的存储到 GPU 数据路径。二者都要求相应硬件、驱动、软件栈和拓扑条件。即使 API 可用，也可能因文件系统或对齐等条件回退到经过主机内存的兼容路径；“支持 direct path”不表示每次 I/O 都走直达路径，更不表示一定更快。[GPUDirect RDMA](https://docs.nvidia.com/cuda/gpudirect-rdma/)、[GPUDirect Storage](https://docs.nvidia.com/gpudirect-storage/)
 
 ## 4.5 NVLink 与 NVSwitch：GPU 间互联和交换结构
 
-NVLink 是 NVIDIA 平台上的高速互联技术，可用于 GPU 之间的 P2P 通信；NVSwitch 将多条 NVLink 连接组织为交换 fabric，使较多 GPU 能通过 NVLink 路径通信。[NVIDIA Fabric Manager 文档](https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/)展示了不同 HGX/DGX 代际的 GPU 数量、NVSwitch 数量和链路拓扑并不相同。单凭“机器里有 NVSwitch”无法推断某两张卡之间的有效带宽、当前链路状态或应用实际选用的路径。
+NVLink 是 NVIDIA 平台中的 GPU 间互联技术。NVSwitch 把多条 NVLink 连接组织成交换结构，让系统中的 GPU 可以按平台拓扑进行通信。可以把 NVLink 想成 GPU 之间的链路，把 NVSwitch 想成连接多条这类链路的交换设备；真实可达路径和带宽要看具体系统。[NVIDIA Fabric Manager 文档](https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/)
 
-NVLink/NVSwitch 也不是自动的分布式调度器。应用框架或通信库仍需决定如何切分模型、安排通信和使用设备内存。[NCCL Developer Guide](https://docs.nvidia.com/deeplearning/nccl/)将 NCCL 描述为拓扑感知的集合通信库；其 [GPU troubleshooting 指南](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/gpu_troubleshooting.html)说明，GPU 间通信可在硬件拓扑和驱动允许时经 NVLink 或 PCIe。配置、驱动、虚拟化与 P2P 能力可能影响结果；出现异常时，应检查 P2P 状态和路径，而不是只看服务器名称。
+多卡训练使用的通信库和并行策略决定数据何时、在什么 GPU 组之间交换。NCCL 可在硬件支持和配置允许时选择 P2P 通信路径；有 NVLink 或 NVSwitch 并不自动代表框架正在使用预期路径，也不自动消除同步等待。GPU/NVSwitch 组合、链路代际、P2P 状态、虚拟化和分区都会改变可用能力。
+
+因此看一张机器拓扑图时，先确认 GPU 对之间的实际路径，再确认驱动报告的能力和链路状态。机间以太网、InfiniBand 和集合通信转入第 7、8 章；本章只追踪单机设备互联。
 
 ## 4.6 同一条链路为何在不同任务中表现不同
 
-链路上搬运的是什么、多久搬一次、能否与计算并行，会改变它对总耗时的影响：
+链路忙不忙，取决于阶段、数据量、访问频率和计算是否能与传输重叠。同一台机器跑不同任务，最先检查的路径也可能不同。
 
-| 场景 | 可能涉及的数据移动 | 需要验证的问题 |
+| 阶段/任务 | 可能发生的数据移动 | 要问的问题 |
 | --- | --- | --- |
-| 训练数据供给 | 数据从存储进入主机内存，再传到 GPU；具体路径由数据管线实现决定 | GPU 是否在等待下一批数据？CPU 预处理、存储读取或 host-device 复制占了多少时间？ |
-| 单 GPU 训练 | 权重、激活、梯度、优化器状态和工作区在 GPU device memory 中读写 | 显存能否容纳工作集？重点 kernel 是否受计算、HBM 或其他资源限制？ |
-| 多 GPU 训练 | 依并行策略在 GPU 间传递梯度、参数分片或 activation | 通信是否暴露在关键路径上？通信组是否匹配实际拓扑？ |
-| 模型推理 | 读取权重、保存请求状态；自回归 decode 还会持续读写 KV cache | 哪个阶段限制吞吐或延迟？是否出现 cache 卸载、复制或多卡通信？ |
-| checkpoint | 状态从 GPU 写入主机或存储，或从存储加载回设备 | checkpoint 是否阻塞任务？主机、设备、网络和存储各段耗时怎样？ |
+| 训练数据加载 | 存储到主机、主机到 GPU | GPU 是否在等下一批数据？CPU 预处理、存储读取或 host-device 复制哪一段占了时间？ |
+| 单 GPU 训练 step | 权重和激活在 HBM 中读写；反向传播产生梯度 | 工作集是否放得下？重点 kernel 更像算力受限还是数据访问受限？ |
+| 多 GPU 训练 | 在参与并行的 GPU 间交换梯度、activation 或模型状态 | 通信是否处在关键路径上？各 rank 是否因同步而等待？通信组是否匹配拓扑？ |
+| Prefill | 批量处理输入上下文 | 计算、内存访问和并行通信中，哪一项限制当前请求形状？ |
+| Decode | 逐步生成 token，读取权重并访问请求 KV cache | 在目标 batch、上下文和并发下，显存访问或多卡通信是否成为限制？ |
+| Checkpoint | GPU/主机状态写向存储，恢复时反向加载 | 保存或读取是否阻塞训练？等待发生在设备、主机、网络还是存储？ |
 
-这些只是建立假设的入口。比如，多卡训练中 NCCL 时间增加可能与通信量、rank 不平衡、链路异常或计算和通信未能重叠有关；decode 对显存访问较敏感也不代表所有模型、batch 和 serving runtime 都是 HBM-bound。每一种结论都要绑定实际工作负载和测量区间。
+“小 batch decode 可能更受数据访问影响”或“张量并行可能增加设备通信”都只是待验证的假设。模型形状、并行切分、runtime 和并发变化，都可能改变瓶颈位置；不能把某种任务的倾向写成所有配置都成立的规则。
 
 ## 4.7 从症状到证据：带宽瓶颈的诊断顺序
 
-可以按下面的顺序逐步缩小问题：
+把“多卡扩容后没有变快”拆成下面几步，先找证据，再决定是否改链路配置：
 
-1. **固定任务和时间窗口。** 记录模型、精度、batch/序列长度、并行方式、软硬件版本，以及要解释的是 step time、token 吞吐还是某次数据传输耗时。先排除 workload 变化造成的假比较。
-2. **在时间线上找等待位置。** 将设备计算、host-device 复制、GPU 间通信、CPU 数据准备和 checkpoint 等阶段放在同一时间轴上。确认 GPU 是否真的在等待搬运；“GPU 利用率低”单独不能指出是 HBM、PCIe、网络还是数据加载。
-3. **核对拓扑与能力。** NVIDIA 系统可用 `nvidia-smi topo -m` 查看 GPU、CPU、NIC 与 NUMA 的连接关系，用 `nvidia-smi topo -p2p p` 或 `-p2p n` 查询 PCIe 或 NVLink P2P 能力。[nvidia-smi 文档](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology)定义了这些视图的含义。它们告诉你系统报告了什么连接和能力，不是带宽测试。
-4. **观察链路活动，但确认工具边界。** [Nsight Systems GPU Metrics](https://docs.nvidia.com/nsight-systems/UserGuide/index.html#gpu-metrics)可采集 PCIe、NVLink 和 GPU memory bandwidth 等设备级指标；支持的平台、权限和指标集依版本而异，而且设备级数据不一定说明哪个进程造成了流量。DCGM 的[拓扑与 NVLink 视图](https://docs.nvidia.com/datacenter/dcgm/latest/learn/core-services/topology-and-links.html)可区分拓扑、端口状态、遥测和主动诊断，拓扑本身不会预测应用性能。
-5. **对可疑路径做有边界的微基准。** NCCL 文档建议用 [nvbandwidth](https://github.com/NVIDIA/nvbandwidth)测量 GPU 对之间的可用带宽。微基准有助于确认某个路径是否异常，但它不会自动代表真实任务在并发争用和调度下的表现。
-6. **改动后用原 workload 复测。** 保持输入形状、设备、软件版本和计时范围一致，比较变更前后的端到端指标和关键阶段。如果性能未按假设变化，就回到证据继续排查。
+1. **固定对照条件。** 记录模型、数据或请求、精度、batch/序列长度、并行方式、设备和软件版本。说明要解释的是训练 step、token 吞吐、某段复制，还是 checkpoint 耗时。
+2. **在时间线上找等待。** 用 Nsight Systems 等工具查看 CPU 准备、kernel、复制、通信和同步先后关系。只有通信或复制暴露在关键路径上，才说明它可能限制端到端时间；若能与计算重叠，链路活动本身不等于瓶颈。
+3. **确认拓扑、P2P 能力和进程位置。** NVIDIA 系统可用 `nvidia-smi topo -m` 查看 GPU/NIC 与 CPU/NUMA 的连接关系，用 `nvidia-smi topo -p2p p` 和 `nvidia-smi topo -p2p n` 查看 PCIe 与 NVLink P2P 能力。[nvidia-smi topology](https://docs.nvidia.com/deploy/nvidia-smi/index.html#topology) 拓扑和能力矩阵不是带宽实测；还要核对 rank 实际绑定的 CPU 与 host memory 是否靠近其 GPU/NIC。进程放在不匹配的 NUMA 节点，可能增加主机侧访问和等待成本。[NCCL CPU and memory affinity](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/performance_and_tuning.html)
+4. **查看链路状态与设备指标。** DCGM 可展示已知拓扑、NVLink 端口状态及相关遥测；Nsight Systems 在支持的设备和配置上可采集 PCIe、NVLink 等 GPU 指标。不同版本和硬件支持项不同，拓扑不证明链路当前活跃，也不能预测应用速度。[DCGM topology and NVLink](https://docs.nvidia.com/datacenter/dcgm/latest/learn/core-services/topology-and-links.html)、[Nsight Systems GPU Metrics](https://docs.nvidia.com/nsight-systems/UserGuide/index.html#gpu-metrics)
+5. **对可疑路径做微基准。** `nvbandwidth` 可测 GPU 内存带宽、GPU 对之间经 NVLink/PCIe 的带宽；NCCL-tests 可测集合通信。微基准能核对路径是否异常，不代表真实 workload 在争用和调度下的表现。[NCCL performance and tuning](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/performance_and_tuning.html)
+6. **在原任务上复测。** 一次只改一个关键因素，使用相同 workload、测量区间和软件配置比较端到端指标与关键阶段。如果结果不支持原假设，就返回前面的时间线重新定位。
 
 ## 4.8 按瓶颈位置选干预，并看清代价
 
-| 观测证据 | 可验证的方向 | 可能的干预 | 需要一并评估的代价 |
-| --- | --- | --- | --- |
-| 工作集无法放入设备内存 | 统计各类状态的峰值及其生命周期 | 分片、activation checkpointing、减小 batch/context、卸载或量化 | 额外重算、通信、精度变化，或向 CPU/网络/存储转移压力 |
-| 数据在 GPU 上反复读写，目标 kernel 显示内存侧受限 | 结合访问模式、bytes moved、kernel 时间和 profiler 指标 | 提高数据复用、减少不必要的搬运、使用适合算子的实现 | 可能增加计算、临时存储或实现复杂度；必须针对该 kernel 复测 |
-| host-device 复制或等待暴露在关键路径 | 对照时间线、复制量、尺寸和频率 | 合并小传输、减少往返、在适用条件下使用 pinned/异步复制 | pinned memory 资源有限；异步传输还需检查依赖和并发能力 |
-| GPU P2P 不可用或某些路径异常 | 检查 P2P 能力、拓扑、link 状态、系统配置，并做路径基准 | 修复兼容的驱动/平台配置，或调整通信组的映射 | 改配置可能影响隔离、虚拟化或其他任务；需按平台支持要求操作 |
-| 多卡任务的通信阶段占用关键路径 | 检查通信量、rank 耗时差异、通信库记录和 GPU 拓扑 | 调整并行切分或通信组、尝试计算通信重叠 | 可能改变显存占用、负载平衡、容错和单卡计算效率 |
-| 数据加载或 checkpoint 慢 | 分别测量本地盘、共享存储、主机预处理和网络阶段 | 改善缓存、局部性、并发读取或保存策略 | 会消耗额外内存/存储空间，影响其他租户，或增加恢复复杂度 |
+先把证据指向的资源层级写下来，再讨论改法：
 
-干预是候选项，不是处方。尤其是 offload、GPUDirect 或更换互联方式，只有在对应路径确实处于瓶颈位置、目标平台支持且复测有效时，才能说明它解决了当前问题。机间网络和存储问题分别进入第 8、9 章的诊断范围。
+| 证据显示的现象 | 可以尝试的干预 | 一起评估的代价 |
+| --- | --- | --- |
+| 工作集放不下 | 分片、减少 batch/context、activation checkpointing 或卸载 | 会增加通信、重算、CPU/网络/存储压力，量化还可能改变精度 |
+| 重点 kernel 的 HBM 访问限制其速度 | 改善数据复用、减少无用搬运，或换更合适的算子实现 | 可能增加计算量、临时空间和代码复杂度；要在目标形状下验证 |
+| host-device 复制等待暴露 | 合并小传输、减少往返；满足条件时尝试 pinned/异步复制和重叠 | pinned memory 稀缺；重叠还需满足设备与依赖条件 |
+| GPU P2P 未启用或链路状态异常 | 检查驱动、拓扑、P2P 能力和平台配置 | 需符合隔离、虚拟化和安全要求，配置改变要经过平台验证 |
+| 多卡通信占据关键路径 | 调整通信组映射、并行切分或计算通信重叠 | 可能改变显存、负载平衡、通信量和单卡计算效率 |
+| 数据加载或 checkpoint 占时 | 检查缓存、读取并发、数据局部性及保存策略 | 占用额外内存/存储，影响其他任务，或增加恢复复杂度 |
+
+这是候选干预表，不是照抄的配置清单。改变存储、卸载或直连路径之前，要先证明确实是那一段在等待，并确认目标软硬件支持；之后仍要用原任务复测。
 
 ## 4.9 案例：多卡任务吞吐没有随 GPU 数量增长
 
-假设一项张量并行训练任务从少量 GPU 扩展到更多 GPU 后，端到端吞吐增长有限。这个现象还不能说明“带宽不够”，因为新增 GPU 也会改变并行切分、通信量、rank 同步和负载平衡。
+假设训练团队增加 GPU 后，单位时间完成的训练工作只略有改善。先固定模型、数据、batch、精度、并行策略和软件版本，比较两次运行的 step time 与每一步的阶段分布。
 
-先对齐两次运行的模型、batch、精度、软件版本和计时区间，再看代表性训练 step 的时间线。如果通信阶段出现在关键路径上，下一步检查通信组内 GPU 之间的拓扑和 P2P 能力，并观察各 rank 的等待是否一致。若拓扑报告某些通信对走较长 PCIe 路径，可针对这些 GPU 对做带宽测量；若拓扑正常，则继续看 collective 的数据量、同步频率及计算通信重叠，而不是直接归因于链路规格。
+如果时间线显示 GPU 计算之外还有一段通信等待，才继续检查 GPU 之间的路径：用拓扑图看参与通信的 GPU 对如何连接，用 P2P 能力矩阵确认驱动是否报告可达，再用 `nvbandwidth` 测这些 GPU 对的路径。若路径测试也低于该系统应有的表现，优先排查链路状态、P2P 配置和拓扑映射；如果路径测试符合预期，但训练仍慢，则转查 collective 配置、rank 的 CPU/NUMA 绑定、负载差异、通信量和计算通信是否重叠。
 
-只有当证据指向通信路径或映射时，才尝试按拓扑重新安排通信组、调整并行策略或改进重叠。随后使用同一个训练 workload 复测吞吐、step time 和通信暴露情况。如果修正没有改善关键路径，就撤回这个假设并检查其他阶段。此案例展示的是排查顺序，不代表某种拓扑或调整在所有集群上都有效。
+尝试一种有证据支持的改动，例如按拓扑重新安排通信组，然后用原来的训练 workload 复测 step time、吞吐和通信等待。这个案例没有虚构性能数字；它示范的是如何排除 HBM、输入供给和 GPU 间路径等假设。只有结果与预先提出的假设一致，才把原因和收益写进结论。
 
 ## 4.10 面试问题与练习
 
-### 问题一：显存容量和显存带宽有什么区别？
+### 问题一：显存容量、带宽、延迟和有效吞吐分别代表什么？
 
-回答应说明容量描述可驻留工作集大小，带宽描述一段时间内的数据移动能力；容量不足可能限制模型、batch 或上下文，带宽不足则可能影响数据供给速度。两者需要分别测量和解释。
+回答可以从“放得下”与“搬得快”开始：容量是可驻留的数据量，带宽是数据通路的能力，延迟是一次操作要等待的时间，有效吞吐是给定测量区间的实际传输量除以时间。比较结果时要补上方向、数据大小、并发、同步和测量边界。
 
-### 问题二：PCIe 一定比 NVLink 慢，NVSwitch 一定能让所有通信变快吗？
+### 问题二：怎样判断多卡训练是否被 GPU 互联限制？
 
-回答应先指出接口/设备名称不足以确定实际路径。要确认具体系统拓扑、GPU 对的 P2P 状态、软件和驱动支持，再观察通信在 workload 时间线中的位置并测量。NVSwitch 属于某些系统配置，不是所有 GPU 都具备的功能。
+先用时间线确认通信是否在关键路径上，再看 topology 与 P2P 能力，随后用设备状态、链路指标和针对性基准检查实际路径，最后在原 workload 上复测。单看 GPU 利用率、拓扑图或一次链路数字都不足以定因。
 
-### 问题三：GPU 利用率低时，如何判断是否为带宽瓶颈？
+### 问题三：NVLink 和 NVSwitch 是否必然让所有多卡任务更快？
 
-先固定任务阶段和时间窗口，再检查计算、host-device 复制、GPU 间通信、数据加载和同步是否重叠或串行；利用拓扑视图和链路指标提出假设，必要时用微基准核对路径，最后在原任务上复测。不能从利用率单值直接推断根因。
+不能这样推断。它们提供特定系统中的 GPU 互联能力，但收益还取决于设备代际和拓扑、并行方案、通信量、软件配置及计算与通信是否重叠。先确认通信路径处在关键位置，再谈调整。
 
-### 练习一：画出一次训练 step 的数据路径
+### 练习：做一次多卡训练链路诊断计划
 
-标出训练数据、host memory、GPU device memory、GPU 间通信和 checkpoint 路径。对每条边写出要测的数据量、方向、耗时和工具，并指出哪些环节可能并行。
-
-### 练习二：为一次 PCIe 传输设计测量记录
-
-说明设备型号、主机拓扑、复制方向、数据大小、传输次数、同步方式、计时范围和并发条件；解释为什么不能把一次微基准直接当成训练任务的端到端吞吐。
-
-### 练习三：分析多卡扩展效率下降
-
-列出至少三种不同假设，例如通信暴露、GPU 对拓扑差异、rank 负载不平衡或数据供给不足。为每个假设分别写出所需证据，以及如果证据不支持该假设，下一步查什么。
+画出数据集、CPU host memory、GPU device memory、GPU 间路径和 checkpoint 的数据流；为每一段标出要观察的时间、数据量和工具。再写出三种可解释吞吐增长有限的假设，为每种假设列出支持它和排除它所需的证据。
 
 ## 4.11 本章小结
 
-1. 显存容量说明工作集能否驻留；带宽、延迟和有效吞吐描述不同的性能因素。
-2. HBM 是一些加速器使用的本地高带宽内存实现，具体容量与带宽随产品和代际变化。
-3. PCIe、NVLink、NVSwitch 和 GPUDirect 描述不同层次的连接或数据路径能力；平台拓扑、驱动、配置和负载共同决定实际表现。
-4. 诊断瓶颈要对齐 workload 与测量口径，组合使用时间线、拓扑、链路状态和针对性基准。
-5. 优化要从证据指向的路径出发，评估它是否把压力转移到其他资源，并用相同 workload 复测。
+遇到多卡任务变慢，先问清楚要搬的是什么数据、它现在在哪里、何时跨设备移动；再分辨问题是容量、延迟、带宽还是有效吞吐；最后把时间线、拓扑、链路状态、微基准和原 workload 复测连起来。
 
-下一章讨论 GPU 利用率、MFU、HFU 与训练效率指标，进一步说明怎样衡量算力是否转化为有效训练进展。
+HBM、PCIe、NVLink、NVSwitch 和 GPUDirect 是路径或能力的线索，不是应用性能结论。先定位哪个阶段在等，再选择对应干预，并留意它是否把压力转移到其他层。下一章会讨论 GPU 利用率、MFU、HFU 与训练效率指标。
+
+## 证据与教学边界
+
+CUDA、NCCL、DCGM、Nsight Systems 和 nvidia-smi 资料用于说明 NVIDIA 平台的编程抽象、路径查询与观测能力，不外推为所有加速器的实现或指标支持。Micron HBM3E 资料只作 HBM 产品实例；NVLink/NVSwitch 资料受具体代际与拓扑限制；GPUDirect RDMA/GDS 只在支持的硬件、驱动、软件和存储/网络配置下讨论。本章案例是教学设定，没有在目标 GPU 集群上实测吞吐或链路数值。来源、版本和未验证边界见[本章研究记录](../../research/book23-bandwidth-paths-2026-12-01.md)。

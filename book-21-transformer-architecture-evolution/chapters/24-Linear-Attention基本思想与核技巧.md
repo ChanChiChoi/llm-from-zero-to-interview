@@ -2,107 +2,106 @@
 
 ## 24.1 注意力权重依赖什么
 
-标准因果 attention 在位置 $t$ 读取当前及以前的键值对。$q_t$ 是当前位置的 query，$k_j$ 和 $v_j$ 是位置 $j$ 的 key 与 value。点积先给出相似度，再经 softmax 转成权重，最后对 value 求加权和：
+想象一个助手正在读一串维修记录，当前需要回答“这个故障码上次对应什么处理步骤”。在 Transformer 里，当前 token 会形成一个 query，历史 token 各自保留 key 和 value。query 与每个可见的 key 比较相似度，再按相似度给各个 value 分配权重，最后合成一个上下文表示。
 
-```math
-y_t =
-\frac{\sum_{j=1}^{t}\exp(q_t^{\mathsf T} k_j / \sqrt{d_k})\,v_j}
-{\sum_{j=1}^{t}\exp(q_t^{\mathsf T} k_j / \sqrt{d_k})}.
-```
+因果 attention 只能看当前位置及以前，不能看未来 token。对长度为 $T$ 的序列，位置 1 看 1 个 key，位置 2 看 2 个，后面位置依次看更长的前缀。也就是说，标准 attention 为每个位置都重新检查一遍当前可见的历史；全序列要处理的 query-key 配对数大约随 $T^2$ 增长。这是长序列里需要处理的成对计算问题，[第十章](10-o-n2-attention的计算与显存瓶颈.md)已从 dense attention 和 FlashAttention 角度解释过它。
 
-分母让同一位置的权重归一化为 $1$。这个定义准确表达了标准 scaled dot-product attention 的因果版本，但每个 query 都要分别和前缀中的 keys 配对；处理长序列时，配对数量随序列长度平方增长。[第十章](10-o-n2-attention的计算与显存瓶颈.md)已解释这项成对计算及其实现显存口径。本章研究的问题更具体：在注意力权重能由有限维特征内积表达时，能否先汇总历史，再让 query 读取汇总结果？
+这里的“相似度”不是直接比较维修记录的文字，而是比较网络学到的向量。标准 scaled dot-product attention 会对 query-key 点积做指数变换，再归一化成总和为 1 的权重。对当前位置 $t$，这个加权结果可以写成：
+
+~~~math
+y_t=\frac{\sum_{j=1}^{t}\exp(q_t^{\mathsf T}k_j/\sqrt{d_k})v_j}
+{\sum_{j=1}^{t}\exp(q_t^{\mathsf T}k_j/\sqrt{d_k})}.
+~~~
+
+线性 attention 想回答的是：如果每个 query 不必重新逐个检查历史 key，而可以读取一个预先累计的历史摘要，能不能减少随上下文长度增长的工作？
 
 ## 24.2 核特征分解如何改变求和顺序
 
-假设所选的相似度函数能够写成 query 特征和 key 特征的内积：
+先用普通话描述关键条件：query 和 key 之间的相似度，必须能写成两段固定宽度向量的内积。把 query 和 key 分别映射成特征向量后，它们的内积就是这次注意力使用的权重函数。点积中乘法和求和的顺序可以交换，于是同一段历史可以先被汇总，再供当前 query 读取。标准 attention 的 $1/\sqrt{d_k}$ 缩放需要包含在相似度定义或特征映射的输入中，不能在重排时遗漏。
 
-```math
+设特征映射为 $\phi$，宽度为 $r$，定义本路线使用的 kernel 为：
+
+~~~math
 K(q,k)=\phi(q)^{\mathsf T}\phi(k).
-```
+~~~
 
-把它代入归一化 attention。利用标量乘法和矩阵乘法的结合律，分子与分母可以分别改写：
+用它替代 query 与 key 的相似度后，对某个 query 而言，原先分子需要逐个把每个 key 的权重乘到 value 上。把求和顺序调整后：
 
-```math
-\begin{aligned}
+~~~math
 \sum_{j=1}^{t}K(q_t,k_j)v_j
-&=\left(\sum_{j=1}^{t}v_j\phi(k_j)^{\mathsf T}\right)
-  \phi(q_t),\\
+=\left(\sum_{j=1}^{t}v_j\phi(k_j)^{\mathsf T}\right)\phi(q_t).
+~~~
+
+分母也能做同样的调整：
+
+~~~math
 \sum_{j=1}^{t}K(q_t,k_j)
-&=\phi(q_t)^{\mathsf T}
-  \left(\sum_{j=1}^{t}\phi(k_j)\right).
-\end{aligned}
-```
+=\phi(q_t)^{\mathsf T}\left(\sum_{j=1}^{t}\phi(k_j)\right).
+~~~
 
-括号中的两个历史汇总都不依赖当前 query：第一项累计 key 特征与 value 的外积，第二项累计 key 特征本身。逐个 query 计算所有配对的工作，就变成先形成前缀汇总、再用当前 query 特征读出。这是代数重排的来源；它对已经选定的 $K$ 是精确恒等式。[Katharopoulos 等人](https://proceedings.mlr.press/v119/katharopoulos20a.html)从这一步导出因果线性 attention 的计算形式；[David Chiang 的课程讲义](https://academicweb.nd.edu/~dchiang/teaching/tonn/2024/chapter9.pdf)也沿相同关系连接核特征、前缀和与递归网络。
-
-这里的“精确”有明确范围：重排本身不会引入误差，但它精确保留的是 $K$ 所定义的 attention。如果 $K$ 不等于标准 softmax 的指数点积核，重排后的结果就不是标准 softmax attention。近似 softmax 的特征构造属于下一章的 Performer 与随机特征路线。
+这两步是代数重排：对已经选定的 $K$，换求和顺序本身不会引入近似误差。它并不说明 $K$ 就是标准 softmax 使用的指数点积 kernel。Katharopoulos 等人的论文与 Notre Dame 课程讲义都从这个结合律出发，把成对 attention 写成可累计的状态。[论文](https://proceedings.mlr.press/v119/katharopoulos20a.html) [课程讲义第 9 章](https://academicweb.nd.edu/~dchiang/teaching/tonn/2024/chapter9.pdf)
 
 ## 24.3 因果 attention 如何成为前缀状态
 
-令 $\phi(q_t),\phi(k_t)\in\mathbb{R}^{r}$，并令 $v_t\in\mathbb{R}^{d_v}$。把截至位置 $t$ 的两项前缀汇总记为 $S_t$ 与 $z_t$：
+回到维修记录的例子：如果模型在读每一条新记录时就把历史摘要更新好，回答新问题时就不必从头翻一遍所有 key。线性 attention 为此保留两类累计量：
 
-```math
-S_t=\sum_{j=1}^{t}v_j\phi(k_j)^{\mathsf T}
-\in\mathbb{R}^{d_v\times r},
-\qquad
-z_t=\sum_{j=1}^{t}\phi(k_j)
-\in\mathbb{R}^{r}.
-```
+- **内容状态**：把各个历史 value 按 key 特征方向累加，回答“每种特征方向上积累了什么内容”。
+- **归一化状态**：累加 key 特征本身，回答“每种方向对应的权重总量是多少”。
 
-每读入一个新位置，只需把它的贡献加到上一时刻状态。输出再用当前 query 特征读取这两个状态：
+分子状态和归一化状态必须一起保存。只有内容而没有权重总量，就不能还原归一化后的加权平均。
 
-```math
-\begin{aligned}
-S_t &= S_{t-1}+v_t\phi(k_t)^{\mathsf T},\\
-z_t &= z_{t-1}+\phi(k_t),\\
-y_t &= \frac{S_t\phi(q_t)}
-             {\phi(q_t)^{\mathsf T}z_t},
-\qquad S_0=0,\quad z_0=0.
-\end{aligned}
-```
+用两个位置做一个合成算例。假定第一个 key 的特征是 $(1,0)$，它的 value 是 $(2,1)$；第二个 key 特征是 $(0,1)$，value 是 $(0,3)$。当前 query 的特征是 $(1,1)$，因此它对两个特征方向给出相同权重。两条记录汇总后，内容状态和归一化状态分别是：
 
-分子状态和归一化状态必须一起更新。$S_t$ 的每一列累积一个特征方向对应的 value 内容，$z_t$ 记录相同方向的权重总量；query 与它们相乘后，分子得到一个 $d_v$ 维向量，分母得到一个标量。若只保存分子而不保存分母，就丢失了原定义中的归一化。
+~~~math
+S_2=\begin{bmatrix}2&0\\1&3\end{bmatrix},\qquad
+z_2=\begin{bmatrix}1\\1\end{bmatrix}.
+~~~
 
-看一个明确标作合成的两位置算例。令 $\phi(k_1)=(1,0)^{\mathsf T}$、$v_1=(2,1)^{\mathsf T}$，令 $\phi(k_2)=(0,1)^{\mathsf T}$、$v_2=(0,3)^{\mathsf T}$。读入第一个位置后，$S_1$ 只含 $v_1$ 在第一特征方向的贡献，$z_1=(1,0)^{\mathsf T}$。第二个位置到来时，状态只增加它自己的外积和 key 特征：
+query 乘上内容状态得到 $(2,4)$，乘上归一化状态得到 $2$，所以输出是两个 value 的平均 $(1,2)$。
 
-```math
-S_2=
-\begin{bmatrix}
-2 & 0\\
-1 & 3
-\end{bmatrix},
-\qquad
-z_2=
-\begin{bmatrix}
-1\\
-1
-\end{bmatrix}.
-```
+这里的特征值和 value 都是为了说明流程而编造的数字，不是模型测量。它展示的运算可以写成下面的状态更新。若 $v_t$ 的宽度为 $d_v$，那么内容状态 $S_t$ 是 $d_v\times r$ 矩阵，归一化状态 $z_t$ 是 $r$ 维向量：
 
-若当前位置的 query 特征为 $\phi(q_2)=(1,1)^{\mathsf T}$，它对两个特征方向给出相同权重，于是分子为 $(2,4)$、分母为 $2$，输出为 $(1,2)^{\mathsf T}$，也就是两个 value 的平均。这个例子只展示给定特征值时的状态更新，不是 softmax 的数值近似，也不代表训练出来的特征。
+~~~math
+S_t=S_{t-1}+v_t\phi(k_t)^{\mathsf T},\qquad
+z_t=z_{t-1}+\phi(k_t),
+~~~
+
+当前位置用 query 读出并归一化：
+
+~~~math
+y_t=\frac{S_t\phi(q_t)}{\phi(q_t)^{\mathsf T}z_t}.
+~~~
+
+因为因果 mask 只让当前位置访问有效前缀，所以新 token 到来时只需把自己的 key/value 贡献加到状态里。这个递推正是线性 attention 与“带有限记忆的递归计算”之间的连接；对归一化 attention 而言，不能漏掉分母状态。[Katharopoulos 等人的推导](https://arxiv.org/html/2006.16236) [课程讲义的两项部分和](https://academicweb.nd.edu/~dchiang/teaching/tonn/2024/chapter9.pdf)
 
 ## 24.4 线性长度从哪些维度得来
 
-标准 attention 显式处理 query 与 key 的位置对；线性形式则先计算每个 token 的特征，再把贡献写入大小为 $r\times d_v$ 的状态。因此，对固定的 $r$、$d_k$ 和 $d_v$，随序列长度 $T$ 增长的核心工作为线性：
+标准 attention 在每个位置都要处理越来越长的历史配对；线性形式则让每个新 token 更新一个固定形状的状态，再用当前 query 读状态。若特征宽度 $r$、value 宽度 $d_v$ 等维度不随序列长度 $T$ 增长，这些状态更新和读出的总工作随 $T$ 线性增长，而不是为所有位置建立完整的两两配对。
 
-- 为每个 token 生成 $r$ 维 query/key 特征的代价取决于 $\phi$；若映射包含稠密的 $d_k\to r$ 线性投影，该部分约为 $O(Td_kr)$。
-- 更新分子状态并读取输出的代价约为 $O(Trd_v)$。
-- Q/K/V 投影、输出投影和其余 Transformer 层仍有各自成本，不包含在上述 attention 汇总项里。
+这个结论有明确前提：它只计算 attention 汇总部分，且要求特征宽度固定。生成 $\phi(q)$、$\phi(k)$ 的投影、Q/K/V 投影、输出投影和 Transformer 其他层仍要计算；如果特征映射很宽，或者目标设备上的矩阵形状不合适，实际延迟不一定更低。
 
-逐 token 自回归解码时，每个 attention head 保存一个 $S_t$ 和一个 $z_t$；其状态大小为 $O(rd_v+r)$，不随已生成 token 数增加。实际总量还要乘以层数、head 数和 batch，并与模型权重、临时缓冲区及其他层状态一起计算。这里的定长结论只描述这类 attention 的历史汇总，不是整模型的固定内存承诺。
+在逐 token decode 时，每个 attention head 只需保留形状固定的 $S_t$ 和 $z_t$。它们的大小约为 $r d_v+r$，不随已生成 token 数逐项增加。实际内存还要乘层数、head 数和并发请求，并加上模型权重、激活值和其他运行状态。这个结果不能单独推导出“整模型内存恒定”。
 
-训练时整段序列已知，可以利用前缀和的结合性做并行 scan 或分块计算；自回归解码则按 token 递推。两种执行方式解决不同的并行问题。训练反向传播需要哪些中间量，取决于具体算法、检查点和重计算策略；直接从前向递推式不能推出所有训练实现都有常数显存。原论文为其方法推导了特定的累计和反向计算。固定宽度下序列长度的渐近复杂度，也不能单独保证实际延迟优于 dense attention：特征宽度、投影、内存访问、kernel 和硬件都会改变结果。[FlashAttention](20-FlashAttention与PagedAttention.md)则保留完整 softmax 配对语义并优化数据搬运，两条路线改写的对象不同。
+训练和生成的执行方式也不同。训练时整段 token 已知，可以对前缀更新使用并行 scan；生成时下一个 token 依赖上一个 token，通常按步递推。原论文为其累计量的前向和反向计算给出线性时间算法，并讨论了相应内存复杂度；普通训练仍需处理 token 级输入、输出和其他层的激活，具体内存取决于实现是否保存或重算中间量。因此，“递推状态固定”不等于“所有训练都只用固定内存”。[原论文 §3.3](https://arxiv.org/html/2006.16236)
+
+最后要区分算法复杂度与设备速度。固定特征宽度时，序列长度方向的配对计算减少了；但状态读写、特征投影、并行 scan 和 kernel 实现仍会影响实际表现。FlashAttention 采用另一条路线：保留标准 softmax attention 的结果，优化数据搬运；线性 attention 则改变了相似度函数或其表示方式。[第十章](10-o-n2-attention的计算与显存瓶颈.md)
 
 ## 24.5 有限特征与 softmax 的边界
 
-有限维特征映射可以直接定义一个便于重排的正值相似度。例如，Katharopoulos 等人的一种实验特征映射为 $\phi(x)=\mathrm{ELU}(x)+1$。它产生正值特征，使内积 kernel 可用于归一化 attention；这并不意味着它等于指数点积 softmax kernel。指数点积核的精确特征表示是无限维的，有限宽度的映射若要接近它，就需要近似方法；另一种可能是直接采用不同的 kernel。两种做法改变的东西不同：前者追求逼近指定 softmax，后者定义另一种注意力相似度。
+这里有两个不同选择。第一种是直接挑一个可以用有限特征表示的相似度函数，于是重排后的计算对这个新 kernel 是精确的。Katharopoulos 等人在实验中使用 $\phi(x)=\mathrm{ELU}(x)+1$，使特征为正；但这个 kernel 不等于标准 softmax 的指数点积 kernel。[原论文 §3.2.1](https://arxiv.org/html/2006.16236)
 
-归一化还要求分母有定义。采用非负相似度、至少有一个有效 key 且相似度总量非零时，权重才可归一化；正值特征是保证这项条件的一种做法。全被 mask 的前缀或数值上接近零的分母，需要实现规定明确策略。加上 $\epsilon$ 可以避免除零，但会改变原来的函数，不能当作从代数推导自动得到的恒等步骤。
+第二种是希望尽量保留 softmax kernel。指数点积的幂级数包含没有固定上限的项；对一般输入，用有限数量特征完整表示全部项做不到。因此，有限特征方法需要用抽样或截断近似它。Performer 的 FAVOR+ 使用正值随机特征近似 softmax kernel，并分析近似误差；如何选随机特征及其误差评估由[第二十五章](25-Performer与Linear-Transformer.md)展开。[Performer](https://arxiv.org/html/2009.14794)
 
-[Performer 论文](https://arxiv.org/abs/2009.14794v4)中的 FAVOR+ 使用正交随机特征近似 softmax kernel，并研究这种近似的估计误差与方差；这些保证和误差如何进入 attention 输出，取决于该方法的特征构造及其假设，见[下一章](25-Performer与Linear-Transformer.md)。本章只需要记住：重排的代数、kernel 的选择和 kernel 的近似误差是三个不同问题。
+归一化还需要分母大于零。若特征映射产生正值、历史前缀中至少有一项，分母就能保持正值；若特征带正负号，累加后可能抵消，归一化就要另外处理。工程实现加一个 $\epsilon$ 可以避免除以零，但它改变了原来的计算函数，不能被说成严格等价推导的一部分。
+
+所以读到“线性 attention 精确”时，先确认精确的是哪一步：求和重排可以对选定 kernel 精确成立；这个 kernel 是否等于 softmax，是另一个问题；有限特征近似 softmax 的误差，又是第三个问题。
 
 ## 24.6 定长状态保留什么，又不能直接取回什么
 
-状态 $S_t,z_t$ 把前缀中的 key/value 信息压到有限个特征方向上。对当前 query，它们可以给出由所选 kernel 加权的 value 汇总；但状态中没有逐 token 保留原始的每个 key/value 条目，因而不像逐项存储的 KV cache 那样能任意单独定位并返回某个历史条目。随着 token 增长，状态形状不变，保留信息的方式由特征映射、模型参数和任务共同决定。固定状态不等于无条件能记住每个细节，也不能只凭状态大小判断某个任务一定成功或失败。
+内容状态和归一化状态可以对当前 query 给出前缀中的 kernel 加权汇总；它们没有逐项保存每个历史 key/value。一个 query 可以读取汇总出的相关内容，但如果后续问题要单独找回某一条任意历史记录，有限状态不像逐项 KV cache 那样保留每个条目的地址和值。不同历史若压成同一状态，后续 query 就无法从状态中区分它们。
 
-本书[第十一章](11-kv-cache长上下文推理和显存增长问题.md)解释逐 token KV cache 的存储与增长；本章的线性状态则是对历史的特征化累计。两者都承接过去信息，但保存对象和读取方式不同。它也不等于所有 RNN 或 SSM：线性 attention 的状态更新有明确的 key 特征外积与 query 读出结构；[第 29 章](29-SSM数学直觉.md)和[第 30 章](30-SSM-RNN-CNN-Attention信息流对比.md)讨论的状态空间和其他递归模型采用各自的状态动力学。读到“线性复杂度”时，应继续确认 feature map 是否有限、归一化如何处理、固定状态保留了什么，以及复杂度是否把投影和执行条件计入。
+这并不意味着线性 attention 一定“记不住长文本”，也不意味着 KV cache 一定“理解得更好”。它们保存信息的方式不同：第十一章的 KV cache 保存逐 token 的 key/value，以序列长度换取逐项访问；本章的线性状态保存固定数量的特征累计，以汇总方式回答 query。具体任务的回忆质量仍需用相应数据测量，不能只按状态大小下结论。
+
+线性 attention 的状态更新有明确的 key 特征累加和 query 读取结构；RNN 或 SSM 使用各自的状态动力学，不能因为都保存状态就统称为线性 attention，分别见[第二十九章](29-SSM数学直觉.md)和[第三十章](30-SSM-RNN-CNN-Attention信息流对比.md)。
+
+面试中可以这样概括：“标准 causal attention 对每个位置都要和历史 key 配对。若相似度可写成有限特征内积，可以交换求和顺序，把历史累计成内容和归一化两种状态，再由 query 读取；固定特征宽度下，attention 汇总对序列长度是线性的，decode 状态也不逐 token 增长。但这只是对选定 kernel 的等价重排，未必等于 softmax；训练内存和真实设备速度还要看具体算法与实现。”

@@ -1,0 +1,1161 @@
+{
+  "confusion_analysis": {
+    "definition": "Pairs are ordered by descending count. share_of_true_intent is the fraction of validation examples with that true label sent to this predicted label; share_of_all_errors is the pair's fraction of all TF-IDF/LinearSVC validation mistakes.",
+    "tfidf_linear_svc": {
+      "error_count": 109,
+      "top_pairs": [
+        {
+          "count": 3,
+          "predicted_intent": "top_up_by_card_charge",
+          "share_of_all_errors": 0.027522935779816515,
+          "share_of_true_intent": 0.2727272727272727,
+          "true_intent": "top_up_by_bank_transfer_charge",
+          "true_intent_support": 11
+        },
+        {
+          "count": 2,
+          "predicted_intent": "pending_transfer",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.11764705882352941,
+          "true_intent": "balance_not_updated_after_bank_transfer",
+          "true_intent_support": 17
+        },
+        {
+          "count": 2,
+          "predicted_intent": "card_delivery_estimate",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.13333333333333333,
+          "true_intent": "card_arrival",
+          "true_intent_support": 15
+        },
+        {
+          "count": 2,
+          "predicted_intent": "compromised_card",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.11764705882352941,
+          "true_intent": "card_payment_not_recognised",
+          "true_intent_support": 17
+        },
+        {
+          "count": 2,
+          "predicted_intent": "extra_charge_on_statement",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.11764705882352941,
+          "true_intent": "card_payment_not_recognised",
+          "true_intent_support": 17
+        },
+        {
+          "count": 2,
+          "predicted_intent": "declined_transfer",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.11764705882352941,
+          "true_intent": "declined_cash_withdrawal",
+          "true_intent_support": 17
+        },
+        {
+          "count": 2,
+          "predicted_intent": "card_payment_not_recognised",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.1111111111111111,
+          "true_intent": "direct_debit_payment_not_recognised",
+          "true_intent_support": 18
+        },
+        {
+          "count": 2,
+          "predicted_intent": "cash_withdrawal_charge",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.14285714285714285,
+          "true_intent": "pending_cash_withdrawal",
+          "true_intent_support": 14
+        },
+        {
+          "count": 2,
+          "predicted_intent": "declined_cash_withdrawal",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.14285714285714285,
+          "true_intent": "pending_cash_withdrawal",
+          "true_intent_support": 14
+        },
+        {
+          "count": 2,
+          "predicted_intent": "pending_top_up",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.14285714285714285,
+          "true_intent": "top_up_failed",
+          "true_intent_support": 14
+        },
+        {
+          "count": 2,
+          "predicted_intent": "card_payment_fee_charged",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.11764705882352941,
+          "true_intent": "transfer_fee_charged",
+          "true_intent_support": 17
+        },
+        {
+          "count": 2,
+          "predicted_intent": "unable_to_verify_identity",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.16666666666666666,
+          "true_intent": "why_verify_identity",
+          "true_intent_support": 12
+        },
+        {
+          "count": 2,
+          "predicted_intent": "verify_my_identity",
+          "share_of_all_errors": 0.01834862385321101,
+          "share_of_true_intent": 0.16666666666666666,
+          "true_intent": "why_verify_identity",
+          "true_intent_support": 12
+        },
+        {
+          "count": 1,
+          "predicted_intent": "reverted_card_payment?",
+          "share_of_all_errors": 0.009174311926605505,
+          "share_of_true_intent": 0.0625,
+          "true_intent": "Refund_not_showing_up",
+          "true_intent_support": 16
+        },
+        {
+          "count": 1,
+          "predicted_intent": "card_payment_fee_charged",
+          "share_of_all_errors": 0.009174311926605505,
+          "share_of_true_intent": 0.0625,
+          "true_intent": "activate_my_card",
+          "true_intent_support": 16
+        },
+        {
+          "count": 1,
+          "predicted_intent": "supported_cards_and_currencies",
+          "share_of_all_errors": 0.009174311926605505,
+          "share_of_true_intent": 0.07692307692307693,
+          "true_intent": "apple_pay_or_google_pay",
+          "true_intent_support": 13
+        },
+        {
+          "count": 1,
+          "predicted_intent": "supported_cards_and_currencies",
+          "share_of_all_errors": 0.009174311926605505,
+          "share_of_true_intent": 0.07692307692307693,
+          "true_intent": "automatic_top_up",
+          "true_intent_support": 13
+        },
+        {
+          "count": 1,
+          "predicted_intent": "top_up_limits",
+          "share_of_all_errors": 0.009174311926605505,
+          "share_of_true_intent": 0.07692307692307693,
+          "true_intent": "automatic_top_up",
+          "true_intent_support": 13
+        },
+        {
+          "count": 1,
+          "predicted_intent": "balance_not_updated_after_cheque_or_cash_deposit",
+          "share_of_all_errors": 0.009174311926605505,
+          "share_of_true_intent": 0.058823529411764705,
+          "true_intent": "balance_not_updated_after_bank_transfer",
+          "true_intent_support": 17
+        },
+        {
+          "count": 1,
+          "predicted_intent": "top_up_reverted",
+          "share_of_all_errors": 0.009174311926605505,
+          "share_of_true_intent": 0.058823529411764705,
+          "true_intent": "balance_not_updated_after_bank_transfer",
+          "true_intent_support": 17
+        }
+      ]
+    }
+  },
+  "counts": {
+    "fit_train_rows": 9003,
+    "intent_count": 77,
+    "validation_rows": 1000
+  },
+  "created_at_utc": "2026-12-03T07:20:19.391136+00:00",
+  "dataset": "BANKING77",
+  "dataset_manifest_sha256": "039ed6a092e44139f8cd131bb88f8e4c582892d0a3a5ec61b421ee583b850e78",
+  "environment": {
+    "logical_cpu_count": 40,
+    "machine": "x86_64",
+    "platform": "Linux-5.15.0-119-generic-x86_64-with-glibc2.35",
+    "processor": "x86_64",
+    "python": "3.12.9",
+    "scikit_learn": "1.9.1"
+  },
+  "evaluation_split": "validation",
+  "method_boundary": "This is an initial validation run. Use the validation split for iteration. The official test split was read only for integrity checks (hash, schema, row and class counts, duplicate counts, and exact-text overlap); it was not used for training, feature/parameter/threshold selection, or model metrics. Report that audit exposure when publishing a later official-test result.",
+  "models": {
+    "majority_class": {
+      "metrics": {
+        "accuracy": 0.019,
+        "macro_f1": 0.0004843047041280604,
+        "weighted_f1": 0.0007085377821393524
+      },
+      "selected_label_from_fit_split": "card_payment_fee_charged"
+    },
+    "tfidf_linear_svc": {
+      "batch_predict_ms_per_example": 0.03502748906612396,
+      "batch_predict_seconds": 0.03502748906612396,
+      "classifier": {
+        "C": 1.0,
+        "class": "sklearn.svm.LinearSVC",
+        "dual": "auto",
+        "max_iter": 5000,
+        "random_state": 42
+      },
+      "fit_seconds": 1.0670972131192684,
+      "metrics": {
+        "accuracy": 0.891,
+        "macro_f1": 0.8913905033008798,
+        "weighted_f1": 0.8908646020001298
+      },
+      "score_note": "LinearSVC scores are not calibrated probabilities; no review threshold is inferred.",
+      "vectorizer": {
+        "lowercase": true,
+        "min_df": 1,
+        "ngram_range": [
+          1,
+          2
+        ],
+        "strip_accents": "unicode",
+        "sublinear_tf": true
+      }
+    }
+  },
+  "official_test_evaluated": false,
+  "official_test_read_for_integrity_audit": true,
+  "official_test_used_for_training_or_model_selection": false,
+  "per_class": {
+    "majority_class": {
+      "Refund_not_showing_up": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      },
+      "activate_my_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      },
+      "age_limit": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "apple_pay_or_google_pay": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "atm_support": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 9
+      },
+      "automatic_top_up": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "balance_not_updated_after_bank_transfer": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "balance_not_updated_after_cheque_or_cash_deposit": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 18
+      },
+      "beneficiary_not_allowed": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      },
+      "cancel_transfer": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      },
+      "card_about_to_expire": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "card_acceptance": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 6
+      },
+      "card_arrival": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 15
+      },
+      "card_delivery_estimate": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "card_linking": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 14
+      },
+      "card_not_working": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "card_payment_fee_charged": {
+        "f1": 0.03729146221786065,
+        "precision": 0.019,
+        "recall": 1.0,
+        "support": 19
+      },
+      "card_payment_not_recognised": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "card_payment_wrong_exchange_rate": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "card_swallowed": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 6
+      },
+      "cash_withdrawal_charge": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 18
+      },
+      "cash_withdrawal_not_recognised": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      },
+      "change_pin": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "compromised_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 9
+      },
+      "contactless_not_working": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 4
+      },
+      "country_support": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "declined_card_payment": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 15
+      },
+      "declined_cash_withdrawal": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "declined_transfer": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "direct_debit_payment_not_recognised": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 18
+      },
+      "disposable_card_limits": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "edit_personal_details": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "exchange_charge": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "exchange_rate": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "exchange_via_app": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "extra_charge_on_statement": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "failed_transfer": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 14
+      },
+      "fiat_currency_support": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "get_disposable_virtual_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "get_physical_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "getting_spare_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "getting_virtual_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "lost_or_stolen_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 8
+      },
+      "lost_or_stolen_phone": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "order_physical_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "passcode_forgotten": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "pending_card_payment": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      },
+      "pending_cash_withdrawal": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 14
+      },
+      "pending_top_up": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 15
+      },
+      "pending_transfer": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 15
+      },
+      "pin_blocked": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "receiving_money": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "request_refund": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "reverted_card_payment?": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      },
+      "supported_cards_and_currencies": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "terminate_account": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "top_up_by_bank_transfer_charge": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "top_up_by_card_charge": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "top_up_by_cash_or_cheque": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "top_up_failed": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 14
+      },
+      "top_up_limits": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "top_up_reverted": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 15
+      },
+      "topping_up_by_card": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "transaction_charged_twice": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "transfer_fee_charged": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "transfer_into_account": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "transfer_not_received_by_recipient": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 17
+      },
+      "transfer_timing": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "unable_to_verify_identity": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "verify_my_identity": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 10
+      },
+      "verify_source_of_funds": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 11
+      },
+      "verify_top_up": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "virtual_card_not_working": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 4
+      },
+      "visa_or_mastercard": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 13
+      },
+      "why_verify_identity": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 12
+      },
+      "wrong_amount_of_cash_received": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 18
+      },
+      "wrong_exchange_rate_for_cash_withdrawal": {
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "support": 16
+      }
+    },
+    "tfidf_linear_svc": {
+      "Refund_not_showing_up": {
+        "f1": 0.9375,
+        "precision": 0.9375,
+        "recall": 0.9375,
+        "support": 16
+      },
+      "activate_my_card": {
+        "f1": 0.967741935483871,
+        "precision": 1.0,
+        "recall": 0.9375,
+        "support": 16
+      },
+      "age_limit": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 11
+      },
+      "apple_pay_or_google_pay": {
+        "f1": 0.96,
+        "precision": 1.0,
+        "recall": 0.9230769230769231,
+        "support": 13
+      },
+      "atm_support": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 9
+      },
+      "automatic_top_up": {
+        "f1": 0.9166666666666666,
+        "precision": 1.0,
+        "recall": 0.8461538461538461,
+        "support": 13
+      },
+      "balance_not_updated_after_bank_transfer": {
+        "f1": 0.7878787878787878,
+        "precision": 0.8125,
+        "recall": 0.7647058823529411,
+        "support": 17
+      },
+      "balance_not_updated_after_cheque_or_cash_deposit": {
+        "f1": 0.9230769230769231,
+        "precision": 0.8571428571428571,
+        "recall": 1.0,
+        "support": 18
+      },
+      "beneficiary_not_allowed": {
+        "f1": 0.875,
+        "precision": 0.875,
+        "recall": 0.875,
+        "support": 16
+      },
+      "cancel_transfer": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 16
+      },
+      "card_about_to_expire": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 13
+      },
+      "card_acceptance": {
+        "f1": 0.7692307692307693,
+        "precision": 0.7142857142857143,
+        "recall": 0.8333333333333334,
+        "support": 6
+      },
+      "card_arrival": {
+        "f1": 0.8148148148148148,
+        "precision": 0.9166666666666666,
+        "recall": 0.7333333333333333,
+        "support": 15
+      },
+      "card_delivery_estimate": {
+        "f1": 0.8,
+        "precision": 0.7142857142857143,
+        "recall": 0.9090909090909091,
+        "support": 11
+      },
+      "card_linking": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 14
+      },
+      "card_not_working": {
+        "f1": 0.8571428571428571,
+        "precision": 0.9,
+        "recall": 0.8181818181818182,
+        "support": 11
+      },
+      "card_payment_fee_charged": {
+        "f1": 0.8837209302325582,
+        "precision": 0.7916666666666666,
+        "recall": 1.0,
+        "support": 19
+      },
+      "card_payment_not_recognised": {
+        "f1": 0.7647058823529411,
+        "precision": 0.7647058823529411,
+        "recall": 0.7647058823529411,
+        "support": 17
+      },
+      "card_payment_wrong_exchange_rate": {
+        "f1": 0.9142857142857143,
+        "precision": 0.8888888888888888,
+        "recall": 0.9411764705882353,
+        "support": 17
+      },
+      "card_swallowed": {
+        "f1": 0.8,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "support": 6
+      },
+      "cash_withdrawal_charge": {
+        "f1": 0.8888888888888888,
+        "precision": 0.8888888888888888,
+        "recall": 0.8888888888888888,
+        "support": 18
+      },
+      "cash_withdrawal_not_recognised": {
+        "f1": 0.9032258064516129,
+        "precision": 0.9333333333333333,
+        "recall": 0.875,
+        "support": 16
+      },
+      "change_pin": {
+        "f1": 0.9166666666666666,
+        "precision": 0.9166666666666666,
+        "recall": 0.9166666666666666,
+        "support": 12
+      },
+      "compromised_card": {
+        "f1": 0.8181818181818182,
+        "precision": 0.6923076923076923,
+        "recall": 1.0,
+        "support": 9
+      },
+      "contactless_not_working": {
+        "f1": 0.8571428571428571,
+        "precision": 1.0,
+        "recall": 0.75,
+        "support": 4
+      },
+      "country_support": {
+        "f1": 0.88,
+        "precision": 0.9166666666666666,
+        "recall": 0.8461538461538461,
+        "support": 13
+      },
+      "declined_card_payment": {
+        "f1": 0.7878787878787878,
+        "precision": 0.7222222222222222,
+        "recall": 0.8666666666666667,
+        "support": 15
+      },
+      "declined_cash_withdrawal": {
+        "f1": 0.8571428571428571,
+        "precision": 0.8333333333333334,
+        "recall": 0.8823529411764706,
+        "support": 17
+      },
+      "declined_transfer": {
+        "f1": 0.8571428571428571,
+        "precision": 0.8,
+        "recall": 0.9230769230769231,
+        "support": 13
+      },
+      "direct_debit_payment_not_recognised": {
+        "f1": 0.9142857142857143,
+        "precision": 0.9411764705882353,
+        "recall": 0.8888888888888888,
+        "support": 18
+      },
+      "disposable_card_limits": {
+        "f1": 0.9166666666666666,
+        "precision": 0.9166666666666666,
+        "recall": 0.9166666666666666,
+        "support": 12
+      },
+      "edit_personal_details": {
+        "f1": 0.9565217391304348,
+        "precision": 1.0,
+        "recall": 0.9166666666666666,
+        "support": 12
+      },
+      "exchange_charge": {
+        "f1": 0.96,
+        "precision": 0.9230769230769231,
+        "recall": 1.0,
+        "support": 12
+      },
+      "exchange_rate": {
+        "f1": 0.8571428571428571,
+        "precision": 0.9,
+        "recall": 0.8181818181818182,
+        "support": 11
+      },
+      "exchange_via_app": {
+        "f1": 0.8695652173913043,
+        "precision": 0.9090909090909091,
+        "recall": 0.8333333333333334,
+        "support": 12
+      },
+      "extra_charge_on_statement": {
+        "f1": 0.8484848484848485,
+        "precision": 0.875,
+        "recall": 0.8235294117647058,
+        "support": 17
+      },
+      "failed_transfer": {
+        "f1": 0.9629629629629629,
+        "precision": 1.0,
+        "recall": 0.9285714285714286,
+        "support": 14
+      },
+      "fiat_currency_support": {
+        "f1": 0.9230769230769231,
+        "precision": 0.9230769230769231,
+        "recall": 0.9230769230769231,
+        "support": 13
+      },
+      "get_disposable_virtual_card": {
+        "f1": 0.9,
+        "precision": 0.9,
+        "recall": 0.9,
+        "support": 10
+      },
+      "get_physical_card": {
+        "f1": 0.9523809523809523,
+        "precision": 1.0,
+        "recall": 0.9090909090909091,
+        "support": 11
+      },
+      "getting_spare_card": {
+        "f1": 0.96,
+        "precision": 1.0,
+        "recall": 0.9230769230769231,
+        "support": 13
+      },
+      "getting_virtual_card": {
+        "f1": 0.9523809523809523,
+        "precision": 0.9090909090909091,
+        "recall": 1.0,
+        "support": 10
+      },
+      "lost_or_stolen_card": {
+        "f1": 0.875,
+        "precision": 0.875,
+        "recall": 0.875,
+        "support": 8
+      },
+      "lost_or_stolen_phone": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 12
+      },
+      "order_physical_card": {
+        "f1": 0.8333333333333334,
+        "precision": 0.8333333333333334,
+        "recall": 0.8333333333333334,
+        "support": 12
+      },
+      "passcode_forgotten": {
+        "f1": 0.9523809523809523,
+        "precision": 0.9090909090909091,
+        "recall": 1.0,
+        "support": 10
+      },
+      "pending_card_payment": {
+        "f1": 0.8148148148148148,
+        "precision": 1.0,
+        "recall": 0.6875,
+        "support": 16
+      },
+      "pending_cash_withdrawal": {
+        "f1": 0.782608695652174,
+        "precision": 1.0,
+        "recall": 0.6428571428571429,
+        "support": 14
+      },
+      "pending_top_up": {
+        "f1": 0.7741935483870968,
+        "precision": 0.75,
+        "recall": 0.8,
+        "support": 15
+      },
+      "pending_transfer": {
+        "f1": 0.8387096774193549,
+        "precision": 0.8125,
+        "recall": 0.8666666666666667,
+        "support": 15
+      },
+      "pin_blocked": {
+        "f1": 0.9166666666666666,
+        "precision": 0.8461538461538461,
+        "recall": 1.0,
+        "support": 11
+      },
+      "receiving_money": {
+        "f1": 0.8888888888888888,
+        "precision": 1.0,
+        "recall": 0.8,
+        "support": 10
+      },
+      "request_refund": {
+        "f1": 0.9090909090909091,
+        "precision": 0.9375,
+        "recall": 0.8823529411764706,
+        "support": 17
+      },
+      "reverted_card_payment?": {
+        "f1": 0.9411764705882353,
+        "precision": 0.8888888888888888,
+        "recall": 1.0,
+        "support": 16
+      },
+      "supported_cards_and_currencies": {
+        "f1": 0.8275862068965517,
+        "precision": 0.75,
+        "recall": 0.9230769230769231,
+        "support": 13
+      },
+      "terminate_account": {
+        "f1": 0.9565217391304348,
+        "precision": 0.9166666666666666,
+        "recall": 1.0,
+        "support": 11
+      },
+      "top_up_by_bank_transfer_charge": {
+        "f1": 0.8,
+        "precision": 0.8888888888888888,
+        "recall": 0.7272727272727273,
+        "support": 11
+      },
+      "top_up_by_card_charge": {
+        "f1": 0.8333333333333334,
+        "precision": 0.7692307692307693,
+        "recall": 0.9090909090909091,
+        "support": 11
+      },
+      "top_up_by_cash_or_cheque": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 11
+      },
+      "top_up_failed": {
+        "f1": 0.7857142857142857,
+        "precision": 0.7857142857142857,
+        "recall": 0.7857142857142857,
+        "support": 14
+      },
+      "top_up_limits": {
+        "f1": 0.8333333333333334,
+        "precision": 0.7142857142857143,
+        "recall": 1.0,
+        "support": 10
+      },
+      "top_up_reverted": {
+        "f1": 0.7586206896551724,
+        "precision": 0.7857142857142857,
+        "recall": 0.7333333333333333,
+        "support": 15
+      },
+      "topping_up_by_card": {
+        "f1": 0.8571428571428571,
+        "precision": 0.8181818181818182,
+        "recall": 0.9,
+        "support": 10
+      },
+      "transaction_charged_twice": {
+        "f1": 0.9375,
+        "precision": 1.0,
+        "recall": 0.8823529411764706,
+        "support": 17
+      },
+      "transfer_fee_charged": {
+        "f1": 0.875,
+        "precision": 0.9333333333333333,
+        "recall": 0.8235294117647058,
+        "support": 17
+      },
+      "transfer_into_account": {
+        "f1": 0.9090909090909091,
+        "precision": 0.9090909090909091,
+        "recall": 0.9090909090909091,
+        "support": 11
+      },
+      "transfer_not_received_by_recipient": {
+        "f1": 0.8333333333333334,
+        "precision": 0.7894736842105263,
+        "recall": 0.8823529411764706,
+        "support": 17
+      },
+      "transfer_timing": {
+        "f1": 0.88,
+        "precision": 0.9166666666666666,
+        "recall": 0.8461538461538461,
+        "support": 13
+      },
+      "unable_to_verify_identity": {
+        "f1": 0.8571428571428571,
+        "precision": 0.8181818181818182,
+        "recall": 0.9,
+        "support": 10
+      },
+      "verify_my_identity": {
+        "f1": 0.9090909090909091,
+        "precision": 0.8333333333333334,
+        "recall": 1.0,
+        "support": 10
+      },
+      "verify_source_of_funds": {
+        "f1": 0.9090909090909091,
+        "precision": 0.9090909090909091,
+        "recall": 0.9090909090909091,
+        "support": 11
+      },
+      "verify_top_up": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 13
+      },
+      "virtual_card_not_working": {
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "support": 4
+      },
+      "visa_or_mastercard": {
+        "f1": 0.96,
+        "precision": 1.0,
+        "recall": 0.9230769230769231,
+        "support": 13
+      },
+      "why_verify_identity": {
+        "f1": 0.8,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "support": 12
+      },
+      "wrong_amount_of_cash_received": {
+        "f1": 0.972972972972973,
+        "precision": 0.9473684210526315,
+        "recall": 1.0,
+        "support": 18
+      },
+      "wrong_exchange_rate_for_cash_withdrawal": {
+        "f1": 0.9032258064516129,
+        "precision": 0.9333333333333333,
+        "recall": 0.875,
+        "support": 16
+      }
+    }
+  },
+  "schema_version": 1,
+  "upstream_revision": "9d081458ff52e53cf7e848f414e6e9344e4e6696"
+}

@@ -1,84 +1,85 @@
 # 第 23 章 MCP 授权、安全与信任边界
 
-贯穿本章的是一个合成的排障任务：用户让助手读取自己选定的本地服务日志，向远程指标服务查询该服务最近十分钟的错误率，并在确认后创建故障单。看上去是一件事，实际经过 Host、MCP Client、多个 MCP Server、操作系统和业务 API。安全判断要沿着请求走一遍：用户让谁看到什么，令牌允许访问哪个资源，哪个服务检查具体业务动作，程序运行时能碰到哪些本地资源。
+假设用户让助手完成三件事：读取本地服务日志、查询远程监控里的错误率、创建一张故障单。不要把“用户同意了这项任务”理解成“一切都安全了”。本机程序能读哪些文件、远程令牌能访问哪个 MCP Server、用户能否读取指定服务的数据、是否确认创建工单，分别由不同的边界检查。
 
-MCP 规定了部分通信和 OAuth 边界；Host 的用户界面、Server 对业务对象的授权和操作系统对进程的约束，仍由各自的实现负责。本章会把协议 MUST/SHOULD、官方安全指南和应用策略分开说明。
+本章沿着这项排障任务走一遍。读完后，遇到“令牌有效但工单被拒绝”“远程 Server 连不上”“本地工具索要不必要的权限”等问题，能判断该查 Host、OAuth、MCP Server、业务 API，还是操作系统。
 
 ## 23.1 Host、Client、Server 与用户同意
 
-Host 是承载助手的应用，例如桌面助手或 IDE；它管理用户交互，并在内部运行一个或多个 MCP Client。Client 按 MCP 协议连接 Server，发现并调用其能力。Server 暴露工具、资源等能力，最终通过自己的程序或下游服务读取数据、执行操作。Host 可以决定向模型展示哪些工具，但工具说明本身不能限制 Server 实际能访问的资源。
+Host 是用户实际使用的应用，例如桌面助手或 IDE。它管理界面和用户身份，内部的 MCP Client 与 MCP Server 通信。Server 再通过自己的程序访问文件、数据库或业务 API。用户面对的是一项任务，系统里却有多个需要单独判断的决定：
 
-回到排障任务，用户可能要作出几种不同的决定：
-
-| 用户决定 | 具体问题 | 它解决什么 |
+| 发生在哪一步 | 用户要判断什么 | 这一步不代表什么 |
 | --- | --- | --- |
-| 配置或启动本地 Server | 我是否信任这段本机运行的程序？ | 允许启动进程；不等于批准它以后所有操作 |
-| 让 Host 暴露某项数据或能力 | 是否把选定日志交给助手，或允许它看到某个工具？ | 限定当前 Host 提供给模型的上下文和入口 |
-| 授权远程 MCP 服务 | 是否让 Client 代表我访问这个受保护服务？ | 取得该资源服务器认可的访问凭据；不自动同意每一项业务动作 |
-| 确认一次有副作用的操作 | 是否真的创建这张故障单，内容发给哪个项目？ | 让用户审核一项具体操作；服务端仍须检查调用者权限 |
+| 配置本地 Server | 是否信任这段程序在本机运行 | 不代表它以后能无条件读取所有文件 |
+| Host 向模型展示工具或资源 | 是否让当前对话使用这些能力或数据 | 不代表每次工具调用都已获业务授权 |
+| 连接受保护的远程 MCP Server | 是否允许 Client 为当前资源申请访问令牌 | 不代表用户能访问所有项目、服务或记录 |
+| 创建故障单等副作用操作 | 是否确认这次提交的内容和目标项目 | 不代替服务端的写入权限校验 |
 
-MCP Tools 通常由模型发现和调用，但规范不规定统一的用户界面。规范 SHOULD 保留人拒绝工具调用的能力；应用 SHOULD 显示模型可用的工具、工具调用发生时给出明显提示，并在适当操作前请求确认。这是协议的交互建议，不是“每个工具每次调用都必须弹窗”的硬性规则。产品可按动作后果设计确认，例如只读错误率查询可与创建或关闭故障单采用不同交互。具体规则仍需由产品和组织定义。[MCP Tools 规范的用户交互说明](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)保留了实现自行选择 UI 的空间。
+MCP Tools 规范建议 Host 让用户知道哪些工具会提供给模型、何时发生调用，并保留拒绝调用的能力；需要确认时，应用可以按操作风险设置交互。因此，产品可以让只读错误率查询免确认，但在创建或关闭工单前展示动作和目标项目。规范给出的是 SHOULD 级建议，并没有规定所有工具都必须每次弹窗。[MCP Tools 用户交互说明](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 
-安装本地 Server 是另一个不同的决定。若 Client 支持一键配置并启动本地 Server，MCP 安全指南要求它在运行前展示未经截断的完整命令、说明命令会在用户系统上执行代码、取得明确同意并提供取消选项。这项要求针对一键配置流程；用户确认安装，不等于已经批准每次读文件或每次写入工单。[MCP 安全最佳实践](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)进一步建议告知本地进程将继承哪些系统权限。
+本地 Server 的“一键配置”有更具体要求：如果 Client 会按配置命令启动本地代码，必须在执行前展示未截断的完整命令，说明这会在用户设备上运行程序，要求明确同意并允许取消。确认启动命令，只说明用户同意运行这个进程；它不能代替对后续高影响动作的审核。[MCP Security Best Practices：Local MCP Server Compromise](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)
 
 ## 23.2 HTTP Authorization 与 OAuth 资源边界
 
-MCP 的 Authorization 规范定义的是受保护 HTTP Server 的传输层 OAuth 流程。这里有三个角色：MCP Client 作为 OAuth Client 发起请求；MCP Server 作为 Resource Server 接收受保护请求；Authorization Server 与用户交互（如需要）并签发访问令牌。Authorization Server 可以由 Server 所属方运行，也可以是另一项服务。
+远程 MCP Server 需要登录时，可以按 HTTP transport 的 MCP Authorization 规范使用 OAuth。把参与方想成三个角色：Client 代表用户发请求；MCP Server 是受保护资源的服务端；Authorization Server 在需要时与用户交互并签发访问令牌。MCP 授权是可选能力；实现 HTTP 授权时 SHOULD 遵守该流程。stdio 不使用同一套 HTTP OAuth 流程，通常从本地进程环境取得凭据。[MCP Authorization 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 
-2026-07-28 规范将此授权机制列为可选能力。实现 HTTP-based transport 授权时 SHOULD 遵循这套流程；stdio transport SHOULD NOT 使用同一 OAuth 流程，通常从进程环境取得凭证。因此，“本地 Server”不自动意味着某一种认证方式：本地 stdio、部署在本机的 HTTP Server、远程 Streamable HTTP Server 处于不同传输边界。[MCP Authorization 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)明确限定了适用范围。
+实际接入时，工程师可以按这条线路检查：
 
-一次 HTTP 授权可按下面的关系理解：
+1. Client 从 MCP Server 发布的受保护资源信息中发现对应的授权服务器，再按 OAuth 流程申请访问。
+2. 请求授权和令牌时，Client 都带 `resource` 参数，说明令牌要交给哪个 MCP Server。它使用该 Server 的规范 URI；不要把它当成对所有下游系统通用的令牌。
+3. Client 取得访问令牌后，在每个 HTTP 请求的 `Authorization: Bearer ...` 请求头中携带。令牌不能放在 URL 查询参数里。
+4. MCP Server 验证令牌是否有效、是否为自己签发或面向自己。验证失败时请求应被拒绝；不能因为调用方声称令牌有效就继续转发。
 
-1. Client 先从受保护资源元数据中发现该 MCP Server 对应的授权服务器，再准备请求用户授权。
-2. Client 在授权请求和 token 请求中都带 RFC 8707 的 resource 参数，标出自己要访问的 MCP Server。该值是目标 Server 的 canonical URI，不是“这次会访问的所有服务”的通配符。
-3. Client 获得 token 后，把它放在每个 HTTP 请求的 Authorization 请求头中；不要放到 URL query 中。
-4. MCP Server 验证 token 的签发者、有效性和目标资源。规范要求 Server 确认 token 是发给自己的；token 可以通过 audience 声明核验，也可以用其他方式确认接收方，因此不能把某种 JWT 格式当作唯一实现。
+这道检查回答的是“请求能不能进入这个 MCP Server”。它还没回答“这个人能不能看支付服务的指标”或“能不能在生产项目创建故障单”。这些问题必须由 MCP Server 或下游业务 API 根据真实用户、租户、目标对象和动作再检查。只知道请求有有效 scope，也不能跳过对象级业务规则。[MCP Authorization 安全考虑](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)
 
-在例子中，Host 的 Client 向远程指标 MCP Server 发起查询，请求的 token 目标是该 MCP Server。Client 应只申请完成指标查询所需的权限；Server 必须验证这个 token 确实适用于自身。[Authorization 安全条款](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)还要求安全保存 token、保护授权服务器通信、使用 PKCE 等 OAuth 安全控制。
-
-token 有效，表示当前请求通过了相应的认证和资源边界检查；它不自动证明用户可以读取任意团队的指标、任意日志，或创建某个项目的工单。Scope 也不能替代服务端针对真实主体、业务对象和动作执行的授权检查。指标 MCP Server 仍应确认当前调用者能否查看目标服务；工单服务仍应检查该身份是否可以在指定项目创建记录。这些业务权限由 MCP Server 或下游业务 API 的所有者落实。
+遇到状态码时也要区分：令牌缺失、无效或过期通常是 `401 Unauthorized`；身份已识别但 scope 或业务权限不足通常是 `403 Forbidden`。检查日志时应同时记录请求目标、主体、授权结果和业务对象，避免只看到“OAuth 成功”就误判整次操作已获准。[MCP Authorization 错误处理](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 
 ## 23.3 Token Passthrough 与 Confused Deputy
 
-一个 MCP Server 可以同时扮演两种身份：面对 MCP Client 时，它是 Resource Server；请求下游工单系统时，它又是 OAuth Client。两段请求属于不同的资源边界。面向 MCP Server 的入站 token 不应直接转给工单 API；Server 必须为下游取得适用于工单 API 的独立凭据。具体凭据可以代表用户，也可以代表服务，取决于下游授权系统和产品设计，MCP 不规定唯一的委派方案。
+现在看指标 MCP Server：它收到发给自己的令牌，随后要访问监控平台。两段连接分别属于 MCP Server 和监控平台。Server 不能把收到的入站令牌不经检查地转交给监控平台。
 
-MCP 把 token passthrough 明确列为禁止的反模式：Server 接受一个并非为自己签发的 token，再把它原样传给下游。若 Server 没有核对 token 的目标资源，下游可能把面向别处的凭据当成自己的访问凭证；即使下游拒绝，原样传递也会模糊哪个组件完成了检查、请求代表谁、审计记录该归到谁。正确边界是先验证发给 MCP Server 的入站 token，再使用由下游授权服务器签发的独立 token。[MCP Authorization 安全条款](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)明确禁止把收到的 Client token pass through 到上游 API。
+这类做法叫 **token passthrough**：Server 接受一个并非为自己签发的令牌，再把它原样传给下游。风险是令牌可能本来是发给其他服务的，MCP Server 若没有验证受众，就可能越过本来该有的资源边界；下游日志也会难以判断究竟是谁发起请求、谁做了权限检查。MCP 规范明确禁止接受或转发不属于自己的令牌。正确做法是先验证入站令牌，再按监控平台的认证设计取得适用于下游服务的独立凭据。[MCP Authorization 安全考虑](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)
 
-Confused deputy（困惑代理）关注的是另一种混淆：代理服务器把自身对第三方服务的能力错误地用于某个 MCP Client 的请求。MCP 安全指南给出了一组具体条件：代理用同一个静态 client ID 访问第三方授权服务器；代理又允许各 MCP Client 动态注册；第三方授权服务器用 consent cookie 记住以前对这个静态 client ID 的同意；代理在把请求送往第三方授权服务器前，没有单独确认当前 MCP Client 已获用户同意。这样，第三方看到的是代理的共同身份和已有同意，不能正确反映当前发起请求的 MCP Client。
+**Confused deputy（困惑代理）**是另一种具体问题：一个代理服务持有访问第三方 API 的能力，却没确认“当前是哪一个 MCP Client 在请求、该用户是否同意这次第三方授权”，于是替来路不明的请求使用了自己的权限。MCP 安全指南列出一组会共同造成风险的条件：
 
-这组条件说明，代理或静态 client ID 本身并不代表一定有漏洞；风险来自多个身份和同意状态被混用。2026-07-28 版 MCP 将 Dynamic Client Registration 标为 deprecated，仅为向后兼容保留。客户端应先用现成的预注册信息；若没有，则在授权服务器支持时使用 Client ID Metadata Documents；DCR 是兼容回退。新实现一般应采用 Client ID Metadata Documents。仍支持旧 DCR 流程的代理，必须保留针对每个 MCP Client 的同意检查和相应的 OAuth 防护。具体条件和处理责任见[MCP Security Best Practices 的 Confused Deputy 条目](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)。
+- 代理对第三方授权服务器共用一个静态 OAuth Client ID；
+- 代理同时允许各个 MCP Client 动态注册自己的 Client ID；
+- 第三方授权服务器用 Cookie 记住“用户已同意这个静态 Client ID”；
+- 代理没有在每个 MCP Client 进入第三方授权前，独立记录并检查用户同意。
+
+四项条件同时出现时，第三方的旧同意可能被误当成当前 MCP Client 的同意。工程上的控制点是代理要逐个 MCP Client 展示调用方身份、请求的第三方 scope 和回调地址，并保存每个用户的同意记录。不是说所有代理或静态 Client ID 都有漏洞；风险来自同意身份被混用。
+
+协议 `2026-07-28` 已将 Dynamic Client Registration（DCR）标为 deprecated，只为兼容旧授权服务器保留；当前规范建议 Client 和 Authorization Server 支持 Client ID Metadata Documents。若企业仍运行 DCR 兼容路径，应确认逐 Client 的同意检查仍有效。[MCP Security Best Practices：Confused Deputy](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)、[MCP Authorization 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 
 ## 23.4 远端和本地部署的攻击面
 
-部署位置决定了请求会经过哪些信任边界。同一项 MCP 能力使用不同 transport 时，风险和控制点也随之改变。
+看 Server 部署在哪里。远程 HTTP 会经过网络和授权发现；本地 stdio 会启动一段本机程序；本地 HTTP 会打开一个能从网络栈访问的监听端口。排查安全问题时先确认属于哪一种：
 
-| 部署方式 | 主要边界 | 需要检查的事项 |
+| 部署方式 | 常见风险 | 该检查什么 |
 | --- | --- | --- |
-| 远程 Streamable HTTP | Client 到网络端点；Client 按服务器提供的发现信息访问授权端点 | 校验 HTTPS、Authorization 和目标资源；验证 Origin；检查发现 URL 和重定向，防止服务端运行的 Client 被诱导访问其内部网络 |
-| 本地 stdio 子进程 | Host 启动的操作系统进程 | 安装来源和启动命令；传入的环境变量；进程用户可读写的文件与外连能力；是否通过 OS 级隔离缩小权限 |
-| 本地 Streamable HTTP | 浏览器/网络请求到本机监听端口 | 验证 Origin；限制监听到 loopback；为连接设置适当认证；不要把“只监听 localhost”当作用户身份认证 |
+| 远程 Streamable HTTP | 假冒端点、令牌发错对象、OAuth 发现请求被引向内网 | 确认 HTTPS 与服务器来源；校验授权 URL 和重定向；服务端部署的 Client 限制出站目标，防止访问私网、云元数据和 localhost。 |
+| 本地 stdio 子进程 | 安装恶意或被接管的程序；程序继承当前用户能读的文件、环境变量和网络权限 | 检查来源和版本；看清启动命令和环境变量；运行时用最小 OS 权限、容器或沙箱限制它能读写和连接的范围。stdio 本身不是沙箱。 |
+| 本地 Streamable HTTP | 网页借 DNS rebinding 访问本机服务 | Server 验证 `Origin`；本机部署时只监听 loopback；仍应配置适当的连接认证。 |
 
-Streamable HTTP 规范要求 Server 对所有入站连接验证 Origin；若收到的 Origin 无效，必须返回 403。本地运行的 Server SHOULD 只监听 loopback，并 SHOULD 为连接实现认证。Origin 检查用于阻止网页借 DNS rebinding 等方式向本地服务发起请求；它不等于用户登录或业务授权。[Streamable HTTP 安全要求](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)也规定该传输将每条 JSON-RPC 请求独立发送为 HTTP POST。
+OAuth 发现值得单独检查：MCP Client 可能根据 Server 提供的 metadata URL 去请求授权服务器。如果 Client 运行在公司服务器上，恶意或配置错误的 URL、DNS 变化或重定向可能诱使它访问公司内网或云元数据地址。应按实际网络限制目的 IP 和出站访问，并检查重定向，不能只验证最初的域名。[MCP Security Best Practices：SSRF](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)
 
-OAuth 发现也会让 Client 跟随 Server 提供的资源元数据和授权服务器元数据地址。如果一个运行在公司网络中的 Client 会按这些地址发起请求，错误的目标 URL、DNS 变化或重定向可能把请求带到原本不应访问的内部服务。MCP 安全指南要求部署在服务端的 Client 考虑 SSRF，并建议按网络环境验证 URL 和重定向、限制出站网络。这里应控制的是 Client 实际可以访问的网络目标；不能只凭 URL 看起来像公开域名就信任它。[MCP 安全最佳实践的 SSRF 说明](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices)列出了这些元数据来源和部署条件。
+Streamable HTTP 还可把部分工具参数映射到 `Mcp-Param-*` 请求头，供网关或中间层识别。若网关按请求头里的 tenant 路由，而 Server 按 JSON 请求体里的 tenant 执行，两边看到不同值就会发生错路由。启用这种映射时，Client、网关和 Server 要采用一致来源；Server 必须校验请求头与正文相符，不符就拒绝。[Streamable HTTP 请求头映射与校验](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 
-HTTP 请求头也参与认证和路由。Bearer token MUST 放在 Authorization 请求头，MUST NOT 放进 URL query。2026-07-28 Streamable HTTP 规范还允许工具 schema 明确将部分参数映射为 `Mcp-Param-*` 请求头，并限定可映射的字段类型与 schema 路径；Client 必须从 `tools/list` 中排除带有无效映射的工具定义。这类映射只是请求参数的传递方式，不是授权凭据。处理请求体的 Server 必须验证映射头与 JSON-RPC 请求体中的对应参数一致；校验失败时须返回 `400 Bad Request` 和 `HeaderMismatch`。这可以避免中间层按请求头路由、而 MCP Server 按请求体执行时，各自依据不同值处理同一请求。映射不能授予业务权限，也不能绕过 Server 的校验。[Streamable HTTP 安全要求](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)规定了映射和校验行为。
-
-stdio 则不是沙箱。常见本地 MCP Server 作为当前用户的子进程启动，能够访问该用户有权访问的环境变量和文件，也能使用其网络权限；Host 和 Server 在同一 OS 信任域中运行，stdio transport 本身不隔离它们。需要限制文件、凭据或网络访问时，应由 Host 和机器操作者设置操作系统级权限或隔离。MCP Roots 在 2026-07-28 已 deprecated，且规范说明它只是 Server 可参考的路径信息，不强制 Server 留在这些目录中。因此 Roots 不能替代文件权限、容器或系统沙箱。[Local Server Security](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/local-server-security)说明了进程继承权限的边界；[Roots 规范](https://modelcontextprotocol.io/specification/2026-07-28/client/roots)明确指出 Roots 不是访问控制机制。
+本地 stdio 的关键点是：Server 作为当前用户的子进程运行，能够访问该用户可读的文件、环境变量和网络。协议没有在进程外面自动套一个隔离层；若需要隔离，必须由 Host 或机器运维者通过 OS 权限、容器或沙箱实现。Roots 只提供路径提示，不限制 Server 实际能访问什么；在 `2026-07-28` 规范中 Roots 已弃用。[MCP Local Server Security](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/local-server-security)、[MCP Roots 规范](https://modelcontextprotocol.io/specification/2026-07-28/client/roots)
 
 ## 23.5 协议边界之外的控制
 
-同一请求需要多个层次各自执行职责。把职责分开，能看出某个安全措施究竟保护了哪条边界：
+把“谁负责什么”列出来，能避免把一个安全措施误当成另一层的替代品：
 
-| 控制所在位置 | 它应回答的问题 | 它不能替代什么 |
+| 责任方 | 必须处理的问题 | 典型做法 |
 | --- | --- | --- |
-| Host | 用户知道哪些数据和工具会暴露吗？能否拒绝调用或审核高影响操作？ | Server 对业务对象的授权；本机进程隔离 |
-| MCP HTTP Authorization | token 是否由可信授权服务器签发，且是为这个 MCP Server 准备的？ | 某个用户能否读取指定团队的对象或执行指定业务动作 |
-| MCP Server 与下游业务 API | 当前主体对真实对象和动作是否有权限？是否使用面向下游服务的凭据？ | Host 对用户展示和收集同意的责任 |
-| Runtime 与操作系统 | 本地进程能读取哪些文件、环境变量，能连到哪些网络？ | OAuth 对远程资源的授权 |
-| 组织的身份与运维平台 | 凭据怎样签发、保管、轮换和撤销？操作如何留痕并用于调查？ | 模型在运行时正确理解不可信内容 |
-| 模型与内容处理层 | 日志、网页或工具结果中是否包含可能影响模型判断的指令？ | 对模型输出的业务授权和最终动作强制 |
+| Host 产品 | 用户知道将暴露什么、正在执行什么吗？高影响动作能否拒绝或确认？ | 显示工具和 Server 来源；按风险展示待执行操作、目标对象和提交内容。 |
+| MCP Client | 连接哪个 Server？令牌发给谁？远程发现 URL 是否安全？ | 按目标 Server 申请 token；保护 token；对服务端部署的 Client 实施 SSRF 和出站网络控制。 |
+| MCP Server 与下游 API | 当前主体能否操作这个具体对象？令牌是否为此服务签发？ | 验证 token audience；按主体、租户、对象和动作做业务授权；使用适用于下游 API 的凭据。 |
+| Host 与系统运维 | 本地程序实际能碰到哪些数据和网络？ | 核实来源并固定版本；限制环境变量、文件权限、进程权限和网络访问。 |
+| 组织运行平台 | 凭据怎样轮换、撤销和调查？ | 安全存储令牌，限制生命周期，保留可关联主体和业务对象的审计记录。 |
+| 模型与内容处理层 | 日志、网页或 Tool 返回中是否夹带不可信指令？ | 把外部内容当作数据处理；不要用模型的“我有权限”替代服务端校验。 |
 
-套回排障任务：日志阅读器的 OS 权限限制它实际能读取的文件；远程指标 Server 检查 token 后还要按用户和服务资源做业务授权；创建故障单前，Host 可以把目标项目和待提交内容展示给用户，但工单 API 仍要检查写入权限。日志中出现的恶意指令还需要按不可信内容处理，不能因为它来自“已连接的 MCP Server”就把它当成可信政策。
+回到故障单：用户同意创建，不能让模型直接调用成功；Host 还要展示待提交项目和内容，MCP Server 要验证令牌属于自己，工单 API 要核验用户的项目写权限。本地日志读取则由操作系统文件权限和 Server 自己的路径校验约束。每一层都只证明自己负责的那一件事。
 
-用户确认、OAuth 授权、业务授权和运行时隔离解决不同问题：用户确认表明用户对当前可见操作作出了选择；OAuth token 说明请求可访问某个受保护资源；业务 API 决定主体能否对特定对象执行某项操作；OS 或 Runtime 限制本地代码的实际访问范围。模型输出中的“我已获得同意”或工具结果里的某个标签都不能代替这些边界上的校验。各层如何和身份、最小权限及内容风险衔接，分别见[第 12 章：工具身份与授权模型](12-工具身份与授权模型.md)、[第 13 章：工具风险与最小权限控制](13-工具风险与最小权限控制.md)和[第 42 章：不可信内容与提示注入边界](42-不可信内容与提示注入边界.md)。
+面试时可以这样回答：我会按“用户是否同意、token 发给哪个资源、业务对象是否授权、代码运行时能访问什么”逐层检查。MCP HTTP OAuth 解决 Client 到受保护 Server 的传输授权，不替代业务对象权限；入站 token 不能 passthrough；本地 stdio 也不自带沙箱。出现代理时再检查静态 Client ID、DCR 和 per-client consent 是否可能把同意混在一起。这样既能指出风险，也能说明各项控制应该落在哪一层。

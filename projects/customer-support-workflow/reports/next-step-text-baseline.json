@@ -1,0 +1,839 @@
+{
+  "dev_label_counts": {
+    "retrieve_utterance": 9600,
+    "take_action": 3684
+  },
+  "dev_rows": 13284,
+  "dev_slices": {
+    "context_turn_count_quartiles": {
+      "cutoffs_from_train": [
+        5,
+        11,
+        17
+      ],
+      "groups": {
+        "q1_up_to_5_prior_turns": {
+          "feature_views": {
+            "role_tagged": {
+              "accuracy": 0.882812,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  2548,
+                  176
+                ],
+                [
+                  229,
+                  503
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.819673,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.926377,
+                  "precision": 0.917537,
+                  "recall": 0.935389,
+                  "support": 2724
+                },
+                "take_action": {
+                  "f1": 0.71297,
+                  "precision": 0.740795,
+                  "recall": 0.687158,
+                  "support": 732
+                }
+              },
+              "rows": 3456,
+              "weighted_f1": 0.881176
+            },
+            "text_only": {
+              "accuracy": 0.876447,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  2534,
+                  190
+                ],
+                [
+                  237,
+                  495
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.810476,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.922293,
+                  "precision": 0.914471,
+                  "recall": 0.93025,
+                  "support": 2724
+                },
+                "take_action": {
+                  "f1": 0.698659,
+                  "precision": 0.722628,
+                  "recall": 0.67623,
+                  "support": 732
+                }
+              },
+              "rows": 3456,
+              "weighted_f1": 0.874926
+            }
+          },
+          "rows": 3456
+        },
+        "q2_up_to_11_prior_turns": {
+          "feature_views": {
+            "role_tagged": {
+              "accuracy": 0.773403,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  1850,
+                  411
+                ],
+                [
+                  412,
+                  959
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.758893,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.818041,
+                  "precision": 0.81786,
+                  "recall": 0.818222,
+                  "support": 2261
+                },
+                "take_action": {
+                  "f1": 0.699745,
+                  "precision": 0.7,
+                  "recall": 0.699489,
+                  "support": 1371
+                }
+              },
+              "rows": 3632,
+              "weighted_f1": 0.773387
+            },
+            "text_only": {
+              "accuracy": 0.765694,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  1806,
+                  455
+                ],
+                [
+                  396,
+                  975
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.752751,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.809321,
+                  "precision": 0.820163,
+                  "recall": 0.798762,
+                  "support": 2261
+                },
+                "take_action": {
+                  "f1": 0.69618,
+                  "precision": 0.681818,
+                  "recall": 0.71116,
+                  "support": 1371
+                }
+              },
+              "rows": 3632,
+              "weighted_f1": 0.766613
+            }
+          },
+          "rows": 3632
+        },
+        "q3_up_to_17_prior_turns": {
+          "feature_views": {
+            "role_tagged": {
+              "accuracy": 0.748854,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  1751,
+                  422
+                ],
+                [
+                  345,
+                  536
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.701629,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.820333,
+                  "precision": 0.835401,
+                  "recall": 0.805798,
+                  "support": 2173
+                },
+                "take_action": {
+                  "f1": 0.582926,
+                  "precision": 0.559499,
+                  "recall": 0.6084,
+                  "support": 881
+                }
+              },
+              "rows": 3054,
+              "weighted_f1": 0.751847
+            },
+            "text_only": {
+              "accuracy": 0.73019,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  1704,
+                  469
+                ],
+                [
+                  355,
+                  526
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.68303,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.805293,
+                  "precision": 0.827586,
+                  "recall": 0.784169,
+                  "support": 2173
+                },
+                "take_action": {
+                  "f1": 0.560768,
+                  "precision": 0.528643,
+                  "recall": 0.597049,
+                  "support": 881
+                }
+              },
+              "rows": 3054,
+              "weighted_f1": 0.734754
+            }
+          },
+          "rows": 3054
+        },
+        "q4_over_17_prior_turns": {
+          "feature_views": {
+            "role_tagged": {
+              "accuracy": 0.775621,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  2011,
+                  431
+                ],
+                [
+                  274,
+                  426
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.699031,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.850857,
+                  "precision": 0.880088,
+                  "recall": 0.823505,
+                  "support": 2442
+                },
+                "take_action": {
+                  "f1": 0.547206,
+                  "precision": 0.497083,
+                  "recall": 0.608571,
+                  "support": 700
+                }
+              },
+              "rows": 3142,
+              "weighted_f1": 0.783207
+            },
+            "text_only": {
+              "accuracy": 0.75366,
+              "confusion_matrix_rows_true_columns_predicted": [
+                [
+                  1965,
+                  477
+                ],
+                [
+                  297,
+                  403
+                ]
+              ],
+              "labels_in_order": [
+                "retrieve_utterance",
+                "take_action"
+              ],
+              "macro_f1": 0.672793,
+              "per_class": {
+                "retrieve_utterance": {
+                  "f1": 0.835459,
+                  "precision": 0.8687,
+                  "recall": 0.804668,
+                  "support": 2442
+                },
+                "take_action": {
+                  "f1": 0.510127,
+                  "precision": 0.457955,
+                  "recall": 0.575714,
+                  "support": 700
+                }
+              },
+              "rows": 3142,
+              "weighted_f1": 0.762979
+            }
+          },
+          "rows": 3142
+        }
+      }
+    },
+    "last_context_speaker": {
+      "action": {
+        "feature_views": {
+          "role_tagged": {
+            "accuracy": 0.803071,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                2044,
+                274
+              ],
+              [
+                316,
+                362
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.712434,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 0.873878,
+                "precision": 0.866102,
+                "recall": 0.881795,
+                "support": 2318
+              },
+              "take_action": {
+                "f1": 0.550989,
+                "precision": 0.569182,
+                "recall": 0.533923,
+                "support": 678
+              }
+            },
+            "rows": 2996,
+            "weighted_f1": 0.800808
+          },
+          "text_only": {
+            "accuracy": 0.788051,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                1999,
+                319
+              ],
+              [
+                316,
+                362
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.697842,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 0.86294,
+                "precision": 0.863499,
+                "recall": 0.862381,
+                "support": 2318
+              },
+              "take_action": {
+                "f1": 0.532745,
+                "precision": 0.531571,
+                "recall": 0.533923,
+                "support": 678
+              }
+            },
+            "rows": 2996,
+            "weighted_f1": 0.788216
+          }
+        },
+        "rows": 2996
+      },
+      "agent": {
+        "feature_views": {
+          "role_tagged": {
+            "accuracy": 0.749625,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                1373,
+                347
+              ],
+              [
+                320,
+                624
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.728134,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 0.804571,
+                "precision": 0.810986,
+                "recall": 0.798256,
+                "support": 1720
+              },
+              "take_action": {
+                "f1": 0.651697,
+                "precision": 0.642636,
+                "recall": 0.661017,
+                "support": 944
+              }
+            },
+            "rows": 2664,
+            "weighted_f1": 0.750399
+          },
+          "text_only": {
+            "accuracy": 0.730105,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                1351,
+                369
+              ],
+              [
+                350,
+                594
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.706398,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 0.789828,
+                "precision": 0.794239,
+                "recall": 0.785465,
+                "support": 1720
+              },
+              "take_action": {
+                "f1": 0.622968,
+                "precision": 0.616822,
+                "recall": 0.629237,
+                "support": 944
+              }
+            },
+            "rows": 2664,
+            "weighted_f1": 0.7307
+          }
+        },
+        "rows": 2664
+      },
+      "customer": {
+        "feature_views": {
+          "role_tagged": {
+            "accuracy": 0.786032,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                3863,
+                819
+              ],
+              [
+                624,
+                1438
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.754258,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 0.842622,
+                "precision": 0.860932,
+                "recall": 0.825075,
+                "support": 4682
+              },
+              "take_action": {
+                "f1": 0.665895,
+                "precision": 0.637129,
+                "recall": 0.697381,
+                "support": 2062
+              }
+            },
+            "rows": 6744,
+            "weighted_f1": 0.788587
+          },
+          "text_only": {
+            "accuracy": 0.774318,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                3779,
+                903
+              ],
+              [
+                619,
+                1443
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.743549,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 0.832379,
+                "precision": 0.859254,
+                "recall": 0.807134,
+                "support": 4682
+              },
+              "take_action": {
+                "f1": 0.654719,
+                "precision": 0.61509,
+                "recall": 0.699806,
+                "support": 2062
+              }
+            },
+            "rows": 6744,
+            "weighted_f1": 0.778059
+          }
+        },
+        "rows": 6744
+      },
+      "empty_context": {
+        "feature_views": {
+          "role_tagged": {
+            "accuracy": 1.0,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                880,
+                0
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.5,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 1.0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "support": 880
+              },
+              "take_action": {
+                "f1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0,
+                "support": 0
+              }
+            },
+            "rows": 880,
+            "weighted_f1": 1.0
+          },
+          "text_only": {
+            "accuracy": 1.0,
+            "confusion_matrix_rows_true_columns_predicted": [
+              [
+                880,
+                0
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "labels_in_order": [
+              "retrieve_utterance",
+              "take_action"
+            ],
+            "macro_f1": 0.5,
+            "per_class": {
+              "retrieve_utterance": {
+                "f1": 1.0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "support": 880
+              },
+              "take_action": {
+                "f1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0,
+                "support": 0
+              }
+            },
+            "rows": 880,
+            "weighted_f1": 1.0
+          }
+        },
+        "rows": 880
+      }
+    }
+  },
+  "feature_views": {
+    "role_tagged": {
+      "classifier": {
+        "C": 1.0,
+        "class": "LinearSVC",
+        "class_weight": null,
+        "max_iter": 5000,
+        "random_state": 0
+      },
+      "dev_metrics": {
+        "accuracy": 0.796748,
+        "confusion_matrix_rows_true_columns_predicted": [
+          [
+            8160,
+            1440
+          ],
+          [
+            1260,
+            2424
+          ]
+        ],
+        "labels_in_order": [
+          "retrieve_utterance",
+          "take_action"
+        ],
+        "macro_f1": 0.750167,
+        "per_class": {
+          "retrieve_utterance": {
+            "f1": 0.858044,
+            "precision": 0.866242,
+            "recall": 0.85,
+            "support": 9600
+          },
+          "take_action": {
+            "f1": 0.642289,
+            "precision": 0.627329,
+            "recall": 0.65798,
+            "support": 3684
+          }
+        },
+        "rows": 13284,
+        "weighted_f1": 0.79821
+      },
+      "local_runtime_seconds": {
+        "classifier_fit": 5.355,
+        "dev_transform_and_predict": 2.131,
+        "vectorizer_fit_transform_train": 15.704
+      },
+      "vectorizer": {
+        "class": "TfidfVectorizer",
+        "dtype": "float32",
+        "fit_vocabulary_size": 111802,
+        "max_features": 200000,
+        "min_df": 2,
+        "ngram_range": [
+          1,
+          2
+        ],
+        "sublinear_tf": true
+      }
+    },
+    "text_only": {
+      "classifier": {
+        "C": 1.0,
+        "class": "LinearSVC",
+        "class_weight": null,
+        "max_iter": 5000,
+        "random_state": 0
+      },
+      "dev_metrics": {
+        "accuracy": 0.783499,
+        "confusion_matrix_rows_true_columns_predicted": [
+          [
+            8009,
+            1591
+          ],
+          [
+            1285,
+            2399
+          ]
+        ],
+        "labels_in_order": [
+          "retrieve_utterance",
+          "take_action"
+        ],
+        "macro_f1": 0.736505,
+        "per_class": {
+          "retrieve_utterance": {
+            "f1": 0.847782,
+            "precision": 0.861739,
+            "recall": 0.834271,
+            "support": 9600
+          },
+          "take_action": {
+            "f1": 0.625228,
+            "precision": 0.601253,
+            "recall": 0.651194,
+            "support": 3684
+          }
+        },
+        "rows": 13284,
+        "weighted_f1": 0.786062
+      },
+      "local_runtime_seconds": {
+        "classifier_fit": 5.497,
+        "dev_transform_and_predict": 2.046,
+        "vectorizer_fit_transform_train": 15.396
+      },
+      "vectorizer": {
+        "class": "TfidfVectorizer",
+        "dtype": "float32",
+        "fit_vocabulary_size": 129457,
+        "max_features": 200000,
+        "min_df": 2,
+        "ngram_range": [
+          1,
+          2
+        ],
+        "sublinear_tf": true
+      }
+    }
+  },
+  "input_boundary": "prior delexed turns only; current decision turn and target excluded",
+  "label_counts_by_decision_speaker": {
+    "dev": {
+      "action": {
+        "take_action": 3684
+      },
+      "agent": {
+        "retrieve_utterance": 9600
+      }
+    },
+    "train": {
+      "action": {
+        "take_action": 29190
+      },
+      "agent": {
+        "retrieve_utterance": 75985
+      }
+    }
+  },
+  "last_context_speaker_rule": {
+    "dev_metrics": {
+      "accuracy": 0.664258,
+      "confusion_matrix_rows_true_columns_predicted": [
+        [
+          7880,
+          1720
+        ],
+        [
+          2740,
+          944
+        ]
+      ],
+      "labels_in_order": [
+        "retrieve_utterance",
+        "take_action"
+      ],
+      "macro_f1": 0.538421,
+      "per_class": {
+        "retrieve_utterance": {
+          "f1": 0.779426,
+          "precision": 0.741996,
+          "recall": 0.820833,
+          "support": 9600
+        },
+        "take_action": {
+          "f1": 0.297417,
+          "precision": 0.354354,
+          "recall": 0.256243,
+          "support": 3684
+        }
+      },
+      "rows": 13284,
+      "weighted_f1": 0.645752
+    },
+    "input_caveat": "uses speaker metadata; not a text-only comparison",
+    "rule": "agent -> take_action; all other/empty speakers -> retrieve_utterance"
+  },
+  "limitations": [
+    "This is a first lexical baseline, not the official ABCD CDS model reproduction.",
+    "Full prior history is used without a token limit; no tokenizer parity is claimed.",
+    "The dev comparison is for iteration; the dataset test split is not a blind holdout.",
+    "Runtime is local wall-clock time and is not a production latency estimate."
+  ],
+  "python": "3.12.9",
+  "sample_unit": "one raw agent/action event; no CDS value expansion or terminal-derived rows",
+  "scikit_learn": "1.9.1",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "status": "local_demo",
+  "task": "predict raw next_step for agent/action decision events",
+  "test_policy": "test was not exported, fitted, scored, or used for feature/model selection",
+  "train_label_counts": {
+    "retrieve_utterance": 75985,
+    "take_action": 29190
+  },
+  "train_majority_baseline": {
+    "chosen_label": "retrieve_utterance",
+    "dev_metrics": {
+      "accuracy": 0.722674,
+      "confusion_matrix_rows_true_columns_predicted": [
+        [
+          9600,
+          0
+        ],
+        [
+          3684,
+          0
+        ]
+      ],
+      "labels_in_order": [
+        "retrieve_utterance",
+        "take_action"
+      ],
+      "macro_f1": 0.419507,
+      "per_class": {
+        "retrieve_utterance": {
+          "f1": 0.839014,
+          "precision": 0.722674,
+          "recall": 1.0,
+          "support": 9600
+        },
+        "take_action": {
+          "f1": 0.0,
+          "precision": 0.0,
+          "recall": 0.0,
+          "support": 3684
+        }
+      },
+      "rows": 13284,
+      "weighted_f1": 0.606334
+    }
+  },
+  "train_rows": 105175
+}

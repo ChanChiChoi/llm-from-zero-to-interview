@@ -43,3 +43,15 @@
 | [Signals](https://opentelemetry.io/docs/concepts/signals/) | OpenTelemetry 项目；在线规范概念页，访问于 2026-12-01 | Supported signal list and definitions | 遥测信号术语及成熟状态；以当前规范为准 |
 | [MLflow Tracking](https://mlflow.org/docs/latest/tracking/) | MLflow 项目；latest 文档，访问于 2026-12-01 | Overview / concepts | 实验 run、参数、代码版本、指标与 artifacts 的工具实例 |
 | [Machine Learning Systems](https://mlsysbook.ai/) | MLSysBook 项目；在线教材，访问于 2026-12-01 | Contents / system coverage | 系统级主题覆盖组织样本；不证明本书读者效果 |
+
+## 2026-12-08 第 1 章来源复核
+
+本次复核通过官方/项目页面再次确认第 1 章保留的事实表述：
+
+- [Kubernetes GPU scheduling](https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/) 页面当前文档导航包含 v1.37；GPU 资源调度仍需结合节点上的厂商驱动与 device plugin 配置理解。正文只用它说明资源暴露与调度接口，不把当前文档版本当作永久事实。
+- [Slurm GRES](https://slurm.schedmd.com/gres.html) 说明 GPU 等 Generic Resources 需显式配置，作业提交时声明请求；正文将它作为 HPC 作业资源接口实例。
+- [NVIDIA DCGM Health Monitoring](https://docs.nvidia.com/datacenter/dcgm/latest/learn/modules/health-monitoring.html) 将被动监测定义为读取运行遥测而不运行专门负载；[DCGM Diagnostics](https://docs.nvidia.com/datacenter/dcgm/latest/learn/modules/dcgm-diagnostics.html) 明确诊断可能消耗计算、内存、PCIe、NVLink、CPU、功率与冷却资源，并可能干扰运行中的任务。
+- [OpenTelemetry Signals](https://opentelemetry.io/docs/concepts/signals/) 页面仍列 traces、metrics、logs、baggage 为当前支持项；Events（日志的一种）和 Profiles 仍标为开发中或 proposal 阶段。
+- [AI Infrastructure · MLSys Fall 2026](https://mlsys.github.io/) 当前课程页将硬件、内存、通信、运行时、分布式训练/推理及可复现测量放在同一系统课程范围；只作为课程组织样本，不据此断言读者效果。
+
+本次没有修改这些事实性段落；MLflow Tracking 的功能描述仍由原记录中 2026-12-01 已核对的官方文档支持。

@@ -10,7 +10,7 @@
 
 ## 当前状态
 
-前 24 本主书正文第一版已完成，第三册已完成项目作品集和多模态实战；第二十五册正在启动，新增项目见下文。本文件用于把可写进简历的项目统一整理成路线、产出物和面试表达，并继续补齐 Agent Harness、工具协议生态、AI Infra 和推理框架方向的项目任务。
+前 24 本主书正文第一版已完成，第三册已完成项目作品集和多模态实战；第二十五册正在推进，已完成前四章、固定数据审计、首轮基线、主要错分分析和人工复核路由合同，新增项目见下文。本文件用于把可写进简历的项目统一整理成路线、产出物和面试表达，并继续补齐 Agent Harness、工具协议生态、AI Infra 和推理框架方向的项目任务。
 
 ## 项目 1：miniGPT from scratch
 
@@ -1155,8 +1155,8 @@ Serving 扩展固定 vLLM `v0.30.0` 和 SGLang `v0.5.20`：分别追踪 QSA acti
 
 来源与证据范围见 [Qwen3.5-Omni 架构来源记录](research/model-update-2026-09/qwen3.5-omni-source-notes.md)。
 
-## 项目 23：银行客服工单分流与按需后训练
+## 项目 23：多轮客服流程建议与难例扩展
 
-沿第二十五册搭建一个可复核的工单分流项目：输入英文客服消息，输出 BANKING77 白名单意图，再由可审计的业务映射路由到人工队列；不确定、非法或越界输出进入人工复核。项目先完成数据版本、业务验收指标和多数类/规则、TF-IDF 线性分类基线，再根据实际误差决定是否训练 Qwen3-0.6B LoRA SFT 候选，最终比较分流质量、复核比例、时延、内存和成本。
+该项目为人工客服提供多轮流程建议：输入对话上下文和经审核的流程指引，输出经过约束的下一步候选，不执行退款或改址等业务动作。以固定版本的 ASAPP ABCD 作为可复现起点，再按两条路径扩展攻关内容：先设计难例暴露问题，或先加入版本化领域知识/角色设定再构造样本验证。扩展样本需标记来源、目的、标签依据和审核状态，训练增强与独立挑战评估分开。
 
-公开数据只用于可复现工程练习，不能表述为某银行生产工单；不处理账户信息、不提供金融建议、不执行账户操作，也不自动回复客户。项目说明和当前交付状态见 [`projects/bank-support-ticket-routing/README.md`](projects/bank-support-ticket-routing/README.md)；目前仍处于设计阶段，代码和实验结果待完成。
+项目入口见 [`customer-support-workflow/README.md`](projects/customer-support-workflow/README.md)，当前工作状态与未解问题记录在 [`progress/book-25-project-start-2026-12-03.md`](progress/book-25-project-start-2026-12-03.md)。此前 BANKING77 分支保留为历史项目，不再是第 25 册主线：[`旧项目说明`](projects/bank-support-ticket-routing/README.md)。

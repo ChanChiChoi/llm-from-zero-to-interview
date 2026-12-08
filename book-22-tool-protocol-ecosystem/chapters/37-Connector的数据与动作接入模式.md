@@ -1,72 +1,117 @@
 # 第 37 章 Connector 的数据与动作接入模式
 
-“接上一个 Connector”并没有说明数据怎样到达模型、调用发生在什么时候，也没有说明连接能否修改源系统。本章沿着外部数据的路径和用户动作的路径辨认接入方式。Microsoft 365 Copilot 的同步与联邦 Connector、Power Platform 的 API Connector 是具体产品例子；这些产品词义不能拼成跨平台标准。
+“接上一个 Connector”还没有说清楚数据怎样到达 Agent、什么时候访问外部系统、能不能修改源数据。本章沿一个支持工单的任务把这些问题拆开：工程师需要查找过去的相似问题，也想把当前工单的优先级调高。查找内容和修改工单是两种不同操作，即使产品把它们放在同一个 Connector 入口中。
 
 ## 37.1 Connector 是产品接入概念，不是单一协议
 
-Connector 通常是产品给“连接某个外部数据源或服务”这件事起的名字。它可能指一条定期把内容同步进搜索索引的管道、一组让用户登录外部服务的连接设置，也可能指把 API 操作包装成 Agent 或工作流可调用能力的适配器。判断它是什么，要看数据如何流动、谁在什么时候访问源系统、接口实际暴露什么，不能只凭 Connector 这个词推出协议、权限或写入能力。
+Connector 是产品对“连接外部数据或服务”的一种称呼，不是所有平台共用的一种协议。判断它的作用，要看数据从哪里来、在什么时候访问源系统、结果放在哪里，以及它实际提供读取还是写入。
 
-Microsoft 的产品文档正好展示了这些差别：Microsoft 365 Copilot 的 synced connector 把外部内容索引到 Microsoft Graph；federated connector 在查询时通过 MCP 访问外部服务；Power Platform connector 则向 Power Apps、Power Automate 和 Copilot Studio 等产品暴露服务操作及触发器。[Microsoft 对三种 Connector 的比较](https://learn.microsoft.com/en-us/plugins/plugin-type-connectors)把它们作为不同接入路径分别处理。[Power Platform 的 Connector 架构说明](https://learn.microsoft.com/en-us/connectors/connector-architecture)也把 action 与 trigger 定义为连接器提供的操作类型。
+Microsoft 的文档用三种产品路径说明这个差异：
 
-| 产品语境 | Connector 连接的对象 | 典型数据或调用路径 |
+| 产品语境 | Connector 接入什么 | 典型路径 |
 | --- | --- | --- |
-| Microsoft 365 synced connector | 外部内容源与 Microsoft Graph 索引 | 源内容被采集、映射并写入索引，Copilot 或搜索体验再查询索引 |
-| Microsoft 365 federated connector | Microsoft 365 Copilot 与外部 MCP Server | 查询时由宿主调用 MCP 工具，服务端访问源系统并返回结果 |
-| Power Platform connector | Power Platform 产品与外部服务 API | App、Flow 或 Agent 使用预置或自定义 action；部分连接器还提供 trigger |
+| Microsoft 365 同步型 Connector | 外部内容与 Microsoft Graph 索引 | Connector 把内容写入索引，Copilot 或 Search 再查索引 |
+| Microsoft 365 联邦型 Connector | Copilot 与外部 MCP Server | 用户查询时，宿主请求 Server 访问外部系统并返回结果 |
+| Power Platform Connector | Power Apps、Power Automate、Copilot Studio 等产品与服务 API | 应用或流程调用 Action；部分 Connector 还提供事件触发器 |
 
-设想一名支持工程师要查找工单并调整优先级：搜索过去一年的工单，与把当前工单优先级改为“紧急”，是两个不同任务。前者需要一条可检索的数据路径；后者需要一个会在工单系统中产生副作用的操作。一个产品入口可能把两者组合起来，但组合不等于它们拥有同一套数据存放、权限和执行语义。
+这三类不是行业标准分类，而是 Microsoft 对其产品接入方式的区分。Power Platform 的 Action 是用户或流程发起的操作；Trigger 则在事件发生或轮询发现新数据时启动流程。[Microsoft Copilot Connector 类型比较](https://learn.microsoft.com/en-us/plugins/plugin-type-connectors)；[Power Platform Connector 架构](https://learn.microsoft.com/en-us/connectors/connector-architecture)。
+
+回到工单任务：“搜索过去一年与登录失败有关的案例”需要查内容；“把 SR-1042 的优先级改成紧急”需要执行写操作。前者可以依赖索引或查询时访问源系统，后者必须由有写权限的 API Action、MCP Tool 或平台操作完成。一个接入入口可以组合两者，但不能因此认为数据存放和权限相同。
 
 ## 37.2 同步索引与联邦实时访问
 
-在 Microsoft 365 的 synced 模式中，数据通过具体连接器支持的采集或提交方式进入 Microsoft Graph；每条 external item 包含记录内容、可搜索属性和访问控制列表（ACL）。搜索和 Copilot 查询的是已索引内容；源记录发生变化后，变更也需要按连接器的合同同步到索引。[Microsoft Graph 的 external item 说明](https://learn.microsoft.com/graph/connecting-external-content-manage-items)把内容、属性和 ACL 列为索引对象的组成部分，并分别说明新增、更新和删除索引项的操作。
+### 同步型：先把内容送进索引，再查询
 
-这个过程可以按“源记录 → 采集/提交与字段映射 → Graph 索引 → 搜索/问答结果”来理解。同步策略和调度决定索引何时看到新增或改动，ACL 映射决定谁能看到索引中的记录。因此，检索结果代表索引最近保存的视图，不应在未核对同步周期和失败处理前被当成源系统的即时状态。Microsoft 的部署文档还特别指出，增量爬取不会处理权限变更，需定期运行全量爬取以维持同步准确性。[同步与权限更新说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/deployment-overview)
+同步型路径可以画成一条直线：
 
-在 federated 模式中，查询沿着“用户问题 → Copilot 宿主与 MCP Client → MCP Server → 外部系统 → 返回结果”的路径进行。外部内容不被写入 Microsoft Graph 索引；服务端在查询时用获准的身份访问源系统，然后将该次请求所需的结果返回宿主。[Microsoft 的联邦 Connector 概览](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/federated-connectors-overview)说明该路径使用 MCP、以用户身份和权限访问数据，并将源系统保留为记录权威。这里的“实时”表示查询时访问源端，不等于线性一致性、固定时延或任何服务等级保证；源系统本身的副本、缓存与更新规则仍会影响实际结果。
+```text
+工单系统 → 采集/字段映射 → Microsoft Graph 索引 → 搜索与 Copilot 查询
+```
 
-两种路径都能让 Copilot 使用外部信息，但回答所依据的数据位置不同。同步索引把源内容的一个受权限控制的副本纳入目标产品的搜索面，适合需要在该产品索引中发现内容的场景；联邦访问把每次查询交给在线服务端，适合不希望将内容导入该索引或必须在查询时调用源系统的场景。Microsoft 在 2026 年 11 月更新的[Connector 选择文档](https://learn.microsoft.com/en-us/plugins/plugin-type-connectors)也把数据访问、时效、是否索引和工作流需求列为选择维度。这个产品案例不证明所有供应商都按相同的两类模式划分 Connector。
+在 Microsoft Graph Connector 中，每个外部记录会成为一个 `externalItem`。它包含可搜索内容、属性和访问控制列表（ACL）；ACL 告诉 Microsoft 体验哪些用户或组可以看到这条索引记录。[Graph externalItem 文档](https://learn.microsoft.com/en-us/graph/connecting-external-content-manage-items)说明了这三部分。
+
+用户搜索到的是索引里最近一次保存的内容，不一定是工单系统刚刚更新的状态。管理员要选择同步频率、字段映射以及 ACL 更新方式。Microsoft 当前部署指南说明，增量爬取同步新增或变化的项目，但不处理权限变更；需要定期全量爬取来校正权限和索引状态。[同步安排与权限更新说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/deployment-overview)。
+
+### 联邦型：用户提问时再访问源系统
+
+联邦型查询可以沿着这条路径理解：
+
+```text
+用户问题 → Copilot/MCP Client → 联邦 Connector 的 MCP Server → 工单系统 → 返回结果
+```
+
+Microsoft 当前联邦 Connector 文档说明，内容不会因此被写入 Microsoft 365 索引；用户用自己的凭据连接数据源，源系统按用户权限返回内容，源系统仍是工单记录的权威位置。[Federated connectors overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/federated-connectors-overview)。文档里的“查询时访问”表示这次请求会到源端取结果，不保证固定响应时间，也不承诺源服务没有缓存或延迟。
+
+| 比较点 | 同步型 | 联邦型 |
+| --- | --- | --- |
+| 查询时读取的位置 | Microsoft Graph 索引 | 外部系统当前提供的结果 |
+| 源数据是否复制到该索引 | 是 | 否 |
+| 新内容怎样变得可查 | 等待下一次同步或刷新 | 查询时调用在线服务 |
+| 谁检查源系统权限 | 索引 ACL 反映源权限，再由 Microsoft 体验过滤 | 外部系统按已认证用户的权限检查 |
+| 常见故障点 | 同步失败、映射错误、ACL 未更新 | MCP Server、网络、认证或源系统暂时不可用 |
+
+核对 Microsoft 文档时还发现一个重要的版本边界：详细的联邦 Connector 页面目前列出写、更新和删除工具，但明确说 Researcher 体验不支持这些操作；通用 Connector 总览页仍保留“联邦 Connector 只读”的旧概括，页脚显示它在 2026-10-06 更新。[通用总览页](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/overview)。因此，项目上线前要看目标 Copilot 体验的具体能力页和 MCP Server 当前暴露的工具，并在该体验中验证；不要只凭“Connector”名称或一页总览判断能否写入。
 
 ## 37.3 内容检索连接与动作执行连接
 
-内容检索回答“哪些资料或记录与问题相关”。常见接口是搜索、过滤、读取记录或返回内容与引用；它可以查索引，也可以在查询时调用源系统。动作执行回答“要对外部系统做什么”，例如创建工单、改写字段、发评论或关闭记录。动作必须有一个真正执行操作的 API、MCP Tool 或平台 Action；仅能搜索到一条记录并不意味着能修改它。
+检索和动作可以在同一产品中出现，但它们回答不同问题：
 
-Microsoft Graph Connectors API 中的 `externalItem` 更新和删除操作维护的是 Microsoft Graph 索引项，不是原工单系统里的业务记录。若要改工单本身，还需要另一个有写入能力且经过源系统授权的操作接口。[Microsoft Graph 文档](https://learn.microsoft.com/graph/connecting-external-content-manage-items)分别把索引项内容更新和删除描述为索引管理操作。这个区别很容易被“连接器支持更新/删除”这样的表述遮住：先问更新的是索引副本，还是权威数据源。
+| 请求 | 系统需要做什么 | 结果发生在哪里 |
+| --- | --- | --- |
+| “找出过去一年类似的登录故障” | 搜索或读取相关内容 | 返回索引记录或源系统查询结果 |
+| “把 SR-1042 的优先级设为紧急” | 调用会改变记录的 Action/Tool | 工单系统中的业务记录发生变化 |
 
-同一接入点可以同时提供读取与写入能力，也可以把它们拆开。MCP 规范中的 Tool 是宿主能够发现并调用的操作接口，具体工具可查询数据库、调用 API 或执行计算；规范不规定它必须只读，也不替源服务授予业务权限。[MCP 2026-07-28 Tools 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)说明宿主如何列举和调用工具，同时建议应用为调用提供可见性与人工拒绝的机会。对应地，MCP Resource 是服务器向客户端提供上下文数据的接口，使用方式由宿主决定；它不等于一次写入动作。[MCP Resources 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)
+还有一个容易混淆的例子：通过 Microsoft Graph Connectors API 更新 `externalItem`，更新的是 Microsoft Graph 里的索引记录；它不会自动更新源工单。删除这个 `externalItem` 是清理索引内容，不是删除工单。[Graph 对 externalItem 更新和删除的说明](https://learn.microsoft.com/en-us/graph/connecting-external-content-manage-items)。
 
-在 Microsoft 365 Copilot 的联邦 Connector 中，MCP Server 可以只公开检索工具，也可以公开创建、更新或删除工具。当前联邦 Connector 详细文档说明，若提供了相应工具，支持的 Copilot 体验可在用户确认后执行这些动作；源系统仍按该用户的权限授权，而 Researcher 体验不支持写入。[联邦 Connector 的动作与体验说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/federated-connectors-overview)。需要注意，Microsoft 的[一般 Connector 总览页](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/overview)截至 2026-12-01 的复核仍在写动作计划之后保留“联邦 Connector 只读”的概括，与详细页面按宿主区分能力的说明不一致。判断当前可用能力时应查看目标宿主的具体支持页和连接器暴露的工具，而不能把总览页的旧概括推广到所有体验。
+MCP 也区分两类接口。Resource 用来提供可读取的上下文数据；Tool 则是 Agent 可以请求服务器执行的操作，具体可以查询、创建或修改业务记录。MCP 规范建议应用让用户看见可用工具和调用过程，并在操作前给用户拒绝的机会，但它不规定每个宿主必须使用哪一种确认界面。[MCP Resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources)；[MCP Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)。
 
-截至 2026-12-01 的复核，该页面将写、更新和删除工具默认设为逐工具确认；用户可选择仅允许本次、允许当前会话或始终允许。服务商新增或修改写工具后，该工具会重新要求批准；读取工具不需要确认。用户可以展开确认卡片查看操作参数；在用户回应前，宿主不会把待确认操作发送到连接系统，用户取消则不执行该操作。这些是 Microsoft 宿主的产品行为，不是 MCP 规范统一规定的交互策略。用户确认、宿主策略和源系统授权解决的是不同问题：确认用于让用户审阅本次拟执行的操作，连接凭证用于证明调用主体是谁，源系统授权决定该主体能不能真的修改该记录。对于“搜索并调高优先级”的流程，合理的数据路径可以是索引先找出候选，再由一个独立的 API 或 MCP Tool 对已确认的工单执行更新，最后将操作结果返回给用户。索引搜索结果负责定位，源端操作结果负责确认副作用是否发生。
+Microsoft 联邦 Connector 对具体产品行为规定得更细：写、更新和删除工具需要用户批准；用户可以查看拟操作参数并选择本次允许、当前对话允许或一直允许；用户拒绝后不会向外部系统发送该操作。新增或修改的写工具会重新要求批准。Researcher 体验仍是只读；其他支持的体验也要看具体工具和连接器设置。无论用户是否确认，源系统仍按用户的实际权限执行最终检查。[联邦 Connector 写操作与确认规则](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/federated-connectors-overview)。
+
+这个边界在面试中可以这样说：搜索结果告诉我“发现了哪个工单”；它本身不证明修改已发生。我会检查是否真的调用写工具、用户是否批准、源系统是否接受，以及最终记录是否变化。
 
 ## 37.4 身份、源权限和数据生命周期
 
-接入是否安全，不能只看用户有没有在 Copilot 中看到 Connector。至少要分清三道控制：管理员是否让该连接对某些用户可用；连接向外部系统以什么身份认证；源系统如何判断该身份能读或改哪些数据。管理员启用连接并不自动让每位用户获得源系统权限；模型选中一个工具也不是授权决定。
+连接配置、用户登录、业务权限和索引副本是不同环节。可以用下面的表先定位每种路径的权限由谁执行：
 
-Microsoft 的 tenant-configured synced connector 由管理员配置连接和数据源凭证，连接器可使用服务凭证采集组织内容，再把源 ACL 映射到索引项，让不同用户仍只能看各自有权访问的内容。配置错误可能把索引设为组织内人人可见，造成内容过度共享；详见[同步连接权限配置](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-access-permissions)。对自助同步连接，管理员先允许连接，用户再使用自己的身份和授权；截至 2026-12-01 的复核，Microsoft 仍将该功能标为预览且仅向部分客户提供。该模式按用户索引内容，用户断开连接或管理员停用时会删除相应索引内容并停止同步，详见[自助同步连接说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-personal-sync-connectors)。
+| 接入方式 | 请求使用什么身份 | 权限在哪里检查 | 断开或禁用意味着什么 |
+| --- | --- | --- | --- |
+| 租户管理员配置的同步型 Connector | 管理员配置数据源凭据；如产品需要，也可能使用服务账号 | Graph 索引项中的 ACL 控制用户能否看见记录 | 停止同步与清理 Graph 索引项是不同操作；不能据此推断源工单会被删除 |
+| Microsoft 自助同步 Connector | 用户用自己的凭据连接 | 源系统按用户权限决定可同步范围，Microsoft 为该用户建立独立索引 | 该功能仍为预览并只向部分客户开放；用户断开或管理员关闭后，索引内容删除且同步停止 |
+| Microsoft 联邦 Connector | 用户用自己的凭据在查询时连接 | 外部系统在查询或动作执行时检查该用户权限 | 管理员禁用会暂停 Connector 但保留配置；删除自定义 Connector 才会移除配置 |
 
-联邦 Connector 则由用户使用自己的凭证连接外部数据源，源系统在查询或动作执行时检查该用户的访问权。管理员可控制连接是否可用及其用户范围；用户撤销连接会影响个人接入，管理员禁用会暂停整个连接，但不等于删除外部服务中的源数据。自定义联邦 Connector 的文档区分“禁用连接”和“删除连接配置”，并指出设置变更可能需要时间传播到各 Microsoft 365 体验。[联邦连接的管理与禁用说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/set-up-custom-federated-connectors)
+租户同步 Connector 里，源权限要正确映射到索引 ACL；错误地把内容设成“所有人可见”会造成过度共享。[Microsoft 对 Connector 权限的管理说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-access-permissions)。同步更新权限也要注意：Microsoft 的增量爬取不处理权限变更，管理员需按其部署合同安排全量刷新。
 
-还要分清几种被含混称作“删除”的对象：删除源工单是业务动作；删除 Graph external item 是清理索引副本；删除 Graph connection 会移除该连接下索引的项目；禁用联邦 Connector 是暂停该产品入口；删除联邦 Connector 配置是移除连接设置。Microsoft Graph 文档说明了[删除连接的行为](https://learn.microsoft.com/en-us/graph/connecting-external-content-manage-connections)，但这不等于删除源系统业务记录；产品连接的管理操作也不能自动撤销同一远端服务被其他 Agent 或集成使用的凭证。断开连接不会自动等价为“所有副本、缓存、日志和其他应用都已清除”，需要逐层核对各系统的生命周期与保留规则。
+自助同步 Connector 的预览范围、用户身份和索引清理规则是 Microsoft 产品行为，不能外推给别的平台。Microsoft 当前文档说明它按用户建立隔离索引，用户断开或管理员禁用后会删除对应索引内容并停止同步。[自助同步 Connector 当前说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-personal-sync-connectors)。
+
+对自定义联邦 Connector，Microsoft 将“禁用”和“删除”分开：禁用会暂停接入并保留配置；删除会移除 Connector 配置。设置传播到 Microsoft 365 各体验最多可能需要 10 分钟，用户也可能需要刷新页面或开新会话。[联邦 Connector 管理说明](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/set-up-custom-federated-connectors)。
+
+也要把“隐藏 Plugin”“禁用 Connector”“停止远端 MCP Server”“撤销外部账号授权”“删除索引内容”分别核对。Microsoft 的治理文档明确指出，阻止或卸载 Plugin 不一定会停止远端服务、撤销授权或移除 Connector 索引；同一个服务还可能被其他 Plugin 使用。[Microsoft Plugin 管理边界](https://learn.microsoft.com/en-us/plugins/manage)。
 
 ## 37.5 Connector、MCP Server 与 Plugin 的组合
 
-把这三个对象放在不同层，组合关系就清楚了：Connector 描述某产品如何接入外部数据或服务；MCP Server 是一个可独立运行并通过 MCP 暴露 Tools、Resources 等能力的端点；Plugin 是特定产品用于发现、分发或管理能力的包或入口。它们可以被组合，但名称相近不代表彼此包含或由同一层负责。
+三者可能一起出现，但责任在不同位置：
 
-例如，Microsoft 365 Copilot 的 Plugin 可以组合一个 Agent、若干 Skill、Connector 配置，以及指向远端 MCP Server 的连接信息。微软文档明确指出，远端 MCP Server 和连接服务通常独立于包运行；包可以带引用或配置，但不会因为已安装 Plugin 就替用户完成源系统授权，也不会接管 MCP Server 的运行与可用性。[Plugin 组件选择说明](https://learn.microsoft.com/en-us/plugins/choose-plugin-components)还提醒，连接器是否可打包、怎样鉴权和哪些宿主支持，取决于目标 Microsoft 体验；同一包不能被假定在每个 Copilot 入口中行为相同。[Connector 与 Plugin 的产品边界](https://learn.microsoft.com/en-us/plugins/plugin-type-connectors)
+| 对象 | 它在系统里做什么 | 工单场景中的例子 |
+| --- | --- | --- |
+| Connector | 让某个产品按其合同接入数据或服务 | Microsoft 365 里配置工单数据源 |
+| MCP Server | 运行并通过 MCP 提供 Resources 或 Tools 的服务 | 查询当前工单、调高优先级的远端接口 |
+| Plugin | 产品用来发现、分发或管理一组能力的包或入口 | 一个包含 Agent/Skill、连接配置和图标的可安装包 |
 
-沿用[上一章的 Plugin 与 Action 分层](36-Plugin与Action的封装层级.md)，可以把一次支持工单任务拆成：Plugin 负责让目标宿主发现和分发组合；Skill 给 Agent 可复用的处理指引；Connector 让它找到工单数据；远端 MCP Server 或 API Action 执行查询、更新等操作；工单服务本身保存业务记录并执行最终权限检查。若其中某一服务离线、用户撤销权限或包被隐藏，每一层需要各自响应。Microsoft 的管理说明指出，阻止或卸载 Plugin 不一定会停止远端服务、撤销授权、删除 Connector 索引数据，或阻止其他 package 使用同一服务。[产品管理边界](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/manage)
+一个 Plugin 可以声明 Connector 配置、提供 Skill 指引，并引用远端 MCP Server；但是远端 Server 仍由它自己的运行环境维护。安装 Plugin 不会自动部署 Server、替用户登录源系统，也不接管其业务授权。Microsoft 的 Connector 文档同样提醒，某项 Connector 是否能放入 Plugin package、在哪个 Copilot 体验中可用，要按目标产品路线核实。[Microsoft Connector 与 Plugin 组合说明](https://learn.microsoft.com/en-us/plugins/plugin-type-connectors)。
+
+因此，出现“用户找不到工具”时，应分别查 package 是否可见、Connector 是否对用户开放、MCP Server 是否在线、工具是否在其清单中、外部账号是否已连接。把所有问题统称为“Plugin 坏了”，容易让负责清单、产品权限和服务运行的团队互相推诿。
 
 ## 37.6 按任务选择接入路径
 
-选型先写清用户要得到什么结果，再问数据在哪里、何时取、是否需要副作用以及谁来授权。之后确认目标 Agent 宿主支持哪一种产品入口、连接由谁维护、出现权限变更或服务故障时如何恢复。Connector 的营销名称不能替代这些问题。
+选接入方式时，先把任务拆成“要查什么”和“要改什么”，再确认源数据是否能复制、查询时是否必须访问最新状态、谁来认证以及目标产品支持哪些操作。
 
-| 任务需要 | 可优先评估的路径 | 需要核对的条件 |
+| 用户需要完成的事 | 可以优先评估的接入路径 | 上线前要验证什么 |
 | --- | --- | --- |
-| 在大量组织内容中统一搜索、筛选并引用 | 面向目标产品的同步索引 Connector | 可否复制内容；同步周期；源 ACL 如何映射及更新；索引删除责任 |
-| 回答必须在查询时访问动态或敏感数据 | 支持的联邦 Connector 或直接服务连接 | 目标宿主是否支持；用户凭证如何传递；源系统是否执行最终授权；服务是否在线 |
-| 需要创建、修改、删除或提交记录 | API Action、Power Platform Action 或 MCP Tool | 工具实际暴露的操作；用户确认策略；源系统权限与操作结果；是否会产生不可逆副作用 |
-| 需要事件触发后自动启动流程 | 提供相应 trigger 的工作流/平台 Connector | 轮询或推送方式；触发条件；重复事件与失败恢复由哪个系统负责 |
+| 在大量历史内容中搜索并引用 | 目标产品支持的同步索引 Connector | 内容复制范围、字段映射、ACL、刷新频率、删除索引的责任 |
+| 查询源端当前状态且不想导入产品索引 | 联邦 Connector 或直接 MCP/API 查询 | 目标宿主是否支持、用户身份怎样传递、源权限怎样检查、服务不可用时怎样报错 |
+| 创建、更新或删除外部记录 | API Action、Power Platform Action 或 MCP Tool | 是否真正暴露写操作、确认和权限策略、失败重试是否会重复副作用、结果怎样核实 |
+| 某个外部事件发生后启动流程 | 提供 Trigger 的工作流 Connector | 是定时轮询还是事件推送、触发延迟、重复事件和失败恢复由谁处理 |
 
-复杂任务可以混合路径。以工单为例：历史经验和相关知识可来自同步索引；当前负责人和状态可通过查询时的服务读取；修改优先级由独立写操作完成；成功后由源系统保留权威记录，索引按自己的同步合同更新。混合设计需要说明记录版本、失败恢复和访问权限怎样在检索与动作之间衔接，不能只把几个连接器名称放进同一 Plugin。
+工单项目可能同时用几条路径：历史案例放入索引供搜索；当前工单状态通过联邦查询获取；优先级更新由一个独立写 Tool 执行；操作完成后以工单系统的返回结果为准。每条路径都要记录数据位置、所用身份、权限判断、版本和失败恢复。同步与联邦没有脱离任务的普遍优劣排序；成本、延迟和安全结论需要在具体产品、数据规模、刷新规则和目标宿主下评估。
 
-这些路径没有脱离任务的通用优劣排序。同步索引改变了内容存放和新鲜度责任；联邦访问依赖查询时的服务可用性与身份传递；动作接入需要面对副作用与源端授权；工作流 Connector 还可能按触发器自动启动流程。比较延迟、安全性或维护成本时，必须固定具体产品、连接方式、数据规模、更新策略和目标宿主，再依据对应测量或文档作结论。
+面试时可以用一句话总结选择理由：我先判断任务要读取索引、查询源端还是改变业务记录，再核对 Connector 的数据副本、用户身份、源端权限、确认策略和失败恢复；Connector 的产品名称本身不足以说明它能做什么。

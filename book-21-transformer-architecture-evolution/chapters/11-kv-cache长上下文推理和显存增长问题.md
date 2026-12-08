@@ -1,37 +1,26 @@
 # 第十一章：KV Cache、长上下文推理和显存增长问题
 
-上一章统计 attention 在一段序列上建立多少 query-key 交互。本章把视线移到自回归生成：模型每次只追加一个 token，哪些历史计算可以复用，哪些历史状态必须继续保留？
+先看一个服务容量问题：32 层模型同时接待 16 个请求，每个请求要保留 8192 个 token 的历史；如果每层有 32 个 K/V heads、每个 head 维度为 128，缓存用 BF16 保存，仅 K 和 V 两份数据就约占 64 GiB。若把 K/V heads 减到 8，其余条件不变，这部分约为 16 GiB。这里还没算模型权重和其他运行时显存。
 
-读完本章，读者应能沿一次生成过程说明 KV cache 如何更新；按模型层数、活跃请求长度、KV head 数和数据类型估算显式 KV 的容量；并区分模型结构改变了多少历史信息、serving 系统怎样摆放这些状态、目标硬件上实际需要测量什么。
+这只是按张量形状估算的 cache payload，不是某台机器的实测占用；但它先回答了工程师最关心的问题：并发请求和历史长度会直接吃掉显存。本章会从一次对话的生成过程出发，解释这些数据为什么要留、如何算每个请求的成本、哪些架构能减少它，以及服务框架如何管理它们。
 
-这里以因果 Transformer 的常规全局 attention 为主。MQA/GQA/MLA 的架构细节由[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)展开，attention 计算由[第十章](10-o-n2-attention的计算与显存瓶颈.md)展开，稀疏模式、位置扩展和推理系统的完整实现分别见[第十九章](19-Sliding-Window与稀疏注意力.md)、[第二十章](20-FlashAttention与PagedAttention.md)及相关专题。本章用它们解释 KV 容量的边界，不重复完整实现教程。
+## 11.1 跟着一次对话看 KV Cache 在保存什么
 
-## 11.1 从一次生成看历史状态怎样复用
+假设用户输入 4 个 token。Prefill 阶段一次处理整个输入，在每层算出这 4 个位置的 K 和 V 并保存下来。模型用输入最后位置的 logits 采样出第一个新 token。要继续预测下一个 token，模型再把刚采样的 token 送入网络；每层只为这个新位置计算 Q、K、V，把新 K/V 加到 cache，然后让新 query 读取 prompt 和当前 token 的 K/V。
 
-设输入 prompt 有 $n$ 个 token。Prefill 阶段一次处理整个 prompt，并在每层保存这些位置产生的 key 和 value。prompt 最后一个位置的输出分布可用于采样第一个新 token。
+| 发生的事 | 当前 query 行数 | 可读取的 K/V 位置 | 输出 |
+| --- | ---: | ---: | --- |
+| Prefill 处理 4 个输入 token | 4 行 | 第 1–4 行分别读取 1、2、3、4 个位置 | 保存 4 组 K/V；用末位置 logits 采样第一个新 token |
+| 处理第一个新 token | 1 行 | 4 个 prompt 位置 + 当前 token，共 5 个 | 预测下一个 token |
+| 处理第二个新 token | 1 行 | 4 个 prompt 位置 + 2 个新位置，共 6 个 | 继续生成 |
 
-要继续预测后续 token 时，模型把新 token 逐层送入网络。令 $h_t^{(\ell)}$ 为第 $\ell$ 层当前 token 的输入， $W_Q^{(\ell)}$、$W_K^{(\ell)}$、$W_V^{(\ell)}$ 是该层学习到的投影矩阵；这个位置计算新的 query、key 和 value：
+如果不保留 cache，生成下一 token 时就要重新计算前缀里旧 token 的各层状态。因果 attention 下，未来位置不会回头改变旧位置的 K/V；只要模型参数、旧 token、位置编号和可见规则没变，缓存复用与重新计算旧前缀在数学上等价，浮点实现仍可能因累加顺序而有舍入差异。Cache 存的是推理过程中可复用的中间状态，不是模型权重，也不是对话文本本身。
 
-~~~math
-q_t^{(\ell)}=h_t^{(\ell)}W_Q^{(\ell)},\qquad
-k_t^{(\ell)}=h_t^{(\ell)}W_K^{(\ell)},\qquad
-v_t^{(\ell)}=h_t^{(\ell)}W_V^{(\ell)}
-~~~
+## 11.2 Prefill 与 Decode 的工作量不是一回事
 
-将新的 key 和 value 加入本层可见集合后，该位置的 query 读取历史位置和当前自己的 key，并用对应的 value 汇总结果。新 K/V 留在 cache 中，供之后的位置读取。每一层都有自己的历史状态；一层的输出还是下一层新位置计算的输入。
+Prefill 一次处理许多 query；Decode 每次只处理一个新位置的 query，但这个 query 要读取越来越长的历史。用 prompt 长度为 4、之后处理 3 个新增 token 位置的例子，三个 decode query 分别读取 5、6、7 个 key；每个 head 合计 18 个 query-key 位置对。更长 prompt 的计算方式相同，先按每一行能看到多少历史位置求和。
 
-缓存之所以能复用，是因为在因果注意力中，未来 token 不会改写较早位置的隐藏状态。在参数、旧 token、位置编号和旧位置可见规则不变，且逐位置运算是确定的条件下，数学上缓存计算与每步重算整个前缀结果相同；不同实现的浮点舍入仍可能略有差异。[Stanford MS&E 319 的 KV caching 讲义](https://web.stanford.edu/class/msande319/lectures/lecture-5-notes.pdf)给出了这个等价条件和逐层更新过程。若位置规则或 attention pattern 会随输入长度变化，需按具体模型核对等价条件。
-
-KV cache 是推理时复用的运行状态，不是模型权重。关闭 cache 仍可生成文本，但每一步都会重新计算已有前缀，通常浪费大量工作。
-
-## 11.2 Prefill 与 Decode 做的工作不同
-
-| 阶段 | Query 与 Key 的长度 | 这一步主要做什么 |
-| --- | --- | --- |
-| Prefill | 对长度为 $n$ 的 prompt， $T_q=T_k=n$ | 并行处理 prompt 的各位置，并建立每层历史 K/V |
-| Decode | 每步 $T_q=1$ ， $T_k$ 随已处理历史增长 | 计算新位置，并让它读取已有 K/V |
-
-生成第一个 token 通常直接使用 prefill 末位置的 logits。此后每个新增位置贡献一行 query-key 交互。先假设批次里的 $B$ 条请求都有长度为 $n$ 的已缓存前缀，且各处理 $m$ 个新增位置； $H_q$ 表示 query head 数。第 $j$ 个新增位置可读取 $n+j$ 个 key，这些 decode 行合计包含：
+一般地，设 prompt 长度为 $n$，decode 阶段要处理 $m$ 个新增 token 位置。第 $j$ 个新位置在加入 cache 后可读取 $n+j$ 个 key，位置对总数为：
 
 ~~~math
 N_{\mathrm{decode\ pairs}}
@@ -39,98 +28,115 @@ N_{\mathrm{decode\ pairs}}
 = B H_q\left(mn+\frac{m(m+1)}{2}\right)
 ~~~
 
-该式只数位置交互，不含每层投影、MLP、softmax 等其他运算。请求长度不同时，应按各请求的 query 行和历史长度分别求和。cache 避免了逐步重算旧位置的投影和前馈网络，但新 query 仍要读取随历史长度增长的 K/V。完整的 prefill 与 decode 复杂度口径见[第十章](10-o-n2-attention的计算与显存瓶颈.md)。
+这里的 $m$ 是送入模型处理的新位置数，不是把 prefill 已给出的首个采样 token 再算一次。请求长度不同时，应对每个请求分别用它当前的历史长度求和。这个式子只数 attention 的位置交互，不含 projection、MLP、softmax、KV 读写实现和调度开销。
 
-## 11.3 一条请求的 cache 里有多少数据
+| 阶段 | Query 与 key 的长度 | 主要做什么 | 额外要看的指标 |
+| --- | --- | --- | --- |
+| 训练 | 通常 $T_q=T_k=T$ | 并行处理整段序列，并计算反向梯度 | step 时间、activation 和训练总显存 |
+| Prefill | prompt 长度为 $n$，通常 $T_q=T_k=n$ | 读入 prompt，产生各层 K/V，并给出首个采样 token | 首 token 延迟、输入长度与并发 |
+| Decode 单步 | $T_q=1$，key 长度随历史增长 | 新 query 读取已有 K/V，再写入当前 token 的 K/V | 每 token 延迟、历史状态的读取和活跃请求数 |
 
-对一层全局 attention，令 $B$ 为请求数、$H_{\mathrm{kv}}$ 为 K/V head 数、$T$ 为每个请求已保留的 token 数、$d_h$ 为每个 head 的维度。常见 K/V 张量可以写成：
+Cache 省掉的是旧位置的重复计算；它没有让新 query 不再访问历史 K/V。首 token 延迟、Decode 每 token 延迟和整体吞吐是不同指标。下一节先把 cache 容量算清楚；attention 的 pair 计算见[第十章](10-o-n2-attention的计算与显存瓶颈.md)。
 
-~~~math
-K_{\mathrm{cache}},V_{\mathrm{cache}}
-\in \mathbb{R}^{B\times H_{\mathrm{kv}}\times T\times d_h}
-~~~
+## 11.3 先算一个 token 的 K/V，再算整批请求
 
-普通 MHA 中 $H_{\mathrm{kv}}=H_q$ ；MQA/GQA 可让多个 query heads 共用较少的 K/V heads。实际实现可能把维度换序、切成 blocks 或按并行设备分片，但这些变化本身不改变逻辑上需要保留的状态。
+一个 token 在每层各保存一份 key 和一份 value。因此，每 token 的 cache 大小由四件事决定：模型层数、K/V heads 数、每个 head 的维度，以及数据类型占用的字节数。
 
-假设有 $L$ 层，每层使用相同的 K/V head 数和 head dimension，每个 cache 元素占 $s$ bytes，则显式全局 KV 的 payload 为：
-
-~~~math
-M_{\mathrm{KV}}=2LBTH_{\mathrm{kv}}d_hs\ \mathrm{bytes}
-~~~
-
-因子 $2$ 来自 K 和 V 两份。若第 $i$ 个活跃请求的已保留长度为 $T_i$ ，把 $BT$ 换成各请求长度之和：
+先用上一节的模型配置手算。若有 32 层、32 个 K/V heads、每个 head 128 个元素，K 和 V 都用 BF16（每个元素 2 bytes），一个请求每多处理一个 token，要增加：
 
 ~~~math
-M_{\mathrm{KV}}=2LH_{\mathrm{kv}}d_hs\sum_{i=1}^{B}T_i\ \mathrm{bytes}
+2\times32\times32\times128\times2
+=524{,}288\ \mathrm{bytes}
+=512\ \mathrm{KiB}
 ~~~
 
-这是 cache 数据本身的估算。它不包含模型权重、attention workspace、block metadata、对齐和 allocator 预留，也没有判断这些数据会如何分到不同 GPU。对混合 attention、滑动窗口或递归状态模型，应逐层记录状态类型和大小，不能把同一个全局 attention 公式套到每层。
+前面的因子 2 是 K 和 V 两份。一个请求保留 8192 个 token，cache payload 约 4 GiB；16 个相同长度请求约 64 GiB。若 K/V heads 改成 8，一个 token 降为 128 KiB，一个 8192-token 请求约 1 GiB，16 个请求约 16 GiB。以下数字假设层数、head dimension 和精度不变：
 
-### 一个可以手算的容量例子
+| K/V heads | 每请求每新增 token | 每请求保留 8192 token | 16 个同长度请求 |
+| ---: | ---: | ---: | ---: |
+| 32 | 512 KiB | 4 GiB | 64 GiB |
+| 8 | 128 KiB | 1 GiB | 16 GiB |
+| 1 | 16 KiB | 128 MiB | 2 GiB |
 
-设 $L=32$、$B=16$、每个请求保留 $T=8192$ 个 token、$H_{\mathrm{kv}}=32$、$d_h=128$ ，并用 BF16 的 $s=2$ bytes 估算：
+这张表说明了 MHA、GQA 和 MQA 对 cache payload 的直接影响：在 head dimension、层数和精度相同的假设下，payload 随 K/V heads 数成比例变化。它不能仅凭比例推断质量和实测速度。MQA 原论文说明共享 K/V heads 可减少增量解码反复读取的 K/V 数据；GQA 论文则研究了 query heads 分组共享 K/V heads，并报告了其特定 uptraining 设置下的质量与速度结果。[MQA 原论文](https://arxiv.org/abs/1911.02150)，[GQA 原论文](https://arxiv.org/abs/2305.13245)
+
+现在把手算推广。令 $L$ 为层数，$B$ 为同时保留 cache 的请求数，$T_i$ 为第 $i$ 个请求实际保留的位置数，$H_{\mathrm{kv}}$ 为 K/V heads 数，$d_h$ 为每个 head 的维度，$s$ 为每个 K/V 元素占用的 bytes。若各层使用相同形状和精度：
 
 ~~~math
 M_{\mathrm{KV}}
-=2\times32\times16\times8192\times32\times128\times2
-=68{,}719{,}476{,}736\ \mathrm{bytes}
-=64\ \mathrm{GiB}
+=2L H_{\mathrm{kv}}d_hs\sum_{i=1}^{B}T_i
+\quad\mathrm{bytes}
 ~~~
 
-这是 16 个相同长度活跃请求的 KV payload，不是整卡总显存。如果其他条件不变而 $H_{\mathrm{kv}}=8$ ，payload 为 $16$ GiB。对单个请求而言，每新增长一个 token 的 cache 约为：
+若所有请求长度相同为 $T$，则 $\sum_i T_i=BT$。MHA 通常有 $H_{\mathrm{kv}}=H_q$；GQA/MQA 的 K/V heads 更少。真实实现可能改变张量维度顺序、按 block 存储或分到多张卡上，但逻辑 payload 仍由实际保存的状态数量决定。
 
-~~~math
-2LH_{\mathrm{kv}}d_hs
-=131{,}072\ \mathrm{bytes}
-=128\ \mathrm{KiB}
-~~~
+估算值只包括 K/V 数据本身。它没有包含模型权重、workspace、分页元数据、量化尺度、尾部空槽、allocator 预留，也没有反映 tensor parallel 等并行策略如何分片。不同层若采用不同 head 数、不同状态或滑动窗口长度，应逐层相加，不能把一个统一的 $H_{\mathrm{kv}}$ 公式硬套到全模型。
 
-所以可以先算每请求、每 token 的成本，再乘当前活跃请求的实际长度。最大并发不能只用一个“batch size”代替：长度不同的请求占用也不同，分页尾槽、权重、workspace 和并行布局还要另外记账。
+## 11.4 Decode 为什么经常碰到显存带宽压力
 
-## 11.4 Decode 为什么会受历史 K/V 的搬运限制
+Decode 时，每层新位置的 query 都要读取可见历史 K/V 来算分数和加权结果。沿用上表配置，把单个请求的历史长度改成 32K：32 个 K/V heads、32 层、BF16 时，历史 K/V payload 约为 16 GiB；8 个 K/V heads 时约为 4 GiB。它们是整条历史状态的容量，也给出了每个 decode 位置可能要访问的数据量级。
 
-每个 decode query 需要和可见历史 keys 计算分数，并从对应 values 汇总结果。历史越长，单步 attention 读取的状态越多；batch 越大，系统同时保留的请求状态也越多。Shazeer 提出 MQA 时，正是以增量解码重复加载大型 K/V 张量的内存带宽成本作为动机。[原论文](https://arxiv.org/abs/1911.02150)
+这不是说 profile 一定会显示每步从显存芯片搬运恰好 16 GiB：GPU 的缓存层级、GQA 下的复用方式、kernel、batch 和数据布局都会影响实际流量。但历史越长，query 要处理的 K/V 越多；当权重和 cache 的读取成为主要成本时，单纯增加算力不一定能同比降低 token latency。MQA 与 GQA 的论文也把增量解码时加载历史 K/V 的带宽成本作为设计动机。
 
-这不是说任何 decode 请求都必然受显存带宽限制。短上下文、不同 batch、不同 head 结构、权重读取、kernel 和硬件缓存都会改变瓶颈。公式能估容量和历史状态的量级；实际 token latency 或吞吐需要绑定模型、输入长度分布、并发、设备、数据类型和推理实现测量。
+容量和带宽要分开排查：
 
-Prefill 与 decode 的延迟口径也不同：prompt 变长会增加 prefill 计算和首 token 等待；长历史会增加后续 decode 每步要处理的状态。端到端首 token 延迟还会受排队和调度影响，不能只用 attention 复杂度估出。
+- **容量问题：** 活跃请求的历史 K/V 是否能留在设备上？是否被挤出、换出或迫使降低并发？
+- **带宽问题：** 每个 decode step 要读多少 K/V？请求长度和 batch 增大后，token latency 如何变化？
+- **计算问题：** query-key 点积、softmax 和其它模型层是否占主要时间？
 
-## 11.5 哪些方法改变状态量，哪些只改变管理方式
+这三类问题的解决方案不同。线上测量至少应记录 prompt 与输出长度分布、并发、模型和精度、硬件、cache 命中/换出情况、首 token 延迟与 decode token 延迟。单看显存占用或平均 tokens/s，很难定位瓶颈。
 
-这些方法作用在不同层。比较时先问它改了每 token 保存的表示、允许直接读取的历史，还是状态在设备上的分配方式。
+## 11.5 减少每个 token 的状态，或把状态移到别处
 
-| 方法 | 改变什么 | 仍需核对的边界 |
+模型结构可以减少每 token 要保存的内容；系统也可以用更低精度表示状态，或把状态放到 GPU 以外的存储层。它们能解决不同的预算约束，比较时不要把“显存更省”直接当作“推理必然更快”。
+
+| 方法 | 直接改变什么 | 要继续核对什么 |
 | --- | --- | --- |
-| MHA、MQA、GQA | 显式 K/V head 数不同；在每 head 维度和精度相同的情况下，cache payload 随 $H_{\mathrm{kv}}$ 成比例变化 | MQA/GQA 的质量与实际延迟不能仅由 head 数比例推出；论文结论受模型、训练和硬件设置约束。定义与证据见[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md) |
-| MLA | 将 K/V 相关表示压到较低维 latent；DeepSeek-V2 还把 content latent 与位置相关的 RoPE key 分开缓存 | 不能简单描述成“存 latent，需要时完整还原 K/V”；具体维度、投影吸收方式和实现见[第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)及[DeepSeek-V2 原论文](https://arxiv.org/html/2405.04434v5) |
-| Sliding-window attention | 每层只需直接保留窗口内可读取的 K/V，窗口长度限制该层的直接历史读取 | 多层计算可把较早信息间接传到当前表示；窗口限制不等于系统绝无较远历史信息。机制见[第十九章](19-Sliding-Window与稀疏注意力.md)和[课程讲义](https://web.stanford.edu/class/msande319/lectures/lecture-5-notes.pdf) |
-| 递归或线性状态 | 用模型定义的状态更新表示历史，不再等同于逐 token 保存完整 K/V | 状态形状、是否固定、可保留的信息及更新成本都依赖具体架构；见[KDA](61-kda递归注意力.md)与[递归状态 cache](71-recursive-state-cache递归状态缓存.md) |
-| KV 量化或 offload | 改变状态表示精度或存储层级 | 字节数、反量化/传输开销、质量和延迟依赖具体方法与部署配置，需分开评估；本章不把压缩率或速度写成通用值 |
+| MQA / GQA | 减少 K/V heads，使每 token 保存的 K/V 数量减少 | 质量和延迟受训练/转换方法、模型和 kernel 影响；head 数比例只描述 payload |
+| MLA | 将 K 和 V 联合压缩到较短 latent；DeepSeek-V2 还使用与内容 latent 分离的 RoPE key | 是特定架构的缓存表示，不能当成任意 Transformer 的通用压缩开关；维度和实现见论文 |
+| Sliding-window attention | 每层只直接读取固定窗口内的位置，因此对应层可只保留窗口内的 K/V | 窗口改变了直接可见连接；多层传播可携带较早信息，但不能把它等同于直接访问窗口外原始 token |
+| KV cache 量化 | 每个缓存值用更少 bits 表示，减少 payload | 量化尺度、异常值处理、反量化开销和任务质量；KIVI 的 2-bit 结果属于其方法与实验设置 |
+| CPU/SSD offload | 把一部分状态移出 GPU，缓解 GPU 容量限制 | 传输时间、带宽、调度和访问模式；FlexGen 评估的是其特定 GPU/CPU/磁盘配置 |
 
-MLA 的 KV cache 压缩来自其特定 latent 和位置编码设计。DeepSeek-V2 的论文同时比较了整套模型与基线；其中端到端吞吐差异不能只归因给 MLA 这一项。[MQA 原论文](https://arxiv.org/abs/1911.02150)与 [GQA 论文](https://aclanthology.org/2023.emnlp-main.298/)也报告了特定模型和评估设置，不能据此给所有模型承诺固定质量或速度收益。
+MLA 的核心是把 K/V 投影到较低维共同 latent，推理时缓存该 latent；DeepSeek-V2 的 RoPE 设计还把位置相关的 key 与内容压缩路径分开处理。[DeepSeek-V2 原论文](https://arxiv.org/html/2405.04434v5)报告其模型相对 DeepSeek 67B 的 KV cache 降幅，但这是整套模型及特定比较基线的报告，不能将该百分比套用到其他架构。
 
-## 11.6 PagedAttention 改变物理分配，不改 cache 公式
+滑动窗口对 cache 的影响可以按层核算：全局 attention 层随实际历史增长，窗口 attention 层只需保留窗口长度范围内的直接 K/V；混合模型则把两者分别相加。[Mistral 7B 论文](https://arxiv.org/abs/2310.06825)描述了其窗口 attention 和 rolling cache。窗口外 token 不再是当前层可直接读取的 key/value；较早信息可能已经通过前面层传入当前隐藏状态，但这和保留并读取完整旧 K/V 不是一回事。
 
-请求长度在生成中逐步增长，也可能随完成而释放。若系统预先给每个请求保留最大长度的连续区域，会为尚未生成的 token 占住空间；请求长度不同时，也可能产生未使用槽位。
+KV cache 量化会增加表示与反量化的工程工作。比如 [KIVI](https://arxiv.org/abs/2402.02750)研究非对称 2-bit cache 量化；它并不意味着所有模型都能把 cache 无损地转成 2-bit。量化质量要按长上下文检索、生成和目标业务任务测试。offload 则把部分传输纳入生成流程；[FlexGen](https://arxiv.org/abs/2303.06865)展示了 GPU、CPU、磁盘分层和压缩协同的特定配置，不能据此推导任意设备上的速度。
 
-PagedAttention 把逻辑 K/V 序列划成固定 token 数的 blocks，再用 block table 把逻辑 blocks 映射到物理显存。新 token 到来时按需分配 block，逻辑相邻的 blocks 不必位于连续物理地址。[PagedAttention 原论文](https://arxiv.org/abs/2309.06180)展示了该设计如何减少最大长度预留造成的浪费，并支持共享相同前缀的 cache blocks。
+## 11.6 PagedAttention 管理物理地址，不会压缩 K/V
 
-分页不会让同一组活跃 token 的 K/V 数学 payload 自动变小。它改变分配、尾部空槽和复用方式；共享相同前缀时，物理存储可以避免重复。每个请求的尾块最多留出 block size 减一处 token 空槽。block size 也会影响 kernel 的处理方式和硬件利用率。具体引擎的实现与能力应按版本核对，完整系统机制见[第二十章](20-FlashAttention与PagedAttention.md)。
+假设一个 cache block 能放 4 个 token。某请求已经有 6 个 token 的历史，它可以这样映射：
 
-Continuous batching 让新请求在 decode 迭代之间加入、已完成请求退出；调度器由此改变当前活跃状态集合。它可以与分页 KV 管理配合，但它不减少每个活跃 token 本身需要的 cache payload。prefix cache 也只有在请求具有兼容的 token 前缀、位置和模型状态时才能复用；不同引擎的匹配条件并不相同。
+| 逻辑 block | 保存的 token | 物理 block | 剩余位置 |
+| --- | --- | --- | ---: |
+| 0 | token 1–4 | 物理块 7 | 0 |
+| 1 | token 5–6 | 物理块 2 | 2 |
 
-## 11.7 长上下文能力不等于 cache 预算或有效检索
+逻辑上这两个 block 连续，物理显存却不需要连在一起。请求再长出 token 时，系统先用掉第二块的空位；填满之后才申请新的物理块，并更新 block table。这样不必在请求开始时就为最大生成长度预留一大片连续显存。
 
-模型或服务声明能接收某个长度，只说明它在指定配置下接受相应长度的输入；这不表示该长度与目标并发一定能同时放入目标设备，也不保证模型能从任意位置可靠取出相关证据。容量估算关注保留多少状态；有效长上下文能力还需要任务与位置条件下的评测，见[第十三章](13-长距离依赖与lost-in-the-middle.md)。
+[PagedAttention 原论文](https://arxiv.org/abs/2309.06180)借鉴操作系统分页，把逻辑 K/V block 映射到物理 block，并展示了动态分配和 prefix block 共享。它改善的是碎片、预分配浪费与共享机会；对同一批活跃 token 来说，K/V 数学 payload 没有因分页自动变小。最后一个 block 最多留下 block size 减一处 token 空槽。论文还指出 block table 和非连续访问带来 kernel 开销；它的特定微基准中，attention kernel latency 比高度优化的 FasterTransformer 实现高 20%–26%，而论文评测的端到端 serving workload 仍可受益。这个数字是 2023 年论文设置，不是当前所有实现的性能结论。
 
-FlashAttention 减少 attention 计算中的数据搬运和中间矩阵存储，但不自动删除自回归 decode 后续需要读取的历史 KV 状态。[FlashAttention 原论文](https://arxiv.org/abs/2205.14135)讨论的是 attention 的 IO-aware 计算；两类 cache/内存问题的区别和 kernel 细节见[第二十章](20-FlashAttention与PagedAttention.md)。
+Continuous batching 是调度方式：请求可以在 decode 迭代之间加入或退出。PagedAttention 是 cache 的内存管理方式；两者可以配合，但分页本身不会让调度器自动接纳新请求。前缀 cache 也只有在 token 前缀、模型/适配器状态、位置和可见规则兼容时才可复用；各引擎实际采用的匹配条件需要按实现核对。
 
-做一次容量评估时，可以按这条顺序：
+## 11.7 能接收长输入、放得下、找得到是三道不同的问题
 
-1. 按层列出历史表示：全局 KV、有限窗口、latent 或递归状态。
-2. 记录当前活跃请求及其实际保留长度，不用最大并发人数代替长度分布。
-3. 用模型真实的 head 数、状态维度和精度计算逻辑 payload。
-4. 再核对分页尾槽、前缀共享、offload、并行分片、workspace 和设备预留。
-5. 若要判断吞吐、延迟或质量，另行固定 workload 与运行环境测量；容量公式不产生通用的上线阈值。
+讨论“支持 128K 上下文”时，至少要拆成三项：
 
-因此，KV cache 的增长由模型每层保存什么和系统同时保留多少历史共同决定。结构压缩、历史筛选、量化、分页和调度解决的是不同问题，不能把它们合并成一个“长上下文优化”指标。
+1. **模型配置能否接收该长度。** 位置编码、mask、模型实现和推理引擎必须支持相应输入形状。
+2. **目标服务能否在目标并发下保留状态。** 按真实的 K/V heads、层数、窗口、精度和活跃请求长度估算，再加上权重与运行时余量。
+3. **模型能否从输入中用对位置上的信息。** 要在不同位置、不同长度和目标任务上评测，而不能只验证请求没有报错。
+
+[Lost in the Middle](https://arxiv.org/abs/2307.03172)对多种长上下文模型的实验发现，相关信息的位置改变会影响任务表现，中间位置在其评测中常出现性能下降。这是特定模型和任务的实验结果；它提醒我们要测位置敏感性，并不证明所有模型都具有相同曲线。FlashAttention 优化 attention 计算中的数据搬运和中间矩阵，也不会自动取消后续 decode 所需的历史 K/V。[第十章](10-o-n2-attention的计算与显存瓶颈.md)和[第二十章](20-FlashAttention与PagedAttention.md)分别展开这些实现边界。
+
+一次可复核的服务容量评审，可以这样做：
+
+1. 从模型配置中确认每层的 K/V heads、head dimension、cache dtype、全局或窗口 attention。
+2. 从请求日志抽取并发时刻各请求的 prompt 与已生成长度，不用平均长度替代长尾。
+3. 按每层状态估 payload；再计入权重、workspace、量化元数据、分页尾槽、并行分片和安全余量。
+4. 在目标硬件和推理引擎上回放代表性 workload，记录峰值显存、请求接纳数、首 token 延迟、decode 延迟、吞吐和换出/驱逐。
+5. 如果服务用途依赖检索长上下文信息，再加入不同位置的检索和生成任务评测。
+
+面试时可以这样回答：“KV cache 是按层保存历史 K/V，让 decode 每步只算新位置，但 query 仍需读取历史。以 32 层、每层 32 个 K/V heads、head dimension 128、BF16 为例，每请求每 token 约 512 KiB，8192-token 请求约 4 GiB；16 个同长度请求约 64 GiB，还没算权重和运行时空间。GQA 把 K/V heads 减到 8 时 payload 按比例降到四分之一，但实际延迟和质量要测。PagedAttention 管理物理分块和碎片，不压缩 K/V；长上下文上线还要分别验证配置、容量和位置敏感的任务效果。”
+
+回答中同时给出了状态复用机制、预算计算、优化边界和验证方案。下一步可继续看长上下文检索与有效上下文能力。

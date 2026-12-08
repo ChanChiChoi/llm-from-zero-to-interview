@@ -1,0 +1,10 @@
+[project]
+name = "customer-support-workflow"
+version = "0.1.0"
+description = "Reproducible ABCD multi-turn customer-support workflow experiments for Book 25"
+requires-python = ">=3.12"
+dependencies = ["numpy==2.5.5", "scikit-learn==1.9.1"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"

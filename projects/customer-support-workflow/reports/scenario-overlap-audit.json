@@ -1,0 +1,42 @@
+{
+  "cross_split_exact_component_matches": {
+    "order": {
+      "cross_split_matching_pairs": 0,
+      "dev_nonempty_records": 1004,
+      "dev_records_with_exact_train_match": 0,
+      "train_nonempty_records": 8034
+    },
+    "personal": {
+      "cross_split_matching_pairs": 573,
+      "dev_nonempty_records": 1004,
+      "dev_records_with_exact_train_match": 54,
+      "train_nonempty_records": 8034
+    },
+    "product": {
+      "cross_split_matching_pairs": 552765,
+      "dev_nonempty_records": 1004,
+      "dev_records_with_exact_train_match": 886,
+      "train_nonempty_records": 8034
+    },
+    "scenario": {
+      "cross_split_matching_pairs": 0,
+      "dev_nonempty_records": 1004,
+      "dev_records_with_exact_train_match": 0,
+      "train_nonempty_records": 8034
+    }
+  },
+  "method": "SHA-256 of canonical JSON values with sorted keys and compact separators; empty values are excluded",
+  "method_limits": [
+    "An exact scenario match is a source-fixture equality check, not a semantic template or parent-case detector.",
+    "Repeated personal, order, or product components do not by themselves establish a duplicated conversation or leakage.",
+    "ABCD stores no stable parent-case identifier in the scenario structure documented by the fixed README.",
+    "The source is one JSON object; json.load materializes it, including its test key, but this audit accesses and compares only train and dev."
+  ],
+  "source_bytes": 36985084,
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "split_conversation_counts": {
+    "dev": 1004,
+    "train": 8034
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "candidate_queue": {
+    "contents": "stable sample IDs, cosine scores, and turn-overlap counts; no dialogue text",
+    "path": "/tmp/book25-decision-samples/template-overlap-review.jsonl",
+    "rows": 18,
+    "status": "lexical retrieval candidates only; human judgments are recorded separately and candidates are not confirmed duplicates",
+    "threshold": 0.7,
+    "unique_dev_conversations": 11,
+    "unique_train_dev_pairs": 12
+  },
+  "exact_normalized_prefix_overlap": {
+    "dev_conversations_with_train_match": 0,
+    "matching_train_dev_pairs": 0,
+    "normalization": "Unicode NFKC, casefold, and whitespace collapse"
+  },
+  "feature_matrices": {
+    "char_3_5gram": {
+      "dev_matrix_nonzero_values": 1745747,
+      "train_matrix_nonzero_values": 13892116,
+      "train_vocabulary_size": 60000
+    },
+    "word_1_2gram": {
+      "dev_matrix_nonzero_values": 229495,
+      "train_matrix_nonzero_values": 1849890,
+      "train_vocabulary_size": 47900
+    }
+  },
+  "input_sample_files": {
+    "dev_sha256": "6d8b1e5c9f092709caef243ed12ec8709a2b9e03e3b706392d0350a0535329ce",
+    "manifest_sha256": "b6d19aac74be6a46c9d265c91d9124a78b8d79a90ccc3f7c5cfd0fc620931a4b",
+    "train_sha256": "846c951f5876e36c09def39d33c6b0d5dcbf50de3c9d5cc388566260a614cb86"
+  },
+  "lexical_similarity": {
+    "char_3_5gram": {
+      "dev_conversations_whose_nearest_train_neighbor_reaches_threshold": {
+        "0.7": 11,
+        "0.8": 2,
+        "0.9": 0
+      },
+      "nearest_similarity_max": 0.835276,
+      "nearest_similarity_min": 0.228164,
+      "nearest_similarity_p50": 0.441763,
+      "nearest_similarity_p90": 0.550751
+    },
+    "word_1_2gram": {
+      "dev_conversations_whose_nearest_train_neighbor_reaches_threshold": {
+        "0.7": 7,
+        "0.8": 0,
+        "0.9": 0
+      },
+      "nearest_similarity_max": 0.794545,
+      "nearest_similarity_min": 0.133946,
+      "nearest_similarity_p50": 0.334309,
+      "nearest_similarity_p90": 0.447667
+    }
+  },
+  "method_limits": [
+    "TF-IDF cosine similarity screens lexical overlap; it is not semantic equivalence.",
+    "Thresholds are triage bands, not validated duplicate cutoffs.",
+    "A shared customer-support template can be legitimate and does not alone establish split leakage.",
+    "The audit uses only train and dev; test is not opened."
+  ],
+  "runtime": {
+    "python": "3.12.9",
+    "scikit_learn": "1.9.1"
+  },
+  "selection_unit": "one longest observed pre-decision role-tagged prefix per conversation",
+  "selection_warning": "These are truncated decision prefixes, not complete conversations; each conversation contributes once.",
+  "source_commit": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+  "source_data_bytes": 36985084,
+  "source_data_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+  "split_counts": {
+    "dev_conversation_prefixes": 1004,
+    "dev_sample_rows": 13284,
+    "train_conversation_prefixes": 8034,
+    "train_sample_rows": 105175
+  }
+}

@@ -88,3 +88,18 @@
 - 调度策略用“可能适合/需验证”表达，按作业生命周期与 SLO 说明 gang、批量、弹性和在线资源保护的取舍。
 - 删除无依据的 16 项覆盖率门槛、虚构混合 workload 样本与 hard blocker 评分；删除组件可重叠时直接相加的总耗时公式。改用端到端工作单位和阶段 trace 练习。
 - 费用按完成且满足质量/时延边界的工作单位表达，并声明容量摊销、失败重试、工具/API、数据和人工成本的归属；不设通用阈值。
+
+## 2026-12-08 正文精修补充核验
+
+本轮对任务工作单、评估复现、Agent 状态和端到端观测的讲解补充了当前文档与工程经验核验。
+
+1. [Hugging Face TRL AsyncGRPOTrainer (main docs)](https://huggingface.co/docs/trl/main/async_grpo_trainer) 将 rollout generation 与 trainer updates 解耦作为当前实现示例，并记录 `rollout/queue_size`、`sample/time_in_queue_s`、`perf/rollout_wait_s`、`rollout/backpressure_s`、并发上限与 `max_staleness`。这些名称、限流/调节方式属于该实现与版本，不能视为所有训练框架的通用语义。
+2. [vLLM Metrics](https://docs.vllm.ai/en/latest/design/metrics/) 说明 request-level TPOT 与相邻流式输出的 ITL 是不同统计：输出事件打包多个 token、或聚合时权重不同，结果可能不相等。正文据此要求比较时注明公式和客户端/服务端边界。
+3. [OpenTelemetry Trace Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/) 把 span 父子关系用于表达因果；子 span 可能超过父 span，兄弟 span 可能重叠。根 span 适合观察完整逻辑操作，不能将 span duration 直接相加得出墙钟总时长。
+4. [MLCommons Inference Rules](https://github.com/mlcommons/inference_policies/blob/master/inference_rules.adoc) 定义了受测系统与一次完整 run，并将前后处理、延迟和质量约束纳入特定 scenario。它支持“基准按完整条件比较”的原则，不代表企业线上流量分布或 SLO。
+5. [Anthropic, How we built our multi-agent research system (2025)](https://www.anthropic.com/research/multi-agent-research-system) 报告了其长期有状态 Agent 的可恢复执行、重试、checkpoint 和 tracing 实践；文章所述 multi-agent token 成本约 15 倍普通聊天是该系统的观察，不可推广成通用倍数。
+6. [Anthropic, Demystifying evals for AI agents (2026)](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) 区分 task、trial、grader、transcript、outcome 与 evaluation harness，并说明多轮 Agent 评估要检查环境状态与过程记录；这是工程指南，不是固定的评测规范。
+7. [Google Cloud Well-Architected AI/ML Perspective](https://docs.cloud.google.com/architecture/framework/perspectives/ai-ml) 于 2026-10-29 复核，按运营、可靠性、安全、成本和性能等支柱给出 AI/ML 架构建议。正文只将其视为供应商框架示例，不外推成通用标准。
+8. [vLLM Multimodal Inputs v0.32](https://docs.vllm.ai/en/v0.32.0/features/multimodal_inputs/) 展示该版本接收图片/视频等多模态数据的输入形式，并建议限制可访问的媒体域以降低任意 URL 访问带来的 SSRF 风险。具体接口与保护参数随运行时版本复核。
+
+边界：企业知识助手与其 workload cards、trace 和诊断分支是教学设定，不是生产性能观察。行业实践只按来源明确报告的系统和范围描述；本轮未在目标集群运行负载测试或复现工具行为。
