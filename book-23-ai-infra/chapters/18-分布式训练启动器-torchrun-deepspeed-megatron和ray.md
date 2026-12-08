@@ -1,189 +1,211 @@
-
 # 第 18 章 分布式训练启动器：torchrun、DeepSpeed、Megatron 和 Ray
 
-训练任务提交后，平台还要把已分配的资源组织成训练进程，并让这些进程找到彼此、建立通信。这个过程涉及调度器、launcher、分布式训练框架和训练代码，不能简单概括成“多开几个 Python 进程”。
+假设你负责一个训练平台。用户提交了一项任务：使用两台机器，每台分到 4 张 GPU。调度器已经找到机器，但训练还没有真正开始。平台接下来要回答几个实际问题：每台机器启动几个进程？进程怎样找到彼此？哪个进程使用哪张卡？训练框架又怎样把模型和数据分到这些进程上？如果其中一个进程退出，任务会从哪里继续？
 
-本章讲清这些组件的边界，以及平台如何把任务契约转换成可诊断的 worker group。工具参数可能随版本变化，部署时应以锁定版本的官方文档为准。
+这些问题由不同组件负责。本章沿着这项两节点任务，依次看资源怎样变成进程、进程怎样组成 worker group、训练框架怎样安排并行，以及出错后应检查什么。命令和配置会随框架版本变化，落地时要对照集群正在使用的锁定版本。
 
 ## 18.0 启动器在训练平台中的位置
 
-一个典型的启动链路是：
+可以先把训练启动拆成四件事：
 
-```text
-提交服务验证任务
-  → 调度器分配节点和设备
-  → launcher/agent 创建 worker
-  → rendezvous 建立成员与进程身份
-  → 训练程序初始化进程组
-  → 模型并行框架创建通信组并开始训练
-```
+| 组件 | 它要回答的问题 | 两节点任务中的例子 |
+| --- | --- | --- |
+| 调度器 | 哪些机器和设备分给这项任务？ | 分到 node-a、node-b，各提供 4 张可见 GPU |
+| launcher | 每台机器启动哪些训练进程？ | 根据任务 profile 在每个节点启动 4 个 worker |
+| 分布式运行时 | worker 怎样发现成员并建立通信？ | 形成一个 8 个进程的 worker group，再初始化通信组 |
+| 训练框架和训练代码 | 模型、数据、梯度怎样分工？ | 选择数据并行、张量并行等策略，加载数据并执行训练 |
 
-调度器决定资源和放置位置；launcher 根据分配结果创建进程并传递启动信息；训练程序初始化通信和模型；Megatron、DeepSpeed 等训练框架再按具体策略建立并行组。具体系统可以合并其中几个组件，但接口和故障阶段仍应分清。
+实际系统可能把几项职责放在同一个程序里。例如，`torchrun` 会启动并监控本机的 worker group；DeepSpeed 既有 launcher，也有训练 engine。但排查问题时仍要问清楚“这一步是谁做的”。调度器分到了机器，不表示训练进程已经起来；进程拿到了 rank，也不表示模型并行配置正确。
 
 ## 18.1 进程拓扑的基本概念
 
-分布式训练常用以下标识：
+先把几个名字和实际对象对应起来：
 
-- **rank**：进程在当前分布式 worker group 中的全局编号。
-- **local rank**：进程在本节点 worker 集合中的编号。
-- **world size**：当前 worker group 中的进程总数。
-- **node rank / group rank**：节点或 worker group 在作业中的位置，语义由 launcher 和配置决定。
-- **rendezvous**：成员进程发现彼此并获得初始化信息的过程。
+- **进程**是操作系统中运行的训练程序实例。
+- **worker**是训练任务中的一个工作进程；不同框架对 worker 的包装方式可能不同。
+- **GPU**是计算设备。一个进程可能使用一张或多张 GPU，也可能暂时不使用 GPU。
+- **rank**是一个进程在当前 worker group 中的编号。
+- **local rank**是进程在本机 worker 集合中的编号。
+- **world size**是当前 worker group 中的进程总数。
+- **node rank**标识节点在这次分布式任务中的位置。它不是 GPU 编号，也不等于进程的全局 rank。
 
-world size 表示进程数量，不天然等于 GPU 数量。常见的“一进程使用一张 GPU”只是某类任务 profile。平台也可能为一个 worker 分配多张 GPU，或者运行 CPU worker、参数服务器和不同角色的进程。因此应分别记录节点、进程、设备分配与训练并行配置，再由具体 profile 校验它们是否一致。
+本章的例子明确采用一个 profile：每台机器启动 4 个 worker，每个 worker 使用一张分配给本容器的 GPU。于是两台机器合计启动 8 个 worker。这里的 8 来自 profile 规定的进程布局；换成“每节点一个进程、每进程使用 4 张 GPU”的 profile，进程总数就会不同。
 
-例如，一个明确定义为“每张可见 GPU 启动一个训练进程”的任务，若分配两台各有 4 张设备的节点，则可得到 8 个 worker。若设备由容器运行时重新编号，`LOCAL_RANK=0` 通常表示当前进程可见设备列表中的第一个 ordinal，并不保证等于宿主机物理 GPU 编号。
+容器看到的设备编号也要单独核对。容器运行时可能只把分配到的设备暴露给容器，并重新编号。因此，日志里的 `LOCAL_RANK=0` 或设备 ordinal `0` 通常表示“本进程可见设备列表中的位置”，不能直接当成宿主机上的物理 GPU 编号。平台应把节点、进程、容器可见设备和宿主机设备的映射留在运行记录里。
 
-rank 适合表示一次 worker group 内的进程位置，不适合作为跨重启不变的身份。应用需要持久标识时，应使用 job、attempt、数据分片和 checkpoint 等信息，不要把业务语义硬编码到某个 rank。
+rank 只描述当前 worker group 内的位置。任务重启或成员变化后，rank 可能重新分配。需要跨重启追踪一个任务时，应使用稳定的 job ID、attempt ID 和 checkpoint 版本；不要把“rank 3”当成永久的机器或数据分片身份。
 
 ## 18.2 Rendezvous 与进程初始化
 
-进程组初始化要让所有 worker 使用一致的作业身份、成员信息和通信入口。配置错误可能表现为等待超时、部分 rank 缺席、重复加入或连接失败。
+两台机器上的 worker 不能只靠“同时启动”就知道彼此。它们需要加入同一个任务，得到一致的成员信息，再初始化训练通信。这个相互发现和登记的步骤叫 **rendezvous**。
 
-以两节点、每节点 4 个 PyTorch worker 为例，平台可以让每个节点上的 `torchrun` 使用相同的 rendezvous 作业 ID 和 endpoint：
+可以把它想成一个有任务编号的集合点：
 
-```bash
-torchrun \
-  --nnodes=2 \
-  --nproc-per-node=4 \
-  --rdzv-id="${JOB_ID}" \
-  --rdzv-backend=c10d \
-  --rdzv-endpoint="${RDZV_HOST}:${RDZV_PORT}" \
-  train.py --config configs/train.yaml
-```
+1. 平台为这次尝试生成唯一的 rendezvous ID，并选择一个所有相关节点都能访问的地址和端口。
+2. 每台机器上的 launcher 带着相同的任务身份和 rendezvous 地址加入。
+3. launcher 组织 worker group，并向 worker 提供 rank、world size 和通信初始化需要的信息。
+4. 训练程序使用这些信息初始化分布式进程组，随后训练框架才创建数据并行、张量并行等具体通信组。
 
-这里展示启动参数的关系，不是可直接复制到任意集群的作业模板。平台必须确保所有节点拿到同一份作业配置、正确的 endpoint 和可达网络，并避免无关作业意外复用 rendezvous 身份。PyTorch launcher 会向训练进程提供用于初始化分布式环境的变量，通常无需平台再为每个 worker 手工拼接 `RANK` 和 `WORLD_SIZE`；环境变量、worker group 和重启语义见 [PyTorch Elastic Launch 文档](https://docs.pytorch.org/docs/stable/elastic/run.html)。
+集合点负责的是“哪些进程属于这次任务、如何得到初始化信息”。它不等于训练期间所有 GPU 通信都经过的网络路径。训练初始化成功后，collective 通信还受 backend、NCCL、网络接口、设备拓扑和集群配置影响。
+
+以 PyTorch 为例，`torchrun` 会提供 `RANK`、`LOCAL_RANK`、`WORLD_SIZE`、`MASTER_ADDR` 和 `MASTER_PORT` 等环境信息；其中 master 地址和端口用于分布式初始化。各节点必须使用兼容的任务身份和成员配置，端口也必须从所有相关节点可达。[PyTorch Elastic Launch 文档](https://docs.pytorch.org/docs/stable/elastic/run.html)
+
+如果任务卡在这一阶段，先看所有节点是否拿到了相同的 rendezvous ID、地址、端口和预期成员数，再看网络策略、DNS、进程启动日志和超时设置。只看到某个节点的容器处于 Running，不能证明其他 worker 已加入。
 
 ## 18.3 torchrun
 
-`torchrun` 是 PyTorch 分布式 worker launcher。它启动 worker group，并把 `RANK`、`LOCAL_RANK`、`WORLD_SIZE`、`MASTER_ADDR`、`MASTER_PORT` 等环境信息交给训练脚本。训练脚本仍要初始化 process group、绑定设备、实现数据并行或其他训练逻辑。
+`torchrun` 是 PyTorch 的 worker launcher。平台通常在每个分配到的节点上启动一个 `torchrun` agent；agent 按本节点的进程数配置创建 worker，并监控本地 worker group。worker 读取 launcher 提供的环境信息，训练代码再初始化 PyTorch 分布式进程组。[PyTorch Elastic Launch 文档](https://docs.pytorch.org/docs/stable/elastic/run.html)
 
-在普通故障恢复模式下，worker 失败后 launcher 可以按 `max_restarts` 重启整个 worker group。重新启动不会自动找回训练进度；应用需要在合适的检查点保存和加载状态。重启后 rank 分配也不应视为稳定。
+用前面的任务来说，平台要把“两节点、每节点 4 个 worker”的 profile、统一的 rendezvous 设置和训练入口传给两个节点。启动成功后，平台和训练日志应能回答：总共有多少个 worker、当前进程的 rank 是多少、它在哪个节点、它看见了哪些设备。
 
-当允许节点加入或离开时，worker group 会重新形成，rank 和 world size 可能变化。训练代码必须明确处理 checkpoint、数据切分、有效 batch size 和学习率策略，否则“launcher 支持弹性”并不等于训练结果不受影响。
+`torchrun` 不会替训练代码决定数据怎样切分、模型怎样并行，也不会自动保存训练进度。训练程序仍要初始化通信、设置设备、准备数据并执行训练。日志可以同时带上 `rank`、节点名和 attempt ID；只按 rank 过滤终端输出时，还要保留所有 worker 的独立日志，否则失败 worker 的 traceback 可能被隐藏。
 
-日志也应包含 node、rank、local rank 和 attempt 信息。`torchrun` 提供日志重定向、转发和 rank 过滤选项，但平台还要确保原始 worker 输出可检索，避免只展示 rank 0 而漏掉失败 worker 的错误。
+普通固定成员任务中，如果 worker 失败，launcher 可以按 `max_restarts` 重启整个 worker group。重启的是进程，不是已经保存好的训练状态；应用必须定期保存并在启动时加载 checkpoint，才能恢复参数、优化器、训练步数等需要延续的状态。PyTorch 文档还说明，弹性任务在成员加入或离开后会重新形成 worker group，rank 和 world size 可能改变。因此，训练代码不能假设 rank 永远对应固定数据分片。[PyTorch Elastic Launch 文档](https://docs.pytorch.org/docs/stable/elastic/run.html)
 
 ## 18.4 DeepSpeed
 
-DeepSpeed 的 `deepspeed` 命令可以启动多节点、多 GPU 训练。官方 launcher 支持使用 hostfile 描述节点和 slot，也提供 no-SSH 等运行方式；具体命令应依据实际部署模式和 DeepSpeed 版本选择，资源发现及 launcher 模式见 [DeepSpeed Getting Started](https://www.deepspeed.ai/getting-started/)。
+遇到 DeepSpeed 时，先问清楚讨论的是 **谁启动进程**，还是 **worker 启动后怎样训练**。
 
-DeepSpeed 同时包含训练运行时能力，例如 ZeRO、优化器或参数 offload 以及混合精度配置。这些能力和“由什么组件创建节点上的 worker”是不同问题。平台可能调用 DeepSpeed launcher，也可能由调度器在每个节点启动进程，再把 DeepSpeed 所需的分布式状态传给训练代码。不能假设所有 Kubernetes 环境都应由 DeepSpeed launcher 通过 SSH 管理节点。
+`deepspeed` 命令可以作为 launcher。多节点模式可以用 hostfile 描述主机和可用 slot；在不使用 passwordless SSH 的模式下，各节点分别启动，并提供唯一的 node rank 以及共同的 master 地址和端口。DeepSpeed 文档也说明，no-SSH 模式仍会使用 hostfile 中的节点和 GPU 信息，因此平台要检查这份描述是否与调度器实际分配一致。[DeepSpeed Getting Started](https://www.deepspeed.ai/getting-started/)
 
-采用 hostfile 时，要核对它描述的主机和 slot 与调度器实际分配一致；采用 no-SSH 时，要核对各节点的 node rank、master 地址和端口。环境变量传播也应显式管理，尤其是包含凭据或租户私有信息的变量。
+DeepSpeed 也提供训练 engine。训练代码可以通过 `deepspeed.initialize` 初始化 engine，由它管理相应的模型、优化器和训练操作；如果分布式环境已由其他组件建立，则初始化方式要与现有进程组配合，不能在代码里重复初始化出冲突状态。[DeepSpeed Getting Started](https://www.deepspeed.ai/getting-started/)
+
+在 Kubernetes 等由平台控制每个 Pod 的环境里，不要默认 launcher 必须通过 SSH 远程登录节点。平台可以按实际部署方式逐节点启动 worker，再把 DeepSpeed engine 所需的分布式环境交给训练程序。验收时检查 hostfile/slot、Pod 和设备分配是否一致，所有节点的 node rank 是否唯一，master 地址和端口是否一致，以及日志中实际启动的命令和版本。
 
 ## 18.5 Megatron Core 与模型并行策略
 
-Megatron Core 是大模型训练体系，支持组合不同的并行策略，包括 DP、TP、PP、CP、EP 和分片数据并行；具体策略与组合见 [Megatron Core Parallelism Guide](https://docs.nvidia.com/megatron/parallelism-guide)。它不是与 `torchrun` 同层的单一 launcher：训练进程仍可由 `torchrun` 等工具启动，Megatron 训练配置负责模型切分和通信组等框架语义。
+launcher 解决“进程怎样起来”。Megatron Core 的并行配置解决“模型和训练工作怎样分到这些进程上”。这两个问题相互影响，但不是同一层。
 
-常见维度包括：
+常见并行方式可以用它们切分的对象来理解：
 
-- **DP（data parallel）**：不同数据并行组处理不同样本。
-- **TP（tensor parallel）**：在多个设备间切分层内张量运算。
-- **PP（pipeline parallel）**：按模型深度划分阶段。
-- **CP（context parallel）**：分担长上下文相关计算。
-- **EP（expert parallel）**：分布 MoE 专家。
+| 方式 | 它把什么分开 | 什么时候会考虑 |
+| --- | --- | --- |
+| 数据并行（DP） | 不同 worker 处理不同批次的数据，模型副本参与同步 | 先扩大数据处理规模时 |
+| 张量并行（TP） | 把单层中的张量运算分到多个 GPU | 单层或激活占用过大，单卡难以承载时 |
+| 流水线并行（PP） | 把模型的不同层放在不同阶段 | 模型较深，需要分摊模型层时 |
+| 上下文并行（CP） | 把长序列相关工作分到多个 GPU | 长上下文使激活或计算成为瓶颈时 |
+| 专家并行（EP） | 把 MoE 模型中的专家分到不同 GPU | 模型包含需要分布的专家层时 |
+| 分片数据并行 | 将模型状态的一部分分散保存 | 参数、梯度或优化器状态占用过大时 |
 
-在一个简单、稠密模型并行布局中，设备规模可写成：
+假设手上有 8 张 GPU，模型和代码支持一个简单布局：两份数据并行副本，每份由 2 张卡共同计算每层，再把模型层拆成 2 个流水线阶段。这样 8 个训练进程仍可以对应 8 张 GPU，但每个进程不都在做同一种并行工作。具体能否这样组合，要看模型实现、Megatron Core 版本、硬件布局以及框架的并行组校验。
 
-\[
-N_{\text{GPU}} = TP \times PP \times CP \times EP \times DP
-\]
+Megatron Core 当前指南分别介绍 DP、TP、PP、CP、EP 和状态分片，也给出组合策略和 GPU 数量关系。平台不能只读取一个并行度字段就断言拓扑正确；应由与运行版本匹配的训练配置和框架初始化结果确认并行组。[Megatron Core 并行策略指南](https://docs.nvidia.com/megatron/parallelism-guide)
 
-这个乘积只表达所选并行维度组合的基本布局。重复维度、分层并行、框架版本能力以及具体模型配置都可能改变拓扑关系，平台应调用对应框架配置校验，而不是只凭通用公式放行。
-
-在常见定义下，若 micro batch 是每个 data-parallel rank 每个迭代处理的样本数，可用下式理解全局 batch：
-
-\[
-B_{\text{global}} = B_{\text{micro}} \times A_{\text{grad}} \times DP
-\]
-
-其中 \(A_{\text{grad}}\) 是梯度累积步数。使用序列打包、token batch、变长样本或不同的 batch 口径时，不能把样本数公式直接当作有效 token batch 或训练代码的完整语义。
+工程上先从最简单、能跑通的布局开始，再用证据判断是否需要增加并行维度。排查性能时也要指出具体瓶颈：显存放不下、层内通信过多、流水线空等、长序列激活过大，还是数据并行同步占时。笼统地说“把 TP 调大就会更快”不够，因为扩大一个并行维度也会改变通信量、设备拓扑和可用 batch 形状。
 
 ## 18.6 Ray Train
 
-Ray Train 把训练函数安排到一组 Ray worker 上。`ScalingConfig` 描述 worker 数、每个 worker 的 CPU/GPU 等资源和放置策略；常见的 `use_gpu=True` 配置为每个训练 worker 预留一个逻辑 GPU，需要其他资源比例时可显式设置 `resources_per_worker`；具体资源字段见 [Ray Train ScalingConfig 文档](https://docs.ray.io/en/latest/train/api/doc/ray.train.ScalingConfig.html)。
+Ray Train 将训练函数交给一组 Ray worker 执行。`ScalingConfig` 描述要启动多少个 worker、每个 worker 预留什么资源，以及 worker 怎样放置。以 Ray Train 2.59 文档为例，`use_gpu=True` 通常为每个 worker 预留一个逻辑 GPU；需要每个 worker 使用不同数量的 GPU 时，可在 `resources_per_worker` 中明确配置，并同时遵循该版本文档对 `use_gpu` 的要求。[Ray Train 资源配置](https://docs.ray.io/en/latest/train/user-guides/using-accelerators.html) [Ray Train ScalingConfig](https://docs.ray.io/en/latest/train/api/doc/ray.train.ScalingConfig.html)
 
-Ray Train 可以为训练任务创建 worker，并设置所使用框架所需的分布式环境。它不会替训练代码决定模型并行策略、数据切分方式、checkpoint 格式或收敛逻辑。选择 Ray 时，还要设计 Ray 集群与底层集群调度、资源配额和故障恢复的关系，防止两层调度各自认为资源已满足。
+“预留了逻辑 GPU”是 Ray 调度层的资源承诺。运行时仍要检查 worker 实际获得的可见设备、框架看到的分布式成员信息，以及底层节点是否按预期提供设备。Ray Train 可以编排 worker，但模型如何采用 TP、PP、DP，checkpoint 保存什么状态，训练怎样处理数据，都还需要所用训练框架和应用代码来定义。
+
+如果集群本身由 Kubernetes 或其他调度器管理，还要说清 Ray 的 worker 资源声明怎样映射到底层资源。两层调度都“认为有空闲 GPU”时，不代表同一张 GPU 可以被安全地重复分配；应核对资源账本、Pod/actor 实际位置和设备可见性。
 
 ## 18.7 平台如何设计 launcher adapter
 
-平台可以提供一致的用户任务契约，但不必把所有框架参数塞进一份“通用 launcher YAML”。一个 adapter 至少应处理：
+平台通常希望用户提交一份较稳定的任务描述，但不同框架的启动语义并不相同。adapter 的作用是把平台任务转换成某个框架能够理解的启动输入，并留下足够证据还原运行现场。
 
-1. 输入：已准入任务、框架和版本、调度器给出的节点/设备分配、并行配置。
-2. 校验：资源与该框架的启动模式是否兼容；配置是否能推导出预期 worker group。
-3. 输出：具体的 worker/容器声明、启动参数、受控环境变量和日志标签。
-4. 运行事实：保存最终命令、解析后的资源映射、worker group 身份和框架版本。
-5. 错误映射：将 adapter 生成失败、进程创建失败、rendezvous 失败与训练运行错误分别报告。
+一个可检查的 adapter 至少应记录这些输入和结果：
 
-资源映射必须带有 profile 语义。例如，“每个 Pod 一个进程，每个进程一个 GPU”可以约束进程数和设备数；多 GPU worker 或多角色作业则需要不同 profile。不能把某个 profile 的等式推广成所有任务的规则。
+| 阶段 | 应保存或核对的内容 |
+| --- | --- |
+| 输入 | job/attempt ID、代码和镜像版本、框架及版本、资源分配、并行配置、checkpoint 引用 |
+| 资源校验 | 节点数、每节点设备、profile 规定的进程数、每进程设备映射、框架支持的布局 |
+| 生成结果 | 实际启动命令、环境变量、rendezvous 参数、worker 声明和启动目录 |
+| 运行事实 | 节点名、rank/local rank、可见设备、进程退出码、重启次数和日志位置 |
+| 错误归类 | 准入失败、Pod/容器启动失败、rendezvous 失败、进程组初始化失败、训练代码失败 |
+
+平台可以提供“每张可见 GPU 一个 worker”的默认 profile，但必须把它当作有名称、有版本、有校验规则的约定。多 GPU worker、多角色进程或 Ray actor 等场景要有自己的映射逻辑。仅把同一组 `RANK`、`WORLD_SIZE` 环境变量塞给所有框架，不能保证它们按预期启动。
 
 ## 18.8 网络变量与实际通信路径
 
-平台可管理 rendezvous 的连通性、容器网络策略和 NCCL 环境配置。`NCCL_SOCKET_IFNAME` 用于筛选 NCCL 使用的 IP 接口；`NCCL_IB_DISABLE=1` 会禁用 IB Verbs/NetworkDirect，并使用其他可用传输方式，详见 [NCCL 环境变量文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)。变量写入环境只代表设置了配置意图，不能证明实际走了 RDMA、指定网卡或预期的网络拓扑。
+分布式启动至少涉及两类连接：worker 加入任务时用的 rendezvous/初始化连接，以及训练期间设备之间的 collective 通信。前一类连通，不代表后一类的带宽、网卡选择或 RDMA 路径正确。
 
-排查时应结合 NCCL runtime 日志、设备与驱动状态、实际接口、网络指标和集群拓扑。不要长期保留只为调试临时设置的 NCCL 环境变量；它们可能改变路径或性能。
+例如，NCCL 的 `NCCL_SOCKET_IFNAME` 用来筛选它可使用的 IP 接口。`NCCL_IB_DISABLE=1` 则会阻止 NCCL 使用 IB/RoCE transport，并退回其他可用传输方式，例如 IP sockets。这类设置描述配置选择，不能单独证明作业实际使用了期望的 RDMA 网卡或网络拓扑。[NCCL 环境变量文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)
+
+排查 collective timeout 时，把证据分层收集：
+
+1. 每个 rank 是否加入同一个 worker group，初始化日志停在哪一步。
+2. NCCL runtime 日志实际选择了什么 network transport 和接口。
+3. 容器看到的网卡、RDMA 设备和驱动是否与节点配置一致。
+4. 网卡计数器、链路状态、拓扑和通信带宽是否符合预期。
+5. 错误是否只发生在某些 rank、某些节点组合，或某个具体 collective 上。
+
+调试环境变量有版本和环境依赖。NCCL 文档提醒，强行固定调试参数可能让后续版本失去自动选择，也可能造成性能下降、崩溃或挂起；定位完成后应重新确认哪些设置需要保留在生产配置中。[NCCL 环境变量文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)
 
 ## 18.9 日志、失败和恢复
 
-按启动阶段分类错误，有助于把信息交给正确的组件：
+用户说“训练启动失败”时，这句话还不能直接指导排查。先确认失败发生在哪一段，再找负责该阶段的证据：
 
-| 阶段 | 常见问题 | 主要检查内容 |
+| 阶段 | 典型现象 | 优先检查 |
 | --- | --- | --- |
-| 资源准入 | 资源规格无法满足或队列未准入 | 请求、配额、节点/设备分配 |
-| 容器启动 | 镜像、挂载、权限或入口命令失败 | Pod/worker 状态、容器事件、退出码 |
-| rendezvous | endpoint 不通、作业 ID 冲突、成员数量不匹配 | 地址、端口、成员日志、网络策略 |
-| 进程组初始化 | rank 或 backend 参数不一致 | 各 rank 环境、框架版本和初始化日志 |
-| 通信运行 | NCCL collective 超时或链路降级 | NCCL 日志、网卡/RDMA、拓扑与带宽 |
-| 训练运行 | OOM、数据错误、应用异常 | 出错 rank、训练日志、数据和 checkpoint |
+| 调度与准入 | 一直排队、资源不满足 | 队列状态、请求量、配额、节点和设备分配 |
+| 容器创建 | Pod 未就绪、入口命令失败 | 镜像拉取、挂载、权限、实际 command/args、退出码 |
+| rendezvous | 有 worker 启动但成员不齐、等待超时 | 所有节点的作业 ID、endpoint、端口、成员数和网络策略 |
+| 进程组初始化 | 个别 rank 报错或集体等待 | rank 环境、backend、地址配置、版本和各 rank 的首个错误 |
+| 集合通信 | NCCL timeout、性能突然下降 | NCCL runtime 日志、实际接口/transport、设备拓扑和链路指标 |
+| 训练应用 | OOM、数据异常、模型代码报错 | 出错 rank、数据位置、模型栈、checkpoint 和应用 traceback |
 
-一次失败后可能发生 launcher 重启、调度器重新创建 worker 或人工重新提交；这些动作的语义不同。保存尝试编号和 worker 事件，区分“进程被重新启动”“训练状态从 checkpoint 恢复”和“节点成员发生变化”。自动重试策略应考虑错误类型、可恢复性、checkpoint 状态和队列策略，避免对配置错误无限重试。
+日志至少应带 job ID、attempt ID、节点名、rank、local rank、进程退出码和发生时间。定位时找“最早出现的错误”，不要只看最后一个 rank 的 timeout：一个 worker 先崩溃，其他 worker 随后等不到它，也会出现通信超时。
+
+还要区分三种经常被混为一谈的动作：
+
+- **worker group 重启**：launcher 重新创建进程。内存中的训练进度会丢失。
+- **checkpoint 恢复**：应用加载此前保存的模型、优化器、步数、随机数或数据位置等状态。实际保存哪些内容取决于训练实现。
+- **成员弹性变化**：加入或移除节点后重新组成 worker group，rank 和 world size 可能变化。应用需要处理新的数据切分和训练语义。
+
+一次重启只有在应用确实从兼容的 checkpoint 加载状态时，才能称为从检查点恢复。面试中如果只说“launcher 会自动恢复”，要继续追问：恢复的是进程还是训练状态？保存点在哪里？数据游标和优化器状态是否一起保存？
 
 ## 18.10 一个两节点任务的交接流程
 
-以两节点、每节点一个 Pod、每 Pod 暴露 4 张 GPU 的训练任务为例，平台可按下面顺序工作：
+回到两台机器、每台 4 张可见 GPU 的任务。平台使用 PyTorch profile，明确约定每张可见 GPU 启动一个 worker。一次可审计的交接可以沿着下面的顺序进行：
 
-1. 提交阶段将用户选择的 PyTorch launcher profile、代码版本、镜像和训练参数定版。
-2. 调度器按集群资源及 gang 语义分配两个节点，并形成稳定的 attempt 标识。
-3. adapter 按所选 profile 决定每个节点启动的进程数。若 profile 声明每张可见 GPU 一个进程，则本例得到总计 8 个 worker；这个结论来自 profile，不是 GPU 数的普遍定义。
-4. 控制面确定 rendezvous endpoint，并把相同的作业身份和必要参数交给两边 launcher。
-5. launcher 建立 worker group，训练进程读取自己的环境身份并初始化通信。
-6. 平台记录每个 worker 的节点、rank、local rank、可见设备、启动时间和退出原因。
-7. 若失败，按策略决定是否重启 worker group；任务代码从 checkpoint 恢复进度。
+| 步骤 | 谁负责 | 交给下一步的事实 |
+| --- | --- | --- |
+| 1. 定版任务 | 提交服务 | job ID、attempt ID、代码/镜像版本、启动器 profile 和配置快照 |
+| 2. 分配资源 | 调度器 | 两个节点的名称、设备分配结果和资源隔离信息 |
+| 3. 生成启动输入 | launcher adapter | 每节点 worker 数、设备映射、统一的 rendezvous ID/地址和受控环境变量 |
+| 4. 创建 worker | 两台机器上的 launcher/agent | 每个进程的节点、rank、local rank、可见设备和启动结果 |
+| 5. 初始化训练 | 训练代码和分布式运行时 | 进程组是否完成初始化，训练框架创建了哪些并行组 |
+| 6. 记录运行 | 平台和训练程序 | 每个 rank 的日志、错误、checkpoint 版本和训练步数 |
 
-这个链路让平台能回答：分配了什么资源、启动了什么进程、训练程序看到了什么拓扑，以及失败后进度恢复到了哪里。
+假设 rank 4 在初始化 collective 时退出。排查者先用 attempt ID 找到这次任务的全部 worker，再确认 rank 4 所在节点、它是否成功加入 rendezvous、首条错误是什么；然后将它和其他 rank 的 NCCL 日志、设备映射及网络指标对照。若 launcher 重启了整个 group，还要继续确认应用是否从最近一次有效 checkpoint 恢复。
+
+这份交接记录让平台回答三个问题：调度器到底分了什么，worker 实际看见了什么，失败后训练进度恢复到了哪里。只保存用户原始配置，不保存解析结果和运行事实，通常不足以复现一次多节点故障。
 
 ## 18.11 常见误区
 
-1. **GPU 数就是 world size。** 只有在任务 profile 明确规定一 GPU 一进程时才能这样推导。
-2. **torchrun 会替训练脚本实现分布式训练。** 它负责启动 worker 和传递环境，模型、数据与通信初始化仍要由训练程序完成。
-3. **DeepSpeed 只是另一个启动器。** 它既有启动入口，也有训练运行时和内存/优化能力，分析问题时要区分这两层。
-4. **Megatron 只是一条 torchrun 命令。** launcher 创建进程，Megatron 并行配置定义训练拓扑。
-5. **Ray Train 自动解决模型训练的所有并行问题。** 它提供 worker 编排与资源声明，训练代码仍需按所用框架实现。
-6. **设定 NCCL 网卡变量就能证明 RDMA 正常。** 必须检查实际 runtime 和链路证据。
-7. **worker 重启等于从上次训练状态继续。** 没有应用 checkpoint 时，只会重新运行进程，未保存的训练进度仍会丢失。
+1. **“8 张 GPU 就是 world size 8。”** 先看 profile 启动了几个进程；某些配置是一进程一 GPU，另一些配置不是。
+2. **“rank 0 永远在第一台机器的第一张物理卡上。”** rank 属于当前 worker group，设备编号还受容器可见设备影响；成员重建后 rank 也可能改变。
+3. **“rendezvous 通了，训练网络就没问题。”** rendezvous 和训练 collective 有不同阶段、配置和证据。
+4. **“torchrun 会把训练程序自动改成分布式训练。”** 它启动 worker 并传递环境，训练代码仍要初始化通信、处理数据和执行模型计算。
+5. **“DeepSpeed、Megatron、Ray、torchrun 是四个等价 launcher。”** 它们包含的职责不同；要分别确认进程启动、训练运行时、模型并行和 worker 编排由谁负责。
+6. **“环境变量写了 RDMA 网卡名就证明 RDMA 在工作。”** 还要看 NCCL 运行时选择、设备/链路状态和通信指标。
+7. **“worker 自动重启就是训练恢复。”** 进程重启不会替应用找回未保存的模型、优化器和数据进度。
 
 ## 18.12 面试回答结构
 
-回答“训练平台如何支持多种分布式训练启动方式”时，可以按这条线组织：
+如果面试官问“训练平台怎样支持 torchrun、DeepSpeed、Megatron 和 Ray”，可以这样回答：
 
-1. 先区分提交契约、集群资源分配、worker 启动和训练框架并行配置。
-2. 说明 rank、local rank、world size 与 rendezvous 的来源和生命周期。
-3. 说明各 adapter 针对 torchrun、DeepSpeed、Megatron 或 Ray 的具体语义，不把它们视为同层工具。
-4. 说明资源 profile、设备可见性、网络配置和日志如何从调度器传给 worker。
-5. 说明失败分类、worker group 重启、checkpoint 恢复和 membership 弹性的差别。
-6. 最后说明平台保存哪些运行事实，如何排查某个 rank 或节点上的问题。
+> 我会先把流程拆成资源分配、worker 启动、分布式初始化和训练框架并行配置。比如一个两节点、每节点 4 张 GPU 的任务，平台先按明确的 profile 把节点和设备分给任务，再由相应 adapter 生成每节点的启动方式和 rendezvous 信息。进程加入后，launcher 提供 rank、local rank 和 world size，训练代码初始化进程组；Megatron 这类框架再根据训练配置建立 TP、PP、DP 等并行组。
+>
+> 各工具的职责不完全相同。torchrun 主要启动和监控 PyTorch worker group；DeepSpeed 既有 launcher，也有 engine；Megatron Core 重点在训练并行能力；Ray Train 负责训练 worker 编排和资源声明。平台会记录配置解析后的命令、节点/设备映射、worker 身份和每个 rank 的错误，避免只留用户提交的原始 YAML。
+>
+> 故障恢复时，我会分清 worker 重启、应用从 checkpoint 恢复、以及成员变化后重建 worker group。重启不保证训练状态恢复；弹性变化也可能改变 rank 和数据切分。最后用每个 rank 的首条错误、NCCL runtime 日志和链路指标判断故障是在准入、启动、初始化、通信还是训练应用阶段。
+
+回答后可以补充一个具体例子：说明 rank 4 出错时，怎样从 attempt ID 找到其节点、设备映射和首条错误，怎样确认其他 rank 是否只是被连带阻塞。这能把“我知道这些名词”变成“我知道怎么查现场”。
 
 ## 18.13 练习
 
-1. 为一个“两节点、每节点 8 张可见 GPU”的任务定义两个不同 profile：每 GPU 一个进程，以及每节点一个多 GPU worker。列出每个 profile 需要验证的字段。
-2. 画出 torchrun worker 失败、launcher 重启和应用 checkpoint 恢复之间的时序。
-3. 为 DeepSpeed hostfile 模式与调度器逐节点启动模式列出资源映射与身份信息的交接点。
-4. 给一个同时启用 TP、PP、DP 的 Megatron 配置，解释哪些维度影响 GPU 拓扑，哪些字段还需要框架版本和模型代码校验。
-5. 某作业设置了 `NCCL_SOCKET_IFNAME` 后仍然 collective timeout。列出区分接口、RDMA、路由、rank 配置和应用错误的证据。
+1. 一项任务分到两台各有 8 张可见 GPU 的机器。分别设计“一进程一 GPU”和“每节点一个多 GPU worker”两种 profile。每种列出进程数、设备映射、rank 记录和需要的框架校验；不要仅从 GPU 数推导 world size。
+2. 某 PyTorch worker 在训练 30 分钟后退出。画出 launcher 重建 worker group、应用加载 checkpoint、训练继续推进三个动作的先后关系，并指出若 checkpoint 中没有数据位置会有什么风险。
+3. 两台机器上的 worker 一直停在 rendezvous。列出你会先比对的四项信息，再说明为什么不能一上来就归因于 NCCL 带宽。
+4. 用同一组 8 张 GPU，口头说明一个“DP、TP、PP 组合”的布局。再解释哪部分属于 launcher、哪部分属于 Megatron Core，并说清配置需要由什么实际运行证据验证。
+5. Ray Train 报告资源已准入，但 worker 看不到预期 GPU。列出需要对照的 Ray 资源声明、底层 Pod/actor 位置、设备可见性和训练进程环境信息。
+6. 给每个 worker 设计一条可检索的日志身份字段，至少能区分不同任务尝试、节点、rank、设备和退出原因。
 
 ## 18.14 本章小结
 
-分布式启动要把调度器给出的资源和训练框架需要的进程拓扑衔接起来。rank、local rank、world size 和 rendezvous 描述 worker group；它们不替代 GPU 映射、训练并行策略或 checkpoint。
+分布式启动不是“把 Python 多开几次”。调度器分配节点和设备，launcher 创建 worker，rendezvous 让成员取得初始化信息，分布式运行时建立通信，训练框架再安排模型和数据的并行方式。进程数、GPU 数和并行度之间的关系必须由明确的任务 profile 和框架配置说明。
 
-`torchrun`、DeepSpeed、Megatron Core 和 Ray Train 的职责不同。平台应以明确的任务 profile 和 adapter 管理各自的启动参数与运行事实，并通过日志、通信证据和失败阶段诊断实际行为。下一章将继续讨论如何版本化训练配置、环境和复现信息。
+torchrun、DeepSpeed、Megatron Core 和 Ray Train 处在不同职责层。平台要保存从提交配置到节点/设备映射、rank、日志和 checkpoint 的运行事实。worker 重启、checkpoint 恢复和成员弹性变化是三种不同操作，故障排查要从首个错误和实际网络证据开始。下一章将继续讲训练配置、环境与复现信息如何定版。

@@ -21,3 +21,15 @@
 
 ## 来源与未验证边界
 以上依据厂商/项目官方文档截至 2026-12-02 检索。文档语义随版本演进；具体 CLI flag、launcher backend、GPU 资源命名和容错行为须按部署的锁定版本核验。未在本仓库执行训练或模拟集群；本次只做内容研究和静态 Markdown 检查。
+
+## 2026-12-08 复核补充
+
+以下内容在 2026-12-08 重新核对官方文档，用于校准正文中易随版本变化的启动和资源语义：
+
+1. **PyTorch `torchrun`** 文档列出 worker 可见的 `RANK`、`LOCAL_RANK`、`WORLD_SIZE`、`MASTER_ADDR`、`MASTER_PORT`、`TORCHELASTIC_RESTART_COUNT` 等环境变量；弹性成员变化会重新形成 worker group，world size 可能改变。worker-group 重启机制不等于应用自动恢复训练状态；模型、优化器和数据位置等状态如何保存和加载由训练应用实现。[PyTorch Elastic Launch](https://docs.pytorch.org/docs/stable/elastic/run.html)
+2. **DeepSpeed** Getting Started 页面于 2026-12-07 更新。当前文档说明 hostfile 可列出主机及 GPU slot；no-SSH 模式要求各节点分别启动、使用唯一 `node_rank`，并提供共同的 master 地址和端口，hostfile 仍用于 launcher 收集节点及 GPU 信息。该页面也区分 `deepspeed` 启动入口与 `deepspeed.initialize` 创建/初始化训练 engine 的用法。[DeepSpeed Getting Started](https://www.deepspeed.ai/getting-started/)
+3. **Megatron Core** 当前并行策略指南（Nightly）分别描述 DP、TP、PP、CP、EP 和 Megatron-FSDP 的切分目标，并展示这些策略组合。指南标注为 Nightly；具体参数、受支持组合和资源关系应以实际运行版本及模型配置校验。[Megatron Core Parallelism Strategies Guide](https://docs.nvidia.com/megatron/parallelism-guide)
+4. **Ray Train** 当前 2.59 资源指南说明 `num_workers` 定义训练 worker 数；`use_gpu=True` 默认按每 worker 一个逻辑 GPU 预留资源，`resources_per_worker` 可改写每 worker 的 CPU/GPU 资源，并按该文档要求与 `use_gpu` 配合。此处的资源预留是调度层声明，不单独证明设备已经暴露给运行中的训练进程。[Ray Train 资源配置](https://docs.ray.io/en/latest/train/user-guides/using-accelerators.html) [Ray Train ScalingConfig](https://docs.ray.io/en/latest/train/api/doc/ray.train.ScalingConfig.html)
+5. **NCCL 2.32.3** 环境变量文档说明 `NCCL_SOCKET_IFNAME` 用于筛选 IP 接口；`NCCL_IB_DISABLE` 会阻止使用 IB/RoCE transport，NCCL 转而使用其他可用 transport，例如 IP sockets。文档还建议谨慎使用调试类环境变量，因为强制设置可能抑制自动选择并造成性能问题或功能故障。[NCCL Environment Variables](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)
+
+来源版本边界：PyTorch 使用稳定版文档入口，DeepSpeed 页面标注最近更新日期，Ray 指向 2.59 文档，NCCL 为 2.32.3，Megatron Core 页面为 Nightly。未在本仓库运行多节点训练，也未测量指定集群的真实设备映射、通信 transport 或性能；这些运行事实必须在目标平台采集。
