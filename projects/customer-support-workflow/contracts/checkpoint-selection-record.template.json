@@ -1,0 +1,73 @@
+{
+  "format": "b25-checkpoint-selection-v0.1",
+  "evaluation_protocol": {
+    "protocol_id": "TODO: immutable comparison protocol identifier",
+    "protocol_sha256": null,
+    "selection_split": "dev"
+  },
+  "selection": {
+    "status": "pending",
+    "selected_candidate_id": null,
+    "frozen_at": null,
+    "candidate_set_sha256": null,
+    "rationale": ""
+  },
+  "candidates": [
+    {
+      "candidate_id": "TODO: stable run/checkpoint id",
+      "stage": "TODO: base, dapt, sft, preference, rl, distillation, persona, or safety",
+      "method": "TODO",
+      "target_mode": "TODO",
+      "model_id": "TODO: repository id or local model identity",
+      "model_revision": "TODO: immutable base/model revision",
+      "adapter_sha256": null,
+      "checkpoint_manifest_sha256": null,
+      "parent_candidate_id": null,
+      "parent_artifact_sha256": null,
+      "disposition": "pending",
+      "decision_note": "",
+      "evaluations": [
+        {
+          "evaluation_id": "TODO: stable task/split/evaluator key",
+          "evaluation_contract_sha256": null,
+          "split": "dev",
+          "data_manifest_sha256": null,
+          "evaluator_id": "TODO",
+          "evaluator_revision": "TODO",
+          "result_sha256": null,
+          "sample_count": null,
+          "family_count": null,
+          "metrics": [
+            {
+              "name": "TODO",
+              "value": null,
+              "numerator": null,
+              "denominator": null
+            }
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "gate_id": "TODO: project safety or workflow rule",
+          "rule_revision": "TODO",
+          "required": true,
+          "status": "pending",
+          "evidence_sha256": null,
+          "decision_note": ""
+        }
+      ],
+      "cost": {
+        "training_elapsed_seconds": null,
+        "peak_memory_gib": null,
+        "artifact_bytes": null,
+        "inference_median_ms_per_example": null
+      }
+    }
+  ],
+  "notes": [
+    "Do not enter raw prompts, predictions, reviewer identities, or private filesystem paths.",
+    "Record hashes and aggregate evidence references only; keep detailed artifacts outside the repository.",
+    "A shared evaluation_contract_sha256 must be the SHA-256 of the same frozen external contract file, including dataset/split, prompt/template, decoding, evaluator, and metric definitions."
+  ]
+}

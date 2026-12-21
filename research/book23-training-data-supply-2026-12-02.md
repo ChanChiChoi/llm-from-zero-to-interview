@@ -54,3 +54,38 @@
 - 没有基准测试本仓库训练负载、对象存储或任何具体缓存实现；正文不提供吞吐、命中率或 shard 尺寸建议值。
 - 不同 PyTorch、Datasets、DALI 版本及自定义 reader 的 checkpoint/worker 生命周期语义可能不同，落地时应核对实际版本文档和代码。
 - rank 弹性、样本混合、坏样本处置和访问授权由具体训练平台与任务策略决定；正文给出设计检查点，不代替具体平台规格。
+
+## 补充核验（2026-12-08）
+
+### PyTorch 2.15 DataLoader
+
+来源：[PyTorch 2.15 torch.utils.data](https://docs.pytorch.org/docs/stable/data.html)，2026-12-08 检索。
+
+- `IterableDataset` 在 `num_workers > 0` 时会在各 worker 进程中形成 dataset 副本；需要使用 worker 信息或其他分片机制避免重复。
+- `DistributedSampler` 假设数据集大小固定、元素顺序稳定；`drop_last=False` 时会补索引使各 rank 数量相等，可能重复样本；`drop_last=True` 时会截去尾部。shuffle 时每 epoch 应在创建 iterator 前调用 `set_epoch()`。
+- DataLoader `prefetch_factor` 表示每个 worker 预取的 batch 数；`pin_memory` 将取出的 tensor 放入页锁定内存。实际资源和传输效果需结合 batch 类型与运行环境。
+
+### Hugging Face Datasets 4.5.0 Stream
+
+来源：[Hugging Face Datasets 4.5.0 Stream](https://huggingface.co/docs/datasets/v4.5.0/en/stream)，2026-12-08 检索。
+
+- streaming 在迭代时读取样本，不要求先下载完整数据集。
+- iterable shuffle 通过有限 buffer 选取样本，且可打乱多文件数据集的 shard 顺序；该机制是该实现提供的随机化行为。
+- `state_dict()` 包含当前 shard 和当前 shard 内的样本位置。恢复会重新读取当前 shard 并跳过到记录位置，因此不是零代价随机 seek。
+- 该版本文档明确说明，使用 shuffle 时，恢复会丢失原 buffer 中尚未消费的样本并重新填充；此行为不能泛化到所有 reader。
+
+### NVIDIA DALI
+
+来源：[NVIDIA DALI Pipeline](https://docs.nvidia.com/deeplearning/dali/user-guide/docs/pipeline.html)，2026-12-08 检索。
+
+- `exec_pipelined` 可重叠 CPU 与 GPU 阶段，但会增加内存使用。
+- 更深的 `prefetch_queue_depth` 能吸收阶段耗时不均，也会增加内部缓冲内存；DALI batch size 还可能触发内存预分配。
+- 管线可通过 reader 的 shard 信息分配输入；应用层和 reader 层重复分片会改变实际读取范围，需核实具体实现。
+
+### Meta 工程实践：GPU 集群训练的数据与缓存
+
+来源：[Meta's AI Storage Blueprint at Scale](https://engineering.fb.com/2026/07/01/data-infrastructure/metas-ai-storage-blueprint-at-scale/)，发表于 2026-07-01，2026-12-08 检索。
+
+- Meta 描述了 GPU 主机内存上的分布式数据缓存、读取计划元数据缓存、客户端 hedged reads 与动态并发控制，用于处理热门数据、慢尾请求和并发读取尖峰。
+- 其训练流程包括把数据集快照准备到 GPU 所在区域并使用优化格式；文章同时指出大型多周作业可能值得等待预置，小型作业可能更重视快速迭代。
+- 这些经验属于 Meta 的存储系统、拓扑和负载；文中命中率和延迟数字只支持其报告的系统，不外推为通用缓存目标或其他平台预期收益。

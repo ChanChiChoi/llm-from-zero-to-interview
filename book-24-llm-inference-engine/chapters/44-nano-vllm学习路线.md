@@ -1,733 +1,415 @@
 # 第 44 章 nano-vLLM 学习路线
 
-前面五部分已经讲完了推理框架的核心概念：generate loop、KV Cache、batching、scheduler、PagedAttention、vLLM、SGLang、prefix cache、PD 分离和跨节点 serving。
+前面已经讲过请求生成、KV Cache、调度、vLLM、SGLang 和 PD 分离。现在要把这些概念放回代码里。本章用 nano-vLLM 做一次“从请求入口一路读到 GPU 执行”的源码练习。
 
-从这一章开始进入第六部分：教学项目源码路线与升级实战。
+读源码时先想象一条具体请求：用户给出 prompt，程序把它变成 token，engine 为它保存状态，scheduler 决定何时执行，KV manager 找到可用空间，model runner 调用模型，sampler 选出下一个 token，再把 token 放回请求中。看懂这条路径，比背住几十个类名更重要。
 
-这一部分的目标不是把生产级 vLLM 或 SGLang 的每一行代码都读完，而是借助更小的项目建立源码阅读骨架。
-
-`nano-vLLM` 是一个很适合入门的项目，因为它有几个特点：
-
-1. 代码量小，核心逻辑集中。
-2. 接口风格接近 vLLM。
-3. 包含 engine、scheduler、sequence、block manager、model runner、attention、sampler 等关键模块。
-4. 支持 prefix caching、tensor parallel、torch compilation、CUDA graph 等优化方向。
-5. 适合拿来做二次改造练习。
-
-一句话概括：
-
-> 学 nano-vLLM 的重点不是记住每个类名，而是把一个轻量实现和生产级 serving engine 的模块边界对应起来，知道请求如何进入 engine、如何被 scheduler 组织、KV block 如何分配、model runner 如何执行 prefill/decode，以及它距离生产系统还缺什么。
+[nano-vLLM 官方仓库](https://github.com/GeeeekExplorer/nano-vllm)把项目定位为轻量的 vLLM 实现，并在 README 中列出 prefix caching、tensor parallelism、编译和 CUDA graph 等功能。项目适合学习核心骨架；它的 README、main 分支和功能都可能变化。**先固定代码版本，再开始读。**
 
 ## 44.0 本讲范围与资料
 
-本章参考 `GeeeekExplorer/nano-vllm` 官方仓库和 README 对 nano-vLLM 作为轻量 vLLM 实现、约 1200 行 Python、包含 Prefix Caching、Tensor Parallelism、Torch compilation 和 CUDA graph 等学习点的说明；参考仓库中 `nanovllm/engine` 目录对 `llm_engine.py`、`scheduler.py`、`sequence.py`、`block_manager.py`、`model_runner.py` 等模块边界的呈现；并结合本书前面关于 generate loop、KV cache、block manager、continuous batching、vLLM scheduler、prefix cache、TP 和 PD 分离的章节。
+本章讲如何用 nano-vLLM 学习推理服务的代码组织和请求生命周期，重点看 LLM API、engine、sequence、scheduler、block manager、model runner、attention 和 sampler。
 
-本讲只讲“如何用 nano-vLLM 建立 vLLM-like serving engine 的源码阅读骨架”：模块地图、阅读顺序、请求生命周期、KV block lifecycle、model runner batch contract、sampler、可观测实验和改造练习。不把某个 GitHub 提交的源码行号、函数签名、内部字段名、benchmark 数字、真实 CUDA graph 行为、生产级 vLLM 的完整 worker/executor 设计或某个版本的默认实现写成通用结论。
+本章不把 nano-vLLM 当生产服务来部署，也不把某个 commit 的函数名或性能结果说成固定事实。GitHub 仓库当前没有正式 release，因此建议先记录自己读的 commit 和运行环境：
+
+```bash
+git rev-parse HEAD
+```
+
+目录和接口以后可能改变，但“请求怎样进入队列、KV 怎样分配、哪一轮执行什么、结束后怎样释放”仍然是源码阅读的主线。来源和版本边界见本章末尾的研究记录。
 
 ## 44.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能做到：
 
-1. 为什么 nano-vLLM 适合作为 vLLM-like 源码入门。
-2. 阅读 nano-vLLM 应该按什么顺序。
-3. `LLM`、`LLMEngine`、`Scheduler`、`Sequence`、`BlockManager`、`ModelRunner` 分别对应推理框架里的什么模块。
-4. 如何从一次 `generate()` 调用追踪到 prefill、decode、KV cache 和 sampling。
-5. 如何通过 nano-vLLM 理解 continuous batching 和 block-based KV 管理。
-6. nano-vLLM 和生产级 vLLM 的差距在哪里。
-7. 如何基于 nano-vLLM 设计改造练习和面试项目。
+1. 说清 nano-vLLM 适合学习什么，以及它不能代表什么。
+2. 从一次 `generate()` 调用追踪到 engine step 和 token 返回。
+3. 解释 `Sequence`、`Scheduler`、`BlockManager`、`ModelRunner` 各自负责的事情。
+4. 说明 KV block 如何分配、追加、复用和释放。
+5. 看懂一轮 Prefill 或 Decode 前后，请求状态发生了什么变化。
+6. 设计一次可复现的小实验，说明调度或 KV 改动改变了哪些指标。
+7. 用项目中的代码证据回答推理框架面试问题。
 
 ## 44.2 先明确学习目标
 
-读教学项目源码，最忌讳两件事。
+读教学项目最容易走偏的方式，是从第一行开始逐行阅读，看到模型层、CUDA kernel 或辅助函数就停下来钻细节，最后仍然说不清一次请求怎么完成。
 
-第一，像读论文一样从头到尾逐行看。
+更有效的目标是：选一个入口调用，追踪它经过的对象和队列，再用代码确认这些对象的状态在哪儿改变。每读一个模块，都回答三个问题：
 
-这样很容易陷入工具函数和实现细节，忘记主线。
+1. 它接收什么输入？
+2. 它改变什么状态或资源？
+3. 它把什么结果交给下一个模块？
 
-第二，直接拿生产级框架的复杂度要求教学项目。
-
-教学项目不会完整覆盖：
-
-1. 多租户。
-2. 分布式控制面。
-3. 复杂异步 streaming。
-4. 完整 OpenAI-compatible API。
-5. Prefix cache 的所有边界情况。
-6. 生产级 metrics、logs、traces。
-7. Worker 崩溃恢复。
-8. 跨节点 PD 分离。
-
-所以读 nano-vLLM 的目标应该是：
-
-```text
-用最小代码看清 vLLM-like engine 的骨架。
-```
-
-具体要回答五个问题：
-
-1. 请求对象怎么表示？
-2. 请求队列怎么调度？
-3. KV cache 怎么按 block 管理？
-4. prefill 和 decode 怎么共用 model runner？
-5. 一轮 engine step 里到底发生了什么？
+教学项目也不一定覆盖生产系统需要的鉴权、租户配额、服务发现、故障恢复、完整 streaming、跨节点调度和运维体系。阅读时要把“我从这里学到了核心机制”与“生产系统已经有完整能力”分开。
 
 ## 44.3 推荐先看项目结构
 
-当前 nano-vLLM 的核心目录大致是：
+先从 [官方仓库目录](https://github.com/GeeeekExplorer/nano-vllm/tree/main/nanovllm/engine) 和 README 看起。当前仓库可以看到 engine 目录中的 `llm_engine.py`、`scheduler.py`、`sequence.py`、`block_manager.py`、`model_runner.py` 等文件。实际文件和职责以你固定的 commit 为准。
 
-```text
-nanovllm/
-  __init__.py
-  config.py
-  llm.py
-  sampling_params.py
-  engine/
-    llm_engine.py
-    scheduler.py
-    sequence.py
-    block_manager.py
-    model_runner.py
-  layers/
-    attention.py
-    sampler.py
-    linear.py
-    layernorm.py
-    rotary_embedding.py
-    embed_head.py
-  models/
-    qwen3.py
-  utils/
-```
+可以用下面这张表建立第一轮地图：
 
-这正好对应一个推理框架的分层：
+| 模块 | 先用一句话理解 | 打开文件后重点找什么 |
+| --- | --- | --- |
+| `example.py` / `llm.py` | 用户如何提交一批 prompt | 参数如何被整理，结果如何返回 |
+| `sampling_params.py` | 每个请求的生成设置 | 哪些参数被 engine 和 sampler 使用 |
+| `llm_engine.py` | 请求如何进入循环并逐步完成 | 添加请求、调用 step、收集结果的顺序 |
+| `sequence.py` | 一个请求的运行记录 | token、长度、结束原因和 KV 映射如何变化 |
+| `scheduler.py` | 哪些序列进入本轮执行 | waiting/running 队列、容量限制和抢占条件 |
+| `block_manager.py` | KV block 怎样分配和回收 | free block、block table、复用和释放 |
+| `model_runner.py` | 一批请求如何变成模型输入 | token、position、KV 映射和采样的衔接 |
+| `layers/attention.py` | 模型如何读写 KV | Prefill/Decode 的 KV 访问路径 |
+| `layers/sampler.py` | logits 如何变成 token | 请求参数如何影响采样 |
+| `models/` | 具体模型如何执行 forward | model runner 传入的数据怎样被消费 |
 
-```text
-user API
-  -> LLM wrapper
-  -> engine
-  -> scheduler
-  -> sequence state
-  -> block manager
-  -> model runner
-  -> model/layers
-```
-
-可以先建立映射表：
-
-| nano-vLLM 模块 | 推理框架概念 | 重点问题 |
-|---|---|---|
-| `llm.py` | 用户入口 | `generate()` 如何把 prompt 变成请求 |
-| `sampling_params.py` | 采样参数 | temperature、max tokens 等如何传递 |
-| `llm_engine.py` | engine 主循环 | 请求如何进入队列，何时 step |
-| `scheduler.py` | 调度器 | waiting/running 如何组成 batch |
-| `sequence.py` | 请求状态 | prompt、output、block table、完成状态怎么保存 |
-| `block_manager.py` | KV block 管理 | block 如何分配、复用和释放 |
-| `model_runner.py` | 模型执行器 | prefill/decode batch 如何执行 |
-| `attention.py` | attention kernel 封装 | 如何使用 KV cache 做注意力 |
-| `sampler.py` | token 采样 | logits 如何变成 next token |
-| `qwen3.py` | 模型结构 | 权重、layer、forward 如何组织 |
-
-这张表比记住某个函数名更重要。
-
-因为项目可能迭代，但模块职责不会轻易变。
+目录名给你线索，真正的职责要沿调用关系确认。不要因为模块叫 `scheduler` 就假设它实现了生产级的公平调度。
 
 ## 44.4 推荐阅读顺序
 
-不要从 `models/qwen3.py` 开始。
+按照一次请求的生命周期读，先从用户能看到的路径开始：
 
-模型结构代码很容易把你带回 Transformer 细节，但这本书关注的是 serving engine。
+1. `example.py`：观察调用者传入什么。
+2. `llm.py`：看 `generate()` 如何接收输入并调用 engine。
+3. `sampling_params.py`：看生成配置怎样传递。
+4. `sequence.py`：看请求状态怎样被保存和更新。
+5. `llm_engine.py`：看请求循环、step 和结果收集。
+6. `scheduler.py`：看 waiting/running 请求怎样组成一轮工作。
+7. `block_manager.py`：看 KV 空间怎样分配和释放。
+8. `model_runner.py`：看高层请求怎样变成模型计算所需的 tensor。
+9. `attention.py` 和 `sampler.py`：看 KV 访问和 token 采样。
+10. 最后看模型文件、并行和编译优化。
 
-推荐顺序是：
-
-1. `example.py`：看用户如何调用。
-2. `llm.py`：看外部 API 如何封装 engine。
-3. `sampling_params.py`：看采样参数如何表达。
-4. `engine/sequence.py`：看一个请求在 engine 内部如何表示。
-5. `engine/llm_engine.py`：看 engine 主流程。
-6. `engine/scheduler.py`：看请求如何被选入 batch。
-7. `engine/block_manager.py`：看 KV block 如何管理。
-8. `engine/model_runner.py`：看 prefill/decode 如何执行。
-9. `layers/attention.py`：看 KV cache 如何参与 attention。
-10. `layers/sampler.py`：看 logits 如何采样成 token。
-11. `models/qwen3.py`：最后再看模型 forward 细节。
-
-这个顺序是从请求生命周期往下读。
-
-也就是：
-
-```text
-API -> request -> engine -> scheduler -> KV -> model runner -> attention -> sampler
-```
-
-这和线上 debug 的顺序一致。
-
-线上排查推理问题时，你通常也不会先看模型层，而是先问：请求有没有进来？排队多久？是否被 schedule？KV 是否分配？prefill/decode 哪个慢？
+边读边记三个东西：文件/函数名、输入输出、你观察到的状态变化。项目更新后函数名可能变化，但这张“调用关系 + 状态变化”地图仍然有用。
 
 ## 44.5 第一遍：只追踪一次 generate
 
-第一遍阅读只做一件事：追踪一次 `generate()`。
+第一遍只追踪一次最简单的 `generate()` 调用。仓库的 [官方示例](https://github.com/GeeeekExplorer/nano-vllm/blob/main/example.py)可以作为入口：先看用户构造 `LLM`、`SamplingParams` 和 prompt，再看调用后拿到什么结果。
 
-你应该画出这样的路径：
-
-```text
-prompts
-  -> LLM.generate()
-  -> tokenize
-  -> create Sequence
-  -> LLMEngine.add_request()
-  -> engine loop
-  -> Scheduler.schedule()
-  -> ModelRunner.execute()
-  -> Sampler
-  -> append token
-  -> finish or continue
-  -> detokenize outputs
-```
-
-这一遍先不要纠结：
-
-1. CUDA graph 怎么做。
-2. tensor parallel 怎么切。
-3. attention kernel 具体怎么优化。
-4. prefix cache 细节。
-5. 编译优化参数。
-
-只需要搞清楚：
+在你固定的 commit 里，把路径画成类似这样：
 
 ```text
-一个 prompt 如何变成一个持续生成 token 的 Sequence。
+example
+  -> LLM.generate
+  -> tokenizer / prompt 处理
+  -> 创建 Sequence
+  -> Engine 接收请求
+  -> Scheduler 选出本轮序列
+  -> ModelRunner 准备输入并执行
+  -> Sampler 选 token
+  -> Sequence 更新状态
+  -> 结束时整理输出并释放资源
 ```
 
-建议边读边记录四个对象：
+图里的某些步骤可能在一个函数中完成，也可能顺序略有不同，必须按你 checkout 的源码核实。第一遍先不追 CUDA graph、Attention kernel 和所有并行细节。先回答：**一个 prompt 怎样变成一个持续前进、最后结束的 Sequence？**
 
-1. 用户看到的 request。
-2. engine 内部的 sequence。
-3. scheduler 看到的 waiting/running item。
-4. model runner 看到的 batch。
+建议记录一张“对象接力表”：
 
-很多推理框架面试题，本质都是在问这四个视角之间如何转换。
+| 时点 | 当前对象 | 主要持有什么 | 交给谁 |
+| --- | --- | --- | --- |
+| 用户调用 | prompt 和采样参数 | 原始输入 | LLM wrapper |
+| engine 接收 | Sequence/request | token、配置、状态 | Scheduler |
+| 组成一轮工作 | batch/序列列表 | 本轮执行对象 | ModelRunner |
+| 执行后 | logits/token 与更新后状态 | 新 token、KV 进度 | Engine/Scheduler |
+| 请求结束 | 输出文本和完成原因 | 最终结果 | 调用方 |
+
+面试官问“请求从 API 到 GPU 经历什么”时，你可以沿这张表讲，不需要从模型架构开始背。
 
 ## 44.6 第二遍：读 Sequence
 
-`Sequence` 是理解 serving engine 的关键。
+Sequence 是请求在生成期间的“运行记录”。它不只是 prompt 的 tensor，因为请求会经历多轮执行，每轮都要记住此前生成了什么、还有没有空间以及什么时候结束。
 
-一个 sequence 通常要保存：
+阅读 `sequence.py` 时，分别找这些信息：
 
-1. prompt token ids。
-2. generated token ids。
-3. 当前长度。
-4. 采样参数。
-5. 是否完成。
-6. finish reason。
-7. KV block 映射。
-8. prefix cache 相关状态。
+- 输入 token 和已生成 token 如何保存；
+- 当前长度和下一个 position 怎样得到；
+- 是否有结束标记、最大生成长度或其他完成原因；
+- KV block table 或类似映射存在哪里；
+- append token、标记完成和清理由谁调用。
 
-在 naive generate 里，请求状态可能只是一个 `input_ids` tensor。
-
-但在 serving engine 里，请求状态必须长期存在，因为 decode 是多轮执行：
+画一个简单的状态变化：
 
 ```text
-step 1 -> append token
-step 2 -> append token
-step 3 -> append token
-...
+收到 prompt
+  -> 等待调度
+  -> 执行 Prefill
+  -> 追加第一个输出 token
+  -> 多轮 Decode，每轮继续追加 token
+  -> 命中结束条件
+  -> 释放请求资源
 ```
 
-每一轮都要知道：
-
-```text
-这条序列当前在哪里？
-它的 KV 在哪些 block？
-它是否已经达到 max_tokens？
-它是否遇到 eos？
-它下一轮还能不能进入 batch？
-```
-
-读 `sequence.py` 时，重点看：
-
-1. prompt 和 output 是否分开保存。
-2. token append 在哪里发生。
-3. sequence length 如何计算。
-4. finish 条件如何判断。
-5. block table 或 block id 如何挂在 sequence 上。
-
-面试中如果让你“设计一个推理请求对象”，你的答案就应该从这里抽象出来。
+有些实现会在 Prefill 阶段采样出首 token，有些把首 token 的采样放到后续 Decode 路径；不要凭概念猜，沿当前调用顺序确认。
 
 ## 44.7 第三遍：读 Scheduler
 
-Scheduler 是 serving engine 的大脑。
+Scheduler 决定这一轮让哪些请求进入模型执行。它可能维护等待中的新请求和已经有 KV、继续生成的请求，并按容量规则组成一批工作。
 
-教学项目里的 scheduler 通常比生产级简单，但仍然能体现核心思想：
+读源码时，先找到：
 
-```text
-从 waiting 队列和 running 队列里选择一批 sequence，让 model runner 执行下一步。
-```
+1. 请求如何加入等待队列。
+2. 一轮 `schedule` 返回什么。
+3. 新请求和正在生成的请求分别如何处理。
+4. 队列满、KV 空间不足或请求太长时发生什么。
+5. 执行结果回来后，队列和 Sequence 怎样更新。
 
-读 scheduler 时，重点看三件事。
+不同教学版本可能采用不同优先级、抢占方式和 batch 限制。要以固定 commit 的代码为准。关注调度策略的工程结果：
 
-第一，waiting 和 running 如何区分。
+| 调度选择 | 可能改善 | 可能变差 |
+| --- | --- | --- |
+| 多接收新 Prefill 请求 | 新请求更早开始 | 正在生成的请求可能等更久 |
+| 优先推进 Decode | 输出过程更稳定 | 新请求可能排队更久 |
+| 凑更大 batch | GPU 工作更集中 | 单轮执行时间和排队可能变长 |
+| 限制每轮 token 数 | 降低单轮长任务的影响 | 长 prompt 可能需要更多轮完成 |
 
-```text
-waiting: 还没完成 prefill，或还没被加入 active set
-running: 已经有 KV，正在 decode
-```
-
-第二，prefill 和 decode 如何调度。
-
-有些实现会把 prefill 和 decode 放在同一个 schedule 结果里，有些会分开。
-
-关键是识别：
-
-```text
-哪些 sequence 要跑 prefill？
-哪些 sequence 要跑 decode？
-```
-
-第三，batch 限制来自哪里。
-
-常见限制包括：
-
-1. 最大 batch size。
-2. 最大 token 数。
-3. KV block 可用量。
-4. 最大 running sequence 数。
-5. prompt 长度。
-
-Scheduler 不只是“凑 batch”。
-
-它要在吞吐和延迟之间做取舍：
-
-```text
-prefill 太多 -> decode TPOT 抖动
-decode 优先 -> 新请求 TTFT 变差
-batch 太大 -> 单步慢
-batch 太小 -> GPU 利用率低
-```
-
-这正好对应前面 continuous batching 和 PD 分离的内容。
+所以 Scheduler 不只是“凑一个 batch”。它在处理请求顺序、显存容量和延迟目标之间的取舍。读完后，最好能用一条具体请求解释它为什么进入或没有进入当前批次。
 
 ## 44.8 第四遍：读 Block Manager
 
-`BlockManager` 对应 vLLM 最核心的思想之一：用 block 管理 KV cache。
+Block Manager 管理请求使用的 KV 空间。你可以先把它想成仓库：每个请求需要存下已经处理过 token 的 K/V，manager 把可用空间切成固定大小的小块，再记录每个 Sequence 使用哪些块。
 
-不要把它理解成普通显存分配器。
+要区分三个东西：
 
-它解决的是：
+- **逻辑 token 位置**：请求上下文中的第几个 token；
+- **物理 KV block**：GPU 内存里实际存放数据的一块空间；
+- **block table**：把逻辑位置映射到物理 block 的表。
 
-```text
-大量请求的 KV cache 长度不同、生命周期不同，如何避免整段连续显存分配带来的浪费和碎片？
-```
+阅读 `block_manager.py` 时，查这些路径：
 
-读 `block_manager.py` 时，重点看：
+1. 空闲 block 如何表示和领取？
+2. 新请求 Prefill 前需要多少空间，怎样检查容量？
+3. Decode 生成更多 token 时，什么时候需要追加 block？
+4. 请求结束或被抢占时，block 怎样释放？
+5. Prefix Cache 命中时，block 是复用还是复制？释放请求后谁仍然拥有它？
 
-1. block size 是多少。
-2. 总 block 数如何计算。
-3. free block 如何维护。
-4. sequence 如何申请 block。
-5. decode 生成新 token 时是否需要追加 block。
-6. 请求结束时如何释放 block。
-7. prefix cache 命中时 block 如何复用。
-
-可以把它和第 18 章对应起来：
-
-```text
-Sequence -> logical token positions
-BlockManager -> physical KV blocks
-block table -> logical-to-physical mapping
-```
-
-这也是面试最常问的部分。
-
-如果你能从 nano-vLLM 的 block manager 讲到生产级 vLLM 的 PagedAttention，就说明已经抓住了主线。
+不要只看“分配”函数，还要从 scheduler 找调用位置，再看请求结束时如何回收。能把“Sequence 记录逻辑位置、Block Manager 管理物理空间、Attention 按映射读写 KV”讲清楚，就是理解 Paged KV 管理的好起点。
 
 ## 44.9 第五遍：读 Model Runner
 
-`ModelRunner` 是 engine 和模型之间的桥。
-
-它通常负责：
-
-1. 加载模型。
-2. 准备输入 tensor。
-3. 准备 position ids。
-4. 准备 slot mapping 或 block table。
-5. 调用模型 forward。
-6. 接收 logits。
-7. 调用 sampler。
-8. 返回 next token。
-
-读 `model_runner.py` 时，不要只看 forward。
-
-重点是看 batch 如何从高层对象变成 tensor：
+Model Runner 把 scheduler 选出的高层请求整理成模型能处理的输入，再收集模型输出。你可以从“Sequence 列表如何变成一批 tensor”来读：
 
 ```text
 Sequence list
-  -> input token ids
-  -> positions
-  -> block tables / slot mapping
+  -> token IDs 与 position
+  -> KV block 映射或 slot 信息
   -> model forward
   -> logits
-  -> sampled token ids
+  -> sampled token IDs
 ```
 
-同时要区分 prefill 和 decode 的输入形态：
+分别追 Prefill 和 Decode：Prefill 通常要处理 prompt 中尚未计算的许多 token；Decode 每轮主要推进正在生成的序列。具体 batch 格式和准备代码以仓库版本为准。
 
-```text
-prefill: one request may contribute many prompt tokens
-decode: one running request usually contributes one new token per step
-```
-
-如果一个实现没有非常显式地区分 prefill/decode，也要在阅读时主动标注出来。
-
-因为生产级优化几乎都围绕这个差异展开。
+读的时候检查：position、block table、KV 写入位置、batch 顺序和输出 token 怎样重新对应到原来的 Sequence。若模型运行后返回的是一个 token 列表，还要找到 engine 如何把每个 token 分配回对应请求。
 
 ## 44.10 第六遍：读 Attention
 
-`layers/attention.py` 是连接模型计算和 KV cache 的地方。
+Attention 是模型计算与 KV Cache 的交界处。读这部分时，不用先推导注意力公式，先沿代码查数据：
 
-读 attention 时，重点不是重新学习 attention 公式，而是搞清楚 KV cache 如何被访问。
+1. 本轮的 Q、K、V 从哪里生成？
+2. 当前 K/V 怎样写入 KV Cache？
+3. 历史 K/V 怎样按 block table 找到？
+4. Prefill 和 Decode 是否采用不同输入或 kernel 路径？
+5. Attention 计算结果如何返回模型后续层？
 
-关键问题包括：
-
-1. 当前 token 的 Q 从哪里来。
-2. K/V 如何写入 cache。
-3. 历史 K/V 如何从 block 中读出。
-4. prefill 和 decode 是否走不同路径。
-5. block table 如何参与 attention。
-6. attention 输出如何回到模型后续层。
-
-可以用一句话理解：
-
-```text
-ModelRunner 负责把 batch 描述清楚，Attention 负责按这些描述读写 KV 并完成计算。
-```
-
-如果你只看模型层代码，很容易以为 KV cache 是普通 tensor。
-
-但 serving engine 里的 KV cache 是被 block manager、scheduler 和 attention kernel 共同管理的系统资源。
+可以把职责理解成：Model Runner 告诉 Attention“本批有哪些 token、位置和 KV 映射”，Attention 使用这些信息完成读写和计算。由此能看到为什么 KV Cache 不只是一个普通 tensor：它还要与 block 分配、Sequence 状态和 GPU kernel 的读写约定一致。
 
 ## 44.11 第七遍：读 Sampler
 
-Sampler 代码通常很短，但不要忽略它。
+模型 forward 给出 logits，Sampler 根据请求参数选出下一个 token。它把“模型觉得哪些 token 分数高”变成“本次请求实际输出哪个 token”。
 
-因为推理服务的输出行为由 sampler 决定。
+读源码时查：
 
-读 sampler 时，重点看：
+- greedy 与随机采样如何区分；
+- temperature、top-k 或 top-p 是否在当前版本实现；
+- 参数是全批次共用，还是每个请求单独使用；
+- 采样结果怎样写回 Sequence；
+- stop token、最大长度和停止条件由 sampler 还是 engine 处理。
 
-1. temperature 如何使用。
-2. greedy 和 sampling 如何切换。
-3. top-k、top-p 是否支持。
-4. logits shape 是什么。
-5. 每个 sequence 是否可以有不同 sampling params。
-6. 采样结果如何写回 sequence。
-
-生产级系统里，sampler 还会涉及：
-
-1. repetition penalty。
-2. presence/frequency penalty。
-3. logprobs。
-4. stop words。
-5. structured output 约束。
-6. speculative decoding 验证。
-
-nano-vLLM 的 sampler 可以作为最小入口。
-
-扩展功能时，sampler 接口就是一个合适的切入点：它把模型 logits 与具体采样策略隔开，也为后续的请求级参数、结构化输出和推测解码保留了替换空间。
+不要因为 README 提到某项优化，就假设当前 sampler 已覆盖所有生产参数。以你固定的代码和实际接口为准。做改造时，Sampler 是合适的扩展点之一，但还要测试不同请求的参数是否互相串用。
 
 ## 44.12 第八遍：读模型结构
 
-最后再看 `models/qwen3.py`。
+最后再看模型文件，例如仓库中的具体 model implementation。到这一步，问题不是“Transformer 每一层是什么”，而是：**Model Runner 准备好的 token、position 和 KV 信息如何进入模型 forward？**
 
-这一部分用于回答：
+顺着 embedding、decoder layer、attention、MLP、norm 和输出头读一遍，然后确认：
 
-```text
-serving engine 准备好的 input、position、KV cache metadata，最终如何进入具体模型 forward？
-```
+- Prefill 与 Decode 的输入长度有什么不同？
+- position 怎样与已有上下文对齐？
+- KV Cache 在模型层怎样被写入和读回？
+- tensor parallel 改变了哪些权重或计算路径？
 
-读模型结构时，重点看：
-
-1. embedding。
-2. decoder layers。
-3. attention 层如何接收 position 和 KV cache。
-4. MLP。
-5. norm。
-6. lm head。
-7. 权重加载。
-
-这部分和普通 Transformer 实现相似，但 serving 场景多了几个关键点：
-
-1. 不再每次传完整上下文。
-2. KV cache 是外部管理的。
-3. decode 时通常只输入新 token。
-4. position 必须和已有 KV 对齐。
-5. tensor parallel 会改变 linear 层和权重加载方式。
-
-所以读模型结构时，要一直带着 serving 问题看。
+把 serving 视角带进模型代码，能避免把源码阅读变成单独复习 Transformer。
 
 ## 44.13 把 nano-vLLM 映射回本书前面章节
 
-可以把 nano-vLLM 作为前面章节的实物索引。
+用下面的表把章节概念与代码位置连起来。文件路径以固定 commit 为准：
 
-| 本书章节 | nano-vLLM 观察点 |
-|---|---|
-| 第 7 章最小 generate loop | `LLM.generate()` 和 engine loop |
-| 第 8 章采样 | `sampling_params.py`、`sampler.py` |
-| 第 9 章 KV Cache | `block_manager.py`、`attention.py` |
-| 第 10 章 batched prefill | model runner 如何组织 prompt batch |
-| 第 11 章 batched decode | running sequence 如何逐步 decode |
-| 第 12 章 scheduler | `scheduler.py` |
-| 第 17 章 PagedAttention | block table 和 attention 访问 KV |
-| 第 18 章 Block Manager | `block_manager.py` |
-| 第 19 章 Continuous Batching | engine step + waiting/running 调度 |
-| 第 20 章 vLLM 请求调度流程 | 从 generate 到 schedule 到 execute |
-| 第 23 章 Prefix Cache | prefix block 复用逻辑 |
-| 第 24 章 Serving 并行 | tensor parallel 相关代码 |
+| 本书主题 | 在 nano-vLLM 中找什么 |
+| --- | --- |
+| 最小 generate loop | `LLM.generate()` 与 engine 主循环 |
+| Sampling | `sampling_params.py`、sampler |
+| KV Cache | attention 的 KV 读写与 block 分配 |
+| Batched Prefill | Model Runner 的 prompt 输入准备 |
+| Batched Decode | running Sequence 如何进入下一轮执行 |
+| Scheduler | waiting/running 队列和准入逻辑 |
+| Paged KV / Block Manager | block table、物理空间领取与释放 |
+| Continuous Batching | engine step 如何组合不同进度的请求 |
+| Prefix Cache | 前缀识别、KV block 复用和回收 |
+| Tensor Parallel | 权重 shard、rank 通信和模型执行 |
+| PD 分离 | 可观察的阶段边界，以及当前教学项目没有覆盖的生产交接问题 |
 
-这样读源码就不是孤立阅读，而是把抽象概念落回代码。
+这张表提供找源码的路线。具体功能是否完整、是否修改过实现，仍要在自己 pin 的版本里核对。
 
 ## 44.14 一轮 Engine Step 应该怎么理解
 
-读完核心模块后，要能讲清一轮 engine step。
-
-一个简化版本是：
+把前面读到的函数连起来，可以把一轮 Engine Step 讲成这样：
 
 ```text
-1. scheduler 查看 waiting/running sequences
-2. 判断哪些请求可以 prefill，哪些请求可以 decode
-3. 为新请求分配 KV blocks
-4. 为 batch 准备 input ids、positions、block tables
-5. model runner 执行 forward
-6. sampler 产生 next token
-7. sequence 追加 token
-8. 判断是否 finished
-9. finished sequence 释放 KV blocks
-10. 未完成 sequence 留在 running 队列等待下一轮
+1. Scheduler 检查等待中的新请求和正在生成的请求。
+2. 根据当前代码里的优先级和容量规则选出本轮工作。
+3. 为需要执行的请求确认或追加 KV 空间。
+4. Model Runner 准备 token、position 和 KV 映射。
+5. 模型执行并产出 logits。
+6. Sampler 为相应请求选出 token。
+7. Engine 把 token 和执行状态写回 Sequence。
+8. 已结束请求触发资源回收；未结束请求等待下一轮。
 ```
 
-这就是 continuous batching 的核心。
+注意，这只是理解用的主线图；函数的实际调用顺序、是否在同一批混合 Prefill/Decode、何时采样首 token，都要在源码里验证。
 
-它和 naive generate 的差别是：
-
-```text
-naive generate: 一个请求完整生成完再处理下一个
-serving engine: 每轮从多个请求中动态组成 batch，只推进一步或一段
-```
-
-如果你能用 nano-vLLM 的代码解释这十步，就说明源码主线已经打通。
+Continuous batching 的直观含义是：系统在一轮一轮推进活动请求时，可以按调度情况让新请求加入或让已完成请求离开，不必等一大批请求全部结束再整体返回。要判断一个教学项目怎样实现它，应看队列更新和每轮 batch 的实际代码，而不是只看项目介绍里的名词。
 
 ## 44.15 读 Prefix Cache 时看什么
 
-nano-vLLM 支持 prefix caching，这是连接 vLLM 和 SGLang 思想的重要入口。
+如果你固定的 nano-vLLM 版本实现了 Prefix Cache，再追它的查找和所有权。不要只看“命中率”。要回答：
 
-读 prefix cache 时，重点看：
+1. 哪些 token 会参与前缀匹配或哈希？
+2. 命中后复用的是哪些 KV block？
+3. 新请求的未命中后缀怎样继续 Prefill？
+4. Sequence 结束时，哪些 block 可以释放，哪些仍被缓存持有？
+5. 空间不足时如何淘汰？
+6. 不同模型、模板或租户的缓存如何避免错误混用？
 
-1. prefix 如何被 hash。
-2. cache 命中后复用的是 token、hidden state 还是 KV block。
-3. 命中的 block 如何挂到当前 sequence。
-4. 未命中的后缀如何继续 prefill。
-5. 请求结束后 block 是否还能保留。
-6. cache eviction 如何做。
-
-要特别注意 ownership：
-
-```text
-一个 block 是当前 sequence 独占，还是 prefix cache 共享？
-释放 sequence 时是否真的释放物理 block？
-```
-
-这能帮助你理解为什么生产级 prefix cache 需要引用计数、pin/unpin、eviction policy 和内存压力控制。
+这里最容易忽略的是“谁拥有这个 block”。如果 Sequence 结束就无条件释放，仍被其他请求或缓存引用的 block 可能出错；如果一直不释放，显存会被占满。
 
 ## 44.16 读 Tensor Parallel 时看什么
 
-nano-vLLM 也可以作为 tensor parallel 入门。
+README 将 Tensor Parallel 列为 nano-vLLM 的功能。入门时先看切分与执行路径，不用一开始深入每个通信 kernel：
 
-但这里不要先陷入分布式通信细节。
+1. 哪些权重按 rank 切分，哪些会复制？
+2. 哪个进程或 rank 负责接收 batch？
+3. 其他 rank 如何收到本轮输入？
+4. 哪些层执行后需要跨 rank 通信或聚合？
+5. 输出结果由哪个 rank 返回？
 
-先看三个问题：
-
-1. 哪些 linear 层被切分。
-2. 权重加载时如何按 rank 取 shard。
-3. forward 中哪里需要通信或聚合。
-
-常见切分包括：
-
-```text
-qkv projection: column parallel
-output projection: row parallel
-mlp up/gate: column parallel
-mlp down: row parallel
-lm head: vocab parallel or replicated
-```
-
-把它和第 24 章联系起来：
-
-```text
-TP 提升单 replica 可承载模型规模，但会引入每层通信；serving 中 decode 高频，跨节点 TP 尤其危险。
-```
-
-教学项目通常不会覆盖生产级所有通信优化，但足够理解 TP 如何进入模型层。
+把看到的代码画成“数据发往哪些 rank、何处同步、结果如何回来”的图，再与单卡路径比较。TP 能把模型计算分到多个设备，也会增加通信和同步；是否适合某个部署，需要按模型规模、硬件拓扑和请求长度实测。
 
 ## 44.17 nano-vLLM 和生产级 vLLM 的差距
 
-nano-vLLM 的价值在于小，不在于完整。
+README 把 nano-vLLM 描述为轻量实现，并介绍 offline inference 和若干优化功能。小而集中的代码让它适合学习；具体某项功能存在，也不代表它覆盖了生产中所有故障、隔离、运维和兼容要求。[官方 README](https://github.com/GeeeekExplorer/nano-vllm/blob/main/README.md)。
 
-它和生产级 vLLM 至少有这些差距：
+把它与生产框架比较时，不要只问“有没有某个模块”。按你的部署要求逐项查：
 
-1. API server 能力不足。
-2. 异步 streaming 能力不足。
-3. 多模型、多 LoRA、多租户能力不足。
-4. 调度策略相对简单。
-5. Prefix cache 边界情况更少。
-6. Metrics、logs、traces 不完整。
-7. Worker/executor 架构不完整。
-8. 分布式部署和故障恢复不完整。
-9. 生产级内存治理不足。
-10. 插件化 kernel 和硬件后端适配不足。
+- 是否有稳定的 HTTP/OpenAI 兼容接口和异步流式语义；
+- 是否支持你的模型、硬件、量化、LoRA 和并行方式；
+- 是否有多租户、鉴权、限流和资源配额；
+- 是否提供充分的 metrics、logs、traces 和健康检查；
+- worker 崩溃、取消、重试、发布升级和回滚怎样处理；
+- 长时间运行时显存、缓存、队列和连接如何治理。
 
-但它保留了最核心的骨架：
-
-```text
-sequence state + scheduler + block manager + model runner + attention + sampler
-```
-
-这正是入门应该先掌握的部分。
+如果你准备长期学习或复现实验，先固定 commit 并记录模型、依赖、GPU 和请求样本。当前仓库没有正式 GitHub release，直接跟随 `main` 会让两次阅读看到不同代码；用代码仓库的当前状态做技术结论时，也要标明版本和适用范围。[Releases 页面](https://github.com/GeeeekExplorer/nano-vllm/releases)。
 
 ## 44.18 适合做的改造练习
 
-读完 nano-vLLM 后，最好的学习方式是改代码。
+做练习时，先建立基线：固定模型、输入输出长度分布、并发和硬件，记录 TTFT、TPOT/inter-token latency、吞吐、KV 使用和失败率。再一次只改一个策略，便于看出因果。
 
-推荐练习一：增加 TTFT/TPOT 统计。
+**练习一：增加请求时间线。** 记录请求进入、入队、Prefill 开始/结束、首 token、后续 token 和结束时间。看延迟主要花在哪一段。
 
-记录每个 sequence 的：
+**练习二：记录 Scheduler 决策。** 每轮打印等待数、运行数、本轮选中的序列、受限原因和可用 KV block。用小流量先读懂行为，避免只看到最后的吞吐数字。
 
-1. request arrived time。
-2. prefill start/end。
-3. first token time。
-4. 每个 decode token 时间。
-5. finish time。
+**练习三：比较调度取舍。** 对比当前策略与一种简单优先级变化，观察新请求等待和已运行请求 token 间隔的变化。确保两组使用同一份请求样本。
 
-推荐练习二：打印 scheduler 决策。
+**练习四：做 token budget 或 chunked Prefill。** 先定义要改善的指标，再记录长输入被拆分后 Prefill 等待和 Decode 间隔怎样变化。
 
-每轮 step 输出：
+**练习五：做 KV block 可视化。** 展示请求申请、追加、释放和缓存保留过程。确保结束、超时和取消都能进入释放路径。
 
-1. waiting 数量。
-2. running 数量。
-3. prefill batch。
-4. decode batch。
-5. KV free blocks。
+**练习六：检查 Prefix Cache 生命周期。** 对重复前缀和不同前缀分别运行，观察命中后计算量、KV 占用和淘汰行为。
 
-推荐练习三：实现简单 max token budget。
+**练习七：扩展 sampler。** 选一个当前版本尚未覆盖的参数，实现后确认不同请求的参数不会串用，并检查结束条件。
 
-限制每轮 prefill token 数，观察 TTFT 和 TPOT 变化。
+**练习八：包一个最小 HTTP 服务。** 明确 offline `generate()` 与 online serving 的差异：并发、流式响应、取消、超时、鉴权、错误码和资源隔离都需要单独设计。
 
-推荐练习四：实现 decode-first 策略。
-
-优先保证 running sequence 的 decode，再插入 prefill，观察新请求饥饿问题。
-
-推荐练习五：实现简单 chunked prefill。
-
-把长 prompt 拆成多个 chunk，避免一次 prefill 长时间阻塞 decode。
-
-推荐练习六：扩展 sampler。
-
-加入 top-k、top-p、repetition penalty 或 stop token 逻辑。
-
-推荐练习七：增加 block 使用可视化。
-
-输出每个 sequence 占用哪些 block，结束后哪些 block 被释放。
-
-推荐练习八：模拟 KV 泄漏。
-
-故意不释放 finished sequence 的 block，观察可用 block 如何下降。
-
-推荐练习九：实现最小 HTTP API。
-
-把离线 `generate()` 包一层服务接口，理解 offline inference 和 online serving 的差异。
-
-推荐练习十：抽象 prefill/decode 接口。
-
-为后续 PD 分离做准备，让 model runner 的 prefill 和 decode 更显式。
+每项练习都应保留改动前后的测量条件和结果。不要因为一次短跑结果就写“性能提升”，也不要把教学实现的原型当成生产上线方案。
 
 ## 44.19 适合写进简历的项目描述
 
-如果你基于 nano-vLLM 做过改造，可以这样写项目描述：
+简历要写你实际做过什么、怎样验证，不能只写“阅读了 nano-vLLM”。可以按这个句式组织：
 
 ```text
-基于 nano-vLLM 实现了一个轻量级 LLM serving engine 学习项目，阅读并改造 engine、scheduler、block manager、model runner 和 sampler 模块；增加 TTFT/TPOT 指标、scheduler 决策日志和 KV block 使用统计；实现了简单 chunked prefill 和 decode-first 调度策略，用压测对比不同策略下的首 token 延迟、decode 抖动和 KV 利用率。
+基于固定 commit 的 nano-vLLM 学习并改造了 [具体模块]，实现 [实际功能]；通过 [固定模型、硬件和请求样本] 比较改动前后 [具体指标]，记录到 [实际结果]，并分析了 [观察到的取舍或限制]。
 ```
 
-更偏系统方向可以写：
+例如，只有你确实做过相应改动和测量时，才可以写：
 
 ```text
-在 nano-vLLM 基础上抽象 request state、KV metadata 和 prefill/decode 执行接口，模拟 vLLM-like continuous batching 流程，并设计了从单机 engine 演进到 PD 分离的模块边界，包括 prefill scheduler、decode scheduler、KV transfer handle 和 router 状态机。
+基于 nano-vLLM 改造 Scheduler，增加请求阶段时间线和 KV block 使用统计；在固定模型、GPU、输入输出长度和并发下，对比两种 Prefill 调度策略的 TTFT、TPOT p95/p99 与 KV 占用，并记录长输入请求对 Decode 间隔的影响。
 ```
 
-面试时不要只说“我读过 nano-vLLM”。
-
-要说清：
-
-1. 你读了哪些模块。
-2. 你画出了什么请求路径。
-3. 你改了什么策略。
-4. 你压测了什么指标。
-5. 你发现了什么 tradeoff。
+项目说明要能回答：读了哪些文件、改动如何工作、实验怎样控制变量、结果有哪些适用边界。不要把 README 的性能数字写成自己的测量结果。
 
 ## 44.20 面试官会怎么问
 
-问题一：nano-vLLM 适合用来学什么？
+### 问：nano-vLLM 适合用来学习什么？
 
-回答要点：适合学习 vLLM-like serving engine 的核心骨架，包括 LLM API、engine loop、sequence state、scheduler、KV block manager、model runner、attention 和 sampler。它代码量小，便于从一次 generate 调用追踪到 prefill、decode、KV cache 和 sampling。
+讲它适合沿小型代码理解请求入口、engine loop、Sequence、Scheduler、KV block manager、Model Runner、Attention 和 Sampler；同时说明它是学习框架，不足以证明生产部署能力。
 
-问题二：你会按什么顺序读 nano-vLLM？
+### 问：你按什么顺序读？
 
-回答要点：先看 example 和 LLM.generate，再看 sampling params 和 sequence 表示；然后看 llm_engine 主循环、scheduler、block_manager、model_runner；最后看 attention、sampler 和具体模型结构。顺序是沿请求生命周期从上到下读。
+从 `example` 和 `LLM.generate()` 开始，追 Sequence 的状态，然后看 engine step、scheduler、KV block 生命周期、model runner，最后看 Attention、Sampler 和模型结构。这个顺序跟请求真实流向一致。
 
-问题三：nano-vLLM 里的 block manager 解决什么问题？
+### 问：Block Manager 解决什么问题？
 
-回答要点：它用固定大小 block 管理不同长度、不同生命周期请求的 KV cache，避免为每个请求分配连续大段 KV，降低显存碎片和浪费。Sequence 记录逻辑 token，block manager 维护物理 block，attention 通过 block table 读写 KV。
+它负责把请求的逻辑 token 位置映射到实际 KV 空间，管理 block 的分配、追加、复用和释放。Sequence 保存请求进度，Attention 按映射读写，Scheduler 还要考虑可用容量。
 
-问题四：nano-vLLM 和生产级 vLLM 差在哪里？
+### 问：怎样确认一个调度策略有改善？
 
-回答要点：nano-vLLM 保留核心骨架，但缺少生产级 API server、异步 streaming、多租户、多模型、复杂调度、完整观测、worker/executor 架构、分布式部署、故障恢复和更复杂的内存治理。
+固定模型、硬件、流量和资源预算，重复对照不同策略；看端到端延迟分位数、吞吐、失败和 KV 使用，并按请求长度分组。还要解释哪个请求群体变好、哪个可能变差。
 
-问题五：如何基于 nano-vLLM 做一个有价值的项目？
+### 问：nano-vLLM 和生产服务有什么差别？
 
-回答要点：可以增加 TTFT/TPOT 指标、scheduler 日志、KV block 可视化，实现 token budget、decode-first、chunked prefill、sampler 扩展或最小 HTTP API，并通过压测比较不同调度策略对吞吐、TTFT、TPOT 和 KV 利用率的影响。
+从部署要求逐项核实 API、并发和流式语义、租户隔离、观测、失败恢复、硬件兼容和发布回滚。不要因为代码里有 Scheduler 或 Prefix Cache 就推断这些能力已满足生产要求。
 
 ## 44.21 标准回答模板
 
-如果面试官问“你怎么通过 nano-vLLM 学 vLLM”，可以这样回答：
+面试官问“你如何通过 nano-vLLM 学习 vLLM-like engine”，可以这样组织：
 
 ```text
-我会把 nano-vLLM 当成 vLLM-like serving engine 的最小骨架来看，而不是只看模型 forward。阅读顺序是沿请求生命周期走：先看 example 和 LLM.generate，理解用户 prompt 如何进入系统；再看 Sequence，理解请求状态如何保存 prompt token、output token、finish 状态和 KV block；然后看 LLMEngine 和 Scheduler，理解 waiting/running 队列如何组成 batch；接着看 BlockManager，理解 KV cache 如何按固定大小 block 分配、复用和释放；最后看 ModelRunner、Attention 和 Sampler，理解 batch 如何变成 tensor，如何读写 KV cache，logits 如何变成 next token。
+我先固定 nano-vLLM 的 commit 和运行环境，然后沿一次 generate 调用追踪请求生命周期。先看 example 和 LLM.generate 怎样创建请求，再看 Sequence 保存哪些状态，接着看 engine loop 和 Scheduler 如何决定本轮执行，之后看 Block Manager 如何分配和释放 KV，再追 Model Runner、Attention 和 Sampler 如何把序列变成模型输入并返回 token。
 
-读完后我会重点总结一轮 engine step：scheduler 选择 prefill/decode 请求，block manager 分配或追加 KV block，model runner 准备 input ids、positions 和 block table，模型 forward 后 sampler 采样 token，sequence 追加 token，完成的请求释放 KV，未完成的请求继续留在 running 队列。
+我会重点画出每轮执行前后各对象发生的变化，而不是只记文件名。若要验证调度改动，我会固定模型、GPU 和请求分布，记录 TTFT、TPOT、请求等待、KV 占用和错误率，并分析不同长度请求之间的取舍。
 
-nano-vLLM 和生产级 vLLM 的差距主要在生产能力上，比如 API server、异步 streaming、多租户、多模型、worker/executor、复杂调度、metrics、故障恢复和分布式部署。但它保留了 sequence、scheduler、block manager、model runner、attention、sampler 这些核心模块，所以非常适合入门。
-
-如果要做项目，我会在 nano-vLLM 上增加 TTFT/TPOT 统计、scheduler 决策日志和 KV block 使用可视化，再实现简单 token budget、decode-first 或 chunked prefill，用压测比较不同策略对首 token 延迟、decode 抖动、吞吐和显存利用率的影响。
+nano-vLLM 适合理解小型 serving engine 的主干。生产服务还需要根据部署要求核实接口、租户、观测、硬件兼容和故障恢复；我不会把教学项目的接口或 README benchmark 当作生产保证。
 ```
 
 ## 44.22 小练习
 
-1. 画出 nano-vLLM 从 `LLM.generate()` 到返回文本的完整调用路径。
-2. 总结 `Sequence` 中哪些字段属于请求输入，哪些字段属于执行状态，哪些字段属于 KV 状态。
-3. 画出 scheduler 中 waiting/running 队列的状态变化。
-4. 解释 block manager 如何为一个新请求分配 KV block。
-5. 解释 decode 生成新 token 时，sequence、block manager 和 attention 分别发生什么变化。
-6. 给 nano-vLLM 增加 TTFT、TPOT 和总 latency 统计。
-7. 给 scheduler 增加一轮 step 的 debug 日志。
-8. 实现一个简单的 prefill token budget，并压测不同 budget 的效果。
-9. 实现一个简单 chunked prefill，并观察 decode TPOT 是否更稳定。
-10. 写一个面试回答：nano-vLLM 和生产级 vLLM 的核心差距是什么？
+1. 固定一个 nano-vLLM commit，记录 commit、模型、依赖和硬件信息。
+2. 从 `example.py` 画出一次 `generate()` 的调用路径。
+3. 标出 Sequence 中请求输入、生成进度、结束状态和 KV 映射分别在哪里更新。
+4. 画出 Scheduler 如何选择本轮请求，以及空间不足时采取的动作。
+5. 追踪一个请求的 KV block 从申请、追加到释放的完整路径。
+6. 说明 Model Runner 如何把 Sequence 转成模型输入，又如何把 token 对应回请求。
+7. 选择一项调度改动，写出对照条件、观测指标和停止条件。
+8. 解释 Prefix Cache 命中后 Sequence 结束时，为什么不能总是立刻释放所有相关 block。
+9. 用自己的话说明教学项目与生产 serving runtime 的差别。
+10. 写一段能在面试中复述的源码阅读路线，并说明你实际验证了什么。
 
 ## 44.23 本章总结
 
-nano-vLLM 是学习 vLLM-like 推理框架的好入口。
+nano-vLLM 适合用较小代码学习推理框架的主要部件。学习时固定版本，从一次 `generate()` 调用出发，沿请求状态、调度、KV 管理、模型执行和采样往下追。
 
-它的价值不是完整复刻生产级 vLLM，而是用较小代码展示 serving engine 的核心骨架：`LLM` API、engine loop、sequence state、scheduler、block manager、model runner、attention 和 sampler。
+真正理解的标志，是你能解释一次 Engine Step 中哪些请求进入了本轮、KV 如何映射到物理 block、Model Runner 执行后 token 怎样回到 Sequence，以及请求结束时资源怎样释放。
 
-阅读 nano-vLLM 时，应该沿请求生命周期从上到下读，而不是从模型层开始逐行看。第一遍追踪一次 `generate()`，第二遍看 `Sequence`，第三遍看 `Scheduler`，第四遍看 `BlockManager`，第五遍看 `ModelRunner`，最后再看 attention、sampler 和模型结构。
+把概念变成工程能力，还要做有对照的测量，说明改动影响了哪些请求和指标，并说清结果边界。下一章会继续用 `tiny-llm` 学习另一类教学项目，并对照本章的源码路线。
 
-真正掌握 nano-vLLM 的标志，是你能讲清一轮 engine step 中 scheduler、KV block、model runner、attention、sampler 和 sequence state 如何协作。
+## 研究证据记录
 
-下一章会继续看另一个教学项目：`tiny-llm`。它的侧重点会更偏从极简 LLM 实现理解模型、推理和工程结构之间的关系。
+来源、项目版本和结论边界见[研究记录](../../research/book24-nanovllm-learning-route-evidence-2026-12-09.md)。

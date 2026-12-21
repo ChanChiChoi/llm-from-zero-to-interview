@@ -1,0 +1,4 @@
+# Install the CUDA-matched PyTorch wheel separately, as described in Book 25.
+transformers==5.27.0
+accelerate==1.16.0
+ijson==3.6.0

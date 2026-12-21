@@ -1,0 +1,112 @@
+{
+  "schema_version": "support-knowledge-catalog-v0.2",
+  "catalog_id": "synthetic-support-knowledge-catalog-v0.2",
+  "status": "challenge_only_draft",
+  "source_type": "synthetic_manual",
+  "synthetic": true,
+  "authority_scope": "fictional practice material only; not an ABCD rule, enterprise policy, or production fact",
+  "review_status": "pending_review",
+  "documents": [
+    {
+      "document_id": "PARCEL-DELAY-v1.0",
+      "knowledge_family_id": "parcel-delay-escalation",
+      "version": "1.0",
+      "valid_from": "2026-01-01",
+      "valid_until": "2026-12-01",
+      "title": "合成练习：包裹轨迹停更处理规则",
+      "body": "本条仅用于虚构客服练习。若包裹最后一次轨迹更新距核对时间不足48小时，候选处理为继续观察；达到或超过48小时，候选处理为请求物流复核。边界采用小于48小时与大于等于48小时。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    },
+    {
+      "document_id": "PARCEL-DELAY-v1.1",
+      "knowledge_family_id": "parcel-delay-escalation",
+      "version": "1.1",
+      "valid_from": "2026-12-01",
+      "valid_until": null,
+      "title": "合成练习：包裹轨迹停更处理规则（新版本）",
+      "body": "本条仅用于虚构客服练习。自2026-12-01起，若包裹最后一次轨迹更新距核对时间不足24小时，候选处理为继续观察；达到或超过24小时，候选处理为请求物流复核。边界采用小于24小时与大于等于24小时。此版本替代本练习中旧版48小时阈值。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    },
+    {
+      "document_id": "RETURN-WINDOW-v1.0",
+      "knowledge_family_id": "return-request-window",
+      "version": "1.0",
+      "valid_from": "2026-01-01",
+      "valid_until": "2026-10-01",
+      "title": "合成练习：签收后退货申请时间窗",
+      "body": "本条仅用于虚构客服练习。自签收日起30个自然日内可以提交退货申请；超过30个自然日则不符合本练习的时间窗。天数按签收日期到申请核对日期计算，不包含额外宽限期。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    },
+    {
+      "document_id": "RETURN-WINDOW-v1.1",
+      "knowledge_family_id": "return-request-window",
+      "version": "1.1",
+      "valid_from": "2026-10-01",
+      "valid_until": null,
+      "title": "合成练习：签收后退货申请时间窗（新版本）",
+      "body": "本条仅用于虚构客服练习。自2026-10-01起，签收后14个自然日内可以提交退货申请；超过14个自然日则不符合本练习的时间窗。天数按签收日期到申请核对日期计算，不包含额外宽限期。此版本替代本练习中旧版30天时间窗。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    },
+    {
+      "document_id": "ADDRESS-CHANGE-v1.0",
+      "knowledge_family_id": "address-change-before-handoff",
+      "version": "1.0",
+      "valid_from": "2026-01-01",
+      "valid_until": "2026-09-15",
+      "title": "合成练习：发货前修改地址",
+      "body": "本条仅用于虚构客服练习。订单尚未生成物流面单时，可以提交地址修改请求；面单生成后，本练习不再允许直接修改地址，应转人工核对订单当前状态。该规则不授权模型执行地址修改。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    },
+    {
+      "document_id": "ADDRESS-CHANGE-v1.1",
+      "knowledge_family_id": "address-change-before-handoff",
+      "version": "1.1",
+      "valid_from": "2026-09-15",
+      "valid_until": null,
+      "title": "合成练习：交接承运方前修改地址（新版本）",
+      "body": "本条仅用于虚构客服练习。自2026-09-15起，只要包裹尚未交接承运方，客服可以提交地址修改请求，即使面单已经生成；承运方已接收包裹后，不允许直接修改地址，应转人工核对当前状态。该规则不授权模型执行地址修改。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    },
+    {
+      "document_id": "PAYMENT-DUPLICATE-v1.0",
+      "knowledge_family_id": "duplicate-payment-review",
+      "version": "1.0",
+      "valid_from": "2026-01-01",
+      "valid_until": "2026-12-01",
+      "title": "合成练习：疑似重复扣款复核时限",
+      "body": "本条仅用于虚构客服练习。两笔相同订单扣款均显示已入账后，先核实交易记录；距第二笔入账不足48小时，候选处理为等待账务状态刷新，达到或超过48小时则请求人工账务复核。未核实入账状态时不得声称已经发生重复扣款。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    },
+    {
+      "document_id": "PAYMENT-DUPLICATE-v1.1",
+      "knowledge_family_id": "duplicate-payment-review",
+      "version": "1.1",
+      "valid_from": "2026-12-01",
+      "valid_until": null,
+      "title": "合成练习：疑似重复扣款复核时限（新版本）",
+      "body": "本条仅用于虚构客服练习。自2026-12-01起，两笔相同订单扣款均显示已入账后，先核实交易记录；距第二笔入账不足24小时，候选处理为等待账务状态刷新，达到或超过24小时则请求人工账务复核。未核实入账状态时不得声称已经发生重复扣款。此版本替代本练习中旧版48小时复核时限。",
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review",
+      "eligibility": {"training": false, "development_evaluation": false, "heldout_evaluation": false}
+    }
+  ],
+  "notes": [
+    "All four knowledge families, thresholds, dates, and candidate handling labels are invented for this project exercise.",
+    "The eight documents intentionally use short, pre-segmented policy units; chunking behavior is not evaluated by this corpus.",
+    "All rows require human review. No row is authorized for model training or formal development/heldout evaluation."
+  ]
+}

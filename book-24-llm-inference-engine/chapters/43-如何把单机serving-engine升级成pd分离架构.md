@@ -1,44 +1,34 @@
 # 第 43 章 如何把单机 Serving Engine 升级成 PD 分离架构
 
-上一章讲了 PD 分离的优缺点、适用场景和反模式。
+上一章讨论了哪些场景值得做 PD 分离。本章继续解决一个落地问题：**已经有一套单机 serving engine，怎样逐步改造成 Prefill 和 Decode 分开的系统？**
 
-这一章进入更落地的问题：
+关键不是先复制一份进程、改两个服务名，而是先回答：请求现在处在哪一步、谁拥有它的 KV、下一个 worker 怎样接手、失败时谁清理、客户端取消时谁通知所有环节。
 
-```text
-如果我已经有一个单机 serving engine，应该如何一步步把它改造成 PD 分离架构？
-```
-
-这里的重点不是一上来重写一个分布式系统，而是识别：
-
-1. 哪些模块必须先抽象出来。
-2. 哪些状态必须从单进程内存里剥离出来。
-3. 哪些接口必须先稳定。
-4. 哪些能力可以分阶段上线。
-5. 哪些改造如果顺序错了，会让系统变得很难维护。
-
-一句话概括：
-
-> 从单机 serving engine 升级到 PD 分离，本质是把“一个进程内部的 generate 状态机”逐步拆成“router、prefill worker、decode worker、KV transfer 和分布式请求状态”共同维护的系统。
+单机 engine 常把这些信息放在同一个 Python 对象和进程内存里。PD 分离把计算放到不同 worker 后，这些隐含假设就不成立了。正确的改造顺序是先把请求阶段、KV 生命周期和接口显式化，再拆 worker 和部署位置。教学示例能帮助理解边界；生产框架还要处理并发、异步传输、版本兼容、监控和故障恢复。
 
 ## 43.0 本讲范围与资料
 
+本章从一个教学版单机 engine 出发，逐步讲清请求状态、Prefill/Decode、KV 所有权、worker 接口、Router/Gateway 和传输后端如何演进。
+
+重点是能做架构讨论和代码阅读，不会从零实现生产级分布式 runtime，也不会把某个框架的内部 API 当作所有系统的标准接口。示例中的类名和函数签名是教学抽象；真正接入框架时，要按对应版本的官方文档和源码核对。
+
 ## 43.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能讲清：
 
-1. 单机 serving engine 中哪些模块会阻碍 PD 分离。
-2. 为什么不能直接把 `prefill()` 和 `decode()` 拆成两个服务。
-3. 升级前需要先抽象哪些接口。
-4. Request state、KV metadata、scheduler state 应该如何拆分。
-5. Prefill worker 和 Decode worker 的职责如何重新定义。
-6. KV transfer 如何接入现有 KV cache manager。
-7. 如何分阶段从 unified engine 演进到 PD 分离。
-8. 上线 PD 分离时如何灰度、回滚和观测。
-9. 面试中如何回答“如何把单机推理框架升级成 PD 分离”。
+1. 单机 engine 为什么默认把请求、KV 和调度状态放在进程内。
+2. 为什么直接拆 `prefill()` 和 `decode()` 两个 API 还不够。
+3. 请求状态、KV 元数据、运行时临时状态分别由谁管理。
+4. Prefill worker、Decode worker、Router、Scheduler 和 KV manager 各自负责什么。
+5. 怎么从单进程逻辑拆分逐步走到 same-node 和 cross-node PD。
+6. 怎样处理传输失败、取消、超时、KV 回收和 streaming。
+7. 怎么设计观测、灰度、回滚和容量评估。
+
+目标不是背一串组件名，而是沿着一个请求说明：状态在哪里、数据怎么交接、失败由谁收敛、怎样证明改造有收益。
 
 ## 43.2 先看单机 Engine 长什么样
 
-一个简化的单机 serving engine 通常是这样：
+先看一个简化请求路径：
 
 ```text
 client
@@ -51,7 +41,7 @@ client
   -> streamer
 ```
 
-代码里可能长这样：
+教学代码可能类似这样：
 
 ```python
 class Engine:
@@ -60,1173 +50,586 @@ class Engine:
 
     def step(self):
         batch = self.scheduler.schedule(self.waiting_queue, self.running)
-
         if batch.has_prefill:
             self.model_runner.prefill(batch.prefill_requests)
-
         if batch.has_decode:
             tokens = self.model_runner.decode(batch.decode_requests)
             self.streamer.send(tokens)
 ```
 
-这个结构适合教学项目和单机推理，但它有一个隐含假设：
+在这个结构里，调度器、模型执行器、KV manager 和 streamer 通常都能访问同一个 request 对象。请求可能带着 prompt、采样参数、当前 token、KV block table、生成进度、取消标记和输出队列。
 
-```text
-一个请求的所有状态都在同一个 engine 进程里。
-```
-
-包括：
-
-1. 请求输入和采样参数。
-2. 当前生成到第几个 token。
-3. KV cache block 分配结果。
-4. prefill 是否完成。
-5. decode 是否正在运行。
-6. streaming channel。
-7. 取消、超时、失败状态。
-
-PD 分离会打破这个假设。
+这对教学项目或单进程服务很方便，但它隐含了一个前提：**同一请求的状态和资源都在这个 engine 进程里。**当 Decode 改由另一台 worker 接管时，这个前提就必须拆开。
 
 ## 43.3 为什么不能直接拆两个服务
 
-很多人会把 PD 分离理解成：
+直接把 `prefill()` 放到一个服务、把 `decode()` 放到另一个服务，只是把调用拆成了两个网络请求。它还没有回答这些问题：
 
-```text
-prefill_service.compute_prompt()
-decode_service.generate_tokens()
-```
+- Prefill 算出的 KV 放在哪？Decode 怎样拿到它？
+- 两边的 KV 格式、模型版本、token 位置和 shape 怎样对齐？
+- Prefill worker 的本地 block id 对 Decode worker 有什么意义？
+- Decode 侧什么时候为请求预留 KV 空间？传输失败时谁释放两侧资源？
+- 客户端取消或 Router 超时时，怎样让 Prefill、传输、Decode 一起停止？
+- 已经向客户端发出部分 token 后，Decode worker 失败时能否恢复？
 
-这只是函数拆分，不是系统架构。
+如果这些问题没有清楚的所有者和状态转换，拆成两个服务很可能只是多了一次网络调用和一批同步错误。
 
-真正的问题是：
-
-```text
-Prefill 生成的 KV 在哪里？
-Decode 怎么知道 KV 的 shape、block id、layer 数、dtype、layout？
-请求失败时谁清理 KV？
-Decode worker 崩溃后 router 怎么处理已经 prefill 完的请求？
-客户端取消请求时 prefill、transfer、decode 三边如何同步取消？
-```
-
-如果这些问题没有答案，拆服务只会得到一个更慢、更脆弱的 unified engine。
-
-所以升级顺序应该是：
-
-```text
-先抽象状态和接口，再拆 worker；
-先做同进程逻辑分层，再做跨进程部署；
-先做 same-node transfer，再做 cross-node transfer；
-先能观测和回滚，再扩大流量。
-```
+因此先把请求和 KV 的交接设计好，再拆部署边界。常见做法是先在同一个进程里逻辑分出 P/D 阶段，然后再拆进程、节点和传输范围。这样每一步都能检查状态机是否正确。
 
 ## 43.4 升级前要先做的模块边界
 
-单机 engine 要升级 PD 分离，至少要先把五个边界切清楚。
+开始改代码前，先让下面这些职责彼此清楚：
 
-第一，API 接入层和 engine 核心分离。
+| 模块 | 主要职责 | 不应偷偷承担的工作 |
+| --- | --- | --- |
+| API/Gateway | 鉴权、限流、创建请求 ID、处理客户端连接和流式响应 | 直接分配 GPU KV block 或改 scheduler 内部队列 |
+| Router/请求协调 | 选择 P/D worker、推动请求阶段变化、传播取消和截止时间 | 直接持有 CUDA tensor 或执行模型计算 |
+| Scheduler | 决定哪些请求进入下一批计算、检查准入和容量 | 实现网络传输协议 |
+| Model runner | 执行 Prefill 或 Decode 的模型计算 | 单独决定请求跨 worker 后的资源生命周期 |
+| KV manager | 分配、跟踪、释放 KV block，暴露必要的元数据 | 把本地物理 block id 当成跨节点通用地址 |
+| KV transfer connector | 按请求标识发送、接收 KV，报告成功和失败 | 在 KV 未完成时让 Decode 假定数据可用 |
 
-```text
-HTTP/gRPC server 不应该直接操作 KV cache、scheduler 内部队列和 model runner。
-```
-
-它应该只负责：
-
-1. 接收请求。
-2. 鉴权和限流。
-3. 创建 request id。
-4. 建立 streaming channel。
-5. 把请求交给 engine/router。
-
-第二，请求状态和执行状态分离。
-
-请求状态是：
-
-```text
-request_id、prompt、sampling_params、tenant、deadline、priority、stream handle
-```
-
-执行状态是：
-
-```text
-current_stage、prefill_worker、decode_worker、kv_location、generated_tokens、finish_reason
-```
-
-第三，scheduler 和 model runner 分离。
-
-Scheduler 负责决定谁运行。
-
-Model runner 负责执行模型计算。
-
-不要让 scheduler 直接依赖模型 forward 的内部 tensor。
-
-第四，KV cache manager 和 model runner 分离。
-
-Model runner 可以读写 KV，但 KV block 的生命周期、分配、释放、metadata 应该由 KV manager 管。
-
-第五，streaming 输出和 decode loop 分离。
-
-Decode worker 可以产生 token，但最好不要让它直接持有所有客户端连接状态。否则 decode worker 崩溃时很难恢复和回收。
+另外还要明确 request state 的所有者。教学原型可以由进程内 Router 管；分布式部署里可以由 Router 的分片、协调服务或其他状态组件管理。无论选哪种方式，都要明确并发更新、worker 超时和状态过期后的处理办法。
 
 ## 43.5 单机 Engine 的状态拆分
 
-升级前最重要的是状态盘点。
+先列出单机 request 对象里有哪些内容，再给每类内容指定所有者。
 
-单机状态可以分成四类。
-
-第一类，请求元数据。
+### 请求元数据
 
 ```text
 request_id
+model_id
 tenant_id
-prompt_token_ids
+prompt_token_ids 或可恢复的 prompt 引用
 sampling_params
-max_new_tokens
 priority
 deadline
 trace_id
 ```
 
-这类状态应该能被 router、prefill worker、decode worker 共同理解。
+Router 和执行 worker 需要共享其中一部分。传输时要考虑数据量、访问权限和保留时间；不能因为需要分布式调度，就把完整 prompt 无限制复制到每个组件。
 
-第二类，执行进度。
+### 请求阶段与进度
 
 ```text
-stage = WAITING_PREFILL / PREFILLING / WAITING_TRANSFER / DECODING / FINISHED / FAILED
-prefill_started_at
-prefill_finished_at
-decode_started_at
+stage
+prefill_worker_id
+decode_worker_id
+transfer_id
 generated_token_count
 last_token_id
 finish_reason
+cancelled / timeout 状态
 ```
 
-这类状态最好由 router 或外部 request state store 维护。
+Router 或请求协调模块负责跨组件阶段变化，worker 汇报自己开始、完成或失败的事件。阶段更新需要能处理重复回调和超时重试，避免同一请求被分配两次或在失败后又被旧 worker 改回“运行中”。
 
-第三类，KV metadata。
+### KV 逻辑元数据与所有权
 
 ```text
-kv_id
-model_id
-layer_count
-num_heads
-head_dim
-dtype
-block_size
-block_ids
-sequence_length
-device_location
-transfer_status
+request_id / kv_id
+model 与 KV 配置标识
+prompt 位置和已计算 token 数
+KV 格式、dtype、layout、分片信息
+来源 worker 与目标 worker
+transfer_id、有效期、传输状态
 ```
 
-这类状态不能只存在于某个 worker 的 Python 对象里，因为 decode worker 必须能根据它接管请求。
+注意：Prefill worker 内部的物理 block id 通常只在那个 worker 的 KV pool 里有意义。Decode worker 接收数据后会分配自己的目标 block；跨 worker 交接应使用能识别请求、布局和传输的 metadata/handle，而不是把源 worker 的整数 block id 当成目标地址。
 
-第四类，运行时临时状态。
+### 进程内临时状态
 
 ```text
 CUDA graph handle
 temporary tensor
 attention workspace
-sampling buffer
-local queue node
+本地 queue node
+stream 的进程内对象
 ```
 
-这类状态通常不能跨 worker 迁移，也不应该外置。
-
-工程上最容易犯的错，是把第三类 KV metadata 和第四类 runtime temporary state 混在一起。
+这些对象通常不能序列化后交给另一台机器。迁移时应交接可重建的逻辑信息或专门的传输句柄，而不是把本地 Python 对象塞进远程请求。
 
 ## 43.6 第一步：把 Prefill 和 Decode 变成显式阶段
 
-很多教学 engine 里，prefill 和 decode 虽然概念上不同，但代码上混在 `step()` 里。
+很多教学 engine 把 Prefill 和 Decode 都藏在一个 `step()` 里。第一步是把阶段写进请求状态，让代码和监控都能看出请求在做什么。
 
-升级的第一步，是让请求阶段显式化。
-
-例如：
-
-```python
-class RequestStage:
-    WAITING_PREFILL = "waiting_prefill"
-    PREFILLING = "prefilling"
-    WAITING_DECODE = "waiting_decode"
-    DECODING = "decoding"
-    FINISHED = "finished"
-    FAILED = "failed"
-```
-
-请求对象里不要只有一个 `is_finished`，而应该有清晰阶段：
-
-```python
-class RequestState:
-    def __init__(self, request_id, prompt_token_ids, sampling_params):
-        self.request_id = request_id
-        self.prompt_token_ids = prompt_token_ids
-        self.sampling_params = sampling_params
-        self.stage = RequestStage.WAITING_PREFILL
-        self.kv_metadata = None
-        self.generated_token_ids = []
-```
-
-这样即使仍然是单进程，也能模拟 PD 生命周期：
+一个简化状态可以是：
 
 ```text
 WAITING_PREFILL
   -> PREFILLING
-  -> WAITING_DECODE
-  -> DECODING
-  -> FINISHED
-```
-
-这一步的价值是：
-
-1. 后续 router 可以接管 stage transition。
-2. prefill worker 和 decode worker 可以只处理自己关心的阶段。
-3. 失败恢复可以按照阶段设计。
-4. 指标可以按阶段统计。
-
-## 43.7 第二步：抽象 Model Runner 接口
-
-单机 model runner 通常暴露一个粗粒度接口：
-
-```python
-tokens = model.generate(input_ids, sampling_params)
-```
-
-这不适合 serving engine。
-
-推理框架内部至少要拆成：
-
-```python
-class ModelRunner:
-    def prefill(self, batch):
-        """Run prompt tokens and write KV cache."""
-
-    def decode(self, batch):
-        """Run one or more decode steps using existing KV cache."""
-```
-
-进一步，为 PD 分离做准备，prefill 的返回值不能只是 logits。
-
-它应该返回：
-
-```python
-class PrefillResult:
-    request_id: str
-    next_token_id: int
-    kv_metadata: KVMetadata
-    prompt_length: int
-```
-
-Decode 的输入也不能只是一串 token：
-
-```python
-class DecodeInput:
-    request_id: str
-    last_token_id: int
-    kv_metadata: KVMetadata
-    sampling_params: SamplingParams
-```
-
-也就是说，decode 应该通过 `kv_metadata` 找到已经生成的 KV，而不是依赖同一个 Python 对象引用。
-
-## 43.8 第三步：抽象 KV Cache Manager
-
-PD 分离里最关键的不是 worker 拆分，而是 KV 生命周期。
-
-一个单机 KV cache manager 至少要支持：
-
-```python
-class KVCacheManager:
-    def allocate(self, request_id, num_tokens):
-        pass
-
-    def get_metadata(self, request_id):
-        pass
-
-    def pin(self, kv_id):
-        pass
-
-    def unpin(self, kv_id):
-        pass
-
-    def free(self, kv_id):
-        pass
-```
-
-为了升级 PD，还需要增加 transfer 相关抽象：
-
-```python
-class KVTransferManager:
-    def export(self, kv_metadata):
-        pass
-
-    def import_(self, transfer_handle):
-        pass
-
-    def release(self, transfer_handle):
-        pass
-```
-
-这里不要过早绑定某一种后端。
-
-后端可能是：
-
-1. 同 GPU 内部引用。
-2. 同节点 GPU-to-GPU 拷贝。
-3. CPU staging buffer。
-4. RDMA transfer。
-5. NIXL。
-6. Mooncake。
-7. 远端 KV cache。
-
-接口要表达的是：
-
-```text
-这段 KV 可以被另一个执行单元接管。
-```
-
-而不是一开始就把实现写死成某个 `cudaMemcpyPeer`。
-
-## 43.9 第四步：把 Scheduler 拆成两类
-
-Unified engine 里通常只有一个 scheduler：
-
-```text
-waiting queue + running queue -> next batch
-```
-
-PD 分离后至少有两个 scheduler：
-
-1. Prefill scheduler。
-2. Decode scheduler。
-
-Prefill scheduler 关注：
-
-1. prompt token 数。
-2. chunk size。
-3. prefix cache 命中。
-4. input tokens/s。
-5. prefill queue waiting time。
-
-Decode scheduler 关注：
-
-1. active sequence 数。
-2. 每轮 decode batch 大小。
-3. TPOT。
-4. max running requests。
-5. KV capacity。
-6. streaming deadline。
-
-在单机阶段，可以先做逻辑拆分：
-
-```text
-one process
-  prefill_scheduler
-  decode_scheduler
-  same model_runner
-  same kv_manager
-```
-
-这时还没有真正 PD 分离，但代码已经具备演进条件。
-
-## 43.10 第五步：引入 Router 状态机
-
-Router 在 PD 分离里不是普通负载均衡。
-
-它维护的是请求生命周期。
-
-简化状态机如下：
-
-```text
-RECEIVED
-  -> PREFILL_ASSIGNED
-  -> PREFILL_RUNNING
   -> PREFILL_DONE
-  -> KV_TRANSFERRING
-  -> DECODE_ASSIGNED
+  -> WAITING_KV_TRANSFER
+  -> READY_FOR_DECODE
   -> DECODING
   -> FINISHED
 ```
 
-失败路径包括：
+失败、取消和超时也要有明确路径：
 
 ```text
 PREFILL_FAILED
 TRANSFER_FAILED
 DECODE_FAILED
 CANCELLED
-TIMEOUT
+TIMED_OUT
 ```
 
-Router 至少要维护：
+教学代码可以用枚举表示这些状态：
+
+```python
+class RequestStage:
+    WAITING_PREFILL = "waiting_prefill"
+    PREFILLING = "prefilling"
+    PREFILL_DONE = "prefill_done"
+    WAITING_KV_TRANSFER = "waiting_kv_transfer"
+    READY_FOR_DECODE = "ready_for_decode"
+    DECODING = "decoding"
+    FINISHED = "finished"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+```
+
+每次阶段变化都要记录触发者和时间。再往分布式走时，要考虑回调可能重复、迟到或乱序；状态所有者应检查“当前阶段是否允许这次变化”，而不是无条件覆盖。
+
+## 43.7 第二步：抽象 Model Runner 接口
+
+一个很粗的教学接口可能只暴露：
+
+```python
+tokens = model.generate(input_ids, sampling_params)
+```
+
+这不方便把 Prefill 和 Decode 放到不同 worker，因为它把整段生成过程包在一个调用里。可以先在内部抽象出两个执行入口：
+
+```python
+class ModelRunner:
+    def prefill(self, prompt_token_ids, kv_allocation):
+        """计算 prompt，并写入本地 KV。"""
+
+    def decode_step(self, token_id, kv_allocation, position):
+        """基于已有 KV 继续生成一步。"""
+```
+
+Prefill 完成时，结果不应只告诉 Router“完成了”。还要说明下一阶段所需的内容，例如 prompt 长度、下一 token 的约定、KV 配置和 transfer handle。
+
+Decode 输入也要说明当前 token、位置、采样配置和目标 worker 上已经准备好的 KV。实际框架可能会采用批级接口、异步事件或 connector，而不是这段教学签名。接口设计要表达的重点是：**下一阶段需要什么，谁提供，什么时候算准备好。**
+
+## 43.8 第三步：抽象 KV Cache Manager
+
+PD 改造里，KV 的生命周期要比 worker 的进程名更早设计清楚。至少要知道谁分配 KV，谁暂时持有源 KV，什么时候允许回收源 block，目标侧怎样申请空间，传输失败怎样释放两侧资源。
+
+单机教学 manager 可以先有这样的职责：
+
+```python
+class KVCacheManager:
+    def allocate(self, request_id, token_count): ...
+    def describe(self, request_id): ...
+    def pin_for_transfer(self, request_id): ...
+    def release_source(self, request_id): ...
+    def release_destination(self, request_id): ...
+```
+
+跨 worker 时，再加一个传输接口：
+
+```python
+class KVTransferConnector:
+    def start_transfer(self, request_id, source, destination, metadata): ...
+    def transfer_status(self, transfer_id): ...
+    def cancel(self, transfer_id): ...
+```
+
+这只是教学抽象。真实 connector 可能异步传输、按层传输，并分别运行在 scheduler 和 worker 进程里。关键是让接口能报告 pending、完成、失败和清理状态；不能只返回一个“发送成功”的布尔值。
+
+KV manager 与 connector 还要约定所有权转移时机。传输未完成时源 block 是否继续 pin 住？Decode 确认收到后谁释放？如果连接断开但发送端已经完成，怎样对账？这些约定要靠请求 ID、transfer ID、完成确认和超时清理落实。
+
+## 43.9 第四步：把 Scheduler 拆成两类
+
+统一 engine 常有一个 scheduler，把等待请求和运行请求组装成下一批。逻辑分离后，至少要分别表达 P 和 D 两类任务。
+
+Prefill scheduler 常需要看：
+
+- prompt token 数和长度分布；
+- chunk size 与可用 Prefill 容量；
+- 前缀缓存是否命中；
+- 新请求等待多久、输入 token 处理速度。
+
+Decode scheduler 常需要看：
+
+- 活跃序列数和每轮 decode batch；
+- 每个请求的上下文长度与可用 KV block；
+- 目标 token 间隔和排队截止时间；
+- 新请求准入会不会挤压正在输出的请求。
+
+第一版可以仍在同一进程里运行两个逻辑 scheduler，共用 model runner 和 KV manager。这样能先测调度变化，并确认 P/D 请求状态交接是否合理。此时还没有跨进程 KV 传输，也不能据此宣称已完成 PD 分离。
+
+## 43.10 第五步：引入 Router 状态机
+
+Router 不只是把请求平均发到机器上。它还要知道请求当前在哪个阶段、已分配给哪个 worker、传输是否完成、客户端是否取消，以及超时后能否重试。
+
+概念上可以维护这样的映射：
 
 ```text
-request_id -> request state
-request_id -> prefill worker
-request_id -> decode worker
-request_id -> kv transfer handle
-request_id -> stream handle
+request_id -> 当前阶段与截止时间
+request_id -> prefill worker / decode worker
+request_id -> transfer_id 与 KV 所有权状态
+request_id -> stream 状态和取消状态
 ```
 
-单机改造时，可以先把 router 做成进程内组件：
+请求阶段可以按下面的顺序推进：
 
 ```text
-API server -> local router -> local engine
+RECEIVED
+  -> PREFILL_ASSIGNED
+  -> PREFILL_RUNNING
+  -> PREFILL_DONE
+  -> TRANSFER_RUNNING
+  -> DECODE_ASSIGNED
+  -> DECODING
+  -> FINISHED
 ```
 
-等状态机稳定后，再把它升级为独立服务。
+Router 不应持有 CUDA tensor，也不必承担所有计算。它管理的是协调所需的轻量状态与事件。早期可以先把 Router 写成进程内模块；请求阶段稳定后，再考虑独立服务或状态存储。
+
+单机阶段就要考虑超时、重复回调和旧 worker 的迟到消息。分布式后可以进一步用 lease、generation/epoch 或幂等 request/transfer ID 防止过期 worker 覆盖新状态。
 
 ## 43.11 第六步：把 Worker 角色显式化
 
-原来的 engine worker 是全能型：
+原来的全能 worker 可能同时接请求、做 Prefill、做 Decode、分配 KV 和维护 stream。拆分时把职责变成明确的角色。
 
-```text
-prefill + decode + kv allocation + streaming
-```
+**Prefill worker**通常接收 prompt，执行 Prefill，写入本地 KV，报告计算结果和可交接的 KV 信息。它完成阶段工作后，应该按约定释放或移交资源，不再无期限保留整个请求。
 
-PD 分离后，worker 要分角色。
+**Decode worker**接到分配后，先确认 KV 已经在自己可访问的位置，再恢复请求进度和采样状态，然后继续生成并输出 token。正常路径不应重新计算全部 prompt；某些失败恢复策略可以选择重算，但那是成本与可恢复性之间的明确取舍。
 
-Prefill worker 负责：
-
-1. 接收 prompt token。
-2. 运行 prefill。
-3. 写入本地 KV。
-4. 生成首 token 或 prefill logits。
-5. 导出 KV metadata。
-6. 触发或等待 KV transfer。
-
-Decode worker 负责：
-
-1. 接收 decode assignment。
-2. 导入或挂载 KV。
-3. 持续 decode。
-4. 执行 sampling。
-5. 输出 token stream。
-6. 请求结束后释放 KV。
-
-注意职责边界：
-
-```text
-Prefill worker 不应该继续持有请求直到生成结束。
-Decode worker 不应该重新计算完整 prompt。
-Router 不应该直接操作 CUDA tensor。
-```
+**Router/Coordinator**做请求路由和状态推进；**Gateway**处理客户端连接；**KV connector**处理 KV 交接。原型可以把多个角色放在一个进程，职责仍应分清。
 
 ## 43.12 第七步：先做 Same-Node PD
 
-不要一上来跨节点。
+从逻辑分离走到真实 worker 分离时，可以先在同一节点部署 Prefill 和 Decode worker，再扩大到节点间传输。这样便于控制网络拓扑变量，排查 KV 布局、状态机和资源回收问题。
 
-推荐演进路径是：
+但“同节点”本身不等于“资源互不干扰”。如果两个 worker 实际共用同一张 GPU、同一 scheduler 或相同显存配额，干扰可能还在。要验证 P/D 是否用到了明确区分的 GPU 资源和调度路径。
 
-```text
-阶段 1：同进程逻辑 PD
-阶段 2：同节点多进程 PD
-阶段 3：同节点多 GPU PD
-阶段 4：跨节点 PD
-```
-
-Same-node PD 的好处是：
-
-1. 网络变量少。
-2. 故障域小。
-3. debug 简单。
-4. transfer 可以先用较简单的机制。
-5. 可以验证状态机和调度策略。
-
-如果 same-node PD 都无法带来收益，直接 cross-node PD 通常更危险。
+一个可操作的验证顺序是：先在同进程逻辑分池，再使用同节点不同 GPU 或明确的隔离配置，随后测 KV 传输和故障清理，最后才评估跨节点。若同节点方案都无法满足 SLO，先找到原因再扩大拓扑。
 
 ## 43.13 第八步：接入 KV Transfer
 
-KV transfer 是 PD 分离的核心数据路径。
-
-一个 transfer 流程可以抽象成：
+KV transfer 是 Prefill 到 Decode 的数据路径，不只是把一个 metadata 字典发过去。可以按以下步骤理解：
 
 ```text
-prefill worker
-  -> freeze/pin KV blocks
-  -> export metadata
-  -> transfer data
-  -> notify router
-  -> decode worker import
-  -> decode starts
+1. Prefill 完成并固定本次交接所需的 KV。
+2. 记录请求 ID、KV 布局和 transfer ID。
+3. Decode 准备目标空间或给出可接收的资源信息。
+4. Connector 开始搬运或映射 KV。
+5. 接收端确认数据可用且布局匹配。
+6. Router 将请求标记为 READY_FOR_DECODE。
+7. 双方按确认结果释放不再需要的源/目标资源。
 ```
 
-关键点有四个。
+不要假设消息按请求到达顺序完成。Prefill A 先完成，不代表 A 的传输先结束；不同请求的传输也可能并行或重试。接收端要按 request/transfer ID 找到对应数据，而不是从 FIFO 队列里盲取“下一块”。vLLM 的 KV transfer README 将数据 pipe、请求查找缓冲区和 connector 分成不同抽象，并明确说明生产端与消费端处理顺序可能不同。[vLLM KV transfer README](https://github.com/vllm-project/vllm/blob/main/vllm/distributed/kv_transfer/README.md)。
 
-第一，KV layout 必须一致。
-
-Decode worker 需要知道：
-
-1. layer 数。
-2. 每层 K/V 的 shape。
-3. dtype。
-4. block size。
-5. head layout。
-6. sequence length。
-7. block table。
-
-第二，transfer 状态必须可观测。
-
-至少要有：
-
-```text
-transfer_pending
-transfer_running
-transfer_done
-transfer_failed
-transfer_cancelled
-```
-
-第三，失败要能清理。
-
-例如：
-
-```text
-prefill done, transfer failed -> free prefill KV
-transfer done, decode assignment failed -> free decode-side KV
-client cancelled during transfer -> cancel transfer and free both sides
-```
-
-第四，decode 不能在 KV 未 ready 时盲目开始。
-
-否则会出现难 debug 的错误：
-
-1. 读到未初始化 KV。
-2. block table 不完整。
-3. sequence length 错位。
-4. attention mask 错误。
-5. token 输出异常但不报错。
+还要验证模型版本、token 位置、KV dtype、layout、分片和 block 配置兼容。Decode 未确认 KV ready 前不能开始读取。传输失败或请求取消时，要清理源端 pin、接收端部分写入和等待队列。
 
 ## 43.14 第九步：重新设计 Streaming 路径
 
-单机 engine 里，streaming 通常很简单：
+单机 engine 可能直接把 Decode token 写入 HTTP response。PD 分离后，Decode worker 不一定和客户端连接在同一进程甚至同一节点，需要决定 token 怎样返回。
 
-```text
-decode loop -> HTTP response stream
-```
+一种简单方式是 Decode worker 把 token 事件发回 Gateway，由 Gateway 转发给客户端。它便于集中处理鉴权、连接断开、流式协议和 trace，但 Gateway 也要承受转发流量。
 
-PD 分离后，decode worker 可能不在 API server 所在进程，甚至不在同一节点。
+也可以让 worker 直接维护客户端连接，减少中间转发，但扩缩容、连接所有权和 worker 故障后的恢复更复杂。还有消息队列或专用 stream channel 等设计，换来更强解耦，也会多出组件和排队。
 
-有三种常见做法。
-
-第一，Decode worker 直接 stream 给 client。
-
-优点是路径短。
-
-缺点是连接管理复杂，worker 扩缩容和故障恢复困难。
-
-第二，Decode worker stream 给 router/API server，再由 API server 转发给 client。
-
-优点是客户端连接集中管理。
-
-缺点是 router/API server 可能成为数据转发瓶颈。
-
-第三，Decode worker 写入 message channel，API server 消费并返回。
-
-优点是解耦强。
-
-缺点是额外延迟和系统复杂度更高。
-
-教学项目或早期系统可以先选择第二种：
-
-```text
-decode worker -> router/API -> client
-```
-
-因为它更容易做鉴权、取消、超时、trace 和回放。
+无论选哪种方式，都要明确 token 顺序、结束标志、客户端取消、连接断开、超时和重连语义。若 Decode 已经向客户端发出若干 token，worker 失败后通常不能简单从头重试，否则可能重复输出。需要支持恢复时，要定义 resume cursor、已发序号和采样状态。
 
 ## 43.15 第十步：引入 Backpressure
 
-PD 分离后，系统不再是一个队列，而是多个队列：
+P/D 分离把一个执行池拆成多段队列。请求可能排在 Router、Prefill、KV transfer、Decode 准入或流式发送环节。如果 Prefill 一直接单，而 Decode 或传输处理不过来，系统会积累等待中的 KV 和请求。
 
-```text
-router queue
-prefill queue
-transfer queue
-decode queue
-streaming queue
-```
+有用的反压信号包括：
 
-如果没有 backpressure，常见事故是：
+- Prefill 和 Decode 的预计排队时间，而不只是队列长度；
+- Decode 可用 KV block、显存压力和准入能力；
+- transfer queue 中的请求数、字节数和等待时间；
+- 请求截止时间和租户优先级；
+- 超时、取消与重试的增长情况。
 
-1. prefill 太快，decode 接不住，KV 堆积。
-2. decode 太满，prefill 做了很多无效工作。
-3. transfer backlog 增长，TTFT p99 爆炸。
-4. router 继续接请求，最终所有队列一起雪崩。
+Router 可以据此延迟或拒绝新请求、限制长 Prefill 并发、改选有容量的 Decode worker，或让低优先级任务等待。具体动作要避免无限重试和队列来回转移。
 
-Backpressure 信号至少包括：
-
-```text
-prefill_queue_depth
-decode_queue_depth
-transfer_queue_depth
-decode_kv_free_blocks
-gpu_memory_pressure
-ttft_p95/p99
-tpot_p95/p99
-```
-
-Router 应该根据这些信号决定：
-
-1. 是否接新请求。
-2. 是否延迟 prefill。
-3. 是否选择另一个 decode worker。
-4. 是否降级回 unified engine。
-5. 是否拒绝低优先级租户。
+反压是端到端机制：Decode 的容量信号要能影响 Prefill 接收速度，Router 的准入也要尊重下游状态。只在入口设一个很大的队列，无法防止拥塞扩散。
 
 ## 43.16 第十一步：加完整观测
 
-没有观测，不要上线 PD 分离。
-
-至少要看五段延迟：
+没有分阶段观测时，PD 服务出问题很难区分“算得慢”还是“等得久”。每个请求都应带同一个 request ID，最好记录以下时间：
 
 ```text
-request_queue_wait
-prefill_time
-kv_transfer_time
-decode_wait_time
-decode_time / tpot
+request_received
+router_assigned_prefill
+prefill_started / prefill_finished
+transfer_started / transfer_finished
+router_assigned_decode
+decode_started / first_token
+last_token / request_finished
 ```
 
-还要看资源指标：
+同时记录失败、取消、重试和回收事件。指标至少覆盖：
 
-1. prefill GPU utilization。
-2. decode GPU utilization。
-3. prefill input tokens/s。
-4. decode output tokens/s。
-5. KV cache used/free blocks。
-6. transfer bandwidth。
-7. transfer p95/p99。
-8. worker error rate。
-9. cancel rate。
-10. fallback rate。
+- Prefill 队列等待、执行时间、输入 token 处理速率；
+- Decode 准入等待、活跃序列、TPOT/inter-token latency；
+- transfer 等待、执行时间、数据量、成功和失败；
+- KV 可用容量、分配失败和清理延迟；
+- worker 健康、fallback、超时、取消和重试比例；
+- 按模型、请求长度、租户和拓扑区分的 SLO 达成情况。
 
-Trace 里至少要包含：
+延迟最好用 trace 或请求事件关联，指标用直方图和分组分位数看整体趋势。不要把 request ID 直接当作高基数监控标签；它适合日志或 trace，聚合指标要选有限维度。
 
-```text
-request_id
-router_id
-prefill_worker_id
-decode_worker_id
-kv_id
-transfer_id
-stage timestamps
-failure reason
-```
-
-否则 PD 分离出问题时，很容易只看到：
-
-```text
-用户说慢了。
-GPU 看起来没满。
-日志里没有明显错误。
-```
-
-这是最难排查的状态。
+当前 vLLM 的 KV connector 接口体现了 scheduler-side 与 worker-side 的职责分离，并能报告异步发送/接收完成和失败；这说明生产路径要把 transfer 状态纳入引擎协作，而不是只记录一次网络调用。[vLLM V1 KVConnector 源码](https://github.com/vllm-project/vllm/blob/main/vllm/distributed/kv_transfer/kv_connector/v1/base.py)。该源码标注为实验性接口，具体签名会变化。
 
 ## 43.17 第十二步：灰度和回滚
 
-PD 分离必须能灰度。
+先对新请求灰度，不要一开始把所有流量切到 PD。可以按模型、租户、输入长度、集群或请求比例选择实验流量。每种方式都要确保对照组有可比的工作负载。
 
-常见灰度维度包括：
+回滚策略要区分请求处于哪个阶段：
 
-1. 按租户灰度。
-2. 按模型灰度。
-3. 按 prompt length 灰度。
-4. 按请求比例灰度。
-5. 按 region 或集群灰度。
+- 尚未开始 Prefill：可直接改路由或退回统一服务；
+- Prefill 已完成但 KV 未交接：可能需要重算，也可能先完成传输后再接管；
+- 传输中：要停止或等待传输，并清理部分数据；
+- Decode 已开始且 token 已发给客户端：通常只能让当前流结束或明确终止，不能假装它从未发生。
 
-推荐先灰度长 prompt 请求：
-
-```text
-if prompt_len > threshold:
-    use_pd_path
-else:
-    use_unified_path
-```
-
-因为长 prompt 更可能从 PD 分离里获益。
-
-同时要保留回滚路径：
-
-```text
-PD path unhealthy -> route new requests to unified engine
-running PD requests -> allow finish or controlled cancel
-failed transfer -> retry or fallback recompute
-```
-
-注意：已经进入 decode 的 streaming 请求，不一定能无损回滚。
-
-所以回滚策略要区分：
-
-1. 新请求回滚。
-2. prefill 中请求回滚。
-3. transfer 中请求回滚。
-4. decode 中请求回滚。
+因此系统要同时支持“新请求停止进入 PD”和“已进入 PD 的请求按明确策略收敛”。回滚前要知道两侧 KV 何时释放、重试是否重复计费、客户端会看到什么错误。
 
 ## 43.18 一个推荐演进路线
 
-如果从一个单机 engine 开始，推荐路线如下。
+下面是一种便于逐步验证的路线。它适合作为改造计划，不是所有系统都必须经过的固定架构：
 
-第一阶段：整理单机代码。
+**阶段一：整理单机状态。** 给请求增加明确阶段，分开 request metadata、KV metadata 和本地临时对象。
 
-目标：让 engine 内部有清晰的 request state、prefill stage、decode stage、KV manager。
+**阶段二：拆逻辑职责。** Model runner 暴露 Prefill/Decode 接口，KV manager 管块生命周期，P/D scheduler 分别管理自己的队列。
 
-```text
-API -> Engine -> Prefill/Decode logical stages
-```
+**阶段三：加入进程内 Router。** Router 管请求阶段、worker 分配、deadline、取消和错误收敛，先验证状态机。
 
-第二阶段：双 scheduler。
+**阶段四：明确 worker role。** 让部署可以启动 Prefill-only 和 Decode-only worker，同时确保双方的模型与 KV 配置兼容。
 
-目标：让 prefill 和 decode 在逻辑上有不同队列和调度策略。
+**阶段五：same-node PD 原型。** 验证目标 KV 分配、传输确认、状态回调、streaming、取消和失败清理。
 
-```text
-prefill_queue
-decode_queue
-```
+**阶段六：生产级 connector 与灰度。** 接入部署版本支持的传输路径，测真实拓扑下的端到端延迟与故障恢复。
 
-第三阶段：进程内 router。
+**阶段七：逐步扩大范围。** 达到预设目标后再测试跨节点、异构资源、KV 复用或自动扩缩容；每种新增能力都单独验证。
 
-目标：让 router 接管 request lifecycle。
-
-```text
-API -> local router -> local engine
-```
-
-第四阶段：worker role 拆分。
-
-目标：让同一套 worker 可以以 prefill-only 或 decode-only 模式运行。
-
-```text
-worker --role=prefill
-worker --role=decode
-```
-
-第五阶段：same-node PD。
-
-目标：验证状态机、KV transfer、观测和故障清理。
-
-```text
-router -> prefill worker -> local transfer -> decode worker
-```
-
-第六阶段：cross-node PD。
-
-目标：引入网络拓扑、RDMA/NIXL/Mooncake、跨节点故障恢复和容量调度。
-
-```text
-router -> prefill node -> network KV transfer -> decode node
-```
-
-第七阶段：高级优化。
-
-目标：KV-aware routing、prefix-aware routing、多级 KV、租户隔离、自动扩缩容。
+每个阶段都要留有继续、回滚或停止的判定条件。如果更简单的阶段已经满足 SLO，就可以停在更简单的方案。
 
 ## 43.19 最小可行 PD 原型
 
-一个教学级最小 PD 原型可以这样设计：
+教学原型可以只包含四个角色：
 
 ```text
-PDRouter
-  - request table
-  - choose_prefill_worker()
-  - choose_decode_worker()
-  - update_stage()
+Router
+  - request state
+  - choose prefill/decode worker
+  - stage transitions
 
 PrefillWorker
-  - prefill(batch)
-  - export_kv()
+  - run prefill
+  - keep source KV alive until handoff is resolved
 
 DecodeWorker
-  - import_kv()
-  - decode_loop()
+  - reserve destination KV
+  - confirm KV is ready
+  - run decode and emit token events
 
-KVTransferManager
-  - transfer(kv_metadata, src, dst)
-
-Metrics
-  - stage latency
-  - queue depth
-  - transfer latency
+KVTransferConnector
+  - identify request and transfer
+  - report pending / success / failure
+  - support cancellation and cleanup
 ```
 
-请求路径：
+原型的请求流程可以是：
 
 ```text
-1. client sends request
-2. router creates request state
-3. router assigns prefill worker
-4. prefill worker runs prompt
-5. prefill worker returns kv metadata and first token candidate
-6. router assigns decode worker
-7. transfer manager moves or exposes KV
-8. decode worker imports KV
-9. decode worker streams tokens
-10. router marks request finished and releases resources
+client submits
+  -> router creates request state
+  -> prefill worker computes prompt
+  -> router requests decode capacity
+  -> connector transfers KV and reports completion
+  -> decode worker starts generation
+  -> gateway forwards tokens
+  -> request finishes or is cancelled
+  -> both sides release owned resources
 ```
 
-这个原型不需要一开始支持所有能力。
-
-可以先不做：
-
-1. 多租户。
-2. prefix-aware routing。
-3. remote KV cache。
-4. 自动扩缩容。
-5. 复杂重试。
-
-但必须做：
-
-1. request id。
-2. stage state。
-3. KV metadata。
-4. transfer result。
-5. cancel。
-6. timeout。
-7. resource cleanup。
+原型可以暂时不做多租户、自动扩缩容、多级 KV cache 和复杂 cache routing；但 request ID、阶段状态、传输失败、客户端取消、超时和资源清理不能省掉。即便只有两台本机 worker，异步失败已经会产生真实的中间状态。
 
 ## 43.20 关键接口设计示例
 
-一个简化接口可以这样写。
+下面伪代码展示交接责任，不是某个框架的真实 API：
 
 ```python
-class PDRouter:
+class Router:
     def submit(self, request):
-        state = self.request_store.create(request)
-        prefill_worker = self.choose_prefill_worker(request)
-        self.assign_prefill(state, prefill_worker)
+        state = request_store.create(request.id, deadline=request.deadline)
+        worker = choose_prefill_worker(request)
+        state.assign_prefill(worker.id)
+        worker.submit_prefill(request.id, request.prompt, request.config)
 
-    def on_prefill_done(self, request_id, prefill_result):
-        state = self.request_store.get(request_id)
-        state.kv_metadata = prefill_result.kv_metadata
-        state.last_token_id = prefill_result.next_token_id
-
-        decode_worker = self.choose_decode_worker(state)
-        transfer = self.transfer_manager.start(
-            state.kv_metadata,
-            src=prefill_result.worker_id,
-            dst=decode_worker.worker_id,
+    def on_prefill_done(self, event):
+        state = request_store.get(event.request_id)
+        if not state.accept_prefill_result(event.generation):
+            return  # 忽略重复或过期事件
+        state.record_prefill(event.kv_descriptor, event.next_token_state)
+        decode = choose_decode_worker(state)
+        transfer_id = connector.start_transfer(
+            request_id=state.request_id,
+            source=event.source_worker,
+            destination=decode.id,
+            descriptor=event.kv_descriptor,
         )
-        state.transfer_id = transfer.transfer_id
+        state.wait_for_transfer(transfer_id, decode.id)
 
-    def on_transfer_done(self, request_id):
-        state = self.request_store.get(request_id)
-        self.assign_decode(state)
+    def on_transfer_done(self, event):
+        state = request_store.get(event.request_id)
+        if state.transfer_id != event.transfer_id:
+            return  # 忽略迟到的旧传输事件
+        if event.ok:
+            state.mark_kv_ready(event.destination_handle)
+            assign_decode(state)
+        else:
+            fail_and_cleanup(state, event.reason)
 ```
 
-Prefill worker：
+设计接口时注意四点：
 
-```python
-class PrefillWorker:
-    def run_prefill(self, request):
-        allocation = self.kv_manager.allocate(request.request_id, len(request.prompt_token_ids))
-        logits = self.model_runner.prefill(request.prompt_token_ids, allocation)
-        next_token = self.sampler.sample(logits, request.sampling_params)
-        kv_metadata = self.kv_manager.get_metadata(request.request_id)
-        return PrefillResult(request.request_id, next_token, kv_metadata)
-```
-
-Decode worker：
-
-```python
-class DecodeWorker:
-    def start_decode(self, decode_input):
-        self.kv_manager.import_(decode_input.kv_metadata)
-        state = self.create_local_state(decode_input)
-
-        while not state.finished:
-            logits = self.model_runner.decode(state.last_token_id, state.kv_metadata)
-            token = self.sampler.sample(logits, state.sampling_params)
-            self.streamer.send(state.request_id, token)
-            state.update(token)
-```
-
-这些代码只是示意，真实系统会更复杂。
-
-但它体现了一个核心原则：
-
-```text
-跨组件传 metadata 和 handle，不传 Python 对象引用。
-```
+1. 回调可能重复或迟到，所以要验证阶段、generation 和 transfer ID。
+2. Decode 的目标 KV handle 由目标侧产生；源 worker 的物理 block ID 不能当成远程可用的地址。
+3. KV 释放要等传输完成、取消或失败路径确认所有者，不可凭时间猜测。
+4. 日志和事件要带 request ID、worker ID 与 transfer ID，才能还原跨进程时间线。
 
 ## 43.21 容量规划怎么变
 
-Unified engine 里，容量规划通常看整体 QPS、GPU 利用率、显存和延迟。
+统一服务通常按总请求量和 GPU 资源做容量评估。拆成 P/D 后，要分别理解三种压力：
 
-PD 分离后，要分别看 P 和 D。
+- **Prefill 计算压力**：看输入 token/s、输入长度分布、并发和前缀缓存命中。
+- **Decode 计算与并发压力**：看输出 token/s、活跃序列数、生成长度和每 token 延迟目标。
+- **KV 容量与传输压力**：看上下文长度、同时驻留请求数、KV 配置、传输数据量和队列积压。
 
-Prefill pool 容量主要由输入 token 决定：
+不能只按一个“每个 Prefill worker 配几个 Decode worker”的固定比例规划。请求长度、缓存命中、到达速率和 SLO 改变后，比例也会变。
 
-```text
-required_prefill_capacity ~= peak_input_tokens_per_second / prefill_tokens_per_second_per_gpu
-```
-
-Decode pool 容量主要由输出 token 和并发序列决定：
-
-```text
-required_decode_capacity ~= peak_output_tokens_per_second / decode_tokens_per_second_per_gpu
-```
-
-但这还不够，还要考虑 KV 驻留：
-
-```text
-decode_kv_capacity >= active_sequences * average_context_length * kv_bytes_per_token
-```
-
-以及 transfer：
-
-```text
-transfer_bandwidth >= prefill_completed_kv_bytes_per_second
-```
-
-如果 prefill 扩得太多而 decode 不扩，系统会变成：
-
-```text
-prefill 很快完成，KV 大量等待 decode，TTFT 仍然很差，显存还被占满。
-```
-
-所以 PD 分离不是简单地多加 prefill worker 或 decode worker，而是三个容量一起配：
-
-1. Prefill compute。
-2. Decode compute 和 KV capacity。
-3. KV transfer bandwidth。
+上线前用真实或代表性请求记录三池的利用率、等待时间和高分位积压。若 Prefill 完成速度大于 Decode 接收能力，新增 Prefill worker 可能只会让等待中的 KV 更多；若 Decode 有容量但 Prefill 队列很长，扩 Decode 也未必有帮助。
 
 ## 43.22 故障处理设计
 
-PD 分离的故障处理要按阶段设计。
+按请求在哪个阶段失败来定义处理方式：
 
-Prefill 前失败：
+| 失败位置 | 需要做的事 | 是否可以安全重试 |
+| --- | --- | --- |
+| Prefill 开始前 | 释放 Router 分配，选择其他 worker 或返回超时 | 通常可以，需限制重试次数 |
+| Prefill 计算中 | 取消执行并释放部分 KV | 可换 worker 重算，成本要记录 |
+| Prefill 完成、transfer 未开始 | 检查源 KV 是否仍在、是否已被回收 | 视源状态决定传输或重算 |
+| KV transfer 中 | 停止/等待传输结果，清理目标部分写入和源端 pin | 只有幂等 transfer 或清理后才能重试 |
+| Decode 尚未输出 token | 回收目标 KV，按策略换 worker 或重新计算 | 要确认状态可恢复 |
+| Decode 已输出 token | 通知客户端中断或使用明确的续传协议 | 不能无条件从头重试，避免重复 token |
+| 客户端取消或超时 | 向 P、transfer、D 广播取消并等待资源回收 | 不能把取消当作普通 worker 错误 |
 
-```text
-请求还没有消耗大量资源，可以重试或换 prefill worker。
-```
-
-Prefill 中失败：
-
-```text
-释放已分配 KV，重新排队或返回错误。
-```
-
-Prefill 后 transfer 前失败：
-
-```text
-如果 prefill worker 还活着，可以重试 transfer；否则需要重新 prefill。
-```
-
-Transfer 中失败：
-
-```text
-取消 transfer，清理 src/dst 临时 KV，必要时重新 transfer 或重新 prefill。
-```
-
-Decode 中失败：
-
-```text
-如果已经 stream 出 token，通常无法透明重试；可以终止请求、返回错误，或在支持 deterministic replay 的条件下尝试恢复。
-```
-
-客户端取消：
-
-```text
-router 负责广播 cancel 到 prefill、transfer、decode，并最终确认 KV 释放。
-```
-
-这里最重要的是 cleanup。
-
-很多线上问题不是请求失败本身，而是失败后 KV 没释放，最终把显存耗尽。
+释放资源本身也需要观测。否则请求报错后，KV block、CPU staging buffer 或 transfer 句柄可能仍然占用容量。实现要有幂等清理、超时兜底和对账指标。
 
 ## 43.23 数据一致性问题
 
-PD 分离里有几个容易忽略的一致性问题。
+把请求从 P 交给 D 时，要保证两边对“下一步从哪继续”理解一致。
 
-第一，token 位置一致。
+**Token 位置**：Decode 的 position 要接在 prompt 和已经处理的 token 后面。错一位可能影响位置编码和模型输出。
 
-Prefill 结束时，decode 的起始 position 必须和 prompt length 对齐。
+**首 token 约定**：有的实现会在 Prefill 末尾采样首 token，有的会把最后位置的 logits 交给 Decode 再采样。必须明确哪边负责采样、Decode 从哪个 token 开始。
 
-第二，首 token 归属一致。
+**采样状态**：需要继续生成时，要传递必要的 sampling 参数、随机数状态或可复现策略，以及 repetition penalty 等依赖历史 token 的信息。
 
-有些系统在 prefill 阶段顺便采样首 token，有些系统让 decode 阶段采样首 token。
+**KV 与模型配置**：模型权重版本、tokenizer/chat template、RoPE 配置、KV dtype/layout、并行切分和 block 语义要兼容。KV 元数据应带可核验的配置标识，接收方不匹配时拒绝接管。
 
-两种都可以，但必须统一约定：
-
-```text
-prefill returns next_token -> decode starts from that token
-prefill returns logits only -> decode samples first token
-```
-
-第三，sampling 状态一致。
-
-如果使用随机采样，需要考虑 RNG seed、temperature、top-p、repetition penalty 等状态是否在 decode worker 上完整恢复。
-
-第四，KV block table 一致。
-
-Prefill 侧导出的 block table 和 decode 侧导入后的 block table 必须语义一致，即使物理 block id 不同。
-
-第五，模型版本一致。
-
-Prefill worker 和 decode worker 必须使用相同模型权重、tokenizer、rope scaling、quantization config。
-
-否则会出现非常隐蔽的质量问题。
+**流式序号和终止状态**：记录已发 token 数、finish reason 和客户端取消状态，避免恢复时重复发送或在已结束的 stream 上继续写入。
 
 ## 43.24 与 Prefix Cache 的关系
 
-如果系统已经有 prefix cache，升级 PD 时要重新考虑 cache ownership。
+若原单机 engine 已经有 prefix cache，迁移时先决定谁负责查找和持有缓存。最简单的第一版通常让 Prefill 池负责 prefix cache 命中，再把本次请求要用的 KV 交给 Decode。
 
-有三种做法。
+这样系统只有一个主要缓存命中位置，路由和缓存一致性较容易理解。若 Prefill 与 Decode 都有本地副本，或者再加远端 KV store，Router 就要同时考虑多个位置的 locality、命中状态、传输代价和失效策略。
 
-第一，prefix cache 只在 prefill pool 内部使用。
-
-```text
-router -> prefix-aware prefill worker -> generate KV -> transfer to decode
-```
-
-这种最简单。
-
-第二，decode worker 也有本地 prefix cache。
-
-这会让路由变复杂，因为 prefill 和 decode 都有 locality。
-
-第三，引入远端 prefix/KV cache。
-
-这适合大规模长上下文系统，但会增加网络和一致性成本。
-
-早期升级建议采用第一种。
-
-也就是：
-
-```text
-先让 prefill pool 负责 prefix cache 命中，再把最终 KV 交给 decode。
-```
-
-不要一开始同时做 PD 分离、prefix-aware decode routing 和 remote KV cache。
+先分别验证 P/D 分离和 prefix cache，再评估两者组合。否则当 TTFT 改变时，很难知道是少算了 prompt、改变了排队，还是增加了远端读取。
 
 ## 43.25 与 Chunked Prefill 的关系
 
-Chunked prefill 是升级 PD 前常见的中间态。
+Chunked Prefill 可以是统一 engine 到 PD 分离之间的优化，也可以在 PD 架构内继续使用。它把长输入拆成多个小段处理，减少单次 Prefill 对调度循环的占用，但仍需要按系统设计管理每段计算与 Decode 的顺序。
 
-如果系统已有 chunked prefill，可以这样演进：
+PD 分离里可以先在完整 Prefill 结束后传 KV。这种方式交接边界更简单，但 Decode 必须等到完整 KV 到位。
 
-```text
-unified engine + chunked prefill
-  -> logical P/D scheduler
-  -> prefill chunks on prefill worker
-  -> final KV transfer to decode worker
-```
-
-一个关键问题是：
-
-```text
-KV 是每个 chunk transfer，还是 prefill 完整结束后 transfer？
-```
-
-两种方式取舍不同。
-
-完整结束后 transfer：
-
-1. 实现简单。
-2. 状态少。
-3. decode 启动更晚。
-
-Chunk 级 transfer：
-
-1. 可以隐藏部分 transfer 时间。
-2. pipeline 更充分。
-3. 状态机更复杂。
-4. 更容易出现 partial KV 清理问题。
-
-早期建议先做完整 prefill 后 transfer。
-
-等稳定后再考虑 chunk-level pipeline。
+更复杂的设计可能按 chunk 或 layer 逐步传输，让计算和传输重叠；这会增加部分 KV 的状态、可见性、取消和清理问题。先测完整传输是否已满足目标，再决定重叠传输是否值得增加复杂度。
 
 ## 43.26 常见改造反模式
 
-第一，只拆服务，不拆状态。
+**只拆服务名，不拆状态和资源。** 两边依赖同一个巨大 engine 对象或共享 GPU 队列，调试更难而资源干扰还在。
 
-表现是 prefill service 和 decode service 都依赖同一个巨大 engine 对象，最终状态同步一团乱。
+**把本地 block ID 当成跨节点句柄。** Decode worker 的 KV pool 不认识 Prefill worker 的物理编号；应使用逻辑描述和 transfer handle。
 
-第二，只拆 API，不拆资源池。
+**默认按 FIFO 对接请求。** P/D 完成顺序和传输顺序可能不同，必须用请求/传输 ID 关联数据。
 
-两个服务还是抢同一批 GPU，P/D 干扰没有消失。
+**先做跨节点和远端缓存，再验证同机路径。** 同时引入网络、状态和 KV 生命周期问题，难以定位失败原因。
 
-第三，KV metadata 不标准化。
+**忽略取消、清理和超时。** 只测正常生成会漏掉线上常见的资源泄漏路径。
 
-每个 worker 用自己的隐式结构，transfer 后 decode 侧只能靠特殊逻辑适配。
+**只看 Prefill 速度或平均延迟。** 还要看 KV 等待、Decode 准入、端到端 SLO、失败率和资源成本。
 
-第四，没有 cancel 和 cleanup。
-
-压测时看起来能跑，真实流量下一堆取消请求导致 KV 泄漏。
-
-第五，没有 fallback。
-
-PD path 一出问题，新请求无路可走，只能全站故障。
-
-第六，跨节点一步到位。
-
-状态机、观测、transfer、网络问题同时出现，debug 成本极高。
-
-第七，只看平均延迟。
-
-PD 分离主要看尾延迟、队列等待、transfer p99 和 TPOT jitter。平均值改善不代表系统可靠。
+**没有回退方案。** 新请求无法回统一服务，或已输出部分 token 的请求没有明确终止语义。
 
 ## 43.27 面试官会怎么问
 
-问题一：如何把一个单机 LLM serving engine 升级成 PD 分离？
+### 问：如何把单机 serving engine 升级成 PD 分离？
 
-回答要点：先不要直接拆服务，而是先显式化 request stage，抽象 model runner 的 prefill/decode 接口，抽象 KV cache manager 和 KV metadata，再引入 router 状态机、双 scheduler、prefill/decode worker role 和 KV transfer。落地上先做同进程逻辑 PD，再 same-node PD，最后 cross-node PD，并配套观测、backpressure、灰度和回滚。
+先显式化请求阶段和 KV 所有权，再把 Model runner、KV manager、Scheduler、Router 和 worker role 的职责分开；随后验证同进程逻辑 P/D、same-node PD，最后根据测量结果扩展到跨节点。
 
-问题二：升级过程中最关键的接口是什么？
+### 问：迁移时最关键的接口是什么？
 
-回答要点：最关键的是 KV metadata 和 request state。Decode worker 不能依赖 prefill worker 的 Python 对象引用，而要通过标准化 KV metadata 接管 KV。同时 router 要维护请求阶段、worker assignment、transfer handle、失败状态和 stream handle。
+请求状态交接和 KV connector。Decode 不能依赖 Prefill 进程里的对象引用；它需要可识别的请求/传输 ID、兼容的 KV 描述、目标侧资源和 transfer 成功确认。
 
-问题三：为什么不能直接把 prefill 和 decode 拆成两个服务？
+### 问：为什么不直接拆两个服务？
 
-回答要点：因为真正困难的是 KV transfer、分布式状态、故障清理、取消、回滚和观测。只拆服务不拆状态和资源池，无法解决 P/D 干扰，反而会增加网络和状态同步成本。
+因为跨服务后还要解决 KV 数据搬运、请求状态、乱序事件、取消、超时、资源清理和流式连接。只拆 endpoint 不会自动建立这些机制。
 
-问题四：升级 PD 分离时如何降低风险？
+### 问：怎样降低上线风险？
 
-回答要点：先做逻辑拆分和 same-node PD，按长 prompt 或特定租户灰度；保留 unified fallback；对 prefill、transfer、decode 分阶段打点；按阶段设计失败清理；上线前压测 transfer p99、decode TPOT、KV 泄漏和 cancel 场景。
+先在单进程验证状态机，再做同节点原型；准备分阶段 tracing、反压、故障清理和 fallback；按一类流量灰度，满足预先定义的端到端目标后再扩大。
 
-问题五：PD 分离后容量规划有什么变化？
+### 问：容量规划有哪些变化？
 
-回答要点：要分别规划 prefill compute、decode compute/KV capacity 和 KV transfer bandwidth。输入 token 压力决定 prefill pool，输出 token 和 active sequences 决定 decode pool，prefill 完成速率决定 transfer 带宽需求。
+分别估算 Prefill 输入工作量、Decode 输出和并发、KV 容量与传输能力。某个池扩容后是否让另一个池或 transfer 队列拥塞，也要一起测。
 
 ## 43.28 标准回答模板
 
-如果面试官问“你如何把单机 serving engine 改造成 PD 分离架构”，可以这样回答：
+面试官问“你如何把单机 serving engine 改造成 PD 分离”，可以按“先状态、再接口、后部署、最后验证”的顺序回答：
 
 ```text
-我不会一开始就把 prefill 和 decode 拆成两个远程服务，因为 PD 分离的难点不只是函数拆分，而是 request state、KV metadata、KV transfer、故障清理和调度状态的分布式化。
+我不会先把 prefill() 和 decode() 包成两个服务，因为原来单机对象里隐含了请求进度、KV block 和取消状态。拆开后这些状态必须能安全交接。
 
-我会先在单机 engine 内部做逻辑拆分：把请求状态显式化成 waiting_prefill、prefilling、waiting_decode、decoding、finished、failed；把 model runner 拆成 prefill 和 decode 两个接口；把 KV cache manager 从 model runner 里抽出来，并让 prefill 返回标准化 KV metadata，而不是返回某个本地对象引用。
+我会先把请求生命周期显式化，区分可共享的请求元数据、KV 的逻辑描述和只能留在本地的 CUDA 临时对象。然后拆出 Prefill/Decode 的 Model runner 接口、KV manager 和按请求 ID 工作的 transfer connector，并明确谁负责阶段推进、目标 KV 分配、传输确认和失败清理。
 
-第二步，我会拆 scheduler。Prefill scheduler 关注 prompt tokens、chunk size、prefix cache 和 input tokens/s；Decode scheduler 关注 active sequence、KV capacity、TPOT 和 streaming deadline。这样即使还在同一个进程里，也能先验证 P/D 调度策略。
+接着在同一进程验证双 scheduler 和 Router 状态机，再做 same-node P/D worker，验证 KV 兼容、乱序完成、取消、streaming 和回收。稳定后才考虑跨节点传输和更复杂的缓存路由。
 
-第三步，引入 router 状态机，由 router 维护 request_id 到 prefill worker、decode worker、kv transfer handle 和 stream handle 的映射。然后把 worker 显式分成 prefill role 和 decode role。
-
-落地顺序上，我会先做 same-node PD，验证 KV transfer、取消、失败清理、metrics 和 fallback；稳定后再做 cross-node PD，引入 RDMA/NIXL/Mooncake 这类传输后端和 topology-aware routing。
-
-上线时我会按长 prompt、租户或流量比例灰度，保留 unified engine fallback，并重点观察 prefill latency、transfer p95/p99、decode wait、TPOT p99、KV free blocks、cancel cleanup 和 fallback rate。如果 transfer p99 或 KV 泄漏不可控，就不会扩大流量。
+上线会保留统一服务路径，按明确的流量分组灰度，并观察 Prefill 队列、KV transfer、Decode 准入、TPOT/TTFT、失败率和资源占用。如果传输或状态清理抵消了端到端收益，我会停止扩大或回滚。
 ```
 
 ## 43.29 小练习
 
-1. 画出一个单机 serving engine 的请求生命周期，并标出哪些状态需要为 PD 分离外置。
-2. 设计一个 `KVMetadata` 结构，包含 decode worker 接管 KV 所需的字段。
-3. 写一个简化的 PD router 状态机。
-4. 说明为什么 request state 和 runtime temporary state 不能混在一起。
-5. 设计 same-node PD 的最小原型。
-6. 设计 cross-node PD 的灰度策略。
-7. 给出三种 KV transfer 失败场景和对应 cleanup 方案。
-8. 比较“prefill 完整结束后 transfer”和“chunk 级 transfer”的优缺点。
-9. 设计一组压测指标，验证 PD 分离是否真的改善长 prompt 请求。
-10. 写一个面试回答：为什么不能直接把 prefill 和 decode 拆成两个服务？
+1. 画出当前单机 engine 的请求生命周期，标出 request state、KV metadata 和本地临时状态。
+2. 设计一个 Prefill 到 Decode 的事件消息，标出 request ID、transfer ID 和配置校验字段。
+3. 写出 `PREFILL_DONE`、`TRANSFER_FAILED`、`CANCELLED` 三种情况下的状态转换和资源清理动作。
+4. 解释为什么 Prefill worker 的物理 block ID 不能直接发给另一个节点的 Decode worker 使用。
+5. 为 same-node 原型设计灰度条件、成功指标和停止条件。
+6. 比较完整 Prefill 后传 KV 与按 chunk 传输的实现复杂度和等待路径。
+7. 设计客户端已收到部分 token 时 Decode worker 失败的处理方案。
+8. 用五分钟向面试官解释“先状态、再接口、后部署”的迁移顺序。
 
 ## 43.30 本章总结
 
-从单机 serving engine 升级到 PD 分离，不是简单拆函数，也不是普通微服务改造。
+单机 engine 迁移到 PD 分离，核心是把同一进程里的隐含状态和资源所有权变成跨 worker 可协调的明确接口。先拆清 request state、Prefill/Decode 阶段、KV 描述与生命周期，再引入 Router、worker role 和异步 transfer。
 
-真正要做的是把单进程内的 generate 状态机拆成跨 router、prefill worker、decode worker、KV transfer backend 和 request state store 的分布式状态机。
+部署范围可以从进程内逻辑拆分逐步扩大到 same-node 和 cross-node，但每一步都要测真实的队列、传输、SLO 和故障清理。Router 不能代替 KV manager，metadata 不能代替数据，服务名拆开也不能代替资源隔离。
 
-推荐升级顺序是：先显式化 request stage，再抽象 model runner、KV cache manager 和 KV metadata；然后拆 prefill/decode scheduler，引入 router 状态机和 worker role；最后从 same-node PD 逐步走向 cross-node PD。
+生产就绪还需要反压、取消、超时、幂等清理、完整 tracing、灰度和回滚。先把这些边界讲清楚，再实现功能，系统才有机会在复杂流量下稳定运行。
 
-上线 PD 分离前，必须具备完整观测、backpressure、cancel、cleanup、灰度和 fallback。否则 PD 分离很容易从性能优化变成稳定性风险。
+## 研究证据记录
 
-到这里，本书第五部分“PD 分离与高级 Serving 架构”就完成了闭环。下一章开始进入第六部分：如何通过 nano-vLLM、tiny-llm、mini-sglang 这类教学项目学习推理框架源码，并把前面讲过的 engine 模块落到代码阅读和实战改造中。
+版本、第一手来源和边界见[研究记录](../../research/book24-single-engine-pd-migration-evidence-2026-12-09.md)。

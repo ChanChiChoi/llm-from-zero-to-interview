@@ -1,920 +1,406 @@
 # 第 56 章 Tensor Parallel、Pipeline Parallel 和分布式 KV Cache
 
-第 55 章我们从 request router 的角度看了多 worker、多 GPU serving。
+先跟着一条请求走一遍：用户把提示词发给服务，router 选中一组 GPU；这组 GPU 一起处理提示词，算出第一个 token，再继续生成后续 token。请求结束后，系统释放这次请求占用的 KV cache。
 
-router 眼里的 worker 可能是一张 GPU 上的完整模型副本，也可能是一组 GPU 共同服务一个模型。
+这组 GPU 内部怎么分工，会影响模型能否装下、每个 token 要等多久、同时能接多少请求，以及某张卡或某个节点出问题后能不能恢复。**Tensor parallel（TP）和 pipeline parallel（PP）解决的是一个模型副本内部如何分工；分布式 KV cache 则要说清缓存放在哪些 rank、stage 或 worker，以及能不能转移。**
 
-本章进入 worker 内部。
-
-当模型大到单卡放不下，或者单卡吞吐不够时，就需要模型并行。
-
-常见方式包括：
-
-1. tensor parallel。
-2. pipeline parallel。
-3. expert parallel。
-4. data/replica parallel。
-5. 它们的组合。
-
-对 LLM inference 来说，模型并行不仅影响权重怎么切，还会影响：
-
-1. 每层 forward 的通信。
-2. prefill 和 decode 的延迟。
-3. KV cache 放在哪里。
-4. scheduler 看到的 worker 边界。
-5. failure domain。
-6. benchmark 指标怎么解释。
-
-本章重点不是推导并行训练算法。
-
-重点是理解 serving 里模型并行和 KV cache 的工程含义。
+本章用“请求由谁接、模型怎么拆、KV 状态归谁、指标怎么查”四个问题，把这些概念连成一条 serving 执行路径。
 
 ## 56.0 本讲范围与资料
 
-本章聚焦教学版 serving engine 在单个 worker 内部如何理解 tensor parallel、pipeline parallel 和分布式 KV cache。
+本章讨论单个 serving 副本里的 TP、PP，以及模型并行和跨 worker KV cache 的关系。读者不需要先学并行计算公式；先记住一个边界：router 需要把请求交给一组能够共同完成模型计算的 rank，而不是随便挑组内的一张 GPU。
 
-公开资料校准主要参考四类口径：
+公开实现的细节并不完全相同。本章用 [vLLM 并行部署文档](https://docs.vllm.ai/en/v0.34.0/serving/parallelism_scaling/)说明 TP/PP 的常见部署形态，用 [vLLM Context Parallel 文档](https://docs.vllm.ai/en/v0.34.0/serving/context_parallel_deployment/)校准 KV cache 的分片与复制边界，用 [NCCL collective 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)解释多 rank 如何交换结果。关于流水线空闲间隔，可参考 [Sarathi-Serve 的 OSDI 2024 论文](https://www.usenix.org/conference/osdi24/presentation/agrawal)；关于跨 prefill/decode worker 传 KV，可参考 [NVIDIA Dynamo 的 disaggregated serving 说明](https://docs.nvidia.com/dynamo/latest/knowledge-base/concepts/system-architecture/disaggregated-serving)和标明为实验性的 [vLLM disaggregated prefilling 文档](https://docs.vllm.ai/en/stable/features/disagg_prefill/)。
 
-1. vLLM parallelism / scaling 文档对单卡、多卡 tensor parallel、多节点 tensor + pipeline parallel、Ray / multiprocessing runtime、GPU KV cache size 和跨节点通信的公开说明。
-2. vLLM data parallel deployment 文档对 DP rank、独立 KV cache、running / waiting queue 负载均衡和 KV cache aware routing 方向的公开说明。
-3. NVIDIA NCCL collective 文档对 AllReduce、AllGather、ReduceScatter、Broadcast 和 AlltoAll 的稳定通信语义说明。
-4. Megatron-LM 论文和工程口径对 tensor parallel、pipeline parallel 与 data parallel 组合的经典抽象说明，并结合本书第 24、41、52、55 章对并行方式、跨节点网络、统一调度循环和 request router 的教学边界。
-
-本章不实现真实 GPU kernel、NCCL collective、Ray actor、pipeline schedule、MoE expert parallel、context parallel、生产级 TP/PP placement、跨节点 RDMA 调优、分布式 prefix cache 协议或真实 KV connector。我们只验证一个最小闭环：
-
-```text
-Parallel group plan -> TP rank shard -> PP stage layer ownership -> distributed KV block table -> collective cost -> pipeline bubble -> cross-rank cleanup -> migration vs recompute decision
-```
+这些资料描述的是特定版本和实现，不代表每种模型、硬件拓扑或 serving 框架都使用同一种 KV layout、collective 或传输协议。本章会把通用概念和实现差异分开讲。
 
 ## 56.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能围绕一个实际请求回答这些问题：
 
-1. replica parallel、tensor parallel、pipeline parallel 的区别。
-2. tensor parallel 为什么需要 all-reduce 或 all-gather。
-3. pipeline parallel 为什么在线 decode 容易有 bubble。
-4. 为什么模型并行会改变单请求延迟。
-5. KV cache 在 tensor parallel 下如何切分。
-6. KV cache 在 pipeline parallel 下如何按层分布。
-7. 为什么跨 worker 迁移 KV cache 很难。
-8. scheduler 和 parallel group 的边界是什么。
-9. 面试中如何解释多 GPU inference 的 trade-off。
+1. 一个完整模型副本、TP group 和 PP stage 分别是什么；router 应该把请求发到哪里。
+2. TP 怎样拆一层计算，为什么有时需要收集分片结果或合并部分结果。
+3. TP 和 PP 会怎样改变单请求延迟、通信和显存占用。
+4. KV cache 在 TP ranks 与 PP stages 上可能如何分布，哪些细节必须查具体实现。
+5. 跨 worker 复用或转移 KV cache 前，需要检查哪些兼容条件。
+6. 线上变慢时，怎样结合端到端指标、rank 指标和 stage 指标定位问题。
+7. 面试中怎样说明并行配置的收益、代价和验证办法，而不是只背参数名。
 
 ## 56.2 先区分三个概念
 
-很多人会把多 GPU 的几个概念混在一起。
+假设模型副本部署在一台多卡机器上。多张卡参与服务，并不意味着它们做同一件事。先看“模型被切在哪里”和“请求要发给谁”。
 
-先把它们分开。
+| 方式 | 切分对象 | 一个请求由谁处理 | 主要解决的问题 | 额外成本 |
+|---|---|---|---|---|
+| Replica parallel | 多份完整模型副本 | 选中其中一份副本 | 更多请求可以并行进入服务 | 多份权重占用更多显存 |
+| Tensor parallel | 一层里的张量或算子 | 整个 TP group 协同计算 | 单卡放不下权重，或希望分摊层内计算 | rank 间同步与通信 |
+| Pipeline parallel | 不同层分配给不同 stage | 请求依次经过各 stage | 把层放到多卡或多节点上 | stage 间传输、负载不均和等待 |
+
+真实部署可以把这些方式组合起来。例如，一个 serving 副本内部使用 TP+PP，再部署多个这样的副本接收不同请求。此时“副本数”与“一个副本由几张卡组成”是两个不同维度。
 
 ### 56.2.1 Replica parallel
 
-每个 worker 都有完整模型副本。
+Replica parallel 的每个副本都能从输入提示词开始完成一次推理。router 选中一个副本后，这个请求通常由该副本持有，其他副本可以处理别的请求。
 
 ```text
-Worker 0: full model on GPU 0
-Worker 1: full model on GPU 1
-Worker 2: full model on GPU 2
-Worker 3: full model on GPU 3
+请求 A ──> 模型副本 0（完整模型）
+请求 B ──> 模型副本 1（完整模型）
 ```
 
-一个请求只进入其中一个 worker。
+这适合模型能装进单个副本、当前瓶颈是并发请求数量的情况。它不会自动让一个请求更快，也不会解决单副本显存放不下模型的问题。每份副本的 KV cache 通常也有自己的容量和生命周期。
 
-优点是简单、隔离好、router 容易做负载均衡。
-
-缺点是单请求不能使用多卡显存。
-
-如果模型单卡放不下，replica parallel 不解决问题。
+面试里可以这样说：“副本并行把不同请求分给多个完整模型副本；它扩展请求并发，但不拆单个请求的一次前向。”
 
 ### 56.2.2 Tensor parallel
 
-模型的一些张量在多张 GPU 上切分。
+TP 把一层的一部分权重和计算分到多个 rank。一个请求进入 TP group 后，相关 rank 要共同完成每一轮前向计算。
 
 ```text
-TP Worker 0:
-  GPU 0: shard 0
-  GPU 1: shard 1
-  GPU 2: shard 2
-  GPU 3: shard 3
+请求 A ──> TP group：rank 0 + rank 1 + rank 2 + rank 3
 ```
 
-一个请求会同时使用这个 TP group 里的所有 GPU。
+因此，TP group 才是路由和健康检查时需要关注的服务单元。rank 0 不是一份独立模型副本，不能单独拿到请求后就完成推理。
 
-优点是能服务单卡放不下的大模型。
-
-缺点是每层 forward 都可能需要跨卡通信。
+TP 常用于模型权重或层内计算需要多卡协作的场景。它可能让模型放得下，也可能缩短某些计算；但每层协作时的通信和同步会增加成本，所以 GPU 数增加不等于延迟一定下降。
 
 ### 56.2.3 Pipeline parallel
 
-模型层被切到不同 GPU。
+PP 把模型的不同层分给不同 stage。一个请求先经过前面的 stage，再把中间结果交给后面的 stage。
 
 ```text
-GPU 0: layers 0-15
-GPU 1: layers 16-31
-GPU 2: layers 32-47
-GPU 3: layers 48-63
+提示词 -> stage 0（前几层） -> stage 1（中间层） -> stage 2（后几层） -> token
 ```
 
-一个请求从 GPU 0 依次流到 GPU 3。
-
-优点是按层降低显存压力。
-
-缺点是流水线 bubble 和 stage imbalance 很难处理。
-
-尤其在 decode batch 较小时，pipeline 利用率可能很差。
+每个 stage 可以是一张卡，也可以是一个 TP group。PP 的关键是层的归属和 stage 之间的交接。它能把模型层放到更多卡或节点上，但单个请求需要经过多个 stage；如果只有少量请求可供流水，或者某个 stage 明显更慢，其他 stage 就会等待。
 
 ## 56.3 Router 看到的并行组
 
-第 55 章说过：router 不应该把一个 tensor parallel group 里的 GPU 当成独立 worker。
-
-如果一个模型需要 4 张 GPU 组成 TP group：
+第 55 章讲过 router 如何挑 worker。现在把 worker 的边界再说准确些：对于 TP/PP 副本，router 面向的是能完成请求的 serving group。这个 group 可能包含多个 TP rank、多个 PP stage，或者每个 stage 里还有 TP rank。
 
 ```text
-TP Group 0: GPU 0,1,2,3
-TP Group 1: GPU 4,5,6,7
+外部请求
+  -> router
+  -> 一个可接收请求的 serving group
+       -> stage 0 的 TP ranks
+       -> stage 1 的 TP ranks
+       -> ...
+  -> 输出 token 返回用户
 ```
 
-router 的视角应该是：
+路由前需要确认的事情包括：这个 group 是否加载了正确的模型和版本、所有必要 rank 是否就绪、剩余 KV 容量是否允许接收、当前是否过载。单个 rank 存活，不代表整个 group 可用；如果一次前向必须所有 rank 一起参加，某个 rank 不健康就可能让整个 group 暂停接单。
 
-```text
-Request Router
-  +--> Worker 0: TP Group 0
-  +--> Worker 1: TP Group 1
-```
-
-不是：
-
-```text
-Request Router
-  +--> GPU 0
-  +--> GPU 1
-  +--> GPU 2
-  +--> GPU 3
-```
-
-因为一个请求不能只发给 GPU 0。
-
-它需要整个 TP group 协同完成 forward。
-
-所以 worker 的粒度应该是：
-
-```text
-能独立完成一个请求 forward 的最小执行单元。
-```
-
-这个执行单元可能是一张 GPU，也可能是一组 GPU。
+这不要求 router 了解每个算子。router 可以把执行细节留给 engine，但必须以 group 为单位接收健康和容量状态。group 内部如何分配 rank、如何同步数据，由 serving engine 和分布式运行时负责。
 
 ## 56.4 Tensor parallel 的基本直觉
 
-LLM 里最重的计算通常是矩阵乘法。
-
-比如线性层：
-
-```math
-Y = XW
-```
-
-如果 $W$ 很大，可以把它切到多张 GPU。
-
-有两种常见切法：
-
-1. column parallel。
-2. row parallel。
+可以把一层的计算想成“把很多输出通道算出来”。TP 将其中一部分工作放到每个 rank 上。关键不在于记住一个固定公式，而在于问：每个 rank 算完以后，下一步需要的是分片结果，还是合并后的完整结果？
 
 ### 56.4.1 Column parallel
 
-把权重按输出维度切分：
+一种常见做法是按输出通道切分权重。每个 rank 计算一部分输出，因此先得到的是几段输出片段。
 
-```math
-W = [W_0, W_1, W_2, W_3]
+```text
+rank 0 -> 输出片段 A
+rank 1 -> 输出片段 B
+rank 2 -> 输出片段 C
 ```
 
-每张 GPU 计算一部分输出：
-
-```math
-Y_0 = XW_0
-Y_1 = XW_1
-Y_2 = XW_2
-Y_3 = XW_3
-```
-
-最后可以得到分片输出：
-
-```math
-Y = [Y_0, Y_1, Y_2, Y_3]
-```
-
-如果下一层也能接受分片输入，就可以暂时不 all-gather。
-
-如果后续操作需要完整 hidden states，就需要 all-gather。
+如果后续算子也能直接接收分片输入，就可以继续让数据保持分片；如果后续步骤要求每个 rank 都拿到完整输出，就需要把片段收集起来，例如使用 AllGather。具体算子也可能采用融合或其他布局，不能假设每一层都在相同位置执行同一种通信。
 
 ### 56.4.2 Row parallel
 
-把权重按输入维度切分：
+另一种常见做法是按输入通道切分。每个 rank 用自己负责的输入部分计算一份贡献，最后需要把这些贡献合并，才能得到完整结果。
 
-```math
-W = \begin{bmatrix} W_0 \\ W_1 \\ W_2 \\ W_3 \end{bmatrix}
-```
+可以把它理解成几个人分别算账单的不同项，最后把金额加起来。若各 rank 都需要拿到合并后的结果，可以使用 AllReduce；若后续仍按 rank 分片处理，某些实现会选择 ReduceScatter 等方式，避免多复制数据。
 
-输入 $X$ 也被切分：
-
-```math
-X = [X_0, X_1, X_2, X_3]
-```
-
-每张 GPU 计算部分结果：
-
-```math
-Z_0 = X_0W_0
-Z_1 = X_1W_1
-Z_2 = X_2W_2
-Z_3 = X_3W_3
-```
-
-完整输出需要求和：
-
-```math
-Y = Z_0 + Z_1 + Z_2 + Z_3
-```
-
-这通常需要 all-reduce。
+NCCL 对 AllReduce、AllGather、ReduceScatter 等操作给出了明确的参与和结果语义；实际模型用哪个 collective，取决于张量布局和算子实现。[NCCL collective 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)也指出，相关 rank 必须以兼容的 count 和 datatype 参加 collective，否则可能出现 hang、崩溃或数据错误。
 
 ## 56.5 为什么 tensor parallel 有通信开销
 
-tensor parallel 的核心 trade-off 是：
+切分计算可以减少单张 GPU 要做的工作，但 rank 之间需要交换或合并结果。一个请求要等必须参加的 rank 都完成相应步骤，才能继续往下走。
 
-```text
-用更多 GPU 分摊计算和显存，但引入跨 GPU 通信。
-```
+| 观察到的现象 | 可能原因 | 应检查什么 |
+|---|---|---|
+| GPU 算得不多，但端到端延迟高 | collective 等待、rank 间链路慢、rank 负载不均 | 每 rank 的算子时间、通信时间和同步等待 |
+| 增加 TP 后吞吐反而下降 | 计算被分薄，但通信、同步和资源争用增加 | 同一负载下的总 tokens/s、rank 利用率和链路流量 |
+| 只有少数 rank 持续拖后腿 | GPU 型号/时钟差异、NUMA、网络路径、数据或负载偏斜 | rank 到 GPU/节点的映射、每 rank 计算和通信分布 |
+| 单机正常，跨节点明显变慢 | 通信跨越了更慢或更拥塞的网络边界 | collective 的节点内/节点间流量、网络拥塞与拓扑 |
 
-每层 Transformer 里可能出现多次通信：
-
-1. attention projection 后需要同步。
-2. MLP projection 后需要同步。
-3. logits 计算可能需要 gather 或 reduce。
-4. residual、layer norm 的布局也会影响通信。
-
-通信开销取决于：
-
-1. TP size。
-2. hidden size。
-3. batch tokens 数。
-4. GPU 间互联，NVLink、PCIe、InfiniBand。
-5. collective 实现，NCCL 等。
-6. 是否能和计算重叠。
-
-所以 TP size 不是越大越好。
-
-TP size 变大时，每张 GPU 的计算减少，但通信次数和同步成本可能增加。
-
-当 batch tokens 很小时，decode 阶段尤其容易被通信延迟主导。
+所以不要只看 GPU 利用率，也不要只把 NCCL 时间归咎于“网络不够快”。先分清是 kernel 计算、数据搬运、同步等待还是 rank 不均。跨节点 placement 是否合适，要用实际模型和实际 workload 测量；不能仅凭“GPU 更多”判断。
 
 ## 56.6 Prefill 和 decode 对 TP 的压力不同
 
-prefill 阶段一次处理 prompt 的多个 token。
+Prefill 一次处理一段提示词，通常有较多 token 可以一起计算；decode 则在已有上下文上逐步生成，每一轮为请求生成一个或少数 token。两者对计算、内存和同步的压力不同。
 
-```text
-batch tokens = sum(prompt lengths)
-```
+对同一个 TP 配置，建议分开记录：
 
-矩阵乘法比较大，GPU 利用率更容易打满。
+| 阶段 | 重点观察 | 常见误判 |
+|---|---|---|
+| Prefill | 首 token 延迟、提示长度、每轮处理 token 数、算子与 collective 时间 | 只看平均请求延迟，忽略长提示词拖慢 TTFT |
+| Decode | token 间延迟、并发数、KV 读取、每步同步与通信 | 只看一次性 prefill 吞吐，就认定在线生成也会更快 |
 
-TP 的通信开销可以被较大的计算量摊薄。
-
-decode 阶段每个 request 通常每轮只生成一个 token。
-
-```text
-batch tokens = running requests count
-```
-
-如果并发不高，每轮 decode 的矩阵很小。
-
-这时通信 latency 占比会变高。
-
-所以同一个 TP 配置下：
-
-```text
-prefill 可能很高效，decode 可能被通信和同步拖慢。
-```
-
-这也是 serving scheduler 要尽量把 decode batch 做大的原因之一。
+“Prefill 一定计算受限、decode 一定带宽受限”不是对所有模型和负载都成立的判断。模型结构、批量大小、上下文长度、硬件与 kernel 都会改变瓶颈。面试时先说明观察到的 workload 和指标，再讨论 TP 影响，比先背一个固定结论更可靠。
 
 ## 56.7 Tensor parallel 下的 KV cache
 
-KV cache 存的是每层 attention 的 key/value。
+KV cache 保存请求已经处理过的 token 在 attention 层要继续使用的状态。为了节省显存，一些实现会让不同 TP rank 分别保存不同的 KV head；这样每个 rank 保存的内容更少。
 
-在 TP 下，attention heads 通常会被分到不同 GPU。
+但这个规则有边界。模型能分给 TP ranks 的 KV head 数量是有限的；TP rank 数超过可分的 KV head 数时，某些实现会让部分 KV 内容重复保存。vLLM 的 Context Parallel 文档明确描述了 KV head 分片、KV head 不足时的重复，以及 DCP 沿 token 维度进一步分片的实现路径。具体是否分片、复制多少、是否用其他布局，必须结合模型架构和 serving engine 的实现确认。
 
-例如模型有 32 个 heads，TP size = 4：
-
-```text
-GPU 0: heads 0-7 的 K/V
-GPU 1: heads 8-15 的 K/V
-GPU 2: heads 16-23 的 K/V
-GPU 3: heads 24-31 的 K/V
-```
-
-每张 GPU 只保存自己负责 heads 的 KV cache。
-
-这意味着：
-
-1. KV cache 本身也被 sharded。
-2. 每张 GPU 的 KV block manager 管理本地 shard。
-3. 一个 request 的 KV blocks 在 TP group 内是一组对应分片。
-4. 分配和释放要在所有 TP ranks 上保持一致。
-
-可以把一个逻辑 block 看成：
-
-```text
-Logical KV Block 17
-  rank 0 shard: heads 0-7
-  rank 1 shard: heads 8-15
-  rank 2 shard: heads 16-23
-  rank 3 shard: heads 24-31
-```
-
-从 scheduler 角度看，它分配的是逻辑 block。
-
-从每个 GPU 角度看，它分配的是本地物理 block shard。
+排查某个请求占了多少显存时，不要只用“KV 大小除以 TP 数”估算。还要确认模型是 GQA、MLA、混合 attention 还是其他结构；各 rank 实际保存多少 KV；是否存在复制、对齐和预留空间。配置日志和 rank-local 统计比套用一个通用公式更可信。
 
 ## 56.8 TP 下 block allocation 的一致性
 
-TP group 里的每个 rank 都要对同一个 request 使用一致的 block table。
+Paged KV cache 用 block 管理请求的历史状态。TP ranks 必须对“这条请求有哪些逻辑 token、每个 rank 如何找到相应 KV 内容”达成一致，否则 attention 可能读错位置。
 
-如果 rank 0 认为 request A 使用 blocks `[1, 2, 3]`，rank 1 却认为它使用 `[1, 2, 4]`，attention 会直接错乱。
+需要区分**逻辑 block 表**与**rank 本地物理存储**。一些实现可能使用相同的逻辑 block ID 映射到 rank 本地内容；另一些分布布局下，物理 ID 可以不同，但必须由正确的映射元数据连接起来。不能简单要求所有 rank 的物理 block 编号相同，也不能允许各 rank 对 token 顺序和所属状态各说各话。
 
-所以 block allocation 通常由一个统一的调度逻辑决定，然后广播给各 rank。
+| 必须对齐的内容 | 为什么 |
+|---|---|
+| request ID 与执行 attempt | 防止旧请求或重试请求的数据混入当前请求 |
+| 已确认的 token 位置与逻辑块顺序 | 各 rank 读到的历史上下文必须对应同一段生成内容 |
+| block 到 rank-local 存储的映射 | 让每个 rank 找到本 rank 应读写的 KV |
+| 分配、释放和取消状态 | 避免一部分 rank 已释放、另一部分还在使用 |
+| 模型层、head 与 KV layout | 防止把结构不兼容的缓存当作同一份状态 |
 
-伪代码：
-
-```python
-class TPBlockManager:
-    def allocate(self, request_id: str, num_blocks: int) -> list[int]:
-        block_ids = self.logical_allocator.allocate(num_blocks)
-        self.broadcast_block_table(request_id, block_ids)
-        return block_ids
-
-    def free(self, request_id: str) -> None:
-        block_ids = self.request_blocks.pop(request_id)
-        self.broadcast_free(request_id, block_ids)
-        self.logical_allocator.free(block_ids)
-```
-
-真实系统里不一定真的每次用 Python broadcast。
-
-但原则是一样的：
-
-```text
-TP ranks 必须对 request 的 block table 达成一致。
-```
+工程上要检查分配是否完成后才开始计算、失败时是否能回滚或隔离部分分配，以及释放操作是否会重复执行。同步边界和回收协议取决于具体 engine；本节列的是需要验证的正确性条件，不是某个框架的源码流程。
 
 ## 56.9 Pipeline parallel 的基本直觉
 
-pipeline parallel 按层切模型。
+PP 把模型层分给多个 stage。stage 0 处理输入和前面几层，把中间激活交给 stage 1；stage 1 再交给下一个 stage。最后一个 stage 产出用于生成 token 的结果。
 
-假设 4 个 stage：
-
-```text
-Stage 0: embedding + layers 0-15
-Stage 1: layers 16-31
-Stage 2: layers 32-47
-Stage 3: layers 48-63 + lm_head
-```
-
-一次 forward 要依次经过所有 stage：
+单个请求的基本路径可以画成：
 
 ```text
-hidden -> Stage 0 -> Stage 1 -> Stage 2 -> Stage 3 -> logits
+请求输入 -> stage 0 -> 中间激活 -> stage 1 -> 中间激活 -> stage 2 -> 输出
 ```
 
-为了提高利用率，可以把 batch 切成 micro-batches，让不同 stage 同时处理不同 micro-batch。
+PP 的好处是，不需要把全部层都放进同一张卡。代价是中间激活要在 stage 之间传递，而且每个 stage 的工作量需要尽量平衡。不同 stage 可以跨 GPU，也可能跨节点；后者需要特别关注 stage 间网络路径。
 
-训练里这很常见。
-
-但 serving decode 有特殊问题。
+请求的 KV cache 也会随层分布：一个 stage 通常持有其负责层对应的 KV。它不是“整份 KV 只存在最后一张卡”，而是多个 stage 一起持有完成请求所需的状态。
 
 ## 56.10 Pipeline bubble
 
-pipeline 需要填充和排空。
-
-假设 4 个 stage，只有一个 micro-batch：
+当一个 stage 没有可处理的 micro-batch，只能等待前后 stage 时，流水线中就出现空闲间隔，常称为 bubble。举个简化的三 stage 例子：
 
 ```text
-time 1: MB0 -> S0
-time 2: MB0 -> S1
-time 3: MB0 -> S2
-time 4: MB0 -> S3
+时间片 1：stage 0 处理请求片段 A；stage 1、2 等待
+时间片 2：stage 0 处理 B；stage 1 处理 A；stage 2 等待
+时间片 3：stage 0 处理 C；stage 1 处理 B；stage 2 处理 A
 ```
 
-每个时刻只有一个 stage 在工作，其他 stage 空闲。
+如果请求量很少，流水线还没填满就结束；如果某个 stage 更慢，后面的 stage 会等它；如果不同请求的 prompt 长度或 decode 工作差异很大，也会造成各 stage 的工作不均。
 
-这就是 bubble。
+增加 micro-batch 可以让不同 stage 同时处理不同请求片段，但在线 serving 还要满足 TTFT、token 间延迟、显存容量和调度公平性。Sarathi-Serve 研究了 chunked prefill 和调度如何减轻阶段工作不均带来的 bubble；论文结果只适用于其模型、硬件和实验设置，不能直接当成本系统的性能承诺。[Sarathi-Serve（OSDI 2024）](https://www.usenix.org/conference/osdi24/presentation/agrawal)
 
-如果有多个 micro-batch：
-
-```text
-time 1: MB0 -> S0
-time 2: MB1 -> S0, MB0 -> S1
-time 3: MB2 -> S0, MB1 -> S1, MB0 -> S2
-time 4: MB3 -> S0, MB2 -> S1, MB1 -> S2, MB0 -> S3
-```
-
-利用率会提高。
-
-但在线 LLM serving 的 decode 阶段，每轮 token 生成有强依赖：
-
-```text
-第 $t+1$ 个 token 依赖第 $t$ 个 token 的采样结果。
-```
-
-所以不能随便把同一个请求的未来 token 提前放进 pipeline。
-
-只能依赖不同请求和不同 micro-batch 来填充 pipeline。
-
-当并发不够时，pipeline bubble 会很明显。
+调试时可以看每个 stage 的忙闲时间线、stage 间等待、输入队列和请求长度分布。仅有“GPU 利用率低”不足以证明问题来自 bubble。
 
 ## 56.11 Pipeline parallel 下的 KV cache
 
-pipeline parallel 按层切分。
+一个请求经过多个 PP stage 后，其完整 KV 状态分布在各 stage 所负责的层上。每个 stage 需要知道请求是否仍在运行、当前处理到哪个 token，以及本地 KV block 何时分配和释放。
 
-所以 KV cache 也自然按层分布。
+可以把一次请求的状态记录成：
 
-```text
-Stage 0: layers 0-15 的 KV cache
-Stage 1: layers 16-31 的 KV cache
-Stage 2: layers 32-47 的 KV cache
-Stage 3: layers 48-63 的 KV cache
-```
+| Stage | 本地持有的内容 | 请求结束时要做的事 |
+|---|---|---|
+| stage 0 | 前段层对应的 KV 和本地 block 映射 | 确认不再有在途计算后回收 |
+| stage 1 | 中段层对应的 KV 和本地 block 映射 | 与组内请求状态一致地回收 |
+| stage 2 | 后段层对应的 KV 和输出阶段状态 | 完成终止状态传播与回收 |
 
-一个 request 的完整 KV cache 分布在多个 stage 上。
-
-每个 stage 只保存自己负责层的 K/V。
-
-这带来几个工程要求：
-
-1. 每个 stage 都要知道 request 的位置和 block table。
-2. request finish/cancel 时，所有 stage 都要释放对应 KV。
-3. preemption 时，所有 stage 要一致处理。
-4. 某个 stage OOM 会影响整个 pipeline worker。
-5. stage 间要传递 hidden states，而不是完整 KV。
-
-从 scheduler 视角看，仍然应该分配逻辑 request 资源。
-
-但底层释放和清理必须覆盖所有 stage。
+这张表表达的是职责关系，具体层数、物理块位置和同步方式由实现决定。若一个 stage 失败，其他 stage 仍保有的 KV 并不会自动组成一份可从任意位置恢复的完整缓存。故障恢复要看引擎是否支持状态重建、请求重放或迁移；否则通常需要结束该 attempt，并在另一可用 group 上重新执行可重放的请求内容。
 
 ## 56.12 TP + PP 组合
 
-大模型常常同时使用 tensor parallel 和 pipeline parallel。
-
-例如 8 张 GPU：
+大模型部署可能在每个 stage 内使用 TP，再用 PP 把不同层放到不同 stage。可以用下面的例子理解组织方式：
 
 ```text
-Pipeline Stage 0: GPU 0,1,2,3 组成 TP group
-Pipeline Stage 1: GPU 4,5,6,7 组成 TP group
+stage 0: TP ranks 0、1、2、3，负责前段层
+stage 1: TP ranks 4、5、6、7，负责后段层
 ```
 
-这叫 TP=4, PP=2。
+一个请求先由 stage 0 的 TP ranks 协作，再将中间激活交给 stage 1 的 TP ranks。router 仍然把请求交给整个 serving group，而不是某个 rank。vLLM 的并行部署文档也展示了 TP 与 PP 组合的部署方式；具体参数和运行时行为应以目标版本文档为准。
 
-模型层分成两个 pipeline stage。
-
-每个 stage 内部再用 4 张 GPU 做 tensor parallel。
-
-router 看到的仍然是一个 worker：
-
-```text
-Worker 0: TP=4, PP=2, GPUs 0-7
-```
-
-这个 worker 才能独立完成一个请求。
-
-如果有 16 张 GPU，可以有两个这样的 worker：
-
-```text
-Worker 0: TP=4, PP=2, GPUs 0-7
-Worker 1: TP=4, PP=2, GPUs 8-15
-```
-
-router 在 Worker 0 和 Worker 1 之间做请求级路由。
-
-worker 内部做 TP/PP 通信和调度。
+组合时要同时验证：每个 stage 的 TP 通信是否留在预期拓扑内、stage 间链路是否足够、每段层的显存和执行时间是否平衡、KV 容量是否均衡。增加并行维度可能解决装载问题，却也会引入新的通信与协调成本。
 
 ## 56.13 分布式 KV cache 为什么难迁移
 
-第 55 章说过，worker crash 后，已经输出 token 的请求通常不能透明重试。
+先区分两件事：
 
-一个重要原因就是 KV cache 很难跨 worker 迁移。
+1. **同一个 TP/PP group 内的 KV 分布**：请求运行时，缓存按模型的并行布局分散在 ranks 或 stages 上。
+2. **把 KV 从一个 serving group 转到另一个 group**：这是跨 worker 或跨节点的迁移、共享或 prefill/decode disaggregation，需要额外的传输和协议。
 
-KV cache 不是一个小对象。
+第二种不是 router 改一个 worker 地址就能完成。接收端必须能解释这份 KV，并且有位置存放。至少要核对模型和权重版本、KV dtype 与 layout、层和 head 的映射、block 大小与对齐、token 位置、请求/attempt 状态，以及传输完成和接收端可读的确认条件。不同 TP/PP 形状也可能需要重排或转换。
 
-对于长上下文和大模型，它可能非常大。
-
-一个粗略估算：
-
-```text
-KV bytes = layers * tokens * kv_heads * head_dim * 2(K,V) * dtype_bytes
-```
-
-如果：
-
-```text
-layers = 80
-tokens = 32000
-kv_heads = 8
-head_dim = 128
-dtype_bytes = 2
-```
-
-那么：
-
-```text
-KV bytes = 80 * 32000 * 8 * 128 * 2 * 2
-         ≈ 10 GB
-```
-
-这只是一个 request 的 KV cache 量级。
-
-跨 worker 迁移意味着要把这些 GPU memory 从一个 worker 搬到另一个 worker，并且还要保持：
-
-1. layer 顺序一致。
-2. head shard 一致。
-3. block table 一致。
-4. dtype 和 layout 一致。
-5. position encoding 状态一致。
-6. sampling 状态一致。
-
-这非常昂贵。
-
-所以多数 serving 系统不会把正在 decode 的请求随意迁移到另一个 worker。
+如果前提不满足，可靠的选择可能是继续留在原 worker、传失败后重算，或让请求失败并由上层按策略重试。是否迁移划算，还要把序列长度、KV 数据量、网络带宽、传输排队和重算时间放在同一条链路上比较。不能仅因远端已有相同前缀，就推断远程复用一定更快。
 
 ## 56.14 KV cache 的 locality
 
-因为 KV cache 难迁移，所以 request 一旦进入某个 worker，通常会在这个 worker 上完成。
+KV cache 留在本地，复用时通常不必跨节点搬运；因此，缓存位置会影响请求路由。实践中可以让“本地已有可复用 prefix”作为路由偏好，同时保留容量、健康状态和负载判断。
 
-这叫 request locality。
+一种稳妥的决策顺序是：
 
-它影响很多设计：
+1. 先排除模型版本不匹配、group 不健康或没有接收容量的目标。
+2. 在可用目标中比较预计排队、可复用前缀和本地 KV 容量。
+3. 若缓存目标暂时不可用，判断是转到其他 worker 重算前缀，还是排队等待；不要假设状态会自动跟过去。
+4. 记录实际 cache hit、重算 token、路由等待和端到端延迟，验证 locality 是否带来收益。
 
-1. cancel 必须发回原 worker。
-2. output stream 必须关联原 worker。
-3. worker 过载时，已经 running 的请求不能简单搬走。
-4. router 只能影响新请求，不能轻易重平衡正在运行的请求。
-5. prefix cache 也只在 worker 本地有效。
-
-这和传统无状态 HTTP 服务很不一样。
-
-LLM serving worker 是有大量 GPU resident state 的。
+Sticky routing 有助于维持局部性，但也可能把负载固定在少数 worker。要提供失效和过载时的 fallback，并把“保持缓存命中”与“及时接单”之间的取舍记录下来。
 
 ## 56.15 分布式 prefix cache
 
-prefix cache 在单 worker 内已经不简单。
-
-到了多 worker，更复杂。
-
-有三种思路。
+多个 worker 都有本地 prefix cache 时，系统需要决定如何发现缓存、如何用缓存，以及发现后是否值得跨 worker 取回。下面三种做法成本不同。
 
 ### 56.15.1 worker-local prefix cache
 
-每个 worker 只缓存自己处理过的 prefix。
+每个 worker 只查询自己的 cache。请求路由到已有匹配 prefix 的 worker 时，可以少做一部分 prefill；路由到别的 worker 时则可能需要重新计算。
 
-优点：
-
-1. 实现简单。
-2. 不需要跨 worker KV 传输。
-3. cache lookup 快。
-
-缺点：
-
-1. 相同 prefix 打到不同 worker 会重复 prefill。
-2. cache 命中依赖 sticky routing。
-3. 热点 prefix 可能造成 worker 热点。
-
-这是最常见的起点。
+优点是查找和访问路径简单；缺点是热点可能集中、不同 worker 间重复存储，或者负载均衡把请求送到没有缓存的副本。可先用 cache-aware preference 做实验，但要保留健康、容量和排队保护，避免为了命中缓存把请求堆在一个 worker 上。
 
 ### 56.15.2 centralized prefix directory
 
-维护一个全局目录，记录哪个 worker 有某个 prefix。
+集中式目录记录“某个 prefix 可能在哪些 worker”。目录通常提供的是位置线索，不应被当作缓存本体；查询到目录后，仍要确认 entry 没过期、对应 worker 可用、prefix 确实匹配，并检查目标是否还有容量。
 
-```text
-prefix_hash -> worker_ids
-```
-
-router 可以优先把请求发给已有 prefix 的 worker。
-
-但目录只记录位置，不复制 KV。
-
-真正的 KV 仍然在 worker 本地。
-
-优点是能提高 locality。
-
-缺点是目录有一致性和过期问题。
+目录信息可能因为 eviction、worker 故障或异步更新而过期。因此目录不可用或记录失效时要有回退，例如忽略该条目、重新计算 prompt，或转向其他可用 worker。目录自身的查询延迟和一致性也应纳入测量。
 
 ### 56.15.3 remote KV reuse
 
-理论上，可以从远端 worker 拉取 KV cache。
+如果要从远端 worker 复用 KV，系统必须找到缓存，还要把数据安全、完整地送到接收端，并确认 layout、版本和 token 位置兼容。传输完成前不能把“目录命中”当成“目标请求已经拥有可读 KV”。
 
-但这很难：
-
-1. KV 很大。
-2. GPU 间跨节点传输慢。
-3. layout 和 block table 要兼容。
-4. 传输期间 prefix 可能被 eviction。
-5. 拉取成本可能超过重新 prefill。
-
-所以 remote KV reuse 需要非常谨慎。
-
-只有当 prefix 很长、网络很快、复用很多时才可能划算。
+Prefill/decode 分离就是一种明确需要跨 worker 传递 KV 的架构：prefill worker 生成 KV，随后交给 decode worker 继续生成。NVIDIA Dynamo 文档描述了该流程及其具体后端的传输元数据；vLLM 的 disaggregated prefilling 文档则明确标记了实验性范围。它们说明跨 worker KV 需要 connector 和传输路径，但不是所有系统的通用实现，更不能保证任何负载下都会提升性能。
 
 ## 56.16 Scheduler 和 parallel group 的关系
 
-在模型并行 worker 里，scheduler 仍然做 request-level 和 token-level 调度。
+请求级 scheduler 决定哪些请求进入本轮计算、分配多少 token 或 KV block，以及何时暂停、继续或结束请求。TP/PP group 则保证模型计算所需的 ranks 一起执行。
 
-但它调度的 batch 会被底层执行器分发到多个 GPU rank。
+两者的职责可以这样分：
 
-可以分成两层：
+| 组件 | 主要决定 | 不能单独保证的事 |
+|---|---|---|
+| 外层 router | 选择哪个可接单的 serving group | 不能凭路由动作搬走 group 内的 KV |
+| group 内 scheduler | 接纳请求、安排 token 与 cache 资源 | 不能把缺失的 rank 当成普通空闲 GPU 忽略 |
+| TP/PP runtime | ranks 间计算、通信和 stage 交接 | 不能替代请求级限流、取消和超时策略 |
 
-```text
-Scheduler layer:
-  decide which requests/tokens run this step
-
-Distributed executor layer:
-  run the batch across TP/PP ranks
-```
-
-scheduler 不应该关心每个 matmul 怎么切。
-
-executor 不应该决定全局 waiting queue 谁先跑。
-
-边界可以这样理解：
-
-1. scheduler 输出 logical batch。
-2. block manager 输出 logical block table。
-3. distributed executor 把 batch 和 block table 转成 rank-local tensors。
-4. 每个 rank 运行自己的 shard。
-5. executor 汇总 logits 或 sampled token。
-6. scheduler/output processor 更新 request 状态。
-
-这个边界清晰，系统才可维护。
+真实系统中这些职责可能合并在同一服务进程，也可能分散在多个进程或服务。排查问题时要问清楚：哪个组件持有请求状态、哪个组件分配 KV、哪个组件能确认整个 group 健康、哪个组件做跨 group 的重试。
 
 ## 56.17 rank-local 数据
 
-TP/PP 下，每个 rank 都有自己的本地数据。
+“一个请求的状态”不等于“每个 rank 都有完全相同的数据”。权重分片和本地 KV 是 rank-local 的；中间激活只在执行期间按实现流动；PP 下不同 stage 还拥有不同层的状态。
 
-常见 rank-local 数据包括：
+| 数据 | 常见所有者 | 排查时的问题 |
+|---|---|---|
+| 权重分片 | 对应 TP rank 或 stage | 模型版本和 shard 是否一致？ |
+| KV block | 保存相关层/head/token 片段的 rank 或 stage | 本地映射是否对应正确的逻辑位置？ |
+| 中间激活 | 当前计算 rank，随后可能发往下一个 rank/stage | 是否在正确的 attempt 和步骤上？ |
+| logits / 采样状态 | 依模型与引擎实现而定，常由输出侧参与处理 | 哪个 rank 生成最终 token，结果如何传回调度器？ |
+| 完整请求状态 | 通常由 engine 或其控制面管理 | 取消、重试、EOS 和回收由谁确认？ |
 
-1. 权重 shard。
-2. KV cache shard。
-3. CUDA graph 或 kernel workspace。
-4. local block table。
-5. local attention metadata。
-6. local hidden states。
-7. communication buffers。
-
-不能假设 rank 0 拿到了全部数据。
-
-很多 debug 难点都来自这里。
-
-例如 logits 可能只有最后一个 pipeline stage 才有。
-
-例如某些 TP 切分下，每个 rank 只有 vocab 的一部分 logits。
-
-例如 KV block OOM 可能只发生在某个 rank。
-
-所以 metrics 也要区分 global 和 rank-local。
+面试时不要武断地说“rank 0 总是负责采样”或“每个 rank 都有同一份 block table”。先说明逻辑请求状态、rank-local 数据和实现映射是三层不同概念，再指出需要通过目标 runtime 的接口和日志确认所有权。
 
 ## 56.18 分布式执行的指标
 
-除了前面章节的指标，模型并行 worker 还需要：
+排查模型并行问题，要把用户看到的等待和 group 内部的等待对上。至少按相同请求 ID、attempt ID 和时间窗口关联以下数据：
 
-```text
-tp_size
-pp_size
-rank_forward_ms{rank}
-rank_kv_used_blocks{rank}
-rank_kv_free_blocks{rank}
-rank_oom_total{rank}
-collective_all_reduce_ms
-collective_all_gather_ms
-collective_send_recv_ms
-pipeline_stage_idle_ms{stage}
-pipeline_bubble_ratio
-executor_sync_ms
-```
+| 指标 | 能回答的问题 |
+|---|---|
+| TTFT、ITL/TPOT、goodput | 用户体验和满足延迟目标的有效产出是否变化？ |
+| 每个 stage 的执行时间与等待时间 | 哪一段层或交接最慢？是否出现 bubble？ |
+| 每个 rank 的计算、collective 与同步时间 | 是算子慢、通信慢，还是其他 rank 拖住 group？ |
+| stage 间传输量、耗时和队列 | PP 交接或跨节点链路是否拥塞？ |
+| 每 rank / stage 的 KV 使用量、空闲块和分配失败 | KV 容量是否不均或某处成为 admission 瓶颈？ |
+| 请求长度、并发和路由目标 | 变化是否来自 workload 或负载分布，而非并行配置？ |
 
-这些指标能回答：
-
-1. 是计算慢，还是通信慢。
-2. 哪个 rank 或 stage 是 straggler。
-3. pipeline bubble 是否严重。
-4. KV cache 是否在某个 rank 上不均衡。
-5. TP size 是否过大。
-6. PP 切层是否不均衡。
-
-没有这些指标，多 GPU 性能问题很难定位。
+平均值会掩盖 straggler。应同时看 p50/p95/p99、每 rank 分布和时间线。改 TP/PP 配置时固定模型版本、提示词和输出长度分布、并发、cache 冷热状态与压测方式；先确认可比，再讨论性能变化。
 
 ## 56.19 TP size 怎么选
 
-选择 TP size 时要看四件事：
+TP size 没有脱离模型、拓扑和负载的通用答案。按这个次序试：
 
-1. 模型权重是否能放下。
-2. KV cache 是否能放下。
-3. 单请求延迟要求。
-4. GPU 互联带宽。
+1. 先测单卡或最小可运行配置，确认模型权重、运行时空间和目标 KV 容量能否装下。
+2. 若装不下或层内计算确实是瓶颈，再增加 TP rank；同时确认通信是否留在较快的节点内链路，或已经跨节点。
+3. 检查模型的 KV head 数、attention 类型和实现布局，确认增加 rank 后 KV 是继续分片、部分复制，还是要配合其他并行方式。
+4. 用目标在线负载分别测 prefill 与 decode，再测混合并发；关注 TTFT、ITL/TPOT、goodput、KV 容量和每 rank 通信时间。
+5. 选满足模型装载、SLO 和资源预算的配置，而不是只看单项峰值吞吐。
 
-如果模型单卡放不下，TP 是必要的。
-
-如果模型单卡能放下，但想提高吞吐，TP 不一定总是好。
-
-因为 TP 会增加通信和同步。
-
-粗略经验：
-
-1. NVLink 机器上可以更积极使用 TP。
-2. PCIe 机器上 TP 通信成本更明显。
-3. decode batch 小时，TP size 过大容易拖慢 TPOT。
-4. prefill-heavy workload 更容易从 TP 获益。
-5. latency-sensitive 场景要谨慎扩大 TP size。
-
-最终还是要用第 53 章的 benchmark 方法验证。
+vLLM 部署指南给出的是便于起步的配置示例，不是所有集群的最优选择。最终仍应按第 53 章的 benchmark 方法，对目标硬件和目标流量做对照实验。
 
 ## 56.20 PP size 怎么选
 
-选择 PP size 时要看：
+当单个节点的 GPU 不够放置模型，或者需要把层分布到更多设备上时，可以评估 PP。要检查的重点包括：
 
-1. 每个 stage 的权重显存。
-2. 每个 stage 的 KV cache 显存。
-3. stage 计算是否均衡。
-4. stage 间通信带宽。
-5. decode 并发是否足够填满 pipeline。
+1. 每个 stage 分到的层数和实际计算量是否接近。层数相同不保证执行时间相同。
+2. stage 间是否跨节点，激活传输的延迟和带宽是否能接受。
+3. 目标并发能否提供足够的流水工作；低并发时，流水线可能经常处于填充或排空阶段。
+4. prefill、decode、长短请求混合时，最慢 stage 是否随负载变化。
+5. stage 的 KV 容量是否均衡，是否有某一段先耗尽可用 block。
 
-PP size 太小，单 stage 放不下。
-
-PP size 太大，pipeline bubble 和通信开销变大。
-
-在线 serving 里，PP 往往比 TP 更难调。
-
-因为 decode 是逐 token 依赖的，无法像训练那样轻松堆大量 micro-batch。
-
-如果必须使用 PP，要特别关注：
-
-1. stage idle time。
-2. pipeline bubble ratio。
-3. per-stage latency。
-4. micro-batch scheduling。
-5. prefill/decode 混合时的 pipeline 调度。
+如果能通过更多独立副本满足请求量，增加 PP 未必是更简单的选择；如果模型必须拆层才能装下，PP 又可能是必要条件。把“装得下”与“服务得快”分开验证。
 
 ## 56.21 常见错误
 
-错误一：把 TP group 里的每张 GPU 当独立 worker 路由。
-
-```text
-结果：请求无法完整 forward，调度边界错误。
-```
-
-错误二：只看多卡总算力，不看通信。
-
-```text
-结果：TP size 增大后 decode 反而更慢。
-```
-
-错误三：认为 prefill 快就代表 decode 也快。
-
-```text
-结果：长 prompt benchmark 表现很好，但在线聊天 TPOT 很差。
-```
-
-错误四：PP 切层只按层数平均。
-
-```text
-结果：不同 stage 计算不均衡，最慢 stage 决定整体速度。
-```
-
-错误五：cancel 只释放某个 rank 的 KV。
-
-```text
-结果：其他 rank KV 泄漏，后续请求 OOM。
-```
-
-错误六：假设 KV cache 可以随便跨 worker 迁移。
-
-```text
-结果：迁移成本超过重新 prefill，或者 layout/block table 不一致。
-```
-
-错误七：prefix cache 做了全局目录，但没有处理 eviction 过期。
-
-```text
-结果：router 以为 worker 有 prefix，实际已经被淘汰。
-```
-
-错误八：只采集 rank 0 指标。
-
-```text
-结果：某个非 0 rank OOM、慢 kernel 或通信等待被掩盖。
-```
-
-错误九：忽略 pipeline bubble。
-
-```text
-结果：多卡显存够了，但 GPU 利用率很低。
-```
-
-错误十：把模型并行当成免费扩展。
-
-```text
-结果：显存问题解决了，但延迟、通信、容错和调度复杂度显著上升。
-```
+1. **把 TP group 里的 GPU 当作独立 worker。** 一个请求可能需要整个 group 一起参与。
+2. **认为 TP 越大，单请求一定越快。** 计算减少的同时，collective 和同步成本可能增加。
+3. **把 KV cache 一律按 TP 数平均切分。** KV heads、模型结构和实现布局会改变结果，某些情况下还会复制。
+4. **要求各 rank 的物理 block ID 必须一样。** 应确认的是逻辑 token 到本地物理存储的映射正确且一致，不是强行比较编号。
+5. **把 PP stage 数等同于 worker 数。** stage 可以由一个 TP group 构成，部署单位要按实际执行拓扑确认。
+6. **把流水空泡归结为 GPU 不够快。** 还要检查 micro-batch 数、stage imbalance、请求长度差异和交接等待。
+7. **认为 prefix 目录命中就等于 KV 可用。** 目录可能过期，远程 KV 还涉及传输和兼容性。
+8. **只报告平均 tokens/s。** 需要同时报告用户延迟、goodput、并发、缓存状态和每 rank/stage 的分布。
 
 ## 56.22 面试高频问题
 
-问题一：tensor parallel 和 replica parallel 有什么区别？
+### 问：Replica、TP 和 PP 的区别是什么？
 
-回答要点：replica parallel 是多个完整模型副本，每个请求只进入一个 worker，router 做请求级负载均衡。tensor parallel 是一个模型的权重和计算切到多张 GPU，一个请求需要整个 TP group 协同完成。TP 可以解决单卡放不下的问题，但会引入跨卡通信和同步。
+可以按切分对象回答：replica 是多份完整模型处理不同请求；TP 把层内张量和计算分给多个 rank，一个请求需要整个 TP group 协作；PP 把不同层分给不同 stage，一个请求依次经过这些 stage。它们可以组合，router 看到的应是能完成模型推理的副本或并行 group。
 
-问题二：为什么 TP size 不是越大越好？
+### 问：TP 为什么不一定能降低延迟？
 
-回答要点：TP size 增大能降低单卡权重和计算压力，但会增加 all-reduce、all-gather 等通信开销。decode 阶段 batch tokens 小，通信 latency 占比更高，TP size 过大可能让 TPOT 变差。选择 TP size 要结合显存、互联带宽、prefill/decode workload 和 benchmark。
+因为它减少了每个 rank 的部分计算，却增加了 collective 和同步。若计算原本不是瓶颈，或者 rank 间通信跨越较慢链路，端到端延迟可能不降反升。我会固定模型和负载，对比不同 TP size 下的 TTFT、ITL/TPOT、goodput、每 rank 计算与通信时间，再决定配置。
 
-问题三：pipeline parallel 为什么在线 inference 难？
+### 问：KV cache 在 TP/PP 下怎么放？
 
-回答要点：PP 按层切模型，需要多个 micro-batch 填满 pipeline。训练可以用大量 micro-batch，但在线 decode 每个请求的下一 token 依赖上一 token 采样结果，并发不足时 pipeline bubble 很大。还要处理 stage imbalance、stage 间通信和分布式 KV 释放。
+TP 下具体布局依模型和 engine，可能按 KV head 分片，也可能在某些 rank 上重复；PP 下，不同 stage 通常保存自己负责层的 KV。跨 rank 的逻辑 token 映射必须正确。要准确回答容量和恢复行为，需要查目标实现的 KV layout、block table 和故障处理机制。
 
-问题四：TP/PP 下 KV cache 怎么放？
+### 问：能否把请求路由到缓存命中的另一个 worker？
 
-回答要点：TP 下 attention heads 通常被切到不同 rank，每个 rank 保存自己 head shard 的 KV，逻辑 block 在所有 TP ranks 上要保持一致。PP 下模型按层切分，每个 stage 保存自己负责层的 KV。request finish、cancel、preemption 时，所有 rank/stage 都要一致清理。
-
-问题五：为什么正在 decode 的请求不容易跨 worker 迁移？
-
-回答要点：因为请求的 KV cache 很大，且分布在 GPU memory、TP ranks 或 PP stages 上。迁移要保持 layer、head shard、block table、position、dtype、layout 和 sampling 状态一致，传输成本很高。多数 serving 系统会让请求在原 worker 上完成，而不是运行中迁移。
+本地命中可以作为路由偏好，但远端命中不代表目标 worker 已经拥有可读 KV。需要检查版本、layout、dtype、层/head 映射、token 位置和接收端容量，再权衡传输、排队与重新 prefill 的成本。没有可靠传输协议时，就应重算或让请求留在原 group。
 
 ## 56.23 标准回答模板
 
-如果面试官问“多 GPU LLM inference 里 tensor parallel、pipeline parallel 和 KV cache 有什么工程难点”，可以这样回答：
+> 在多 GPU inference 里，我会先区分副本并行、TP 和 PP。副本并行让多个完整模型副本接收不同请求；TP 把层内计算分到多个 rank，一个请求需要整个 TP group 同步协作；PP 把模型层放到不同 stage，请求会经过各 stage。router 应把请求交给一个完整可执行的 serving group，而不是组内的单张 GPU。
+>
+> TP 可以降低单卡权重和计算压力，但会引入 collective 和同步；PP 能把模型拆到更多设备上，但会有 stage 交接和流水空泡。KV cache 也要按模型并行布局分布：TP 可能按 KV head 分片或在部分 rank 复制，PP 通常由各 stage 持有本地层对应的 KV。准确布局要看模型结构和 engine。
+>
+> 我会先验证模型能否装下，再固定模型、输入输出长度、并发和 cache 状态，比较不同 TP/PP 配置的 TTFT、ITL/TPOT、goodput、每 rank 通信时间、stage 等待和 KV 容量。跨 worker KV 复用还要先确认格式兼容和传输成本，不能只依据目录命中做结论。
 
-```text
-我会先区分并行粒度。replica parallel 是多份完整模型副本，router 在 worker 之间做请求级负载均衡；tensor parallel 是一个模型的权重和计算切到多张 GPU，一个请求需要整个 TP group 协同；pipeline parallel 是按层切到不同 stage，一个请求依次经过各 stage。从 router 视角看，一个能独立完成 forward 的 TP/PP group 才是一个 worker，不能把 group 里的每张 GPU 当独立 worker。
-
-TP 的核心 trade-off 是显存和计算分摊换通信。比如 column parallel、row parallel 会带来 all-gather 或 all-reduce。prefill 阶段 batch tokens 多，计算量大，通信相对容易摊薄；decode 阶段每轮 token 少，如果并发不够，通信 latency 会显著影响 TPOT。所以 TP size 不是越大越好，要结合显存、NVLink/PCIe、workload 和 benchmark 选。
-
-PP 的难点是 pipeline bubble 和 stage imbalance。在线 decode 有逐 token 依赖，不能像训练一样随便堆未来 token 填 pipeline。并发不足时很多 stage 会 idle。PP 下 KV cache 也按层分布在不同 stage，cancel、finish、preemption 都要跨 stage 一致清理。
-
-KV cache 是 serving 的关键状态。TP 下 KV 通常按 heads 分片，每个 rank 保存本地 shard，但逻辑 block table 必须一致；PP 下每个 stage 保存自己层的 KV。由于 KV cache 很大且和 block table、position、layout、rank shard 绑定，正在 decode 的请求很难跨 worker 迁移。实际系统通常依赖 request locality、sticky routing 和 worker-local prefix cache，而不是频繁迁移 KV。
-```
+回答后可以补充具体项目里的数据和故障案例。没有实测数据时，明确说出验证方法比编造一个“最佳 TP 数”更可信。
 
 ## 56.24 小练习
 
-1. 画出 replica parallel、TP=2、PP=2 的 worker 拓扑图。
-2. 给一个 32 heads、TP=4 的模型写出每个 rank 负责哪些 heads。
-3. 估算一个请求的 KV cache 大小。
-4. 写一个函数，根据 `layers/tokens/kv_heads/head_dim/dtype_bytes` 计算 KV bytes。
-5. 解释 column parallel 为什么可能需要 all-gather。
-6. 解释 row parallel 为什么可能需要 all-reduce。
-7. 给 TP worker 增加 `rank_kv_free_blocks` 指标。
-8. 给 TP worker 增加 `collective_all_reduce_ms` 指标。
-9. 给 PP worker 增加 `pipeline_stage_idle_ms` 指标。
-10. 构造一个 decode batch 很小的 benchmark，观察 TPOT。
-11. 构造一个长 prompt prefill benchmark，观察 TP 的收益。
-12. 模拟 cancel 时只释放 rank 0 KV，说明会发生什么。
-13. 设计一个 worker-local prefix cache 的 sticky routing 策略。
-14. 设计一个 `prefix_hash -> worker_ids` 的 prefix directory。
-15. 比较重新 prefill 和远程 KV 拉取在不同 prefix 长度下的成本。
+### 练习一：画请求路径
+
+假设一个副本使用 2 个 PP stage，每个 stage 内有 4 个 TP ranks。画出请求从 router 到生成 token 再返回用户的路径，并标出 router、stage、rank 和输出边界。检查自己有没有把 rank 误当成完整 worker。
+
+### 练习二：定位延迟变化
+
+改配置后 TTFT 下降，但 ITL 变高，整体 goodput 没变化。列出你会先检查的三类数据：prefill 与 decode 分项、每 rank collective 与计算时间、并发和 KV 使用情况。解释每类数据能排除什么原因。
+
+### 练习三：判断远程 prefix 是否值得复用
+
+worker A 有匹配 prefix，worker B 当前接收请求。列出在复用之前必须确认的兼容项，并比较远程传输与在 B 重做 prefill 的成本。写出目录过期、传输失败和目标容量不足时的回退路径。
+
+### 练习四：准备面试追问
+
+用自己的话回答：“如果模型必须使用多卡，我会怎样选择 TP 和 PP？”回答至少要包含：装载约束、硬件拓扑、流量特征、KV cache、性能指标和对照实验。不要只给参数值。
 
 ## 56.25 本章总结
 
-多 GPU inference 不是简单把 GPU 数量乘上去。
+1. Replica parallel 让多个完整副本处理不同请求；TP 切分层内计算；PP 切分模型层。
+2. 路由目标是能完成一次推理的 serving group。group 内 rank 的协同由 engine 和分布式运行时负责。
+3. TP 用通信换取计算或显存拆分；PP 用阶段交接把模型放到更多设备上，两者都可能影响延迟和吞吐。
+4. KV cache 的实际分布受模型结构、并行方式和实现影响；逻辑 token 映射要正确，物理 block 编号不必在所有 rank 上相同。
+5. 跨 worker KV 复用需要兼容检查、传输协议和接收端容量，也要和重新计算做成本比较。
+6. TP/PP 配置要通过目标 workload 的端到端指标、rank/stage 时间线和 KV 容量来验证，不存在脱离场景的通用最优值。
 
-replica parallel、tensor parallel 和 pipeline parallel 的边界不同。
+## 研究证据记录
 
-replica parallel 让多个完整模型副本独立处理请求，router 做请求级负载均衡。
-
-tensor parallel 把一个模型的张量和计算切到多张 GPU，一个请求需要整个 TP group 协同完成。
-
-pipeline parallel 按层切分模型，一个请求依次经过多个 stage。
-
-从 router 视角看，能独立完成 forward 的并行组才是 worker。
-
-TP 的关键成本是通信。
-
-TP size 越大，单卡显存和计算压力越小，但 all-reduce、all-gather 和同步开销越明显。
-
-prefill 和 decode 对 TP 的表现不同。
-
-prefill 计算量大，更容易摊薄通信；decode batch 小时，TPOT 容易受通信影响。
-
-PP 的关键问题是 pipeline bubble 和 stage imbalance。
-
-在线 decode 有逐 token 依赖，并发不足时 pipeline 利用率会下降。
-
-KV cache 在模型并行下也会分布式化。
-
-TP 下 KV 通常按 head shard 分布在不同 ranks。
-
-PP 下 KV 按层分布在不同 stages。
-
-request finish、cancel、preemption 必须在所有 ranks/stages 上一致清理。
-
-KV cache 很大，并且和 block table、position、layout、rank shard 强绑定。
-
-所以正在 decode 的请求很难跨 worker 迁移。
-
-实际系统通常依赖 request locality、worker-local prefix cache 和 sticky routing，而不是频繁搬迁 KV。
-
-下一章可以继续讨论：如果要把这些能力产品化，需要怎样设计 OpenAI-compatible API、流式协议、错误码和限流鉴权。
+- 本轮来源版本、可支持的结论和未验证边界见[研究记录](../../research/book24-tp-pp-distributed-kv-evidence-2026-12-09.md)。

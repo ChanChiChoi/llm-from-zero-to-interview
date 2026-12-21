@@ -1,0 +1,13 @@
+{
+  "format": "dagger-sandbox-approval-v0.1",
+  "status": "pending_review",
+  "contract_sha256": "",
+  "scenario_data_sha256": "",
+  "runner_code_sha256": "",
+  "reviewer_id": "",
+  "reviewed_at": "",
+  "no_real_side_effects_confirmed": false,
+  "synthetic_rules_confirmed": false,
+  "personal_training_approved": false,
+  "decision_note": ""
+}

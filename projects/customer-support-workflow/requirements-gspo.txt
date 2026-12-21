@@ -1,0 +1,7 @@
+# Requires Python >=3.11. Install PyTorch >=2.6 separately for the target CUDA version.
+# This synchronous TRL branch does not require a vLLM rollout server.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+trl==1.20.0
+datasets==4.7.0

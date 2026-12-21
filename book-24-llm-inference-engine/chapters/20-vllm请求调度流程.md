@@ -1,725 +1,232 @@
 # 第 20 章 vLLM 请求调度流程
 
-上一章讲了 continuous batching 与 iteration-level scheduling：LLM serving engine 不应该把一组请求固定成 batch 跑到结束，而应该在每个 engine step 重新决定哪些请求 prefill、哪些请求 decode、哪些请求退出。
-
-本章继续往下走：一个请求进入 vLLM-like engine 后，到底经历哪些模块、哪些状态、哪些调度决策，最后如何把 token 流式返回给用户？
-
-一句话概括：
-
-> vLLM 的请求调度流程可以理解为：入口层接收和预处理请求，engine core 维护请求状态并执行 scheduler，KV cache manager 分配和释放 blocks，worker/model runner 执行模型 forward，output processor 把模型输出转换成用户可见的 token 或文本。
-
 ## 20.0 本讲范围与资料
 
-本章参考四类公开资料：
+本章跟着一个在线请求走一遍：用户提交对话，服务把输入交给推理引擎；引擎安排 prefill 和 decode；生成出的 token 被转成流式文本；请求结束或被取消后，系统回收它占用的资源。
 
-1. vLLM Architecture Overview 对 API server process、engine core process、GPU worker process、LLMEngine、AsyncLLMEngine、worker 和 model runner 的模块边界说明。
-2. vLLM V1 guide 对 V1 core engine、chunked prefill、统一 token budget 调度和功能支持边界的说明。
-3. vLLM optimization / tuning 文档对 preemption、KV cache capacity、`max_num_seqs`、`max_num_batched_tokens`、chunked prefill 和 decode-first 策略的说明。
-4. vLLM metrics 文档对 TTFT、inter-token latency / TPOT、queue time、prefill time、decode time、running / waiting 请求数、KV cache usage 和 engine core iteration 统计的观测口径。
+我们用 vLLM-like 系统做教学抽象，不把某个版本的类名、进程拓扑或内部张量格式当成所有推理框架的固定结构。vLLM 当前的 [Architecture Overview](https://docs.vllm.ai/en/latest/design/arch_overview/) 可用来核对 V1 中 API server、engine core 和 GPU worker 等职责；vLLM v0.32.0 的 [OutputProcessor API 文档](https://docs.vllm.ai/en/v0.32.0/api/vllm/v1/engine/output_processor/)与[指标文档](https://docs.vllm.ai/en/v0.32.0/design/metrics/)则作为输出处理和观测口径的版本化例证。这些资料会随版本变化，本章讲的是阅读和排查请求流时可复用的思路。
 
-本章讨论 vLLM-like 请求调度流程的教学抽象，不绑定某个 vLLM 版本的真实类名、进程拓扑、ZMQ 通信细节、CUDA graph、scheduler 源码、model runner 内部张量格式、OpenAI server 参数全集、LoRA、多模态、speculative decoding、structured output 或分布式 data parallel / tensor parallel 实现。
-
-参考资料：
-
-5. vLLM Architecture Overview：<https://docs.vllm.ai/en/latest/design/arch_overview/>
-6. vLLM V1 guide：<https://docs.vllm.ai/en/latest/usage/v1_guide/>
-7. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization/>
-8. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics/>
+本章不拆 ZMQ 通信、CUDA Graph、scheduler 源码、model runner 的张量布局、OpenAI API 全部参数、LoRA、多模态、speculative decoding 或分布式并行实现。遇到某个真实版本的问题时，仍应查该版本的文档和源码。
 
 ## 20.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能把请求路径讲完整：入口如何接收和整理输入，请求怎样等待调度，scheduler 怎样选本轮工作，KV Cache 和模型执行怎样衔接，输出如何回到客户端，完成或取消时怎样清理状态。
 
-1. vLLM-like 系统中 API server、LLMEngine、engine core、scheduler、worker、model runner、output processor 各自负责什么。
-2. 一个请求从 HTTP 请求到 first token 再到 finished 的完整路径。
-3. waiting、running、scheduled、finished、aborted 等状态如何变化。
-4. scheduler 每一轮如何结合 token budget、KV block budget 和请求状态做选择。
-5. 为什么输出处理和请求终止也会影响调度。
-6. 面试中如何画出 vLLM 请求生命周期图。
+你还应该能在排查时回答几个实用问题：请求是卡在入口还是队列？已经开始 prefill 还是在 decode？为什么用户看到停止了，但引擎可能还需要处理一次结束通知？哪些状态和 KV block 必须清理？
 
 ## 20.2 先建立模块图
 
-不同 vLLM 版本的内部类名会变化，但核心模块边界比较稳定。
+先把模块看成职责分工，而不是固定的进程图。不同入口和版本可以把几项职责放在同一组件中，也可以拆到多个进程里。vLLM 的 V1 架构文档把在线 API server、engine core 和 GPU worker 分开说明；离线 Python API 的调用路径又不同于 HTTP 服务。[vLLM Architecture Overview](https://docs.vllm.ai/en/latest/design/arch_overview/)
 
-可以先用这张简化图理解：
+| 职责 | 主要工作 | 排查时要问的问题 |
+| --- | --- | --- |
+| 请求入口 | 接收 HTTP 或 Python 调用，校验请求并返回结果 | 请求是否进了服务？参数或输入是否被拒绝？ |
+| 输入处理 | 把 chat messages、prompt 和采样设置整理成引擎能处理的输入 | chat template、tokenizer 和线上入口是否一致？ |
+| Engine / engine core | 接收引擎请求，维护运行状态，驱动调度与模型执行 | 请求是否已送达引擎？引擎是否仍在推进 step？ |
+| Scheduler | 每轮选择请求和要处理的工作 | 哪些请求在等、哪些在跑？本轮受什么预算限制？ |
+| KV Cache 管理 | 为请求分配、追加和释放 KV blocks | 空间是否够？终止后 block 是否按时回收？ |
+| Worker / model runner | 准备本轮模型输入并执行模型计算 | GPU 是否在执行？执行错误是否返回到请求路径？ |
+| Sampler 与输出处理 | 从模型结果得到 token，整理文本和结束状态 | token 是否正确映射回请求？stop 条件是否触发？ |
+| Streaming / 响应层 | 把完整结果或增量内容交给客户端 | 客户端是否收到增量？断开后是否通知引擎？ |
 
-```text
-Client
-  |
-  v
-API Server / Python LLM API
-  |
-  v
-Input Processor
-  |
-  v
-Engine Core
-  |-- Scheduler
-  |-- KV Cache Manager / Block Manager
-  |-- Request State Store
-  |
-  v
-Executor / GPU Workers
-  |
-  v
-Model Runner / Model Forward
-  |
-  v
-Sampler
-  |
-  v
-Output Processor / Detokenizer / Streamer
-  |
-  v
-Client
-```
-
-每个模块解决一个问题。
-
-API server 负责接入请求、校验参数、组织 OpenAI-compatible API、处理 streaming 连接。
-
-Input processor 负责把原始 prompt、chat messages、多模态输入和 sampling 参数整理成 engine 能理解的请求对象。
-
-Engine core 负责真正的调度主循环：接收请求、维护状态、调用 scheduler、管理 KV cache、派发模型执行。
-
-Scheduler 负责每一轮选择要执行的请求。
-
-KV cache manager 负责 blocks 的分配、追加、释放和可能的 prefix 复用。
-
-Worker 和 model runner 负责在 GPU 上执行模型 forward。
-
-Output processor 负责把 token id、logprob、finish reason、stop string 等转换成最终输出，并处理请求结束和中止。
+`LLMEngine`、`Engine Core`、`OutputProcessor` 等名字在具体版本中可能指类、组件或进程的一部分。面试中先解释职责，再给出正在讨论的版本和入口，避免把一个版本的结构说成永恒不变的架构。
 
 ## 20.3 请求进入系统：从原始输入到 Engine Request
 
-用户发来的请求可能长这样：
+假设客户端提交一条 chat 请求：包含 user 消息、生成上限 4 个 token，并要求流式返回。在线服务收到后，先检查模型名、消息格式、输入长度和生成参数是否可用。具体校验项由 API 和服务配置决定。
 
-```json
-{
-  "model": "some-model",
-  "messages": [
-    {"role": "user", "content": "Explain KV cache in simple words."}
-  ],
-  "temperature": 0.7,
-  "top_p": 0.9,
-  "max_tokens": 256,
-  "stream": true
-}
-```
+随后，输入处理把 messages 按该模型的 chat template 转成模型要读的内容，再由 tokenizer 得到 token 序列。这个步骤会影响模型实际看到的输入；如果离线脚本和线上 API 使用了不同模板，同一句对话也可能变成不同 token 序列。
 
-在进入 scheduler 之前，它通常要经历几步处理。
+整理后的请求需要有一个能跨调度轮次识别的 ID，并保存输入、生成参数、到达时间和后续状态。后续还会逐渐积累已处理到哪里、生成了哪些 token、使用哪些 KV blocks、首 token 何时可见、请求为何结束等信息。这里讲的是必要信息类别，不是某个版本的 Request 类字段清单。
 
-第一步，API 层校验请求。
-
-检查内容包括：
-
-1. model 是否存在。
-2. `max_tokens`、temperature、top-p 等参数是否合法。
-3. prompt 或 messages 是否为空。
-4. 输入长度是否超过限制。
-5. 是否启用 streaming。
-6. 是否包含不支持的多模态字段或工具字段。
-
-第二步，渲染 prompt。
-
-Chat messages 需要根据 chat template 转成模型实际看到的文本或 token 序列。
-
-例如：
-
-```text
-<|user|>
-Explain KV cache in simple words.
-<|assistant|>
-```
-
-第三步，tokenization。
-
-把文本转成 token ids：
-
-```text
-prompt_text -> input_ids
-```
-
-第四步，构造 engine request。
-
-一个最小 request state 可以包含：
-
-```python
-class RequestState:
-    def __init__(self, request_id, input_ids, sampling_params, arrival_time):
-        self.request_id = request_id
-        self.input_ids = input_ids
-        self.sampling_params = sampling_params
-        self.arrival_time = arrival_time
-
-        self.status = "WAITING"
-        self.num_computed_tokens = 0
-        self.output_token_ids = []
-        self.block_table = []
-        self.first_token_time = None
-        self.finished_time = None
-        self.finish_reason = None
-```
-
-真实 vLLM 的数据结构更复杂，但主干字段离不开这些：输入 tokens、采样参数、状态、KV block 映射、输出 tokens 和时间统计。
-
-抽象成公式，一个 engine request 可以写成：
-
-```math
-R_i=(u_i,a_i,x_i,\theta_i,z_i,P_i,Y_i,b_i,t_i,m_i)
-```
-
-其中 $u_i$ 是 request id，$a_i$ 是到达时间，$x_i$ 是输入 token 序列，$\theta_i$ 是采样参数，$z_i$ 是状态，$P_i$ 是 block table，$Y_i$ 是已经输出的 tokens，$b_i$ 是 streaming buffer，$t_i$ 是时间戳集合，$m_i$ 是 metrics / trace 字段。
-
-构造请求对象时要区分必需字段与尚未发生的事件数据：输入、采样参数、到达时间和初始状态应在准入前就绪；输出列表可以为空，首 token 与完成时间也可以暂未设置。后续状态迁移再逐步填充时间戳、KV block 映射和输出。
+在线 HTTP 请求与离线 Python 调用不一定共用同一个外层入口。读源码或看日志时，先确认请求走的是哪种入口，再沿它实际调用的路径查问题。
 
 ## 20.4 请求进入 waiting queue
 
-构造好 engine request 后，请求不会马上执行模型。
+请求通过入口校验后，不一定马上运行模型。引擎可能先把它放入等待队列，等到调度轮次中资源和策略允许时再启动。
 
-它会先进入 engine core 的 waiting queue：
+等待队列把“请求到达”和“GPU 开始处理”分开。请求可能因为当前活跃请求已达上限、KV 空间不足、前面有长 prompt，或调度策略暂时优先服务 decode 而等待。也可能在入口处就因队列容量限制被拒绝；这种请求还没有进入 GPU 执行阶段。
 
-```text
-new request -> WAITING -> waiting queue
-```
-
-waiting queue 的作用是把“请求到达”和“GPU 执行”解耦。
-
-请求到达是外部事件，可能非常不均匀。
-
-GPU 执行是 engine step 驱动的，需要按 token budget、KV block budget、优先级和并发限制来选择。
-
-如果没有 waiting queue，请求一来就尝试执行，系统很容易出现：
-
-1. 多个请求争抢 GPU。
-2. KV Cache 分配没有统一入口。
-3. prefill 插入时机混乱。
-4. streaming decode 被长 prompt 打断。
-
-所以 waiting queue 是 scheduler 的入口缓冲区。
+因此，用户说“接口很慢”时，先区分请求是在进入引擎前等待、在引擎队列中等待，还是已经开始 prefill。它们发生在不同位置，排查手段也不同。
 
 ## 20.5 Engine Core 的主循环
 
-vLLM 架构文档中，engine core 是运行 scheduler、管理 KV cache、协调 GPU workers 的核心进程或核心组件。
+可以把引擎的基本工作理解成反复推进的一轮轮任务：收到新请求和取消事件，更新请求集合，为本轮选择工作，安排 KV 资源，执行模型，然后把结果送回输出处理，再进入下一轮。
 
-可以把 engine core 理解成一个不断执行的循环：
+| 阶段 | 引擎需要做的事 |
+| --- | --- |
+| 接收事件 | 处理新请求、取消请求和上轮执行结果 |
+| 选择工作 | 根据请求状态、token 工作量、序列上限和资源情况选本轮任务 |
+| 准备资源 | 确认 KV block 可用，并生成模型执行所需的计划信息 |
+| 执行模型 | 让 worker / model runner 完成本轮前向计算和采样 |
+| 处理结果 | 把新 token 映射回请求，更新生成进度和结束原因 |
+| 交付与清理 | 输出增量内容；对完成、取消或失败的请求清理状态和资源 |
 
-```python
-while True:
-    new_requests = recv_new_requests()
-    add_to_waiting_queue(new_requests)
-
-    scheduler_output = scheduler.schedule(
-        waiting_queue=waiting_queue,
-        running_requests=running_requests,
-        block_manager=block_manager,
-    )
-
-    model_outputs = executor.execute_model(scheduler_output)
-    engine_outputs = process_model_outputs(model_outputs)
-    send_outputs_to_frontend(engine_outputs)
-```
-
-这个循环看起来简单，但每一步都很关键。
-
-`recv_new_requests()` 处理新请求和 abort 请求。
-
-`scheduler.schedule()` 决定本轮谁跑。
-
-`executor.execute_model()` 把本轮 workload 发给 GPU workers。
-
-`process_model_outputs()` 处理采样结果、结束条件和状态更新。
-
-`send_outputs_to_frontend()` 把输出交给 API server 或 output processor。
+这是帮助读者建立心智模型的顺序，不代表真实引擎每次严格串行执行这些步骤。有的实现会把 CPU 调度和 GPU 执行重叠，也可能把输出处理放在入口进程或独立组件中。
 
 ## 20.6 Scheduler 的输入
 
-Scheduler 每轮需要的信息很多。
+Scheduler 做决定时至少要知道四类事情：有哪些请求在等、有哪些请求需要继续生成；本轮允许安排多少 token 工作和多少条序列；KV Cache 当前能提供多少可用空间；当前使用什么排队或优先级策略。
 
-最小输入包括：
+token 上限与序列上限不是同一件事。token 上限约束本轮要交给模型处理的 token 工作量；序列上限约束本轮参与执行的序列数量。KV 管理器则判断所需的 KV 空间是否可用。vLLM v0.32.0 文档分别定义了 `max_num_batched_tokens`、`max_num_seqs` 和活动请求上限；参数名和默认值要以目标版本为准。[vLLM v0.32.0 调度参数](https://docs.vllm.ai/en/v0.32.0/cli/preload/)
 
-1. waiting requests：还没有完成 prefill 的请求。
-2. running requests：已经进入系统、需要继续 decode 的请求。
-3. KV block 状态：free blocks、已分配 blocks、block table、ref count。
-4. token budget：本轮最多处理多少 token。
-5. sequence budget：本轮最多处理多少序列。
-6. priority 或 arrival time：用于公平性和优先级。
-7. 当前 engine 状态：是否有 pending abort、是否处于 sleep/profile 等特殊状态。
-
-用伪代码表示：
-
-```python
-class SchedulerInput:
-    def __init__(self, waiting, running, block_manager, config):
-        self.waiting = waiting
-        self.running = running
-        self.block_manager = block_manager
-        self.max_num_batched_tokens = config.max_num_batched_tokens
-        self.max_num_seqs = config.max_num_seqs
-```
-
-这里的 `max_num_batched_tokens` 控制计算规模，`max_num_seqs` 控制本轮 sequence 数，block manager 控制 KV Cache 安全。
-
-本轮 scheduler 要分别满足 token、sequence 和 KV block 的容量约束：
-
-```math
-\begin{aligned}
-N_{\mathrm{tok},\tau}&\le C_{\mathrm{tok}},\\
-N_{\mathrm{seq},\tau}&\le C_{\mathrm{seq}},\\
-N_{\mathrm{block},\tau}&\le F_{\tau}.
-\end{aligned}
-```
-
-这里 $N_{\mathrm{tok},\tau}$ 是本轮 prefill + decode token 数，$N_{\mathrm{seq},\tau}$ 是本轮执行序列数，$N_{\mathrm{block},\tau}$ 是本轮新增 KV blocks，$F_{\tau}$ 是调度前可用 free blocks。
+此外，Scheduler 还需要知道请求当前处理到哪里。一个长 prompt 可能尚未完成 prefill；一个已进入生成阶段的请求则有新的 decode 工作。没有进度信息，调度器就无法知道下一轮应继续哪一段。
 
 ## 20.7 Scheduler 的输出
 
-Scheduler 输出的不是普通文本，而是“本轮执行计划”。
+Scheduler 产出的不是给用户看的文本，而是本轮执行计划。计划至少要让执行侧知道：哪些请求本轮要运行、各自处于什么阶段、具体处理哪些 token、KV Cache 的读写位置如何关联到请求、结果回来后该更新谁。
 
-一个简化输出可以包含：
+因此，Scheduler 只给出“请求 R、S、T”还不够。执行侧需要足够的关联信息，才能把本轮输入和 KV 位置映射正确，并在返回 logits 或 token 后把结果放回原请求。内部字段名和张量格式随实现变化，本章不把它们列成固定接口。
 
-```python
-class SchedulerOutput:
-    def __init__(self):
-        self.prefill_requests = []
-        self.decode_requests = []
-        self.blocks_to_allocate = {}
-        self.blocks_to_append = {}
-        self.requests_to_free = []
-```
-
-实际系统中还会包含更多信息，例如：
-
-1. 每个请求本轮要处理多少 tokens。
-2. attention metadata。
-3. block tables。
-4. sampling metadata。
-5. LoRA 或 adapter 信息。
-6. 多模态 encoder cache 信息。
-7. speculative decoding 相关字段。
-
-但从面试角度，最重要的是说明：scheduler 的输出要同时喂给模型执行和 KV Cache 管理。
-
-如果只输出“请求列表”，model runner 不知道每个 token 对应哪些 block，也不知道哪些请求是 prefill、哪些是 decode。
-
-Scheduler output 必须保持 execution metadata 一致：input ids 与 positions 要对应本轮实际 token；block table 与 slot mapping 要指向该请求合法的 KV 位置；phase 与序列长度要匹配 prefill 或 decode；sampling metadata 要能映射回对应请求。发现缺项或彼此不一致时应在 dispatch 前返回带请求/批次上下文的错误，不能把不完整的请求列表送入 runner。
+进入 GPU 前还要保证计划与资源账本一致：计划里要写入的 KV 位置必须已按当前实现获得；某一步资源申请失败时，不能留下半更新的请求长度或 block 映射。前一章的 KV block manager 负责的正是这类资源状态。
 
 ## 20.8 请求状态机
 
-为了理解调度流程，必须画出请求状态机。
+可以用这张表理解请求的主要阶段：
 
-简化状态：
+| 状态 | 含义 | 可能的下一步 |
+| --- | --- | --- |
+| WAITING | 已进入引擎，但还没在模型中处理 | 等待调度，或被取消 |
+| PREFILL | 正在处理输入 prompt，建立 KV Cache | 继续处理剩余 prompt，或进入生成阶段 |
+| RUNNING / DECODING | prompt 已处理，后续轮次继续生成 | 继续 decode，或结束、取消、失败 |
+| FINISHED | 正常结束，例如达到生成上限或命中终止条件 | 清理状态和可释放资源 |
+| ABORTED | 被客户端、网关或上层主动取消 | 清理状态和可释放资源 |
+| FAILED | 执行、资源申请或内部处理失败 | 返回错误并清理状态和可释放资源 |
 
-```text
-WAITING -> PREFILL -> RUNNING/DECODING -> FINISHED
-   |          |              |               ^
-   |          |              v               |
-   +----------+----------> ABORTED / FAILED --+
-```
+`SCHEDULED` 更适合理解为“本轮已选入执行计划”，通常是轮次内的状态标记，不一定是一个会持续多轮的请求生命周期状态。具体系统也可能使用不同状态名。
 
-更细一点：
-
-WAITING：请求已经进入 engine，但还没有被 scheduler 选中 prefill。
-
-PREFILL：本轮正在处理 prompt tokens，并写入 prompt KV Cache。
-
-RUNNING 或 DECODING：prompt 已处理，后续每轮生成一个或多个 token。
-
-FINISHED：遇到 EOS、stop string、达到 max tokens 或其他正常结束条件。
-
-ABORTED：客户端断开、用户取消、上层超时或 output processor 判定需要中止。
-
-FAILED：模型执行、KV 分配或内部逻辑出现错误。
-
-关键原则是：
-
-```text
-任何离开 WAITING/RUNNING 的终止状态，都必须释放资源。
-```
-
-资源包括 KV blocks、streaming buffer、请求状态、统计对象和可能的多模态缓存引用。
-
-请求进入 FINISHED、ABORTED 或 FAILED 等终态后，不应继续拥有可供执行的 KV blocks。若 blocks 仍被其他请求通过前缀复用，应在最后一个引用释放后再回收；同时要防止重复释放。取消和失败路径也要走同一套所有权清理逻辑，并通过状态事件和资源指标验证回收结果。
+终态不等于资源可以无条件立刻复用。若模型执行仍在设备上进行，或其他请求还引用共享 KV block，需要遵守安全的完成边界和引用关系。只有资源的实际所有者和最后一次使用都确认结束后，才能回收到可分配池。
 
 ## 20.9 从 WAITING 到 PREFILL
 
-一个 waiting 请求能不能进入 prefill，至少要过几道门。
+请求从等待状态进入 prefill 前，Scheduler 和 KV 管理器要一起确认它能否启动。用实际排查语言来说，就是问：当前一轮还排得下它的 prompt 工作吗？序列上限还有位置吗？输入所需的 KV 空间能否按本系统的规则分配？排队策略是否轮到它？
 
-第一道门：token budget。
+长 prompt 如果一轮处理不完，有些引擎允许把 prefill 切成多轮；另一类实现或配置则可能要求整体处理。切分可以给其他请求留出调度机会，但必须记录已处理的 prompt 进度，并确保下一轮从正确的位置续上。
 
-如果 prompt 太长，本轮剩余 token budget 不够，就不能完整 prefill。
-
-如果支持 chunked prefill，则可以只处理 prompt 的一部分。
-
-第二道门：KV block budget。
-
-block manager 要判断 prompt tokens 需要多少 blocks。
-
-```text
-required_blocks = ceil(prompt_len / block_size)
-```
-
-如果 free blocks 不够，请求继续留在 waiting queue。
-
-第三道门：sequence budget。
-
-如果本轮 scheduled sequences 已经达到上限，新请求不能加入。
-
-第四道门：策略门。
-
-如果当前系统 decode 压力很大，scheduler 可能暂时不接纳新的长 prompt，避免 TPOT 抖动。
-
-通过这些检查后，scheduler 会把请求放入 prefill set，并让 block manager 分配 blocks。
-
-```python
-if can_fit_tokens(req) and can_allocate_blocks(req) and can_fit_seq(req):
-    block_manager.allocate(req)
-    schedule_prefill(req)
-```
+当请求获准进入 prefill，系统会为这段执行准备 KV 写入位置，然后执行 prompt 计算。资源分配的时机和预留范围依实现而定；判断时要查实际版本，不要只用 prompt 长度推断某框架一定分配多少 block。
 
 ## 20.10 从 PREFILL 到 RUNNING
 
-Prefill 执行完后，模型已经为 prompt 中的 token 写好了 KV Cache。
+Prefill 处理 prompt 后，模型得到用于生成下一个 token 的结果。普通自回归路径会根据 logits 和请求的采样设置选出第一个输出 token；系统记录首 token，并把增量内容交给输出处理和流式通道。
 
-如果这是普通生成请求，prefill 之后通常会产生第一个可采样位置的 logits，然后 sampler 采样出 first token。
+如果请求还没达到停止条件，它会继续参与后续 decode；如果第一个输出 token 就触发 EOS，或者生成上限本来只有一个 token，请求可以直接结束。首 token 时间应按服务实际定义记录。用户是否已经能看到它，还取决于 detokenize 和 streaming 是否已经把增量发送出去。
 
-这时会发生几件事：
-
-1. 记录 first token time，用于计算 TTFT。
-2. 把 first token 加入 output token ids。
-3. 检查 first token 是否触发 EOS 或 stop 条件。
-4. 如果未结束，请求进入 running set。
-5. 如果已结束，释放 KV blocks 并输出 final response。
-
-状态变化：
-
-```text
-WAITING -> PREFILL -> RUNNING
-```
-
-或者极短生成时：
-
-```text
-WAITING -> PREFILL -> FINISHED
-```
-
-一个请求可能在 first token 就结束。例如 `max_tokens=1`，或者采样出的 token 正好是 EOS。
+这也是排查“prefill 已结束但客户端还没看到字”的一个切分点：模型计算完成、采样完成、输出处理完成、网络发送完成，是不同事件，不能都叫作“模型已经返回”。
 
 ## 20.11 RUNNING 阶段：每轮 decode
 
-进入 running set 后，请求会在后续 engine steps 中被反复调度。
+进入生成阶段后，请求通常不会在每一轮重新计算完整 prompt。历史 token 对应的 K/V 已保存在 KV Cache 中；下一轮主要处理新生成的 token，同时读取之前保留的上下文缓存，再得到下一个 token。
 
-每一轮 decode 通常做：
+每轮会重复几件事：Scheduler 决定请求是否参加本轮，KV 管理器确认新位置是否需要 block，执行侧准备本轮输入并运行模型，Sampler 得到新 token，输出处理判断是否继续。请求之间可以有不同的到达时间、上下文长度和剩余生成步数，所以轮次之间 batch 成员也可能变化。
 
-1. 判断本轮是否选择该请求。
-2. 检查当前 KV block 是否还有 slot。
-3. 如果 block 满了，追加新 physical block。
-4. 准备 decode input token，一般是上一步生成的 token。
-5. 构造 attention metadata 和 block table。
-6. 执行模型 forward。
-7. sampler 采样下一个 token。
-8. 更新 request state。
-9. streaming 输出增量文本。
-10. 检查结束条件。
-
-伪代码：
-
-```python
-for req in scheduled_decode:
-    if block_manager.need_new_block(req):
-        block_manager.append_block(req)
-
-model_outputs = model_runner.forward(scheduled_decode)
-next_tokens = sampler.sample(model_outputs.logits)
-
-for req, token in zip(scheduled_decode, next_tokens):
-    req.output_token_ids.append(token)
-    req.num_computed_tokens += 1
-    if should_stop(req, token):
-        req.status = "FINISHED"
-```
-
-这里要注意：decode 阶段不是重新处理整个上下文，而是依赖 KV Cache 读取历史 K/V，只处理新 token。
+如果请求达到 EOS、生成上限、stop 条件或被取消，就不再进入后续 decode；结束事件还要被传回引擎状态管理和资源回收路径。
 
 ## 20.12 Model Runner 看到的不是请求，而是执行 batch
 
-在上层看，系统里有 request。
+应用层看到的是一个个请求；模型执行侧需要的是本轮实际输入和它们的关联信息。可以把转换理解成：把“请求 R 需要继续生成、请求 S 还在处理 prompt”翻译成一份可执行的本轮工作单。
 
-但在 model runner 看，最终要执行的是一组张量和 metadata。
+这份工作单会告诉执行侧要处理哪些 token、每个 token 属于哪个请求、该访问哪些历史 KV，以及采样结果回来后如何映射回请求。具体字段可能叫 input ids、position、block table 或 slot mapping，但这些名字和布局受版本及实现影响，本章只解释它们解决的问题。
 
-例如：
-
-```text
-input_ids
-positions
-slot_mapping
-block_tables
-attention_metadata
-sampling_metadata
-```
-
-这说明一件事：scheduler 选中请求后，还要把 request-level state 转换成 model-level batch。
-
-这个转换非常关键。
-
-请求状态里记录的是：
-
-1. 这个请求已经生成多少 token。
-2. 它的 block table 是什么。
-3. 这轮要 prefill 还是 decode。
-4. 采样参数是什么。
-
-模型执行需要的是：
-
-1. 本轮实际输入 token ids。
-2. 每个 token 的 position。
-3. 每个 token 的 KV 写入位置。
-4. attention kernel 如何根据 block table 读取历史 KV。
-5. 哪些 logits 需要采样。
-
-这就是为什么 vLLM-like 系统里 scheduler 和 model runner 之间会有一层 execution metadata。
+因此，排查“调度器选中了请求但结果串到另一个请求”时，要检查 request ID 到本轮输入、KV 位置、采样参数和输出结果的映射是否一致。scheduler 的选择正确，不代表后续 metadata 一定正确。
 
 ## 20.13 Output Processor 为什么也影响调度
 
-很多人只关注 scheduler，却忽略 output processor。
+模型生成 token 后，服务通常还要把 token id 转成文本、维护增量输出、匹配 stop string，并确定请求是继续运行还是结束。这些工作会影响请求下一轮是否还应进入 scheduler。
 
-但 output processor 会影响请求什么时候结束、什么时候 abort、什么时候释放资源。
+例如 stop string 可能由多个 token 拼成，服务需要在解码后的文本中判断是否命中。vLLM v0.32.0 的 OutputProcessor 文档展示了这样一个版本化例子：输出处理会 detokenize 并检查 stop 条件；若它发现 stop string 命中而 engine core 尚未将请求标记完成，会把请求 ID 交回引擎中止后续执行。[vLLM v0.32.0 OutputProcessor](https://docs.vllm.ai/en/v0.32.0/api/vllm/v1/engine/output_processor/)
 
-它通常负责：
-
-1. 把 token ids detokenize 成文本。
-2. 处理 streaming 增量输出。
-3. 检查 stop strings。
-4. 检查 EOS。
-5. 检查 max tokens。
-6. 组织 logprobs。
-7. 生成 finish reason。
-8. 通知 engine core abort 某些请求。
-
-例如 stop string 检查常常需要 detokenized text，而不是单个 token id。
-
-如果 output processor 发现某个请求已经匹配 stop string，它需要告诉 engine core：这个请求后续不要再调度了。
-
-流程类似：
-
-```text
-model output -> output processor -> stop matched -> abort/finish request -> engine core cleanup
-```
-
-所以请求结束不是 scheduler 单方面决定的，它也依赖输出处理逻辑。
+这个例子说明输出处理和调度不是彼此独立的流水线。客户端看到文本结束后，内部可能还需要完成一次状态同步，防止该请求继续消耗 GPU 和 KV 资源。其他引擎可能把这项职责放在不同组件中。
 
 ## 20.14 Streaming 输出路径
 
-在线 serving 中，用户通常不想等完整回答生成完，而是希望 token-by-token 或 chunk-by-chunk 返回。
+一次典型在线流式路径是：模型采样出 token，输出处理更新该请求的文本状态，streaming 层生成一个或一组增量，再经 HTTP 响应送到客户端。输出事件不保证每次只包含一个 token；服务可能为了减少开销而合并多个 token 后再发送。
 
-Streaming 路径可以理解为：
+因此需要分清用户看到的“输出事件间隔”和请求级 TPOT。vLLM v0.32.0 的指标文档分别定义 inter-token latency 与 request time per output token，并说明当一次输出事件包含多个 token 时，两者统计结果可能不同。[vLLM v0.32.0 Metrics](https://docs.vllm.ai/en/v0.32.0/design/metrics/)
 
-```text
-model logits -> sampled token id -> detokenize delta -> output queue -> HTTP SSE chunk -> client
-```
-
-每个请求需要维护 streaming offset，避免重复返回文本。
-
-例如 tokenizer 可能存在这种情况：几个 token 合起来才形成一个完整中文字符、英文单词片段或特殊符号。detokenizer 需要保证输出给客户端的是合法的增量文本。
-
-Streaming 对调度有两个影响。
-
-第一，TPOT 变成用户可感知指标。
-
-如果 running 请求没有稳定 decode，用户会看到输出卡顿。
-
-第二，客户端断开会触发 abort。
-
-如果用户关闭连接，API server 应通知 engine core 取消请求，释放 KV blocks。
-
-否则 GPU 还在为一个没人接收的请求生成 token。
-
-从 metrics 角度，request flow 至少要能还原三类时间：
-
-```math
-W_i=t^{\mathrm{prefill}}_i-a_i
-```
-
-```math
-T_{\mathrm{ttft},i}=t^{\mathrm{first}}_i-a_i
-```
-
-```math
-T_{\mathrm{e2e},i}=t^{\mathrm{done}}_i-a_i
-```
-
-其中 $W_i$ 是 queue wait，$T_{\mathrm{ttft},i}$ 是首 token 可见时间，$T_{\mathrm{e2e},i}$ 是请求结束时间。没有这些时间戳，scheduler 调优就只能凭感觉。
+流式路径也连接着取消路径：用户关闭页面或网关断开连接时，入口层应通知引擎停止该请求。断开连接不应只关闭网络 socket，而让 GPU 永久继续生成无人接收的结果。
 
 ## 20.15 Abort 和 cleanup 流程
 
-Abort 是线上系统非常重要但容易被忽视的路径。
+取消可能来自用户、客户端断连、上层超时或服务内部错误。正常完成、取消和失败都要有明确的终止路径。
 
-Abort 可能来自：
+清理时至少核对四项：等待队列里是否还留着该请求；运行集合和待执行计划是否会再次选中它；KV blocks 是否在安全边界后释放；前端的输出队列、请求状态和统计记录是否关闭。若请求共享前缀或 KV block，还要等最后一个引用消失后再释放底层资源。
 
-1. 用户主动取消。
-2. HTTP 连接断开。
-3. 上层 gateway 超时。
-4. output processor 匹配 stop string 后要求终止。
-5. 管理接口要求取消某个 request id。
-6. 系统内部错误。
+结束通知可能和模型执行并发发生。此时不能只把状态改成 ABORTED 就立即重用可能仍被设备访问的 block；也不能因为担心并发而永远不释放。正确做法取决于引擎的同步与所有权设计，排查时要跟踪“谁发起取消、谁确认停止、谁最终释放”。
 
-Abort 后必须做几件事：
-
-1. 从 waiting queue 移除请求。
-2. 从 running set 移除请求。
-3. 释放 KV blocks。
-4. 清理 output buffer。
-5. 清理统计和 tracing 状态。
-6. 通知前端请求已结束或已取消。
-
-伪代码：
-
-```python
-def abort_request(request_id):
-    req = request_store.get(request_id)
-    if req is None:
-        return
-
-    req.status = "ABORTED"
-    waiting_queue.remove(request_id)
-    running_set.remove(request_id)
-    block_manager.free(req)
-    output_processor.abort(request_id)
-    request_store.delete(request_id)
-```
-
-工程上最怕的是“只改状态，不释放资源”。
-
-这会造成 silent KV leak：请求看起来结束了，但 block 还被占着。
+检查清理是否可靠时，可以重复发起取消，检查重复清理是否安全；也可以分别模拟等待中取消、运行中取消、执行失败和输出处理发现 stop 条件，确认它们最终都能从队列与资源账本中消失。
 
 ## 20.16 一个完整请求生命周期例子
 
-假设请求 R 到达：
+用一条短请求把前面的模块串起来。假设 prompt 有 10 个 token，最多生成 4 个 token，KV block size 为 4；本例没有前缀复用，按实际已处理长度逐步申请 block，并假设每轮立即发送一个输出 token。这些是假设，用于解释状态，不代表某个 vLLM 版本的精确预留方式或输出间隔。
 
-```text
-prompt_len = 1000
-max_tokens = 4
-block_size = 16
-```
+| 时点 | 请求在做什么 | KV Cache 与状态 |
+| --- | --- | --- |
+| 到达 | 入口校验消息和参数，渲染模板并 tokenize | 请求进入 waiting；模型还没计算 prompt KV |
+| 准入 | Scheduler 检查本轮预算、序列容量和 KV 空间 | 本例按增量长度为 10 个 prompt token 准备 3 个 block |
+| Prefill 完成 | 执行侧处理 10 个输入 token，Sampler 选出输出 token 1 | 首 token 进入输出处理；请求若未终止，转入生成阶段 |
+| Decode 1 | 把 token 1 作为下一轮输入，读取已缓存上下文并生成 token 2 | 已处理长度从 10 增到 11，仍在已有 block 容量内 |
+| Decode 2 | 把 token 2 送入下一轮并生成 token 3 | 已处理长度增到 12，三个 block 的容量用满 |
+| Decode 3 | 把 token 3 送入下一轮并生成 token 4 | 已处理长度增到 13，需要第 4 个 block；请求达到 4 个输出 token 上限 |
+| 完成 | 输出最终 finish reason，不再安排下一轮 | 等设备执行和引用边界允许后，释放请求的 KV blocks 和状态 |
 
-它的生命周期可能是：
+注意，生成出的 token 通常要到下一次模型输入时才写入它自己的 KV。上表里的“已处理长度”指模型已经处理并缓存的 token 数，不是客户端已经看到的输出 token 总数。这一区分能避免把采样、KV 写入和文本发送误认为同一个事件。
 
-```text
-t0: API server 收到请求 R
-t1: input processor 渲染 chat template，tokenize 得到 1000 tokens
-t2: engine core 把 R 放入 waiting queue
-t3: scheduler 发现 token budget 和 KV blocks 都足够
-t4: block manager 为 R 分配 63 个 blocks
-t5: model runner 执行 prefill
-t6: sampler 采样 first token，R 进入 running set，stream 第一个 token
-t7: 下一轮 scheduler 选择 R decode，追加或复用当前 block slot，stream 第二个 token
-t8: 再下一轮 decode，stream 第三个 token
-t9: 再下一轮 decode，达到 max_tokens=4，R 标记 FINISHED
-t10: block manager 释放 R 的 blocks
-t11: output processor 返回 final finish reason
-```
-
-如果中途用户断开连接，则可能变成：
-
-```text
-t7: client disconnected
-t8: API server 发送 abort
-t9: engine core 标记 R 为 ABORTED
-t10: block manager 释放 R 的 blocks
-```
-
-这两个路径都必须正确。
+若客户端在 Decode 2 后断开，服务应发出取消，阻止请求继续进入后续轮次；如果当时还有设备工作在途，要先等待安全的清理边界，再回收 block。若 stop string 在输出处理时才被识别，也要沿着前一节的反馈路径终止引擎侧请求。
 
 ## 20.17 和第 19 章的关系
 
-第 19 章讲的是调度机制：每个 iteration 动态组织 batch。
+第 19 章解释每轮为什么可以重新组成执行 batch：请求完成后退出，等待中的请求有机会加入。本章把这个机制放回完整请求生命周期中，说明入口、状态维护、资源分配、模型执行、输出和清理如何接在一起。
 
-本章讲的是请求路径：请求如何进入、如何被调度、如何执行、如何输出、如何结束。
-
-两者可以合成一句话：
-
-```text
-Continuous batching 是调度机制，请求生命周期管理是让这个机制能在线上正确运行的状态机。
-```
-
-只有调度机制，没有请求状态机，系统会不知道请求何时进入、何时结束、何时释放资源。
-
-只有状态机，没有 continuous batching，系统又会退化成低效的固定 batch 或单请求生成。
+一句话记忆：continuous batching 是轮次之间调整执行集合的机制；请求状态和资源生命周期让这种调整能够正确持续。没有前者，请求可能被粗粒度固定 batch 拖住；没有后者，动态加入和退出会造成状态丢失或 KV 资源泄漏。
 
 ## 20.18 常见工程坑
 
-坑一：输入处理和 engine request 不一致。
-
-例如 chat template 在 API 层和离线测试层不一致，导致同一个 prompt 在不同入口下 token ids 不同。
-
-坑二：arrival time 没有传入 scheduler。
-
-缺少 arrival time 后，很难计算 queue time 和 TTFT，也难以做公平调度。
-
-坑三：output processor 判定 stop 后，没有通知 engine core。
-
-表现是用户侧已经看到结束，但 engine 仍继续 decode。
-
-坑四：abort 只清理 output queue，不清理 KV blocks。
-
-表现是显存慢慢下降，最终 OOM。
-
-坑五：model runner metadata 和 request state 不一致。
-
-例如 block table 更新了，但 slot mapping 没同步，attention kernel 可能读写错误位置。
-
-坑六：streaming delta 处理不当。
-
-表现是返回重复文本、乱码、截断特殊 token，或者 stop string 被提前/延后触发。
+- **只看模型执行时间。** 请求可能主要卡在入口处理或等待队列，应把队列时间、prefill、decode 和首 token 时间分开看。
+- **线上与离线输入不一致。** chat template 或 tokenizer 不同，会让同一条消息变成不同模型输入。
+- **把“已接收”当成“已运行”。** 请求进入队列后还可能等待容量、KV 空间或调度机会。
+- **只维护请求对象，不维护本轮映射。** 执行输入、KV 写入位置、请求 ID 和输出结果必须对应一致。
+- **只处理 EOS，不处理其他终止条件。** max token、stop string、用户取消和执行失败都需要终止及清理。
+- **输出已结束，引擎仍在生成。** stop 检查可能发生在输出处理路径，要确认它会反馈给引擎停止后续轮次。
+- **请求状态释放了，KV block 没释放。** 要把等待队列、运行集合、输出状态和 block 所有权一起核对。
+- **客户端断连只关闭 HTTP 响应。** 还要检查取消事件是否送到引擎，以及 GPU 在途工作结束后是否完成清理。
+- **日志只有请求总耗时。** 没有入口、排队、首 token、输出和结束等时间点，很难判定瓶颈在哪一层。
 
 ## 20.19 面试官会怎么问
 
-问题一：一个请求进入 vLLM 后经历哪些模块？
+**问：一个在线生成请求从进入服务到返回，大致经过什么？**
 
-回答要点：API server 接收请求，input processor 渲染和 tokenization，engine core 维护请求状态，scheduler 选择 prefill/decode，KV cache manager 分配 blocks，worker/model runner 执行 forward，sampler 采样 token，output processor detokenize、streaming 和判断结束。
+先讲入口校验和输入处理，再讲 waiting、scheduler、KV 资源、prefill 和首 token；随后说明 decode 如何逐轮继续，最后说输出处理、streaming、结束判断和 cleanup。
 
-问题二：engine core 的职责是什么？
+**问：Scheduler 每轮接收什么、产出什么？**
 
-回答要点：engine core 是调度和执行协调中心，负责接收 engine requests、运行 scheduler、管理 KV cache、协调 GPU workers、处理 abort 和输出状态。
+接收请求状态、处理进度、token/序列预算、KV 可用情况和策略；产出本轮执行计划及请求、token 与 KV 位置之间的关联信息。具体字段名以讨论的实现版本为准。
 
-问题三：scheduler 输出什么？
+**问：为什么输出层会影响调度？**
 
-回答要点：不是只输出请求列表，而是输出本轮执行计划，包括 prefill/decode 请求、token 数、block table、slot mapping、sampling metadata 和需要分配/释放的资源信息。
+输出处理可能负责 detokenize、streaming 和 stop 条件判断。若它发现请求应结束，需要通知引擎停止未来执行，并进入资源清理流程；否则客户端已停止接收，GPU 仍可能继续工作。
 
-问题四：请求什么时候释放 KV Cache？
+**问：客户端取消请求后，怎么确认没有泄漏？**
 
-回答要点：正常结束、abort、failed、超时、客户端断连等终止路径都要释放。不能只在 EOS 时释放。
-
-问题五：为什么 output processor 会影响调度？
-
-回答要点：stop string、EOS、max tokens、streaming 状态和 abort 可能在 output processor 中判断，它会决定请求是否还需要继续进入下一轮 scheduler。
+检查请求是否从等待和运行集合移除，后续计划是否不再包含它，KV 引用是否在安全边界后释放，以及请求状态和输出队列是否结束；再观察运行请求数和 KV 使用率是否恢复。
 
 ## 20.20 标准回答模板
 
-如果面试官问“请讲一下 vLLM 的请求调度流程”，可以这样回答：
+> 在线请求到达后，入口层先校验参数并把消息按模型的输入格式整理成 token 序列，再交给推理引擎。引擎维护请求状态和等待队列；每轮 scheduler 根据请求进度、token 工作量、序列容量、KV 空间和排队策略选择本轮任务，并准备执行所需的 KV 映射。worker / model runner 处理 prefill 或 decode，Sampler 得到新 token，输出处理再负责文本增量、streaming 和结束条件。
+>
+> 如果请求继续生成，它会带着已有 KV 状态进入后续轮次；如果达到停止条件、被取消或发生失败，就不再进入后续调度，并在设备和共享引用允许后清理 KV blocks、输出队列及请求状态。具体组件名称和进程边界会随入口与版本变化，因此讲 vLLM 时我会先说明版本，再把职责链路与实现细节分开。
 
-```text
-一个请求进入 vLLM-like 系统后，首先由 API server 或 Python LLM 接口接收。输入会经过 input processor，完成参数校验、chat template 渲染、tokenization，并构造成 engine request。
-
-这个 request 会进入 engine core 的 waiting queue。Engine core 持续运行调度循环，每一轮调用 scheduler，根据 waiting requests、running requests、token budget、sequence budget 和 KV cache block budget，选择本轮要 prefill 和 decode 的请求。
-
-被选中的请求会由 KV cache manager 分配或追加 blocks，然后 scheduler 输出会被转换成 model runner 需要的 execution metadata，例如 input ids、positions、block tables、slot mapping 和 sampling metadata。GPU worker 执行模型 forward 后，sampler 采样新 token。
-
-模型输出再经过 output processor，完成 detokenization、streaming、EOS 和 stop string 检查、finish reason 生成。如果请求结束或被 abort，engine core 必须释放对应 KV blocks 并清理请求状态。这个流程每个 engine step 重复一次，因此 vLLM 可以实现 continuous batching，让请求在不同 iteration 动态加入和退出。
-```
+回答后可以补一个请求轨迹：输入 10 个 token、最多输出 4 个 token，解释 prompt 如何写入 KV、输出 token 如何逐轮回到模型、何时增加 block，以及取消后怎样释放。这会让回答从名词列表落到执行过程。
 
 ## 20.21 小练习
 
-1. 画出一个 vLLM-like 请求生命周期图，至少包含 API server、input processor、engine core、scheduler、block manager、worker、output processor。
-2. 写一个简化 `RequestState`，包含状态、input ids、output ids、block table、arrival time、first token time 和 finish reason。
-3. 写一个伪代码函数，模拟 `add_request -> waiting queue -> schedule -> prefill -> running -> decode -> finished -> free blocks`。
-4. 解释为什么 stop string 检查可能不能只看最后一个 token id。
-5. 列出请求 abort 时必须清理的 5 类资源。
+1. **画职责图。** 画出入口、输入处理、engine、scheduler、KV 管理、执行侧和输出侧，并在图旁标出哪些职责可能处于同一进程。
+2. **追踪请求状态。** 按“到达、等待、prefill、首 token、decode、结束”写一张时间线，标出每一步修改了哪些状态。
+3. **写调度伪代码。** 只写一个教学版轮次：处理上一轮结果、移除终态请求、按 token 和 KV 约束选择候选、准备执行计划、提交本轮结果。为 KV 分配失败和取消增加回滚或清理路径。
+4. **排查 streaming 停止异常。** 客户端已收到 stop string，日志仍显示该请求运行。列出你要检查的事件和状态，判断是结束反馈延迟、引擎未收到 abort，还是指标记录口径不同。
+5. **定位延迟阶段。** 某请求 TTFT 很高，但 decode 阶段稳定。根据请求轨迹区分入口耗时、队列等待和 prefill 耗时，并说明需要补哪些时间戳或指标。
 
 ## 20.22 本章总结
 
-vLLM 请求调度流程的核心不是某一个类名，而是一条稳定的系统链路：入口层接收和预处理请求，engine core 维护请求状态和调度循环，scheduler 决定每轮执行计划，KV cache manager 保障显存资源，worker/model runner 执行模型，output processor 处理输出和终止条件。
+请求调度不是一个孤立的 scheduler 函数，而是一条从输入、等待、资源分配、模型执行，到输出和清理的状态链。Scheduler 决定本轮做什么；KV 管理确保执行所需空间可用；执行和输出结果再更新请求状态，决定它是否进入下一轮。
 
-理解这条链路后，continuous batching、PagedAttention 和 block manager 就能连起来：scheduler 每轮选择请求，block manager 给这些请求安排 KV blocks，model runner 根据 block table 执行 attention，output processor 决定请求是否继续进入下一轮。
-
-下一章会继续讲 vLLM memory management，重点从更系统的角度拆解 KV Cache、GPU memory、CPU memory、prefix cache、swap/offload 和显存预算之间的关系。
+排查线上问题时，按请求 ID 还原每个阶段的事件，并把队列等待、首 token、decode 间隔、结束原因和 KV 使用连起来看。先确认请求走到了哪一步，再定位对应职责和资源账本。这样既能解释 vLLM-like 系统如何实现 continuous batching，也能把面试讨论落到可验证的工程行为上。

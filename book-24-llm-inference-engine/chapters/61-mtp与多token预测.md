@@ -2,107 +2,189 @@
 
 ## 61.0 本章范围与证据
 
-本章区分三件事：训练时的未来 token 预测目标、模型中提供候选的预测头，以及 serving runtime 中的 draft/verify/commit 流程。MTP 可以是候选来源，但名称本身不说明头的结构、候选数、采样算法或缓存布局。
+MTP（Multi-Token Prediction，多 token 预测）这个名字常被用来指几件相关但不同的事：
 
-vLLM 的 [MTP 使用指南](https://docs.vllm.ai/en/latest/features/speculative_decoding/mtp/)说明的是当前引擎的实现入口，不代表所有模型或所有 serving engine 都支持相同路径。
+1. **训练目标**：训练时让模型也预测当前位置之后的多个 token。
+2. **模型部件**：checkpoint（保存下来的模型参数与配置）里保留的额外预测头或预测模块。
+3. **serving 路径**：在线推理引擎拿这些预测提出候选，再让 target model（负责最终输出的目标模型）核验。
+
+第一件事不会自动带来后两件事。模型训练时用过 MTP，不代表当前 checkpoint 保留了可用预测头；checkpoint 有预测头，也不代表当前引擎和模型版本能正确接起来。本章沿一次请求解释这些关系，并讲清怎样检查候选是否值得用。
+
+本章依据原始 MTP 论文、DeepSeek-V3 技术报告、推测解码论文，以及 vLLM 当前使用文档与工程测量文章。版本和可外推边界见[本章研究记录](../../research/book24-mtp-inference-evidence-2026-12-09.md)。
 
 ## 61.1 自回归 decode 的串行依赖
 
-decoder-only 模型在生成阶段通常根据当前上下文预测下一个 token，再把该 token 放入下一步上下文。输出越长，target model 就要重复执行越多轮；KV cache 能复用历史 K/V，但不会消除 token 间的因果依赖。
+模型看到输入后，先预测一个 token，再把它接到已有上下文后面，继续预测下一个。token 是 tokenizer（分词器）切分后交给模型处理的单位，不一定刚好对应一个汉字或一个词。
 
-推测解码尝试把若干候选交给 target 一起验证。如果候选前缀被接受，target 可以一次提交多个 token；如果候选不合，系统在拒绝位置按 target 的规则继续。它减少的是部分 target decode 轮数，是否降低端到端时延还取决于额外候选和验证成本。
+假设请求已经生成了“发布前，先确认”。普通 decode 要先运行 target，得到下一个 token“服务”；再把“服务”放进上下文，重新运行 target，才能得到后一个 token“健康”。要生成十个 token，通常就要经历多轮有先后关系的 target 计算。KV cache（保存已处理上下文中间结果的缓存）能减少重复计算，但不能提前知道刚生成的 token，因此不能消除这条串行依赖。
+
+MTP 想减少这段等待：模型先猜后面一小段，target 再一次检查多个候选。猜错时仍由 target 决定正式输出，所以这条路线的核心不是“让模型跳过逐 token 生成”，而是用并行核验减少部分 target 解码轮次。
 
 ## 61.2 MTP 的训练目标
 
-设位置 $t$ 的主干 hidden state 为 $h_t$，维度为 $d$；第 $k$ 个预测头给出对未来 token 的分布：
+继续看一段训练文本：“发布前，先确认服务健康状态。”普通 next-token 训练会在每个位置练习预测紧接着的下一个 token。MTP 会把一个或多个更远位置的正确 token 也纳入训练目标，例如除了预测紧接着的 token，还训练模型预测后面距离更远的目标。训练数据给出了真实后文，模型可以把这些位置上的预测误差也纳入训练。
 
-```math
-p_k(\cdot\mid h_t)=\mathrm{softmax}(W_k h_t+b_k),\qquad p_k\in\mathbb{R}^{|V|}.
-```
+不同实现采用的结构并不完全一样：
 
-一个抽象的多位置训练目标可以写成：
+| 路线 | 训练时的做法 | 对读者的意义 |
+| --- | --- | --- |
+| 多个并行预测头 | 共享主干表示，再由不同预测头各自预测不同的未来位置 | 可以把它想成从同一段已读上下文同时作几种距离的预测 |
+| 串联预测模块 | 后续模块接着前一预测阶段继续处理，逐层预测更远位置 | “预测第二个未来 token”可能依赖前一阶段的状态，不是简单多接几个互不相关的分类头 |
 
-```math
-\mathcal{L}_{\mathrm{MTP}}=\sum_{k=1}^{K}\lambda_k\,\mathcal{L}_{\mathrm{CE}}(p_k,y_{t+k}),
-```
+Gloeckle 等人的工作展示了共享主干加独立预测头的路线；DeepSeek-V3 技术报告描述了串联 MTP 模块。它们都增加未来位置的训练信号，但具体结构不同，不能看到 MTP 三个字就推断模块数、候选数或推理方式。[Gloeckle 等人的论文](https://arxiv.org/abs/2404.19737)和[DeepSeek-V3 技术报告](https://arxiv.org/abs/2412.19437)分别给出了各自的结构。
 
-其中 $K$ 是预测距离数，$\lambda_k$ 是各位置的权重。具体实现可以改变 head 参数共享方式、hidden 变换、mask 和 loss normalization。章节中的公式表达目标形态，不是某个模型的训练配置。
+一种常见的辅助目标写法可以抽象为：
+
+$$
+L_{\text{train}} = L_{\text{next}} + \alpha \cdot L_{\text{future}}
+$$
+
+其中，$L_{\text{next}}$ 是预测下一个 token 的损失；$L_{\text{future}}$ 汇总若干更远位置的预测损失；$\alpha$ 控制这些额外训练目标的权重。损失是训练时衡量预测和正确答案差距的数字；交叉熵损失可以粗略理解为：正确答案的概率越低，这次预测付出的损失越大。有些训练设计把 next-token 项与未来位置损失合并，有些把多位置预测作为统一目标；具体结构、归一化和权重都应按论文或 checkpoint 核对。这个式子只帮助记住一种辅助目标的关系，不是所有 MTP 实现共用的训练配方。
 
 ## 61.3 训练目标不等于 serving 算法
 
-训练 loss 下降说明模型在训练目标上改善，不能单独证明服务时连续候选更容易被 target 接受。Serving 还需要定义候选从哪里生成、target 如何验证、拒绝时如何采样、临时状态如何回滚，以及输出事件何时对客户端可见。
+训练目标告诉我们模型练过什么；serving 算法定义候选如何提出与核验、拒绝时怎样继续，以及哪些结果可以交给用户。因此，说“模型支持 MTP”时，要区分它是用 MTP 做过训练，还是当前部署能启用候选生成与核验。
 
-MTP 头可以作为候选模块的一部分；MTP 本身不决定 runtime 是否使用树候选、采用哪种 rejection sampling、是否保留 target 的随机采样分布或如何计量 usage。部署能力要按模型 artifact 和引擎版本核对。
+以请求路径来说，MTP 预测头或 draft（候选模块）先给出候选 token；target model 再根据当前上下文检查这些位置。如果候选吻合，就能一次确认多个 token；不吻合时，target 按当前解码规则给出后续 token。模型 artifact（模型文件及其配置）、推理引擎实现和采样参数必须共同支持这条路径。
+
+因此，训练 loss 变小不等于在线接受长度一定变长，更不等于端到端延迟一定下降。MTP 既可能作为训练目标，也可能作为候选来源；两者的效果应分别用训练评估和 serving benchmark 判断。
 
 ## 61.4 一轮候选验证与提交
 
-~~~text
-committed context
-  -> MTP proposes candidate tokens
-  -> target verifies compatible positions
-  -> choose accepted prefix and target continuation
-  -> commit tokens and cache state
-  -> discard rejected candidate state
-~~~
+先看一轮完整流程：
 
-设候选为 A B C D，target 接受 A B，在 C 处拒绝。正式输出只包含已接受前缀和按该算法规则产生的后续 token。C D 及其临时 hidden、KV、position 和 grammar state 都不能进入正式状态。
+**已提交的上下文 → MTP 提出候选 → target 一次核验候选位置 → 接受最长连续前缀 → 在第一个分歧处由 target 决定后续 token → 提交输出与 cache → 丢弃未接受候选的临时状态**
+
+仍用前文的请求：“发布前，先确认”。假设 MTP 为了可读性提出 A、B、C、D，括号里的短语只是这些 token ID 的文字示意，真实 tokenizer 不一定按整词切分：
+
+| 位置 | MTP 候选 | target 核验结果 |
+| --- | --- | --- |
+| A | “服务” | 一致，接受 |
+| B | “健康” | 一致，接受 |
+| C | “再” | 不一致，target 在这里选择“状态” |
+| D | “发布” | 属于被拒绝分支，不再使用 |
+
+这轮正式提交的是“服务、健康、状态”。C 被拒绝后，D 已经建立在 C 这个候选之上，不能越过分歧点继续提交。下一轮从真正确认过的上下文“发布前，先确认服务健康状态”继续。若某一轮所有候选都通过，常见线性算法还会由 target 给出一个额外的 bonus token；是否有这个 token、怎样统计接受长度，要看具体算法和指标定义。
+
+target 能在一次核验中计算多个候选位置，是因为候选序列已经给出，模型可以在同一次前向计算中检查这些位置。被接受的仍必须是从前往后连续吻合的那一段；一次并行核验不代表可以跨过中间的错误 token。
 
 ## 61.5 Greedy 与随机采样的正确性
 
-Greedy 路径可以按 target 在各验证位置的选择判断候选是否匹配。随机采样还要遵循相应 speculative sampling 的接受/拒绝规则；若拒绝时直接改用任意 token 或 target argmax，通常会改变目标分布。
+Greedy 解码每一步都取 target 当前最偏好的 token。若候选 token 与 target 的 greedy 选择一致，就可以接受；一旦不一致，就用 target 在该位置的选择继续。两边使用相同的模型、处理规则和并列选择约定时，目标是让开启 MTP 前后的 greedy token 序列一致。
 
-报告中应说明实现保持的是 greedy 输出、target sampling 分布，还是采用有偏的近似策略。只看到最终文本“看起来一致”或 acceptance 较高，不能代替分布语义说明。
+随机采样不能简单地把候选当成答案。这里的概率指同一套温度、top-p 等采样处理之后，draft 分布 $q$ 和 target 分布 $p$ 对 token 的概率。设 draft 在某位置提出 token A 的概率是 $q(A)=0.8$，target 给它的概率是 $p(A)=0.4$。标准 speculative sampling 不会每次都接受 A，而是按下式接受：
+
+$$
+a(A)=\min\left(1,\frac{p(A)}{q(A)}\right)=0.5
+$$
+
+这表示：在 draft 提出 A 的情况下，有一半概率接受它；拒绝时，再从按 target 与 draft 概率差修正后的分布中抽取 token。用只有 A、B 两个选项的教学例子，若 $q=(0.8,0.2)$、$p=(0.4,0.6)$，draft 提出 A 时一半接受、一半改为 B；提出 B 时接受。最终输出 A 的概率仍是 0.4，B 的概率仍是 0.6。
+
+一般地，拒绝后从下面这个分布抽取替代 token，再做归一化：
+
+$$
+r(y) \propto \max\left(p(y)-q(y),0\right)
+$$
+
+这类校正是“随机输出仍符合 target 分布”的关键，不能把拒绝后的 token 随便换成 target 的 argmax。上面的数值是教学设定；一般算法和校正规则见[推测解码原始论文](https://proceedings.mlr.press/v202/leviathan23a.html)。工程面试时要说清自己讨论的是 greedy 相等性、target 随机分布保持，还是某种明确标出的近似策略。
 
 ## 61.6 KV、grammar、stream 和 usage 的提交边界
 
-候选和正式输出要有不同的状态所有者。只有 committed prefix 可以推进正式 KV、grammar/parser 状态、usage、finish reason 和用户可见 stream。工具调用在候选阶段只是 proposal；target 验证、结构化解析和宿主权限检查完成后，executor 才能执行外部动作。
+候选计算期间，系统同时维护两种状态：已经确认、可以对外继续使用的正式状态；以及尝试候选时产生、可能需要撤销的临时状态。grammar/parser 是结构化输出的语法与解析状态，例如正在生成 JSON 时当前还缺少哪个括号或字段。
 
-取消或 worker 故障发生在候选计算期间时，应从最近的 committed state 恢复或安全结束。实现可以用 page cursor、引用计数或 copy-on-write 管理临时状态，但必须能够区分 accepted 与 rejected 分支。
+| 对象 | 正式状态 | 候选阶段 |
+| --- | --- | --- |
+| Token 序列 | 已确认并准备输出的前缀 | 尚未确认的候选，不应提前发给客户端 |
+| KV cache | 与已确认前缀对应的缓存 | 候选位置的临时 KV，需要能在拒绝后回收或回滚 |
+| Grammar/parser | 已提交 token 对应的解析位置 | 试走候选时的临时位置，拒绝后回到确认前缀 |
+| Stream、usage、finish reason | 按已提交输出更新 | 不能把草拟 token 当成已输出内容或提前报告完成 |
+| 工具动作 | 通过验证、解析和权限检查后的动作 | 工具调用候选只是草稿，不能在确认前触发外部副作用 |
+
+实现可以用写时复制（copy-on-write）、引用计数或页游标管理临时 KV，不要求所有引擎使用同一种内部结构；需要守住的是对外提交边界。客户端取消时，释放候选资源并停止后续工作。若未经核验的 token 已发给客户端，或未确认的工具调用已经执行，后续回滚就无法恢复原来的外部状态。
 
 ## 61.7 接受长度与成本估算
 
-令 $A$ 表示一轮中被接受的 draft token 数。对于常见线性验证路径，一轮还可能由 target 产生一个后续 token，因此平均推进量可近似为 $\mathbb{E}[A]+1$；不同算法对 bonus token 和接受长度的计数可能不同，报告必须写清定义。
+接受长度回答的是“一次 target 核验平均确认了几个候选 token”，不是“系统快了几倍”。先用一个小例子算清它：候选窗口上限设为 3，四轮分别接受 2、0、1、3 个候选 token。常见线性验证路径每轮还会提交一个 target token，因此四轮总共提交：
 
-若每轮候选、target 验证、调度与临时状态成本分别为 $C_{\mathrm{draft}}$、$C_{\mathrm{verify}}$、$C_{\mathrm{sched}}$、$C_{\mathrm{state}}$，可以用下式检查单位：
+$$
+(2+1)+(0+1)+(1+1)+(3+1)=10
+$$
 
-```math
-C_{\mathrm{per\ token}}\approx
-\frac{C_{\mathrm{draft}}+C_{\mathrm{verify}}+C_{\mathrm{sched}}+C_{\mathrm{state}}}
-{\mathbb{E}[A]+1}.
-```
+平均每次核验推进 $10/4=2.5$ 个 token。这个 2.5 是教学演算，不是实测值；实际报告必须说明接受长度是否包含 bonus token、分母是核验轮数还是候选数，以及遇到结束符 EOS 或长度上限时怎样统计。vLLM 当前文档的 mean acceptance length 口径包含每轮的一个 bonus token，并把草稿接受比例单独统计；字段会随版本变化，需绑定引擎版本。[vLLM 接受度指标说明](https://docs.vllm.ai/en/latest/features/speculative_decoding/acceptance_metrics/)给出了当前字段定义。
 
-这是成本分解，不是 speedup 保证。验证能否并行化、上下文长度、batch、临时显存和回退都会改变结果。
+要判断是否省时，还得把候选生成、target 核验、调度、临时显存和排队一起看。草稿算得很慢时，即使接受率高也可能不划算；草稿很便宜时，接受率不高也可能降低某些请求的等待时间。最终看目标工作负载的 TPOT/ITL 和端到端时延，而不是只看候选数量。
 
 ## 61.8 Scheduler 与候选窗口
 
-候选窗口越大，潜在推进量越高，临时 KV、验证工作区和调度成本也可能增加。scheduler 可以根据接受长度、队列等待、请求优先级和内存余量调整窗口或关闭候选路径；不要只按最近一次 acceptance 放大窗口，以免短期抖动造成资源振荡。
+候选窗口是每轮最多尝试多少个未来 token。窗口加大，可能让一轮通过更多 token；同时，后面的候选更可能在较早位置发生分歧，草稿计算、核验工作区和临时 KV 也会增加。对一些模型，增加配置窗口还意味着再执行额外的 MTP 前向步骤，因此“模型里有几层 MTP”与“每轮配置几个候选”不一定是同一个数字。
 
-grammar 约束或长 prefill 可能改变候选的有效长度和验证成本。高压时优先保证已运行请求的服务目标，候选预算应受 engine 的 token、sequence 和 KV 预算约束。
+scheduler 不能只根据最近一轮接受率不断放大窗口。需要同时观察队列等待、请求优先级、KV 余量、批次并发，以及后续候选位置还贡献了多少接受 token。vLLM 当前文档建议从较小候选深度开始；vLLM 工程团队的公开测量也显示，达到较好吞吐的窗口会随模型和任务变化，调大后可能收益趋平或回退。[该工程测量](https://vllm.ai/blog/2026-08-23-speculative-decoding-amd-gpus)只适用于文章说明的模型、工作负载和 AMD/ROCm 环境，适合借鉴调参流程，不适合把其中的速度数字搬到其他环境。
+
+如果服务的主要问题是排队或 prefill，而不是 decode 阶段逐 token 等待，MTP 可能不是优先优化项。vLLM 的 speculative decoding 指南把中低 QPS、受显存带宽限制的 decode 工作负载列作可重点评估的场景，但真实收益仍须在目标流量下测量。[vLLM 使用指南](https://docs.vllm.ai/en/stable/features/speculative_decoding/)中的选型提示也明确依赖模型、流量、硬件和采样设置。
 
 ## 61.9 与模型、tokenizer 和模板的兼容
 
-候选头需要与 base checkpoint 的 hidden 维度、层布局、position 语义、dtype/quantization 和并行配置匹配。tokenizer、特殊 token 与 chat template 也必须一致，否则候选 token id 可能对应不同语义。
+部署前逐项确认：
 
-manifest 至少记录 base model 与 MTP artifact revision、tokenizer/template revision、候选窗口、dtype、engine 版本和支持的 sampling/grammar 路径。文件能够加载只说明部分结构可读，不等于候选语义已验证。
+1. **Checkpoint 确实带有所需预测头或匹配的 MTP artifact。** 普通 base checkpoint 与 MTP 版本不一定可互换。
+2. **安装的推理引擎和 release 支持这一模型家族及 MTP 路径。** 文档中某个模型的配置不能推导所有模型都能加载。
+3. **目标模型和候选模块使用匹配的 tokenizer、特殊 token、chat template 与 revision。** token ID 不一致时，同一个编号可能代表不同文本或控制符。
+4. **引擎支持该模型所需的 hidden state、position、dtype/量化与并行布局。** 文件能打开，只能证明部分参数可读，不证明两条计算路径语义一致。
+5. **启用后确认实际路径工作。** 检查启动日志和请求级统计；比较关闭候选与开启候选的输出、接受情况和资源占用。
+
+下面是 vLLM 当前文档中的 native MTP 配置形状示意。只有文档支持的模型家族才适用，版本更新后要重新核对参数：
+
+~~~bash
+vllm serve XiaomiMiMo/MiMo-7B-Base \
+  --speculative-config '{"method":"mtp","num_speculative_tokens":1}'
+~~~
+
+这里的 1 是当前文档示例里的保守起点，不是通用最优值，也不是本地运行记录。Gemma 4 等路径可能需要单独匹配的 assistant checkpoint；具体配置看对应 release 的[MTP 使用说明](https://docs.vllm.ai/en/latest/features/speculative_decoding/mtp/)。
 
 ## 61.10 Benchmark 应报告什么
 
-在 target-only baseline 与 MTP 路径之间固定模型、模板、sampling、硬件、并发和请求分布。至少报告接受长度直方图、target calls、candidate/verify 时间、TTFT、TPOT/ITL 的定义、p50/p95/p99、峰值显存、fallback 比例和输出正确性。
+先用同一个 target-only 服务做基线，再启用 MTP。固定模型 checkpoint、tokenizer/template、采样参数、硬件、引擎版本和压测请求；按实际流量把普通聊天、代码、JSON/结构化输出、长上下文等请求分桶。一次只改候选窗口等少数变量，避免结果变化后找不到原因。
 
-按普通文本、代码、JSON、工具调用和长上下文分桶。平均接受长度可能掩盖某个关键请求类零接受或 p99 变差；单独减少 target calls 也不能证明每个成功任务的成本下降。
+| 需要记录 | 为什么要看 |
+| --- | --- |
+| 每轮接受数量直方图和逐位置接受情况 | 判断窗口后段是否仍有贡献；平均值可能掩盖某类请求几乎不接受 |
+| 草稿 token 数、已接受 token 数、target 核验轮数 | 说明引擎究竟减少了哪些工作；接受率分母必须写清 |
+| draft 时间、verify 时间、峰值显存 | 定位候选路径带来的计算与内存成本 |
+| TTFT（请求到首 token 的时间）、TPOT/ITL（每 token 耗时或相邻 token 间隔）、端到端时延与输出 tokens/s | 从用户等待和服务吞吐判断收益；说明 TPOT 与 ITL 的统计定义 |
+| p50、p95、p99、fallback 比例及错误率 | 防止只看均值而忽略尾延迟、兼容问题和退化请求 |
+| 输出正确性 | greedy 路径可检查与 target-only 是否逐 token 一致；随机采样应按所用校正规则评估，不能只凭一条文本相同判断 |
+
+高接受率本身不够，target calls 变少也不够。只有在目标负载下，用户体验或服务吞吐的目标指标有改善，且显存、错误率和尾延迟仍可接受，才有理由保留该配置。若使用 vLLM per-request 接受度字段，要固定 release；官方文档把该字段标为 experimental，且字段定义会变化。[vLLM 接受度指标文档](https://docs.vllm.ai/en/latest/features/speculative_decoding/acceptance_metrics/)说明了均值、草稿接受比例和直方图之间的区别。
 
 ## 61.11 失败处理与回退
 
-需要覆盖候选全部被拒绝、target 超时、临时 KV 不足、grammar 不兼容、客户端取消和 artifact 不匹配。回退动作发生在提交或回滚边界：保留已提交 token，释放临时状态，后续请求走 target-only，并在 trace 中记录原因。
+候选不一致是算法预期会遇到的正常情况，不应把每次拒绝都记为系统错误。即使本轮一个候选也没有接受，标准推测采样仍能由 target 在分歧位置产生后续 token；只是这一轮的推进量较少。
 
-若 rejected token 已被发给客户端，协议无法撤回；若未确认的 tool proposal 已执行，回退就可能造成外部副作用。因此 stream 和 executor 都只能消费已确认状态。
+需要区分算法拒绝与工程故障：
+
+| 情况 | 处理思路 |
+| --- | --- |
+| 第一个候选就不一致 | 按 target 的规则提交修正 token，记录接受统计，继续下一轮 |
+| MTP checkpoint 或配置不兼容 | 在启动阶段报告明确错误；切回已知可用的 target-only 配置，不静默假装 MTP 已启用 |
+| 临时 KV 不足或核验超时 | 丢弃未提交状态；若服务策略允许，从最近正式前缀切到 target-only 或结束请求 |
+| grammar/parser 不支持该候选路径 | 对这类请求禁用 MTP 或走已验证的兼容路径，不能提交解析状态不一致的候选 |
+| 客户端取消或 worker 故障 | 停止候选工作、回收临时资源；只保留已经正式提交的结果 |
+| draft token 已被送入 stream 或触发工具 | 这是提交边界缺陷；已发送事件和外部副作用不能靠 cache 回滚撤销 |
+
+trace 至少应能区分候选全拒绝、兼容性问题、资源不足、超时和客户端取消。这样面试时讨论的就不只是“有 fallback”，而是系统在何处保留正式状态、何时释放候选状态，以及客户端能否看到错误分支。
 
 ## 61.12 面试回答与练习
 
-回答“MTP 是什么”时，先区分未来 token 的训练目标与服务端候选路径；再沿 propose、target verify、接受/拒绝、提交 KV/stream 和回退解释；最后说明接受长度、额外计算、显存和 workload 如何共同决定收益。
+面试官问“MTP 是什么，怎样判断它有用”时，可以沿一条实际请求回答：普通 decode 每轮等 target 产出一个 token；MTP 让 checkpoint 中的预测模块先提出几个候选；target 核验并只提交最长连续通过的前缀，拒绝位置由目标采样规则继续；KV、grammar、stream 和 usage 都要跟随正式提交更新。然后补充：训练目标和 serving 候选器不是一回事，随机采样要使用相应校正，模型和引擎版本必须匹配。收益要用 target-only 对照，在代表性请求上比较接受直方图、TPOT/ITL、端到端时延、吞吐和显存，不能只报 acceptance rate。
 
-练习：给定 $K=4$ 和接受长度分布，估算平均 target 推进量，并列出成本公式漏掉的部分；设计中间位置拒绝时的 KV、grammar、usage 和 stream 回放；比较代码、JSON 与开放写作的候选统计。
+追问“接受率很高，为什么 TPOT 还是没变好？”时，先看候选生成与核验各花多少时间，再看后续候选是否贡献有效接受、并发和排队是否改变、是否增加了显存压力；最后确认指标是请求级还是聚合级、TPOT/ITL 的口径是否一致。若候选计算的成本抵消了减少的 target 等待，或者服务瓶颈根本不在 decode，这个优化就可能不值得。
+
+练习：
+
+1. 给定候选窗口 3，四轮分别接受 2、0、1、3 个候选 token，按“含 bonus token”的口径算平均每轮输出数；再列出哪些端到端成本没有进入这项均值。
+2. 把 61.4 的候选序列改成“第一个 token 就被拒绝”，画出正式 KV、临时 KV 和客户端 stream 各自应保留什么。
+3. 为普通聊天、代码、JSON 请求各设计一组 target-only 与 MTP 对照压测，写出要固定的条件和决定是否上线的指标。
 
 ## 61.13 本章小结
 
-MTP 为未来 token 提供预测信号，serving runtime 仍需由 target 验证候选并只提交确认前缀。训练目标、模型 artifact、采样正确性、状态事务和端到端性能是相关但不同的证据层；任何收益都要在固定版本和目标 workload 上测量。
+MTP 可以表示未来 token 的训练目标，也可以表示 serving 中的候选来源；具体头结构与运行路径由模型 artifact 和推理引擎决定。推测解码的关键动作是先提候选、再由 target 核验、只提交确认前缀。greedy 与随机采样需要各自正确的验证规则，KV、解析器、usage 和 stream 也必须遵守同一提交边界。接受长度帮助解释机制，端到端 benchmark 才能回答它是否值得部署。

@@ -1,954 +1,451 @@
 # 第 51 章 实现 preemption、recompute 和 swap
 
-上一章我们在 paged KV cache 之上实现了 prefix cache。
+KV cache block 是有限资源。一个请求的 prompt 越长、生成越久，它占用的 KV blocks 通常也越多。在线服务中，scheduler 可能正在处理一批请求，又遇到新的长 prompt 或已有请求需要扩展 block；这时池里没有足够的空闲块。
 
-prefix cache 带来的收益很直接：复用已经算过的前缀 KV，降低重复 prefill 成本，改善 TTFT。
+系统可以排队或拒绝新请求，也可以暂时让出一个正在运行请求的 KV 空间，稍后再恢复它。第三种做法叫 preemption。本章用一组具体请求把“谁被暂停、哪些 block 真正腾出来、请求如何接着生成”走一遍，再比较两种恢复方式：recompute 和 swap。
 
-但它也带来了一个更现实的问题：
-
-```text
-KV blocks 更容易不够用。
-```
-
-即使不开 prefix cache，只要在线流量里存在长 prompt、长输出、高并发和突发请求，paged KV cache 也会遇到资源紧张。
-
-这时 scheduler 不能只有两个选择：
-
-```text
-要么接请求，要么 OOM。
-```
-
-它需要第三种能力：
-
-```text
-在 KV 空间不足时，临时让出一部分 running 请求占用的资源，等资源恢复后再继续执行。
-```
-
-这就是本章要实现的 preemption。
+最小实现重点是状态和所有权。若状态不清楚，最常见的结果不是“慢一点”，而是请求丢 token、attention 读错 block、同一物理 block 被重复释放，或 swap 失败后再也无法恢复。
 
 ## 51.0 本讲范围与资料
 
-本章聚焦教学版 paged KV cache 在 KV block 压力下的 preemption、recompute 和 swap 状态机。
+本章在教学版 paged KV cache 与 prefix cache 之上，处理 KV block 不足时的请求暂停和恢复。核心流程是：
 
-公开资料校准主要参考三类口径：
+KV 不足 → 先看能否调整本轮调度或淘汰无活动引用的 cache block → 仍不足时选择请求 preempt → 保存逻辑生成状态并释放 GPU KV，或把 KV 搬到 CPU → 资源允许时恢复请求 → 观测延迟与资源变化。
 
-1. vLLM optimization 文档对 KV cache 空间不足、preemption、recompute / swap 策略、`max_num_seqs`、`max_num_batched_tokens` 和 KV cache usage 的公开说明。
-2. vLLM / PagedAttention 论文对 block-based KV cache 和动态 serving request 的资源压力背景。
-3. 本书第 49、50 章对 paged KV cache、prefix cache、cached-free block、ref count 和 eviction 的教学抽象。
+这里的 recompute 与 swap 是两种不同的恢复策略，不是两个可以随手互换的函数。本章给出 recompute 的最小实现步骤和 swap 的状态、映射及失败边界；不实现高性能异步拷贝、pinned memory 管理、多 GPU rank 同步、远端 KV、生产优先级队列或完整容量控制系统。
 
-本章不实现真实异步 CPU/GPU KV copy、pinned memory、PCIe/NVLink 带宽模型、多 GPU / TP rank 一致 swap、KV connector、远程 KV cache、生产级优先级队列或完整 vLLM preemption policy。我们只验证一个最小闭环：
-
-```text
-KV budget 不足 -> 先 cache eviction -> 再 preempt running request -> recompute 或 swap 恢复 -> 记录指标
-```
-
-```text
-preemption 和 cache eviction、abort、backpressure 是否区分清楚；
-资源紧张时是否先淘汰 cached-free blocks，再 preempt active request；
-recompute preemption 是否保留 prompt tokens 和 output tokens；
-恢复时是否用 prompt + output 重建 KV；
-swap out / swap in 是否保持逻辑 block 顺序；
-swap in 失败时 CPU KV 是否保留；
-preemption 指标是否能解释尾延迟风险。
-```
+实现差异要按版本核对。当前 vLLM 文档将 V1 的默认 preemption mode 说明为 RECOMPUTE，并指出频繁 preemption 会损害端到端延迟；vLLM 当前设计记录也说明旧的 CPU swap-space preemption 已不属于 V1 的常规路径。本章仍保留 swap 的教学状态机，用于理解显存与主机内存搬移这类设计，不把它写成当前 vLLM V1 的默认能力。[vLLM Optimization and Tuning](https://docs.vllm.ai/en/latest/configuration/optimization/)；[vLLM V1 metrics 设计说明](https://github.com/vllm-project/vllm/blob/main/docs/design/metrics.md)
 
 ## 51.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该可以：
 
-1. preemption 在推理框架里解决什么问题。
-2. preemption、eviction、abort、backpressure 的区别。
-3. recompute 和 swap 两种策略的核心差异。
-4. 为什么 vLLM-like engine 通常更偏向 recompute。
-5. scheduler 在什么时机触发 preemption。
-6. 被 preempt 的 request 状态如何保存。
-7. recompute 恢复时如何重新分配 KV blocks。
-8. swap 恢复时如何从 CPU KV 拷回 GPU。
-9. preemption 会怎样影响 TTFT、TPOT、吞吐和显存。
-10. 如何用日志、指标和压测判断 preemption 是否过于频繁。
-
-面试中要先说结论：
-
-```text
-preemption 是鲁棒性机制，不是性能优化手段。
-```
-
-它的目标是避免系统在 KV cache 压力下直接 OOM，同时让服务继续前进。
-
-如果系统频繁 preempt，说明容量、调度参数、请求形态或缓存策略有问题。
+- 用一次调度里的 block 申请失败说明为什么会发生 preemption。
+- 区分淘汰 prefix-cache-only block、暂停活动请求、终止请求和入口限流。
+- 解释 recompute 恢复为什么要带上 prompt 和已生成 output tokens。
+- 解释 swap 为什么需要 CPU block pool、映射表、异步拷贝完成信号和失败回滚。
+- 写出一个不会丢 token、不会重复释放 block 的最小 recompute 状态转换。
+- 选择 victim 时考虑实际释放量、重算代价、优先级和重复暂停风险。
+- 用请求延迟、队列、free blocks、重算 token 数和 swap bytes 判断该机制是否成了常态瓶颈。
 
 ## 51.2 preemption 解决的不是算力问题
 
-LLM serving 里最容易耗尽的资源有两类：
+先看一个 block pool 只有 8 个物理块的教学场景。block size 取 4 个 token。服务里已经有两个请求 A、B，共用一个手册前缀块：
 
-1. GPU compute。
-2. GPU memory，尤其是 KV cache blocks。
+| 物理 block | 当前用途 |
+| --- | --- |
+| P0 | 共同手册前缀；A、B 和 prefix cache 都持有引用 |
+| A0、A1 | 只属于请求 A |
+| B0 | 只属于请求 B |
+| F0、F1、F2、F3 | 空闲 |
 
-preemption 主要解决第二类。
+现在请求 C 到达，需要 5 个新 blocks 来装它的长 prompt。pool 只有 4 个空闲块；如果只尝试分配，申请会失败。问题是当前 KV block 不够，不是 GPU 算力不够。
 
-假设 block pool 里一共有 1000 个 blocks。
+假设我们暂停 A：
 
-当前 running 请求已经占用了 980 个。
+- A0、A1 没有其他请求引用，释放后变成可分配块。
+- P0 仍被 B 使用，也仍由 prefix cache 保留，不能回收。
+- 空闲数从 4 增加到 6，C 可以拿走 5 个。
+- A 的请求本身并没有结束。它的 prompt、已生成 token 和采样状态仍要保存，之后才能继续。
 
-下一轮 scheduler 想做两件事：
-
-1. 给 running 请求继续 decode，可能每个请求都需要追加 KV。
-2. 接纳 waiting 请求做 prefill，可能一次要分配很多 KV blocks。
-
-如果 free blocks 不够，简单实现通常会失败：
-
-```text
-allocate blocks -> failed -> OOM / request failed / engine crash
-```
-
-更合理的实现是：
-
-```text
-allocate blocks -> failed -> preempt some running requests -> free their GPU KV -> retry scheduling
-```
-
-注意这里不是 GPU 算不过来。
-
-而是 GPU KV 空间不够。
+这个例子也说明：暂停一个请求，并不保证它 block table 上每一个 block 都能释放。prefix cache 的共享块可能仍在被其他请求使用；实际腾出多少块要看引用归属和释放后的 pool 状态。
 
 ## 51.3 四个概念不要混
 
-preemption 容易和 eviction、abort、backpressure 混在一起。
+| 机制 | 处理对象 | 发生什么 | 原请求还会继续吗 |
+| --- | --- | --- | --- |
+| cache eviction | 没有活动请求需要的缓存条目 | 取消未来复用资格，释放 cache 持有的引用；block 真正空闲取决于其他引用 | 活动请求不受影响 |
+| preemption | 正在运行的请求 | 暂停它，释放或迁出部分 GPU KV，稍后恢复 | 会继续，除非恢复失败或被取消 |
+| abort | 单条请求 | 结束请求并走终止清理 | 不会继续 |
+| backpressure | 等待中的请求或上游入口 | 排队、限流或拒绝接收新请求 | 取决于入口策略 |
 
-它们解决的问题不同。
+在上一章的教学模型里，cache 自己也持有 block 引用。因而 eviction 要先释放 cache 引用；若还有活动请求引用，block 不能回到 free pool。preemption 则释放被暂停请求的活动引用。当前引擎可以采用不同的数据结构，但这四个动作的含义仍要分清。
 
-| 概念 | 对象 | 结果 | 用户请求是否还继续 |
-|---|---|---|---|
-| preemption | running request | 暂停并释放或迁移 KV | 继续 |
-| eviction | cached block | 淘汰无 active request 的缓存 | 不影响 active 请求 |
-| abort | request | 主动终止请求并释放资源 | 不继续 |
-| backpressure | waiting request / upstream | 限流、排队或拒绝新请求 | 可能继续，也可能拒绝 |
-
-prefix cache 的 eviction 只应该动没有 active request 引用的 cached blocks。
-
-preemption 动的是正在执行的 request。
-
-abort 是直接结束请求。
-
-backpressure 是在入口处减少进入 engine 的压力。
-
-这四个机制可以同时存在，但不能互相替代。
+实际 scheduler 还可以先把本轮 prefill chunk 调小、暂缓接纳 waiting 请求或做 admission control。它们可能让本轮不需要 preempt；是否使用哪种策略取决于服务目标，不是四个术语的同义写法。
 
 ## 51.4 preemption 的两种策略
 
-被 preempt 的 request 要让出 GPU KV。
+请求 A 被暂停后，后面怎样继续？
 
-让出之后，后面怎么恢复？
+**Recompute：丢掉 GPU 上这条请求占用的 KV，保留 token 历史。** 资源够时再把 prompt 和已生成输出当作输入处理，重建 KV，然后继续生成。
 
-常见有两种策略。
+**Swap：先把这条请求需要的 KV 搬到 CPU 内存，释放 GPU block。** 资源够时申请新的 GPU blocks，把 KV 搬回来，再接着生成。
 
-第一种是 recompute。
+| 项目 | Recompute | Swap |
+| --- | --- | --- |
+| 暂停时保留什么 | prompt、已生成 token、采样与请求状态 | GPU KV 的 CPU 副本、映射和请求状态 |
+| 暂停时 GPU block | 释放 | 拷贝完成后释放 |
+| 恢复时主要花费 | 重新计算部分或全部上下文 | 主机与 GPU 间搬运 KV |
+| 额外依赖 | 可用 GPU 计算和 token 历史 | CPU KV 空间、传输带宽、拷贝完成同步与第二套 block 管理 |
+| 主要失败面 | 重算很长、反复重算、上下文状态不全 | 内存不足、拷贝失败、映射错乱、请求提前恢复 |
 
-```text
-preempt request -> 释放它的 GPU KV blocks -> request 回到 waiting
-resume 时重新 prefill prompt + 已生成 tokens，重建 KV
-```
-
-第二种是 swap。
-
-```text
-preempt request -> 把 GPU KV blocks 拷贝到 CPU memory -> 释放 GPU KV blocks
-resume 时把 CPU KV 拷回 GPU，继续 decode
-```
-
-对比：
-
-| 策略 | 释放 GPU KV | 恢复成本 | 额外资源 | 适合场景 |
-|---|---|---|---|---|
-| recompute | 是 | 重新计算 prefill | GPU compute | prompt 不太长、CPU 带宽紧张、实现简单 |
-| swap | 是 | CPU/GPU 拷贝 | CPU memory + PCIe/NVLink 带宽 | 上下文很长、重算很贵、带宽充足 |
-
-教学版建议先实现 recompute。
-
-原因是它的数据结构更简单，bug 更少，也更容易解释 scheduler 和 KV block 生命周期。
+两种策略都不能改变请求的逻辑 token 顺序。差别在于恢复时通过模型计算重建 KV，还是把之前的 KV 从另一个存储位置搬回来。
 
 ## 51.5 为什么通常优先讲 recompute
 
-recompute 的最大优点是：不需要保存整段 KV。
+Recompute 保存的是较容易理解的请求逻辑状态：prompt token IDs、已经确认的 output token IDs、采样设置、停止条件和调度元数据。被暂停时，释放请求持有的 GPU block；恢复时重新计算需要的上下文。
 
-被 preempt 后，只要保存 request 的逻辑状态：
+这会浪费模型计算，但不需要另建 CPU KV allocator，也不需要同步一整套拷贝状态。若 prefix cache 还保留着这条请求的部分完整前缀，恢复时可以先查 cache，只重算未命中的后缀；因此实际重算量可能小于整个 prompt 加 output 的长度，但不能保证命中。[vLLM internals course（v0.32.0 教学路线）](https://mseyfi.github.io/llm-vlm/inference/vllm-internals.html) 展示了请求被暂停后重新命中 prefix cache 的状态轨迹。
 
-1. prompt token ids。
-2. 已生成 token ids。
-3. sampling params。
-4. stop criteria。
-5. request id、arrival time、priority 等调度信息。
-
-恢复时，把完整上下文拼出来：
-
-```text
-context_tokens = prompt_token_ids + output_token_ids
-```
-
-然后重新 prefill 到当前位置。
-
-这会浪费计算，但避免了 CPU KV 存储、异步拷贝、pin memory、带宽竞争和 swap 状态一致性问题。
-
-很多线上场景中，preemption 本来就应该是低频兜底机制。
-
-既然低频，优先选择实现简单、稳定性高的 recompute 是合理的。
+当前 vLLM V1 的官方调优文档将 RECOMPUTE 作为默认 preemption mode，并说明在该架构中重算的开销低于 SWAP。这个结论属于该版本的实现说明，不代表所有模型、硬件、上下文长度和传输链路都必然更适合重算。对一个教学 engine，先做 recompute 更容易得到正确的生命周期，再决定是否值得加 swap。[vLLM Optimization and Tuning](https://docs.vllm.ai/en/latest/configuration/optimization/)
 
 ## 51.6 swap 为什么更复杂
 
-swap 看起来更节省计算。
+Swap 看起来只是在 GPU 和 CPU 之间搬 tensor，真正需要管理的却是一组状态：
 
-但工程复杂度明显更高。
+- CPU 是否有足够空间容纳这条请求所有待保留 KV。
+- 每个逻辑 block 对应哪个 GPU block、哪个 CPU block。
+- copy 仍在进行时，scheduler 是否会误把请求选回来。
+- GPU block 什么时候才可以安全重用。
+- swap-in 申请 GPU block 失败时，CPU 副本和 request state 怎样保留。
+- 多层 K/V 中途只完成一部分传输时，怎样确认整条请求的副本有效。
+- prefix cache 或其他请求也引用了同一物理 block 时，能否直接移动它。
 
-你需要考虑：
+所以不能先释放 GPU blocks，再盼着 CPU copy 成功。也不能在 swap-in 失败后先清空 CPU block table。状态顺序和失败回滚是机制的一部分，不是性能优化完成后再补的细节。
 
-1. CPU KV buffer 如何分配。
-2. GPU block 到 CPU block 的映射如何维护。
-3. swap out 和 swap in 是否异步。
-4. 拷贝时 request 是否还能被 scheduler 选中。
-5. CPU 内存不够怎么办。
-6. PCIe/NVLink 带宽被 KV 拷贝打满怎么办。
-7. swap in 失败后 request 状态如何回滚。
-8. block table 里的物理 block id 何时更新。
-9. prefix cache block 是否允许 swap。
-10. 多 GPU / TP 场景下每个 rank 的 KV 是否一致迁移。
-
-所以 swap 不是“把 tensor `.cpu()` 一下”这么简单。
-
-它是一套内存层级管理机制。
-
-教学版可以先把 swap 作为接口和状态机讲清楚，不急着实现高性能异步拷贝。
+本章的教学 swap 路径假设请求拥有待迁移的私有 blocks。若 block 被 prefix cache 或别的请求共享，要先决定是保留共享块、复制引用、解除共享还是让恢复路径重新 lookup/recompute；不能按 request table 长度盲目搬迁和释放。
 
 ## 51.7 request 状态机
 
-第 48 章的 continuous batching 已经有 waiting 和 running。
+在普通的 WAITING、RUNNING、FINISHED 之外，至少要能表示“逻辑请求还活着，但 GPU KV 已经释放”：
 
-加入 preemption 后，建议显式增加 preempted 状态。
+| 当前状态 | 触发动作 | 下一状态 | block 与 token 状态 |
+| --- | --- | --- | --- |
+| RUNNING | 选择 recompute preemption | PREEMPTED_RECOMPUTE | GPU block 引用已释放；token 历史保留 |
+| PREEMPTED_RECOMPUTE | 重新进入等待队列 | WAITING | 尚未重新分配 GPU blocks |
+| WAITING | scheduler 再次选中 | RUNNING_PREFILL | 可 lookup cache 并为 miss 部分分配 blocks |
+| RUNNING | 开始 swap-out | SWAPPING_OUT | GPU KV 仍不可回收；CPU copy 未确认 |
+| SWAPPING_OUT | copy 全部成功、提交映射 | SWAPPED | CPU table 有效，GPU 请求引用已释放 |
+| SWAPPED | 资源允许，开始搬回 | SWAPPING_IN | CPU 副本仍保留，GPU 目标块已预留 |
+| SWAPPING_IN | copy 完成并提交 GPU table | RUNNING | GPU table 有效，CPU 副本可释放 |
+| 任一非终态 | 用户取消或不可恢复错误 | ABORTED | 依状态清理 CPU/GPU block 引用与拷贝任务 |
 
-```text
-WAITING -> RUNNING -> FINISHED
-               |
-               v
-          PREEMPTED
-               |
-               v
-            WAITING
-```
-
-如果实现 swap，可以再细分：
-
-```text
-RUNNING -> SWAPPING_OUT -> SWAPPED -> SWAPPING_IN -> RUNNING
-```
-
-教学版 recompute 可以简单一点：
-
-```python
-class RequestStatus:
-    WAITING = "waiting"
-    RUNNING = "running"
-    PREEMPTED = "preempted"
-    FINISHED = "finished"
-    ABORTED = "aborted"
-```
-
-request 里需要增加几个字段：
-
-```python
-class RequestState:
-    def __init__(self, request_id, prompt_token_ids):
-        self.request_id = request_id
-        self.prompt_token_ids = prompt_token_ids
-        self.output_token_ids = []
-        self.block_table = []
-        self.num_computed_tokens = 0
-        self.status = RequestStatus.WAITING
-        self.preempted_count = 0
-        self.last_preempted_at = None
-```
-
-关键点是：
-
-```text
-preemption 释放的是 GPU KV，不应该丢失 request 的逻辑 token 序列。
-```
+任何异步状态都不能让同一请求同时被普通 prefill/decode scheduler 选中。状态转移要在一个明确的调度边界提交；异步拷贝期间要由状态和完成事件保护资源。
 
 ## 51.8 recompute preemption 的最小实现
 
-recompute 版本的 preempt 操作很短。
+最小实现先说清楚触发时的三个不变量：
 
-伪代码：
+1. 先停止给 victim 安排新的模型工作；如果 GPU step 仍可能写它的 KV，要等 step 完成或使用 runtime 的安全延迟释放机制。
+2. 只释放 victim 自己持有的活动引用；不能直接把它引用的共享 prefix block 从 pool 擦掉。
+3. 清空 GPU block table 和已计算进度，但保留恢复所需的 token 历史与请求配置。
 
-```python
-def preempt_by_recompute(request, block_manager):
-    block_manager.free_request_blocks(request)
+用下面这段教学代码表达状态更新。它假设 scheduler 已经确认当前设备 step 不再写这些 blocks，且 BlockManager 的 release 操作会正确处理共享引用和 cache 引用。
 
-    request.block_table = []
-    request.num_computed_tokens = 0
-    request.status = RequestStatus.PREEMPTED
-    request.preempted_count += 1
-```
+~~~python
+def preempt_by_recompute(req, block_manager):
+    req.status = "PREEMPTING"
+    block_manager.release_request_refs(req.block_table)
 
-如果这个 request 命中过 prefix cache，释放时要注意 ref count。
+    req.block_table = []
+    req.num_computed_tokens = 0
+    req.status = "PREEMPTED_RECOMPUTE"
+    req.preempted_count += 1
+~~~
 
-```python
-def free_request_blocks(request):
-    for block_id in request.block_table:
-        block = self.blocks[block_id]
-        block.active_refs -= 1
+请求对象还要保留：
 
-        if block.active_refs == 0 and not block.cached:
-            self.free_blocks.append(block_id)
+- prompt_token_ids 与已确认的 output_token_ids。
+- sampling params、停止条件和随机数状态；若服务承诺可复现，随机状态也要随请求恢复。
+- request_id、到达时间、优先级、deadline、已暂停次数。
+- 取消状态与流式输出的累计进度。
 
-    request.block_table = []
-```
-
-cached block 不应该因为 request 被 preempt 就直接回到 free list。
-
-它只释放 active ref。
-
-如果还有 cache ref，它仍然留在 prefix cache 中。
+清理异常和用户取消也要进入同一套幂等释放逻辑。若同一个终止回调可能执行两次，第二次不能把 ref count 再减一遍。
 
 ## 51.9 recompute 恢复流程
 
-被 preempt 的 request 不应该回到队尾当成全新请求，也不应该立刻无条件插队。
+恢复不是把旧 request object 直接设回 RUNNING 就结束。Scheduler 再次选择它时，要确认 GPU 容量足够，然后重新建 block table 和已计算进度。
 
-一种简单做法是把它放回 waiting queue，但保留优先级信息。
+恢复可以按以下顺序做：
 
-恢复时：
+1. 取出完整的逻辑 token 历史：prompt token IDs 加上已经生成并确认的 output token IDs。
+2. 用这份完整历史查询 prefix cache；若 cache 中还保留匹配的完整前缀，就引用这些 blocks。
+3. 为未命中的部分分配 blocks，并从第一个未命中 position 开始 prefill。
+4. prefill 未完成前，保持请求在运行中的 prefill 状态，不采样下一个 token。
+5. 处理完已有历史后，才回到 decode 并生成新的 output token。
 
-```python
-def resume_recompute(request):
-    request.status = RequestStatus.WAITING
-    request.block_table = []
-    request.num_computed_tokens = 0
-```
-
-scheduler 下次选中它时，按照普通 prefill 处理。
-
-但 prefill 的输入不只是 prompt。
-
-它应该是：
-
-```python
-context_tokens = request.prompt_token_ids + request.output_token_ids
-```
-
-也就是说，已经生成过的 tokens 也要参与 recompute。
-
-否则恢复后的 KV 只覆盖 prompt，不包含已生成输出的历史上下文。
-
-这是 recompute 最常见的 bug。
+恢复队列如何排序是 scheduler 策略：可以靠近原等待顺序、保留优先级，也可以限制连续被暂停的请求再次被选中。不能默认永远排队尾，也不能让它无条件插队。需要结合等待时间、业务优先级和饥饿风险设计。
 
 ## 51.10 为什么 output tokens 也要重算
 
-假设一个请求：
+假设请求 A 的 prompt 是 P0、P1、P2，已经向用户输出 Y0、Y1、Y2。它下一步准备生成 Y3 时被暂停。
 
-```text
+暂停前的完整模型上下文是：
+
 prompt: P0 P1 P2
-already generated: Y0 Y1 Y2
-```
 
-preempt 发生在准备生成 Y3 之前。
+已生成输出: Y0 Y1 Y2
 
-此时 KV cache 里保存的是：
+这些输出 token 会继续成为模型后续生成的上下文。若恢复时只计算 P0、P1、P2，然后直接让模型继续生成，模型的 KV 里就没有 Y0、Y1、Y2。即便客户端已经看到了这几个 token，引擎也不能假设它们会自动存在于模型状态中。
 
-```text
-P0 P1 P2 Y0 Y1 Y2
-```
-
-如果恢复时只 prefill prompt：
-
-```text
-P0 P1 P2
-```
-
-然后直接 decode Y3，模型看不到 Y0/Y1/Y2 的 KV。
-
-结果会错。
-
-所以 recompute 的上下文必须包含 prompt 和已经生成的输出。
-
-```text
-recompute context = prompt + generated outputs
-```
-
-这也是为什么 preemption 不是免费的。
-
-请求已经生成得越长，recompute 成本越高。
+因此 recompute 的逻辑输入是 prompt 加已生成输出。若 prefix cache 恰好保留其中一段，可以从 cache 接上；否则就重新计算这段历史。这里重放的是已经确定的 token IDs，不是让模型重新采样之前的答案。
 
 ## 51.11 scheduler 什么时候触发 preemption
 
-最小实现里有两个触发点。
+常见的触发点有两个：
 
-第一个触发点：接纳 waiting 请求前，发现 KV blocks 不够。
+- **接纳 waiting 请求时**：scheduler 计算新请求或本轮 prefill chunk 需要多少 KV blocks，当前可用容量不够。
+- **运行中请求增长时**：decode 要追加一个新 block，但没有足够的可分配 blocks。
 
-```python
-if not block_manager.can_allocate(num_required_blocks):
-    victim = select_victim(running_requests)
-    preempt_by_recompute(victim, block_manager)
-```
+Scheduler 不应假设“一个请求的 block table 有几个块，释放它就能得到几个块”。共享 block、cache hold、正在执行的 GPU step 都会影响实际可释放量。安全流程是：申请失败后重新看资源状态，执行适当的 cache eviction 或 preemption，再按真实 free-block 数重试。
 
-第二个触发点：running 请求 decode 追加 block 时，发现没有 free block。
-
-```python
-if request_needs_new_block(req) and not block_manager.has_free_block():
-    victim = select_victim(running_requests)
-    preempt_by_recompute(victim, block_manager)
-```
-
-更实际的 scheduler 会在每轮调度前做预算：
-
-```text
-required_blocks = blocks needed by selected prefill chunks + blocks needed by decode growth
-```
-
-如果预算不够，再决定是否：
-
-1. 减少本轮 prefill chunk。
-2. 暂缓接纳 waiting 请求。
-3. 淘汰 prefix cache blocks。
-4. preempt running requests。
-5. 触发 backpressure。
-
-preemption 应该排在比较靠后的位置。
-
-因为它会伤害延迟。
+此外，可能先调小本轮 prefill chunk、暂缓接纳新请求或让入口 backpressure。是否这样做取决于调度器的 token budget、SLO 和当前队列。对具体引擎讨论触发顺序时，应固定版本；vLLM 文档里的行为是某个 engine 实现，不是所有 serving engine 的规定。
 
 ## 51.12 victim 选择策略
 
-victim 就是被 preempt 的请求。
+教学版可以用“最后加入 running 集合的请求先被选中”作为简单基线。它容易实现，也与 vLLM 某些默认调度路径的 LIFO victim 选择说明相呼应；priority policy 或其他 runtime 可以使用不同策略。[vLLM internals course（v0.32.0）](https://mseyfi.github.io/llm-vlm/inference/vllm-internals.html)不要把基线写成总是公平、总是最省时间的选择。
 
-最简单策略是选最后进入 running 的请求。
+选择 victim 时至少检查这些因素：
 
-```python
-def select_victim(running_requests):
-    return running_requests[-1]
-```
+| 因素 | 要回答的问题 |
+| --- | --- |
+| 可释放 blocks | 暂停后真正能回到 pool 的块有多少？ |
+| 重算成本 | prompt 加已生成输出有多长？prefix cache 可能命中多少？ |
+| 服务优先级 | 是否有高优先级、deadline 或低延迟请求不能轻易暂停？ |
+| 暂停历史 | 是否已经反复牺牲同一请求？ |
+| 剩余工作量 | 请求是否即将结束，暂停后能否释放足够资源？ |
+| 等待公平性 | 老请求是否因为新请求持续到达而饥饿？ |
 
-但真实系统里要更谨慎。
-
-常见策略包括：
-
-1. 优先 preempt 已经 preempt 次数少的请求。
-2. 优先 preempt 低优先级请求。
-3. 优先 preempt recompute 成本低的请求。
-4. 避免 preempt 已经接近完成的请求。
-5. 避免反复 preempt 同一个请求。
-6. 避免 preempt latency-sensitive 请求。
-
-一个教学版评分函数可以这样写：
-
-```python
-def victim_score(req):
-    context_len = len(req.prompt_token_ids) + len(req.output_token_ids)
-    return (
-        req.priority * 1000000
-        + req.preempted_count * 10000
-        + context_len
-    )
-
-def select_victim(running_requests):
-    return min(running_requests, key=victim_score)
-```
-
-这里分数越小越适合被 preempt。
-
-低优先级、preempt 次数少、上下文短的请求更容易被选中。
-
-实际实现中不要迷信某个公式，要根据业务 SLO 调整。
+一个短请求可能很快重算，但释放的 block 太少；一个长请求能腾出更多空间，却会造成更多重算。Victim policy 应按 workload、业务优先级和 SLO 选择，不能只按上下文长度或到达顺序下结论。
 
 ## 51.13 preempt 多少个请求
 
-不要一遇到空间不足就只 preempt 一个请求然后盲目重试。
+缺口有多大，就要释放多少实际可分配 blocks；不应固定“每次只暂停一个”或“每次暂停两个”。
 
-更好的做法是计算缺口。
+在前面的 8-block pool 例子里，C 需要 5 块，原来只有 4 块空闲。暂停 A 后，A0 和 A1 归还，P0 仍由 B 和 cache 引用，实际空闲变成 6，够 C 使用。若 A 的 block table 有 3 个块，释放量仍然只有 2，不是 3。
 
-```python
-def preempt_until_enough(required_blocks, running_requests, block_manager):
-    victims = []
-
-    while block_manager.num_free_blocks() < required_blocks:
-        victim = select_victim(running_requests)
-        if victim is None:
-            break
-
-        running_requests.remove(victim)
-        preempt_by_recompute(victim, block_manager)
-        victims.append(victim)
-
-    return victims
-```
-
-但这里有一个细节：
-
-```text
-preempt victim 释放的 blocks 未必等于它 block_table 的长度。
-```
-
-如果 victim 的某些 blocks 是 cached blocks，释放 active ref 后它们可能仍然被 prefix cache 持有。
-
-这些 blocks 不会回到 free list。
-
-所以判断要以实际 free block 数为准，而不是估算。
+实现可以逐个选择 victim、释放引用并重新检查 pool。每次释放后都读实际 free-block 数，直到满足需求、达到允许的暂停上限或没有可暂停请求。若仍然不够，应继续等待、缩小本轮工作量、做 backpressure 或结束请求；不能靠无限循环、负数 block 计数或强行覆盖活动 KV 来“解决”。
 
 ## 51.14 preemption 和 prefix cache 的关系
 
-prefix cache 会影响 preemption。
+Prefix cache 与 preemption 会同时碰到同一批 blocks：
 
-第一，它占用 KV blocks。
+- Cache 可能长期保留无活动请求引用的 blocks，减少以后重复 prefill。
+- 被暂停请求释放活动引用后，一些完整 blocks 可能仍能由 cache 查到。
+- 其他活动请求仍引用的共享 blocks 不能被 eviction 或 preemption 单方面回收。
+- 内存压力高时，缓存块被新请求复用，原请求恢复时能命中的部分可能减少。
 
-cached blocks 没有 active request 使用时，仍然可能留在 block pool 中。
+因此，一个可解释的教学策略是：先减小本轮新增工作或延后 admission；再淘汰没有活动引用的 cache-only blocks；仍不足时再暂停活动请求。这个顺序是实现选择，不是所有调度器的固定规则。重要的是每一步按引用状态检查可释放量，并记录资源变化。
 
-这会降低 free blocks，增加 preemption 概率。
-
-第二，它也能降低 recompute 成本。
-
-如果被 preempt 的 request 恢复时，prompt prefix 命中 prefix cache，就不需要从 0 重算全部上下文。
-
-恢复路径可以变成：
-
-```text
-find cached prefix -> 引用 cached blocks -> recompute suffix context
-```
-
-第三，资源紧张时通常应该先考虑 cache eviction，再考虑 preempt active request。
-
-推荐顺序是：
-
-1. 降低本轮接纳的新 prefill tokens。
-2. 淘汰没有 active request 引用的 cached blocks。
-3. 仍然不够时，再 preempt running requests。
-
-因为 eviction 影响未来命中率，preemption 直接影响当前请求延迟。
-
-两者都不是免费操作。
+在本章 8-block 例子中，P0 被 A、B 和 cache 共用。淘汰 P0 的 cache 引用也不会释放它，因为 A 或 B 仍在使用；暂停 A 只释放 A 的活动引用，B 仍能读 P0。只有没有活动请求、没有 cache 保留时，物理 block 才真正可以重用。
 
 ## 51.15 preemption 和 chunked prefill 的关系
 
-chunked prefill 可以降低 preemption 频率。
+一个长 prompt 一次性进入 prefill，会在某一轮请求较多的计算和 KV 空间。Chunked prefill 把输入分成若干段，scheduler 能在段与段之间重新检查等待队列、decode 工作和 block 容量。
 
-如果一个 32K prompt 一次性 prefill，需要一次性分配大量 KV blocks。
+这通常有助于控制每轮工作量，但不能凭 chunked prefill 消除 KV 总需求：请求完成 prefill 后，生成阶段还会继续追加 KV。它也不保证绝不发生 preemption。它改变的是调度单位和峰值节奏，不是模型需要保留的完整上下文。
 
-在高并发下，这很容易挤爆 block pool。
-
-chunked prefill 把它拆成多轮：
-
-```text
-32K prompt -> 2K + 2K + ... + 2K
-```
-
-scheduler 每轮只需要为当前 chunk 做预算。
-
-这让系统有机会在 iteration boundary 上重新观察 free blocks、finished requests 和 waiting queue。
-
-但 chunked prefill 不是万能的。
-
-完整 prompt 的 KV 最终还是要占空间。
-
-它只是降低单轮峰值压力，不会改变总 KV 需求。
+如果生产中长 prompt 让其他流式请求的 token 间隔变长，可以联合观察 chunk 大小、batch token budget、队列和 preemption，而不是只调一个开关。当前 vLLM 文档还把 chunked prefill 的 token budget 与 TTFT、inter-token latency 的取舍放在同一节讨论；具体默认和参数名要按目标版本查。[vLLM chunked prefill 与调优说明](https://docs.vllm.ai/en/latest/configuration/optimization/)
 
 ## 51.16 swap 的最小数据结构
 
-如果要实现 swap，需要在 request 上记录 CPU KV 位置。
+若实现 swap，除了 request 自己的逻辑状态，还要能找到两边的物理数据：
 
-教学版可以抽象成：
+| 状态字段 | 用途 |
+| --- | --- |
+| GPU block table | 当前 GPU KV blocks 的逻辑顺序映射 |
+| CPU block table | 迁移后 KV 的 CPU 物理 block 顺序 |
+| copy operation ID / completion event | 判断某次异步传输何时完成 |
+| migration generation | 防止旧 copy 回调更新已经重试或取消的请求 |
+| swap status | 区分 SWAPPING_OUT、SWAPPED、SWAPPING_IN 和 RUNNING |
+| ownership/reference metadata | 防止共享 block 被错误地整体搬走或释放 |
+| allocated bytes / block count | 计算 CPU 容量是否满足请求 |
 
-```python
-class RequestState:
-    def __init__(self, request_id, prompt_token_ids):
-        self.request_id = request_id
-        self.prompt_token_ids = prompt_token_ids
-        self.output_token_ids = []
-        self.block_table = []
-        self.cpu_block_table = []
-        self.status = RequestStatus.WAITING
-```
+GPU 和 CPU 的 block ID 是两个不同的地址空间。逻辑 block 0、1、2 的顺序不变，但 GPU block 7 可以对应 CPU block 20，恢复后又变成 GPU block 5。不能把 CPU block ID 直接放进 GPU attention 的 table。
 
-再增加一个 CPU block manager：
-
-```python
-class CPUBlockManager:
-    def __init__(self, num_blocks):
-        self.free_blocks = list(range(num_blocks))
-
-    def allocate(self, n):
-        if len(self.free_blocks) < n:
-            return None
-        blocks = self.free_blocks[:n]
-        self.free_blocks = self.free_blocks[n:]
-        return blocks
-```
-
-GPU block table 和 CPU block table 都是逻辑 block index 到物理 block id 的映射。
-
-区别只是物理位置不同。
+最小教学版本可先关闭 prefix sharing，只 swap 请求私有 blocks；若要和 prefix cache 一起支持，就必须先设计共享 block 的 ownership 与迁移策略。
 
 ## 51.17 swap out 流程
 
-swap out 的伪代码：
+Swap-out 的状态次序可以这样实现：
 
-```python
-def swap_out(request, gpu_mgr, cpu_mgr, kv_copy):
-    cpu_blocks = cpu_mgr.allocate(len(request.block_table))
-    if cpu_blocks is None:
-        return False
+1. Scheduler 将请求标记为 SWAPPING_OUT，并从本轮可执行列表移除。
+2. CPU block manager 先为完整的迁移集合预留空间；容量不足则不启动 copy。
+3. 根据逻辑顺序建立 GPU block 到 CPU block 的映射，提交 K、V 数据传输。
+4. 在所有必要的 copy 完成前，GPU blocks 仍然由请求持有，不能回到 free pool。
+5. 所有层、所有需要的 blocks 都确认成功后，提交 CPU block table 并释放请求的 GPU 活动引用。
+6. 更新状态为 SWAPPED，保留 token 历史、采样状态与 CPU 副本。
 
-    for gpu_block, cpu_block in zip(request.block_table, cpu_blocks):
-        kv_copy.gpu_to_cpu(gpu_block, cpu_block)
+如果一次迁移只成功了一部分，不能把“部分 CPU 副本”标成完整 SWAPPED。可以等待剩余 copy、撤销 CPU 临时分配并让请求仍使用 GPU KV，或转入明确的错误恢复流程。
 
-    gpu_mgr.free_request_blocks(request)
-    request.cpu_block_table = cpu_blocks
-    request.block_table = []
-    request.status = RequestStatus.SWAPPED
-    return True
-```
-
-真实系统通常不会同步逐个拷贝。
-
-它会考虑异步 copy、stream、pinned memory 和批量拷贝。
-
-但教学版先把状态变化讲清楚即可。
+真实系统可能用 pinned memory、copy streams 和 event 异步传输。教学实现可以同步等待，但也要保留“copy 成功才提交，提交前不释放源”的边界。
 
 ## 51.18 swap in 流程
 
-swap in 的伪代码：
+Swap-in 必须先确认 GPU 有位置接收 KV：
 
-```python
-def swap_in(request, gpu_mgr, cpu_mgr, kv_copy):
-    gpu_blocks = gpu_mgr.allocate(len(request.cpu_block_table))
-    if gpu_blocks is None:
-        return False
+1. 请求保持 SWAPPED，不放进普通 decode batch。
+2. GPU block manager 为需要恢复的逻辑块预留目的 blocks。
+3. 根据 CPU block table 和逻辑 block 顺序提交 copy。
+4. 等所有 copy 成功后，原子切换到新的 GPU block table。
+5. 再释放 CPU block 并将请求状态切回 RUNNING。
+6. 若 GPU 暂时无容量，保留 CPU table，继续等待，不要把请求状态改成 RUNNING。
 
-    for cpu_block, gpu_block in zip(request.cpu_block_table, gpu_blocks):
-        kv_copy.cpu_to_gpu(cpu_block, gpu_block)
-
-    cpu_mgr.free(request.cpu_block_table)
-    request.cpu_block_table = []
-    request.block_table = gpu_blocks
-    request.status = RequestStatus.RUNNING
-    return True
-```
-
-swap in 成功后，request 可以继续 decode。
-
-如果 swap in 失败，不应该丢掉 CPU KV。
-
-request 仍然保持 SWAPPED 状态，等待下一轮资源可用。
+目的 blocks 分配失败时，CPU 副本仍是请求唯一可用 KV，不能先清空 CPU table。Copy 中途失败时，释放尚未提交的 GPU 目的 blocks，保留或重新确认 CPU 源数据，再决定重试或终止。
 
 ## 51.19 swap 的一致性问题
 
-swap 必须保证逻辑 token 位置和 KV block 顺序一致。
+Swap 正确性的核心是“逻辑顺序不变，物理地址可以换”。下面展示同一条请求的 block table 变化：
 
-不能因为 GPU block id 变化就改变 block table 的逻辑顺序。
+| 逻辑位置 | swap 前 GPU | swap 后 CPU | 恢复后 GPU |
+| --- | --- | --- | --- |
+| 第 0 块 | G7 | C20 | G5 |
+| 第 1 块 | G3 | C21 | G8 |
+| 第 2 块 | G12 | C22 | G2 |
 
-例如 swap out 前：
+恢复后，BatchBuilder 和 attention metadata 必须读取最新 GPU block table。不能沿用旧的 G7、G3、G12，也不能把 CPU IDs 当 GPU IDs 使用。
 
-```text
-logical block 0 -> GPU block 7
-logical block 1 -> GPU block 3
-logical block 2 -> GPU block 12
-```
+还要守住几条提交边界：
 
-swap in 后可以变成：
-
-```text
-logical block 0 -> GPU block 20
-logical block 1 -> GPU block 5
-logical block 2 -> GPU block 9
-```
-
-物理 id 可以变。
-
-逻辑顺序不能变。
-
-BatchBuilder 后续生成 attention metadata 时，必须用新的 `request.block_table`。
+- Copy 完成事件属于这一轮 migration；旧轮次的回调不能覆盖新状态。
+- 请求取消时，先停止或等待正在进行的 copy，再按实际归属释放源与目的 blocks。
+- 共享的 prefix block 需要按共享引用做处理；不能由一个请求释放其他请求仍在读的物理块。
+- CPU table 与 GPU table 不能同时被 scheduler 当成可执行状态。
+- 任一失败路径都要明确谁持有有效 KV，不能只根据 status 字符串猜测。
 
 ## 51.20 recompute 和 swap 如何选择
 
-一个实用判断：
+先问四个实际问题：context 有多长？暂停频率有多高？prefix cache 能复用多少？GPU/CPU 间可用带宽和 CPU block 容量是多少？
 
-```text
-如果 preemption 低频，优先 recompute。
-如果上下文极长且重算成本高，可以考虑 swap。
-```
+Recompute 的成本主要是重新跑模型处理上下文；若 prefix cache 还留着已算好的完整前缀，可以少重算一部分。Swap 的成本主要是 CPU/GPU 数据迁移、CPU 空间、同步以及第二套 allocator。模型、block 大小、并发、传输拓扑和已有缓存都会改变结论。
 
-更具体一点：
+| 更倾向的情况 | 需要验证的原因 |
+| --- | --- |
+| 低频兜底，系统希望减少状态复杂度 | recompute 实现路径较短，便于先保证恢复正确 |
+| 恢复时前缀 cache 常仍可命中 | 部分重算工作可能由已有 KV 复用抵消 |
+| 上下文长、重算代价显著，且 CPU 内存和传输能力充足 | swap 可能减少模型计算，但拷贝及同步必须实测 |
+| 共享 block 很多或 CPU/GPU 布局复杂 | swap 需先解决 block ownership 与迁移一致性 |
 
-适合 recompute：
-
-1. 中短上下文聊天。
-2. preemption 只是偶发兜底。
-3. CPU 内存或 PCIe 带宽紧张。
-4. 系统更看重实现稳定性。
-5. prefix cache 命中率较高，重算 suffix 不大。
-
-适合 swap：
-
-1. 长上下文请求多。
-2. preempt 后重算成本非常高。
-3. CPU 内存充足。
-4. GPU/CPU 传输带宽充足。
-5. engine 已经有成熟的多级 KV cache 管理。
-
-不要把 swap 当成无成本优化。
-
-swap 可能把瓶颈从 GPU memory 转移到 CPU memory 和总线带宽。
+当前 vLLM V1 文档选择 RECOMPUTE，并明确指出 V1 不再使用旧的 swap-space preemption 路径；这不能推出所有引擎都不需要 CPU offload。KV cache offloading、分层 cache 和因 KV 不足而对请求做 swap preemption 是相关但不同的功能，应按具体实现区分。[vLLM 当前 metrics 设计说明](https://github.com/vllm-project/vllm/blob/main/docs/design/metrics.md)
 
 ## 51.21 对延迟指标的影响
 
-preemption 会影响多个指标。
+Preemption 的影响取决于它发生在请求生命周期的哪个位置。
 
-对被 preempt 的请求：
+- 若请求还没产生第一个 token，恢复重算或 swap-in 会推迟首 token，影响 TTFT。
+- 若请求已经开始 streaming，暂停期间不会有新 token；恢复所需时间会表现为更大的 inter-token gap。
+- 每次暂停都会增加请求端到端耗时；反复暂停会把队列等待和恢复耗时叠加起来。
+- 其他请求可能因腾出了 KV blocks 而得到服务，但重算会消耗 GPU compute，swap 会占用传输带宽，因此整体吞吐不一定随 preemption 增加。
 
-1. E2E latency 变差。
-2. 如果已经开始 streaming，后续 token 间隔可能出现大 gap。
-3. recompute 会增加恢复后的 TTFT-like delay。
-4. swap 会增加 copy delay。
-
-对其他请求：
-
-1. 可能避免 OOM。
-2. 可能释放 KV，让高优先级请求继续。
-3. 也可能因为 recompute 或 swap 占资源，造成整体抖动。
-
-所以 preemption 指标必须和 TTFT、TPOT、E2E latency 一起看。
-
-只看吞吐可能会误判。
+评估时同时看被暂停请求的 E2E latency、暂停次数、暂停时长、流式 token gap、queue time、GPU free blocks、重算 token 数或 swap bytes。只看吞吐可能漏掉少数请求被反复暂停导致的长尾问题。
 
 ## 51.22 需要记录哪些日志
 
-每次 preemption 都应该打结构化日志。
+每次 preemption 记录足以复盘决策和所有权变化的信息：
 
-建议字段：
+| 字段 | 能回答的问题 |
+| --- | --- |
+| request_id、request 状态前后 | 哪个请求从什么状态转到了哪里 |
+| reason 与 strategy | 是 admission 失败还是 decode 扩展失败；采用 recompute 还是 swap |
+| needed blocks、实际释放 blocks | 原始缺口多大，暂停后真正腾出了多少 |
+| prompt/output token 数 | 重算的逻辑上下文规模是多少 |
+| preempted_count 与 queue wait | 是否在反复暂停、是否长时间等待 |
+| prefix hit tokens on resume | 恢复时是否找回了保留的完整前缀 |
+| swap bytes、copy duration、错误阶段 | 搬迁花费和失败发生在哪里 |
+| free KV blocks before/after | 这次处理是否解决了 block 压力 |
 
-| 字段 | 含义 |
-|---|---|
-| request_id | 被 preempt 的请求 |
-| reason | 触发原因，例如 no_free_blocks |
-| strategy | recompute 或 swap |
-| num_blocks_freed | 实际释放 GPU blocks 数 |
-| num_context_tokens | prompt + output token 数 |
-| preempted_count | 该请求累计 preempt 次数 |
-| free_blocks_before | preempt 前 free blocks |
-| free_blocks_after | preempt 后 free blocks |
-| running_queue_size | running 请求数 |
-| waiting_queue_size | waiting 请求数 |
-
-日志示例：
-
-```text
-preempt request=req-42 strategy=recompute reason=no_free_blocks \
-context_tokens=4096 blocks_freed=256 free_blocks_before=3 free_blocks_after=259 preempted_count=1
-```
-
-这类日志对排查线上延迟尖刺非常有用。
+Block ID 和内部错误信息只在受控排障日志中记录。不要记录完整用户 prompt、媒体内容、用户 token 或真实生产请求文本；普通指标使用聚合值，不暴露请求内容。
 
 ## 51.23 需要暴露哪些指标
 
-建议指标：
+以下是建议观察的指标语义，名称仅为示意，不保证任一框架提供完全相同字段：
 
-| 指标 | 含义 |
-|---|---|
-| preemption_total | preemption 总次数 |
-| preemption_recompute_total | recompute 次数 |
-| preemption_swap_total | swap 次数 |
-| preempted_requests_total | 被 preempt 的请求数 |
-| preemption_repeated_requests | 被多次 preempt 的请求数 |
-| preemption_freed_blocks | preemption 实际释放 blocks 数 |
-| recompute_tokens_total | recompute 重算 tokens 数 |
-| swap_in_bytes_total | swap in 字节数 |
-| swap_out_bytes_total | swap out 字节数 |
-| swap_in_latency_ms | swap in 延迟 |
-| swap_out_latency_ms | swap out 延迟 |
-| free_kv_blocks | 当前 free blocks |
-| preemption_rate | 单位时间 preemption 次数 |
+| 指标 | 用途 |
+| --- | --- |
+| preemption count / rate | 资源压力下暂停是否变得频繁 |
+| requests preempted more than once | 是否有请求反复被牺牲 |
+| blocks released per preemption | victim 选择是否实际腾出容量 |
+| recompute tokens / recompute duration | 重算增加了多少 GPU 工作 |
+| prefix hit tokens after resume | cache 是否减少了恢复时的重建工作 |
+| swap bytes / swap duration / swap failures | CPU-GPU 搬迁代价及失败 |
+| free KV blocks 与 cache-resident blocks | 活动请求、缓存和空闲池如何争用空间 |
+| queue time、TTFT、E2E latency、token gap | 资源操作转化成了怎样的用户体验 |
+| aborts and admission backpressure | 系统是否改用拒绝或限流维持边界 |
 
-最关键的是：
-
-```text
-preemption_rate 不应该长期处于高位。
-```
-
-如果它持续升高，说明系统在靠牺牲尾延迟维持运行。
+把这些值与并发、prompt/output 长度、模型版本和策略一起分组。单独看 preemption count 不知道它是否造成用户损害；单独看平均延迟也可能看不出少数请求遭受多次暂停。
 
 ## 51.24 压测场景一：突发长 prompt
 
-workload：
+在持续的普通短请求流量中，间隔注入一批长 prompt。固定模型和并发参数，分别比较不启用与启用 chunked prefill 的配置，再记录是否发生 cache eviction 或 preemption。
 
-```text
-短请求：prompt 128 tokens，output 128 tokens，持续到达
-突发请求：每隔一段时间注入 prompt 16K tokens，output 256 tokens
-```
-
-观察：
-
-1. free blocks 是否快速下降。
-2. 长 prompt 是否触发 preemption。
-3. 短请求 TPOT 是否出现尖刺。
-4. preempted request 的 E2E latency 是否明显变差。
-5. chunked prefill 后 preemption 是否减少。
-
-这个场景用来验证 scheduler 在长 prompt 冲击下是否能保持服务不崩。
+重点观察：长 prompt 的首 token 等待、短请求的 token gap、free blocks 曲线、每轮实际 prefill tokens、被暂停请求数和等待恢复时间。若长请求触发大量暂停，不要只把长请求拒绝掉后宣布修复；先判断问题是 prompt chunk 太大、并发 admission 过多，还是 KV 总容量不够。
 
 ## 51.25 压测场景二：长输出 decode 压力
 
-workload：
+这次使用长度适中的 prompt，但让请求持续生成较长输出并提高并发。Prompt prefill 完成时可能还有可用 blocks；decode 随着新 token 进入 KV，会逐渐申请新 blocks。
 
-```text
-prompt 512 tokens
-output 4K tokens
-高并发持续到达
-```
-
-这个场景里 KV cache 压力不是一次性来自 prefill，而是 decode 逐步增长。
-
-观察：
-
-1. running requests 的 block_table 是否持续变长。
-2. decode 追加新 block 时是否触发 preemption。
-3. victim 是否总是同一批请求。
-4. repeated preemption 是否过高。
-5. max_num_seqs 降低后 preemption 是否缓解。
-
-它可以暴露 victim 选择策略是否公平。
+观察 block table 是否随输出增长、free blocks 何时跌到阈值、victim 是否总是相同请求，以及反复暂停与 token gap 是否同步上升。这个场景能区分“启动时一次分配不足”和“长时间 decode 后逐步耗尽”的两类压力。
 
 ## 51.26 压测场景三：prefix cache 占满 blocks
 
-workload：
+先让大量请求生成并保留可复用的共享前缀，再注入带不同长 prompt 的请求。确保场景中既有无活动引用的 cache-only blocks，也有被活动请求共享的 blocks。
 
-```text
-大量共享 system prompt 请求，让 prefix cache 留住很多 blocks
-随后注入随机长 prompt 请求
-```
-
-观察：
-
-1. cached blocks 是否占据大量 block pool。
-2. free blocks 不足时是否先执行 cache eviction。
-3. eviction 后是否减少 preemption。
-4. cached block ref count 是否正确。
-5. cache map 是否出现悬挂 block id。
-
-这个场景用来验证 prefix cache eviction 和 preemption 的优先级关系。
+检查系统能否先淘汰 cache-only 条目；确认被活动请求引用的共享 block 不会被强行释放；记录 eviction 是否腾出 blocks、是否减少了 preemption，以及 cache 命中下降后 recompute 量是否增加。若全部缓存 blocks 都被活动请求引用，单纯清空 cache index 并不会立即释放足够空间，scheduler 还需要等待、减小本轮工作、backpressure 或选择 victim。
 
 ## 51.27 常见 bug
 
-bug 一：preempt 后丢失 output tokens。
-
-```text
-结果：recompute 恢复时上下文不完整，后续生成错误。
-```
-
-bug 二：preempt 后只重算 prompt，不重算已生成 tokens。
-
-```text
-结果：模型继续 decode 时看不到历史输出。
-```
-
-bug 三：释放 cached blocks 时直接放回 free list。
-
-```text
-结果：prefix cache map 指向的 block 被新请求覆盖。
-```
-
-bug 四：victim 选择总是同一个请求。
-
-```text
-结果：某些请求被反复 preempt，E2E latency 极差甚至饥饿。
-```
-
-bug 五：swap in 失败后清空 CPU block table。
-
-```text
-结果：request 无法恢复，KV 丢失。
-```
-
-bug 六：swap in 后没有更新 GPU block table。
-
-```text
-结果：attention kernel 读旧 block id 或空 block。
-```
-
-bug 七：preemption 计数没有暴露指标。
-
-```text
-结果：线上只看到 latency 抖动，不知道根因是 KV 不足。
-```
-
-bug 八：把 preemption 当成常规调度优化。
-
-```text
-结果：系统长期高频重算或 swap，尾延迟越来越差。
-```
+| Bug | 结果 | 检查方式 |
+| --- | --- | --- |
+| recompute 时只保留 prompt，丢掉已生成 output token IDs | 恢复后模型看不到已经输出的上下文，后续生成状态错误 | 对照 preempt 前的完整逻辑 token 序列和恢复 prefill 输入 |
+| preempt 直接把 victim 的所有物理 blocks 归零 | 共享前缀仍被其他请求使用时，attention 读到被覆盖数据 | 按 request block table 逐个释放活动引用，检查共享 owners |
+| 在 GPU 仍写 KV 时立即把 block 放回 pool | 新请求可能覆盖正在写入的 KV | 确认设备 step 完成、event/fence 或 runtime 的 deferred-free 边界 |
+| 重复终止回调重复减 ref count | block 被提前复用或计数变成负值 | 让 release 幂等，并记录引用状态转换 |
+| swap-out copy 未完成就回收 GPU source | CPU 副本不完整，恢复后输出异常 | 记录每个迁移批次的完成事件，成功后才提交释放 |
+| swap-in 失败后清掉 CPU table | 唯一有效 KV 丢失，request 永远无法继续 | 失败时保留 CPU source 和 SWAPPED 状态 |
+| swap 完成后 BatchBuilder 仍使用旧 GPU IDs | attention 访问错误物理块 | 在提交点替换 request block table 并复查 metadata |
+| 总暂停次数低，但个别请求被反复暂停 | 少数请求饥饿、尾延迟很高 | 统计 request 级 preempted_count 和等待时间 |
+| 把 cache eviction 等同于 preemption | 活动请求可能被错误终止，或预期 block 没有释放 | 记录 cache 引用与活动请求引用的变化 |
+| 把所有 CPU KV offload 都叫作 swap preemption | 版本能力、触发条件和指标解释错误 | 先看目标 runtime 对两种功能的定义 |
 
 ## 51.28 面试高频问题
 
-问题一：vLLM 里的 preemption 是什么？
+**KV blocks 不够时，engine 可以怎么处理？**
 
-回答要点：当 KV cache 空间不足以继续服务当前调度集合时，engine 可以 preempt 一部分 running 请求，释放它们占用的 GPU KV，后续再通过 recompute 或 swap 恢复。它是避免 OOM 的鲁棒性机制，不是性能优化。
+先看能否减少本轮新增 prefill、延后接纳或淘汰没有活动引用的 cache-only blocks；仍不足时可以 preempt 活动请求、做 backpressure 或拒绝请求。选择取决于调度策略和服务目标。
 
-问题二：recompute 和 swap 有什么区别？
+**Recompute 为什么要带上 output tokens？**
 
-回答要点：recompute 会释放 GPU KV，恢复时根据 prompt 和已生成 tokens 重新 prefill 重建 KV；swap 会把 GPU KV 拷到 CPU，恢复时再拷回 GPU。recompute 消耗计算但实现简单，swap 节省重算但消耗 CPU 内存和传输带宽，状态管理更复杂。
+已生成输出已经成为模型上下文。丢掉对应 token 历史，恢复后的 KV 就只表示 prompt，模型会在不完整状态下继续生成。
 
-问题三：为什么 recompute 恢复时要包含 output tokens？
+**Recompute 和 swap 谁更快？**
 
-回答要点：因为被 preempt 时 KV cache 表示的是 prompt 加已生成输出的完整上下文。如果恢复时只重算 prompt，后续 decode 看不到已经生成 tokens 的历史 KV，生成语义会错。
+不能脱离条件回答。Recompute 花模型计算；swap 花 CPU 内存、拷贝和同步。要比较上下文长度、KV 字节数、block 大小、传输带宽、GPU 利用率、prefix cache 命中和失败恢复成本，再用目标 workload 测。
 
-问题四：频繁 preemption 说明什么？
+**为什么当前 vLLM V1 选择 recompute？**
 
-回答要点：通常说明 KV cache budget 不够、并发过高、请求上下文过长、`max_num_seqs` 或 `max_num_batched_tokens` 太激进、prefix cache 占用过多，或者缺少合理的 chunked prefill 和 admission control。
+当前官方调优文档说明 V1 默认使用 RECOMPUTE，认为它在 V1 架构下开销更低；V1 metrics 设计也记录旧 swap-space preemption 不再使用。面试时应说清版本，不把这一点说成所有 runtime 的固定规则。
 
-问题五：preemption 和 prefix cache eviction 谁优先？
+**Preemption 是性能优化吗？**
 
-回答要点：一般应先减少本轮调度压力，再淘汰没有 active request 引用的 cached blocks，最后才 preempt running requests。eviction 影响未来复用，preemption 直接影响当前请求延迟。
+它更准确地说是资源不足时的鲁棒性措施。它可能让 engine 继续接收和调度请求，但对被暂停请求增加恢复成本。若频繁出现，应重新检查 KV 容量、并发 admission、请求长度、调度和前缀复用。
 
 ## 51.29 标准回答模板
 
-如果面试官问“KV cache 不够时 serving engine 怎么办”，可以这样回答：
+面试官问“KV cache 不够时 serving engine 怎么办”，可以按下面的顺序回答：
 
-```text
-我会先把 KV cache 作为 scheduler 的核心资源预算。每轮调度前，scheduler 根据 selected prefill chunks、decode 增长和 max running requests 估算需要的 KV blocks。如果 free blocks 不够，先降低本轮 prefill token budget 或推迟接纳新请求；如果启用了 prefix cache，再优先淘汰没有 active request 引用的 cached blocks。
+> 我会先查是新请求 prefill 还是已有请求 decode 扩展导致 block 申请失败。若可以推迟本轮工作或限制 admission，就先避免制造更大的瞬时缺口；prefix cache 中没有活动请求引用的条目可按策略淘汰。仍不足时，scheduler 选择 victim 并记录实际可释放 blocks。Recompute 会释放 GPU KV，但保留 prompt、已生成 token 和请求状态；恢复时先找仍可复用的 prefix，再 prefill 未命中部分。Swap 则要先分配 CPU blocks，完成 GPU-to-CPU copy 后才能释放源 blocks；恢复时反过来，只有 copy 成功并提交新 GPU table 后才恢复执行。选择策略需要比较重算工作与迁移成本，并监控被暂停请求的等待、token gap、重算量、copy latency 和重复暂停。当前 vLLM V1 文档采用 recompute，但具体版本和其他引擎可能不同。
 
-如果仍然不够，就需要 preemption。preemption 是把部分 running request 暂停，释放它们占用的 GPU KV，后续再恢复。恢复策略主要有 recompute 和 swap。recompute 会丢弃 GPU KV，保留 request 的 prompt tokens、已生成 output tokens、sampling params 和状态，恢复时重新 prefill prompt + output tokens 重建 KV；swap 会把 GPU KV 拷到 CPU，恢复时再拷回 GPU，节省重算但增加 CPU 内存、带宽和状态一致性复杂度。
-
-victim 选择不能随便做。一般要考虑请求优先级、上下文长度、已 preempt 次数、是否接近完成、是否 latency-sensitive，避免反复 preempt 同一个请求。preemption 后要记录结构化日志和指标，比如 preemption_total、recompute_tokens_total、swap bytes、free blocks before/after、repeated preemption 和被 preempt 请求的 E2E latency。
-
-最后要强调，preemption 是防 OOM 的鲁棒性机制，不是性能优化。如果线上频繁 preemption，应该回头调 max_num_seqs、max_num_batched_tokens、max_model_len、gpu_memory_utilization、chunked prefill、prefix cache eviction 和入口限流，而不是依赖 preemption 长期维持系统。
-```
+如果面试官继续追问 victim 规则，就讲释放容量与重算代价的取舍，再补优先级和防饥饿；如果追问性能，就先确认模型、上下文、block size、硬件和 cache 命中条件。不要用一个没有测量条件的“swap 一定更快”或“recompute 一定更快”结束回答。
 
 ## 51.30 小练习
 
-1. 给 `RequestState` 增加 `status`、`preempted_count`、`last_preempted_at` 字段。
-2. 实现 `preempt_by_recompute(request, block_manager)`。
-3. 确保 preempt 后只释放 GPU KV，不丢失 prompt tokens 和 output tokens。
-4. 恢复时用 `prompt_token_ids + output_token_ids` 作为 recompute context。
-5. 修改 scheduler，在 free blocks 不足时触发 preemption。
-6. 实现一个最简单的 `select_victim`。
-7. 给 victim 选择增加 `preempted_count` 约束，避免反复 preempt 同一请求。
-8. 增加 `preemption_total` 和 `recompute_tokens_total` 指标。
-9. 增加 preemption 结构化日志。
-10. 构造长 prompt 突发压测，观察 preemption 是否发生。
-11. 开启 chunked prefill，对比 preemption 次数变化。
-12. 构造 prefix cache 占用 block pool 的场景，验证先 eviction 再 preemption。
-13. 设计 `CPUBlockManager`，实现同步版 swap out。
-14. 实现同步版 swap in，并确保失败时不清空 CPU block table。
-15. 写一段面试回答：为什么 preemption 不是性能优化？
+1. 按 51.2 的 8-block pool，分别算出淘汰 P0 的 cache 引用、暂停 A、暂停 B 后实际能分配多少 blocks；解释哪些动作仍无法回收 P0。
+2. 给 RequestState 设计 recompute 所需字段，区分逻辑 token 历史、GPU block table、已计算 token 数和采样状态。
+3. 手工走一次 recompute：记录 preempt 前状态、释放后的状态、恢复时 prefix-cache hit、suffix prefill 和重新进入 decode 的条件。
+4. 为 victim policy 写一个选择规则，说明如何避免一直暂停同一请求；比较优先级、可释放 blocks、重算代价和剩余工作量。
+5. 设计 swap-out 和 swap-in 的状态转换表，把 CPU capacity 不足、copy 部分失败、GPU 目标 blocks 不足、请求取消都加入失败路径。
+6. 写一组结构化日志字段，使你能解释一次 preemption 腾出了多少空间、恢复花了多久以及请求为什么延迟上升。
+7. 设计三组压力测试，分别覆盖突发长 prompt、长输出 decode 和 cache-heavy pool；报告 p95/p99、queue time、token gap、recompute tokens、swap bytes、free blocks 与 eviction。
+8. 用 60 秒向面试官说明当前 vLLM V1 的 preemption 事实，并主动区分其版本行为与通用的 recompute/swap 机制。
 
 ## 51.31 本章总结
 
-preemption 是 serving engine 在 KV cache 压力下保护系统稳定性的机制。
+Preemption 在 KV block 不足时暂停一个仍然要继续服务的请求，给其他工作腾出资源。它不等同于 cache eviction、abort 或 backpressure；共享 block 也意味着暂停请求的 block table 长度不等于实际释放量。
 
-它的核心不是让系统更快，而是在资源不足时避免直接 OOM，并让请求后续仍有机会继续执行。
+Recompute 保留 prompt 和已生成 output token 的逻辑历史，释放 GPU KV，恢复时先尝试复用仍在的 prefix，再计算未命中部分。Swap 保留 KV 内容但把它从 GPU 搬到 CPU，必须管理双侧 block table、copy 完成、所有权、失败回滚和状态提交。
 
-最小教学版建议先实现 recompute：preempt 时释放 request 的 GPU KV blocks，保留 prompt tokens、output tokens 和采样状态；恢复时重新 prefill `prompt + output` 重建 KV。
+两种方案的代价与实现随 runtime 和硬件变化。当前 vLLM V1 文档采用 recompute，不再使用旧 swap-space preemption；其他引擎或专门 offload 路径需要按目标版本核对。若 preemption 频繁，应检查真实 workload、KV 容量、并发 admission、prompt/output 长度、cache eviction 和调度参数，而不是把反复重算或拷贝当成正常性能优化。
 
-swap 可以减少重算，但需要 CPU KV buffer、GPU/CPU block 映射、异步拷贝、带宽控制和失败回滚，工程复杂度更高。
+## 研究证据记录
 
-preemption 必须和 scheduler、paged KV cache、prefix cache eviction、chunked prefill、admission control 和指标体系一起设计。
-
-频繁 preemption 是危险信号。
-
-真正的优化方向通常是降低并发压力、缩短上下文、调整 `max_num_seqs` 和 `max_num_batched_tokens`、改善 chunked prefill、控制 prefix cache 占用，或者扩充 KV cache budget。
-
-下一章可以继续升级 mini engine：把这些机制串成一个完整的调度循环，并讨论如何用系统化 benchmark 验证每次改造真的有效。
+- 本轮资料、版本边界和未验证事项见[研究记录](../../research/book24-preemption-recompute-swap-evidence-2026-12-09.md)。

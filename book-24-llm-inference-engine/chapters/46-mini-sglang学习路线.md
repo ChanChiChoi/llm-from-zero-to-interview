@@ -1,725 +1,389 @@
 # 第 46 章 mini-sglang 学习路线
 
-前两章分别讲了 nano-vLLM 和 tiny-llm。
+前面几章分别用 tiny-llm 和 nano-vLLM 帮你补了两块基础：模型推理怎样一步步算出来，以及一个轻量 serving engine 怎样接收请求、管理 KV Cache、安排批次。
 
-nano-vLLM 更适合学习 vLLM-like engine 的骨架：`Sequence`、`Scheduler`、`BlockManager`、`ModelRunner`、attention、sampler。
+这一章继续看 mini-sglang。它更适合你观察一个推理服务怎样把 HTTP 请求、Tokenizer、Scheduler、Engine、KV Cache 和多 GPU 协作接起来。读它时，先跟着一条真实请求走完，再去看 Radix Cache、分块 Prefill 和调度重叠。
 
-tiny-llm 更适合从 attention、RoPE、GQA、generate、KV cache、continuous batching、chunked prefill、paged attention 这条线理解推理系统如何从模型 forward 演进出来。
+可以把整条路先记成：
 
-这一章看 `mini-sglang`。
+    用户发请求
+      -> API Server 接收请求
+      -> Tokenizer 把文字变成 token
+      -> Scheduler 安排请求
+      -> Engine 调模型并维护 KV Cache
+      -> Detokenizer 把输出 token 变回文字
+      -> API Server 把结果流式返回
 
-本书第 34 章已经讲过 mini-sglang 的源码学习路径，重点是如何沿请求生命周期读源码。本章不重复那条源码阅读清单，而是把 mini-sglang 放在第六部分的教学项目序列里，回答一个更系统的问题：
-
-```text
-读完 nano-vLLM 和 tiny-llm 后，为什么还需要读 mini-sglang？它能补上哪一块能力？
-```
-
-一句话概括：
-
-> mini-sglang 的学习价值在于把你从“通用 vLLM-like serving engine”带到“SGLang-style runtime”：重点理解 Radix Cache、prefix sharing、overlap scheduling、online serving、structured generation、tool/agent serving，以及这些能力如何围绕复杂 LLM program 的执行效率展开。
+本章不要求你先背术语。每遇到一个模块，都先问三个实战问题：它接到什么输入、负责改动什么状态、出错或请求取消时要清理什么资源。这样读到源码时，更容易把代码和线上服务的现象对上。
 
 ## 46.0 本讲范围与资料
 
-本章参考 `sgl-project/mini-sglang` 官方仓库和 README 对 mini-sglang 作为约 5000 行 Python 紧凑 SGLang 实现、支持 Radix Cache、Chunked Prefill、Overlap Scheduling、Tensor Parallelism、FlashAttention / FlashInfer backend、OpenAI-compatible API、interactive shell、offline / online benchmark 的说明；参考仓库文档对 API server、request / tokenizer、scheduler、engine、KV cache、Radix cache、attention backend、message / protocol 等模块结构的说明；并结合第 26 到 34 章对 SGLang runtime、RadixAttention、scheduler、structured generation、speculative decoding、agent serving、SGLang vs vLLM 和 mini-sglang 源码路径的口径。
+本章参考 mini-sglang 官方仓库的 README、功能说明和架构说明。按 2026 年 12 月 9 日检索到的 main 分支内容，项目将自己定位为 SGLang 的紧凑实现，README 估计其 Python 代码约 5000 行，并列出 Radix Cache、Chunked Prefill、Overlap Scheduling、Tensor Parallelism、注意力后端、OpenAI 兼容 API 和交互 Shell 等能力。代码仓库会持续变化，学习时应记录实际使用的 commit，不能把本文中的参数或功能列表当作永久接口。
 
-本讲只讲“为什么在 tiny-llm 和 nano-vLLM 之后继续读 mini-sglang，以及读出哪些 SGLang runtime 特色”：Radix Cache、prefix sharing、chunked prefill、overlap scheduling、online serving、interactive shell、TP、kernel backend、structured generation 边界、tool / agent serving 边界和完整 SGLang 差距。不把某个 mini-sglang commit 的源码行号、真实启动参数、benchmark 数字、FlashInfer / FlashAttention 具体 kernel 行为、完整 SGLang 的 grammar / speculative / distributed 实现或生产部署能力写成通用结论。
+这章重点放在如何读懂服务请求、判断优化是否解决了目标问题、设计可复现的验证。mini-sglang 的 README 中出现的性能描述属于项目方介绍；没有同硬件、同模型、同请求分布下的实测数据时，不要把它转述成普遍性能结论。
 
 ## 46.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章，你应该能做到：
 
-1. mini-sglang 和 nano-vLLM、tiny-llm 的学习重点有什么不同。
-2. 为什么 mini-sglang 是理解 SGLang 的过渡项目。
-3. 应该重点看 mini-sglang 的哪些能力，而不是重复读 vLLM-like 基础模块。
-4. Radix Cache 和普通 prefix cache 的区别。
-5. Overlap scheduling 解决什么问题。
-6. OpenAI-compatible online serving、shell、offline benchmark 分别适合验证什么。
-7. mini-sglang 和完整 SGLang 的差距在哪里。
-8. 如何基于 mini-sglang 做一个有辨识度的推理系统项目。
+1. 讲清 tiny-llm、nano-vLLM 和 mini-sglang 分别适合学习什么。
+2. 从 API 请求一路追到 Scheduler、Engine 和输出流。
+3. 用一个重复前缀的请求解释 Radix Cache 帮忙复用了什么。
+4. 说清 Radix Cache 和 PagedAttention 分别解决哪类问题。
+5. 解释 Chunked Prefill 和 Overlap Scheduling 可能改善什么，以及需要观察哪些副作用。
+6. 设计一个最小的对照实验，比较缓存、调度或注意力后端的变化。
+7. 区分 mini-sglang 当前文档明确列出的能力和完整 SGLang 的能力。
+8. 在面试中讲清你实际验证过的改动、指标和限制，不夸大结果。
 
 ## 46.2 三个教学项目的分工
 
-可以把 nano-vLLM、tiny-llm、mini-sglang 看成三块拼图。
+可以按“从模型计算走到在线服务”的顺序看这三个项目。
 
-| 项目 | 重点 | 最适合回答的问题 |
+| 项目 | 先看什么 | 能帮你回答的问题 |
 |---|---|---|
-| tiny-llm | 从算子到 serving 优化 | KV cache、FlashAttention、continuous batching 为什么出现 |
-| nano-vLLM | vLLM-like engine 骨架 | 一个轻量 serving engine 如何组织请求和 KV block |
-| mini-sglang | SGLang-style runtime | 复杂 LLM program、prefix sharing、结构化输出和在线服务如何高效执行 |
+| tiny-llm | attention、KV Cache、批处理和推理优化 | 为什么推理系统需要这些优化？改动会影响哪类请求？ |
+| nano-vLLM | 请求队列、Scheduler、Block Manager 和模型执行 | 一个轻量 engine 怎样安排请求并管理 KV block？ |
+| mini-sglang | API、Tokenizer、多个 worker、Scheduler、Engine、缓存和多 GPU | 一条在线请求怎样穿过多个服务组件？优化如何接入请求生命周期？ |
 
-如果只读 tiny-llm，可能会偏底层算子和单机推理。
+建议先用 tiny-llm 建立模型推理的直觉，再用 nano-vLLM 认识 engine 的基本骨架，最后用 mini-sglang 观察系统边界和服务流程。这样你看到 mini-sglang 的分布式进程和后端切换时，仍能回到“请求如何推进、KV 如何分配、结果如何返回”这几个具体问题。
 
-如果只读 nano-vLLM，可能会理解 engine 骨架，但对 SGLang 的 prefix/program runtime 特色不够敏感。
-
-如果只读 mini-sglang，可能会看到很多 runtime 能力，但缺少前面两个项目提供的基础坐标系。
-
-推荐顺序是：
-
-```text
-tiny-llm -> nano-vLLM -> mini-sglang
-```
-
-对应认知升级：
-
-```text
-模型如何算
-  -> engine 如何调度
-  -> runtime 如何执行复杂 LLM program
-```
+三个项目不是功能完整度的排名。它们提供的是不同的学习入口。读完一个教学项目，也不能据此推断真实生产服务已经具备容量管理、故障恢复、灰度发布和完整可观测性。
 
 ## 46.3 mini-sglang 的核心特征
 
-mini-sglang 是 SGLang 的紧凑实现，目标是用更小代码解释现代 LLM serving 系统的复杂性。
+先把官方文档列出的能力当作“接下来可以验证的清单”，不要先把它们当作性能结论。
 
-从公开介绍看，它的核心能力包括：
+| 能力 | 初学者可以这样理解 | 读代码时要核对 |
+|---|---|---|
+| Radix Cache | 相同前缀的请求有机会复用已经算出的 KV | 命中到哪里、引用如何管理、何时回收 |
+| Chunked Prefill | 长输入分成小段处理，避免一次性压入过多工作 | 分块大小、调度顺序、吞吐和延迟的变化 |
+| Overlap Scheduling | 尽量让 CPU 准备下一步时，GPU 继续做当前工作 | 哪些步骤真的重叠、同步点在哪里、关闭后差异多大 |
+| Tensor Parallelism | 把模型计算分到多张 GPU 协作完成 | rank 如何启动、权重如何切分、通信发生在哪里 |
+| Attention 后端 | 根据设备和阶段调用不同的注意力实现 | Prefill 和 Decode 的选择、兼容条件、回退路径 |
+| 在线 API 与交互 Shell | 分别从客户端请求和终端对话使用模型 | 流式输出、异常、取消请求和会话历史 |
 
-1. Radix Cache。
-2. Chunked Prefill。
-3. Overlap Scheduling。
-4. Tensor Parallelism。
-5. FlashAttention / FlashInfer 等优化 kernel。
-6. OpenAI-compatible online serving。
-7. Interactive shell。
-8. Offline / online benchmark。
+比较可靠的学习主线是：
 
-这些能力说明它已经不只是教学级 generate loop，而是一个更接近真实 serving runtime 的项目。
+    一条请求怎么进入系统
+      -> 请求状态在哪里变化
+      -> KV Cache 怎样分配、命中和释放
+      -> Scheduler 如何安排下一步
+      -> 多 GPU 和 attention backend 怎样参与
+      -> 指标怎样证明改动有效
 
-学习时应该抓住一个主线：
-
-```text
-mini-sglang 如何在复杂请求、共享前缀、长上下文和在线服务场景下，尽量复用已有计算并稳定推进 decode？
-```
+这条主线会让你在遇到新名词时有落点：先找它处于请求链路的哪一段，再判断它改变了什么行为。
 
 ## 46.4 和第 34 章的关系
 
-第 34 章已经给过源码阅读路径：
+第 34 章给过 mini-sglang 的源码阅读入口。本章在此基础上把学习重点放到三件事：
 
-```text
-入口 API
-  -> 请求状态
-  -> scheduler
-  -> KV cache
-  -> RadixAttention / prefix sharing
-  -> model runner
-  -> sampler
-  -> structured output / streaming
-```
+1. 用 tiny-llm 和 nano-vLLM 建立基础后，怎样读 mini-sglang 的系统边界。
+2. 怎样把缓存、调度、后端这些概念变成能测量的工程问题。
+3. 怎样把读源码和一个可以复现、可以解释的项目练习连起来。
 
-本章的角度不同。
-
-本章更关注：
-
-1. 读 mini-sglang 前你应该已经从 tiny-llm、nano-vLLM 得到什么基础。
-2. 读 mini-sglang 时应该特别强化哪些 SGLang 特有概念。
-3. 如何把它变成一个可展示的系统项目。
-4. 如何从 mini-sglang 过渡到完整 SGLang。
-
-也就是说，第 34 章是“怎么读源码”，本章是“为什么读、读出什么、怎么用它做项目”。
+如果你还没有按第 34 章实际跑过或读过源码，可以先用那个路径完成第一次浏览。本章的阅读顺序从“一条请求怎样走完”开始，之后再拆解各项优化；它不代替源码中的版本、设备和模型兼容说明。
 
 ## 46.5 先带着 SGLang 问题读
 
-读 mini-sglang 前，先回忆 SGLang 要解决的问题。
+读代码前，先选一个用户请求，例如“给一段代码做解释”，然后沿着系统问：
 
-vLLM-like engine 主要关注：
+- HTTP 请求由哪个组件接收？
+- 文本在哪一步转换成 token？
+- 哪个组件决定本轮可以处理哪些请求？
+- 模型输出的 token 怎样回到客户端？
+- 请求取消、推理报错或客户端断开时，哪些状态要清理？
+- 开启多个 GPU 后，哪个 rank 接收请求，其他 rank 怎样参与？
 
-```text
-大量独立请求如何高吞吐、低延迟地生成。
-```
+mini-sglang 的架构文档把服务分为 API Server、Tokenizer Worker、Detokenizer Worker 和 Scheduler Worker。多 GPU 模式下，每张 TP GPU 对应一个 Scheduler Worker。控制消息通过 ZeroMQ 传递，GPU 间的大张量通信使用 NCCL（经由 torch.distributed）。文档给出的基本流程是：
 
-SGLang 进一步关注：
+    API Server
+      -> Tokenizer
+      -> Rank 0 Scheduler
+      -> 其他 TP Scheduler
+      -> 各自的 Engine 执行
+      -> Rank 0 收集输出
+      -> Detokenizer
+      -> API Server 流式返回
 
-```text
-复杂 LLM programs 如何高效执行。
-```
-
-复杂 LLM programs 可能包括：
-
-1. 多轮对话。
-2. few-shot prompt。
-3. 多分支生成。
-4. structured output。
-5. tool calling。
-6. agent loop。
-7. RAG prompt assembly。
-8. 多请求共享长前缀。
-
-这些场景有一个共同点：
-
-```text
-很多请求之间存在可复用前缀，很多请求内部存在结构化执行状态。
-```
-
-所以读 mini-sglang 时，不要只问它是不是有 scheduler 和 KV cache。
-
-要问：
-
-```text
-它如何发现和复用 prefix？
-它如何把复杂请求映射成 runtime 可调度的状态？
-它如何让 decode 稳定推进，同时隐藏 CPU 调度开销？
-```
+这份架构说明是阅读入口，不代表每个模型、每个请求模式都完全走相同路径。对照你锁定的 commit，看实际启动了哪些进程、消息里带了什么字段、哪一处开始等待 GPU。面试时能把这条路径讲清楚，通常比只背模块名更有说服力。
 
 ## 46.6 第一重点：Radix Cache
 
-Radix Cache 是 mini-sglang 最值得重点看的能力。
+先看一个常见业务场景：每个请求都带同一份系统提示和工具说明，最后的问题各不相同。
 
-普通 prefix cache 可以理解成：
+    请求 A：公共说明 + 问题 A
+    请求 B：公共说明 + 问题 B
+    请求 C：公共说明 + 问题 C
 
-```text
-hash(prefix tokens) -> cached KV
-```
+如果服务逐条从头计算，每次都要重新处理“公共说明”。Radix Cache 的目标是记住已经算过的共享前缀，让后来的请求在匹配到相同 token 前缀时复用对应的 KV Cache。
 
-如果完整 prefix 命中，就复用。
+可以把它先想成一棵按 token 前缀分叉的树：
 
-Radix Cache 更像一棵前缀树：
+    公共说明
+      -> 问题 A
+      -> 问题 B
+      -> 问题 C
 
-```text
-root
-  -> shared prefix A
-      -> branch B
-      -> branch C
-```
+它的价值不是“把历史聊天记录存起来”，而是让运行时有机会避免重复做共享前缀对应的 Prefill 计算。缓存命中效果受实际 token 是否相同、缓存是否仍在、内存压力和调度策略影响。
 
-它适合处理部分共享前缀。
+读实现时不要只看“查找前缀”这一段。沿着一个缓存命中继续追问：
 
-例如三个请求：
+1. 系统怎样找到最长的可复用前缀？
+2. KV 数据由谁持有？请求和缓存之间是复制还是共享引用？
+3. 请求结束时，哪些 KV 可以释放，哪些仍供其他请求使用？
+4. 显存不足时，缓存如何淘汰？
+5. 请求被取消或推理失败时，引用计数和队列状态是否仍能回到一致状态？
 
-```text
-R1: system prompt + tool spec + question A
-R2: system prompt + tool spec + question B
-R3: system prompt + tool spec + question C
-```
-
-它们共享：
-
-```text
-system prompt + tool spec
-```
-
-Radix Cache 的目标是让这段共享前缀的 KV 不要重复 prefill。
-
-读 Radix Cache 时，重点看七个操作：
-
-1. prefix match。
-2. longest prefix lookup。
-3. node split。
-4. insert。
-5. pin / unpin。
-6. eviction。
-7. cached KV 和 request KV 的 ownership。
-
-最重要的问题是 ownership：
-
-```text
-命中的 cached KV 是被当前 request 独占，还是多个 request 共享？
-当前 request 结束时，哪些 KV 可以释放，哪些要留在 radix cache？
-```
-
-如果这个问题没想清楚，很容易写出 KV 泄漏或错误释放。
+这些问题直接对应线上常见故障：显存不断上涨、缓存命中率很高但吞吐没提升、取消请求后资源没有归还，或错误地释放了另一个请求仍在使用的 KV。具体类名和方法名会随 commit 改变，先锁定版本，再从 kvcache 相关模块向调用方追踪。
 
 ## 46.7 Radix Cache 和 PagedAttention 的关系
 
-很多人会混淆 Radix Cache 和 PagedAttention。
+它们处理的是两个不同的问题。
 
-它们解决的问题不同。
+| 机制 | 主要解决的问题 | 用一句话记忆 |
+|---|---|---|
+| PagedAttention / 分页 KV 管理 | 一个请求的 KV 在显存里怎样分块放置和分配 | 让 KV 不必占用一整段连续显存 |
+| Prefix Cache / Radix Cache | 不同请求之间重复的前缀计算怎样复用 | 相同前缀有机会只算一次 |
 
-PagedAttention 解决：
+实际系统可以同时使用这两类机制：Radix Cache 决定哪些前缀的 KV 可以复用，分页管理决定这些 KV 怎样映射到物理显存块。它们不是互相替代的开关。
 
-```text
-一个请求的 KV 如何用不连续 block 管理，减少显存浪费和碎片。
-```
-
-Radix Cache 解决：
-
-```text
-多个请求之间的共享前缀 KV 如何复用，减少重复 prefill。
-```
-
-可以这样理解：
-
-```text
-PagedAttention: logical positions -> physical blocks
-Radix Cache: prefix token path -> reusable KV blocks
-```
-
-两者可以组合：
-
-```text
-Radix tree node 持有一段 prefix 对应的 KV blocks；request 命中 prefix 后，把这些 blocks 接到自己的 block table 或 KV reference 上。
-```
-
-面试中常见错误是说：
-
-```text
-有了 PagedAttention 就不需要 prefix cache。
-```
-
-这是错的。
-
-PagedAttention 主要是内存管理方式，prefix/Radix Cache 是计算复用策略。
+面试时可以用这个例子回答：三个请求有完全相同的系统提示，但各自的问题不同。分页管理帮助系统灵活放置三个请求的 KV；前缀缓存则可能复用系统提示对应的 KV。是否真的省时，还要看命中比例、缓存占用、请求长度和调度情况。
 
 ## 46.8 第二重点：Chunked Prefill
 
-mini-sglang 支持 chunked prefill，这和前面第 39 章、tiny-llm 第 2 周内容形成呼应。
+Prefill 要处理用户已经发来的输入。输入很长时，一次把整段输入送进模型会形成很大的瞬时工作量。Chunked Prefill 把长输入拆成若干段，让服务逐段处理。
 
-在 SGLang 场景中，chunked prefill 更重要，因为 prompt 可能非常长：
+mini-sglang 当前功能文档说明 Chunked Prefill 默认开启，并提供 max-prefill-length 参数配置分块长度；文档同时提醒，分块设置得过小可能降低性能。具体含义和默认值要以你锁定的版本及启动帮助为准。
 
-1. system prompt。
-2. few-shot examples。
-3. tool definitions。
-4. RAG retrieved chunks。
-5. conversation history。
-6. schema / grammar spec。
+用实际请求理解它：
 
-如果一次性 prefill，decode 会被长时间阻塞。
+- 一个长文档请求可能占用大量计算和显存，影响其他请求等待。
+- 分块后，Scheduler 有机会在处理这些输入片段时安排其他工作。
+- 分块会带来调度和拼接成本，分得越细不等于越快。
+- Prefill 分块影响的是输入处理阶段，不要误说成把生成出来的回复切块。
 
-Chunked prefill 的关键问题是：
-
-1. chunk size 如何定。
-2. chunk 之间是否允许 decode 插队。
-3. prefix cache 命中后剩余 suffix 如何 chunk。
-4. position 如何连续。
-5. KV 如何逐 chunk 写入。
-6. 如果请求取消，已经写入的 partial KV 如何清理。
-
-读 mini-sglang 时，要把 chunked prefill 和 Radix Cache 一起看：
-
-```text
-先命中共享 prefix，再对未命中的 suffix 做 chunked prefill。
-```
-
-这才是长 prompt serving 的真实路径。
+评估时同时看长输入和短输入，记录首 token 延迟、总完成时间、吞吐、显存峰值和排队时间。若只看总吞吐，可能掩盖短请求等待变长；若只看单个长请求，也看不出并发情况下的变化。
 
 ## 46.9 第三重点：Overlap Scheduling
 
-mini-sglang 的一个重要能力是 overlap scheduling。
+Scheduler 在 CPU 上做请求选择、状态更新和任务准备；GPU 负责模型计算。如果 GPU 每完成一步都必须等待 CPU 完整准备好下一步，CPU 侧的一些等待会降低设备利用率。
 
-它要解决的是：
+Overlap Scheduling 的目标是让部分 CPU 调度工作和 GPU 计算时间重叠。它不是“让 GPU 计算更快”，而是减少计算之间因为准备工作产生的空等。能重叠哪些阶段、需要哪些同步，必须看当前实现。
 
-```text
-CPU 侧调度、请求处理、metadata 构造，不要阻塞 GPU 计算。
-```
+mini-sglang README 提供了关闭 overlap scheduling 的离线对照入口：
 
-一个 naive engine 可能是：
+    MINISGL_DISABLE_OVERLAP_SCHEDULING=1
 
-```text
-CPU schedule
-  -> prepare batch metadata
-  -> GPU forward
-  -> CPU update states
-  -> next schedule
-```
+在固定硬件、模型、请求长度和并发条件下，可以比较开启与关闭时的吞吐、首 token 延迟、每 token 延迟、GPU 利用率和 p95 延迟。先做预热，再重复运行多次，并记录 commit 和运行参数。不要把不同负载下的单次数字当作优化收益。
 
-这会导致 GPU 在 CPU 调度期间空等。
-
-Overlap scheduling 的思路是：
-
-```text
-GPU 正在执行 batch N 时，CPU 准备 batch N+1 的调度和 metadata。
-```
-
-简化表示：
-
-```text
-time ---&gt;
-
-CPU: schedule N      schedule N+1      schedule N+2
-GPU:        forward N        forward N+1        forward N+2
-```
-
-读 overlap scheduling 时，重点看：
-
-1. 哪些工作在 CPU 侧。
-2. 哪些工作在 GPU 侧。
-3. 两者之间如何同步。
-4. 请求状态何时可见。
-5. batch metadata 是否可以提前构造。
-6. 取消、abort、完成请求如何处理。
-7. 关闭 overlap 后性能如何变化。
-
-这个能力很适合做实验：
-
-```text
-开启 overlap scheduling vs 关闭 overlap scheduling
-比较吞吐、TPOT 和 GPU utilization
-```
+还要专门检查取消和失败路径：GPU 正在计算时请求被取消，后续调度是否仍会把旧请求当作活跃请求？资源是否最终释放？系统是否可能因等待某个 rank 的消息而卡住？这些问题能帮助你从“功能跑通”进一步走到“工程行为可靠”。
 
 ## 46.10 第四重点：Online Serving
 
-nano-vLLM 和 tiny-llm 更偏 offline 或教学执行路径。
+Online Serving 是通过服务接口接收外部请求并返回结果。mini-sglang 文档说明它提供 OpenAI 兼容的 Chat Completions 接口。兼容接口方便现有客户端接入，但“接口兼容”并不意味着所有参数、工具调用、结构化输出和边界行为都与某个 OpenAI 服务完全一致。
 
-mini-sglang 更值得看的一个点是 online serving。
+观察一条在线请求时，至少确认：
 
-Online serving 和 offline inference 的差异是：
+- 客户端传了什么请求体，服务如何校验？
+- 请求何时进入排队，使用什么 ID 关联日志和输出？
+- 流式返回按什么格式发送，客户端断开后服务如何处理？
+- 超时、模型错误、显存不足时返回什么状态？
+- 同一个客户端重试会不会导致重复执行？
+- 输入长度和并发是否有限制？
 
-```text
-offline: 一批请求已经给定，系统尽快处理完
-online: 请求持续到达，要处理排队、streaming、取消、超时、负载和错误
-```
-
-读 online serving 时，重点看：
-
-1. OpenAI-compatible API 如何接入。
-2. chat messages 如何转 prompt。
-3. sampling params 如何解析。
-4. streaming response 如何返回。
-5. 请求如何进入 runtime 队列。
-6. 客户端断开如何 abort。
-7. 错误如何返回。
-
-这部分能补上教学项目常缺的服务化视角。
-
-如果你想做简历项目，online serving 比单纯 offline generate 更有说服力。
+用 curl 或 OpenAI 兼容客户端做 smoke check 可以证明服务接口可连接；它不能代替并发压测、错误注入和资源泄漏检查。生产服务还需要明确超时、限流、隔离、指标和日志策略。
 
 ## 46.11 第五重点：Interactive Shell
 
-mini-sglang 支持 interactive shell。
+Interactive Shell 是从终端直接和模型对话的方式。mini-sglang 当前文档说明 Shell 会保留聊天历史，并提供 /reset 清空当前对话。
 
-Shell 看起来只是一个 demo，但它能帮助你观察多轮对话状态。
+它适合快速验证：
 
-重点看：
+- 模型能不能正常加载和生成？
+- 多轮历史是否进入下一次请求？
+- /reset 后旧上下文是否真的不再影响回答？
+- 改动后输出路径有没有明显错误？
 
-1. 多轮 history 如何保存。
-2. `/reset` 如何清理状态。
-3. 每轮 prompt 如何拼接。
-4. 多轮共享前缀是否能命中 Radix Cache。
-5. streaming token 如何打印。
-6. 用户中断如何处理。
-
-多轮对话是 prefix sharing 的天然场景。
-
-例如：
-
-```text
-turn 1: system + user1
-turn 2: system + user1 + assistant1 + user2
-turn 3: system + user1 + assistant1 + user2 + assistant2 + user3
-```
-
-后续轮次包含前面轮次的大量 prefix。
-
-这正是 Radix Cache 可以发挥作用的地方。
+它不适合证明在线服务能承受多少并发，也不能覆盖 HTTP 流式响应、请求取消和多租户隔离。把 Shell 当开发阶段的快速入口，把 API 和负载测试当服务行为的验证入口。
 
 ## 46.12 第六重点：Tensor Parallelism
 
-mini-sglang 支持 tensor parallel。
+模型放不进一张 GPU，或需要多卡共同执行时，可以通过 Tensor Parallelism 将部分模型权重和计算分到多张 GPU。mini-sglang 文档使用 tp 参数指定并行度，并说明多 GPU 下每张 TP GPU 对应一个 Scheduler Worker。
 
-这让它比很多教学项目更接近生产 serving。
+对初学者来说，先追踪三个问题：
 
-读 TP 时，不需要一开始看所有通信细节。
+1. 一个模型层的权重怎样切分到不同 rank？
+2. 每个 rank 收到同一请求后，各自算什么？
+3. 哪些步骤必须等待其他 rank 的结果，通信耗时在哪里？
 
-先看：
+多卡不一定更快。模型切分和通信会增加协调成本；当模型很小、请求很短或 GPU 之间通信较慢时，新增卡数未必换来更低延迟。评估时对比端到端延迟、吞吐、显存占用和 GPU 间通信，不要只报告卡数。
 
-1. `--tp` 参数如何进入配置。
-2. worker 或 model runner 如何知道自己的 rank。
-3. 权重如何 shard。
-4. linear 层如何切分。
-5. attention heads 如何分配。
-6. forward 中哪些地方需要通信。
-
-然后再连接第 24 章和第 41 章：
-
-```text
-TP 可以承载更大模型，但 decode 阶段每层通信会进入 TPOT 关键路径；跨节点 TP 尤其要谨慎。
-```
-
-mini-sglang 的 TP 适合用来理解生产系统里的模型并行入口。
+如果面试官问为什么 TP 后延迟变差，可以从模型是否太小、并行度是否过高、通信和同步是否占主导、输入和 batch 是否足以利用 GPU 这几方面排查。
 
 ## 46.13 第七重点：Kernel Backend
 
-mini-sglang 集成 FlashAttention、FlashInfer 等优化 kernel。
+Attention Backend 是注意力计算的具体实现。mini-sglang 当前功能文档列出 FlashAttention、FlashInfer 和 TensorRT-LLM FMHA，并说明 Prefill 与 Decode 可以使用不同后端；某些后端还限制 page size。文档中的参数名、默认值、设备条件和支持范围会变化，启动前应查看当前版本的帮助和功能说明。
 
-读 kernel backend 时，不要陷入每个 CUDA kernel 的实现细节。
+初学者可以先按下面的方式理解：
 
-先看接口边界：
+- Prefill 一次处理较多输入 token，适合关注批量计算效率和显存访问。
+- Decode 每次生成少量 token，反复调用模型，调度与访存开销更显眼。
+- 不同后端面向的硬件和输入形状不同，所以系统可能为两个阶段选择不同实现。
 
-1. runtime 如何选择 attention backend。
-2. prefill 和 decode 是否使用不同 kernel。
-3. attention metadata 如何传入 kernel。
-4. KV layout 对 kernel 有什么要求。
-5. fallback 路径是什么。
-
-Serving engine 的关键不是“会写所有 kernel”，而是知道：
-
-```text
-scheduler 和 KV manager 产出的 metadata 必须满足 kernel backend 的输入约束。
-```
-
-如果 metadata 错了，kernel 再快也没用。
-
-FlashInfer 可以作为这一层的代表来理解。它不是 vLLM、SGLang、TensorRT-LLM 这种完整 serving engine，而是服务 attention、sampling、KV cache 等推理算子的 kernel / backend 组件。公开论文把它定位为 customizable attention engine for LLM serving，重点是适配不同 KV cache layout、batching 形态和 attention 场景。
-
-面试中可以用三层来区分：
-
-```text
-kernel / backend：FlashAttention、FlashInfer，优化单步算子和 metadata contract
-runtime / engine：vLLM、SGLang，管理请求、scheduler、KV、streaming、metrics
-platform：router、quota、observability、canary、cost、SLO、incident response
-```
-
-因此，FlashInfer 的价值不是“替代 serving engine”，而是让 engine 在特定 workload 下有更好的 attention backend 选择。真正上线时还要看框架集成、fallback、CUDAGraph 约束、KV layout 兼容、长上下文、并行生成和可观测指标。
+不要只看“后端名字更新”就认为更快。固定模型、请求长度、并发和 GPU，测首 token 延迟、每 token 延迟、吞吐和显存；遇到不支持的配置时，还要确认系统是报错、回退还是静默切换。
 
 ## 46.14 第八重点：Structured Generation
 
-完整 SGLang 很强调 structured generation 和 constrained decoding。
+Structured Generation 是让输出遵守一个可检查的格式，例如 JSON Schema、正则表达式或语法规则。只在提示词里写“请输出 JSON”，并不能保证结果一定符合 JSON 格式；如果服务需要强约束，就要了解它是否支持 grammar 或 constrained decoding，以及客户端最终是否还会校验结果。
 
-mini-sglang 是否完整覆盖所有 grammar 能力，会随版本变化。
+这里要特别区分项目边界：截至本章查阅的 mini-sglang README、功能说明和架构说明，结构化输出没有被列为 mini-sglang 的已声明功能。因此，不要仅因为完整 SGLang 有结构化输出能力，就说 mini-sglang 当前版本已经实现。完整 SGLang 的官方文档说明了 JSON Schema、正则和 EBNF 等受约束输出方式；这可以作为你继续阅读完整项目的线索。
 
-学习时应该关注接口边界，而不是强行要求教学项目覆盖全部能力。
-
-结构化生成的核心链路是：
-
-```text
-schema / regex / grammar
-  -> grammar state
-  -> valid token mask
-  -> sampler
-  -> update grammar state
-```
-
-读 mini-sglang 时，重点问：
-
-1. 请求中是否能携带结构化约束。
-2. 约束在哪里解析。
-3. 每个 request 的 grammar state 存在哪里。
-4. valid token mask 是否进入 sampler。
-5. streaming 时如何保证结构合法。
-6. 约束失败如何处理。
-
-如果 mini-sglang 没有完整实现，也可以把它作为设计练习：
-
-```text
-如何给 mini-sglang 增加一个最小 regex constrained decoding？
-```
+如果想把它做成练习，先定义请求格式和输出约束，再验证非法输出是否会被阻止或被服务拒绝。还要测试模型提前结束、达到最大 token 数、并发请求使用不同 schema 等情况。仅仅让模型“看起来输出了 JSON”不是约束生成的验证。
 
 ## 46.15 第九重点：Tool / Agent Serving
 
-SGLang 的另一个价值是更适合复杂 LLM program。
+Tool Calling 通常包含几个不同环节：模型生成工具调用意图，服务解析工具名和参数，应用执行外部工具，再把执行结果放回对话继续生成。让模型生成一段像工具调用的文本，不等于工具真的被调用；解析器能识别调用，也不等于 serving runtime 替应用安全执行了数据库查询或代码。
 
-Tool / Agent serving 不是简单多一个 HTTP API。
+当前 mini-sglang 的 README、功能说明和架构说明没有把 Tool / Agent Serving 列为已声明能力。完整 SGLang 文档则包含多种 tool parser 和工具调用接口。读项目时把“模型输出格式”“serving 层解析”“应用执行外部动作”分开核对，避免把这些层混在一起。
 
-它会影响 runtime：
-
-1. Prompt 里有 tool schema。
-2. 输出可能是 tool call JSON。
-3. Streaming 时 tool arguments 需要增量拼接。
-4. Tool result 会回灌成下一轮上下文。
-5. 多轮 agent loop 会产生大量共享 prefix。
-6. structured generation 可能约束 tool call 格式。
-
-读 mini-sglang 时，可以关注：
-
-1. chat template 是否支持 tools。
-2. tool schema 如何拼进 prompt。
-3. 输出 parser 是否和 runtime 解耦。
-4. tool call 是否只是解析，不负责真实执行。
-5. agent loop 是否留给应用层。
-
-真实工具执行通常不应该放进推理引擎核心，因为它涉及权限、网络、超时、安全和审计。
-
-推理 runtime 更适合负责：
-
-```text
-生成和解析 tool call，并高效维护上下文。
-```
+工程上，真正执行工具还要考虑白名单、参数校验、超时、重试、幂等、权限和审计。模型输出不能直接成为数据库语句或 shell 命令。对于 agent loop，还要设置轮数和总时长上限，避免一次请求无限调用工具。
 
 ## 46.16 mini-sglang 和完整 SGLang 的差距
 
-mini-sglang 是教学项目，不是完整生产系统。
+mini-sglang 的定位是紧凑实现和学习入口。它可以帮助你看清服务请求和关键优化怎样组合，但不能据此认为它拥有完整 SGLang 的模型覆盖、功能范围、运维工具、故障恢复或生产部署能力。
 
-它可能省略或简化：
+比较两者时，分四层说清楚：
 
-1. 更多模型架构。
-2. 更多硬件后端。
-3. 更完整的分布式部署。
-4. 更复杂的 grammar backend。
-5. 更完整的 speculative decoding。
-6. 更复杂的 tool parser。
-7. 多租户隔离。
-8. 完整 metrics、tracing、dashboard。
-9. 故障恢复和自动扩缩容。
-10. 更复杂的 PD 分离和跨节点 serving。
+| 对比层 | 应该核对什么 |
+|---|---|
+| 项目定位 | 紧凑实现、教学参考还是生产运行时 |
+| 功能清单 | 该 commit 明确支持什么，不支持什么 |
+| 系统规模 | 进程、模型、并行策略和部署方式 |
+| 可靠性与运营 | 指标、日志、限流、失败恢复、升级和回滚 |
 
-但它保留了学习 SGLang 的关键骨架：
-
-```text
-runtime + scheduler + KV cache + Radix Cache + model runner + sampler + online serving
-```
-
-这就是它的价值。
+README 中的“约 5000 行”是项目方对代码规模的描述，不是完整性或性能证明。升级到完整 SGLang 时，先从相同概念的对应实现切入，再比较接口、状态管理、边界条件和运行机制，不要期待目录或类名一一对应。
 
 ## 46.17 和生产 SGLang 源码怎么衔接
 
-读完 mini-sglang 后，不要直接在完整 SGLang 里乱搜。
+可以按照下面的顺序阅读，避免一开始就陷入大量文件：
 
-应该带着映射去读。
+1. 固定 mini-sglang 的 commit，记录环境、模型和启动参数。
+2. 先看 README 和架构文档，画出 API、Tokenizer、Scheduler、Engine、Detokenizer 的请求路径。
+3. 从服务启动入口追到子进程创建和消息定义。
+4. 选一条请求，追踪 Request 状态如何从接入、排队、执行到结束。
+5. 再选择一个具体优化，例如 Radix Cache，追踪命中、KV 引用和回收。
+6. 最后看多卡、attention backend 和 benchmark 如何接入。
 
-映射方式：
-
-| mini-sglang 认知 | 完整 SGLang 中要找的能力 |
-|---|---|
-| request state | 更完整的请求对象、会话状态、abort 状态 |
-| scheduler | 更复杂的调度策略、token budget、prefill/decode 策略 |
-| Radix Cache | 更完整的 prefix cache、eviction、ref count |
-| model runner | 多模型、多后端、CUDA graph、attention backend |
-| sampler | penalties、logprobs、grammar mask、speculative verify |
-| online serving | OpenAI API、streaming、metrics、错误处理 |
-| TP | 分布式 worker、通信、rank 管理 |
-
-这样读完整 SGLang 时，每个复杂模块都有锚点。
+每读完一个模块，写一段自己的说明：输入是什么、输出是什么、会改哪些状态、失败时资源如何恢复。然后对照完整 SGLang 中相同职责的模块。这个方法比试图一次读完整个大仓库更容易发现关键差异。
 
 ## 46.18 适合做的改造练习
 
-mini-sglang 的练习应该围绕 SGLang 特色展开。
+### 练习一：画出请求时序图
 
-练习一：Radix Cache 可视化。
+选一个普通 Chat Completions 请求，从 API Server 开始画到客户端收到第一个 token 和最终结束。每一步标出进程、消息或张量、请求状态。再补上取消请求和模型报错两条分支。
 
-构造多个共享 system prompt 的请求，打印 radix tree split、insert、match、evict。
+### 练习二：验证前缀复用
 
-练习二：prefix 命中率统计。
+准备一组前缀相同、问题不同的请求，再准备一组完全不同的请求。确保输入 token 数、输出长度和运行条件可比。对照开启 Radix Cache 与使用 naive cache 时的首 token 延迟、吞吐、缓存占用和显存峰值。
 
-统计请求的 prefix hit length、hit ratio、节省 prefill token 数。
+实验记录至少写清：commit、模型、GPU、请求数量、并发度、输入输出长度、预热方式、运行次数和统计口径。若差异很小，也要如实写出；不能只挑最好的一次。
 
-练习三：chunked prefill ablation。
+### 练习三：检查 Overlap Scheduling
 
-对比不同 chunk size 下 TTFT、TPOT p99、吞吐和 GPU utilization。
+按 README 提供的入口做开启与关闭对照。除了吞吐，还要观察首 token 延迟、每 token 延迟、GPU 利用率和取消请求后的资源回收。确保两组使用同一批输入和相同运行条件。
 
-练习四：overlap scheduling ablation。
+### 练习四：检查长输入下的 Chunked Prefill
 
-关闭 overlap scheduling，对比吞吐和 GPU 空闲时间。
+选择短输入和长输入混合的请求集，逐步调整 prefill 分块大小。观察长请求是否更容易完成、短请求等待是否变化、峰值显存是否变化。保留一个基线值，不要只报告调参后最好的配置。
 
-练习五：online serving 压测。
+### 练习五：观察 TP 与 Backend
 
-用持续到达的请求测 TTFT、TPOT、QPS、错误率和 streaming 平滑度。
-
-练习六：多轮对话 prefix reuse。
-
-用 shell 或 chat API 构造多轮对话，观察后续轮次是否命中历史 prefix。
-
-练习七：最小 structured decoding。
-
-实现一个简单 digit-only 或 JSON-like token mask，接入 sampler。
-
-练习八：tool call parser。
-
-让模型输出一个简化 tool call JSON，并实现 streaming parser。
-
-练习九：KV cache 泄漏测试。
-
-构造 abort、timeout、client disconnect，检查 KV blocks 和 radix cache pin 是否释放。
-
-练习十：mini-sglang 到完整 SGLang 对照报告。
-
-列出 mini-sglang 简化了哪些生产能力，以及完整 SGLang 如何补齐。
+在硬件允许时，对比单卡和多卡 TP，再分别比较可用的 Prefill/Decode 后端。记录配置是否真的生效、是否发生回退、瓶颈是否从计算转为通信。每次只改变一个主要变量，结果才容易解释。
 
 ## 46.19 适合写进简历的项目描述
 
-如果你基于 mini-sglang 做过改造，可以这样写：
+简历描述必须来自真实完成并可复现的工作。可以用下面的结构组织，不要把示例占位内容直接当成项目成果：
 
-```text
-基于 mini-sglang 阅读和改造 SGLang-style LLM serving runtime，重点分析 scheduler、KV cache、Radix Cache、chunked prefill、overlap scheduling 和 online serving；实现 prefix hit ratio、节省 prefill token 数、TTFT/TPOT p99、KV block 使用量等指标，并通过共享前缀请求、多轮对话和长 prompt 压测验证 Radix Cache 与 chunked prefill 对延迟和吞吐的影响。
-```
+    基于固定 commit 的 mini-sglang，追踪并梳理 API、Tokenizer、
+    Scheduler、Engine 和 KV Cache 的请求路径；针对某类请求设计
+    前缀复用或调度对照实验，在注明 GPU、模型、请求长度和并发度的条件下，
+    记录 TTFT、TPOT、吞吐及显存变化；根据测量结果分析收益和适用边界。
 
-如果更偏 structured generation / agent：
+如果你做了代码改动，再补上：
 
-```text
-在 mini-sglang 基础上实现简化 structured decoding 和 tool call parser，将 grammar/token mask 接入 sampler，并支持流式解析 tool call arguments；结合 Radix Cache 观察多轮 agent prompt 的 prefix reuse，分析结构化输出、工具调用和 prefix sharing 对 serving runtime 的要求。
-```
+- 具体改了哪个模块和请求路径。
+- 改动解决了什么可复现的问题。
+- 你怎样验证正常、失败、取消和并发场景。
+- 指标变化来自多少轮测试，是否存在回归。
+- 哪些结论只适用于当前模型、硬件和负载。
 
-这比单纯写“读过 SGLang 源码”更有说服力。
-
-因为它说明你理解：
-
-1. SGLang 的特色在哪里。
-2. 你做过可观测指标。
-3. 你做过 ablation。
-4. 你理解 prefix、scheduler、KV、sampler 之间的关系。
+不要写“性能提升 3 倍”但没有基线、硬件、请求分布和复现实验。资深面试官通常会沿着这些条件继续追问。
 
 ## 46.20 常见误区
 
-误区一：把 mini-sglang 当成另一个 vLLM clone。
+1. **把项目方的性能描述当作适用于所有场景的结果。**
+   性能结论要绑定模型、硬件、输入长度、并发和测量方法。
 
-它确实有通用 serving engine 能力，但学习重点应该放在 SGLang runtime 特色上。
+2. **把 Radix Cache 和 PagedAttention 当成同一种机制。**
+   一个侧重跨请求复用前缀 KV，一个侧重 KV 的分块管理。
 
-误区二：只看 benchmark，不看请求生命周期。
+3. **认为分块越小就越快。**
+   分块会改变调度和执行开销，太小可能降低性能。
 
-性能数字没有请求状态、cache 命中、调度策略支撑，很难解释。
+4. **认为多卡必然降低延迟。**
+   需要把计算收益和通信、同步成本一起测量。
 
-误区三：把 Radix Cache 理解成普通 hash cache。
+5. **把 OpenAI 兼容理解成完全相同的行为。**
+   参数、错误语义、工具调用和结构化输出都要按实际版本核对。
 
-Radix Cache 的关键是部分前缀匹配、tree split、节点复用和 eviction。
+6. **把完整 SGLang 的功能直接归到 mini-sglang。**
+   以当前 commit 的 README、功能文档、源码和运行结果为准。
 
-误区四：忽略 overlap scheduling。
-
-很多 serving 性能问题不只在 GPU kernel，也在 CPU 调度和 metadata 准备是否阻塞 GPU。
-
-误区五：把 tool execution 放进 engine 核心。
-
-推理 runtime 可以解析和生成 tool call，但真实工具执行通常属于应用层或 agent runtime。
-
-误区六：忘记和完整 SGLang 对照。
-
-mini-sglang 是学习桥梁，不是终点。
+7. **只验证成功请求。**
+   取消、超时、模型异常和客户端断开同样会影响调度和资源回收。
 
 ## 46.21 面试官会怎么问
 
-问题一：mini-sglang 相比 nano-vLLM 和 tiny-llm，最值得学什么？
-
-回答要点：tiny-llm 适合理解底层算子和 serving 优化动机，nano-vLLM 适合理解 vLLM-like engine 骨架，mini-sglang 适合理解 SGLang-style runtime，重点是 Radix Cache、prefix sharing、chunked prefill、overlap scheduling、online serving、structured generation 和 tool/agent serving。
-
-问题二：Radix Cache 和普通 prefix cache 有什么不同？
-
-回答要点：普通 prefix cache 更像完整 prefix hash 命中；Radix Cache 用前缀树支持最长前缀匹配、部分共享、节点 split/insert/evict。它适合 system prompt、tool schema、few-shot、多轮对话等大量共享前缀场景。
-
-问题三：Overlap scheduling 解决什么问题？
-
-回答要点：它让 CPU 侧调度和 batch metadata 准备与 GPU forward 重叠，避免 GPU 等 CPU。GPU 执行 batch N 时，CPU 可以准备 batch N+1，从而提升吞吐并降低调度开销对 TPOT 的影响。
-
-问题四：mini-sglang 为什么适合学习在线 serving？
-
-回答要点：它支持 OpenAI-compatible server、interactive shell、offline/online benchmark，可以观察持续请求到达、streaming、取消、错误、排队、TTFT/TPOT、prefix cache 命中和 scheduler 行为，比只跑 offline generate 更接近真实服务。
-
-问题五：mini-sglang 和完整 SGLang 的关系是什么？
-
-回答要点：mini-sglang 是紧凑教学实现，保留 runtime、scheduler、KV cache、Radix Cache、model runner、sampler、online serving 等骨架；完整 SGLang 有更多模型、后端、分布式、grammar、speculative decoding、tool parser、metrics、故障恢复和生产工程能力。
+- 你如何从一次 API 请求定位到具体 Scheduler 和 Engine？
+- Radix Cache 的命中如何减少 Prefill 工作？什么情况下命中了但收益仍然不明显？
+- Radix Cache 与 PagedAttention 的职责有什么区别？
+- Chunked Prefill 为什么可能改善长输入场景？太小会带来什么代价？
+- Overlap Scheduling 隐藏的是什么等待？你怎样证明收益来自它？
+- TP 为什么可能增加吞吐，却没有降低单请求延迟？
+- Prefill 和 Decode 为什么可能使用不同 Attention Backend？
+- 你如何确保开启缓存前后的实验可比？
+- 客户端中途断开时，服务需要完成哪些清理？
+- 如何确认一个项目支持受约束 JSON 输出，而不是仅靠提示词？
+- Tool Parser 和实际工具执行之间还有哪些安全边界？
+- 你从 mini-sglang 迁移到完整 SGLang 时会先比较什么？
 
 ## 46.22 标准回答模板
 
-如果面试官问“你怎么通过 mini-sglang 学 SGLang”，可以这样回答：
+可以按“场景、机制、验证、边界”组织回答：
 
-```text
-我会把 mini-sglang 放在 tiny-llm 和 nano-vLLM 之后读。tiny-llm 帮我理解 attention、RoPE、GQA、KV cache、FlashAttention、continuous batching、chunked prefill 这些能力为什么出现；nano-vLLM 帮我理解一个 vLLM-like engine 的 sequence、scheduler、block manager、model runner 骨架；mini-sglang 则用来理解 SGLang-style runtime 的特色。
+> 我先确认目标请求和基线指标，再沿着 API、Tokenizer、Scheduler、Engine 和 KV Cache 的链路定位瓶颈。以 Radix Cache 为例，它可以复用 token 前缀相同的请求所对应的 KV，减少重复 Prefill；PagedAttention 负责 KV 的分块管理，两者解决的问题不同。我会固定模型、硬件、输入输出长度和并发度，对比缓存开启前后的 TTFT、吞吐、显存和缓存占用，同时检查取消与失败时的资源回收。结果只对这组模型、硬件和负载成立；如果缓存命中高但端到端没有改善，我会继续检查调度、显存压力和瓶颈是否已经转移。
 
-读 mini-sglang 时，我不会只看它有没有普通 scheduler 和 KV cache，而会重点看 Radix Cache、chunked prefill、overlap scheduling、online serving、structured generation 和 tool/agent serving。Radix Cache 用前缀树支持最长前缀匹配和部分共享，适合 system prompt、tool schema、few-shot、多轮对话这类共享前缀场景；chunked prefill 处理长 prompt，避免 prefill 长时间阻塞 decode；overlap scheduling 让 CPU 侧调度和 metadata 准备与 GPU forward 重叠，减少 GPU 空等。
-
-我会做几个实验验证理解：构造共享 system prompt 的请求观察 radix tree split 和 prefix hit length；关闭 overlap scheduling 做 ablation；对比不同 chunk size 下 TTFT、TPOT p99 和吞吐；用 online benchmark 观察持续请求到达下的 streaming 平滑度、错误率和 KV 使用量。
-
-mini-sglang 不是完整生产 SGLang，它会简化更多模型、后端、分布式、grammar、speculative decoding、metrics 和故障恢复能力。但它能建立 SGLang Runtime 的骨架，读完后再去看完整 SGLang，就可以把复杂模块挂回 request state、scheduler、Radix Cache、model runner、sampler 和 online serving 这条主线。
-```
+回答时把你亲自运行过的指标补进去。没有做过的实验就说明验证计划，不要编造数据。资深面试中，讲清楚问题、测量方法和结论边界，通常比堆更多术语有用。
 
 ## 46.23 小练习
 
-1. 对比 tiny-llm、nano-vLLM、mini-sglang 三者的学习重点。
-2. 画出 mini-sglang 中一个 online request 的生命周期。
-3. 构造三个共享前缀请求，画出 Radix Cache 的 tree split 和 insert。
-4. 统计 prefix hit length 和节省的 prefill token 数。
-5. 解释 Radix Cache 和 PagedAttention 的区别。
-6. 对比 chunked prefill 开关或不同 chunk size 下的 TTFT、TPOT 和吞吐。
-7. 关闭 overlap scheduling，观察吞吐和 GPU utilization 的变化。
-8. 用 interactive shell 分析多轮对话中的 prefix reuse。
-9. 设计一个最小 structured decoding token mask，并说明如何接入 sampler。
-10. 设计一个 tool call streaming parser。
-11. 构造 abort 请求，检查 KV cache 和 Radix Cache pin 是否释放。
-12. 写一页 mini-sglang 到完整 SGLang 的差距分析。
+1. 用自己的话画出一次请求从 HTTP 到生成结束的流程，并标出每个组件负责什么。
+2. 写一个三个请求共用系统提示、问题不同的例子，说明 Radix Cache 可能复用哪一段。
+3. 写出一份最小对照实验计划，比较开启和关闭 Overlap Scheduling。
+4. 解释 Chunked Prefill、PagedAttention 和 Radix Cache 分别改变了什么。
+5. 找出当前 commit 的注意力后端参数和默认值，并记录 Prefill 与 Decode 是否使用相同后端。
+6. 设计一个取消请求的检查：怎样确认 Scheduler 不再推进该请求，KV 也最终被释放？
+7. 查阅当前 mini-sglang 功能文档，确认它是否声明结构化输出和工具调用支持；再对照完整 SGLang 文档说明差异。
+8. 准备一段项目介绍，至少包含基线、实验条件、指标、结论和限制。
 
 ## 46.24 本章总结
 
-mini-sglang 是学习 SGLang-style runtime 的关键过渡项目。
+mini-sglang 适合在掌握基础推理和轻量 engine 后，继续学习在线服务怎样由多个组件协作完成。先追一条请求，再读缓存、分块 Prefill、重叠调度、TP 和 Attention Backend；每项能力都要对应一个可以测量的问题。
 
-它和 tiny-llm、nano-vLLM 的分工不同：tiny-llm 帮你理解底层计算和 serving 优化动机，nano-vLLM 帮你理解 vLLM-like engine 骨架，mini-sglang 帮你理解复杂 LLM program runtime、prefix sharing、Radix Cache、overlap scheduling、online serving、structured generation 和 tool/agent serving。
+Radix Cache 关注共享前缀的 KV 复用，PagedAttention 关注 KV 的分块管理。Chunked Prefill 和 Overlap Scheduling 都需要结合真实负载验证，不能只看功能名称。阅读时要锁定 commit，区分 mini-sglang 当前明确列出的能力和完整 SGLang 的能力。
 
-读 mini-sglang 时，重点不是重复学习普通 scheduler 或 KV cache，而是看 SGLang 的特色如何落到工程实现：共享前缀如何命中和复用，长 prompt 如何 chunked prefill，CPU 调度如何与 GPU forward 重叠，在线请求如何进入 runtime，结构化输出和工具调用如何影响 sampler 和 streaming。
+学完后，你应该能从用户请求讲到执行组件，再从现象讲到验证方法，并清楚说明结论适用于什么条件。这正是把源码阅读转化为工程判断和面试表达的关键。
 
-读完这三个教学项目后，你应该能把“模型计算、engine 调度、runtime 语义”三层打通。
+## 研究证据记录
 
-下一章会进入第 47 章：如何从这些教学项目中抽象出推理框架的核心模块，形成自己的 mini serving engine 设计图。
+本章依据的官方资料、检索日期、支持的事实和适用边界见[mini-sglang 学习路线研究证据](../../research/book24-mini-sglang-learning-route-evidence-2026-12-09.md)。该记录用于保留本章采用的项目版本边界和来源，不代表本文已经运行这些 benchmark。

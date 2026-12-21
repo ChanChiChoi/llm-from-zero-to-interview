@@ -1,0 +1,2 @@
+# Install PyTorch separately from the CUDA-specific index shown in Book 25.
+transformers==5.27.0

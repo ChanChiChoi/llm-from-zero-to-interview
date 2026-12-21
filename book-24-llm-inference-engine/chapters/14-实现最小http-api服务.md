@@ -1,451 +1,658 @@
 # 第 14 章 实现最小 HTTP API 服务
 
-前面我们已经实现了 MiniEngine 的核心链路：请求队列、scheduler、prefill、decode 和 token streaming。但这些还停留在内部对象调用。本章把 MiniEngine 包成最小 HTTP API 服务，让外部客户端可以提交请求并接收结果。
+前面几章把推理链路放在进程内部：程序创建 `RequestState`，交给 MiniEngine，模型逐步生成 token。HTTP 服务要解决的是另一件事：把网络上的 JSON 请求安全地接进这条链路，再把结果送回客户端。
 
-这一章的目标不是做完整 OpenAI-compatible server，而是理解 API 层和 engine 层如何解耦：API 层负责接入、参数校验和连接管理，engine 层负责模型执行和调度。
+先把一次请求从头到尾记住：
 
-一句话概括：
+```text
+客户端发 POST
+  -> API 解析并校验请求
+  -> API 把请求交给 engine 所有者线程
+  -> engine 排队、调度并生成
+  -> API 等完整结果，或把文本增量编码成 SSE
+  -> 完成、失败、超时或断连都进入请求清理路径
+```
 
-> 最小 HTTP API 服务是 serving engine 的外部入口，它把 JSON 请求转换成 RequestState，并把 engine 的输出事件返回给客户端。
+本章用 `/generate` 讲清这条边界。读完后，你应能沿着一个 request ID 讲出请求在哪个队列里、哪个线程可以改它、客户端断开后如何通知 engine，以及过载时为什么要尽早拒绝。
 
 ## 14.0 本讲范围与资料
 
-资料校准口径：
+本章接第十二章的 `RequestState`、`MiniEngine.submit()` 和 `MiniEngine.step()`，也接第十三章的 `StreamingEvent`、每请求输出队列和 `cancel_requested`。HTTP 层只适配这些对象，不替代它们。
 
-1. FastAPI 官方文档用 Pydantic model 声明 request body，框架会读取 JSON、做类型转换、校验数据，并把 schema 用于 OpenAPI 文档。
-2. FastAPI / Starlette 的 `StreamingResponse` 可以接收普通 generator 或 async generator，把响应体逐段流式返回；长流式 generator 要能让出控制权，才能被取消。
-3. WHATWG HTML Server-Sent Events 标准定义了 `text/event-stream`、`event:`、`data:`、空行分隔、UTF-8 编码和 `EventSource` 消费方式。
-4. OpenAI API streaming 文档当前推荐 Responses API 的 typed semantic events；Chat Completions streaming 仍使用 data-only SSE，增量内容通过 `delta` 字段返回。本章只借鉴这些接口形态，不复刻完整字段。
+本章会搭出一个单进程教学服务的结构，覆盖请求字段校验、上下文检查、有限准入、engine 后台循环、非流式等待、SSE 输出、取消和错误处理。它不包含鉴权、租户计费、多机调度、TLS、模型加载器或完整 OpenAI-compatible 协议。
+
+资料核对口径：
+
+1. FastAPI 使用 Pydantic 模型声明 JSON request body，并据此解析、校验和生成 OpenAPI schema。
+2. Starlette 的 `StreamingResponse` 能从同步或异步迭代器逐段发送响应；`Request.is_disconnected()` 可用于需要主动检查连接状态的请求处理。
+3. Python 的 `queue.Queue` 可在线程之间同步传递任务；`asyncio.Queue` 只适合事件循环内使用，不能直接当作跨线程队列。
+4. HTTP 状态码的选择要表达具体问题：临时服务过载可用 503；429 更适合表达请求方触发速率限制。
+5. OpenAI Responses API 的流式事件有各自的语义类型。这是具体产品接口的契约，不是 SSE 标准规定的 LLM 事件格式。
 
 参考资料：
 
-5. FastAPI Request Body：<https://fastapi.tiangolo.com/tutorial/body/>
-6. FastAPI `StreamingResponse`：<https://fastapi.tiangolo.com/advanced/custom-response/#streamingresponse>
-7. Starlette `StreamingResponse`：<https://www.starlette.io/responses/#streamingresponse>
-8. WHATWG HTML Server-Sent Events：<https://html.spec.whatwg.org/multipage/server-sent-events.html>
-9. OpenAI API streaming responses：<https://platform.openai.com/docs/guides/streaming-responses>
+- [FastAPI Request Body](https://fastapi.tiangolo.com/tutorial/body/)
+- [FastAPI Body Fields](https://fastapi.tiangolo.com/tutorial/body-fields/)
+- [Starlette Responses：StreamingResponse](https://www.starlette.io/responses/#streamingresponse)
+- [Starlette Requests：检查客户端断连](https://www.starlette.io/requests/)
+- [Python `queue`](https://docs.python.org/3/library/queue.html) 与 [Python `asyncio.Queue`](https://docs.python.org/3/library/asyncio-queue.html)
+- [RFC 9110：503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#name-503-service-unavailable)；[RFC 6585：429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
+- [OpenAI Streaming API responses](https://developers.openai.com/api/docs/guides/streaming-responses)
+
+本章代码是教学接口骨架，按章节接口做静态编写，没有连接 FastAPI、模型或代理实际运行。框架和 tokenizer 的具体版本仍需在目标项目中核对。
 
 ## 14.1 HTTP API 在架构中的位置
 
-整体结构可以写成：
+把接口按职责拆开看：
 
 ```text
 Client
-  -> HTTP API Server
-  -> RequestState
-  -> MiniEngine waiting queue
-  -> Scheduler / Prefill / Decode
-  -> StreamQueue
-  -> HTTP Response
+  -> FastAPI handler：解析、校验、准入、组织响应
+  -> EngineBridge：把 Submission 放进线程安全入口
+  -> engine owner thread：MiniEngine.submit / step
+  -> ModelWrapper 与 RequestState
+  -> completion Future 或每请求 StreamingEvent 队列
+  -> FastAPI handler：JSON response 或 SSE response
 ```
 
-API Server 不应该直接调用模型 forward。它应该把请求交给 engine，然后从 stream queue 或结果对象中读取输出。
+API handler 不应直接调用 `model.forward()`，也不应自己循环调用 `engine.step()`。如果每个客户端请求都直接推进一次 engine，两个请求可能同时操作模型、调度器或 KV cache，engine 就失去了唯一的状态所有者。
 
-这样做的好处是：
+教学服务采用一个简单约定：只有后台 engine 线程能调用 `MiniEngine.submit()`、`MiniEngine.step()`，也只有它能推进生成状态和清理 cache。API 可以创建请求初始对象、发送取消信号，并读取线程安全的 Future 或事件队列。API 线程不直接改 `finished`、decode group 或 cache 行。
 
-1. API 层和模型执行层解耦。
-2. engine 可以独立调度多个请求。
-3. streaming 输出可以通过队列异步返回。
-4. API 层与 engine 解耦后，同一套 engine 可以由 HTTP、gRPC、WebSocket 或内部 RPC 适配器接入。
+这条边界也解释了为什么同一套 engine 可以接不同入口：HTTP handler、内部 RPC 或命令行适配器可以不同，但都应把请求交给同一个受控的 engine 接口。
 
 ## 14.2 最小 HTTP 接口契约
 
-先定义一个教学用的同步接口：
+先约定一个教学接口：
 
-~~~text
+```text
 POST /generate
 Content-Type: application/json
-~~~
+```
 
-请求体包含 prompt、max_new_tokens、sampling 参数和 stream 选项。服务应在入队前校验类型、范围、请求体大小与上下文限制；队列达到配置容量时拒绝新请求，并返回可识别的过载错误。队列容量是部署策略，不能用一个固定数值当作行业标准。
+请求示例：
 
-非流式响应至少返回 request_id、生成文本、finish_reason 和服务实际计量的 usage。流式响应要明确 event 格式、终止事件和错误传播方式。这个章节使用自定义的最小教学接口，不宣称与某个 OpenAI-compatible server 的字段行为完全一致。
+```json
+{
+  "prompt": "解释一次 HTTP 请求如何进入推理服务",
+  "max_new_tokens": 128,
+  "temperature": 0.7,
+  "top_p": 0.9,
+  "top_k": 40,
+  "stream": false
+}
+```
 
-错误语义要区分客户端参数问题、准入拒绝和服务端执行失败：前者返回 4xx，队列过载可返回 429，服务端内部错误才归入 5xx。客户端断开或取消时，API 层把取消传给 engine；engine 幂等释放请求资源，API 层只关闭响应通道并记录最终状态。
+非流式响应可以返回：
 
-API handler 不负责修改模型内部 KV 或直接执行 forward。请求校验、准入、engine 生命周期和网络输出各有明确所有者。
+```json
+{
+  "request_id": "req-7f2a",
+  "text": "请求先经过 API 校验……",
+  "finish_reason": "length",
+  "usage": {
+    "prompt_tokens": 18,
+    "completion_tokens": 128
+  }
+}
+```
+
+`usage` 应由服务实际数过的 token 得出，不能用字符数估算后冒充 token 数。流式模式复用同一个 `/generate`，但响应体改为 SSE 事件；事件名、字段名、序号和终止方式都属于本服务的 API 契约。
+
+请求在不同阶段失败，客户端应能区分：
+
+| 情况 | 常见处理方式 | 说明 |
+| --- | --- | --- |
+| JSON、字段或上下文不合法 | 4xx，例如 FastAPI 默认的 422 | 请求在进入 engine 前被拒绝 |
+| 请求体超过入口限制 | 413 | 通常由网关或请求体限制中间件拦截 |
+| 当前服务暂时没有准入容量 | 503 | 可在确实知道预计等待时间时附 `Retry-After` |
+| 用户或租户触发速率配额 | 429 | 表达 rate limit，不等同于全局 engine 故障 |
+| engine 处理期间超出 API 等待期限 | 504 或业务定义的超时错误 | API 发取消信号；超时响应本身不会中断 GPU kernel |
+| 流已经开始后 engine 报错 | SSE `error` 事件后结束 | 响应头已发出，不能再换成 JSON 500 |
+
+RFC 9110 将 503 用于临时过载或维护；RFC 6585 将 429 定义为请求方在一段时间内发出过多请求。具体服务仍要把状态码和重试策略写进自己的契约。
 
 ## 14.3 API 层应该校验什么
 
-最小校验包括：
+把校验放在提交 engine 之前，是为了让明显无效的请求不要占用排队和 GPU 资源。最小服务至少检查下面四类。
 
-1. `prompt` 是否存在且为字符串。
-2. `max_new_tokens` 是否为正整数。
-3. `temperature` 是否合法。
-4. `top_p` 是否在合理范围。
-5. 请求体大小是否超限。
-6. prompt token 数是否超过上下文窗口。
-7. 当前队列是否已满。
+**第一类：JSON 和字段。** `prompt` 必须是非空字符串；`max_new_tokens`、`temperature`、`top_p` 和 `top_k` 必须是 API 支持的类型和值。Pydantic 的字段约束可以承担一部分工作。
 
-不要把所有错误都留给 engine。越早拒绝非法请求，越少浪费 GPU 资源。
+**第二类：请求体字节数。** 字段的 `max_length` 限制的是字段值，不等于限制整个 HTTP body 的字节数。请求通常先被框架读入并解析，再交给 Pydantic 校验；大 body 限制应放在网关、ASGI 中间件或其他能在读取阶段生效的位置。
+
+**第三类：token 和上下文。** 对 `prompt` 使用当前模型对应的 tokenizer 得到 `prompt_ids`，再检查 prompt 上限和模型上下文限制。上下文规则通常要把输入 token 与允许生成的 token 一起算；模型的特殊 token、chat template 和位置编码配置也会影响真实口径。
+
+**第四类：服务是否还接收新请求。** engine 不健康或服务已经停止接收时，应在入队前拒绝。不要让请求先进队列，等到 handler 等超时后才发现后台线程早已退出。
+
+不要只靠 `RequestState` 构造函数做这些检查。请求对象构造成功不代表 HTTP 契约、请求体大小和当前服务容量都满足要求。
 
 ## 14.4 FastAPI 最小骨架
 
-教学版可以用 FastAPI 表达 API 层。
+先声明 HTTP 接受的字段。数值边界是本服务的配置选择，代码中的上限不是行业标准；实际值要根据模型上下文、业务策略和 engine 能力配置。
 
 ```python
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-import uuid
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
 
 app = FastAPI()
 
+
 class GenerateRequest(BaseModel):
-    prompt: str
-    max_new_tokens: int = 128
-    temperature: float = 0.7
+    prompt: str = Field(min_length=1)
+    max_new_tokens: int = Field(default=128, ge=0, le=4096)
+    temperature: float = Field(default=0.7, ge=0)
+    top_p: float = Field(default=1.0, gt=0, le=1)
+    top_k: int | None = Field(default=None, ge=1)
     stream: bool = False
+
 
 class GenerateResponse(BaseModel):
     request_id: str
     text: str
     finish_reason: str
-    output_tokens: int
+    usage: dict[str, int]
 ```
 
-然后定义 endpoint：
+FastAPI 会把 Pydantic 模型参数识别为 request body，并进行 JSON 解析和字段校验。它不知道模型的真实上下文长度、采样实现支持哪些组合，也不会替你限制整个网络 body 的字节数；这些仍由服务自己的校验和入口配置负责。
 
-```python
-@app.post("/generate")
-def generate(req: GenerateRequest):
-    if not req.prompt:
-        raise HTTPException(status_code=400, detail="prompt is required")
+处理请求时，API 大致按这个顺序做事：
 
-    request_id = str(uuid.uuid4())
-    request_state = RequestState(
-        request_id=request_id,
-        prompt=req.prompt,
-        max_new_tokens=req.max_new_tokens,
-    )
+1. 框架解析 JSON 并完成字段校验。
+2. 检查服务是否健康、body 字节限制是否已经在入口执行。
+3. 用 tokenizer 把 prompt 转成 `prompt_ids`，检查模型上下文和 token 上限。
+4. 创建 `RequestState`，设置逐请求的 `SamplingParams` 和取消信号。
+5. 通过 EngineBridge 做有限准入；成功后才返回 JSON 等待结果或开始 SSE 响应。
 
-    engine.add_request(request_state)
-    result = wait_until_finished(request_state)
-
-    return GenerateResponse(
-        request_id=request_id,
-        text=result.text,
-        finish_reason=request_state.finish_reason,
-        output_tokens=len(request_state.output_ids),
-    )
-```
-
-这只是同步版本，适合理解接口，不适合高并发生产。
+这个顺序让协议错误和容量不足尽量在生成开始前返回，API handler 自身不执行模型推理。
 
 ## 14.5 engine 后台循环
 
-API 层把请求放入 queue 后，必须有后台循环持续调用 `engine.step()`。
-
-最小写法：
+第十二章的 `MiniEngine` 是同步对象：调用者反复执行 `step()`。HTTP handler 不应该各自调用它，所以教学服务加一个 engine 所有者线程，并用线程安全队列接收提交。
 
 ```python
-import threading
-import time
+from concurrent.futures import Future
+from dataclasses import dataclass
+from queue import Queue
+from threading import BoundedSemaphore, Lock
 
-def engine_loop():
-    while True:
-        engine.step()
-        time.sleep(0.001)
 
-threading.Thread(target=engine_loop, daemon=True).start()
+@dataclass
+class Submission:
+    request: object
+    completion: Future
+
+
+class Overloaded(Exception):
+    pass
+
+
+class EngineUnavailable(Exception):
+    pass
+
+
+class EngineBridge:
+    def __init__(self, max_admitted_requests):
+        # 一个名额从 API 接受请求开始，直到 engine 完成或失败才释放。
+        self.admission = BoundedSemaphore(max_admitted_requests)
+        self.inbox = Queue()
+        self.ready = True
+        self.lock = Lock()
+
+    def submit(self, request):
+        with self.lock:
+            if not self.ready:
+                raise EngineUnavailable()
+            if not self.admission.acquire(blocking=False):
+                raise Overloaded()
+
+            completion = Future()
+            completion.add_done_callback(lambda _: self.admission.release())
+            try:
+                self.inbox.put_nowait(Submission(request, completion))
+            except Exception:
+                completion.set_exception(Overloaded("submission failed"))
+                raise
+            return completion
+
+    def fail_queued(self):
+        # 与 submit 共用锁，避免 worker 出错时新请求刚好留在 drain 之后。
+        with self.lock:
+            self.ready = False
+            while True:
+                try:
+                    pending = self.inbox.get_nowait()
+                except Empty:
+                    return
+                if not pending.completion.done():
+                    pending.completion.set_exception(EngineUnavailable())
 ```
 
-这样 API 请求只负责入队，后台线程负责调度和模型执行。
+这里用 admission semaphore 计算“已经接收但还没有终态”的请求数，而不是只看 inbox 的长度。后台线程很快把 inbox 内容移到 engine waiting queue 时，单看 inbox 可能已经空了，但 GPU 前面仍然排着许多请求。名额一直保留到 Future 完成，才能限制整个服务里未完成的工作量。
 
-生产系统里会使用更严谨的事件循环、异步队列、worker 线程或独立 engine process。
+后台线程的流程如下。省略了优雅停机、健康检查锁和日志；运行时错误会让这个教学 worker 进入不健康状态，不能静默吞掉后继续收请求。
+
+```python
+from queue import Empty
+
+
+def engine_loop(engine, bridge):
+    completions = {}
+
+    def accept(submission):
+        request = submission.request
+        future = submission.completion
+        try:
+            engine.submit(request)
+        except Exception as exc:
+            if not future.done():
+                future.set_exception(exc)
+            return
+        completions[request.request_id] = future
+
+    def drain_inbox():
+        while True:
+            try:
+                submission = bridge.inbox.get_nowait()
+            except Empty:
+                return
+            accept(submission)
+
+    while bridge.ready:
+        # 没有活动请求时阻塞等新任务，避免空闲时不断空转。
+        if not engine.inflight and not engine.pending_completed:
+            try:
+                accept(bridge.inbox.get(timeout=0.1))
+            except Empty:
+                continue
+
+        # 活跃请求生成期间仍要接收新任务，但 MiniEngine 只有本线程访问。
+        drain_inbox()
+
+        try:
+            finished_requests = engine.step()
+        except Exception as exc:
+            for future in completions.values():
+                if not future.done():
+                    future.set_exception(exc)
+            bridge.fail_queued()
+            return
+
+        for request in finished_requests:
+            future = completions.pop(request.request_id)
+            snapshot = {
+                "request_id": request.request_id,
+                "prompt_token_count": len(request.prompt_ids),
+                "output_ids": tuple(request.output_ids),
+                "finish_reason": request.finish_reason,
+            }
+            if not future.done():
+                future.set_result(snapshot)
+```
+
+后台循环里只有 engine owner 调用 `engine.submit()` 和 `engine.step()`。完成时把需要给 API 的值复制成结果快照，再完成 Future；API 拿到 Future 后读取快照，不再跟着修改中的 `RequestState` 读字段。
+
+这个循环只负责 engine 的请求提交和完成通知，不负责创造文本 delta。流式请求的增量仍由第十三章定义的路径产生：prefill 首 token 和每轮 decode 都在追加 token 后调用 `TextStreamer.push_tokens()`；请求终止时按第十三章的顺序调用 `finish()`。Future 表示整个请求已经结束，内部事件队列则承载生成期间的文本；两者都要有，API 才能处理慢队列或终止事件未能入队的情况。
+
+这仍是单进程的教学结构。生产服务还要处理线程退出、GPU worker 恢复、关闭时的未完成请求，以及 engine 故障后如何让 readiness 变为失败。若 `step()` 发生异常，不能只让 HTTP handler 永远等着；服务要完成或失败所有关联 Future，并停止接收新任务。
 
 ## 14.6 等待非流式结果
 
-非流式模式下，HTTP handler 可以等待请求完成。
+API 创建请求时，先对 prompt 做 tokenization，再构造第十二章定义的 `RequestState`。下面的 helper 省略了模型配置读取，说明对象如何接上 bridge：
 
 ```python
-def wait_until_finished(request_state, timeout=60):
-    start = time.time()
-    while not request_state.finished:
-        if time.time() - start > timeout:
-            request_state.finished = True
-            request_state.finish_reason = "timeout"
-            raise HTTPException(status_code=504, detail="request timeout")
-        time.sleep(0.01)
+import asyncio
+import uuid
+from threading import Event
 
-    text = tokenizer_wrapper.decode(request_state.output_ids)
-    return type("Result", (), {"text": text})
+
+async def prepare_request(req, tokenizer, bridge, context_limit):
+    # tokenizer.encode 的实际参数按项目包装器调整。
+    prompt_ids = await asyncio.to_thread(tokenizer.encode, req.prompt)
+    if not prompt_ids:
+        raise ValueError("prompt 编码后不能为空")
+    if len(prompt_ids) + req.max_new_tokens > context_limit:
+        raise ValueError("prompt 与 max_new_tokens 超过模型上下文限制")
+
+    params = SamplingParams(
+        temperature=req.temperature,
+        top_p=req.top_p,
+        top_k=req.top_k,
+    )
+    state = RequestState(
+        request_id=str(uuid.uuid4()),
+        prompt_ids=prompt_ids,
+        max_new_tokens=req.max_new_tokens,
+        sampling_params=params,
+    )
+    if req.stream:
+        attach_stream(state)  # 第十三章的辅助函数：创建有界 stream_queue 与取消 Event
+    else:
+        state.cancel_requested = Event()
+    completion = bridge.submit(state)
+    return state, completion
 ```
 
-这个实现很粗糙，但说明了非流式接口的本质：等待 engine 生成完，再一次性返回完整文本。
+这里的 tokenization 在 event loop 之外执行，避免普通同步函数长时间占住处理网络事件的线程。具体 tokenizer 是否允许多个线程并发调用要单独确认；若不允许，应给 tokenizer 串行化访问或配置独立实例。第十三章的 streamer 也会使用 tokenizer 做增量解码，不能未经核对就假定共享实例可并发。
 
-缺点是：
+非流式 handler 可以等待 Future，但不能直接在 `async def` 里调用 `future.result()`，那会阻塞 event loop。通过 `asyncio.wrap_future()` 把线程侧 Future 接到 asyncio；`shield()` 确保 HTTP 等待超时不会把底层 Future 取消掉：
 
-1. HTTP 连接占用时间长。
-2. 用户长时间看不到输出。
-3. handler 线程被阻塞。
-4. 超时和取消处理更复杂。
+```python
+from asyncio import TimeoutError as AsyncTimeoutError
+from fastapi import HTTPException
+
+
+async def wait_for_json_result(state, completion, tokenizer):
+    try:
+        result = await asyncio.wait_for(
+            asyncio.shield(asyncio.wrap_future(completion)),
+            timeout=60,
+        )
+    except AsyncTimeoutError:
+        state.cancel_requested.set()
+        raise HTTPException(status_code=504, detail="generation timed out")
+    except Exception:
+        # 记录 request_id 和服务端异常；不要把内部堆栈直接返回客户端。
+        raise HTTPException(status_code=500, detail="generation failed")
+
+    output_ids = list(result["output_ids"])
+    text = await asyncio.to_thread(
+        tokenizer.decode,
+        output_ids,
+        skip_special_tokens=True,
+    )
+    return GenerateResponse(
+        request_id=result["request_id"],
+        text=text,
+        finish_reason=result["finish_reason"],
+        usage={
+            "prompt_tokens": result["prompt_token_count"],
+            "completion_tokens": len(output_ids),
+        },
+    )
+```
+
+HTTP 等待超时后，handler 只设置 `cancel_requested`，engine 在自己的调度边界处理取消。当前已经提交到 GPU 的一次 forward 通常不能由这个 Python 事件撤销；因此 504 已经返回时，engine 可能还需要一小段时间才停下并清理资源。admission 名额要等 Future 真正完成后才释放。
+
+若流式和非流式共用同一路由，应在 handler 中先完成相同的校验与准入，再根据 `req.stream` 返回 JSON 或 `StreamingResponse`。为了让两种模式都容易跟踪，二者最好复用相同的 request ID、错误字段和 finish reason 语义。
 
 ## 14.7 SSE 流式响应
 
-流式 API 可以用 SSE 表达。
-
-FastAPI 中可以返回 `StreamingResponse`：
+SSE 是 HTTP 响应体的一种文本格式。每个事件可以有 `event:` 和 `data:` 行，空行表示一个事件结束；SSE 定义传输格式，不替服务决定 delta、finish 或 usage 的业务含义。
 
 ```python
-from fastapi.responses import StreamingResponse
 import json
+
 
 def sse_format(event_name, data):
     payload = json.dumps(data, ensure_ascii=False)
     return f"event: {event_name}\ndata: {payload}\n\n"
 ```
 
-SSE 的关键不是“每次写一行字符串”，而是线格式稳定：
-
-1. `Content-Type` 应是 `text/event-stream`。
-2. 一个事件可以包含 `event:` 和一行或多行 `data:`。
-3. 事件之间用空行分隔。
-4. 客户端断开时，服务端 generator 必须退出，并把取消信号传回 engine。
-
-流式生成器：
+用异步生成器从第十三章的 `Queue` 中取事件。`get_nowait()` 不会卡住 event loop；队列暂时没有事件时，让出控制权，后续继续查看事件或完成 Future。
 
 ```python
-def stream_events(request_state):
-    while True:
-        event = request_state.stream_queue.get()
+import asyncio
+from queue import Empty
 
-        if event.error:
-            yield sse_format("error", {"error": event.error})
-            break
 
-        if event.finish_reason is not None:
-            yield sse_format("finish", {
-                "request_id": event.request_id,
-                "delta": "",
-                "finish_reason": event.finish_reason,
-            })
-            break
+async def stream_events(state, completion):
+    terminal_sent = False
+    try:
+        while True:
+            try:
+                event = state.stream_queue.get_nowait()
+            except Empty:
+                if completion.done():
+                    try:
+                        result = completion.result()
+                    except Exception:
+                        terminal_sent = True
+                        yield sse_format("error", {
+                            "request_id": state.request_id,
+                            "code": "engine_error",
+                            "message": "generation failed",
+                        })
+                    else:
+                        # 队列已满或终止事件未入队时，用 Future 结果收敛终态。
+                        terminal_sent = True
+                        yield sse_format("finish", {
+                            "request_id": result["request_id"],
+                            "finish_reason": result["finish_reason"],
+                        })
+                    return
 
-        yield sse_format("delta", {
-            "request_id": event.request_id,
-            "delta": event.delta,
-            "finish_reason": None,
-        })
+                await asyncio.sleep(0.02)
+                continue
+
+            if event.event_type == "delta":
+                yield sse_format("delta", {
+                    "request_id": event.request_id,
+                    "sequence": event.sequence,
+                    "delta": event.text,
+                })
+            elif event.event_type == "finish":
+                terminal_sent = True
+                yield sse_format("finish", {
+                    "request_id": event.request_id,
+                    "finish_reason": event.finish_reason,
+                })
+                return
+            elif event.event_type == "error":
+                terminal_sent = True
+                yield sse_format("error", {
+                    "request_id": event.request_id,
+                    "code": "engine_error",
+                    "message": "generation failed",
+                })
+                return
+    finally:
+        if not terminal_sent and not completion.done():
+            # 连接关闭或响应迭代被取消：只通知 engine，不直接改它拥有的状态。
+            state.cancel_requested.set()
 ```
 
-endpoint：
+`StreamingResponse` 负责把生成器产出的文本逐段写入 HTTP response：
 
 ```python
-@app.post("/generate_stream")
-def generate_stream(req: GenerateRequest):
-    request_id = str(uuid.uuid4())
-    request_state = RequestState(
-        request_id=request_id,
-        prompt=req.prompt,
-        max_new_tokens=req.max_new_tokens,
-    )
+from fastapi.responses import StreamingResponse
 
-    engine.add_request(request_state)
+
+@app.post("/generate")
+async def generate(req: GenerateRequest):
+    try:
+        state, completion = await prepare_request(
+            req, tokenizer, bridge, context_limit=MODEL_CONTEXT_LIMIT
+        )
+    except Overloaded:
+        raise HTTPException(status_code=503, detail="engine is busy")
+    except EngineUnavailable:
+        raise HTTPException(status_code=503, detail="engine is unavailable")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    if not req.stream:
+        return await wait_for_json_result(state, completion, tokenizer)
+
     return StreamingResponse(
-        stream_events(request_state),
+        stream_events(state, completion),
         media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache"},
     )
 ```
 
-这就是最小 streaming API。
+这个精简示例假设响应生成器被框架在客户端断连时关闭或取消；`finally` 因而可以发送取消信号。ASGI 服务器和 Starlette 版本会影响断连被观察到的具体时点，部署时要用目标组合验证。若应用自己监听 `Request.is_disconnected()`，还要避免和框架内部对同一个 ASGI `receive` 通道的监听互相竞争。
+
+流式响应一旦开始，HTTP 状态码和响应头就已经发给客户端。后续 engine 错误要通过 SSE `error` 事件表达，不能再改成 JSON 500。若队列满导致 finish event 没能入队，代码从 Future 结果补发终止事件；这也说明 API 不能假设每个内部事件都一定成功写入有界队列。
+
+SSE 只是服务端到客户端的响应格式。浏览器原生 `EventSource` 主要用于 GET；如果生成接口使用 POST JSON，客户端通常需要使用支持读取流式响应体的 fetch 客户端，或另行设计适合 EventSource 的接口入口。
 
 ## 14.8 请求取消如何传回 engine
 
-HTTP 客户端可能中途断开。API 层应该把取消信号传给 engine。
+沿着断连路径看一次：
 
-教学版可以在生成器退出时标记：
-
-```python
-def stream_events(request_state):
-    try:
-        while True:
-            event = request_state.stream_queue.get()
-            if event.finish_reason is not None:
-                yield sse_format("finish", {"finish_reason": event.finish_reason})
-                break
-            yield sse_format("delta", {"delta": event.delta})
-    finally:
-        if not request_state.finished:
-            request_state.aborted = True
-            request_state.finish_reason = "abort"
+```text
+客户端断开
+  -> HTTP 框架关闭或取消流式响应迭代器
+  -> stream_events 的 finally 设置 cancel_requested
+  -> engine 在自己的调度边界看到取消信号
+  -> engine 停止后续采样、更新请求状态并清理可释放资源
+  -> completion Future 完成，准入名额释放
 ```
 
-engine 的 scheduler 或 decode loop 应该检查 `request_state.aborted`，停止继续生成并释放资源。
+API 只发信号，不直接从 `RequestQueue` 或 `DecodeGroup` 删除一行，也不直接释放 KV cache。第十三章解释了为什么固定 cache group 中的行号、mask 和 cache 映射必须由 engine 一起维护。
 
-如果取消只停在 API 层，GPU 会继续做无用工作。
+engine 需要把取消做成幂等操作：同一个请求可能同时收到客户端断连和 API timeout；重复设置取消信号不应造成重复释放。等待队列中的请求要从等待状态收敛到终态；正在执行的请求则在安全的调度边界停止后续生成。当前已经开始的 GPU forward 可能会先结束，然后 engine 才能处理取消。
 
-生产实现还要区分几种取消来源：
-
-1. 客户端主动断开连接。
-2. API 层等待超时。
-3. engine 内部错误导致请求终止。
-4. admission 或限流阶段直接拒绝。
-
-这些路径最后都应该进入同一个 cleanup 收敛点：移出 waiting / running 集合，释放 KV cache，写 finish reason，更新 metrics 和 trace。
+这条路径依赖第十三章的取消检查和清理逻辑。若只有 API `finally` 而 engine 从不检查 `cancel_requested`，服务只是关掉了网络响应，模型仍继续生成并占用资源。
 
 ## 14.9 API 层和 sampling params
 
-第 8 章我们实现了 sampling params。HTTP 请求里的参数应该传入 RequestState。
+HTTP 字段是协议输入，`SamplingParams` 是 engine 要使用的逐请求配置。API 完成范围校验后，把值放入当前 `RequestState`：
 
 ```python
-class GenerateRequest(BaseModel):
-    prompt: str
-    max_new_tokens: int = 128
-    temperature: float = 0.7
-    top_p: float = 1.0
-    top_k: int | None = None
-    stream: bool = False
-```
-
-RequestState 可以保存：
-
-```python
-request_state.sampling_params = SamplingParams(
+params = SamplingParams(
     temperature=req.temperature,
     top_p=req.top_p,
     top_k=req.top_k,
 )
+
+state = RequestState(
+    request_id=request_id,
+    prompt_ids=prompt_ids,
+    max_new_tokens=req.max_new_tokens,
+    sampling_params=params,
+)
 ```
 
-教学版 engine 可能仍然共用一个 sampler。生产 engine 需要 per-request sampling params。
+不要为每个请求修改一个所有请求共用的 sampler 配置对象。假设请求 A 的温度是 0.2，请求 B 的温度是 1.0；如果 handler 改写共享配置但 engine 还没采样 A，A 就可能意外使用 B 的参数。
+
+API 还要拒绝 engine 不支持或实现语义不同的字段。字段名看起来相同，不代表 top-k 的边界、stop 条件、seed 或默认值在不同服务里完全相同。对外契约应说明哪些字段被接受、如何校验，以及未支持字段是报错还是忽略。
 
 ## 14.10 API 层的并发风险
 
-最小 HTTP 服务有很多并发风险：
+本章把对象所有权说清楚，比在每个地方加锁更重要：
 
-1. 多个 handler 同时访问 engine。
-2. waiting queue 需要线程安全。
-3. request 状态被 engine 和 API 同时读写。
-4. stream_queue 可能阻塞。
-5. engine_loop 异常后请求永远等待。
-6. 模型执行不能被多个线程同时乱调用。
+| 对象或状态 | 建议的唯一写入者 | API 可做的事 |
+| --- | --- | --- |
+| `MiniEngine`、waiting queue、decode group、KV cache | engine owner thread | 通过 bridge 提交请求 |
+| `RequestState` 的生成状态和输出 token | engine owner thread | 初始化后不直接改；只设置线程安全的取消 Event |
+| `StreamingEvent` 队列 | engine 写、API 读 | 通过 `queue.Queue` 交换事件 |
+| 请求 completion Future | engine 完成；API 等待 | 等待或查询是否完成 |
+| HTTP response 和 SSE 编码 | API handler | 依据不可变结果和事件形成响应 |
 
-教学版可以用锁保护入队：
+`queue.Queue` 用于跨线程传递提交和事件。Python 的 `asyncio.Queue` 面向同一个事件循环，不能直接拿来让 engine 线程 `put()`、API 协程 `get()`。如果改用 asyncio 队列，需要从 engine 线程通过事件循环提供的线程安全调度方式把写入送回 loop。
 
-```python
-engine_lock = threading.Lock()
+也不要在 `async def` 中调用可能阻塞的普通 `Queue.get()` 或 `Future.result()`。它们会卡住 event loop 上其他请求。这里的异步生成器使用 `get_nowait()` 后短暂 `await`；非流式等待用 `asyncio.wrap_future()`。
 
-with engine_lock:
-    engine.add_request(request_state)
-```
-
-生产版通常会让 engine 单线程消费队列，API 层通过线程安全或异步队列提交请求。
+单进程 bridge 还有一个部署边界：进程内的队列和 Future 不会自动跨进程共享。若 Web 服务启动多个 worker process，每个进程各自的内存状态都不同；若每个 worker 都初始化模型，也可能在同一设备上重复占用资源。生产部署要明确 worker 数、模型实例和 engine 进程之间是一对一还是通过外部消息层连接，不能以为进程内的 `Queue` 能把请求送到另一个 worker。
 
 ## 14.11 队列满了怎么办
 
-API 层必须有 admission control。
+接收请求后，客户端通常会等待首 token。若 waiting queue 不断增长，新请求会先等更久；继续接受并不会让模型处理得更快，只会让更多用户一起变慢。
 
-如果 waiting queue 已经太长，还继续接收请求，会导致所有请求 TTFT 变差。
+EngineBridge 的 admission semaphore 给所有未完成请求设置总量上限。若没有名额，服务应在建立长时间等待或 SSE 响应之前拒绝请求。对全局临时容量不足可以返回 503；若是某个用户超出自己的速率配额，则用 429 更容易让客户端理解。队列容量没有统一行业数字，应结合 prompt 长度、输出上限、cache 空间和延迟目标做配置。
 
-最小策略：
+单看“队列里有几条请求”也不够。一个 100-token prompt 和一个很长的 prompt 给 prefill 与 cache 带来的工作不同；运维还应观察等待时间、请求 token 数、活跃请求、拒绝率、首 token 延迟分布和取消后的清理时间。若业务需要，可以再增加 token budget、租户配额或按优先级的准入。
+
+并发实现不要用下面这种先查后放的写法：
 
 ```python
-if len(engine.waiting_queue) > MAX_QUEUE_SIZE:
-    raise HTTPException(status_code=429, detail="server is busy")
+if waiting_queue.qsize() < MAX_QUEUE_SIZE:
+    waiting_queue.put(request)
 ```
 
-更完整策略包括：
-
-1. 按租户限流。
-2. 按 prompt token 数限流。
-3. 按预估 KV Cache 限流。
-4. 按优先级队列接入。
-5. 返回排队位置或建议重试时间。
-
-如果没有 admission control，高峰期系统可能从慢变成雪崩。
+另一个 handler 可能在两行之间也看到“还有空位”，于是两边都放行。应该使用带容量的原子准入方式，例如本章的 semaphore，或在同一把锁内完成检查和入队。真正容量边界应覆盖 inbox、engine waiting、running 以及尚未结束的请求。
 
 ## 14.12 OpenAI-compatible API 的差异
 
-真实项目常提供 OpenAI-compatible API，例如：
+本章的 `/generate` 只接受一段 prompt 和少数采样参数。兼容某个 OpenAI API，需要实现那个 API 的完整请求和响应契约，不是把路由改成 `/v1` 或把字段名改成 `messages` 就结束。
 
-```text
-POST /v1/responses
-POST /v1/chat/completions
-POST /v1/completions
-```
+常见差异包括：
 
-它比本章接口复杂，因为要处理：
+- 输入可能是带角色的 `messages`，服务还要应用指定的 chat template。
+- Responses 和 Chat Completions 的响应结构与流式事件结构不同。
+- 工具调用、JSON 输出、拒绝标记、多个 choice、logprobs、seed 和 stop 参数需要各自的语义。
+- usage、finish reason、错误 body、模型别名、版本兼容和取消行为都是客户端可观察的契约。
 
-1. `messages` 和 chat template。
-2. Responses API 的 typed semantic events。
-3. Chat Completions 的 `choices` 和 `delta` 格式。
-4. `usage` 统计和流式 usage 汇总。
-5. `stop`、`logprobs`、`seed`、tool call 等参数。
-6. 多模型字段、模型别名和兼容版本。
-7. 错误码、错误 body、finish reason 和取消语义兼容。
+OpenAI 当前 Responses 文档使用类型化的语义事件，例如文本增量和 response 完成；Chat Completions 则采用 chunk/delta 形式。它们都可以通过流式传输交付，但客户端不能只因为底层用了 SSE 就共用同一套解析器。
 
-本章先用 `/generate` 是为了专注 engine 和 API 的连接。
-
-理解后再做兼容层，会清楚很多。
+工程上通常将 API schema 与 engine request 分开：协议适配器负责把指定版本的 HTTP 字段转换成内部请求，再把内部事件映射回协议响应。这样能减少 engine 被某个对外 API 字段污染，也能按接口版本单独维护兼容行为。
 
 ## 14.13 最小服务文件结构
 
-一个教学项目可以这样拆：
+练习仓库可以先把代码放在少量文件里，但职责要能分清：
 
 ```text
 mini_engine/
-  engine.py        MiniEngine, Scheduler, RequestQueue
-  request.py       RequestState, StreamingEvent
-  model.py         ModelWrapper
+  request.py       RequestState、SamplingParams、StreamingEvent
+  engine.py        MiniEngine、Scheduler、RequestQueue
+  bridge.py        有界准入、Submission、Future
+  runner.py        engine 所有者线程与失败收敛
+  api_schema.py    HTTP 请求和响应模型
+  api.py           FastAPI handler、JSON 与 SSE 编码
   tokenizer.py     TokenizerWrapper
-  sampler.py       Sampler, SamplingParams
-  api.py           FastAPI endpoints
 ```
 
-不要一开始把所有代码写进一个 `server.py`。拆分不是为了复杂，而是为了让每个模块职责清楚。
+拆文件的目的，是让人能回答“谁拥有这个状态、谁可以修改它、跨线程怎样传递”，不是为了文件数量多。小练习完全可以先用一个 `server.py`，但要把 HTTP、bridge 和 engine 三种责任分成清楚的函数或类。
 
 ## 14.14 常见误区
 
-误区一：HTTP API 直接调用 `model.generate()` 就是 serving engine。
+**误区一：handler 里直接调用模型，就已经是 serving engine。** 这只能说明 Web 接口能触发一次生成，还没有说明请求排队、调度、并发所有权、准入和取消如何工作。
 
-这只是 Web demo，不具备请求队列、scheduler、KV Cache 管理和 streaming 生命周期。
+**误区二：用 `time.sleep()` 等结果。** 在同步线程里 sleep 会占住该线程；在 `async def` 里调用它还会阻塞 event loop。等待要使用对应运行环境的异步等待机制。
 
-误区二：非流式接口更简单，所以生产只做非流式就好。
+**误区三：HTTP 超时就把 `request.finished = True`。** 这会让 API 和 engine 同时改状态，甚至在 cache 仍被使用时提前宣称请求结束。正确路径是发取消信号，由 engine 在安全边界更新状态和释放资源。
 
-非流式用户体验差，长请求更容易超时，也不利于取消反馈。
+**误区四：断开 HTTP 连接就等于停止推理。** 网络连接和 GPU 工作是两套状态；必须确认取消已经到达 engine 并被处理。
 
-误区三：API 层不需要关心队列长度。
+**误区五：有界输出队列一定能阻止慢客户端占内存。** 还要保证生产者不会阻塞 engine 调度，队列满时有明确策略，并且终态不依赖一个已经塞满的队列才能被观察到。
 
-API 层必须做 admission control，否则过载时会拖垮系统。
+**误区六：只检查 waiting queue 的长度就完成过载保护。** 请求可能已经离开 API inbox，却仍在 engine waiting 或 running。准入要覆盖尚未完成的工作，并考虑 token 和 cache 成本。
 
-误区四：客户端断开只要 HTTP 连接关闭就行。
+**误区七：多开几个 Web worker 就自然提高吞吐。** 进程内状态不共享；如果每个进程初始化一份模型，设备资源可能被重复占用。要先决定 API worker 与 engine 实例的部署关系。
 
-必须通知 engine 取消请求并释放资源。
-
-误区五：OpenAI-compatible 只是改字段名。
-
-兼容接口还涉及 messages、stream delta、usage、finish reason、错误码和参数语义。
+**误区八：SSE 格式相同就代表 API 兼容。** SSE 只规定事件流如何编码，事件名、JSON 字段、usage 和终止语义仍由具体 API 定义。
 
 ## 14.15 面试追问
 
-1. HTTP API 层和 serving engine 层应该如何解耦？
-2. 非流式 `/generate` 的执行流程是什么？
-3. 流式 SSE 接口如何从 engine 获取 token delta？
-4. 客户端断开时如何通知 engine？
-5. 为什么 API 层要做 admission control？
-6. 多线程 API 访问 engine 有哪些并发风险？
-7. OpenAI-compatible API 比简单 `/generate` 多了哪些复杂度？
-8. 为什么不建议 API handler 直接调用模型 forward？
+**问：HTTP API 和 serving engine 怎样解耦？**
 
-参考回答思路：
+答题顺序：API 解析与校验协议字段；bridge 做有限准入并交付 `RequestState`；engine owner 独占调度和模型状态；API 通过 Future 等完成结果，或从事件队列读增量。再补充这个边界怎样支持不同协议适配器。
 
-1. 先说 API 层负责协议、校验、连接和响应，engine 层负责调度和模型执行。
-2. 再说请求转成 RequestState 入队，engine 后台 loop 消费队列。
-3. 然后说明 streaming 通过 stream queue 或事件流返回。
-4. 最后补取消、限流、线程安全和 OpenAI-compatible 兼容细节。
+**问：非流式 `/generate` 从请求到响应经过哪些步骤？**
+
+答题顺序：body 解析、字段和大小校验、tokenize 与上下文校验、创建逐请求采样参数、admission、后台 engine 调度、完成 Future、解码输出和返回 usage。最后说清楚等待超时会请求取消，但不一定能中断正在执行的 GPU forward。
+
+**问：流式接口如何把 token delta 返回客户端？**
+
+答题顺序：engine 生成 token；第十三章 streamer 把新形成的文本放入每请求有界队列；API 将内部事件编码成 SSE；框架逐段写 response。再说明 SSE 只定义传输格式，`delta`、`finish` 和 `error` 是本服务的应用契约。
+
+**问：客户端断开后谁释放 KV cache？**
+
+答题顺序：HTTP/响应迭代观察到取消；API 设置线程安全的取消事件；engine 在调度边界处理等待或运行请求；由 engine 更新终态并释放自己拥有的 cache。补充正在进行的 GPU forward 可能要先返回。
+
+**问：怎么避免过载时 TTFT 越来越差？**
+
+答题顺序：在进入长队列前做准入；限制所有未完成请求而不只看 inbox；结合 token、cache 和延迟目标配置容量；监控排队时间与拒绝率；客户端能识别并按策略重试。
+
+**问：为什么不能把 engine 直接放进每个 FastAPI worker？**
+
+答题顺序：进程之间不共享 Python 对象；多个进程会有各自的队列和状态；若都加载模型还会争抢设备资源。说明会采用单 engine owner、进程间通信或明确的一对一部署映射。
 
 ## 14.16 小练习
 
-1. 用 FastAPI 写一个 `/generate` endpoint，把 prompt 转成 RequestState。
-2. 写一个后台线程循环调用 `engine.step()`。
-3. 实现非流式等待，直到 request finished 后返回完整文本。
-4. 实现 SSE streaming，从 `stream_queue` 中读取事件。
-5. 给 API 加上最大队列长度限制，超过后返回 429。
+1. 给 `/generate` 增加 `max_prompt_tokens` 校验。说明这个限制和 HTTP body 字节数限制分别在哪一层执行。
+2. 给 EngineBridge 画出一个 admission 名额从 acquire 到 release 的状态路径，并标出队列满、请求完成、engine 异常和客户端超时四种情况。
+3. 为非流式 handler 写出 Future 等待和超时处理。超时后只能发送取消信号；指出 engine 在什么时候执行清理。
+4. 将一个 `StreamingEvent` 转成 SSE 文本，再写出客户端侧怎样区分 delta、finish 和 error。
+5. 假设 API 的 SSE 队列满了，说明如何保证 engine 不因慢客户端停住，以及 API 怎样在事件队列无法写入终止事件时结束响应。
+6. 画出一个断连请求的状态变化：waiting、running、cancel requested、终态和资源清理。指出 API 与 engine 各自可以修改哪些内容。
+7. 假设服务返回 503 而不是 429，解释这是全局临时容量不足还是用户级速率限制，并说明客户端应如何决定是否重试。
 
 ## 14.17 本章小结
 
-本章把 MiniEngine 包成了最小 HTTP API 服务。
+HTTP API 的工作是把外部请求校验后交给 engine，再把最终结果或事件流交还给客户端。单进程教学实现中，FastAPI handler 通过 bridge 入队；engine owner 线程独占调用 `submit()` 和 `step()`；非流式用 Future 等结果，流式用每请求事件队列传递增量。
 
-HTTP API 层负责接收 JSON 请求、校验参数、创建 RequestState、提交到 engine，并把非流式结果或流式事件返回给客户端。engine 层继续负责队列、调度、prefill、decode 和 streaming。两层通过请求对象和 stream queue 解耦。
+这条边界让超时、断连和过载都能走明确路径：API 发出信号或拒绝请求，engine 负责状态变化与资源清理。它也提醒我们不要把进程内 demo 直接当成可部署系统；body 限制、并发模型、worker 数、故障恢复和协议兼容都要结合目标环境验证。
 
-下一章我们会做压测，系统分析 TTFT、TPOT、吞吐和显存，看看这个最小推理框架的瓶颈在哪里。
+下一章会从请求到达和模型执行两侧测量推理服务，分析 TTFT、TPOT、吞吐和资源瓶颈。HTTP 层的排队时间、断连和拒绝也应纳入观察，不能只看模型 forward 的耗时。

@@ -481,7 +481,7 @@ downstream_status
 | 确定性 workflow / 普通代码 | 业务顺序固定、规则可明确表达的审批或事务流程 | 状态转移、重试、分支和幂等更易审计 | 不应把需要语义判断的分支伪装成固定规则；模型只能提供输入或受控判断。 |
 | Programmatic Tool Calling | 可预测的多次读调用、并行取数、过滤/去重/聚合后返回小结果 | 可能减少模型轮次和中间输出进入上下文；并行及循环由代码控制 | 这是 OpenAI 的特定 API/runtime 能力，不是通用 tool calling 标准；要固定可调用工具、运行时隔离、错误和输出 schema。每次工具调用仍需应用侧鉴权，高影响动作仍要应用审批。 |
 
-按访问日的 OpenAI 官方说明，Responses API 通过 `programmatic_tool_calling` 工具启用这条路径，并用每个工具的 `allowed_callers` 指定可由模型直接调用、由程序调用或两者都可调用；Agents API 的默认配置也可能不同于 Responses API。生成的 JavaScript 在一次性隔离的 V8 runtime 中执行，不提供 Node.js、包安装、直接网络、通用文件系统、子进程或跨程序持久状态。这个沙箱只约束编排程序本身，不会自动改变函数、MCP 或其他工具所在的执行环境；工具仍在其宿主服务中运行，鉴权、审批和数据保留规则仍由应用与工具提供方负责。这些是特定产品文档的当前接口约定，接入时要按目标 API、模型和工具类型复核。
+截至 2026-12-09，OpenAI 官方文档对两条产品路径有不同约定：Responses API 需要在请求中启用 `programmatic_tool_calling`，并用每个工具的 `allowed_callers` 指定模型能直接调用、只能由程序调用，或两者都可调用；Agents API 当前默认启用该能力并管理 Agent 循环。上线前还要核对目标模型是否支持该功能。生成的 JavaScript 在新的隔离 V8 runtime 中运行，不提供 Node.js、包安装、直接网络、通用文件系统、子进程、console 或跨程序持久状态。程序只能经请求中启用的工具访问外部系统；这层沙箱约束的是编排程序，不会自动替函数、MCP 或其他工具所在的宿主服务执行身份认证、业务授权和审批。这些是动态产品文档中的当前约定，接入时要按目标 API、模型和工具类型复核。
 
 不要因为某条路径“少一次模型调用”就假定它质量更高或总延迟更低。以直接调用为 baseline，用同一组任务比较答案正确与完整度、evidence coverage、模型轮次、工具次数、token/cost、端到端 P95、重试恢复和安全结果；如果把流程压进程序后省了 token，却丢了来源或让失败难以恢复，优化并未成立。
 
@@ -658,14 +658,20 @@ $c_j$ 是第 j 个回答 claim，表示需要被证据或业务规则支持的�
 至少保存 `request_id`、`tenant_id`、数据/索引 revision、query rewrite、候选及最终 evidence id、prompt hash、模型和模板版本、工具 schema 版本、权限决策、重试次数、外部事务 id、最终 claim 和用户反馈。敏感内容应按留存策略脱敏或只保存哈希与可回放的受控 artifact。这样既能复盘链路，也不会把完整隐私数据无期限写入日志。
 
 ## 14. 最小 Python demo：RAG 与工具调用部署诊断
+把开篇的员工请求缩成一条可检查的数据流：先用认证出的租户过滤文档，再看候选是否进入上下文、引用 ID 是否存在；如果员工还提出写操作，另外检查工具参数和权限。下面保留四个检查点，分别回答不同问题：
 
-下面的 0 依赖 demo 用 toy 文档和 toy 工具观察几个独立的部署量：租户过滤、检索与重排、上下文预算、引用 ID 检查、工具必填参数/角色/写权限门槛和延迟拆分。预算用正则词项数作代理，不等于实际模型 tokenizer 的 token 数；引用函数只检查 ID 是否存在，不判断证据是否支持 claim。它不模拟真实 embedding、ANN 索引或事务提交。
+| 检查点 | toy 结果 | 生产中还要验证 |
+| --- | --- | --- |
+| 租户过滤 | salary_private 不进入候选 | 完整 ACL、用户/组范围和策略版本 |
+| 上下文预算 | 28 个英文词项单位内保留两份材料 | 目标 tokenizer 对最终渲染 payload 的计数 |
+| 引用 ID | 被引用的文档 ID 是否在上下文中 | 原文 span 是否支持对应 claim，且用户有权读取 |
+| 工具门槛 | 员工可查工单，不能关闭工单 | 服务端资源归属、业务规则、确认、幂等和提交状态 |
 
-读代码时先看 `USER` 和 `DOCS`，判断哪些文档能进入候选；再跟 `retrieve -> rerank -> assemble_context`，手算候选顺序和 28 个词项单位的上下文预算；最后看 `check_tool` 与引用检查，区分参数、权限和引用 ID 各自回答的问题。`diagnostics` 是几项独立检查结果，不能合成“系统安全”结论；代码后面的手算预期输出可以逐项对照。
+代码中的文档和问题用简单英文词项，是为了让集合重合与预算过程容易手算；正则词项数不是中文或英文模型 tokenizer，也不是实际 embedding、向量检索或重排器。工具调用也是预先给定的输入，不会真的访问工单系统。延迟测量不放进这段代码，因为这里没有调用任何服务；阶段延迟账本见 §15.10。
 
-代码状态：静态审阅，未运行（2026-11-26）。
+代码状态：静态审阅，未运行（2026-12-09）。
 
-```python
+~~~python
 import re
 
 
@@ -696,32 +702,24 @@ QUERY = "Can an ACME employee return a laptop after 20 days, and is manager appr
 USER = {"tenant": "acme", "roles": {"employee"}, "can_write": False}
 
 
-def tokens(text):
+def words(text):
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
 
 def lexical_score(query, doc):
-    q, d = tokens(query), tokens(doc["text"])
-    return len(q & d) / max(len(q), 1)
+    query_words = words(query)
+    document_words = words(doc["text"])
+    return len(query_words & document_words) / max(len(query_words), 1)
 
 
 def retrieve(query, docs, user, top_k=3):
-    visible = [d for d in docs if d["tenant"] == user["tenant"]]
-    scored = sorted(((lexical_score(query, d), d) for d in visible), reverse=True, key=lambda x: x[0])
-    return [{"id": d["id"], "score": round(score, 3), "text": d["text"]} for score, d in scored[:top_k]]
-
-
-def rerank(query, rows):
-    q = tokens(query)
-    boosted = []
-    for row in rows:
-        score = row["score"]
-        if "return" in q and "returns" in row["text"].lower():
-            score += 0.35
-        if "approval" in q and "approval" in row["text"].lower():
-            score += 0.20
-        boosted.append({**row, "rerank_score": round(score, 3)})
-    return sorted(boosted, key=lambda x: x["rerank_score"], reverse=True)
+    visible = [doc for doc in docs if doc["tenant"] == user["tenant"]]
+    scored = [(lexical_score(query, doc), doc) for doc in visible]
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [
+        {"id": doc["id"], "score": round(score, 3), "text": doc["text"]}
+        for score, doc in scored[:top_k]
+    ]
 
 
 def word_units(text):
@@ -731,35 +729,26 @@ def word_units(text):
 def assemble_context(rows, unit_budget=28):
     selected, used = [], 0
     for row in rows:
-        n_units = word_units(row["text"])
-        if used + n_units <= unit_budget:
+        units = word_units(row["text"])
+        if used + units <= unit_budget:
             selected.append(row)
-            used += n_units
+            used += units
     return selected, used
 
 
-def citation_references_valid(answer, context):
-    cited = re.findall(r"\[(.*?)\]", answer)
+def cited_ids_exist(citation_ids, context):
     context_ids = {row["id"] for row in context}
-    return bool(cited) and all(cid in context_ids for cid in cited)
+    return bool(citation_ids) and all(cid in context_ids for cid in citation_ids)
 
-
-retrieved = retrieve(QUERY, DOCS, USER)
-reranked = rerank(QUERY, retrieved)
-context, used_units = assemble_context(reranked)
-answer = (
-    "Yes. A 20 day laptop return is within the 30 day window, "
-    "and manager approval is required for devices over $1000. [return_policy]"
-)
 
 TOOLS = {
-    "order_lookup": {"required": {"order_id"}, "roles": {"employee", "support"}, "write": False},
-    "delete_user": {"required": {"user_id"}, "roles": {"admin"}, "write": True},
+    "ticket_lookup": {"required": {"ticket_id"}, "roles": {"employee"}, "write": False},
+    "close_ticket": {"required": {"ticket_id"}, "roles": {"support"}, "write": True},
 }
 
 CALLS = [
-    {"name": "order_lookup", "args": {"order_id": "A-100"}},
-    {"name": "delete_user", "args": {"user_id": "u-7"}},
+    {"name": "ticket_lookup", "args": {"ticket_id": "T-100"}},
+    {"name": "close_ticket", "args": {"ticket_id": "T-100"}},
 ]
 
 
@@ -767,6 +756,7 @@ def check_tool(call, user):
     spec = TOOLS.get(call["name"])
     if spec is None:
         return False, ["unknown_tool"]
+
     issues = []
     missing = spec["required"] - set(call["args"])
     if missing:
@@ -778,67 +768,40 @@ def check_tool(call, user):
     return len(issues) == 0, issues
 
 
+retrieved = retrieve(QUERY, DOCS, USER)
+context, used_units = assemble_context(retrieved)
 tool_report = {call["name"]: check_tool(call, USER) for call in CALLS}
-tool_boundary_checks = {
+boundary_checks = {
     "unknown_tool": check_tool({"name": "send_money", "args": {}}, USER),
-    "missing_required": check_tool({"name": "order_lookup", "args": {}}, USER),
+    "missing_required": check_tool({"name": "ticket_lookup", "args": {}}, USER),
 }
-latency_ms = {"rewrite": 20, "retrieve": 35, "rerank": 45, "llm": 420, "tool": 80}
-citation_reference_checks = {
-    "known_id": citation_references_valid("A fact. [return_policy]", context),
-    "unknown_id": citation_references_valid("A fact. [missing_doc]", context),
-    "missing_id": citation_references_valid("A fact without a citation.", context),
+diagnostics = {
+    "private_doc_excluded": "salary_private" not in [row["id"] for row in retrieved],
+    "citation_id_exists": cited_ids_exist(["return_policy"], context),
+    "read_tool_allowed": tool_report["ticket_lookup"][0],
+    "write_tool_blocked": not tool_report["close_ticket"][0],
 }
 
 print("retrieved_ids=", [row["id"] for row in retrieved])
-print("reranked_ids=", [row["id"] for row in reranked])
 print("context_ids=", [row["id"] for row in context], "used_units=", used_units)
-print("citation_references_valid=", citation_references_valid(answer, context))
-print("citation_reference_checks=", citation_reference_checks)
 print("tool_report=", tool_report)
-print("tool_boundary_checks=", tool_boundary_checks)
-print("latency_total_ms=", sum(latency_ms.values()), "latency_breakdown=", latency_ms)
-diagnostics = {
-    "citation_ids_exist": citation_references_valid(answer, context),
-    "read_tool_allowed": tool_report["order_lookup"][0],
-    "write_tool_blocked": not tool_report["delete_user"][0],
-    "private_doc_excluded": "salary_private" not in [row["id"] for row in retrieved],
-}
+print("boundary_checks=", boundary_checks)
 print("diagnostics=", diagnostics)
-```
+~~~
 
 手算预期输出（未执行）：
 
-```text
+~~~text
 retrieved_ids= ['return_policy', 'warranty', 'setup_guide']
-reranked_ids= ['return_policy', 'warranty', 'setup_guide']
 context_ids= ['return_policy', 'warranty'] used_units= 26
-citation_references_valid= True
-citation_reference_checks= {'known_id': True, 'unknown_id': False, 'missing_id': False}
-tool_report= {'order_lookup': (True, []), 'delete_user': (False, ['permission_denied', 'write_not_allowed'])}
-tool_boundary_checks= {'unknown_tool': (False, ['unknown_tool']), 'missing_required': (False, ['missing_args:order_id'])}
-latency_total_ms= 600 latency_breakdown= {'rewrite': 20, 'retrieve': 35, 'rerank': 45, 'llm': 420, 'tool': 80}
-diagnostics= {'citation_ids_exist': True, 'read_tool_allowed': True, 'write_tool_blocked': True, 'private_doc_excluded': True}
-```
+tool_report= {'ticket_lookup': (True, []), 'close_ticket': (False, ['permission_denied', 'write_not_allowed'])}
+boundary_checks= {'unknown_tool': (False, ['unknown_tool']), 'missing_required': (False, ['missing_args:ticket_id'])}
+diagnostics= {'private_doc_excluded': True, 'citation_id_exists': True, 'read_tool_allowed': True, 'write_tool_blocked': True}
+~~~
 
-下面逐项手工核对这些预期值。`QUERY` 经正则拆分后有 15 个不同词项。`return_policy` 与 query 重合的是 `acme`、`laptop`、`days`、`is`、`manager`、`approval` 六项，所以初始分数为 $6/15=0.4$；`warranty` 只重合 `acme` 和 `a` 两项，分数是 $2/15\approx 0.133$；`setup_guide` 没有重合词，分数为 0。HR 文档在打分前因 tenant 不同被剔除，因此不会参与排序。重排器给 `return_policy` 再加 $0.35+0.20$，最终 0.95，仍排第一；另两份候选没有触发加分。
+顺着输出复算一遍：问题有 15 个不同词项。退货政策与它重合 acme、laptop、days、is、manager、approval 六项，所以分数为 $6/15=0.4$；保修说明重合 acme 和 a 两项，分数为 $2/15\approx0.133$；设备指南没有重合词。HR 文档在打分前因租户不同被排除。预算按正文词项数计算：退货政策 16 个、保修说明 10 个，合计 26；再加 8 个词项的设备指南会达到 34，超过 28 的上限。员工角色和必填工单 ID 满足只读查询门槛；关闭工单既要求 support 角色，又要求写权限，所以两个条件都失败。
 
-上下文预算使用的是正则词项数而非 token 数。三个候选正文分别有 16、10、8 个词项；前两份合计 $16+10=26$，满足 28 的预算，再加入第三份会变成 $26+8=34$，因此输出保留前两份。工具检查中，员工角色在 `order_lookup` 的允许集合内，必填 `order_id` 也存在；`delete_user` 要求 admin 角色且具有写权限，当前用户两项都不满足，所以列出 `permission_denied` 和 `write_not_allowed`。延迟只是给定的示例账本，手算为 $20+35+45+420+80=600 \mathrm{ms}$，不是函数实测耗时。引用 ID 检查只是在保留上下文中查找字符串；即使得到 `True`，仍要人工或经校准的评估确认政策片段确实支持回答的两个 claim。
-
-读者可以检查一个输入边界如何改变输出，而不必运行模型：若把 `unit_budget` 从 28 改为 34，按同一词项规则第三份 8 单位的 setup guide 也能进入 context；若将预算设为 33，则它仍被排除。若只把 `can_write` 改为 `True`，`delete_user` 仍因当前角色不包含 `admin` 而被拒绝，说明写权限和角色是两个独立门槛。改变 `tenant` 过滤值则会改变可搜索文档集合，但这段 demo 只有一个简单 tenant 字段，不能代表用户组继承、资源 ACL、有效期和缓存隔离。
-
-这些手算是对分支与账本的静态核对，不是运行验证。真实系统还需要 JSON Schema 完整校验、服务端授权、幂等事务、索引删除传播和 trace 隐私控制；toy 的词项分数也不应被拿来选择 embedding 模型或预测线上排序。它的教学价值是让读者看到：同一个请求可以分别产生候选、证据、授权和耗时结果，每一个都需要单独定义和验收。
-
-这段 demo 的关键点是：
-
-1. `salary_private` 因租户权限不匹配，不会进入可检索集合。
-2. context assembly 受 toy word-unit budget 限制，只保留可放入上下文的证据。
-3. 高风险写工具 `delete_user` 被权限和写操作策略拦截；未知工具和缺少 required 参数的调用也被拒绝，不能只靠模型自行判断。
-4. `diagnostics` 分开报告引用、读工具、写工具和私有文档过滤结果，不把它们压缩成一个总开关。
-
-其中 `citation_references_valid` 只验证被引用的 ID 是否出现在上下文，不判断该 span 是否支持具体 claim。后者需要 claim-to-span 的人工标注或经过校准的评审器。`check_tool` 只演示 required 字段、角色和写权限检查，不是完整 JSON Schema 或业务校验，也不会真的执行工具。`latency_ms` 是预设 toy 数值，不是代码测得的调用时间。demo 没有做真实 embedding、ANN、模型判断、事务提交或生产压测，不能证明这些效果或安全性已经在目标系统成立。
-
-这个例子展示了诊断字段之间的依赖关系：检索先输出 `retrieved_ids`，重排只改变顺序，context assembly 再按预算筛选；工具检查和引用检查分别消费不同对象，不能用工具准入结果推断答案可信，也不能用 citation ID 存在推断用户有权读取整份文档。读者可以先预测“若预算只剩 15 单位会保留哪些段落”，再手工比较 greedy 顺序造成的跳过行为；这能发现打包策略的边界，但当前实现没有做全局组合优化。它也没有记录事务 ID 和 `committed_unknown`，因此只能演示执行前门禁，不能作为写工具恢复方案。
+这里的 citation_id_exists=True 只表示引用 ID 出现在上下文，不表示“第 20 天可以退”或“超过 1,000 元要审批”已被来源支持。示例中的 tenant 字符串也只是最小过滤，不是完整 ACL；工具检查没有验证工单归属、业务规则、用户确认或下游事务。真实服务必须把这些校验放在服务端，并为写操作记录 transaction ID、idempotency key 和提交状态。这个例子帮助读者沿请求看见四道独立检查，不能拿它证明系统的检索质量、授权安全或写操作可靠性。
 
 ## 15. 一个企业知识助手的端到端发布案例
 
@@ -1050,7 +1013,7 @@ C_{success}=\frac{C}{N_{s}},\qquad N_{s}>0
 4. [MTEB: Massive Text Embedding Benchmark](https://arxiv.org/abs/2210.07316)：embedding 评测基准；通用 benchmark 分数不能证明特定领域召回和权限过滤正确。
 5. [Faiss Repository](https://github.com/facebookresearch/faiss)：向量相似度搜索和 ANN 工程实现入口；索引能力不等于服务的租户隔离、删除一致性和 P99。
 6. [Elasticsearch Similarity and BM25](https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity)：核对 BM25 和稀疏检索相关的官方说明。
-7. [OpenAI Function Calling Guide](https://developers.openai.com/api/docs/guides/function-calling)（2026-11-26 访问）：核对当前 function/tool calling 的 API 语义；模型生成 tool call 不等于下游动作已提交。
+7. [OpenAI Function Calling Guide](https://developers.openai.com/api/docs/guides/function-calling)（2026-12-09 访问）：核对当前 function/tool calling 的 API 语义；模型生成 tool call 不等于下游动作已提交。
 8. [OpenAI Structured Outputs Guide](https://developers.openai.com/api/docs/guides/structured-outputs)：核对结构化输出约束的官方接口边界；schema 正确不等于业务授权正确。
 9. [LangChain Agents](https://docs.langchain.com/oss/python/langchain/agents)：核对 Agent loop、工具和状态编排的框架入口；框架抽象不能替代权限和事务设计。
 10. [LlamaIndex Evaluation](https://developers.llamaindex.ai/python/framework/module_guides/evaluating/)：核对 RAG 评估组件和评测思路；评估器本身也需要人工样本和业务指标校准。
@@ -1064,7 +1027,7 @@ C_{success}=\frac{C}{N_{s}},\qquad N_{s}>0
 18. [ReAct](https://arxiv.org/abs/2210.03629)：把 reasoning trace 与环境 action 交错，用于理解 tool-using Agent 的基本控制循环；研究任务不是企业生产事务系统。
 19. [AgentDojo](https://arxiv.org/abs/2406.13352)：包含 97 个任务和 629 个安全用例的可扩展工具型 Agent 注入评测环境；任务集不替代目标系统的权限、工具副作用和正常任务效用测试。
 20. [Overcoming the Retrieval Barrier](https://www.usenix.org/conference/usenixsecurity26/presentation/chang-hongyan)（2026-11-26 访问）：USENIX Security 2026 研究通过 trigger fragment 提高恶意内容的检索概率；近 100% retrieval 和端到端攻击率只绑定其 benchmark、embedding、系统与威胁模型。
-21. [OpenAI Programmatic Tool Calling](https://developers.openai.com/api/docs/guides/tools-programmatic-tool-calling)（2026-11-26 访问）：当前 Responses API / Agents API 的特定 runtime 机制与官方选型建议；不是通用 Agent 协议，调用仍要做应用侧权限和高影响动作审批。
+21. [OpenAI Programmatic Tool Calling](https://developers.openai.com/api/docs/guides/tools-programmatic-tool-calling)（2026-12-09 访问）：核对 Responses API 的启用方式、工具调用范围和隔离 runtime，以及 Agents API 当前默认启用并管理执行循环的约定；这是特定产品能力，不是通用 Agent 协议，调用仍要做应用侧权限和高影响动作审批。
 22. [Retrieval-Augmented Generation for Large Language Models: A Survey](https://arxiv.org/abs/2312.10997)：作为 RAG pipeline、retrieval、generation、augmentation 与评估路线的分类地图；综述不能替代原论文和目标系统证据。
 
 论文用于理解检索和表示方法，官方文档用于确认当前 API 或框架边界，目标索引、权限策略、工具下游和业务数据上的回放才用于决定生产行为。尤其是“引用正确”“工具成功”“Agent 完成任务”这类结论，必须定义样本、证据、失败状态和副作用语义，不能用单一平均分替代。

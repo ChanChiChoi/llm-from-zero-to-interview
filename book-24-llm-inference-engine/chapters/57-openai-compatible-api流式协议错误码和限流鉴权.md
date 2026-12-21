@@ -1,1166 +1,575 @@
 # 第 57 章 OpenAI-compatible API、流式协议、错误码和限流鉴权
 
-第 56 章我们讨论了多 GPU worker 内部的 tensor parallel、pipeline parallel 和分布式 KV cache。
+一个用户点下“发送”后，服务端要在几十个环节里把请求安全地送到模型，再把结果交回来。普通 JSON 接口会等完整答案生成后再响应；流式接口会先发出响应头，再一点点传回输出。用户如果中途关掉页面，生成任务还可能留在 GPU 上继续占资源。
 
-到这里，一个 LLM serving engine 的内部能力已经比较完整：
+所以 API 层不只是“把 HTTP 请求转成模型输入”。它还要回答：这个调用方是谁、能不能访问指定模型、请求会占多少资源、客户端如何判断生成结束、失败后能否重试，以及请求取消后资源何时真正释放。
 
-1. continuous batching。
-2. PagedAttention 和 KV block manager。
-3. prefix cache。
-4. preemption。
-5. benchmark 和 trace。
-6. 异步 engine loop。
-7. 多 worker router。
-8. 多 GPU parallel group。
-
-但这些还只是内部系统。
-
-如果要真正对外提供服务，还需要一个稳定的 API 层。
-
-用户不会直接调用 scheduler，也不会直接操作 KV cache。
-
-用户看到的是 HTTP endpoint、JSON request、streaming response、错误码、鉴权和限流。
-
-这一层做不好，engine 再强也很难被可靠使用。
-
-本章讨论如何把 inference engine 包装成 OpenAI-compatible serving API。
+本章以 `/v1/chat/completions` 的教学子集为例，把一条请求从 HTTP 到 EngineRequest、从 SSE chunk 到取消回收完整走一遍。这里的重点是做出**明确、可测试、能解释的接口契约**，而不是把某家 API 的全部功能照搬进来。
 
 ## 57.0 本讲范围与资料
 
-本章聚焦教学版 serving engine 如何暴露 OpenAI-compatible API 的稳定工程边界。
+本章讲一个面向文本生成的 OpenAI-compatible API 子集，覆盖请求校验、Chat Completions、SSE、错误、鉴权、限流、取消和日志。它不是 OpenAI API 的完整复刻。
 
-公开资料校准主要参考四类口径：
+截至本章检索时，[OpenAI Chat Completions API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 仍说明 `/chat/completions` 的请求与响应结构；文档同时建议新项目评估 Responses API，并注明参数支持会因模型不同而变化。例子里应区分当前字段与旧字段，例如当前 reference 将 `max_tokens` 标为 deprecated，并使用 `max_completion_tokens`。实际兼容前要锁定目标 SDK、API 版本和模型能力。
 
-1. OpenAI Chat Completions API reference 对 `messages`、`choices`、`finish_reason`、stream chunk、`stream_options.include_usage` 等字段的公开说明。
-2. OpenAI streaming guide 对 `stream=true`、HTTP streaming over server-sent events、Chat Completions / legacy Completions 增量 chunk 的公开说明。
-3. OpenAI error codes guide 对 401、403、429、500、503 等错误含义，以及认证、额度、rate limit 和 overload 的公开说明。
-4. OpenAI rate limits guide 对 RPM、RPD、TPM、TPD、IPM、audio minutes 等多维速率限制，以及 synchronous request 的 RPM / TPM 区分的公开说明。
+SSE 的事件分隔和文本格式按 [WHATWG HTML Standard 的 Server-sent events 章节](https://html.spec.whatwg.org/multipage/server-sent-events.html)说明；HTTP 状态码语义参考 [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)，Bearer token 的风险边界参考 [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)。OpenAI 的[错误码说明](https://developers.openai.com/api/docs/guides/error-codes)和[限流说明](https://developers.openai.com/api/docs/guides/rate-limits)用来校准一个重要事实：同一个 HTTP 状态码可能涵盖不同业务原因，具体 error code 和重试行为要看服务契约。
 
-本章不复刻 OpenAI 官方 API 的全部字段、模型行为、SDK 实现、Responses API 完整事件流、tool calls、vision / audio content parts、project / organization 权限体系、真实 billing quota、真实风控策略或官方错误消息。我们只实现一个教学版兼容子集：
+本章的教学流程如下：
 
 ```text
-Bearer auth -> JSON validation -> model permission -> chat template -> token budget -> RPM / TPM / concurrency limit -> EngineRequest -> non-stream response or SSE stream -> error response with request_id
+请求进入 -> 鉴权与校验 -> 变成内部请求 -> 资源准入 -> engine 生成
+    -> JSON 响应或 SSE 输出 -> 完成/取消/失败确认 -> 结算 usage 并回收资源
 ```
 
 ## 57.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能够：
 
-1. 为什么很多 serving 系统要兼容 OpenAI API。
-2. `/v1/chat/completions` 和 `/v1/completions` 的核心差异。
-3. chat messages 如何转成 prompt 和 token ids。
-4. SSE streaming 协议如何组织增量输出。
-5. 非流式和流式接口的状态管理差异。
-6. 错误码应该如何分层。
-7. 鉴权、配额和限流应该放在哪些位置。
-8. request id、trace id、idempotency key 有什么作用。
-9. API 层如何把请求安全地交给 router 和 engine。
-
-本章重点不是复刻某个厂商的所有字段。
-
-重点是理解一个生产级 LLM API 层应该具备哪些工程边界。
+1. 解释兼容 API 怎样降低接入成本，以及为什么必须公布兼容边界。
+2. 说明 Chat Completions 与文本 Completions 的输入和预处理差别。
+3. 讲清 messages 如何经过模型 chat template 和 tokenizer。
+4. 用一条 SSE 事件解释 `data:`、空行、delta 和结束标志。
+5. 区分响应头发出前后的错误处理方式。
+6. 设计认证、模型权限、token 额度和并发名额的检查顺序。
+7. 说明断连后取消请求、回收 KV 和归还名额之间的先后关系。
+8. 用 request ID、trace ID、usage 与分层指标定位线上问题。
 
 ## 57.2 为什么要兼容 OpenAI API
 
-OpenAI-compatible API 已经成为事实标准之一。
+很多 SDK、业务服务、评测工具和开发者工具已经能发送 OpenAI 风格的请求。提供兼容接口，可以复用客户端接入方式，降低用户第一次调用的成本。
 
-很多 SDK、agent framework、评测工具、IDE 插件和业务系统默认支持它。
+不过，“请求 JSON 长得像”只代表表面兼容。真正接入前还要确认字段是否有同样语义。例如客户端传入一个 JSON 输出模式参数，如果服务端忽略了它，调用依然可能返回 200，但业务拿到的却不是 JSON。
 
-如果你的 serving 系统兼容这些接口，用户接入成本会低很多。
+上线一个兼容接口前，至少写清三类字段：
 
-兼容的收益包括：
+| 字段状态 | 服务端行为 | 调用方需要知道的事 |
+|---|---|---|
+| 支持 | 按文档语义执行 | 支持哪些模型、哪些组合也要写清楚 |
+| 不支持 | 返回稳定错误 | 不应假装成功后静默忽略 |
+| 忽略 | 明确告知调用方该字段不生效 | 不能让字段看似生效、实际没有影响 |
 
-1. 可以直接使用 OpenAI SDK。
-2. 可以接入 LangChain、LlamaIndex、AutoGen 等框架。
-3. 可以复用已有评测脚本。
-4. 可以让业务迁移更容易。
-5. 可以降低 API 文档解释成本。
-
-但兼容不等于盲目复制。
-
-你需要明确：
-
-1. 哪些字段支持。
-2. 哪些字段忽略。
-3. 哪些字段不支持并返回错误。
-4. streaming 格式是否严格兼容。
-5. 错误响应格式是否稳定。
-
-不要让 API 看起来兼容，实际行为却不兼容。
-
-这会让用户 debug 非常痛苦。
+兼容性还包括 stream chunk、错误对象、结束原因和模型名解析。每一项都应能通过契约测试或集成测试验证。OpenAI 官方目前仍提供 Chat Completions reference，同时建议新项目评估 Responses API；兼容服务应把自己支持的接口版本写清楚，而不是笼统宣称“完全兼容”。
 
 ## 57.3 常见 endpoint
 
-最常见的 endpoint 包括：
+文本生成服务常见入口可能包括：
 
 ```text
 GET  /v1/models
+POST /v1/chat/completions
 POST /v1/completions
-POST /v1/chat/completions
-POST /v1/embeddings
 ```
 
-对生成式 LLM serving 来说，最重要的是：
+有的服务也提供 embeddings、音频或图像相关接口，但它们的请求体和资源成本不同，可以单独设计。本章聚焦两个文本生成入口：
 
-```text
-POST /v1/chat/completions
-```
+- `/v1/chat/completions` 接收带 role 的多轮 messages，服务端通常要调用对应模型的 chat template。
+- `/v1/completions` 接收已经组织好的 prompt 文本，是传统文本补全接口。旧 API 的字段和模型兼容情况应以目标服务文档为准。
 
-它接收 messages，返回 assistant message。
-
-一个最小请求：
+一个教学版 chat 请求可以是：
 
 ```json
 {
-  "model": "tiny-llm-chat",
+  "model": "demo-chat",
   "messages": [
-    {"role": "system", "content": "你是一个有帮助的助手。"},
-    {"role": "user", "content": "解释一下 KV cache。"}
+    {"role": "user", "content": "KV cache 为什么能减少重复计算？"}
   ],
-  "max_tokens": 256,
-  "temperature": 0.7,
+  "max_completion_tokens": 128,
   "stream": true
 }
 ```
 
-一个最小非流式响应：
-
-```json
-{
-  "id": "chatcmpl-abc123",
-  "object": "chat.completion",
-  "created": 1710000000,
-  "model": "tiny-llm-chat",
-  "choices": [
-    {
-      "index": 0,
-      "message": {
-        "role": "assistant",
-        "content": "KV cache 是推理时缓存历史 token 的 key/value..."
-      },
-      "finish_reason": "stop"
-    }
-  ],
-  "usage": {
-    "prompt_tokens": 18,
-    "completion_tokens": 64,
-    "total_tokens": 82
-  }
-}
-```
+这个 JSON 只是本章使用的兼容子集示例。不同服务或模型可能要求不同字段；例如当前 OpenAI Chat Completions reference 已将 `max_tokens` 标为旧字段，并建议使用 `max_completion_tokens`。
 
 ## 57.4 Chat Completions 和 Completions
 
-`/v1/completions` 接收的是 prompt：
-
-```json
-{
-  "model": "tiny-llm",
-  "prompt": "The capital of France is",
-  "max_tokens": 16
-}
-```
-
-`/v1/chat/completions` 接收的是 messages：
-
-```json
-{
-  "model": "tiny-llm-chat",
-  "messages": [
-    {"role": "system", "content": "You are helpful."},
-    {"role": "user", "content": "What is the capital of France?"}
-  ]
-}
-```
-
-对 engine 来说，两者最终都会变成 token ids。
-
-区别在 API 层：
-
-1. completions 直接把 prompt tokenize。
-2. chat completions 需要先套 chat template。
-3. chat messages 有 role 和多轮上下文。
-4. chat 可能包含 tool calls、multi-modal content 等复杂结构。
-
-可以把转换路径理解为：
+两个接口最终都要让模型拿到 token IDs，但到达 tokenizer 之前的工作不同。
 
 ```text
-HTTP JSON
-  -> validate request
-  -> normalize fields
-  -> render prompt text by template
-  -> tokenize
-  -> route to worker
-  -> stream or collect output
+chat/completions: messages -> chat template -> prompt text/token IDs
+completions:      prompt text ----------------> token IDs
 ```
+
+Chat 请求包含角色和消息顺序。API 层不能只把 `content` 字符串拼起来，否则可能丢掉 system/developer 指令、assistant 历史、tool 调用结果或多模态内容。Completions 的输入更直接，但也需要检查空 prompt、编码方式和最大长度。
+
+无论哪种接口，进入 engine 前都应形成内部统一表示。接口结构可以不同，engine 不必直接依赖 HTTP JSON 的每个字段。
 
 ## 57.5 Chat template
 
-chat model 训练时通常使用固定格式。
+模型训练时可能看到特定的消息边界标记、角色标记和 assistant 起始标记。API 层要按这个模型对应的 chat template 将 messages 转为模型认识的输入。
 
-例如：
+下面只是帮助理解的简化例子，**不是可直接用于任意模型的真实模板**：
 
 ```text
-<|system|>
-你是一个有帮助的助手。
 <|user|>
-解释一下 KV cache。
+KV cache 为什么能减少重复计算？
 <|assistant|>
 ```
 
-API 层要把 messages 渲染成模型期望的 prompt。
+真实模板应从模型 tokenizer 或模型配置取得，不能在 API server 里按角色手写一套通用模板。否则可能漏掉 assistant generation prefix、tool result 格式或模型专用的终止标记。
 
-伪代码：
-
-```python
-def render_chat_prompt(messages: list[dict]) -> str:
-    parts = []
-    for msg in messages:
-        role = msg["role"]
-        content = msg["content"]
-        if role == "system":
-            parts.append(f"<|system|>\n{content}\n")
-        elif role == "user":
-            parts.append(f"<|user|>\n{content}\n")
-        elif role == "assistant":
-            parts.append(f"<|assistant|>\n{content}\n")
-        else:
-            raise BadRequestError(f"unsupported role: {role}")
-    parts.append("<|assistant|>\n")
-    return "".join(parts)
-```
-
-真实系统不要手写错模板。
-
-应该使用 tokenizer 或模型配置里定义的 chat template。
-
-因为模板细节会影响模型输出质量。
-
-一个多余空格、缺少 assistant prompt、错误 role token，都可能让模型行为异常。
+处理 messages 时，还要依据服务支持范围校验角色和 content 形态。只支持纯文本的教学服务可以明确拒绝 image、audio、tool call 等结构；若宣称支持，就必须按协议解析并保留其语义。模板渲染后再 tokenize，token 数才包含模板带来的标记。
 
 ## 57.6 请求字段校验
 
-API 层必须在请求进入 engine 前做严格校验。
+请求进入 tokenizer 或 GPU 之前，先做低成本检查。接入时要对照本服务的 schema，而不是照抄一份字段清单后假设所有模型都支持它。
 
-常见字段包括：
+建议按这个检查顺序逐步收窄请求：
 
-```text
-model
-messages / prompt
-max_tokens
-temperature
-top_p
-top_k
-stop
-stream
-n
-seed
-presence_penalty
-frequency_penalty
-logprobs
-user
-```
+1. **HTTP 层**：请求方法、Content-Type、body 字节大小、连接和读取超时。
+2. **JSON 层**：body 是否为合法 JSON，对象结构和字段类型是否正确。
+3. **业务层**：model 是否存在，messages 是否非空，角色是否受支持。
+4. **参数层**：token 上限、temperature 等参数是否在该服务公布的取值范围内。
+5. **模型层**：参数组合是否被指定模型支持；不支持的字段是拒绝还是忽略，必须固定下来。
 
-校验要回答：
+例如，不能把 `max_completion_tokens` 当作永远存在、永远可用的字段；兼容旧客户端时可以单独定义 alias 和弃用策略。也不要未经说明将 `max_tokens` 自动映射为新字段，因为不同模型对输出 token 上限的计数语义可能不同。
 
-1. 字段类型是否正确。
-2. 数值范围是否合理。
-3. model 是否存在。
-4. prompt/messages 是否为空。
-5. prompt tokens 是否超过 max_model_len。
-6. max_tokens 是否超过服务限制。
-7. 不支持的字段如何处理。
-8. stop sequence 数量和长度是否受限。
-
-例如：
-
-```python
-def validate_sampling_params(req):
-    if req.max_tokens <= 0:
-        raise BadRequestError("max_tokens must be positive")
-    if req.max_tokens > 4096:
-        raise BadRequestError("max_tokens exceeds limit")
-    if not (0.0 <= req.temperature <= 2.0):
-        raise BadRequestError("temperature must be between 0 and 2")
-    if not (0.0 < req.top_p <= 1.0):
-        raise BadRequestError("top_p must be in (0, 1]")
-```
-
-坏请求应该尽早失败。
-
-不要让明显非法请求进入 tokenizer、router 或 GPU engine。
+字段检查与 context length 检查是两件事。字段类型可以先检查；真实 prompt token 数要等模板渲染和 tokenizer 完成后才能准确获得。
 
 ## 57.7 从 API request 到 EngineRequest
 
-API request 不应该直接作为 engine 内部对象。
+API request 是面向调用方的协议对象；EngineRequest 是面向调度和生成的内部对象。两者分开后，可以在不让 scheduler 依赖 HTTP 细节的情况下维护 API 兼容层。
 
-更好的做法是转换成稳定的内部结构：
+一个内部请求通常需要表达这些信息：
 
-```python
-from dataclasses import dataclass
+| 内部字段 | 用途 |
+|---|---|
+| request_id / trace_id | 关联一次执行与跨服务链路 |
+| tenant_id / policy_id | 应用模型权限、配额和审计策略 |
+| model revision | 确保路由到加载了兼容模型版本的 worker |
+| prompt token IDs | engine 实际处理的输入 |
+| sampling parameters | 本次生成的有效参数 |
+| output token budget | 生成限制和成本预留 |
+| cancellation handle | 断连或超时后通知 engine 取消 |
+| deadline / priority | 调度和超时判断所需信息 |
 
-@dataclass
-class SamplingParams:
-    max_tokens: int
-    temperature: float
-    top_p: float
-    stop: list[str]
-    seed: int | None
-
-@dataclass
-class EngineRequest:
-    request_id: str
-    model: str
-    prompt: str
-    prompt_token_ids: list[int]
-    sampling: SamplingParams
-    stream: bool
-    tenant_id: str
-    user_id: str | None
-    trace_id: str
-    created_at: float
-```
-
-这样 API 层和 engine 层解耦。
-
-以后 API 新增字段，不一定要污染 scheduler。
-
-engine 只关心真正影响生成的参数和调度需要的元信息。
+内部结构不应保存原始 API key，也不应把整份 HTTP request 对象直接传进 GPU scheduler。API 层可先把兼容字段规范化，再生成 engine 能理解的稳定请求对象。
 
 ## 57.8 非流式响应
 
-非流式接口比较简单。
-
-API server 把请求交给 engine，然后等待完整输出。
+非流式请求会等到生成结束，再一次性返回完整响应：
 
 ```text
-request -> engine -> collect all tokens -> detokenize -> JSON response
+接收 JSON -> engine 运行 -> 收集输出 -> 计算 usage -> 返回 JSON
 ```
 
-伪代码：
+它适合短响应、批处理调用或客户端不需要增量展示的场景。用户体验主要看端到端延迟；长回答可能让客户端较长时间没有任何响应体。
 
-```python
-async def chat_completions(req):
-    engine_req = await build_engine_request(req)
-    result = await engine.generate(engine_req)
-    return build_chat_completion_response(engine_req, result)
-```
-
-非流式响应适合：
-
-1. 短文本。
-2. 后台任务。
-3. eval。
-4. 不需要边生成边展示的场景。
-
-缺点是用户必须等全部 token 生成完才收到响应。
-
-长输出场景下，TTFT 体验很差。
+实现时要设置请求截止时间，并决定超时后如何取消 engine 请求。超时响应返回给客户端，不表示 GPU 上的计算已经停止。服务端仍要等待或确认任务终止，并在资源释放后更新并发与 KV 状态。
 
 ## 57.9 流式响应
 
-流式接口会在生成过程中逐步返回 token delta。
+流式响应会在生成过程中把小段结果发给客户端。Chat Completions 常见做法是在 HTTP body 中使用 SSE 格式：每个事件是一段 UTF-8 文本，事件之间用空行分开。SSE 本身只定义传输格式；chunk 里的 JSON 字段以及 `[DONE]` 是 API 契约的一部分。
 
-OpenAI-compatible streaming 通常使用 SSE：
-
-```text
-Content-Type: text/event-stream
-```
-
-每个事件形如：
+一个教学版文本 stream 可以长这样：
 
 ```text
-data: {json}\n\n
-```
+data: {"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
 
-最后发送：
+data: {"choices":[{"index":0,"delta":{"content":"KV cache"},"finish_reason":null}]}
 
-```text
-data: [DONE]\n\n
-```
-
-一个 chat completion chunk 示例：
-
-```text
-data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1710000000,"model":"tiny-llm-chat","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
-
-data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1710000000,"model":"tiny-llm-chat","choices":[{"index":0,"delta":{"content":"KV"},"finish_reason":null}]}
-
-data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1710000000,"model":"tiny-llm-chat","choices":[{"index":0,"delta":{"content":" cache"},"finish_reason":null}]}
-
-data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1710000000,"model":"tiny-llm-chat","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
 
 data: [DONE]
 
 ```
 
-注意第一个 chunk 通常会发送 role。
-
-后续 chunk 发送 content delta。
-
-结束 chunk 发送 finish_reason。
+客户端按顺序解析事件，再按接口语义处理每个 `delta`。不要假设一个 chunk 就对应一个模型 token；服务端可以按任意合适的片段输出文本。当前 OpenAI Chat Completions 还支持更丰富的 delta 内容和可选的 usage chunk；教学版若只支持文本，就应直接说明自己的范围。
 
 ## 57.10 SSE 的几个坑
 
-SSE 看起来简单，但有很多细节。
+SSE 最常见的问题不是 JSON 内容错，而是客户端和中间代理没有及时收到完整事件。按事件边界、代理行为和请求生命周期逐项检查。
 
 ### 57.10.1 每个事件要以空行结束
 
-SSE 事件之间用空行分隔。
-
-也就是：
+SSE 事件以空行结束。缺少空行时，客户端可能继续缓存当前事件；如果连接在空行前结束，这个未完成事件不会被按完整事件派发。
 
 ```text
-data: {...}\n\n
+data: {"delta":"hello"}
+
 ```
 
-少一个换行，客户端可能一直等不到事件。
+这里第二个换行形成空行。WHATWG 规范规定 SSE 使用 UTF-8、`text/event-stream`，并由空行触发 event dispatch；多条 `data:` 行会在事件数据中用换行拼接。
 
 ### 57.10.2 不要缓存响应
 
-应该设置类似 header：
+服务端应设置正确的 `Content-Type: text/event-stream`，并配置反向代理和网关不要把整段响应缓存到结束后才转发。否则模型可能已经生成了多个 delta，客户端却只在最后一次性收到。
 
-```text
-Cache-Control: no-cache
-Connection: keep-alive
-Content-Type: text/event-stream
-```
+具体 header 和 proxy 配置要按实际 HTTP 版本、框架和网关确认。不要无条件添加 HTTP/1.x 的 hop-by-hop `Connection` header 到 HTTP/2 响应；SSE 标准也不规定某个代理产品的 buffering 开关。
 
-如果经过 nginx 或网关，还要避免 proxy buffering。
-
-否则 token 已经生成了，但客户端迟迟收不到。
+调试时用能显示原始字节到达时序的客户端，分别检查 API server 直连和经过网关两条路径。只看服务端日志“已 yield chunk”还不能证明浏览器已经收到。
 
 ### 57.10.3 处理 client disconnect
 
-流式连接可能随时断开。
+客户端关页或网络断开后，服务端要把取消信号传给 engine。通常需要完成几个状态变化：
 
-断开后必须 cancel engine request。
+```text
+连接断开 -> 标记 cancel requested -> scheduler 停止排入新步骤
+          -> engine 确认请求终止 -> KV 与执行资源释放 -> 归还并发名额
+```
 
-否则会产生僵尸请求。
+不能只在 HTTP handler 里取消写 socket 就认为生成结束。若 GPU 任务仍在运行，提前归还并发名额会让系统误以为容量已空出；若取消信号丢失，请求可能继续消耗 KV cache。
 
-这是第 54 章强调过的问题。
+实现应处理取消和正常完成同时发生的竞态，例如最后一个 token 与断连几乎同时到达。请求终态和资源释放都要幂等，避免重复回收。
 
 ### 57.10.4 delta 不是完整文本
 
-stream chunk 里的 `delta.content` 是增量文本。
+`delta` 表示本次新增的内容。客户端需要按协议把可拼接的增量组合起来；服务端无需每次重发完整历史文本。
 
-客户端需要自己拼接。
+```text
+delta 1: "KV"
+delta 2: " cache"
+拼接后: "KV cache"
+```
 
-服务端不要每次都发送完整历史文本。
-
-否则带宽会随输出长度二次增长。
+chunk 是传输分片，可能一次包含多个 token，也可能把一个可读词拆成不同片段。支持 tool call 或多模态时，delta 还可能包含结构化字段，不能简单将每个 delta 都当作普通文本追加。
 
 ## 57.11 finish_reason
 
-`finish_reason` 告诉用户生成为什么结束。
+`finish_reason` 是面向客户端的结束原因，服务端应把内部结束状态映射到已公布的协议值。不要把内部 enum、异常类名或某个框架专有字符串直接暴露给调用方。
 
-常见值包括：
+| 内部结束状态 | API 子集可以映射成 | 说明 |
+|---|---|---|
+| 遇到 EOS 或已配置 stop | `stop` | 正常停止 |
+| 达到输出 token 上限 | `length` | 输出被上限截断 |
+| 发起工具调用 | `tool_calls` | 仅当接口支持 tool calling 时返回 |
+| 内容安全策略终止 | `content_filter` | 仅在服务真实支持该判断时返回 |
+| engine error / client cancel | 按契约返回错误或关闭流 | 不要伪装成正常 `stop` |
 
-```text
-stop
-length
-content_filter
-tool_calls
-error
-```
-
-最常见的是：
-
-1. `stop`：遇到 EOS 或 stop sequence。
-2. `length`：达到 max_tokens。
-3. `error`：生成中发生错误。
-
-engine 内部可以有更细的结束原因：
-
-```python
-class FinishReason:
-    EOS = "eos"
-    STOP_SEQUENCE = "stop_sequence"
-    MAX_TOKENS = "max_tokens"
-    CANCELLED = "cancelled"
-    ERROR = "error"
-```
-
-API 层再映射到对外协议：
-
-```python
-def to_api_finish_reason(reason):
-    if reason in ("eos", "stop_sequence"):
-        return "stop"
-    if reason == "max_tokens":
-        return "length"
-    if reason == "error":
-        return "error"
-    return "stop"
-```
-
-不要把内部 enum 原样暴露给用户。
-
-内部实现可以变，对外协议应该稳定。
+OpenAI Chat Completions reference 当前列出 `stop`、`length`、`tool_calls`、`content_filter` 和 deprecated 的 `function_call` 等取值。一个只有文本生成的兼容子集可以只实现适用的几项，但要说明尚未支持的结束类型。
 
 ## 57.12 Usage 统计
 
-非流式响应通常包含 usage：
+计费、配额和容量分析都依赖 usage，因此要说清每个字段的计算口径。
 
-```json
-"usage": {
-  "prompt_tokens": 18,
-  "completion_tokens": 64,
-  "total_tokens": 82
-}
-```
+- prompt token 数来自最终送入模型的 token IDs；chat template 新增的特殊 token 也算在内。
+- completion token 数来自 engine 的实际生成记录；是否包含不可见的 reasoning、音频等 token，要按模型与服务的对外口径定义。
+- 预留的最大输出 token 数是准入估算，不等于最后的实际 completion usage。
 
-这些数字看似简单，但很重要。
-
-它们用于：
-
-1. 计费。
-2. 配额。
-3. 成本分析。
-4. debug prompt 长度。
-5. benchmark。
-
-prompt_tokens 应该来自 tokenizer 后的长度。
-
-completion_tokens 应该来自实际生成 token 数。
-
-如果 stream 模式也要返回 usage，可以在最终 chunk 附带，或者提供额外配置。
-
-但要文档化行为。
+非流式响应通常能在完整结束后返回 usage。流式接口可以选择提供最终 usage chunk；OpenAI Chat Completions 的 `stream_options.include_usage` 会在 `[DONE]` 前加入该 chunk，但如果 stream 中断或取消，客户端可能收不到它。因此计费与服务端审计应以服务端已确认的生成记录为准，不能把“客户端收到了最后一个 usage chunk”当作唯一账务依据。
 
 ## 57.13 错误响应格式
 
-错误响应必须稳定。
-
-一个 OpenAI-compatible 风格错误可以长这样：
+在 headers 发出前，服务端可以返回 JSON 错误对象。建议提供稳定机器码、可读说明、关联 ID 和可选字段名：
 
 ```json
 {
   "error": {
-    "message": "max_tokens exceeds limit",
+    "message": "max_completion_tokens exceeds this model's limit",
     "type": "invalid_request_error",
-    "param": "max_tokens",
-    "code": "max_tokens_exceeded"
-  }
+    "param": "max_completion_tokens",
+    "code": "output_limit_exceeded"
+  },
+  "request_id": "req_7f3a"
 }
 ```
 
-建议至少包含：
-
-1. message：给人看的错误说明。
-2. type：错误大类。
-3. param：相关字段，可为空。
-4. code：稳定机器可读错误码。
-5. request_id：方便排查。
-
-不要只返回：
-
-```json
-{"detail":"error"}
-```
-
-这对调用方和排障都不够。
+具体字段名要按目标兼容协议定下来。`request_id` 若是兼容层额外字段，应在文档里声明。错误信息可帮助用户修复问题，但不能把内部堆栈、worker IP、API key、完整 prompt 或部署细节暴露给调用方。
 
 ## 57.14 错误码分层
 
-常见 HTTP 状态码和错误类型：
-
-```text
-400 invalid_request_error
-401 authentication_error
-403 permission_denied
-404 model_not_found
-408 request_timeout
-409 conflict_error
-413 context_length_exceeded
-429 rate_limit_error
-499 client_closed_request
-500 internal_server_error
-503 service_unavailable
-```
+错误码要告诉调用方“请求是否有效、能否重试、该改什么”。下表是教学服务可采用的分层方式，HTTP status 与机器码组合才是完整语义；不能只看一个 status 就盲目重试。
 
 ### 57.14.1 400 Bad Request
 
-请求字段非法。
-
-例如：
-
-1. temperature 超范围。
-2. messages 为空。
-3. role 不合法。
-4. stop 类型错误。
+请求结构、字段类型、参数取值或模型参数组合不合法时，可以返回 400，并给稳定的 `code` 和相关 `param`。这类错误通常需要调用方修改请求后再提交。
 
 ### 57.14.2 401 Unauthorized
 
-缺少 API key 或 API key 无效。
+缺少凭证、凭证格式错误、无效或已撤销时，返回认证失败。不要在错误消息中回显凭证内容；服务端记录 key 的内部 ID 即可。
 
 ### 57.14.3 403 Forbidden
 
-认证成功，但没有权限访问该模型或 tenant。
+认证成功但当前 tenant/user 无权访问请求中的模型或功能时，返回权限错误。这样可以将“身份无效”与“身份有效但没有这项权限”分开处理。
 
 ### 57.14.4 413 Context Length Exceeded
 
-prompt tokens + max_tokens 超过模型或服务限制。
+本节标题沿用大纲中的叫法，但要区分 HTTP 413 的标准语义和服务自定义的 context error：RFC 9110 中 413 表示请求内容过大；某些 API 可能把超出模型上下文的请求也映射到 413，另一些 API 会返回 400 加专用错误码。
 
-这个错误很常见，应该清楚告诉用户限制是多少。
+教学服务可明确选择自己的映射，并在 API 文档和 SDK 中保持一致。建议把 token 长度超限标成可机器识别的 `context_length_exceeded`；body 字节数超过网关上限则单独使用 `request_body_too_large`。不能默认所有 OpenAI-compatible 服务都用同一个 HTTP status 表达 context length error。
 
 ### 57.14.5 429 Rate Limit
 
-租户或用户超过 QPS、并发、token rate 或配额限制。
+429 可以表示调用方触发速率、token、并发或预算策略；具体原因应通过稳定 `code` 区分。OpenAI 当前错误文档中 429 也涵盖速率以及余额/支出等限制；遇到 `Retry-After` 时，调用方应遵守其等待时间。对余额或预算耗尽这类条件，单纯重试通常不会解决问题。
 
 ### 57.14.6 503 Service Unavailable
 
-服务过载、没有健康 worker、GPU 不可用、模型未加载。
-
-429 和 503 要区分。
-
-429 通常是用户额度或速率问题。
-
-503 通常是服务端当前不可用或过载。
+服务当前无法处理请求，例如没有可用 worker、模型正在加载或系统暂时过载。若能确定是短暂状态，可返回 `Retry-After`；若原因是模型名错误或配置长期缺失，就应返回更准确、不可重试的错误。OpenAI 的错误说明把临时模型过载列为 503 示例，但各 API 的错误分类可能不同。
 
 ## 57.15 流式错误怎么处理
 
-流式请求的错误分两类。
+流式处理有一个决定客户端行为的界线：HTTP headers/status 一旦发送，服务端就不能再把同一响应改成新的 HTTP status。应该根据错误发生时请求处于哪个状态来设计处理方式。
 
 ### 57.15.1 stream 开始前错误
 
-如果还没发送任何 SSE event，可以直接返回普通 JSON 错误和对应 HTTP status。
+如果尚未发出响应头，鉴权失败、字段非法、模型权限不足、token 长度超限或入场失败，都可以返回对应 status 和普通 JSON 错误。
 
-例如参数校验失败：
-
-```text
-HTTP 400
-{"error": ...}
-```
+这也是为什么可以先做能在 tokenizer/engine 之前完成的检查，并在确实有结果后再开始 stream。若为了“立刻返回”过早发出 200，后续失败就失去普通 HTTP 错误表达方式。
 
 ### 57.15.2 stream 开始后错误
 
-如果已经发送了部分 token，HTTP status 已经是 200。
-
-这时不能再改成 500。
-
-只能在 stream 里发送错误事件，或发送结束 chunk。
-
-例如：
+如果服务已经发出 200 和部分 token，后续 worker 故障不能再改为 HTTP 500。兼容层可以定义一个 SSE `event: error`，携带可公开的错误对象，再关闭响应；是否追加结束 sentinel，必须按本服务协议明确约定。客户端还要区分“收到了正常终止事件”与“连接意外截断”。
 
 ```text
-data: {"error":{"message":"worker failed","type":"server_error","code":"worker_failed"}}
-
-data: [DONE]
+event: error
+data: {"error":{"code":"worker_failed","message":"generation interrupted"}}
 
 ```
 
-这也是为什么 worker failure 后，已经输出过 token 的请求不能透明重试。
-
-API 协议层也已经进入 streaming 状态。
+已经展示给用户的部分输出不能靠透明重试无痕覆盖。重试可能产生重复内容，也可能得到不同回答；服务应向调用方报告中断状态，由上层决定是否重新请求。
 
 ## 57.16 鉴权
 
-API 层通常用 bearer token：
+常见调用方式是在 HTTPS 请求头里发送 bearer 凭证：
 
 ```text
-Authorization: Bearer sk-xxx
+Authorization: Bearer <token>
 ```
 
-鉴权要在任何昂贵操作之前完成。
+RFC 6750 指出，任何拿到 bearer token 的一方都能使用该凭证，因此必须保护它在传输和存储中的安全。本书的工程处理建议是：
 
-顺序应该是：
+1. 通过 TLS 保护外部传输。
+2. 不把 API key 放进 URL query、访问日志或错误响应。
+3. 日志中仅记录凭证内部 ID 或受控的不可逆标识。
+4. 支持撤销和轮换，并限制 key 的 tenant、模型和权限范围。
+5. 在读取大型 body 和调用 tokenizer/GPU 前，尽早完成凭证解析与认证。
 
-```text
-parse headers
-  -> authenticate api key
-  -> identify tenant/user
-  -> check permission
-  -> parse body
-  -> validate request
-  -> tokenize
-  -> route
-```
-
-鉴权结果可以转换成上下文：
-
-```python
-@dataclass
-class AuthContext:
-    tenant_id: str
-    user_id: str | None
-    api_key_id: str
-    allowed_models: set[str]
-    qps_limit: int
-    token_per_minute_limit: int
-```
-
-后续限流、审计和计费都依赖这个上下文。
-
-不要把原始 API key 写进日志。
-
-日志里最多记录 api_key_id 或 hash 后的标识。
+body 大小上限可以由网关在应用代码之前拦截；因此“先鉴权还是先读 body”的具体执行顺序取决于服务器架构，但未经认证的请求不应触发昂贵模型工作。
 
 ## 57.17 权限模型
 
-最小权限模型可以按 model 控制：
+认证回答“调用者是谁”，授权回答“这个身份能做什么”。先解析出 tenant 和凭证策略，再检查请求访问的模型、功能和资源范围。
 
-```python
-def check_model_permission(auth: AuthContext, model: str) -> None:
-    if model not in auth.allowed_models:
-        raise PermissionDeniedError(f"no access to model: {model}")
+```text
+请求身份 -> tenant / project -> model allowlist -> 参数与功能权限
 ```
 
-更复杂的系统还会控制：
+一种最小授权策略可以包括：
 
-1. 最大上下文长度。
-2. 最大 max_tokens。
-3. 是否允许 streaming。
-4. 是否允许 tool calls。
-5. 是否允许某些 LoRA adapter。
-6. 每分钟 token 配额。
-7. 每日或每月预算。
+| 策略项 | 检查时机 |
+|---|---|
+| 是否能调用该模型或模型版本 | model 名称解析后、tokenizer 前 |
+| 是否能使用 tools、structured output 等功能 | 校验字段时 |
+| 最大输出 token 和每请求预算 | 参数校验与资源预留时 |
+| 最大上下文长度 | 完成模型对应的 tokenizer 计数后 |
+| 租户级请求/token/并发额度 | 请求准入与生成期间 |
 
-权限检查应该在 tokenization 前尽量完成。
-
-但 context length 这种检查必须等 tokenization 后才能准确判断。
+模型权限可以尽早检查；准确的 context length 需要渲染模板并 tokenize 后才能判断。把两类检查混成一个“validate”步骤，会导致权限拒绝也占用 tokenizer 或把 token 长度估错。
 
 ## 57.18 限流维度
 
-LLM API 的限流不能只看 QPS。
+LLM 请求成本差异很大。一个很短的请求和一个长上下文、高输出上限的请求，即使 QPS 相同，对 tokenizer、KV cache 和 GPU 的压力也不同。
 
-因为请求成本差异巨大。
+| 维度 | 保护什么 | 例子 |
+|---|---|---|
+| RPM / RPD | 请求数量与 API 处理开销 | 防止大量很短的请求造成控制面压力 |
+| TPM / TPD | 输入与输出 token 预算 | 控制更接近模型工作量的用量 |
+| 每模型 / 每租户额度 | 隔离不同模型成本和客户配额 | 防止一个 tenant 挤占其他 tenant 的预算 |
+| 并发请求数 | 正在运行的请求与 KV/执行槽 | 防止慢请求长期占住容量 |
+| body/context/output 上限 | 单请求最大开销 | 限制超大 payload 或超长生成 |
 
-常见限流维度包括：
-
-1. requests per minute。
-2. tokens per minute。
-3. concurrent requests。
-4. concurrent tokens。
-5. prompt tokens per minute。
-6. completion tokens per minute。
-7. daily budget。
-8. per-model quota。
-
-一个请求可能 QPS 很低，但 tokens 很高。
-
-例如用户每分钟只发 2 个请求，但每个 prompt 100k tokens。
-
-如果只按 QPS 限流，系统仍然会被打爆。
+OpenAI 的限流指南列出 RPM、RPD、TPM、TPD，以及部分图像和音频使用的限流维度；企业服务是否需要并发限制或额外预算，要按自身负载和资源模型决定。限流项、作用范围和重置周期都应写进服务契约。
 
 ## 57.19 token-based rate limit
 
-可以用 token bucket 做 tokens per minute 限制。
-
-请求进入前先估算成本：
+token 限额可以采用“先预留、结束后结算”的办法。请求进入 tokenizer 后可获得输入 token 数；输出成本还未知，可以按请求允许的最大输出量预留预算。
 
 ```text
-estimated_tokens = prompt_tokens + max_tokens
+提交请求 -> 检查剩余额度 -> 预留输入与输出预算 -> 开始生成
+完成/取消/失败 -> 读取服务端实际 usage -> 结算并返还未用额度
 ```
 
-如果 token bucket 不够，就返回 429。
+这只是一个实现模式。若预留最大输出 token 太保守，短回答也会暂时占用过多预算；若按平均值预留，长回答并发时又可能超额。服务要说明预留策略和完成后的修正时机。
 
-伪代码：
-
-```python
-def check_token_limit(auth, prompt_tokens: int, max_tokens: int):
-    estimated = prompt_tokens + max_tokens
-    bucket = token_buckets[auth.tenant_id]
-    if not bucket.try_consume(estimated):
-        raise RateLimitError("token rate limit exceeded")
-```
-
-请求完成后，可以根据实际 completion_tokens 做修正。
-
-但 admission 时必须用估算值。
-
-否则用户可以用很大的 max_tokens 占住资源。
+多 API server 共同服务一个 tenant 时，限额更新需要有共享且原子的一致性边界，否则每台 server 都按本地余额接单会让总额度被突破。被拒绝的请求可返回带原因的 429；若提供 `Retry-After`，它应表达可执行的重试时间。请求取消后也不能直接假设 token 费用为零，应按已经实际完成的生成量结算。
 
 ## 57.20 concurrency limit
 
-并发限制用于保护 engine 的运行资源。
+并发限制保护正在运行的请求和它们占用的执行资源。一个 request slot 需要有清楚的开始与结束定义。
 
-例如：
+| 请求状态 | 并发 slot 状态 | 处理动作 |
+|---|---|---|
+| 准入前被拒绝 | 未占用 | 不需要释放 |
+| engine 接收并开始执行 | 已占用 | 记录 owner、request ID 和 deadline |
+| 客户端断连，取消待确认 | 仍占用 | 发 cancel，等待 engine/scheduler 确认停止 |
+| 完成、失败或取消已确认，资源已回收 | 可释放 | 幂等归还 slot 并结算预算 |
 
-```python
-def acquire_concurrency_slot(auth):
-    limiter = concurrency_limiters[auth.tenant_id]
-    if not limiter.try_acquire():
-        raise RateLimitError("too many concurrent requests")
+单机教学代码可以用 `try/finally` 保证 handler 退出路径都会执行清理；但如果取消只是被发出、GPU 任务还没停止，`finally` 过早运行仍会造成容量账本错误。生产系统还需要处理 server crash 后的租约过期或控制面恢复。
 
-def release_concurrency_slot(auth):
-    concurrency_limiters[auth.tenant_id].release()
-```
-
-必须确保任何结束路径都会 release：
-
-1. 正常完成。
-2. 生成错误。
-3. client disconnect。
-4. timeout。
-5. validation 后失败。
-
-通常用 `try/finally` 包住请求生命周期。
-
-并发 slot 泄漏会导致租户永久无法发请求。
+若服务有多个 API server，纯进程内 semaphore 只能限制单个 server 的并发，不能天然提供租户全局上限。应明确限制是 per process、per worker 还是全局，并选择相应协调方式。
 
 ## 57.21 admission control 和 rate limit 的区别
 
-rate limit 是用户或租户维度的限制。
+这两个控制点都能拒绝请求，但拒绝原因不同：
 
-admission control 是系统容量维度的限制。
+| 控制点 | 问题 | 典型原因 | 修复方向 |
+|---|---|---|---|
+| rate limit | 这个 tenant 是否超过约定额度 | RPM/TPM/预算达到限制 | 等待窗口重置、降低调用量或调整配额 |
+| admission control | 系统当前是否有资源接收请求 | worker 不健康、队列/显存容量不足、当前过载 | 扩容、恢复 worker、减轻负载或稍后重试 |
 
-二者都可能拒绝请求，但含义不同。
-
-```text
-rate limit: 你这个 tenant 超额度了。
-admission control: 系统现在接不下这个请求。
-```
-
-前者通常返回 429。
-
-后者可以返回 503 或 429，取决于产品语义。
-
-建议明确区分错误码：
-
-```text
-rate_limit_exceeded
-engine_overloaded
-no_healthy_worker
-kv_capacity_exceeded
-```
-
-这样用户和运维都能知道该扩容、降速还是改请求参数。
+HTTP status 可按产品语义选择并固定下来；调用方还应检查稳定 `error.code`、`Retry-After` 和请求是否已经开始执行。不要把所有拒绝都叫 `rate_limit_exceeded`，否则调用方可能在系统没有可用 worker 时无意义地扩大自己的配额。
 
 ## 57.22 request_id、trace_id 和 idempotency_key
 
+三个 ID 解决不同问题。它们都不能替代彼此，也不应全部塞进高基数的 metrics label。
+
 ### 57.22.1 request_id
 
-每个请求都应该有服务端生成的 request_id。
+request_id 关联 API 层理解的一次调用。服务端应生成唯一 ID，返回给调用方，并用于应用日志、取消请求映射和客服排障。
 
-它用于：
-
-1. 日志串联。
-2. metrics label。
-3. 返回给用户报障。
-4. router 映射。
-5. cancel。
-
-例如：
-
-```text
-chatcmpl-9f2a...
-```
+重试通常会产生新的 request_id，因为这是新的一次执行尝试。若客户端传入一个关联 ID，也要区别“调用方提供的 correlation ID”和服务端控制的 request ID，避免撞 ID 或伪造内部记录。
 
 ### 57.22.2 trace_id
 
-trace_id 用于跨服务链路追踪。
+trace_id 用于把同一调用经过的多个服务联系起来，例如 gateway、API server、tokenizer、router、worker 和响应流。每一跳要传递或按可信规则创建 trace context，并限制敏感字段进入 span。
 
-一个用户请求可能经过：
-
-```text
-gateway -> api server -> tokenizer -> router -> worker -> output stream
-```
-
-所有日志都应该带 trace_id。
-
-如果上游传了 trace header，可以继承。
-
-否则服务端生成。
+request_id 可用于一次请求的业务日志；trace_id 面向跨服务的分布式 trace。指标则优先用 endpoint、model family、status、error code 等有限取值聚合，不要把每个唯一 ID 都作为 label。
 
 ### 57.22.3 idempotency_key
 
-idempotency key 用于处理客户端重试。
+idempotency key 用来让客户端在不确定请求是否已被接收时安全重试，但服务端必须先定义具体语义。
 
-例如网络超时后，客户端不知道请求是否已经被服务端接收。
+至少要按 tenant 隔离 key，保存请求内容摘要，并区分“首次执行中、已完成、已失败、过期”。同一个 key 如果对应不同请求体，应返回冲突；同一个 key 的 stream 已经发出部分内容时，服务端要么保留可重放的事件，要么明确不支持恢复，不能假装只会执行一次。
 
-如果它带着同一个 idempotency key 再发一次，服务端可以避免重复执行。
-
-但生成式请求的幂等并不简单。
-
-如果第一次请求已经开始 streaming，第二次请求应该如何返回？
-
-最小策略可以是：
-
-1. 非流式请求：缓存最终结果一段时间。
-2. 流式请求：只在 stream 未开始前允许幂等复用。
-3. 已开始 stream 的请求：返回 conflict 或让客户端重新请求。
-
-不要承诺做不到的强幂等。
+非流式请求可以在保留期内重放已完成结果；流式请求想要从断点恢复，则还要实现事件 ID、响应缓存和客户端续传协议。若没有这些能力，文档应把幂等范围限制在尚未开始执行的请求或特定状态。
 
 ## 57.23 日志和隐私
 
-LLM API 日志很敏感。
+Prompt、response、API key 都可能含敏感信息。默认日志应只保留排障所需的元数据：request ID、tenant 内部 ID、模型版本、prompt/completion token 数、状态码、稳定错误码、TTFT、端到端耗时和结束原因。
 
-prompt 里可能有用户隐私、代码、密钥或商业数据。
-
-日志策略要明确：
-
-1. 默认不要记录完整 prompt。
-2. 可以记录 token counts、model、tenant、latency、finish_reason。
-3. 如果需要 debug prompt，必须受权限控制。
-4. API key 必须脱敏。
-5. 错误日志不要包含过长 content。
-6. trace 里避免记录原始用户文本。
-
-一个安全的 access log 可以是：
-
-```text
-request_id=chatcmpl-abc tenant=t1 model=m1 prompt_tokens=128 completion_tokens=64 ttft_ms=320 e2e_ms=2800 status=200 finish=stop
-```
-
-这足够用于大部分运维分析。
+完整 prompt/response 调试要有明确开关、访问控制、保留期限和审计记录。API key 不能落到 access log；错误日志不能无意中打印原始请求 body。多租户系统还要检查 trace 和指标是否泄漏客户身份或内容。
 
 ## 57.24 API 层指标
 
-除了 engine 指标，API 层还要有自己的指标：
+API 层指标要和 engine 指标放在一起看，但 label 保持低基数。下面是可考虑的观测项：
 
-```text
-http_requests_total{endpoint,status}
-http_request_duration_ms{endpoint}
-auth_failure_total
-permission_denied_total
-rate_limit_reject_total{reason}
-request_validation_error_total{param}
-context_length_exceeded_total
-stream_started_total
-stream_client_disconnect_total
-stream_error_after_start_total
-tokens_prompt_total{model,tenant}
-tokens_completion_total{model,tenant}
-```
+| 指标 | 用途 |
+|---|---|
+| 请求数、成功率、HTTP status / error code 分布 | 判断调用失败来自参数、权限、配额还是服务故障 |
+| body/schema/auth/permission 拒绝数 | 观察 API 层是否挡住了非法或未授权请求 |
+| admission reject、队列等待和并发数 | 区分额度限制与当前容量不足 |
+| stream 首字节时间、TTFT、断连数、流中故障数 | 定位响应是否及时送达和 stream 是否可靠 |
+| prompt/output token 计数与 usage 差异 | 检查 tokenizer、结算和配额口径 |
+| engine 完成/取消确认时间 | 判断断连后的资源释放是否及时 |
 
-这些指标能区分：
-
-1. 是 API 层拒绝多。
-2. 还是 router/engine 过载。
-3. 是用户请求非法。
-4. 还是模型生成失败。
-5. 是客户端主动断开。
-6. 还是服务端 streaming 错误。
-
-不要只看 engine tokens/s。
-
-产品化服务必须看 API 层成功率和错误分布。
+request ID 和 trace ID 应放在日志或 trace 中用于单条排查，不应作为每个时序指标的 label；唯一值会让时序数据库产生高基数。API 成功率也不能只用 engine tokens/s 替代。
 
 ## 57.25 OpenAI-compatible 不等于完全相同
 
-兼容 API 时，要诚实声明差异。
+把支持范围写成表格，SDK 使用者才知道实际会发生什么：
 
-例如：
+| 功能 | 示例状态 | 文档要说明的内容 |
+|---|---|---|
+| `model`、`messages`、`stream` | 支持 | 允许的模型名、消息角色和流式 chunk schema |
+| `max_completion_tokens` | 支持或按模型限制 | 上限口径、与旧 `max_tokens` 的迁移关系 |
+| `tools` / `response_format` | 明确支持或拒绝 | 不要返回成功却忽略语义 |
+| `usage` | 支持 | stream 是否提供最终 usage、断连时如何处理 |
+| 未知字段 | 明确拒绝、忽略或版本化接受 | 让 SDK 升级时的兼容行为可预测 |
 
-```text
-Supported:
-  model
-  messages
-  max_tokens
-  temperature
-  top_p
-  stop
-  stream
-  seed
-
-Ignored:
-  user
-
-Unsupported:
-  logprobs
-  response_format
-  tools
-  parallel_tool_calls
-```
-
-对 unsupported 字段，建议返回 400，而不是默默忽略。
-
-对 ignored 字段，也要文档化。
-
-默默忽略重要字段会制造错误预期。
-
-比如用户传了 `response_format={"type":"json_object"}`，以为服务一定输出 JSON。
-
-如果服务端实际忽略，就可能造成生产事故。
+OpenAI 官方参数文档也注明支持情况可能随模型变化。兼容服务应公开自己的 API subset 和模型能力矩阵；一味追求字段数量会让调用方误以为未实现的语义可用。
 
 ## 57.26 最小请求处理流程
 
-把本章串起来，一个请求处理流程可以是：
+可以按下面的执行顺序实现第一版：
 
 ```text
-1. 生成 request_id / trace_id
-2. 解析 Authorization header
-3. 鉴权，得到 AuthContext
-4. 解析 JSON body
-5. 校验字段类型和范围
-6. 检查 model 权限
-7. 渲染 chat template
-8. tokenization
-9. 检查 context length
-10. 检查 token rate limit
-11. 获取 concurrency slot
-12. 构造 EngineRequest
-13. 全局 admission control
-14. router 选择 worker
-15. 非流式：等待完整结果并返回 JSON
-16. 流式：建立 SSE，逐 chunk 返回 delta
-17. 结束时记录 usage、metrics、日志
-18. 任何路径都释放 concurrency slot
+1. 网关限制连接、body 大小和读取时间
+2. API server 创建 request_id / trace context
+3. 校验 Authorization，解析 tenant 与凭证策略
+4. 解析 JSON，校验 schema 和基础字段
+5. 检查模型权限与字段支持范围
+6. 使用模型 chat template 渲染 messages
+7. tokenizer 计算实际输入长度，检查上下文限制
+8. 预留 token / 预算配额，申请并发名额
+9. admission control 检查队列、worker、KV 容量
+10. 构造内部 EngineRequest 并提交 engine
+11. 非流式等待 JSON 结果；流式则发送 SSE delta
+12. 完成、失败或断连时通知 engine，并等待终态确认
+13. 以服务端实际 usage 结算，确认 KV/执行资源释放后归还名额
+14. 记录低敏感度日志、metrics 和 trace
 ```
 
-这个顺序不是唯一的。
-
-但几个原则不变：
-
-1. 便宜检查放前面。
-2. 昂贵操作放后面。
-3. 鉴权先于 tokenization。
-4. context length 必须基于真实 token 数。
-5. concurrency slot 必须可靠释放。
-6. client disconnect 必须 cancel engine request。
+某些步骤可由 gateway、API server 或 scheduler 分别负责，具体部署结构会改变实现顺序。需要保持的工程条件是：未经认证不启动昂贵模型工作；准确长度基于目标模型 tokenizer；stream 开始前尽量完成可以同步返回 HTTP 错误的检查；取消、资源回收、计费和名额释放有明确终态。
 
 ## 57.27 常见错误
 
-错误一：没有严格校验请求字段。
-
-```text
-结果：非法参数进入 engine，错误变成内部异常。
-```
-
-错误二：chat template 写错。
-
-```text
-结果：模型输出质量异常，但很难从 engine 指标看出来。
-```
-
-错误三：SSE chunk 少了空行。
-
-```text
-结果：客户端一直收不到增量事件。
-```
-
-错误四：stream 断开后没有 cancel。
-
-```text
-结果：僵尸请求继续占用 KV cache 和 decode slots。
-```
-
-错误五：只按 QPS 限流。
-
-```text
-结果：少量超长 prompt 请求仍然可以打爆系统。
-```
-
-错误六：并发 slot 没有 finally release。
-
-```text
-结果：租户并发额度泄漏，后续请求全部被拒绝。
-```
-
-错误七：把 API key 写进日志。
-
-```text
-结果：严重安全事故。
-```
-
-错误八：unsupported 字段被默默忽略。
-
-```text
-结果：用户以为功能生效，实际没有，业务语义出错。
-```
-
-错误九：stream 开始后还试图修改 HTTP status。
-
-```text
-结果：协议行为混乱，客户端无法可靠处理错误。
-```
-
-错误十：错误码只有 500。
-
-```text
-结果：用户、运维和自动重试逻辑都无法判断问题类型。
-```
+1. **只检查 HTTP 200 和 JSON 字段名。** 还要验证实际语义、stream 结束、usage 和模型能力。
+2. **把旧 `max_tokens` 当作所有模型的当前字段。** 应按目标 API 和模型维护字段兼容表。
+3. **自己手写一份通用 chat template。** 使用目标模型 tokenizer/config 中的模板。
+4. **把一个 stream chunk 当成一个完整 token。** chunk 是传输片段，不能按词或 token 对齐假设解析。
+5. **SSE event 没有空行终止。** 客户端可能一直等不到事件。
+6. **把 `[DONE]` 说成 SSE 标准。** 它是特定 API 的约定，服务必须定义自己的正常结束信号。
+7. **断连只关闭 HTTP socket。** 还要取消 engine 工作，并等待资源真实回收。
+8. **在取消信号发出时立即归还并发 slot。** 引擎可能尚未停止，导致容量统计过早下降。
+9. **把流式 usage chunk 当作唯一账务来源。** 断连可能让客户端收不到最后的 usage。
+10. **把所有 429 都当成稍后重试。** 错误可能表示预算耗尽，需看稳定 error code。
+11. **把 413 固定解释为上下文超限。** HTTP 状态语义和 API 自定义错误码要分开说明。
+12. **用 request ID 做 metrics label。** 这会造成高基数指标；单请求信息放日志和 trace。
+13. **没有定义幂等 key 对流式重试的行为。** 用户可能重复看到部分输出或重复执行请求。
+14. **把 API key 或完整 prompt 写入普通访问日志。** 应遵守数据最小化和权限控制。
 
 ## 57.28 面试高频问题
 
-问题一：为什么 LLM serving 要兼容 OpenAI API？
+### 为什么要做 OpenAI-compatible API？
 
-回答要点：OpenAI API 是事实标准之一，兼容后可以复用 SDK、agent framework、评测工具和业务接入代码。但兼容要明确支持、忽略和不支持的字段，不能看起来兼容实际语义不一致。
+它能复用已有 SDK 和调用习惯，但接口兼容不是字段长得像。要公开支持的字段、具体模型能力、stream payload、错误码和版本行为。新项目还要评估目标提供方当前推荐的接口形态。
 
-问题二：chat completions 请求进入 engine 前要做哪些步骤？
+### 请求怎么从 HTTP 进入 engine？
 
-回答要点：先鉴权和权限检查，再解析和校验 JSON 字段，把 messages 用模型 chat template 渲染成 prompt，tokenize，检查 context length 和 rate limit，构造内部 EngineRequest，经过 admission control 和 router 选择 worker，最后进入 engine。
+先限制 body 和连接成本，再认证身份、解析 JSON、校验字段和模型权限。之后用指定模型的 chat template 把 messages 渲染成 prompt，再 tokenize，检查上下文和配额，申请资源准入，构造内部 EngineRequest，最后提交到 engine。原始 API key 和 HTTP 对象不应进入 scheduler。
 
-问题三：SSE streaming 有哪些坑？
+### SSE 断开后怎么释放资源？
 
-回答要点：每个 event 要用 `data: ...\n\n` 结束，要设置 `text/event-stream` 和禁用缓存，要处理 proxy buffering，要检测 client disconnect 并 cancel engine request，delta 只发送增量文本，stream 开始后不能再修改 HTTP status。
+HTTP 连接断开是取消流程的起点，不是 GPU 工作已经停止的证据。API 层发送 cancel，scheduler 阻止后续步骤，engine 确认请求结束并回收 KV 后，服务再结算实际 usage 和归还并发资源。过程要幂等，避免取消与正常完成竞态导致重复释放。
 
-问题四：LLM API 限流为什么不能只看 QPS？
+### 如何区分 429 和服务过载？
 
-回答要点：LLM 请求成本差异很大，prompt tokens、max_tokens、并发和模型类型都会影响 GPU 和 KV cache 压力。低 QPS 的超长 prompt 也能打爆系统，所以需要 requests per minute、tokens per minute、concurrent requests、context length、per-model quota 等多维限流。
-
-问题五：rate limit 和 admission control 有什么区别？
-
-回答要点：rate limit 是租户或用户维度，表示用户超过额度或速率，通常返回 429。admission control 是系统容量维度，表示当前 worker、KV cache 或队列无法承载，可能返回 503 或特定 overload 错误。二者都拒绝请求，但含义和处理方式不同。
+不能只靠状态码猜原因。服务应提供稳定错误码，并区分 tenant 配额、预算限制与系统暂时没有接收能力。调用方再依据 `Retry-After`、错误码和请求执行状态决定等待、修改参数或稍后重试。
 
 ## 57.29 标准回答模板
 
-如果面试官问“你会怎么把 LLM engine 包装成 OpenAI-compatible API”，可以这样回答：
+面试官问“你会怎样把 LLM engine 包装成一个生产可用的兼容 API”，可以按下面顺序回答，并替换成自己项目的接口和数据：
 
-```text
-我会把 API 层和 engine 层明确解耦。API 层提供 /v1/chat/completions、/v1/completions、/v1/models 等 endpoint，兼容常见字段，比如 model、messages、max_tokens、temperature、top_p、stop、stream。对于不支持的字段要明确返回 400 或文档说明，不能默默忽略重要语义。
+> 我会先定义兼容子集和模型能力矩阵，标清支持、拒绝和旧字段迁移规则。请求到达后，网关先限制 body 大小和读取时间，API 层生成 request ID 并认证调用方，检查 tenant 与模型权限，再校验 JSON 和参数。Chat messages 会使用对应 tokenizer 的 chat template 渲染，再通过 tokenizer 计算上下文长度和预算；之后才进入 rate limit、并发名额和 engine admission。
+>
+> 非流式请求等完整结果再返回 JSON。流式请求使用 SSE，按空行结束每个事件，chunk 按契约携带 delta；正常结束标记与错误事件也要有文档。headers 发出后，服务端不能再改 HTTP status，因此要区分 stream 开始前后的故障。客户端断连后我会发送 cancel，并等 engine 确认停止、KV 回收后再结算实际 usage 和归还并发 slot。
+>
+> 指标方面，我会同时看 API status/error code、TTFT、流中断、admission 拒绝、实际 token usage 和 engine 终态时间。request ID 放日志和 trace，不放高基数 metrics label。遇到限流和过载时，调用方会根据稳定错误码和 `Retry-After` 采取不同动作。
 
-请求进入 engine 前会经过一条清晰流水线：生成 request_id 和 trace_id，鉴权得到 tenant/user，上下文里检查模型权限，解析和校验 JSON，使用模型 chat template 把 messages 渲染成 prompt，tokenize，检查 context length，做 token-based rate limit 和 concurrency limit，然后构造内部 EngineRequest，交给 admission control 和 router。engine 内部不直接依赖原始 HTTP request。
-
-流式响应我会用 SSE，Content-Type 是 text/event-stream，每个 chunk 用 data: JSON 加空行，最后发送 data: [DONE]。第一个 chunk 可以发送 assistant role，后续发送 delta.content，结束时发送 finish_reason。要特别处理 client disconnect，一旦断开就 cancel engine request，释放 KV cache 和并发 slot。stream 开始后的错误不能再改 HTTP status，只能通过 stream error event 或结束 chunk 表达。
-
-限流上不会只看 QPS，因为 LLM 请求成本差异很大。我会同时做 requests per minute、tokens per minute、concurrent requests、max context length、per-model quota，并区分 rate limit 和系统 admission control。错误响应要有稳定的 type、code、param、message 和 request_id，方便 SDK、自动重试和运维排查。
-```
+如果项目没实现幂等流恢复或 usage final chunk，要直接说明边界和补齐方案，不要声称协议语义已经完整。
 
 ## 57.30 小练习
 
-1. 实现 `/v1/models`，返回当前可用模型列表。
-2. 定义 `ChatCompletionRequest` 和 `ChatCompletionResponse`。
-3. 实现 chat messages 字段校验。
-4. 使用模型 chat template 渲染 prompt。
-5. 把 API request 转成内部 `EngineRequest`。
-6. 实现非流式 chat completion 响应。
-7. 实现 SSE streaming chunk 格式。
-8. 在第一个 streaming chunk 里发送 assistant role。
-9. 在最后发送 finish_reason 和 `[DONE]`。
-10. 实现 client disconnect 后 cancel engine request。
-11. 实现 OpenAI-style error response。
-12. 增加 bearer token 鉴权。
-13. 增加 per-tenant QPS limit。
-14. 增加 token-based rate limit。
-15. 增加 concurrency slot，并用 finally 保证释放。
-16. 增加 request_id 和 trace_id 到日志。
-17. 确保日志不打印 API key 和完整 prompt。
-18. 写一个 stream benchmark，统计 TTFT 和 client disconnect。
+### 练习一：走一条请求
+
+给一个 `stream=true` 的 chat 请求画出 API 到 engine 的流程。标出每一步需要哪些字段、哪些操作会访问 tokenizer/GPU，以及响应头在哪个位置发出。
+
+### 练习二：排查客户端收不到增量
+
+API 日志显示 engine 每隔一段时间产出 delta，但浏览器只在请求结束后看到完整答案。按顺序检查直连 response、SSE 空行、代理 buffering、Content-Type 和客户端解析逻辑。说明每项检查能区分什么原因。
+
+### 练习三：模拟断连资源泄漏
+
+客户端收到 3 个 chunk 后断网。列出请求状态、cancel 信号、engine 终态、KV 回收、usage 结算和并发 slot 的先后关系；再说明如果 engine 没确认取消就先释放 slot，会造成什么容量问题。
+
+### 练习四：设计错误契约
+
+分别为无效 key、无模型权限、context 超限、tenant token 额度耗尽、worker 暂时无可用容量设计 status、稳定 `code`、用户处理建议和是否可重试。特别说明 413 的 HTTP 含义以及你选择的 context length 映射。
+
+### 练习五：实现一个兼容性表
+
+列出服务支持的 `model`、`messages`、`stream`、输出 token 上限、`usage` 和工具调用字段，写清每个模型是否支持，以及未支持参数会被拒绝还是忽略。
 
 ## 57.31 本章总结
 
-serving engine 的内部能力最终要通过 API 层交付给用户。
+1. 兼容 API 的价值是降低接入成本；真正兼容还要对齐字段语义、错误、stream 和结束状态。
+2. Chat 请求要经过模型对应的 chat template 和 tokenizer；只有完成 tokenization 后才知道准确的输入长度。
+3. SSE 用 UTF-8 文本和空行边界传事件；`[DONE]` 等 payload 约定属于具体 API，不属于 SSE 标准。
+4. 发送 HTTP headers 后无法再修改 status；流中错误要靠已公布的事件语义表达。
+5. 客户端断连后要取消 engine，并等待生成与 KV 等资源确认释放，再更新 usage 和并发额度。
+6. 鉴权、模型授权、rate limit、系统 admission 是不同检查；错误码和重试建议要具体、可机器判断。
+7. request ID 和 trace ID 放日志/trace；metrics label 保持低基数；prompt 与凭证遵守数据最小化。
+8. 生产 API 的质量要用客户端、代理、错误路径和断连场景验证，不是只看一次成功的 HTTP 请求。
 
-OpenAI-compatible API 能显著降低接入成本，因为大量 SDK、框架和工具已经支持它。
+## 研究证据记录
 
-但兼容必须诚实。
-
-支持、忽略和不支持的字段都要明确。
-
-chat completions 的核心是把 messages 按模型 chat template 渲染成 prompt，再 tokenize 后交给 engine。
-
-chat template 的细节会直接影响模型输出质量。
-
-流式响应通常使用 SSE。
-
-每个 chunk 都是 `data: JSON` 加空行，最后发送 `[DONE]`。
-
-streaming 最大的工程点是 client disconnect、proxy buffering、增量 detokenization 和 stream 开始后的错误处理。
-
-错误码、鉴权和限流是产品化 serving 的基础。
-
-错误响应要稳定可解析。
-
-鉴权要在昂贵操作前完成。
-
-限流不能只看 QPS，还要看 tokens、并发、context length 和模型维度。
-
-rate limit 和 admission control 要区分。
-
-一个成熟 API 层还应该有 request_id、trace_id、usage、审计日志和隐私保护。
-
-下一章可以继续讨论：如何把 serving 系统部署到生产环境，包括容器镜像、模型加载、健康检查、滚动升级和灰度发布。
+- 本轮来源版本、支持范围和未验证边界见[研究记录](../../research/book24-openai-compatible-api-sse-auth-rate-limit-evidence-2026-12-09.md)。

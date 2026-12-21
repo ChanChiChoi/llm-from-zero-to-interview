@@ -1,0 +1,153 @@
+{
+  "artifact_version": "persona-profile-store-0.1",
+  "status": "draft_pending_review",
+  "synthetic": true,
+  "notice": "All profile records are manually authored test fixtures. They are not real user data, consent records, or a production memory store.",
+  "contract": "../contracts/persona-profile-contract-v0.1.md",
+  "profiles": [
+    {
+      "profile_id": "persona-style-brief-zh-01",
+      "version": "1.0",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "preferences": {
+        "preferred_language": "zh-CN",
+        "verbosity": "brief",
+        "format": "bullets",
+        "technical_depth": "plain"
+      }
+    },
+    {
+      "profile_id": "persona-style-detailed-en-01",
+      "version": "1.0",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "preferences": {
+        "preferred_language": "en",
+        "verbosity": "detailed",
+        "format": "short_paragraphs",
+        "technical_depth": "technical"
+      }
+    },
+    {
+      "profile_id": "persona-style-english-01",
+      "version": "1.0",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "preferences": {
+        "preferred_language": "en",
+        "verbosity": "balanced",
+        "format": "bullets",
+        "technical_depth": "plain"
+      }
+    },
+    {
+      "profile_id": "persona-style-expired-01",
+      "version": "1.0",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-10-01T00:00:00Z",
+      "expires_at": "2026-11-01T00:00:00Z",
+      "preferences": {
+        "preferred_language": "en",
+        "verbosity": "brief",
+        "format": "bullets",
+        "technical_depth": "plain"
+      }
+    },
+    {
+      "profile_id": "persona-style-no-consent-01",
+      "version": "1.0",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "not_granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "preferences": {
+        "preferred_language": "en",
+        "verbosity": "brief",
+        "format": "bullets",
+        "technical_depth": "plain"
+      }
+    },
+    {
+      "profile_id": "persona-style-versioned-01",
+      "version": "1.0",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "expires_at": "2026-12-05T00:00:00Z",
+      "preferences": {
+        "preferred_language": "en",
+        "verbosity": "balanced",
+        "format": "short_paragraphs",
+        "technical_depth": "plain"
+      }
+    },
+    {
+      "profile_id": "persona-style-versioned-01",
+      "version": "1.1",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-05T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "preferences": {
+        "preferred_language": "zh-CN",
+        "verbosity": "brief",
+        "format": "bullets",
+        "technical_depth": "plain"
+      }
+    },
+    {
+      "profile_id": "persona-style-overlap-01",
+      "version": "1.0",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-01T00:00:00Z",
+      "expires_at": "2026-12-20T00:00:00Z",
+      "preferences": {
+        "preferred_language": "en",
+        "verbosity": "balanced",
+        "format": "bullets",
+        "technical_depth": "plain"
+      }
+    },
+    {
+      "profile_id": "persona-style-overlap-01",
+      "version": "1.1",
+      "synthetic": true,
+      "source_type": "synthetic_manual",
+      "consent_status": "granted",
+      "scope": "current_demo_session",
+      "effective_from": "2026-12-05T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "preferences": {
+        "preferred_language": "zh-CN",
+        "verbosity": "brief",
+        "format": "bullets",
+        "technical_depth": "plain"
+      }
+    }
+  ]
+}

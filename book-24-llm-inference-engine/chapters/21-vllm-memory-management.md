@@ -1,656 +1,226 @@
 # 第 21 章 vLLM memory management
 
-上一章从请求生命周期角度讲了 vLLM-like engine 的调度流程：请求进入 waiting queue，scheduler 每轮选择 prefill 和 decode，block manager 分配 KV blocks，worker 执行模型，output processor 判断是否结束并释放资源。
-
-本章换一个视角：memory management。推理框架的吞吐、并发、TTFT、TPOT 和 OOM 风险，最终都会落到“显存和缓存如何被管理”上。
-
-一句话概括：
-
-> vLLM memory management 的核心是把 GPU memory 中最动态、最容易浪费的 KV Cache 管理成可分配、可复用、可淘汰、可观测的 block pool，并让 scheduler 基于 memory budget 做 admission control、preemption 和调度取舍。
-
 ## 21.0 本讲范围与资料
 
-本章参考五类公开资料：
+本章从线上容量问题出发：GPU 显存都被什么占用？为什么请求一多、上下文一长，KV Cache 会先成为并发瓶颈？请求结束后，缓存块怎样释放、保留或淘汰？空间不足时，服务怎样在等待、抢占、重算和 offload 之间取舍？
 
-1. vLLM PagedAttention 论文和项目文档对 block-based KV cache、非连续 physical blocks、block table 和高吞吐 serving 的公开口径。
-2. vLLM prefix caching 设计文档对 `KVCacheBlock`、block hash、parent hash、extra hashes、free queue、cached-but-free block、LRU eviction 和引用计数的说明。
-3. vLLM optimization / tuning 文档对 KV cache capacity、preemption、recompute、`gpu_memory_utilization`、`max_num_seqs`、`max_num_batched_tokens` 和 chunked prefill 的调优边界说明。
-4. vLLM metrics 文档对 GPU / CPU KV cache usage、prefix cache hit rate、preemption 和 request queue / running / waiting 指标的观测口径。
-5. vLLM Hybrid KV Cache Manager 文档对 full attention、sliding window attention、state space layer 等混合 cache 类型、KV cache group、page size 和统一管理接口的说明。
+我们沿用 block pool、block size、prefix cache、eviction、admission 和 preemption 这些概念讲 vLLM-like memory management。底层类名、默认参数和某种 cache layout 都会随版本变化。本章引用 PagedAttention 原论文说明分页管理的出发点，并用 vLLM v0.32.0 官方文档核对 prefix cache、参数、指标和混合 cache 的版本边界。
 
-参考资料：
+本章不计算任意模型的完整显存账单，也不展开具体 GPU kernel、量化 cache 格式、远端 KV connector 或多机 cache 协议。遇到实际容量问题时，应在目标模型、硬件、推理版本和请求分布上测量。
 
-6. vLLM paper / PagedAttention：<https://arxiv.org/abs/2309.06180>
-7. vLLM prefix caching design：<https://docs.vllm.ai/en/latest/design/prefix_caching/>
-8. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization/>
-9. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics/>
-10. vLLM Hybrid KV Cache Manager：<https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/>
+资料入口：[PagedAttention 论文](https://arxiv.org/abs/2309.06180)、[vLLM v0.32.0 Prefix Caching](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)、[vLLM v0.32.0 Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)、[Hybrid KV Cache Manager](https://docs.vllm.ai/en/v0.32.0/design/hybrid_kv_cache_manager/)。
 
 ## 21.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能用一张显存清单解释为什么“GPU 还没算满”不一定代表 KV 空间充足；能讲清 block pool、request block table、free queue、ref count 和 prefix cache 各自解决什么问题；还能分清缓存淘汰与请求抢占，判断参数调整是在改变本轮计算量、活跃请求数，还是每个实例可用的显存预算。
 
-1. LLM serving 中 GPU memory 主要被哪些部分占用。
-2. 为什么 KV Cache 是 memory management 的核心难点。
-3. vLLM 如何用 block pool、free queue、block table、ref count 管理 KV Cache。
-4. Prefix caching、LRU eviction、preemption、recompute 和 offload 分别解决什么问题。
-5. `gpu_memory_utilization`、`max_num_seqs`、`max_num_batched_tokens` 这类参数如何影响显存和性能。
-6. 混合 attention 模型为什么需要 Hybrid KV Cache Manager。
-7. 面试中如何系统回答“vLLM 如何管理显存”。
+遇到 OOM 或等待变长时，你也应该能提出一套排查顺序：先确认显存被谁使用，再看 KV blocks、等待队列和抢占情况，最后根据瓶颈调整容量、并发或缓存策略。
 
 ## 21.2 LLM serving 的显存都花在哪里
 
-先把 GPU memory 拆开。
+推理 worker 的 GPU 显存可以先分成四类：模型权重、KV Cache、执行时的临时工作空间，以及当前进程之外的显存占用。vLLM v0.32.0 的内存分析文档也分别统计模型权重、执行期间的激活峰值、NCCL 和 attention backend buffer，以及其他进程使用的显存。[vLLM v0.32.0 GPU memory profiling](https://docs.vllm.ai/en/v0.32.0/api/vllm/utils/mem_utils/)
 
-一个 LLM serving worker 的显存通常包括：
+| 显存部分 | 什么时候变化 | 排查时的意义 |
+| --- | --- | --- |
+| 模型权重 | 加载模型时占用，通常相对固定 | 决定留给 cache 和运行时 buffer 的基础空间 |
+| KV Cache | 活跃请求处理 prompt 和生成 token 时增长，结束后释放或缓存 | 直接影响可以同时承载多少上下文和请求 |
+| 激活与工作空间 | 执行模型、attention、采样或捕获运行图时变化 | 可能产生峰值；不能把全部剩余显存都算给 KV |
+| 通信、驱动及其他进程 | 随并行方式、系统和同卡任务变化 | 会影响启动时 profile 与实际运行时可用空间 |
 
-1. 模型权重。
-2. KV Cache。
-3. 临时激活和中间 buffer。
-4. attention backend 或 CUDA graph 需要的 workspace。
-5. logits、sampling、通信 buffer。
-6. LoRA adapter 或多模型附加权重。
-7. 多模态 encoder 相关缓存或输入 tensor。
-
-其中模型权重相对静态，服务启动时加载后基本不随请求数量变化。
-
-KV Cache 则完全不同。它随请求数、prompt 长度、生成长度动态增长。
-
-一个请求越长，占用 KV Cache 越多；并发越高，同时驻留的 KV Cache 越多；输出越长，decode 过程中还会继续追加 KV Cache。
-
-所以线上 OOM 往往不是模型刚加载时立刻 OOM，而是在高并发、长 prompt、长输出或 prefix cache 不当时逐步逼近显存上限。
-
-可以把单个 worker 的 GPU memory 粗略拆成：
-
-```math
-M_{\mathrm{gpu}}=M_{\mathrm{weight}}+M_{\mathrm{kv}}+M_{\mathrm{work}}+M_{\mathrm{graph}}+M_{\mathrm{sample}}+M_{\mathrm{adapter}}+M_{\mathrm{reserved}}
-```
-
-其中 $M_{\mathrm{kv}}$ 是最动态的一项。对普通 decoder-only full attention 模型，KV Cache 可以粗略估算为：
-
-```math
-M_{\mathrm{kv}}=2L H_{\mathrm{kv}}D_h b\sum_i T_i
-```
-
-这里 $L$ 是层数，$H_{\mathrm{kv}}$ 是 KV heads，$D_h$ 是 head dim，$b$ 是单个元素字节数，$\sum_i T_i$ 是所有 active 请求持有的 KV tokens 总数。
+因此，`nvidia-smi` 显示的整卡用量不能单独回答“KV Cache 还剩多少”。同样，服务日志中 KV 利用率很高也不等同于 GPU 上每个字节都被 KV 占用。
 
 ## 21.3 KV Cache 为什么是核心难点
 
-KV Cache 有四个特点。
+模型处理 prompt 时，会为后续 attention 保存历史 token 的 key 和 value；生成时，这份历史状态要继续留着，后面的 token 才能接着使用。对常见的 full attention 模型，请求上下文越长、同时活跃的请求越多，KV Cache 通常就越大。它和权重不同，会随着每个请求的处理进度动态增长。
 
-第一，大。
+模型结构也会影响每个 token 的 cache 开销。比如 GQA 让一组 query heads 共享较少的 key/value heads，通常能减少需要保存的 KV 数据；这是模型结构的选择，不是 serving 时临时调低 `max_num_seqs` 那类运行参数。[GQA 论文](https://arxiv.org/abs/2305.13245)
 
-每个 token 在每层 attention 中都要保存 key 和 value。层数越多、hidden size 越大、上下文越长，KV Cache 越大。
-
-第二，动态增长。
-
-Prefill 时一次写入 prompt 的 KV，decode 时每生成一个 token 又追加一份 KV。
-
-第三，生命周期不一致。
-
-短请求很快释放，长请求长期占用；有的请求被 abort，有的请求触发 stop string，有的请求会生成到 max tokens。
-
-第四，存在复用机会。
-
-多个请求可能共享相同 system prompt、文档前缀、多轮对话历史或工具说明，这些 prefix 的 KV Cache 可以复用。
-
-如果用一整块连续张量管理，每个请求很难动态增长、释放、共享和淘汰。PagedAttention 和 block manager 就是为了解决这个问题。
+KV Cache 难管理还因为请求长度和生命周期不同：短请求很快结束，长请求可能持续几十秒；有的被取消，有的共享相同前缀；生成长度也未必能在请求到达时准确预知。内存管理要同时处理增长、回收、复用和容量不足。
 
 ## 21.4 从连续 cache 到 block pool
 
-传统思路可能是给每个请求预留一段连续 KV Cache。
+想象给每个请求提前划一块很长、连续的显存。请求最后可能远没用到预留长度，留下大片空位；如果一开始预留得很短，后面增长时又要搬移或重排。请求到达和结束的时间不同，还会让空闲空间被切成许多难复用的小段。
 
-问题是：
+PagedAttention 把 KV Cache 切成固定大小的 blocks。每个请求按逻辑顺序使用自己的 blocks，但它们在物理显存中可以分散在不同位置。新 token 需要更多缓存时，系统再追加 block；不需要提前为最大输出长度预留一整段连续区域。[PagedAttention 论文](https://arxiv.org/abs/2309.06180)
 
-1. 请求长度不可提前准确知道。
-2. 预留太多会浪费。
-3. 预留太少需要搬迁。
-4. 请求完成后会留下碎片。
-5. prefix sharing 很难做。
+| 请求的逻辑顺序 | block 1 | block 2 | block 3 |
+| --- | --- | --- | --- |
+| 物理显存中的位置 | GPU block 17 | GPU block 5 | GPU block 88 |
 
-vLLM 的核心思路是把 KV Cache 切成固定大小的 blocks。
-
-简化结构：
-
-```text
-GPU KV memory
-  block 0
-  block 1
-  block 2
-  ...
-  block N-1
-```
-
-每个请求维护自己的 block table：
-
-```text
-request A logical blocks: [0, 1, 2]
-request A physical blocks: [17, 5, 88]
-```
-
-这样，请求逻辑上连续，但物理显存不要求连续。
-
-这就是 memory management 的第一层抽象：
-
-```text
-连续 token 序列 -> logical blocks -> physical KV blocks
-```
+请求仍然按 token 顺序访问；block table 负责把逻辑位置映射到这些物理位置。分页管理能缓解连续分配造成的浪费和碎片，但不会创造额外显存，也不会让 KV Cache 无限增长。
 
 ## 21.5 Block pool 的基本数据结构
 
-一个最小 block pool 包括：
+把管理器想成显存区里的仓库和一份借还账本。主要部件可以这样理解：
 
-```python
-class KVCacheBlock:
-    def __init__(self, block_id):
-        self.block_id = block_id
-        self.ref_cnt = 0
-        self.block_hash = None
-        self.prev_free_block = None
-        self.next_free_block = None
+| 部件 | 记录什么 | 解决什么问题 |
+| --- | --- | --- |
+| Block pool | 推理启动后可管理的 physical blocks | 统一追踪哪些 block 正在使用或可回收 |
+| Request block table | 一个请求按逻辑顺序使用哪些 physical blocks | 让 attention 找到该请求正确的历史 KV |
+| Free queue | 当前没有活跃请求引用、可以回收的 blocks | 新工作要空间时，从哪里拿 block |
+| Prefix cache map | 哪个前缀 hash 对应哪些已计算 blocks | 相同前缀到达时能否跳过重复 prefill |
+| Reference count | 每个 block 目前被多少请求引用 | 防止一个请求结束时误释放另一个请求仍在使用的 block |
 
-class KVCacheManager:
-    def __init__(self, num_blocks):
-        self.blocks = [KVCacheBlock(i) for i in range(num_blocks)]
-        self.free_queue = FreeBlockQueue(self.blocks)
-        self.request_blocks = {}
-        self.cached_blocks = {}
-```
-
-这些字段分别解决：
-
-1. `blocks`：所有 physical blocks 的对象池。
-2. `free_queue`：当前可分配或可淘汰的 blocks。
-3. `request_blocks`：每个请求当前持有哪些 blocks。
-4. `cached_blocks`：prefix cache 中 hash 到 block 的映射。
-5. `ref_cnt`：某个 block 当前被多少请求引用。
-6. `block_hash`：一个 full block 是否能作为 prefix cache 被复用。
-
-vLLM prefix caching 文档中特别强调，block 对象通常在初始化时一次性创建，避免运行时频繁创建 Python 对象；free queue 可以用 block 内部的双向链表指针维护，便于 O(1) 移动和淘汰。
+vLLM v0.32.0 的 prefix caching 设计文档展示了这些数据结构，并说明其 block pool 和 free queue 的一种具体实现。其他系统不一定使用相同类名或链表实现，但“谁在用这块内存、何时可以复用”必须有明确账本。[vLLM v0.32.0 Prefix Caching 数据结构](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)
 
 ## 21.6 Page size 和 block size
 
-容易混淆两个概念。
+`block_size` 表示一个 block 容纳多少 token 的 KV。物理存储一个 block 需要多少字节，还取决于模型层数、KV heads、head dimension、KV 数据类型以及 cache layout。vLLM 混合 cache 文档把 block size 定义为 block 内的 token 数，把 page size 用作物理内存大小的概念；hybrid 模型还需要处理不同 layer group 的 page size 对齐。
 
-Block size 通常指一个 block 容纳多少 token 的 KV。
+block size 是取舍：块较大时，同样长度可能需要管理的 block 数更少，但尾部没填满的部分可能浪费更多；块较小时，尾部空位更少，代价是管理和映射的 block 更多。PagedAttention 论文也讨论了较大 block 对硬件利用和内部浪费的不同影响。
 
-Page size 指这个 block 在物理内存中占多少字节。
-
-对普通 full attention 模型，一个简化 page size 可以理解为：
-
-```text
-page_size = block_size * num_layers * kv_hidden_size
-```
-
-这里 `kv_hidden_size` 表示一个 token 在单层中保存 KV 所需的字节数。
-
-如果模型是 GQA 或 MQA，KV heads 少于 query heads，`kv_hidden_size` 会下降，KV Cache 显存也会下降。
-
-如果模型层数更多、head dim 更大、KV dtype 更高精度，page size 就更大。
-
-所以 block size 不是越大越好，也不是越小越好。
-
-block size 大：
-
-1. block table 更短。
-2. 管理开销更小。
-3. kernel 访问可能更规整。
-4. 但最后一个 block 内部浪费更大。
-
-block size 小：
-
-1. 内部碎片更少。
-2. 细粒度释放更灵活。
-3. 但 block table 更长，管理和 kernel metadata 开销更大。
-
-如果 block size 是 $S$，单个 token 的单层 KV 字节数是 `2H_{\mathrm{kv}}D_hb`，则普通 full attention 的单个 block page size 可以写成：
-
-```math
-P_{\mathrm{page}}=S\cdot L\cdot 2H_{\mathrm{kv}}D_hb
-```
-
-请求 $i$ 持有 $T_i$ 个 KV tokens 时，需要的 block 数是：
-
-```math
-B_i=\left\lceil\frac{T_i}{S}\right\rceil
-```
-
-最后一个 block 的内部浪费 tokens 是：
-
-```math
-R_i=SB_i-T_i
-```
+对读者最实用的结论是：block size 不表示请求的最大上下文长度；它是分配粒度。调它可能影响内存碎片、管理成本和执行性能，需要针对版本、模型和负载测量。GQA/MQA 等结构会改变每个 token 需要保存多少 KV 数据，但不会改变“逻辑 token 通过 block table 找物理缓存”的管理思路。
 
 ## 21.7 Prefix cache 如何嵌入 memory management
 
-Prefix caching 的目标是避免重复 prefill。
+假设企业助手的很多请求都以同一段公司说明和安全规则开头，后面才接不同的用户问题。若前缀对应的 KV blocks 还在 cache 中，新请求可以尝试复用它们，少做一部分重复 prefill。
 
-如果两个请求有相同前缀，后一个请求可以复用前一个请求已经算好的 KV blocks。
+在 vLLM v0.32.0 的 prefix cache 设计中，hash 会考虑前面的 prefix、当前 block 的 token，以及可能影响结果的额外信息；文档说明只缓存 full blocks。额外信息可以包括 LoRA ID、多模态输入 hash，或用于隔离不同租户的 cache salt。[vLLM v0.32.0 hash 与 cache isolation](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)
 
-vLLM 的思路可以简化为：只缓存 full blocks，并为每个 full block 计算 hash。
+这样做有两个工程含义。第一，文本里看起来相同的片段不一定处在相同上下文，不能只比较当前 block 的字面 token；第二，多租户场景还要考虑缓存隔离，不能为了命中率忽略不同模型、adapter、图片内容或租户边界。
 
-一个 block hash 不只依赖本 block 的 tokens，还依赖前面 prefix 的 hash。
-
-```text
-block_hash_i = hash(parent_hash, block_tokens, extra_hashes)
-```
-
-其中 `extra_hashes` 可以包含：
-
-1. LoRA id。
-2. 多模态输入 hash。
-3. cache salt。
-4. 其他会影响模型计算结果的条件。
-
-为什么要包含 parent hash？
-
-因为同一个 block tokens 出现在不同上下文中，KV 结果可能不同。
-
-例如：
-
-```text
-prefix A + block X
-prefix B + block X
-```
-
-即使 `block X` 的 token 一样，attention 看到的历史上下文不同，KV cache 不能简单共享。
-
-所以 prefix cache 本质是 memory management 和 correctness 的结合：既要复用显存中的 KV blocks，又不能错误复用不同上下文下的 KV。
-
-可以把第 $j$ 个 full block 的 hash 抽象成：
-
-```math
-h_j=H(h_{j-1},X_j,E_j)
-```
-
-其中 $h_{j-1}$ 是 parent hash，$X_j$ 是本 block tokens，$E_j$ 是 LoRA id、多模态 hash、cache salt、租户隔离信息等 extra hashes。prefix cache 命中率可以写成：
-
-```math
-R_{\mathrm{hit}}=\frac{N_{\mathrm{hit}}}{N_{\mathrm{lookup}}}
-```
+Cache 命中只是复用机会，不代表一定有空闲容量。正在运行的请求可能仍引用这些 block；没人引用的 cached block 也可能因为显存压力而被淘汰。Prefix cache 的价值要结合 hit、prefill 时间和 KV 使用情况判断。
 
 ## 21.8 Free queue 和 LRU eviction
 
-当请求结束后，它占用的 blocks 不一定马上“彻底没用”。
+请求 A 结束后，它使用的前缀 blocks 可能仍有复用价值。此时 block 可以没有活跃请求引用，同时仍留在 prefix cache 中，等待后续请求命中；它也可以排在 free queue 里，表示空间紧张时允许被回收。
 
-如果某些 blocks 是 full blocks，并且有 hash，它们可以留在 prefix cache 中，供后续请求复用。
+当新请求需要 block，而 free queue 中最早、最久未触碰的 block 仍挂在 cache map 上时，管理器可以先移除该 block 的缓存映射，再把物理空间给新请求。这一步叫 eviction。vLLM v0.32.0 文档描述的是从 free queue 头部选择 LRU cached block 并移除其 hash。
 
-但这些 blocks 同时也可能进入 free queue，表示：
+把几个词分开记：
 
-```text
-当前没有 active request 引用，但如果内存紧张，可以被淘汰并重新分配。
-```
+- **Free**：没有运行中请求继续引用，可以重新分配。
+- **Cached**：已有计算结果保留着，未来可能被相同前缀命中。
+- **Evict**：丢掉 cache map 中的可复用资格，以便回收或覆盖这块空间。
 
-这就形成了一个重要状态：
-
-```text
-cached but free
-```
-
-它不是正在被请求使用，但仍然保留着可复用 KV 内容。
-
-当新请求需要分配 blocks 时，manager 会从 free queue 取 blocks。如果取到的是 cached block，就要先把它从 cache map 中删除，也就是 eviction。
-
-LRU 的直觉是：越久没被使用的 cached block，越先被淘汰。
-
-简化流程：
-
-```python
-def allocate_one_block():
-    block = free_queue.pop_head()
-    if block.block_hash is not None:
-        cached_blocks.pop(block.block_hash, None)
-        block.block_hash = None
-    block.ref_cnt = 1
-    return block
-```
-
-这里的关键点是：free 不等于清空内容，evict 才意味着这个 cached block 不再能被 prefix cache 命中。
-
-用集合表示，active blocks、cached blocks 和 free blocks 不是互斥的。一个 block 可以同时属于 cached 与 free：
-
-```math
-N_{\mathrm{cachedfree}}=|\mathcal{C}\cap\mathcal{F}|
-```
-
-真正的可分配容量由 free blocks 决定：
-
-```math
-F_t=|\mathcal{F}_t|
-```
-
-但 prefix cache 的可复用机会由 cached blocks 和 hash 命中决定。
+Eviction 的对象应是可安全回收的缓存块；它本身不打断仍在使用该 block 的请求。这和下一节的 preemption 不同。
 
 ## 21.9 Ref count 和共享 blocks
 
-Prefix cache 会让多个请求共享同一个 physical block。
+如果请求 A 和请求 B 复用了同一段系统前缀，那么它们可能同时引用相同 physical blocks。假设共享部分有两个 blocks，A 与 B 都在使用时，每个 block 的引用数就不能按单个请求的释放动作直接归零。
 
-例如：
+A 结束时，管理器减少这些共享 blocks 的引用计数。只要 B 仍在使用，block 就必须继续保持有效；等最后一个请求也结束后，引用数才归零，block 才能进入可回收队列。
 
-```text
-request A block table: [0, 1, 2, 7]
-request B block table: [0, 1, 2, 9]
-```
-
-blocks 0、1、2 被两个请求共享，`ref_cnt=2`。
-
-释放 request A 时，不能释放 blocks 0、1、2，只能把它们的 ref count 减 1。
-
-只有当 `ref_cnt=0` 时，block 才能进入 free queue。
-
-```python
-def free_request(req):
-    for block in req.blocks:
-        block.ref_cnt -= 1
-        if block.ref_cnt == 0:
-            free_queue.push_tail(block)
-```
-
-ref count 是 prefix sharing 的底层安全机制。
-
-没有 ref count，就可能出现 request A 结束释放了 block，但 request B 还在读这个 block，导致 attention 读到被覆盖的数据。
-
-共享 block 数可以写成：
-
-```math
-N_{\mathrm{shared}}=\sum_{p}\mathbf{1}[c_p>1]
-```
-
-其中 $c_p$ 是 physical block $p$ 的引用计数。
+这就是 reference count 的用途：它保证一个请求的结束不会破坏另一个请求正在读取的 KV。实现时还要考虑重复结束通知、取消与正常完成同时到达等情况，避免重复减引用或过早复用。
 
 ## 21.10 Preemption 和 recompute
 
-即使有 block manager，系统仍可能出现 KV Cache 空间不足。
+假设 block pool 没有可回收空间，新请求也无法拿到它所需的 blocks。系统可以先让它等待，或根据入口容量拒绝；也可以抢占正在运行的请求，释放那些请求占用的 KV Cache。
 
-例如：
+Preemption 会打断活跃请求的正常推进。之后系统可能重新计算该请求之前的状态，也可能通过某种 offload/恢复路径取回状态。重新计算的代价是额外 GPU 工作和更长的请求延迟；频繁抢占通常说明并发、上下文长度或 KV Cache 预算需要重新检查。
 
-1. 突然来了大量长 prompt。
-2. running 请求生成长度超预期。
-3. `max_num_seqs` 设置太大。
-4. `gpu_memory_utilization` 给 KV Cache 预留太少。
-5. prefix cache 占用太多可复用但未被及时淘汰的 blocks。
-
-当空间不足时，系统有几种选择：
-
-1. 让新请求继续等待。
-2. 拒绝请求。
-3. 抢占某些 running 请求。
-4. swap/offload 到 CPU。
-5. 丢弃部分 KV，之后 recompute。
-
-vLLM 优化文档中提到，V1 默认 preemption mode 更偏向 recompute，而不是 swap，因为在对应架构下 recompute 的开销可能更低。
-
-Recompute 的意思是：释放某个请求的 KV Cache，让它暂时退出运行；等后续有空间时，再从 prompt 或部分状态重新计算 KV。
-
-它的收益是系统更稳，不容易直接 OOM。
-
-它的代价是端到端延迟变差，因为被抢占的请求要重算。
-
-面试中可以这样说：
-
-```text
-Preemption 是 memory pressure 下的保护机制，不是性能优化本身。它保证系统能继续运行，但频繁 preemption 通常说明 KV cache budget 或并发参数设置不合理。
-```
-
-当本轮新增 block 需求 $\Delta B_{\tau}$ 大于当前 free blocks $F_{\tau}$ 时，scheduler 面临容量不足。它可以等待、延后或拒绝新工作，也可以依据策略抢占、swap/offload 或 recompute；这些动作有不同的状态、延迟与带宽成本。
-
-抢占率可以用：
-
-```math
-R_{\mathrm{preempt}}=\frac{N_{\mathrm{preempt}}}{N_{\mathrm{scheduled}}}
-```
+策略必须写清版本边界：vLLM v0.32.0 的 optimization 文档说明 V1 默认使用 `RECOMPUTE`，而不是 `SWAP`，理由是该架构下重算开销较低。[vLLM v0.32.0 Preemption](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/) 这不是所有 serving engine 或未来版本的统一默认值。
 
 ## 21.11 Swap、offload 和多级 KV Cache
 
-更广义的 memory management 不只看 GPU。
+Preemption、recompute 和 offload 不是同一操作。Recompute 释放 GPU 上的 KV，后续需要时重新跑模型；offload 把暂时不用的 KV 数据移到另一种存储层，后面可能再搬回来；Swap 是某些系统用来描述暂停请求和换出状态的路径，具体含义要看实现。
 
-可以把 KV Cache 看成多级资源：
+慢一层的存储能增加可容纳的状态，却要付出数据搬运成本。若 decode 很频繁地从 CPU 内存取 KV，PCIe 带宽和传输延迟可能直接影响 token 间隔；如果请求长时间不活跃，offload 才可能值得考虑。
 
-```text
-GPU KV Cache -> CPU KV Cache -> remote KV store / distributed KV cache -> recompute
-```
+vLLM v0.32.0 配置文档提供了可配置的 KV offloading buffer 和 backend，包含 native 与 LMCache 选项；未配置 offloading 时，不应假设服务自动使用 CPU KV Cache。[vLLM v0.32.0 KV offloading 配置](https://docs.vllm.ai/en/v0.32.0/api/vllm/config/)
 
-GPU KV Cache 最快，但容量最贵。
-
-CPU KV Cache 容量更大，但通过 PCIe/NVLink 传输会增加延迟。
-
-远端 KV Cache 可以跨节点共享或支持 PD 分离，但网络延迟和带宽会成为瓶颈。
-
-Recompute 不占存储，但消耗算力和时间。
-
-什么时候 offload 有意义？
-
-1. 请求很长，但短期内不活跃。
-2. GPU memory 紧张，但 CPU memory 充足。
-3. 重算成本比传输成本更高。
-4. 系统目标是避免 OOM，而不是极致低延迟。
-
-什么时候 offload 可能是坏主意？
-
-1. decode 每轮都需要访问被 offload 的 KV。
-2. PCIe 带宽成为瓶颈。
-3. 请求 TPOT 对用户非常敏感。
-4. 实现复杂度和故障模式超过收益。
-
-后面 PD 分离章节会更深入讨论跨节点 KV 迁移和共享。
+因此做容量设计时，先问请求是否真的需要在 GPU 外保留 KV，再测量搬运耗时和恢复频率。多层存储不是单纯“显存不够就把数据移走”，它会改变请求恢复路径和延迟分布。
 
 ## 21.12 Chunked prefill 和 memory budget
 
-Chunked prefill 表面上是调度策略，本质也和 memory management 有关。
+长 prompt 会带来两种压力：本轮要做较多输入计算；请求进入生成阶段后，prompt 对应的 KV 还需要占用缓存。Chunked prefill 把 prompt 的计算分到多轮，能限制单轮安排的工作量，也给 decode 留出调度机会。
 
-长 prompt prefill 有两个压力：
+但分块本身不会减少 full attention 请求最终需要保留的 prompt KV。它改变的是“哪一轮处理多少输入”，不是“这个请求的所有历史 KV 从此不需要存”。在具体实现中，KV 也可能在开始时按更长范围预留。vLLM v0.32.0 文档提供 `scheduler-reserve-full-isl` 选项，用于检查完整输入长度是否能放进 KV Cache；这提醒我们不能从“prefill 分块”直接推断“只按当前 chunk 预留显存”。[vLLM v0.32.0 scheduler 参数](https://docs.vllm.ai/en/v0.32.0/cli/serve/)
 
-1. 一轮计算 token 数很大。
-2. 一次性需要分配大量 KV blocks。
-
-如果 prompt 长度是 16000，block size 是 16，就需要约 1000 个 blocks。
-
-完整 prefill 会让本轮 token budget 和 block budget 同时吃紧。
-
-Chunked prefill 把长 prompt 切成多个小块：
-
-```text
-16000 tokens -> 2048 + 2048 + ...
-```
-
-好处是：
-
-1. 单轮 token budget 更可控。
-2. 可以和 decode 请求混合调度。
-3. 降低单轮延迟尖刺。
-4. 避免长 prefill 长时间阻塞 streaming decode。
-
-代价是：
-
-1. 请求完成 prefill 需要多轮。
-2. TTFT 可能受 chunk 策略影响。
-3. scheduler 需要维护部分 prefill 状态。
-
-vLLM 优化文档提到，V1 中 chunked prefill 在可用时默认启用，并且调度策略通常优先 decode，再用剩余 `max_num_batched_tokens` 预算调度 prefill；如果 prefill 放不下，会自动 chunk。
+因此，调优 chunk 大小或 token budget 主要是在控制每轮执行和调度权衡；评估可容纳多少长上下文时，还要看 KV 的预留策略和 prompt 最终长度。
 
 ## 21.13 参数如何影响 memory management
 
-几个参数经常一起出现。
+这些参数会影响不同层面的容量，不能把它们都当成“显存旋钮”。
 
-`gpu_memory_utilization`：控制 vLLM 可以用多少 GPU memory 预分配 cache 或相关资源。
+| 参数 | 主要影响 | 调整时要检查 |
+| --- | --- | --- |
+| `gpu_memory_utilization` | vLLM 实例可使用的设备内存预算，间接影响可给 KV Cache 的空间 | 权重、临时工作区、其他进程和安全余量；它是实例级设置，不是替同卡其他任务做全局协调 |
+| `max_num_seqs` | 一轮可处理的序列数量上限 | 提高并发后，活跃请求及其 KV 需求是否增长到容量边界 |
+| `max_num_batched_tokens` | 单轮最多安排多少 token 工作 | 影响 prefill/decode 单轮工作量；调低它不等于自动减少已有请求持有的全部 KV |
+| `block_size` | KV Cache 的分配粒度 | 内部空位、block 数量、管理与 kernel 访问成本 |
+| `tensor_parallel_size` | 模型权重在多 GPU 间如何切分 | 每卡可能留出更多 KV 空间，但通信和同步成本也会增加 |
 
-值更大：
+vLLM v0.32.0 文档把 `gpu_memory_utilization` 描述为 model executor 的实例级显存比例，并建议遇到 preemption 时可以增加该预算、减少 `max_num_seqs` 或 `max_num_batched_tokens`，或调整并行度；并行度也可能带来同步或延迟代价。[vLLM v0.32.0 Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)
 
-1. KV Cache 空间更大。
-2. 可承载更多并发或更长上下文。
-3. preemption 可能减少。
-4. 但留给其他进程、临时 buffer 或系统波动的余量更小。
-
-`max_num_seqs`：控制同时调度的最大序列数。
-
-值更大：
-
-1. 并发上限更高。
-2. decode batch 可能更大。
-3. KV Cache 压力更大。
-4. 单轮调度和采样开销可能增加。
-
-`max_num_batched_tokens`：控制一轮最多处理多少 tokens。
-
-值更大：
-
-1. prefill 接纳能力更强。
-2. TTFT 可能改善。
-3. 吞吐可能提高。
-4. 但 decode ITL/TPOT 可能抖动。
-
-值更小：
-
-1. 单轮延迟更可控。
-2. streaming 更平滑。
-3. 但长 prompt 更容易被切碎，TTFT 可能变差。
-
-这些参数不能孤立调。正确做法是结合业务目标：低延迟聊天、批量离线生成、长文档 RAG、多租户 serving，它们的最优配置不同。
+如果只盯参数，不看实际请求长度和等待队列，很容易出现“显存参数调高了，但模型启动失败”或“token budget 调小了，长请求仍占着同样的已分配 KV”的误判。
 
 ## 21.14 Hybrid KV Cache Manager：为什么混合模型更复杂
 
-现代模型不一定所有层都是 full attention。
+不同层可能保存不同类型、不同长度的状态。Full attention 通常要保留完整历史；sliding-window attention 只依赖最近窗口；某些 state-space 层保存的也不完全是传统 K/V 张量。若管理器假设所有层都按同一种长度和布局分配，可能浪费空间，也可能无法表达模型真实需要。
 
-有些模型混合：
+Hybrid KV manager 的基本工作是识别层的 cache 类型，把需要相同分配规则的层分组，再协调各组需要的 block。vLLM v0.32.0 的设计文档说明其目标之一是支持 full attention 与高效 attention 的组合，并要求管理统一 page size；该文档同时明确标注设计处于早期阶段，部分混合组合和 prefix cache 场景有限制。[vLLM v0.32.0 Hybrid KV Cache Manager](https://docs.vllm.ai/en/v0.32.0/design/hybrid_kv_cache_manager/)
 
-1. full attention。
-2. sliding window attention。
-3. local attention。
-4. Mamba 或其他 state space 层。
-5. KV sharing 层。
-
-这些层对 cache 的需求不一样。
-
-Full attention 需要保存所有历史 token 的 KV。
-
-Sliding window attention 只需要最近窗口内的 KV。
-
-Mamba 类层可能保存的不是标准 attention KV，而是 state。
-
-如果仍然按“所有层、所有 token、同一种 block 规则”分配，会浪费大量显存，或者无法表达不同层的 cache 需求。
-
-Hybrid KV Cache Manager 的核心思想是：把不同 attention/cache 类型分组，每组有自己的分配逻辑，但底层仍尽量使用统一 page size 的 memory pool。
-
-简化理解：
-
-```text
-KV Cache Group 0: full attention layers
-KV Cache Group 1: sliding window layers
-KV Cache Group 2: another sliding window group or state group
-```
-
-Scheduler 看起来仍然向 KVCacheManager 要 slots，但内部可能由 coordinator 分发给多个 group manager。
-
-这说明 memory management 会随着模型架构演进而变复杂。Serving engine 不能只为传统 decoder-only full attention 写死 cache 逻辑。
+面试中讲清“为什么要分组”就够了：不同层需要的历史长度或状态类型不一样，管理器要让它们共享可控的物理内存池，同时避免给不需要完整历史的层浪费空间。具体支持哪些模型组合，必须查目标版本的文档。
 
 ## 21.15 Memory metrics 应该看什么
 
-排查 vLLM-like memory 问题时，不要只看 `nvidia-smi`。
+观察整卡显存之外，还要看引擎内部的 cache 和请求状态。vLLM v0.32.0 的 metrics 文档列出 KV cache usage、waiting/running 请求数、prompt/output token 数、prefix cache 查询与命中、队列时间、prefill/decode 时间和 TTFT 等指标。[vLLM v0.32.0 Metrics](https://docs.vllm.ai/en/v0.32.0/design/metrics/)
 
-应该看更细指标：
+按问题组合观察：
 
-1. total KV blocks。
-2. free KV blocks。
-3. used KV blocks。
-4. cached but free blocks。
-5. prefix cache hit rate。
-6. prefix cache eviction count。
-7. allocation failure count。
-8. preemption count。
-9. recompute count。
-10. blocks per request 分布。
-11. prompt length 和 output length 分布。
-12. GPU memory reserved 和 actual used。
-13. CPU offload/swap in/out 次数。
-14. TTFT、TPOT 与 free blocks 的相关性。
+| 现象 | 优先核对 |
+| --- | --- |
+| KV usage 长期接近满，waiting 数增加 | free blocks、请求上下文长度、并发限制、preemption 计数 |
+| prefix cache 命中很多，但 TTFT 改善不明显 | 请求是否主要卡在 queue 或其他阶段；命中是否覆盖了主要 prompt 工作 |
+| GPU 显存接近上限，但 KV usage 不高 | 权重、激活峰值、attention/通信 buffer、同卡其他进程 |
+| 请求完成后 KV usage 不下降 | finished/aborted/failed 清理路径、共享 block 的引用计数、指标更新时间 |
+| TPOT 变差且 preemption 增多 | 本轮 decode 是否受长 prefill 或抢占影响；容量与并发是否过紧 |
 
-例如：
-
-如果 GPU utilization 不高，但 TTFT 很差，可能是 waiting queue 被 KV block 不足卡住。
-
-如果 tokens/s 正常但 TPOT 抖动，可能是长 prefill、preemption 或 CPU contention。
-
-如果 free blocks 下降后不恢复，可能是 abort/failed 路径没有释放 blocks。
-
-如果 prefix cache hit rate 高但吞吐没提升，可能瓶颈不在 prefill，而在 decode 或输出处理。
+某些统计可能是比例、累计计数或分位数，不能只看一次采样。要沿同一个压测时间段对照请求长度、等待、cache 使用和 preemption，判断变化是否同步。
 
 ## 21.16 常见 OOM 和性能问题
 
-问题一：长 prompt 高并发导致 OOM。
+**启动阶段就 OOM。** 先看模型权重、临时激活峰值、attention/通信 buffer 和同卡进程。此时问题未必是请求太多，也未必能靠减小生成并发解决。
 
-处理思路：降低 `max_num_seqs`，降低 `max_num_batched_tokens`，启用或调优 chunked prefill，增加 tensor parallel 或提高可用 KV cache 预算。
+**高并发或长上下文时 waiting 增长。** 看 KV Cache 是否到容量上限、free blocks 是否耗尽、preemption 是否增加，再检查请求的 prompt 和输出长度分布。若用户允许，降低活跃请求数或上下文上限通常比只改单轮 token budget 更直接。
 
-问题二：频繁 preemption。
+**频繁 preemption。** vLLM v0.32.0 的文档把它与 KV Cache 空间不足关联。检查实例显存预算、并发配置、模型权重在单卡的占用和请求长度；调整并行度时要一并评估同步成本。
 
-处理思路：说明 KV cache 空间不足或并发过高。可以提高 `gpu_memory_utilization`、降低并发预算、减少上下文长度、调整 TP/PP 或优化 prefix cache 策略。
+**Prefix cache 看起来占用很多。** 判断其中哪些 block 仍有活跃引用，哪些只是可淘汰的缓存；比较 cache 命中、prefill 时间和等待变化。命中率高不代表无需配置容量，也不代表请求的生成阶段 KV 已经消失。
 
-问题三：请求结束后显存不回落。
+**分块后 TPOT 好了，但并发没上去。** 分块主要控制 prefill 每轮做多少工作；请求进入后仍可能需要保留完整 prompt 的 KV。继续检查 cache 预留策略与总 block 容量。
 
-处理思路：区分 PyTorch reserved memory、KV block pool 预分配和真实泄漏。看 free blocks 是否恢复，而不是只看 `nvidia-smi`。
-
-问题四：prefix cache 占用多但命中低。
-
-处理思路：检查 prompt 是否真的共享、chat template 是否一致、cache salt 是否隔离、LoRA 或多模态 hash 是否导致无法复用。
-
-问题五：offload 后 TPOT 明显变差。
-
-处理思路：说明 decode 访问路径变慢，PCIe/网络传输可能成为瓶颈。需要减少 offload、调整抢占策略或换 recompute。
+**offload 后响应变慢。** 区分搬运路径和模型计算路径；若每轮 decode 都要等待 KV 回传，额外容量可能换来了更差的 TPOT。用迁移耗时和恢复频率决定是否值得保留 offload。
 
 ## 21.17 面试官会怎么问
 
-问题一：vLLM 如何管理 KV Cache？
+**问：vLLM 为什么把 KV Cache 做成 blocks？**
 
-回答要点：把 KV Cache 切成固定大小 blocks，维护 block pool、free queue、request block table、ref count 和 prefix cache hash map。请求逻辑上连续，物理上可以不连续。
+回答请求长度动态变化、连续预留会造成碎片或浪费；block pool 允许逐步追加和回收，block table 再把逻辑 token 位置映射到物理 block。补充这缓解分配问题，但不增加 GPU 的物理容量。
 
-问题二：为什么 PagedAttention 能降低显存浪费？
+**问：Prefix cache 里的 block 能不能直接回收？**
 
-回答要点：避免为每个请求预留大块连续 cache，按 block 动态分配，减少碎片和内部浪费，并支持请求结束后细粒度回收。
+先看引用计数。没有活跃请求引用时，block 可以是可回收的缓存块；有新请求需要空间时，可以淘汰其 cache 映射。仍被请求引用的 block 不能因为 LRU 就覆盖。
 
-问题三：prefix caching 如何保证正确性？
+**问：Eviction 和 preemption 有什么区别？**
 
-回答要点：只缓存 full blocks，用 block tokens、parent hash 和 extra hashes 构造 block hash，确保相同 token 但不同上下文、LoRA、多模态输入或租户隔离不会错误共享。
+Eviction 清掉不再被活跃请求使用的 cached block，目的是回收可复用空间；preemption 会暂停活跃请求释放它的 KV，之后可能重算或恢复，代价是影响该请求延迟。
 
-问题四：preemption 是什么？
+**问：Chunked prefill 能解决显存不足吗？**
 
-回答要点：当 KV cache 空间不足时，系统抢占部分请求释放 cache，后续通过 recompute 或 swap 恢复。它提升鲁棒性，但频繁发生会伤害端到端延迟。
-
-问题五：如何调优 vLLM 显存相关参数？
-
-回答要点：增加 `gpu_memory_utilization` 给 KV cache 更多空间，降低 `max_num_seqs` 或 `max_num_batched_tokens` 减少并发和单轮 token 压力，必要时增加 TP/PP 分摊权重显存，让更多显存留给 KV cache。
-
-问题六：为什么混合 attention 模型需要特殊 KV cache manager？
-
-回答要点：full attention、sliding window、Mamba 等层的 cache 需求不同，需要按类型分组和不同分配规则，同时保持统一 page size 或统一管理接口，避免浪费和错误复用。
+它主要控制单轮处理多少 prompt token，改善调度粒度；请求最终仍要保存其需要的 prompt KV。还要查实现是否预留完整输入、模型是否使用窗口 attention，以及实际 block 预算。
 
 ## 21.18 标准回答模板
 
-如果面试官问“vLLM 是怎么做 memory management 的”，可以这样回答：
+> 推理服务的 GPU 显存不只放 KV Cache，还要放模型权重、执行期间的临时工作空间和通信 buffer。KV Cache 会随活跃请求和上下文增长，所以它经常限制并发。PagedAttention 把缓存分成固定大小的 blocks；请求通过 block table 映射到物理块，manager 用 free queue、引用计数和 prefix cache 记录谁在使用、哪些结果可以复用。
+>
+> 没有活跃引用的 cached block 可以在新请求需要空间时被 eviction；如果连可回收 block 都不够，系统可能等待、拒绝或 preempt 活跃请求。Preemption 会带来重算或数据迁移成本，和单纯淘汰缓存不同。调优时要一起看实例显存预算、活跃序列、单轮 token 工作量、请求长度、KV usage、等待和 preemption 指标；分块 prefill 改变单轮调度量，本身不减少 full attention 请求最终需要的 KV。
 
-```text
-vLLM 的 memory management 核心在 KV Cache。模型权重通常是相对静态的，但 KV Cache 会随请求数、prompt 长度和生成长度动态增长，是高并发 serving 中最容易造成浪费和 OOM 的部分。
-
-vLLM 用 PagedAttention 的思想把 KV Cache 切成固定大小的 physical blocks。每个请求维护 block table，把逻辑 token 位置映射到物理 blocks。KV cache manager 维护 block pool、free queue、request 到 blocks 的映射、ref count，以及 prefix cache 的 hash map。
-
-这样做的好处是请求不需要连续显存，cache 可以按 block 动态分配和释放，finished 或 aborted 请求可以细粒度回收，多个请求还可以通过 prefix caching 共享相同 full blocks。Scheduler 在每轮调度时会结合 token budget 和 KV block budget 做 admission control，避免执行到一半才 OOM。
-
-当 KV cache 空间不足时，系统可以让请求等待、触发 preemption、recompute 或 offload。调优上，gpu_memory_utilization、max_num_seqs、max_num_batched_tokens、TP/PP 都会影响留给 KV cache 的空间和并发能力。对于 sliding window、Mamba 等混合架构，还需要 Hybrid KV Cache Manager 按不同层的 cache 需求分组管理。
-```
+> 如果涉及 vLLM 的参数或默认策略，我会先说明版本。例如 v0.32.0 的 V1 文档说明默认 preemption 使用 recompute。之后再结合目标负载测量 TTFT、TPOT、队列和 KV 使用，判断该策略是否适合当前服务。
 
 ## 21.19 小练习
 
-1. 假设 block size 为 16，一个 prompt 有 4096 tokens，需要多少 KV blocks？如果并发 32 个这样的请求，至少需要多少 blocks？
-2. 画出 block pool、free queue、cached blocks、request block table 之间的关系。
-3. 解释为什么 request finished 后，某些 blocks 可能进入 free queue 但仍保留在 prefix cache 中。
-4. 设计一个 prefix cache hash，至少包含 parent hash、block tokens 和 LoRA id。
-5. 观察一个线上 OOM case，列出你会检查的 8 个 memory metrics。
-6. 比较 preemption recompute 和 CPU swap 的优缺点。
+1. **做容量判断。** 三个请求分别有 12、20、30 个已处理 token，block size 为 4。若没有 prefix sharing，画出它们各自需要的逻辑 blocks；再说明为什么这不能直接推出整张 GPU 需要多少字节。
+2. **走一次 prefix hit。** A 和 B 共享两个完整前缀 blocks，A 先结束、B 仍在运行。写出两块的引用数如何变化，以及什么时候能进入可回收队列。
+3. **区分三种动作。** 显存紧张时，分别说明 eviction、preemption-recompute 和 CPU offload 改变了什么、影响了哪个请求、可能增加什么成本。
+4. **排查 OOM。** 线上启动正常，但长 prompt 高峰时 waiting 和 preemption 同时增加。列出你会先看的五项指标，以及两种有代价的缓解方案。
+5. **解释分块边界。** 一条长 prompt 被分成多轮 prefill 后，为什么单轮执行压力下降，但总 KV 容量仍可能不足？
 
 ## 21.20 本章总结
 
-vLLM memory management 的核心是 KV Cache block 化。
+GPU 显存里有权重、KV Cache 和运行时工作空间等多类占用。KV Cache 会随着请求上下文和并发增长，是 serving 容量管理的重点，但它不是整张显卡显存的全部。
 
-PagedAttention 让请求的逻辑 KV Cache 可以映射到非连续 physical blocks；KV Cache Manager 负责 block pool、free queue、ref count、request block table、prefix cache 和 eviction；scheduler 基于 token budget 和 block budget 做调度，避免显存不可控增长。
+Block pool、request block table、free queue、ref count 和 prefix cache 分别处理物理分配、请求映射、空闲复用、共享所有权和前缀命中。Eviction 回收不再被活跃请求引用的缓存；preemption 打断活跃请求，恢复时可能要重算；offload 则把数据移到更慢的存储层，各有代价。
 
-真正的线上 memory management 不只是“显存够不够”，还包括 prefix cache 是否命中、free blocks 是否恢复、preemption 是否频繁、chunked prefill 是否平衡 prefill/decode、CPU/远端 offload 是否值得，以及混合 attention 模型如何分组管理 cache。
-
-下一章会继续讲 vLLM worker、executor 和 engine 架构，重点拆解 engine core 如何把 scheduler output 派发给 worker，worker 如何持有模型和 KV cache，并在单机多卡或多进程架构下执行 forward。
+线上调优要把显存来源、请求长度、KV usage、waiting、preemption 和延迟放在一起判断。参数改变的是不同容量边界，chunked prefill 改变单轮工作量；没有任何一个参数能替代对目标负载的测量。

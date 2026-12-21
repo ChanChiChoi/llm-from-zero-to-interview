@@ -746,11 +746,13 @@ TP、PP、EP 切的是一次模型执行中的权重、层或 expert；Prefill/D
 
 资源规划还要覆盖 P 与 D 两边不同步的瞬时队列。Prefill 完成不等于 Decode 端已经有 slot：目标侧可能需要先预留 KV block 和 decode batch 位置，若拒收则源端已花费的 prefill 算力会成为废弃工作。路由决策应在接收 P 任务之前估算 D 端预计到达时间和剩余容量，并把预测误差留在拒绝/延期策略中；如果预留过早，大量 KV 会占着空间等待传输；若预留太晚，则 P 完成后可能排队或重做。Mooncake 的早拒绝/负载预测与 vLLM/SGLang 的 connector 路径展示了不同实现选择，但具体时机和 API 语义必须按固定版本核查，不能从 P/D 架构图推断。
 
+Decode 端的 KV 预留时机本身也有取舍。SGLang 当前文档说明，默认会在 Prefill 完成前为请求预留 Decode 端 KV 槽位；长 Prefill 可能因此占住 Decode 空间。如果请求的长输入会挤压正在生成的请求，可以在 Prefill 和 Decode 两端配置 `prefill_complete`，等 Prefill 完成后再申请目标槽位。这样可能减少等待中的预留占用，但 Prefill 端要保留 KV 更久，也会减少 chunked prefill 与 KV 传输的重叠；官方文档明确它不是通用吞吐优化。比较时应记录 Decode 侧预留峰值、Prefill KV 保留时间、传输重叠量和 SLO goodput，并按所用 SGLang 版本核对配置边界。[SGLang PD Disaggregation](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/pd_disaggregation.mdx)
+
 实验还应分别观察“阶段内部”和“阶段交界”：Prefill batch 是否造成 decode 侧被打断，Decode pool 是否因 KV 搬运完成时间不均而出现空槽，流量波动时两个池是否一边排长队一边闲置。可按分钟统计两侧请求到达、完成、拒绝及 idle GPU 时间，并关联每个请求的 enqueue、prefill done、transfer begin/end、decode admit、first token 时间戳。只对总 TTFT/TPOT 画一条平均曲线，很难区分阶段算力不足、目标 cache 分配迟缓与网络搬运长尾。
 
 | 方案/研究 | 它解决的问题与机制 | 作者报告/当前证据 | 代价、边界和后续改进 |
 | --- | --- | --- | --- |
-| 共置执行 + chunked prefill | 同一执行池服务 P 与 D，减少 cache 跨池搬运；chunked prefill 限制长 prompt 对 decode iteration 的打断 | vLLM [当前文档](https://docs.vllm.ai/en/stable/features/disagg_prefill/)（访问于 2026-11-26）仍将 disaggregated prefill 标为 experimental，并明确说明该功能本身不提高吞吐；chunked prefill 也能控制 tail ITL | P/D 共用 GPU 和调度资源，P/D 相互干扰仍需靠 chunk/batch 调节；流量小、网络慢或 KV 很大时，共置可能更划算。见[批处理与调度章](06-批处理与调度.md)。 |
+| 共置执行 + chunked prefill | 同一执行池服务 P 与 D，减少 cache 跨池搬运；chunked prefill 限制长 prompt 对 decode iteration 的打断 | vLLM [当前文档](https://docs.vllm.ai/en/stable/features/disagg_prefill/)（访问于 2026-12-09）仍将 disaggregated prefill 标为 experimental，并明确说明该功能本身不提高吞吐；chunked prefill 也能控制 tail ITL | P/D 共用 GPU 和调度资源，P/D 相互干扰仍需靠 chunk/batch 调节；流量小、网络慢或 KV 很大时，共置可能更划算。见[批处理与调度章](06-批处理与调度.md)。 |
 | [DistServe](https://arxiv.org/abs/2401.09670v3) | 把 P、D 放到不同 GPU 池，按 TTFT/TPOT SLO 分别分配资源和并行度，并按集群带宽放置两池以减少 KV 传输 | v3 作者在不同模型/工作负载中报告最高 7.4× 请求率；OPT-66B/LongBench summarization 对 vLLM 报告 4.3× 请求率或 12.6× 更严格 SLO，SLO attainment 目标为 90% | 分离减少 phase interference，却新增 KV transfer 和池间资源碎片；倍率不等同于任意系统吞吐。改进方向是把 P/D 分别测量、联合优化，而非仅增加 decode 卡。 |
 | [Mooncake](https://arxiv.org/abs/2407.00079v3) | 在 P/D 分离基础上，让 KV cache 成为调度中心，利用 CPU/DRAM/SSD 和 RDMA 做多层 cache，做 cache-aware placement、热点迁移与过载早拒绝 | 2024 年 v3 论文使用与 Llama 2 70B 同架构的 dummy model、A800 80GB/NVLink 节点及最高 800 Gbps 节点互联；真实 trace 回放对照 10 个 prefill+10 个 decode 实例与 20 个 vLLM 实例，设 $\mathrm{TTFT}\leq30$ s、$\mathrm{TBT}\leq0.1$ s。两者近 100% 请求达到 TTFT 门槛；Mooncake 约 100% 达到 TBT，vLLM 约 57%，Mooncake 在该实验中多处理约 75% 满足 SLO 的请求 | 这是特定硬件、论文模型、真实 trace 和 SLO 下的作者报告；实例数量不能脱离实例规格解释成相同 GPU 数或通用每卡倍率。cache locality 可能和均衡冲突。后续要记录复用节省是否超过远端取数与热点排队成本。 |
 | [TaiChi](https://arxiv.org/abs/2508.01989v1) | 指出共置和完全解耦分别适合不同 TTFT/TPOT 约束；用 P-heavy/D-heavy 节点、配置滑杆与调度，在两者间形成 hybrid，并把资源从已满足 SLO 的请求转向有违约风险的请求 | arXiv v1 报告在 balanced TTFT/TPOT SLO 条件下 goodput 比其对照系统最高提升 77% | 这是作者特定系统和 SLO sweep 的结果；引入混合节点能力和 latency-shifting scheduler，状态路由也更复杂。设计上应先按 SLO 位置选架构，再比较配置，不把“解耦”当成默认答案。 |
@@ -761,171 +763,75 @@ TP、PP、EP 切的是一次模型执行中的权重、层或 expert；Prefill/D
 该方向也把量化引入“网络 payload”而不只是 GPU 显存。2026 年的 [SpectrumKV 预印本 v1](https://arxiv.org/abs/2606.08635v1)按 token 重要性选择 FP16/INT8/INT4 传输，并用小型部署探测决定是否启用 INT4；作者报告 Qwen2.5-7B 在 INT4 KV 上失稳，而 Mistral-7B 与 Gemma-2-9B 较稳定。在序列长度 2048、50% normalized KV budget、WikiText-2 困惑度变化设置下，SpectrumKV 的变化为 +1.97%、-0.06%、-0.44%，PDTrim 为 +25.85%、+22.07%、+35.63%。这些是论文中三种模型的 PPL 相对变化，不是传输时延或端到端服务质量分数；结果说明传输压缩也必须逐模型验证。量化机制见[第七章](07-量化与模型压缩.md)。
 
 ## 13. 最小 Python demo：多 GPU 推理选型的 toy 账本
+这段代码只回答一个问题：8 张 80 GiB GPU 上，70B 模型按不同方式分组时，权重和活动请求的 KV 能不能放下？先把权重、KV 和每卡运行余量分别算出来，再判断是否通过显存门槛。它是容量筛选的 toy 账本，不预测延迟、吞吐或服务质量。
 
-下面的 0 依赖 demo 用 toy 数字比较单卡、多副本、TP 和 TP+PP 的显存、通信和容量。它不代表真实 benchmark，只演示如何把权重、KV Cache、通信和副本数放到同一张部署账本里。
+假设模型有 80 层、8 个 KV head、head dimension 为 128，权重和 KV 都按每元素 2 bytes 估算。每个副本同时有 24 条活动请求，每条请求的上下文按 4,096 token 计算。为了让分片能手算，假设 TP 将权重和 KV 均匀分到各卡；这个模型的 8 个 KV head 可以被 TP=1、4、8 整除。每卡预留 8 GiB 给运行时开销，GPU 总显存按 80 GiB 计算。
 
-先说明输入的含义：70B 是十进制参数量，FP16/BF16 权重按每参数 2 bytes 粗估；80 层、hidden size 8192、8 个 KV head 和 head dimension 128 是固定的 toy 模型结构。每个 rank 假设均匀分到权重、层与 KV head，`active_seq=24`、`ctx_tokens=4096` 表示每个副本的 24 条活动序列都已有同样长的上下文。现实中各请求长度不同，embedding、lm_head、norm、MoE 和 cache metadata 也不一定均匀分片；所以数字是比较布局的第一道容量筛选，而不是可上线的显存配置。
+代码先算每卡需要承担多少权重，再把单条请求的 KV 乘以活动请求数，按 TP 分到每卡，最后加上预留空间。若一组副本放不进 8 张卡，或单卡账本超过 80 GiB，就标记为不通过；通过只说明这些假设下显存够用。
 
-代码先按 `tp × pp` 算每副本 GPU 数，再用 `ceil` 估每 stage 层数和每 rank KV head 数。权重用 $70\times 10^{9}\times 2$ bytes 除以执行组大小，再换成 GiB；KV 按 K/V 两份、层数、活动序列、上下文长度、KV head、head dimension 与 bytes 相乘。预留的 8 GiB 是每卡额外扣除的运行余量；demo 没有单独模拟 CUDA graph、workspace、通信 buffer、碎片和 weight replication，因此 `fits=True` 只表示这个简化账本通过。
-
-读这段代码可以沿两条路径走。先从 `PLANS` 选一份布局，进入 `estimate` 追踪 GPU 数量、权重和 KV 账本、`fits` 与通信 payload；再看 `capacity_choice` 怎样只在可行方案中比较活动序列容量。第二条路径从 `replica_load` 和 `new_request` 开始，经过硬过滤与分数排序，最后得到 `route_to`。先问“单卡为什么失败、TP4 双副本为什么可行”，再核对路由分数，能把输出和上文的部署问题对应起来。
-
-**代码状态：静态审阅，未运行（2026-11-26）。**
+**代码状态：静态审阅，未运行（2026-12-09）。**
 
 ```python
-from math import ceil
+GIB = 1024 ** 3
 
+PARAMS = 70 * 10**9
+BYTES_PER_WEIGHT = 2
+LAYERS = 80
+KV_HEADS = 8
+HEAD_DIM = 128
+BYTES_PER_KV = 2
 
-MODEL = {
-    "params_b": 70,
-    "layers": 80,
-    "hidden": 8192,
-    "kv_heads": 8,
-    "head_dim": 128,
-    "bytes_weight": 2,
-    "bytes_kv": 2,
-    "bytes_activation": 2,
-}
-
-WORKLOAD = {
-    "active_seq": 24,
-    "ctx_tokens": 4096,
-    "gpu_mem_gib": 80,
-    "reserve_gib": 8,
-    "num_gpus": 8,
-}
+ACTIVE_SEQUENCES = 24
+CONTEXT_TOKENS = 4096
+GPU_COUNT = 8
+GPU_MEM_GIB = 80
+RESERVE_GIB = 8
 
 PLANS = [
-    {"name": "single_gpu", "tp": 1, "pp": 1, "replicas": 8},
-    {"name": "tp4_two_replicas", "tp": 4, "pp": 1, "replicas": 2},
-    {"name": "tp8_one_replica", "tp": 8, "pp": 1, "replicas": 1},
-    {"name": "tp4_pp2_one_replica", "tp": 4, "pp": 2, "replicas": 1},
+    {"name": "single_gpu_x8", "tp": 1, "replicas": 8},
+    {"name": "tp4_x2", "tp": 4, "replicas": 2},
+    {"name": "tp8_x1", "tp": 8, "replicas": 1},
 ]
-
-
-def gib(num_bytes):
-    return num_bytes / (1024 ** 3)
 
 
 def estimate(plan):
-    tp, pp = plan["tp"], plan["pp"]
-    gpus_per_replica = tp * pp
-    gpu_feasible = plan["replicas"] * gpus_per_replica <= WORKLOAD["num_gpus"]
-    weights = gib(MODEL["params_b"] * 1e9 * MODEL["bytes_weight"] / gpus_per_replica)
-    layers_per_stage = ceil(MODEL["layers"] / pp)
-    kv_heads_per_rank = ceil(MODEL["kv_heads"] / tp)
-    kv = gib(
-        2
-        * layers_per_stage
-        * WORKLOAD["active_seq"]
-        * WORKLOAD["ctx_tokens"]
-        * kv_heads_per_rank
-        * MODEL["head_dim"]
-        * MODEL["bytes_kv"]
+    tp = plan["tp"]
+    replicas = plan["replicas"]
+    gpus_needed = tp * replicas
+
+    weights_gib = PARAMS * BYTES_PER_WEIGHT / tp / GIB
+    kv_per_request_bytes = (
+        2 * LAYERS * CONTEXT_TOKENS * KV_HEADS * HEAD_DIM * BYTES_PER_KV
     )
-    total = weights + kv + WORKLOAD["reserve_gib"]
-    fits = gpu_feasible and total <= WORKLOAD["gpu_mem_gib"]
-    tp_collective_payload_mib_per_decode_per_rank = 0.0
-    if tp > 1:
-        # 教学假设：每个 decoder block 有两次 hidden-size collective 输入。
-        # 数值按每个 rank 参与 collective 的逻辑 payload 计，不是 fabric 实际收发字节。
-        tp_collective_payload_mib_per_decode_per_rank = (
-            2
-            * MODEL["layers"]
-            * MODEL["hidden"]
-            * MODEL["bytes_activation"]
-            * WORKLOAD["active_seq"]
-            / 1024 ** 2
-        )
-    pp_activation_payload_mib_per_decode = (
-        (pp - 1)
-        * MODEL["hidden"]
-        * MODEL["bytes_activation"]
-        * WORKLOAD["active_seq"]
-        / 1024 ** 2
+    kv_gib = kv_per_request_bytes * ACTIVE_SEQUENCES / tp / GIB
+    total_per_gpu_gib = weights_gib + kv_gib + RESERVE_GIB
+
+    fits = gpus_needed <= GPU_COUNT and total_per_gpu_gib <= GPU_MEM_GIB
+    active_sequences = replicas * ACTIVE_SEQUENCES if fits else 0
+
+    return (
+        f'{plan["name"]}: GPUs/replica={tp}, replicas={replicas}, '
+        f'weights={weights_gib:.2f} GiB, KV={kv_gib:.2f} GiB, '
+        f'total/GPU={total_per_gpu_gib:.2f} GiB, fits={fits}, '
+        f'active_seq={active_sequences}'
     )
-    aggregate_capacity = plan["replicas"] * WORKLOAD["active_seq"] if fits else 0
-    return {
-        "gpus_per_replica": gpus_per_replica,
-        "replicas": plan["replicas"],
-        "weights_gib": round(weights, 2),
-        "kv_gib": round(kv, 2),
-        "total_gib": round(total, 2),
-        "gpu_feasible": gpu_feasible,
-        "fits": fits,
-        "tp_collective_payload_mib_per_decode_per_rank": round(tp_collective_payload_mib_per_decode_per_rank, 3),
-        "pp_activation_payload_mib_per_decode": round(pp_activation_payload_mib_per_decode, 3),
-        "aggregate_active_seq": aggregate_capacity,
-    }
 
 
-report = {plan["name"]: estimate(plan) for plan in PLANS}
-for name, row in report.items():
-    print(name, row)
-
-feasible_names = [name for name, row in report.items() if row["fits"]]
-capacity_choice = (
-    max(feasible_names, key=lambda name: report[name]["aggregate_active_seq"])
-    if feasible_names
-    else None
-)
-print("capacity_choice=", capacity_choice)
-
-replica_load = [
-    {"id": "replica_0", "queued_tokens": 3200, "active_seq": 11},
-    {"id": "replica_1", "queued_tokens": 900, "active_seq": 8},
-]
-new_request = {"prompt": 1200, "max_new": 256}
-eligible_replicas = []
-for replica in replica_load:
-    available_slots = WORKLOAD["active_seq"] - replica["active_seq"]
-    if available_slots <= 0:
-        continue
-    request_cost = 0.5 * new_request["prompt"] + new_request["max_new"]
-    replica["score"] = (
-        replica["queued_tokens"]
-        + 32 * replica["active_seq"]
-        + request_cost / available_slots
-    )
-    eligible_replicas.append(replica)
-route_to = (
-    min(eligible_replicas, key=lambda x: x["score"])["id"]
-    if eligible_replicas
-    else None
-)
-print("route_to=", route_to)
+for plan in PLANS:
+    print(estimate(plan))
 ```
 
-**手算预期输出（未执行）：**
+手算时先看单条请求的 KV：两份 K/V、80 层、4,096 个 token、8 个 KV head、每个 head 128 个值、每个值 2 bytes，合计是 1.25 GiB。24 条这样的请求需要 30 GiB KV。70B 权重按 2 bytes/参数计算约为 130.39 GiB。
 
-```text
-single_gpu {'gpus_per_replica': 1, 'replicas': 8, 'weights_gib': 130.39, 'kv_gib': 30.0, 'total_gib': 168.39, 'gpu_feasible': True, 'fits': False, 'tp_collective_payload_mib_per_decode_per_rank': 0.0, 'pp_activation_payload_mib_per_decode': 0.0, 'aggregate_active_seq': 0}
-tp4_two_replicas {'gpus_per_replica': 4, 'replicas': 2, 'weights_gib': 32.6, 'kv_gib': 7.5, 'total_gib': 48.1, 'gpu_feasible': True, 'fits': True, 'tp_collective_payload_mib_per_decode_per_rank': 60.0, 'pp_activation_payload_mib_per_decode': 0.0, 'aggregate_active_seq': 48}
-tp8_one_replica {'gpus_per_replica': 8, 'replicas': 1, 'weights_gib': 16.3, 'kv_gib': 3.75, 'total_gib': 28.05, 'gpu_feasible': True, 'fits': True, 'tp_collective_payload_mib_per_decode_per_rank': 60.0, 'pp_activation_payload_mib_per_decode': 0.0, 'aggregate_active_seq': 24}
-tp4_pp2_one_replica {'gpus_per_replica': 8, 'replicas': 1, 'weights_gib': 16.3, 'kv_gib': 3.75, 'total_gib': 28.05, 'gpu_feasible': True, 'fits': True, 'tp_collective_payload_mib_per_decode_per_rank': 60.0, 'pp_activation_payload_mib_per_decode': 0.375, 'aggregate_active_seq': 24}
-capacity_choice= tp4_two_replicas
-route_to= replica_1
-```
+| 方案 | 每副本 GPU | 副本数 | 每卡权重 | 每卡 KV | 加 8 GiB 预留后的每卡总量 | 80 GiB 门槛 | 活动序列 toy 容量 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 单卡副本 × 8 | 1 | 8 | 130.39 GiB | 30.00 GiB | 168.39 GiB | 不通过 | 0 |
+| TP4 × 2 副本 | 4 | 2 | 32.60 GiB | 7.50 GiB | 48.10 GiB | 通过 | 48 |
+| TP8 × 1 副本 | 8 | 1 | 16.30 GiB | 3.75 GiB | 28.05 GiB | 通过 | 24 |
 
-这段 demo 的结论是：
+单卡方案的副本数最多，但一份 70B 权重就超过单卡容量，增加副本无法解决。TP4 方案在每组四卡上放得下模型，因此能在这台机器上运行两组；按每副本 24 条活动请求计算，toy 容量为 48 条。TP8 也能放下，但只有一个副本，toy 容量为 24 条。这个比较只看容量，不说明哪种方案延迟更低或吞吐更高；两个 TP4 副本还提供了两个独立队列，而一个 TP8 副本只有一个服务组。
 
-1. 单卡方案虽然副本最多，但 70B FP16 权重和 KV Cache 放不下；gpu_feasible 只表示 GPU 数量够用，fits 还要经过显存账本。
-2. `tp4_two_replicas` 每个副本 4 卡，可在 8 卡机器上放两个副本，toy 容量高于单个 8 卡副本。
-3. TP4/TP8 的 `tp_collective_payload_mib_per_decode_per_rank=60.0` 按 80 层、每层两次 hidden-size collective、24 个活动序列计算：单个 collective 的输入 payload 为 $24\times 8192\times 2$ bytes，再乘 $2\times 80$。这是每 rank 参与 collective 的逻辑输入量，不是链路实际收发字节；后者取决于 TP group 大小、NCCL 算法、拓扑与 overlap。`pp_activation_payload_mib_per_decode=0.375` 是一次 decode iteration 中所有 pipeline stage 边界的逻辑 activation payload 总和；PP2 只有一个边界，因此对应 24 个 hidden vector。
-4. `aggregate_active_seq` 只是把每副本假定能容纳的 24 条活动 sequence 乘以可行副本数，所以两个 TP4 副本得到 48；它不是 requests/s、output tokens/s 或 goodput。`capacity_choice` 仅按这个玩具容量上限选择，不表示实测性能最优。
-5. `route_to` 不按 round-robin，而是先排除 active sequence 已达上限的副本，再按 queued tokens、active sequence、可用槽位和新请求成本排序。以新请求 `prompt` 为 1200、`max_new` 为 256 个 token 为例，`request_cost` 为 $0.5\times1200+256=856$；replica 0 有 3200 queued tokens、11 个 active sequence，余量槽 13，分数约为 $3200+32\times11+856/13\approx3617.85$。replica 1 对应 $900+32\times8+856/16=1209.5$，因此选 replica 1。0.5、32 是人为设定的权重。
-
-这段路由只把 active sequence 上限作为硬过滤；KV watermark、租户配额、健康状态和 prefix locality 还未进入代码。实际服务应先按这些硬门槛筛出可接收请求的副本，再用同一 workload trace 校准软分数，否则较低的队列分数也可能把请求送到没有可用 KV 或不允许该租户访问的副本。
-
-例如单卡行可从输入手算：$70$B FP16 权重约 $130.39\ \mathrm{GiB}$，加 $24\times1.25=30\ \mathrm{GiB}$ 的 KV 与 $8\ \mathrm{GiB}$ reserve，简化总量为 $168.39\ \mathrm{GiB}$，再与 $80\ \mathrm{GiB}$ 卡容量比较。先沿输入和中间量核对总账，能分清模型状态超限与 GPU 数量不足，不必从输出标记倒推原因。
-
-通信字段同样只做 logical payload 账本。每个 decode step 的单次 TP collective 本地输入为 $24\times8{,}192\times2=393{,}216$ bytes，即 $0.375\ \mathrm{MiB}$；乘以每层两次、$80$ 层得到每 rank $60\ \mathrm{MiB}$。$\mathrm{PP}=2$ 时每条 stage 边界传 $24$ 个 hidden vector，所以 $(\mathrm{PP}-1)\times24\times8{,}192\times2=393{,}216\ \mathrm{bytes}$，即 $0.375\ \mathrm{MiB}$。实际链路发送/接收量要结合 group size、算法、链路拓扑、协议和 overlap profile；代码没有 latency 预测器，也没有从这两个数推出延迟。
-
-因此读输出时分三步：先看 `gpu_feasible` 是否满足设备数量，再看 `fits` 是否同时满足数量和简化显存账，最后看 `aggregate_active_seq` 所依据的容量假设是否符合目标请求长度。需要用生产请求分布做 KV 长度分位数、workspace 峰值和 prefix-cache 命中重算；若把 `active_seq` 改成统一最大长度，得到的是保守边界，不是平均容量。此 demo 只使用 Python 标准库；要复用到实际部署，仍需把 shape/layout、非均匀分片和目标 GPU 的内存/通信实测补进账本。
-
-可以用两个输入变化检查账本的方向是否合理：保持 $4{,}096$-token 上下文，把每副本活动序列从 $24$ 提到 $32$，KV 总量按比例从 $30$ 增至 $40\ \mathrm{GiB}$，TP4 每卡 KV 从 $7.5$ 增至 $10\ \mathrm{GiB}$，简化总账从 $48.1$ 增至 $50.6\ \mathrm{GiB}$；保持 $24$ 条 sequence，把上下文从 $4{,}096$ 提到 $8{,}192$，KV 也翻倍到 $60\ \mathrm{GiB}$，TP4 每卡总账增至 $55.6\ \mathrm{GiB}$。权重不随这两个请求状态变量变化。若静态阅读代码时看到容量结果没有随活动序列或上下文改变，就应先检查计算路径，而不是把该输出当作可用的服务容量。
-
-路由分数的输入也有明显边界：`max_new` 是请求上限，常常大于实际输出长度；短答任务会因此被过度估计，开放式生成可能被低估。可按任务类型使用输出长度分位数而非单一均值，或者在副本运行期间用已生成 token 数更新剩余成本估计。无论选哪种策略，输入输出分布漂移后都要重算队列权重，不能把本例的 0.5 与 32 固化成通用参数。
+**如何把账本用于选型：**先用目标请求的输入长度和并发分布重算 KV，不要把所有线上请求都当成 4K；然后用目标 runtime 在每个 rank 上测实际显存峰值，确认未切分的 embedding、输出层、workspace、通信 buffer、CUDA graph 和碎片余量；最后再压同一组流量，比较 TTFT、TPOT、P99、goodput 与故障后的剩余容量。若这些条件没有测过，表里的“通过”只表示这份简化容量账本通过，不能作为上线结论。
 
 ## 14. 一个 8 卡集群的并行部署决策
 
@@ -978,8 +884,8 @@ MoE 模型还要加一笔 expert 账。若每个 token 激活 top-k 个 expert�
 4. [NVIDIA NCCL Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)：访问于 2026-11-26，核对 collective 操作和调用语义；官方接口说明不推出目标链路的有效带宽与尾延迟。
 5. [NVIDIA TensorRT-LLM](https://nvidia.github.io/TensorRT-LLM/)：官方项目入口，访问于 2026-11-02；用于定位其并行、量化和 serving 文档，支持矩阵随 release 变化。
 6. [DeepSpeed Inference Tutorial](https://www.deepspeed.ai/tutorials/inference-tutorial/)：官方教程，访问于 2026-11-02；示例支持 tensor parallel 和 kernel 优化路径的入口定位，不等于目标 workload 的 P99。
-7. [vLLM Parallelism and Scaling](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/)：当前 stable 文档，访问于 2026-11-26；用于核对单卡、单机 TP、多机 TP+PP、KV 容量日志和跨节点通信建议。文档随 release 更新，性能仍需目标 workload 实测。
-8. [SGLang PD Disaggregation](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/pd_disaggregation.mdx)：官方动态文档，访问于 2026-11-26；用于核对 Mooncake/NIXL transfer engine、DP attention phase imbalance 和配置边界，具体迁移语义仍需结合目标版本。
+7. [vLLM Parallelism and Scaling](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/)：当前 stable 文档，访问于 2026-12-09；用于核对单卡、单机 TP、多机 TP+PP、KV 容量日志和跨节点通信建议。文档随 release 更新，性能仍需目标 workload 实测。
+8. [SGLang PD Disaggregation](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/pd_disaggregation.mdx)：官方动态文档，访问于 2026-12-09；用于核对 Mooncake/NIXL transfer engine、DP attention phase imbalance 和 Decode KV allocation policy。文档所述 `prefill_complete` 配置有特定运行条件，效果和 API 语义仍需结合目标版本实测。
 9. [PyTorch Distributed](https://docs.pytorch.org/docs/stable/distributed.html)：官方动态文档，访问于 2026-11-02；核对 process group、collective 和分布式通信基础接口。
 10. [DistServe: Disaggregating Prefill and Decoding for Goodput-optimized LLM Serving v3](https://arxiv.org/abs/2401.09670v3)：P/D 资源与并行规划分离、网络感知放置和 SLO goodput 的论文结果；倍率绑定论文 workload 与 attainment 目标。
 11. [Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving v3](https://arxiv.org/abs/2407.00079v3)：P/D pools、RDMA KV transfer、CPU/DRAM/SSD cache、cache-aware scheduling 与 early rejection 的联合方案；数字绑定其 dummy Llama2-70B 架构与 A800/RDMA 设置。
@@ -987,7 +893,7 @@ MoE 模型还要加一笔 expert 账。若每个 token 激活 top-k 个 expert�
 13. [SmartGen: Seamless Disaggregated LLM Inference with Selective KV Cache Transfer v1](https://arxiv.org/abs/2607.28150v1)：选择性 KV 传输的 proactive/on-demand/speculative 三条路径；4.3× 指其 L20/25-Gbps 场景的 TTST，不是全服务吞吐。
 14. [SpectrumKV: Per-Token Mixed-Precision KV Cache Transfer v1](https://arxiv.org/abs/2606.08635v1)：按 token 重要性选择 FP16/INT8/INT4 网络表示并做模型探测；PPL 数值绑定三种 7B—9B 模型、seq=2048 与 50% normalized KV budget。
 15. [vLLM Expert Parallel Deployment](https://docs.vllm.ai/en/stable/serving/expert_parallel_deployment/)：当前 stable 文档，访问于 2026-11-26；用于核对 EP rank/layout、backend 适用方向、混合 workload 边界、EPLB 与冗余 expert 内存开销。
-16. [vLLM Disaggregated Prefilling](https://docs.vllm.ai/en/stable/features/disagg_prefill/) 与 [DeepEP](https://github.com/deepseek-ai/DeepEP)：官方动态文档和项目仓库，访问于 2026-11-26；vLLM 文档将 P/D 解耦标为 experimental，明确其吞吐边界，并列出支持 fully async send/recv 的 NixlConnector；具体异步效果、预留时序和版本兼容需在目标部署核验。DeepEP 项目页用于定位 EP 通信 kernel。
+16. [vLLM Disaggregated Prefilling](https://docs.vllm.ai/en/stable/features/disagg_prefill/) 与 [DeepEP](https://github.com/deepseek-ai/DeepEP)：官方动态文档和项目仓库，vLLM 页面访问于 2026-12-09；vLLM 文档将 P/D 解耦标为 experimental，明确其吞吐边界，并列出支持 fully async send/recv 的 NixlConnector；具体异步效果、预留时序和版本兼容需在目标部署核验。DeepEP 项目页用于定位 EP 通信 kernel。
 17. [Scalable AI: Parallelism Strategies, Lecture 4](https://scalable-ai.eecs.berkeley.edu/S2026/assets/lecture4.pdf)：Berkeley EECS Spring 2026 课程讲义，访问于 2026-11-25；用作 TP 矩阵切分、collective 和 MoE all-to-all 的教学解释参考，不作为 serving runtime 性能或实现保证。
 
 论文回答“方法为什么这样设计”，官方文档回答“当前组件公开支持什么”，源码和 runtime trace 才能回答“目标版本实际走了哪条路径”。尤其是跨节点 TP、EP all-to-all、KV state 迁移和故障恢复，不能用单机 benchmark 或进程启动成功替代实测。

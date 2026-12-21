@@ -1,1231 +1,502 @@
 # 第 40 章 多级 KV Cache：GPU、CPU 和远端缓存
 
-前面几章已经把 KV Cache 从单个请求里的中间状态，逐步讲成了 serving 系统里的核心资源。
+前两章讨论了 KV Cache 怎样在 Prefill 和 Decode 之间交接，以及长输入怎样分段处理。本章把问题再往外扩一层：一个 KV block 现在不在 GPU 上时，系统要不要把它搬回来？放在 CPU、SSD 或远端之后，命中还算不算便宜？什么时候直接重新计算更合适？
 
-第 38 章讲了 KV Cache 迁移、共享和路由。第 39 章讲了长 prompt prefill 如何通过 chunked prefill 分块执行。本章继续往后走：如果 KV Cache 太大，或者希望跨 worker、跨节点复用，系统应该怎么管理它？
+先看一个实际请求：用户已经上传一份长文档，接下来会围绕它连续提问。第一次请求需要对文档做 Prefill；后续问题可能复用文档前缀。如果文档的 KV 一直留在 GPU，复用很快，但并发请求一多，显存就不够；如果把它挪走，复用前要先取回来，等待和搬运也有成本。
 
-答案通常不是“全部放 GPU 显存”。
+多级 KV Cache 处理的就是这组取舍：
 
-真实系统会把 KV Cache 做成多级缓存：
-
-```text
-GPU KV Cache
-  -> CPU KV Cache
-  -> local SSD / NVMe KV Cache
-  -> remote KV Cache service
-  -> recompute
-```
-
-一句话概括：
-
-> 多级 KV Cache 是把 KV 从单 worker 的 GPU 显存对象，升级成跨内存层级、跨节点、可迁移、可淘汰、可预取的系统级缓存资源。
+> 活跃请求需要低延迟访问；不活跃但可能复用的 KV 可以放在容量更大的层级；缓存找不到或取回太慢时，也可以重新计算。
 
 ## 40.0 本讲范围与资料
 
-本章参考 LMCache 文档对 KV cache 复用、offload、CPU / local storage / remote storage connector 和 vLLM connector 的公开口径；参考 SGLang HiCache 文档对 L1 GPU KV cache、L2 host cache、L3 distributed storage、cache controller、eviction 和 writing policy 的说明；参考 Mooncake 论文对 KVCache-centric disaggregated architecture、KV cache 管理和远端 KV 传输瓶颈的系统动机说明；并参考 vLLM prefix caching / PagedAttention 资料对 full block、block hash、block table、reference count 和 KV block metadata 的稳定抽象。
+本章沿着一条 KV 状态路径讲解：GPU 上创建和使用，闲置时迁到较慢层级，收到后续请求时查找、搬回或重算，最后根据容量和引用情况淘汰。重点是读者能判断每一步为什么发生、会影响哪段延迟，以及需要监控什么。
+
+通用的分页 KV 管理背景参考 [PagedAttention 论文](https://arxiv.org/abs/2309.06180)。当前框架行为参考 [vLLM v0.34.0 KV Offloading 文档](https://docs.vllm.ai/en/v0.34.0/features/kv_offloading_usage/)、[vLLM Prefix Cache 文档](https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/) 和 [SGLang HiCache 文档](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/hicache.mdx)。跨进程和多层缓存的例子参考 [LMCache 架构文档](https://docs.lmcache.ai/v0.3.7/developer_guide/architecture.html)。这些系统的层级名称、写入策略和连接方式不完全一样。
+
+正确性与安全参考 [vLLM 安全文档](https://github.com/vllm-project/vllm/blob/main/docs/usage/security.md)；KV 量化对内存与延迟的影响参考 [Hugging Face Transformers KV Cache 文档](https://huggingface.co/docs/transformers/main/kv_cache)。滚动文档和 GitHub 主分支会继续变化，本章不把某个版本的参数名或默认值当成通用接口。配置时应查目标部署版本。
 
 ## 40.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章，你应该能做到：
 
-1. 为什么只靠 GPU KV Cache 不够。
-2. GPU、CPU、SSD、远端 KV Cache 分别适合存什么。
-3. KV offload、swap、remote KV store 和 recompute 的区别。
-4. 多级 KV Cache 的 promote、demote、prefetch 和 eviction 策略。
-5. 多级 KV Cache 如何影响 TTFT、TPOT、吞吐和显存利用率。
-6. 多级 KV Cache 和 prefix cache、PD 分离、chunked prefill 的关系。
-7. 实现多级 KV Cache 时需要哪些 metadata。
-8. 面试中如何设计一个多级 KV Cache 系统。
+1. 估算一个请求的 KV Cache 大约会占多少空间，并说清估算假设。
+2. 解释 GPU、CPU、SSD、远端缓存分别适合承担什么工作。
+3. 区分 offload、swap、remote cache 和 recompute。
+4. 沿着一次命中说明查找、搬运、就绪、引用和淘汰过程。
+5. 判断一次远端命中是否真的比重新 Prefill 更划算。
+6. 说明 prefix cache 命中为什么还要检查所在层级和块边界。
+7. 设计包含正确性、租户隔离、失败恢复和监控的缓存方案。
+8. 在面试中用请求路径讲清容量、延迟、带宽和重算之间的取舍。
 
 ## 40.2 为什么只靠 GPU KV Cache 不够
 
-KV Cache 的特点是：
+GPU 显存既要放模型权重，也要给活跃请求保留 KV Cache。KV Cache 会随请求中的 token 增长；并发请求越多、上下文越长，缓存占用越大。PagedAttention 论文也将每请求 KV 的大容量和动态增长列为 serving 系统需要处理的问题。[PagedAttention 论文](https://arxiv.org/abs/2309.06180)。
 
-1. 体积大。
-2. 增长快。
-3. 与序列长度线性相关。
-4. decode 每步都要访问历史 KV。
-5. 活跃请求必须低延迟访问。
-6. 非活跃 prefix 又可能有复用价值。
+用一个简化配置算一次，感受容量级别：
 
-以一个大模型为例，单 token 的 KV 可能是几十 KB 到几百 KB。prompt 长度一旦达到几万 tokens，单个请求的 KV Cache 就可能达到 GB 级。
+- 32 层；
+- 每层 8 个 KV heads；
+- 每个 head 有 128 个元素；
+- K 和 V 都用 BF16，每个元素 2 bytes。
 
-如果所有 KV 都常驻 GPU，会遇到几个问题：
+每个 token 需要保存所有层的 K 和 V。按这个假设，一条序列每个 token 大约占 128 KiB；32,768 个 token 大约是 4 GiB。这里先不算 block padding、元数据、对齐、量化比例信息和 allocator 开销。实际模型还可能用不同的 KV heads、滑动窗口、混合注意力或压缩状态，因此要用模型真实配置核算。
 
-1. GPU 显存被 KV 占满，batch size 上不去。
-2. 长上下文请求挤压短请求。
-3. prefix cache 命中后也未必有足够显存保留所有 prefix。
-4. PD 分离中，prefill 生成的 KV 不一定马上被 decode 使用。
-5. 多轮对话或 agent 任务中，请求可能短时间 idle，但之后又继续。
-6. 跨 worker 复用 prefix 时，KV 不能只存在本地 GPU。
-
-所以系统需要回答一个问题：
-
-```text
-哪些 KV 必须在 GPU？
-哪些 KV 可以暂时放 CPU？
-哪些 KV 值得放到远端供其他 worker 复用？
-哪些 KV 干脆丢掉，后面需要时重算？
-```
-
-这就是多级 KV Cache 的核心。
+这个例子说明，长上下文里单条请求就可能占用数 GiB 的 KV。若显存中只保留最热的一小部分缓存，系统就需要决定其他状态该搬到哪、何时搬、或者是否值得重算。
 
 ## 40.3 KV Cache 的访问冷热
 
-不是所有 KV 都一样重要。
+在常规 full-attention Decode 中，当前 token 的注意力需要访问模型要求保留的历史状态。因此活跃请求的 KV 通常需要放在 attention kernel 能及时读取的位置。使用滑动窗口、混合注意力或其他状态压缩方式的模型，访问范围可能不同，要按模型结构判断。
 
-对一个正在 decode 的请求来说，历史 KV 每一步都要参与 attention。
+其他 KV 的冷热程度不同：
 
-例如：
+- 活跃请求正在使用的 KV，属于当前工作集。
+- 等待 Decode 接管或即将恢复的 session KV，可能很快要用。
+- 多次请求共享的文档或 system prompt 前缀，可能有较高复用价值。
+- 很久没有命中的会话 KV，复用概率可能较低。
+- 已被淘汰的 KV，可以选择稍后重新计算。
 
-```text
-step t:
-  query = current token hidden state
-  keys/values = all previous tokens' KV
-```
-
-这部分 KV 是热数据，必须尽量放在 GPU。
-
-但还有很多 KV 并不总是热的：
-
-1. 刚 prefill 完但还没被 decode 接管的 KV。
-2. 多轮对话中暂时 idle 的 session KV。
-3. prefix cache 中命中率高但当前没有请求使用的公共前缀。
-4. RAG 模板、system prompt、工具描述这类重复 prefix。
-5. 长请求中未来可能被恢复的 KV。
-6. 被 preempt 的请求 KV。
-
-这些 KV 不一定要一直占用 GPU。
-
-多级缓存的基本思想是：
-
-```text
-hot KV    -> GPU
-warm KV   -> CPU
-cold KV   -> SSD / remote store
-too cold  -> evict and recompute later
-```
+“热”不是永久属性。同一段 KV 可能先处于活跃状态，随后闲置，再因新请求命中而重新变热。因此层级管理需要结合当前请求、预期复用和搬运成本，而不是给一个 block 永久贴上热或冷标签。
 
 ## 40.4 四个层级的基本画像
 
-可以先用一张表建立直觉。
+| 层级 | 通常的容量与访问特点 | 常见用途 | 需要核对的成本 |
+|---|---|---|---|
+| GPU HBM | 容量较紧，适合 attention kernel 直接使用 | 活跃请求、正在 Prefill 的 KV、近期高频前缀 | 显存预算、并发占用、块碎片 |
+| CPU DRAM | 容量通常大于单卡 HBM，GPU 访问需要经过主机链路或专用路径 | 暂停会话、被换出的 KV、GPU 缓存的后备层 | 传输带宽、NUMA、pinned memory、主机内存竞争 |
+| 本地 SSD/NVMe | 容量较大，访问受 I/O 大小和队列影响 | 较冷的可复用前缀、可恢复的长会话 | I/O 队列、读放大、格式转换、预取时间 |
+| 远端存储或 KV 服务 | 可跨进程或节点共享，访问受网络和服务端负载影响 | 跨 worker 复用、持久层、特定 PD 交接路径 | 网络排队、服务端容量、访问控制、跨版本格式 |
 
-| 层级 | 延迟 | 容量 | 带宽 | 典型用途 |
-| --- | --- | --- | --- | --- |
-| GPU HBM | 最低 | 最小 | 最高 | 活跃 decode、当前 prefill |
-| CPU DRAM | 中等 | 较大 | 受 PCIe/NVLink 限制 | idle session、暂存 prefix、swap |
-| Local SSD/NVMe | 高 | 更大 | 受本地 IO 限制 | 低频长 prefix、冷 KV |
-| Remote KV Store | 取决于网络 | 可扩展 | 受网络和服务端限制 | 跨 worker 共享、PD 分离、全局 prefix cache |
+这是一张常见的工程画像，不是所有设备和后端都严格遵循同一个延迟顺序。例如，远端高速内存网络可能比繁忙的本地存储更快；是否更快要以实际拓扑和队列数据为准。
 
-这张表背后的核心取舍是：
-
-```text
-越靠近 GPU，访问越快，但容量越贵。
-越远离 GPU，容量越大，但访问越慢，系统复杂度越高。
-```
-
-多级 KV Cache 不是越多层越好。每加一层，都要付出 metadata、调度、故障恢复和性能抖动的代价。
+层级越多，容量选择越多，但也增加 metadata、状态协调、失败恢复和观测成本。只要 GPU 和 CPU 已经能满足复用目标，就没有必要为了“层级齐全”再加 SSD 或远端层。
 
 ## 40.5 GPU KV Cache
 
-GPU KV Cache 是最核心的一层。
+GPU 层服务于当前执行。最重要的任务是让活跃请求的 attention 能按预期读取 KV，并为正在进行的 Prefill 和 Decode 留出所需空间。
 
-它存放：
+GPU 上也可能保留刚处理完的前缀，以便短时间内再次命中。是否值得保留，要和活跃请求的容量需求比较。如果缓存历史前缀导致正在 Decode 的请求无法继续，或触发频繁抢占，命中率上升也可能让服务变差。
 
-1. 正在 decode 的请求 KV。
-2. 本轮 prefill 正在写入的 KV。
-3. 马上要被 decode 使用的 prefix KV。
-4. 高复用、高命中、低延迟要求的 prefix blocks。
-
-GPU KV 的特点是：
-
-1. 访问延迟最低。
-2. attention kernel 可以直接读。
-3. 不需要 host-device 传输。
-4. 容量最紧张。
-5. 碎片和 block 管理最敏感。
-
-因此 GPU KV Cache 的管理目标通常是：
-
-```text
-优先保证活跃 decode 的连续推进，避免因为显存不足导致 TPOT 抖动。
-```
-
-如果为了缓存更多历史 prefix，把活跃 decode 的 KV 挤出去，通常得不偿失。
+调度器和 KV manager 应知道哪些 block 正被请求引用、哪些能被共享、哪些正在复制。被活跃请求或传输任务引用的 block 不能直接回收；回收前要先让相关工作完成或取消。
 
 ## 40.6 CPU KV Cache
 
-CPU KV Cache 是最常见的第二层。
+CPU DRAM 常用作 GPU 的较大后备层。系统可以把暂时不在 GPU 工作集中的 KV 保存下来，等请求恢复或前缀再次命中时，再按需搬回更快层级。
 
-它可以存放：
+搬运需要消耗主机链路带宽、内存带宽和调度资源。某些 connector 使用异步 DMA 或 pinned host memory，能够让一部分搬运与计算重叠；异步并不意味着没有等待，也不会消除链路拥塞。[vLLM v0.34.0 offloading 文档](https://docs.vllm.ai/en/v0.34.0/features/kv_offloading_usage/) 描述了 CPU 主层和可选次级层的实现方式，并说明部分路径会异步传输。
 
-1. 被 preempt 请求的 KV。
-2. 暂时 idle 的 session KV。
-3. 短期内可能恢复的多轮对话 KV。
-4. 不适合常驻 GPU 但重算成本较高的长 prefix。
-5. PD 分离中等待 transfer 或等待 decode 接管的 KV。
-
-CPU KV Cache 的优势是容量大，成本低。
-
-它的问题是传输。
-
-```text
-GPU <-> CPU
-  via PCIe or NVLink
-```
-
-如果 decode 每一步都要从 CPU 拉历史 KV，性能会非常差。因为 decode 是高频小步执行，TPOT 对延迟非常敏感。
-
-所以 CPU KV 更适合做：
-
-1. 请求暂停期间的保存层。
-2. 恢复前的一次性 promote 来源。
-3. 显存压力下的 swap 目标。
-4. GPU prefix cache 的后备层。
-
-它不适合作为每个 decode step 的在线 KV 读取路径。
+典型使用方式是请求暂停或等待恢复时保存 KV，等它重新进入执行队列时再搬回。若每个 Decode step 都要临时从 CPU 读取大量历史 KV，链路传输就可能落入高频生成路径，影响 token 间隔。是否支持这种访问方式、影响多大，仍取决于具体引擎和硬件；设计时应优先把所需数据准备到 kernel 支持的访问层级。
 
 ## 40.7 Local SSD / NVMe KV Cache
 
-SSD 或 NVMe 层更冷。
+本地 SSD/NVMe 可以容纳比 DRAM 更多的冷数据，也可能用于跨请求或进程重启后的缓存恢复。它常适合较冷、能够提前准备、复用后能省下较多 Prefill 的 KV。
 
-它适合：
+读取磁盘数据不一定发生在 Decode 中途。系统可以在请求排队时开始读取，在 GPU 仍处理其他工作时预取；也可以等请求被调度后再取。前一种路径需要准确估计队列等待并限制预取量，后一种可能把 I/O 延迟加到首 token 前。
 
-1. 很长但低频复用的 prefix。
-2. 大量 session 的冷状态。
-3. 离线预热生成的公共 prompt KV。
-4. 成本敏感场景下的长上下文缓存。
-
-但 SSD 的问题也明显：
-
-1. 延迟比 CPU 高得多。
-2. IO 调度会带来 tail latency。
-3. KV block 数量多时，小 IO 放大严重。
-4. 序列化、压缩、校验和 metadata 管理复杂。
-5. 随机读可能拖垮恢复路径。
-
-因此 SSD KV Cache 更适合“恢复前批量加载”，而不是 decode 过程中频繁访问。
-
-例如：
-
-```text
-request resumes
-  -> load KV blocks from SSD to CPU
-  -> promote needed blocks to GPU
-  -> enter decode
-```
-
-而不是：
-
-```text
-each decode step
-  -> read old KV from SSD
-```
-
-后者通常不可接受。
+块太小会增加索引和 I/O 调度次数，块太大则可能多读无用内容或让单次请求占用更多缓冲区。实际配置需用真实 KV block/chunk 大小、读取并发和队列分布测定。SSD 命中只说明数据可能存在，不能单独证明恢复会更快。
 
 ## 40.8 Remote KV Cache
 
-Remote KV Cache 是跨节点的 KV 存储或缓存服务。
+远端 KV Cache 可以由共享存储、独立 KV 服务、远端内存池或其他连接器实现。它的价值通常是跨 worker 复用、持久保存，或支持某种 Prefill/Decode 交接；远端命中不代表数据已经在当前 Decode GPU 上。
 
-它可能以几种形态出现：
+典型路径会包含：查询索引、定位对象或 block、等待网络、接收数据、验证格式、分配本地空间，再发布可读状态。每一步都可能排队或失败。LMCache 文档展示了 GPU、CPU、磁盘及远端后端的分层；vLLM offloading 文档也将 CPU 主层和次级层分开配置。这些是各自系统的实现方式，不是一个统一的远端 KV 接口。[LMCache 架构](https://docs.lmcache.ai/v0.3.7/developer_guide/architecture.html)；[vLLM offloading](https://docs.vllm.ai/en/v0.34.0/features/kv_offloading_usage/)。
 
-1. 独立 KV cache service。
-2. 分布式内存缓存。
-3. 对象存储或本地盘加索引服务。
-4. prefill worker 暴露的 KV serving 接口。
-5. decode worker 之间的 peer-to-peer KV sharing。
-
-Remote KV Cache 的价值在于：
-
-1. 跨 worker 复用 prefix。
-2. 支持 PD 分离中的 KV 交接。
-3. 避免每个 worker 重复 prefill 相同 system prompt。
-4. 提升全局缓存容量。
-5. 支持 session 迁移和故障恢复。
-
-但它引入了网络瓶颈。
-
-远端 KV 读取路径大致是：
-
-```text
-decode worker
-  -> query metadata
-  -> locate remote KV blocks
-  -> fetch over network
-  -> place into local GPU/CPU blocks
-  -> update local block table
-```
-
-这比本地 GPU 命中复杂得多。
-
-如果远端拉取发生在用户等待首 token 的关键路径上，TTFT 可能明显变差。如果发生在 decode 中间，TPOT 会抖动。
+若远端拉取在用户等待首 token 时发生，读延迟、网络队列和本地恢复时间都会影响 TTFT。若系统在生成过程中才发现缺块并发起远端读取，token 间隔可能抖动。远端缓存适不适合当前请求，应该和传输前后要做的计算一起评估。
 
 ## 40.9 Recompute 也是一个层级
 
-很多人讲多级缓存时只讲 GPU、CPU、SSD、remote store，但在推理系统里，recompute 也应该被看成最后一层。
+Recompute（重新计算）没有保存 KV，因此它不是存储层；它是缓存未命中或缓存取回不划算时的一条回退路径。
 
-如果一个 KV block 被淘汰了，系统并不一定彻底失败。
+例如，系统只有原始 prompt 和必要请求状态，没有可用 KV。这时可以重新 Prefill，重新得到 KV。这样省掉了缓存占用和数据搬运，但会消耗 GPU 计算，并可能增加排队时间和 TTFT。
 
-只要还保留原始 tokens、position、模型版本和必要上下文，就可以重新 prefill 得到 KV。
+所以一次缓存决策至少有三种候选：
 
-所以层级可以写成：
+1. 直接使用 GPU 上已有的 KV。
+2. 从 CPU、SSD 或远端取回，再恢复到运行时需要的位置。
+3. 丢弃缓存路径，重新计算所需输入。
 
-```text
-GPU -> CPU -> SSD -> Remote -> Recompute
-```
-
-Recompute 的优势是：
-
-1. 不占缓存容量。
-2. 不需要存储旧 KV。
-3. 避免跨节点传输大对象。
-
-Recompute 的代价是：
-
-1. 消耗 GPU compute。
-2. 增加 TTFT 或恢复延迟。
-3. 可能打断当前 decode batch。
-4. 对长 prompt 很贵。
-
-因此 eviction 策略本质上是在比较：
-
-```text
-保留 KV 的存储成本
-vs
-未来命中时传输 KV 的成本
-vs
-未来 miss 时重新计算的成本
-```
+哪种更快不由“缓存层级更多”决定，要比较当前的排队、带宽、可用容量和 Prefill 负载。
 
 ## 40.10 Offload、Swap、Remote Cache 的区别
 
-这几个词经常混用，但面试时最好区分清楚。
+| 名称 | 这章里的意思 | 常见作用 | 需要注意 |
+|---|---|---|---|
+| Offload | 把部分 KV 从 GPU 搬到主机或其他后备层 | 腾出 HBM，保留之后可能复用的数据 | 不同框架对 offloading connector 的范围定义不同 |
+| Swap | 为了让运行中的请求继续推进，暂时换出其部分运行状态，之后再换入 | 显存压力下保存被暂停或抢占请求的状态 | 具体是否包含调度暂停、恢复或重算，取决于引擎 |
+| Remote cache | 通过远端服务或节点读写 KV | 跨 worker 复用、较大容量或持久保存 | 命中后还要支付查找、传输、恢复和一致性成本 |
+| Recompute | 不保留或不取回 KV，重新处理输入 | 用计算换存储和传输 | 代价随模型、输入长度、队列和硬件变化 |
 
-| 概念 | 核心含义 | 典型方向 | 主要目的 |
-| --- | --- | --- | --- |
-| Offload | 把 GPU 上的数据卸到较慢层级 | GPU -> CPU/SSD | 降低 GPU 显存压力 |
-| Swap | 在显存不足时换出/换入运行状态 | GPU <-> CPU | 保护系统不 OOM |
-| Remote Cache | 把 KV 放到远端服务或节点 | local <-> remote | 跨 worker 复用或迁移 |
-| Recompute | 丢弃 KV，之后重算 | cache -> compute | 用算力换存储 |
-
-简单说：
-
-```text
-offload 关注放到哪里；
-swap 关注运行时换入换出；
-remote cache 关注跨节点共享；
-recompute 关注不存，后面重算。
-```
+这些词在不同框架的文档里可能覆盖不同功能。工程讨论时先问清楚：数据从哪来、搬到哪、是否会暂停请求、以后由谁恢复。这样比只说“支持 offload”更准确。
 
 ## 40.11 多级 KV Cache 的基本状态机
 
-一个 KV block 可以处于多个状态。
+用一条请求说明缓存状态如何变化：
 
-例如：
+~~~text
+Prefill 创建 KV
+    -> GPU 上可供请求使用
+    -> 请求完成或暂时不活跃
+    -> 按策略复制或迁移到 CPU / SSD / 远端
+    -> 后续请求查询到可复用前缀
+    -> 取回并验证 KV
+    -> 目标层级确认数据就绪
+    -> 更新运行时映射
+    -> attention 或后续 Prefill 使用
+~~~
 
-```text
-GPU_RESIDENT
-CPU_RESIDENT
-SSD_RESIDENT
-REMOTE_RESIDENT
-IN_TRANSFER
-EVICTED
-RECOMPUTE_REQUIRED
-```
+实现中可以把状态命名成不同的阶段，例如写入中、可读、传输中、已失效。名称不重要，重要的是每个状态要明确回答：
 
-更细一点，还需要区分：
+- 数据在哪个物理层级；
+- 哪个请求或缓存条目正在引用它；
+- 当前内容是否完整且通过校验；
+- 是否能被新请求读取；
+- 是否可以被淘汰或覆盖。
 
-1. 是否被活跃请求引用。
-2. 是否属于完整 block。
-3. 是否属于 partial block。
-4. 是否已经可被 prefix cache 命中。
-5. 是否正在被写入。
-6. 是否正在被 transfer。
-7. 是否已经校验完成。
-8. 是否可以被淘汰。
-
-一个典型状态流转是：
-
-```text
-prefill writes KV to GPU
-  -> request finishes or becomes idle
-  -> demote GPU KV to CPU
-  -> memory pressure increases
-  -> demote cold CPU KV to SSD or remote
-  -> request resumes
-  -> prefetch SSD/remote KV to CPU
-  -> promote CPU KV to GPU
-  -> decode continues
-```
-
-注意：状态机必须和 scheduler、block manager、prefix cache 一起工作。否则 scheduler 以为 KV 在 GPU，实际已经被换出，就会在 attention kernel 读错地址。
+Scheduler、KV manager、prefix cache 和 transfer connector 要对数据就绪状态保持一致。若索引已经公开一个 block，但数据尚未完整写入，后续请求可能读到半成品。
 
 ## 40.12 Promote 和 Demote
 
-Promote 是把 KV 从慢层级搬到快层级。
+**Promote** 是把 KV 从较慢层级准备到较快层级；例如从 CPU 或存储读取后，放入 GPU 可以直接使用的缓存。**Demote** 是把较快层级里的暂时不用数据保存到较大后备层，或根据策略复制后释放 GPU 空间。
 
-例如：
+搬运前先决定这是“复制”还是“迁移”。若 CPU 和 GPU 保留副本，metadata 要记录副本状态；若源数据在传输完成后释放，就要保证目标副本已完整、校验成功且请求映射已经更新。
 
-```text
-CPU -> GPU
-SSD -> CPU
-Remote -> CPU/GPU
-```
+在这些场景下会考虑 promote：请求即将恢复、前缀命中后要继续 Prefill、PD 目标侧准备接收请求。考虑 demote 的场景包括：请求进入等待状态、GPU 空间紧张，或一个可复用前缀短时间内不再被 GPU 请求使用。
 
-Demote 是把 KV 从快层级搬到慢层级。
-
-例如：
-
-```text
-GPU -> CPU
-CPU -> SSD
-GPU -> remote
-```
-
-Promote 通常发生在：
-
-1. 请求即将进入 decode。
-2. prefix cache 命中，需要将命中 blocks 放回 GPU。
-3. scheduler 预测某个 session 很快恢复。
-4. PD 分离中 decode worker 即将接管 prefill KV。
-
-Demote 通常发生在：
-
-1. 请求完成但 prefix 有复用价值。
-2. session 进入 idle。
-3. GPU block 不够。
-4. 系统希望保护活跃 decode。
-5. 某些长 prefix 短期内不会访问。
-
-Promote 和 demote 的难点不是拷贝本身，而是何时拷贝、拷贝多少、是否阻塞用户请求。
+真正困难的不是调用一次拷贝 API，而是确定时机、数量、优先级和可回收条件。若拷贝阻塞了请求关键路径，或 demote 的速度长期跟不上新 KV 产生速度，单纯增加层级不会解决容量问题。
 
 ## 40.13 Prefetch
 
-Prefetch 是提前把 KV 搬到更快层级。
+Prefetch 是在请求真正使用 KV 之前，先把可能会用到的数据读到更快层级。例子：请求已经排在队列前部，系统预期它马上运行，于是趁 GPU 处理其他请求时取回它的 KV。
 
-例如：
+判断是否预取，可以逐项问：
 
-```text
-request waiting in queue
-  -> scheduler predicts it will run soon
-  -> prefetch KV from CPU to GPU
-  -> when scheduled, decode can start immediately
-```
+- 请求是否快到调度位置？
+- 预计还能等待多久？
+- 需要搬多少数据？
+- 目标层级是否有空间？
+- 传输队列是否已经拥塞？
+- 预测失败后，是否能及时释放空间？
 
-Prefetch 的收益是降低关键路径延迟。
+预取过早或对低概率请求预取，会占用显存、主机内存和网络带宽；刚搬回来的 KV 还可能被更紧急的工作挤出。初版可以只对队列前部、预计复用价值较高且容量可控的请求做有限预取，并观察实际命中和浪费。
 
-Prefetch 的风险是抢占资源。
-
-如果预测错了，就会出现：
-
-1. GPU 显存被无用 KV 占用。
-2. PCIe 或网络带宽被无用 transfer 占用。
-3. 活跃请求受到干扰。
-4. 刚 prefetch 的 KV 又被淘汰。
-
-一个简单策略是只 prefetch 高置信度请求：
-
-```text
-if request is near head of queue
-   and needed_kv_bytes <= available_gpu_budget
-   and estimated_start_time < threshold:
-       prefetch_to_gpu(request.kv_blocks)
-```
-
-更复杂的系统会把 prefetch 当成调度问题：
-
-```text
-prefetch_priority
-  = resume_probability
-  * recompute_cost
-  / transfer_cost
-```
+Prefetch 也必须考虑多租户和取消：请求取消后，未完成的读取应该停止或被标记为不可发布，避免继续占用资源。
 
 ## 40.14 Eviction
 
-Eviction 是决定丢掉哪些 KV。
+Eviction 是缓存容量不足时选择哪些可回收数据。LRU 会偏向保留最近访问过的条目；有些系统也提供频率、成本或自定义策略。不同策略适合的请求分布不同，不能只凭“最近使用”判断未来价值。
 
-在普通缓存里，LRU 是常见策略。但 KV Cache 不能只看最近访问时间。
+一个可执行的选择顺序可以是：
 
-原因是：
+1. 排除仍被活跃请求、共享前缀或传输任务引用的数据。
+2. 排除尚未完成写入或校验的条目。
+3. 在可回收项里比较近期使用、复用次数、重新 Prefill 成本、读取成本和占用大小。
+4. 结合租户配额和数据保留要求执行淘汰。
+5. 记录淘汰原因，后续检查是不是把高价值数据反复淘汰。
 
-1. 不同 KV block 大小和重算成本不同。
-2. 长 prefix 的后续 block 依赖前面的 prefix 语义。
-3. 有些 prefix 虽然最近没用，但未来复用概率很高。
-4. 有些 KV 属于活跃 decode，不能淘汰。
-5. 有些 partial block 不适合单独缓存。
-6. 多租户场景要考虑配额和隔离。
-
-一个更合理的打分可以是：
-
-```text
-eviction_score
-  = reuse_probability
-  * recompute_cost
-  * latency_sensitivity
-  / memory_bytes
-```
-
-分数高表示更值得保留，分数低表示更适合淘汰。
-
-也可以反过来定义 victim score：
-
-```text
-victim_score
-  = memory_bytes
-  / (reuse_probability * recompute_cost + epsilon)
-```
-
-实际系统不会只靠一个公式，而是会加硬规则：
-
-1. 活跃 decode KV 不淘汰。
-2. 正在 transfer 的 KV 不淘汰。
-3. 被多个请求引用的 prefix block 优先保留。
-4. 超过租户配额的 KV 优先淘汰。
-5. 校验失败或版本不匹配的 KV 直接丢弃。
+具体算法由引擎配置和负载决定。vLLM offloading 文档列出其 CPU 层策略实现；那是该版本的选项，不是所有多级缓存都必须采用的算法。[vLLM v0.34.0 offloading 文档](https://docs.vllm.ai/en/v0.34.0/features/kv_offloading_usage/)。
 
 ## 40.15 多级 KV Cache 和 Prefix Cache
 
-Prefix cache 关注的是“相同前缀能不能复用”。
+Prefix Cache 解决的是“输入前缀能否复用已计算状态”；多级缓存解决的是“这份状态现在在哪里，取回成本是多少”。两者经常协作，但 hit 只是查找结果，不等于数据已经在 GPU 上。
 
-多级 KV Cache 关注的是“可复用 KV 放在哪里”。
+以 vLLM 当前 Prefix Cache 文档为例，它说明缓存匹配以 token 前缀和完整 block 为单位；若请求在某个位置与缓存不同，后续前缀也不能简单跳过。[vLLM Prefix Cache 文档](https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/)。其他引擎的边界规则可能不同，要查目标版本。
 
-两者通常要结合。
+一次完整的命中流程需要继续检查：
 
-例如一个 system prompt 被大量请求复用：
+- 命中的 block 位于 GPU、CPU、本地存储还是远端；
+- 该格式是否能被当前模型和运行时读取；
+- 有多少 token 可以直接复用；
+- 取回后还需不需要处理未命中的后缀；
+- 调用者是否有权访问这份共享状态。
 
-```text
-system prompt tokens -> KV blocks
-```
-
-这些 blocks 可能同时有多个位置：
-
-```text
-remote store: full copy for global reuse
-CPU cache: warm copy for local worker
-GPU cache: hot copy for active batch
-```
-
-prefix cache 的索引可能告诉你：
-
-```text
-hash H hits blocks [b1, b2, b3]
-```
-
-但 block manager 还要知道：
-
-```text
-b1 is on GPU
-b2 is on CPU
-b3 is remote only
-```
-
-如果只知道命中，不知道位置，scheduler 仍然无法估算成本。
-
-所以 prefix cache 命中应该返回的不只是 hit length，还应该包含：
-
-1. block ids。
-2. residency level。
-3. transfer cost estimate。
-4. GPU promote requirement。
-5. 是否需要 recompute。
+因此指标也应区分“索引命中”“数据恢复成功”“避免了多少 Prefill 计算”。单报一个 hit rate，无法说明请求是否更快。
 
 ## 40.16 多级 KV Cache 和 PD 分离
 
-PD 分离中，Prefill worker 生成 KV，Decode worker 使用 KV。
+PD 分离让 Prefill 和 Decode 由不同实例或资源池执行。Prefill 生成的 KV 要交给 Decode；在最简单的做法中，这是一段阶段间传输。若系统还把 KV 保存到 CPU、SSD 或远端共享层，缓存和传输可以协同，但职责要区分：
 
-这天然需要跨组件管理 KV。
+- **阶段交接**：把当前请求需要的 KV 交给目标 Decode。
+- **缓存复用**：保存可复用 KV，供之后的请求或其他 worker 查找。
+- **状态持久化**：让会话或数据跨进程、节点重启后有恢复机会。
 
-最简单的路径是：
-
-```text
-prefill worker GPU
-  -> transfer KV
-  -> decode worker GPU
-```
-
-但多级缓存会让路径变多：
-
-```text
-prefill GPU -> prefill CPU -> remote KV -> decode CPU -> decode GPU
-```
-
-或者：
-
-```text
-prefill GPU -> remote KV
-decode worker cache hit remote KV
-decode worker promotes to GPU
-```
-
-这样做的好处是：
-
-1. prefill worker 不必等待 decode worker 立即接收。
-2. decode worker 可以异步拉取 KV。
-3. 多个 decode worker 可以复用同一份远端 prefix。
-4. session 可以跨 worker 迁移。
-
-代价是：
-
-1. TTFT 中多了一段 remote fetch。
-2. metadata 一致性更复杂。
-3. 失败清理更复杂。
-4. 网络带宽可能成为瓶颈。
-5. KV 生命周期不再绑定单个 worker。
-
-PD 分离下的关键原则是：
-
-```text
-Decode worker 在开始 decode 前，必须确认需要的 KV 已经在本地可访问层级，最好已经在 GPU。
-```
-
-否则用户会在 streaming 过程中看到明显卡顿。
+一份 KV 可能只用于这次交接，并不一定长期放在远端缓存。增加持久或共享层可以减少重复计算，也增加索引、数据格式、网络和访问控制的责任。vLLM 和 LMCache 文档展示了不同连接方式；实际部署要确认 transfer connector 和 cache backend 的职责边界。[vLLM KV offloading](https://docs.vllm.ai/en/v0.34.0/features/kv_offloading_usage/)；[LMCache 架构](https://docs.lmcache.ai/v0.3.7/developer_guide/architecture.html)。
 
 ## 40.17 多级 KV Cache 和 Chunked Prefill
 
-Chunked Prefill 会分批生成 KV。
+Chunked Prefill 会把输入处理拆成多段，因而实现可以在更细的边界上写出或传递 KV。但“每段一算完就一定写入远端”不是通用规则：有的系统会等更大的块，有的会按层或块流式传输，有的 connector 只支持完整状态交接。
 
-这让多级缓存有了更细粒度的操作空间。
+若做增量写入，必须为每块标记它对应的 token 区间和可读状态，并处理未完整填满的块。Prefill 计算与写入或网络传输可能重叠，但当后端变慢时要限制未完成数据量。
 
-例如：
-
-```text
-chunk 0 generated -> store to CPU or remote
-chunk 1 generated -> store to CPU or remote
-chunk 2 generated -> keep on GPU
-```
-
-好处是：
-
-1. prefill 和 KV transfer 可以流水化。
-2. 长 prompt 不必等全部完成后才开始写入远端。
-3. 部分 prefix 可以提前进入缓存索引。
-4. GPU 上只保留短期需要的 chunk。
-
-但要小心：普通 causal LM 在生成首 token 前仍需要完整 prompt 的 KV。
-
-所以 chunked prefill 与多级缓存结合时，常见目标不是“没 prefill 完就开始 decode”，而是：
-
-1. 降低 prefill 单次调度粒度。
-2. 分摊 KV transfer。
-3. 降低 GPU 峰值占用。
-4. 提前把冷 chunk demote 到 CPU 或 remote。
-
-例如长 prompt：
-
-```text
-prompt = 32000 tokens
-chunk size = 4096
-```
-
-系统可以：
-
-```text
-chunk 0 prefill -> KV to CPU
-chunk 1 prefill -> KV to CPU
-...
-last chunk prefill -> all required KV promote to GPU for decode
-```
-
-这在实现上很复杂，因为 decode 开始前必须确保完整 KV 可被 attention kernel 正确访问。
+对常规完整上下文生成，Decode 侧需要具备模型要求的完整上下文状态后才能继续正常生成；提前搬运部分 KV 可以缩短之后的等待，不能误读成请求已经能基于完整 prompt 生成。流水线是否真实降低关键路径，要按具体 connector 和目标侧的就绪策略验证。
 
 ## 40.18 调度器需要知道什么
 
-多级 KV Cache 不能只由 cache manager 自己决定。scheduler 必须感知 KV 的位置和移动成本。
+只知道“Prefix Cache 命中 16,000 个 token”还不够。若这些 KV 在远端，取回它们可能比重新 Prefill 更慢；若在 GPU，复用成本又可能很低。
 
-否则它会做出错误决策。
+Scheduler 或与它协作的 cache manager，至少需要能回答：
 
-例如 scheduler 看到一个请求 prompt cache 命中 16000 tokens，以为很便宜：
+- 命中多少 token，数据位于哪个层级；
+- 该格式是否能被当前 worker 直接读取或转换；
+- 搬运要占多少目标空间和链路带宽；
+- 当前 CPU、SSD、网络队列是否拥塞；
+- 重新 Prefill 这些 token 的预计等待和计算时间；
+- 请求的 TTFT 目标和优先级；
+- 搬运失败或容量不足时的回退路径。
 
-```text
-hit length = 16000
-uncached length = 128
-```
-
-但如果命中的 KV 全在远端，实际关键路径可能是：
-
-```text
-fetch 16000 tokens KV from remote
-  -> copy to GPU
-  -> run suffix prefill
-  -> decode
-```
-
-这未必比重新 prefill 便宜。
-
-调度器至少需要这些信息：
-
-1. 命中 KV 当前在哪一层。
-2. promote 到 GPU 需要多少 bytes。
-3. transfer 预计耗时。
-4. GPU 是否有足够 block。
-5. CPU/SSD/remote 当前队列是否拥塞。
-6. 如果选择 recompute，需要多少 token compute。
-7. 请求的 TTFT 和 TPOT 敏感度。
-8. 当前 decode batch 是否能承受一次大 promote。
-
-因此，多级 KV Cache 会把 scheduling 从“算 token budget”升级为：
-
-```text
-同时算 compute budget、memory budget、transfer budget 和 latency budget。
-```
+这些信息可以分散在 scheduler、cache manager 和 connector 中，不要求由一个组件独占。关键是调度决定前能够区分本地命中、远端命中和需要重算。
 
 ## 40.19 一个成本模型
 
-可以用一个简单成本模型帮助决策。
+不用先背一个复杂公式，先做一组可检查的估算。假设某条缓存有 2 GiB，传输链路在当前负载下实际可提供 20 GiB/s，那么光传这批数据的时间下限约为 100 ms；索引、排队、校验和本地恢复还会继续增加时间。
 
-对某段 KV，有几种选择：
+接下来拿它与重新 Prefill 比较：
 
-1. GPU hit。
-2. CPU promote。
-3. Remote fetch。
-4. Recompute。
+- 若这段输入的实测 Prefill 只需 70 ms，且 GPU 队列很短，取远端缓存可能不划算。
+- 若 Prefill 队列已排 300 ms，且这批数据可以趁等待时间提前传回，远端命中可能更有价值。
+- 若目标 GPU 没有空间，传输再快也不能立即使用，可能要先回收其他 block。
+- 若传输要占用活跃请求的链路或主机内存带宽，命中收益可能被其他请求承担的延迟抵消。
 
-分别估算：
-
-```text
-cost_gpu_hit = 0
-
-cost_cpu_promote
-  = kv_bytes / pcie_bandwidth + copy_overhead
-
-cost_remote_fetch
-  = network_rtt + kv_bytes / network_bandwidth + deserialize_overhead
-
-cost_recompute
-  = prefill_tokens / prefill_throughput + scheduling_delay
-```
-
-然后比较：
-
-```text
-choose min(cost_cpu_promote, cost_remote_fetch, cost_recompute)
-```
-
-但真实系统还要加限制：
-
-1. GPU block 是否够。
-2. 当前 PCIe 是否拥塞。
-3. 当前网络是否拥塞。
-4. prefill worker 是否忙。
-5. 用户请求是否快超时。
-6. 这个 KV 是否允许跨租户复用。
-
-所以面试里不要把成本模型说成万能公式。它只是帮助解释系统取舍。
+这些数字只是演算例子。生产判断要测当前负载下的有效带宽、队列等待和恢复时间，再与相同输入长度的 Prefill 耗时比较。目标不是追求理论最小值，而是在 TTFT、TPOT、吞吐、内存和成本约束下选择路径。
 
 ## 40.20 正确性：KV 不是普通字节缓存
 
-KV Cache 看起来像一段 tensor，但它不是普通 byte cache。
+KV 是模型对特定输入和运行配置产生的状态。只看原始 prompt 文本的哈希，不足以保证不同请求能安全复用同一份 KV。
 
-复用一段 KV 必须满足严格条件：
+复用前要确认影响 KV 语义的条件一致，例如：
 
-1. 模型权重版本一致。
-2. tokenizer 版本一致。
-3. token ids 一致。
-4. position ids 一致。
-5. RoPE scaling、sliding window、attention mask 一致。
-6. dtype 和量化格式一致。
-7. tensor parallel / pipeline parallel 切分方式一致。
-8. adapter、LoRA、prompt adapter 一致。
-9. 多模态输入的 image/audio embedding 一致。
-10. 租户权限允许复用。
+- 实际送入模型的 token 序列和位置；
+- 模型权重版本、adapter/LoRA 及影响计算的配置；
+- attention 方式、位置编码和上下文处理方式；
+- 多模态输入对应的特征或处理结果；
+- KV 的数据格式、精度及必要的缩放信息；
+- 租户或共享范围是否允许访问。
 
-如果这些条件不满足，KV 命中就是错误命中。
-
-错误命中很危险，因为它不一定报错，而是生成质量异常、事实错乱或跨用户信息泄露。
-
-所以多级 KV Cache 的 key 不能只是 prompt hash。
-
-它至少应该包含：
-
-```text
-cache_key = hash(
-  model_id,
-  model_revision,
-  tokenizer_revision,
-  token_ids,
-  position_range,
-  attention_config,
-  kv_dtype,
-  parallel_config,
-  adapter_id,
-  tenant_scope,
-  multimodal_hashes
-)
-```
+并行切分方式和物理布局影响数据能否直接读取。某些连接器支持布局转换，另一些只支持匹配布局；能转换也会产生计算和传输成本。缓存 key 与格式标签应按系统定义保存这些语义信息，不能把某份通用字段清单当成所有框架的标准。
 
 ## 40.21 Metadata 设计
 
-一个 KV block 的 metadata 可能包括：
+运行时可以把 metadata 分成几类，不必一开始就设计一张包含所有字段的大表：
 
-```text
-KVBlockMeta:
-  block_id
-  cache_key
-  token_start
-  token_end
-  num_tokens
-  layer_range
-  kv_shape
-  dtype
-  device_level
-  gpu_block_id
-  cpu_ptr
-  ssd_offset
-  remote_uri
-  ref_count
-  last_access_time
-  reuse_count
-  recompute_cost
-  transfer_cost_estimate
-  tenant_id
-  model_revision
-  checksum
-  state
-```
+| 类别 | 要回答的问题 |
+|---|---|
+| 身份与语义 | 这份 KV 对应哪个模型、输入前缀、adapter 和权限范围？ |
+| 位置与范围 | 它覆盖哪些 token/position，属于哪些 block？ |
+| 格式与布局 | dtype、布局、版本和校验信息是什么？ |
+| 位置副本 | 当前 GPU、CPU、SSD 或远端分别有哪些可用副本？ |
+| 生命周期 | 谁在引用，是否正在读写或传输，何时可以回收？ |
+| 调度参考 | 最近命中、恢复成本或预计传输成本有哪些可用信息？ |
 
-这些字段不是都必须一开始实现，但方向是清楚的：
-
-1. 要知道这段 KV 是谁的。
-2. 要知道它对应哪些 tokens 和 positions。
-3. 要知道它现在在哪里。
-4. 要知道谁正在引用它。
-5. 要知道它能不能被复用、转移、淘汰或重算。
-
-KV metadata 的一致性比 KV tensor 本身更容易出 bug。
+这些信息可能分在多个组件中。重点是缓存索引不能在数据尚未可读时宣布命中，回收逻辑也不能把仍被引用的物理块交给新请求。
 
 ## 40.22 引用计数和生命周期
 
-Prefix KV 可能被多个请求共享。
+假设 R1、R2、R3 都使用同一份 system prompt 前缀。R1 结束后，这份前缀仍可能被 R2 和 R3 使用，所以不能按“创建它的请求已经结束”直接释放。
 
-例如：
+系统需要某种引用或租约机制，知道哪些请求正在读、哪些缓存条目可以保留、什么时候物理空间可以复用。引用数变成零，只表示当前没有活跃读者；缓存策略仍可以选择保留、demote 或淘汰。
 
-```text
-R1, R2, R3 all use same system prompt blocks
-```
-
-这些 blocks 不能因为 R1 结束就释放。
-
-需要引用计数：
-
-```text
-ref_count = number of active users
-```
-
-但 ref_count 也不等于是否保留。
-
-当 ref_count 变成 0 后，KV 可以进入 cache 状态：
-
-```text
-ACTIVE
-  -> CACHED
-  -> DEMOTED
-  -> EVICTED
-```
-
-生命周期大致是：
-
-```text
-ALLOCATED
-  -> WRITING
-  -> READY
-  -> REFERENCED
-  -> CACHED
-  -> DEMOTING / PROMOTING
-  -> EVICTED
-```
-
-每个状态都要定义清楚能否：
-
-1. 被 attention 读取。
-2. 被 prefix cache 命中。
-3. 被 transfer。
-4. 被 eviction。
-5. 被另一个请求引用。
+传输也会影响生命周期。若某个 block 正在被复制，源数据可能要等复制确认后才能释放；若请求取消，目标端迟到的完成事件不能把已释放的 block 重新标为可读。具体做法可以是引用计数、版本号、租约或其他状态协议。
 
 ## 40.23 Partial Block 问题
 
-Paged KV Cache 通常按 block 管理。
+很多分页 KV 实现按 block 管理缓存。若当前前缀只覆盖某个 block 的一部分，剩余位置可能尚未写完，或仍由原请求继续修改。
 
-例如 block size = 16 tokens。
+因此系统必须定义 partial block 能否共享、能否写到更慢层级、命中时从哪个 token 边界恢复。vLLM 当前 Prefix Cache 文档说明其自动复用最长的完整 block 前缀；其他引擎可能使用不同边界或检查点策略。[vLLM Prefix Cache 文档](https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/)。
 
-完整 block 比较容易缓存：
-
-```text
-tokens [0, 16)
-tokens [16, 32)
-tokens [32, 48)
-```
-
-partial block 更麻烦：
-
-```text
-tokens [48, 53)
-```
-
-问题包括：
-
-1. partial block 可能还会继续写。
-2. hash 边界不稳定。
-3. 多个请求共享 partial block 容易出错。
-4. offload 后恢复要处理未填满部分。
-5. chunked prefill 可能在 block 中间结束。
-
-很多系统会选择：
-
-```text
-only full blocks are eligible for prefix cache sharing
-partial blocks stay request-private
-```
-
-这样会损失一点复用率，但能显著降低正确性风险。
+稳妥的实现会明确区分完整、可复用的块和仍在写入的请求私有状态。测试要覆盖刚好落在 block 边界、差一个 token 才到边界、最后一段很短，以及并发请求共享前缀的情况。
 
 ## 40.24 多租户和安全隔离
 
-远端 KV Cache 最大的风险之一是跨租户泄露。
+KV 中包含由用户输入形成的模型状态。跨租户共享时，风险不只是读写权限，还可能通过命中速度推测另一个租户是否使用过某个前缀。
 
-KV 虽然不是原文 token，但它包含 prompt 信息，不能随意共享。
+vLLM 的安全文档说明，同一个 server process 中的请求会共享调度和缓存；cache salt 可以限制某些跨请求前缀共享及相关计时侧信道，但它不是完整的租户隔离边界。需要强隔离时，应在部署架构中使用独立实例或网关控制访问范围。[vLLM 安全文档](https://github.com/vllm-project/vllm/blob/main/docs/usage/security.md)。
 
-多租户场景下必须考虑：
-
-1. tenant scope。
-2. user scope。
-3. org scope。
-4. model scope。
-5. adapter scope。
-6. data retention policy。
-7. cache encryption。
-8. access control。
-9. audit log。
-
-一个保守策略是：
-
-```text
-默认只在同 tenant、同 model revision、同 adapter、同权限域内复用 KV。
-```
-
-公共 system prompt 可以单独标记为 global cache，但必须由平台明确声明，而不是自动跨租户共享。
+远端层还要明确身份认证、网络隔离、传输和存储保护、条目 TTL、删除与审计策略。公共前缀能否共享要由平台显式定义，不能仅因为 token 一样就默认允许不同租户共用。
 
 ## 40.25 网络瓶颈
 
-Remote KV Cache 的瓶颈通常不是“能不能传”，而是“传输是否值得”。
+远端读取的实际成本不止是数据大小除以链路标称带宽。还要看：
 
-如果 KV 很大，网络会成为 TTFT 的一部分。
+- 请求排队和索引查询；
+- 实际可用带宽，而不是网卡铭牌带宽；
+- 小块请求的固定开销和并发数；
+- 共享网络上的其他流量；
+- 目标侧 staging、校验和布局转换；
+- 失败重试和 p95/p99 延迟。
 
-例如：
-
-```text
-KV size = 2 GB
-effective network bandwidth = 25 GB/s
-transfer time ~= 80 ms
-```
-
-这还没算：
-
-1. RPC 开销。
-2. 排队延迟。
-3. 序列化开销。
-4. GPU staging copy。
-5. metadata 查询。
-6. tail latency。
-
-如果重新 prefill 只要 60 ms，那么 remote fetch 反而不划算。
-
-所以 remote KV Cache 需要回答：
-
-```text
-fetch KV 是否比 recompute 更便宜？
-```
-
-这取决于模型大小、prompt 长度、prefill 吞吐、网络带宽、GPU 空闲程度和当前队列状态。
+一次传输能否并行由多个请求共用，取决于网络和后端容量。若 remote fetch 队列已经增长，增加 prefetch 可能让拥塞更重。应分别看网络带宽、排队时间、单块延迟和请求最终节省的 Prefill 时间。
 
 ## 40.26 压缩和量化
 
-为了降低存储和传输成本，可以压缩或量化 KV。
+压缩和量化解决的问题相近，但含义不同：
 
-例如：
+- **无损压缩**：恢复后字节保持一致，主要代价是压缩、解压、CPU 和 I/O 时间；数据是否容易压缩取决于内容和格式。
+- **KV 量化**：用更低精度表示数值，通常能降低存储和传输字节，但数值会有误差，也需要运行时支持对应格式。
 
-1. FP16/BF16 KV 存储。
-2. FP8 KV cache。
-3. INT8 KV cache。
-4. 按层压缩。
-5. 冷层级压缩，promote 时解压。
+Transformers 的 KV Cache 文档提供 QuantizedCache，并提醒在上下文较短且 GPU 内存足够时，量化可能增加延迟；这说明内存收益需要和实际执行开销一起评估。[Transformers KV Cache 文档](https://huggingface.co/docs/transformers/main/kv_cache)。
 
-这样可以降低：
-
-1. GPU 显存占用。
-2. CPU 内存占用。
-3. SSD 空间。
-4. 网络传输 bytes。
-
-但代价是：
-
-1. 可能影响模型质量。
-2. 需要额外 encode/decode kernel。
-3. 解压可能进入关键路径。
-4. 不同层级 dtype 不一致，metadata 更复杂。
-5. prefix cache key 必须包含 KV dtype 和压缩格式。
-
-如果面试官问“能不能把远端 KV 压缩存”，回答可以，但要强调正确性和延迟权衡。
+若用压缩或量化，还要记录格式版本、缩放信息、校验方法和解码路径。不能把更少的存储字节直接等同于更低 TTFT 或更快 Decode。
 
 ## 40.27 和 Attention Kernel 的关系
 
-Attention kernel 通常希望 KV 已经在 GPU 上，并且布局符合预期。
+Attention kernel 需要按运行时约定读取 KV。很多 GPU serving 路径要求数据已位于 GPU 可访问的 block 中，并由 block table 或类似映射定位。cache manager 通常要先完成加载或恢复，再把可读映射交给执行路径。
 
-例如 PagedAttention 需要 block table 指向 GPU blocks。
+“数据一定要先经过 CPU”也不是普遍规则。部分实现提供直接存储或专用 DMA 路径；vLLM offloading 文档就区分了 CPU 主层、次级层和特定 file tier 的访问方式。是否绕过主机 staging，要看目标硬件和 connector 支持。[vLLM KV Offloading 文档](https://docs.vllm.ai/en/v0.34.0/features/kv_offloading_usage/)。
 
-如果 KV 在 CPU 或远端，kernel 不能直接读。
-
-所以多级 KV Cache 不能让 attention kernel 变成：
-
-```text
-if block on GPU: read GPU
-if block on CPU: copy then read
-if block remote: RPC then read
-```
-
-这会把 kernel 路径搞得非常复杂，也会严重拖慢 decode。
-
-更合理的做法是：
-
-```text
-scheduler/cache manager ensures required KV is GPU-resident
-then attention kernel runs on normal GPU block table
-```
-
-也就是说，多级缓存主要发生在调度和准备阶段，不应该污染高频 attention kernel 的主路径。
+设计原则是把慢层级的查找和恢复留在可控的准备/调度阶段，并确认 attention kernel 拿到的是它支持的布局和就绪状态。若运行时允许边读边计算，也要明确哪些层或 block 已可用、哪些工作仍在等待。
 
 ## 40.28 一个简化实现
 
-可以把系统拆成几层：
+下面的伪代码只表达决策顺序，不代表某个框架的 API：
 
-```text
-Scheduler
-  -> KVCacheManager
-       -> GPUBlockManager
-       -> CPUBlockStore
-       -> RemoteKVClient
-       -> EvictionPolicy
-       -> Prefetcher
-```
+~~~text
+收到请求：
+    根据有效输入和运行配置查询可复用前缀
+    查询命中的 block 在哪些层级、是否完整可读
 
-伪代码如下：
+准备请求：
+    如果所需 KV 已在 GPU 且格式兼容：
+        复用 GPU block
+    否则如果后备层有命中且目标空间、传输预算允许：
+        提交异步恢复任务
+        等待必要 block 校验并就绪
+    否则：
+        对未命中或不可恢复部分安排 Prefill
 
-```python
-def prepare_request(req):
-    hits = prefix_cache.lookup(req.cache_key)
-    plan = kv_manager.plan(req, hits)
+    如果 GPU block 不足：
+        只选择未被引用且允许回收的条目
+        按策略保存、demote 或淘汰
+        资源可用后继续准备
 
-    if not plan.can_run:
-        return WAIT
+    就绪后更新运行时映射
+    将请求交给 attention 执行
+    请求结束或取消时释放引用和未完成任务
+~~~
 
-    for block in plan.blocks_to_promote:
-        kv_manager.promote_to_gpu(block)
-
-    for block in plan.blocks_to_recompute:
-        scheduler.enqueue_prefill(block.token_range)
-
-    if kv_manager.gpu_free_blocks() < plan.required_blocks:
-        victims = eviction_policy.pick_victims(plan.required_blocks)
-        kv_manager.demote_or_evict(victims)
-
-    req.block_table = kv_manager.build_gpu_block_table(req)
-    return READY
-```
-
-这个伪代码省略了大量细节，但表达了重点：
-
-1. 先查 prefix。
-2. 再看 KV 在哪里。
-3. 再决定 promote、recompute 或等待。
-4. 最后构建 GPU block table。
+实际系统还要处理并行布局转换、重复 fetch 合并、租户权限、部分命中、超时和失败重试。伪代码里的“有命中”不代表一定执行加载，最终还要比较恢复代价和重新计算代价。
 
 ## 40.29 常见策略组合
 
-一个务实的起步版本可以这样做：
+初版系统可以按需求逐步增加能力：
 
-1. GPU 只保留活跃 decode 和高频 full prefix blocks。
-2. CPU 保存 idle session KV 和刚被 preempt 的请求 KV。
-3. 远端只保存明确可跨 worker 复用的公共 prefix。
-4. partial block 不进入全局 cache。
-5. remote fetch 只在预计比 recompute 便宜时使用。
-6. prefetch 只对队首请求启用。
-7. eviction 先保护活跃 decode，再保护高复用 prefix。
+1. **先做好 GPU block 管理。** 记录活跃引用、缓存命中和显存回收原因。
+2. **再处理本机短期状态。** 对明确会恢复的暂停请求或闲置会话，尝试 CPU 后备层。
+3. **复用明显重复的前缀。** 先确认实际 token 前缀、完整 block 边界和权限范围。
+4. **测量本地 SSD 读取是否划算。** 只对可重复使用且能提前读取的数据评估，不把磁盘读取放到生成中途的隐式路径。
+5. **最后考虑远端共享。** 只有跨 worker 复用或容量目标明确时，再承担共享索引、网络、格式和租户治理成本。
+6. **保留 recompute 回退。** 缓存没有命中、无法恢复或恢复太慢时，系统仍有可解释的处理路径。
 
-不要一开始就做全功能多级缓存。
-
-更好的路线是：
-
-```text
-GPU block manager
-  -> CPU offload for preemption
-  -> local prefix cache
-  -> remote prefix cache
-  -> cost-based prefetch and eviction
-```
+逐步增加层级容易定位问题来源。若一次加入多个存储后端、复杂预取和自定义淘汰策略，命中率变化时就很难判断是哪一项真正起作用。
 
 ## 40.30 常见坑
 
-坑一：把 CPU KV 当成 decode 在线读取层。
+- 只看 cache hit rate，不看恢复时间和真正省下的 Prefill 工作。
+- 远端 KV 命中后直接计为低成本命中，忽略网络排队和目标侧空间。
+- 让远端读取发生在用户已经开始接收 token 的过程中。
+- 把 recompute 误当成一种实际存储介质。
+- 假设 CPU、SSD 和远端的访问速度有固定排名。
+- 缓存 key 只包含 prompt 文本，遗漏影响状态的运行配置或权限域。
+- 对仍被引用、仍在写入或仍在传输的 block 执行回收。
+- 把 partial block 当作完整前缀共享。
+- 预取请求已取消的数据，或预取量超过目标层级能承受的容量。
+- 把压缩和量化混成同一种格式转换。
+- 把 cache salt 当作完整的多租户安全隔离。
+- 忽略后端版本和布局不兼容，导致远端对象无法恢复。
 
-decode 每步都跨 PCIe 读历史 KV，TPOT 会非常差。CPU 更适合恢复前 promote，而不是每步在线读取。
-
-坑二：只看 cache hit，不看 residency。
-
-远端命中不等于低成本命中。scheduler 必须知道 KV 在 GPU、CPU 还是 remote。
-
-坑三：错误复用 KV。
-
-模型版本、tokenizer、position、adapter、tenant scope 任一不一致，都可能导致错误结果或信息泄露。
-
-坑四：过度 prefetch。
-
-prefetch 错了会浪费 GPU blocks、PCIe 带宽和网络带宽，还可能挤掉真正活跃的 KV。
-
-坑五：淘汰 partial block。
-
-partial block 边界不稳定，跨请求复用容易出错。初版系统应尽量只缓存 full blocks。
-
-坑六：remote KV 进入 TPOT 关键路径。
-
-如果 streaming 过程中突然从远端拉 KV，用户会看到明显卡顿。
-
-坑七：metadata 与 tensor 生命周期不一致。
-
-metadata 说 block 在 GPU，但实际已经释放，这是非常危险的 bug。
-
-坑八：忽略失败清理。
-
-transfer 中断、worker crash、remote 写入失败，都要能清理半成品 KV。
+线上排查可以从一个请求开始，把时间点串起来：索引查询、命中位置、等待、读取、校验、GPU 恢复、Prefill 回退、首 token 和完成。这样能区分缓存没有命中、命中但取回慢、数据不兼容，还是算力队列本身已拥塞。
 
 ## 40.31 观测指标
 
-多级 KV Cache 必须可观测。
+建议按“查找、搬运、使用、回退、资源”分组观察：
 
-关键指标包括：
+| 指标组 | 例子 | 解决的问题 |
+|---|---|---|
+| 查找 | 各层级查找命中、可复用 token 数、格式不兼容数 | 缓存是否被找到，命中是否完整 |
+| 搬运 | 各层级读取/写入字节、队列时间、传输 p50/p95/p99、失败和重试 | 命中后是否被搬运拖慢 |
+| 使用 | 恢复成功数、复用 token 数、避免的 Prefill 时间估算、请求取消后的无效读取 | 命中是否真正产生收益 |
+| 回退 | recompute 次数、不可恢复原因、超时和容量不足 | 缓存路径失败时系统如何退化 |
+| 容量 | GPU/CPU/存储占用、可用 block、淘汰原因、在途字节 | 是否出现容量饱和或预取堆积 |
+| 用户体验 | 按命中层级分组的 TTFT、TPOT/ITL、请求完成率 | 缓存对服务 SLO 的实际影响 |
 
-1. GPU KV utilization。
-2. CPU KV utilization。
-3. SSD KV bytes。
-4. remote KV bytes。
-5. GPU KV hit rate。
-6. CPU KV hit rate。
-7. remote KV hit rate。
-8. recompute fallback count。
-9. promote latency。
-10. demote latency。
-11. prefetch success rate。
-12. prefetch waste rate。
-13. eviction count by reason。
-14. transfer bandwidth。
-15. transfer queue length。
-16. KV metadata lookup latency。
-17. TTFT with cache hit vs miss。
-18. TPOT impact during promote/demote。
-19. remote fetch p50/p95/p99。
-20. cache correctness failure count。
-
-不要只看命中率。
-
-一个高命中率但远端 fetch 很慢的系统，用户体验可能更差。
-
-更重要的是：
-
-```text
-cache hit 是否真的降低了端到端延迟和 GPU compute？
-```
+总命中率可能掩盖坏路径：例如 CPU 命中很快，远端命中却常常排队。至少按层级、请求长度和缓存冷热分组查看延迟。
 
 ## 40.32 调参思路
 
-常见参数包括：
+先明确希望缓存解决什么问题：降低重复 Prefill 计算、保留可恢复会话、减少 GPU 显存占用，还是支持跨 worker 复用。不同目标对应不同数据和指标。
 
-1. `gpu_kv_cache_budget_bytes`。
-2. `cpu_kv_cache_budget_bytes`。
-3. `remote_cache_enabled`。
-4. `max_promote_bytes_per_step`。
-5. `max_demote_bytes_per_step`。
-6. `prefetch_queue_depth`。
-7. `remote_fetch_timeout_ms`。
-8. `min_recompute_saving_threshold`。
-9. `full_block_cache_only`。
-10. `tenant_cache_quota_bytes`。
+可以按这个顺序验证：
 
-调参目标不是让所有层级都尽量满，而是让关键路径稳定。
+1. 用固定请求集记录不开启新层级时的 TTFT、TPOT/ITL、吞吐、GPU KV 使用和重算时间。
+2. 只加入一个后备层，固定模型、引擎版本、请求长度和并发，再记录读写队列及端到端变化。
+3. 单独比较读取命中和写出行为，避免把“存成功”误认为“用户下一次会更快”。
+4. 控制预取并发和在途字节，观察是否影响活跃请求。
+5. 对不同前缀长度、复用频率和缓存冷热分别测量；短前缀命中未必值得远端搬运。
+6. 检查 p95/p99、失败率、资源占用和 recompute 回退，不只看平均延迟或命中率。
+7. 逐层增加配置，若某层没有达到目标，就先移除或改变它，再评估下一层。
 
-优先级通常是：
-
-```text
-保护 TPOT 稳定性
-  -> 降低 TTFT
-  -> 提高吞吐
-  -> 提高缓存复用率
-  -> 降低重算成本
-```
-
-如果为了提高 cache hit rate 导致 TPOT 抖动，通常是错误优化。
+每次实验记录硬件拓扑、有效带宽、存储后端、模型版本、数据格式、缓存策略和流量分布。多级缓存没有一组适用于所有场景的默认容量比例。
 
 ## 40.33 面试官会怎么问
 
-问题一：为什么需要多级 KV Cache？
+**问：为什么需要多级 KV Cache？**
 
-回答要点：GPU 显存容量有限，而 KV Cache 随序列长度和并发增长很快。活跃 decode KV 需要低延迟留在 GPU，但 idle session、可复用 prefix、PD 分离中等待消费的 KV 可以放到 CPU、SSD 或远端。多级 KV Cache 用容量换延迟，用传输或重算换显存。
+回答要点：GPU 显存有限，而 KV 会随上下文和并发增长。活跃请求需要低延迟访问；不活跃但有复用价值的状态可以保存到容量更大的层级，或者在需要时重新计算。
 
-问题二：CPU offload 适合什么场景？
+**问：缓存命中了，为什么请求还可能变慢？**
 
-回答要点：适合被 preempt 的请求、暂时 idle 的 session、短期可能恢复且重算成本较高的 KV。不适合 decode 每步在线从 CPU 读取，因为 PCIe/NVLink 传输会严重影响 TPOT。
+回答要点：命中数据可能在 CPU、SSD 或远端。还要付出索引、排队、传输、校验、布局转换和 GPU 空间分配时间。应按命中位置看恢复耗时和端到端收益。
 
-问题三：Remote KV Cache 和 prefix cache 是什么关系？
+**问：CPU offload 应该怎么用？**
 
-回答要点：prefix cache 解决“是否可以复用前缀 KV”，remote KV cache 解决“可复用 KV 放在哪里以及如何跨 worker 获取”。prefix cache 命中后，还要看 KV 是 GPU-resident、CPU-resident 还是 remote-only。
+回答要点：常用于保存暂时不在 GPU 工作集中的 KV，在请求恢复或复用前再搬回。是否适合直接进入 Decode 访问路径，要看具体 kernel、链路和实测 token 间隔。
 
-问题四：Remote fetch 一定比 recompute 好吗？
+**问：Remote fetch 和 recompute 如何选择？**
 
-回答要点：不一定。要比较 KV bytes、网络带宽、RPC 延迟、队列拥塞、prefill 吞吐和 GPU 空闲程度。如果 remote fetch 比重新 prefill 更慢，或者会影响 TPOT，就不应该 fetch。
+回答要点：比较有效传输时间、队列和恢复开销，与相同输入长度下的 Prefill 计算和排队时间；同时检查目标空间、带宽竞争和 SLO。远端命中不一定优于重算。
 
-问题五：多级 KV Cache 的正确性风险是什么？
+**问：Prefix Cache 和多级缓存有什么区别？**
 
-回答要点：KV 复用必须保证模型版本、tokenizer、token ids、position、attention 配置、dtype、parallel config、adapter、多模态输入和租户权限一致。错误命中可能不会报错，但会导致生成异常或信息泄露。
+回答要点：Prefix Cache 判定哪些输入前缀状态可复用；多级缓存管理这些状态的物理位置和恢复路径。命中后仍要确定 block 是否完整、当前在哪个层级、是否有权限及取回是否划算。
 
-问题六：实现多级 KV Cache 最容易踩什么坑？
+**问：多租户系统如何避免缓存造成的信息风险？**
 
-回答要点：只看命中率不看位置和传输成本；让远端 fetch 进入 decode 关键路径；partial block 复用错误；metadata 和实际 tensor 生命周期不一致；prefetch 过度；缺少失败清理和租户隔离。
+回答要点：缓存 key 和访问策略要限定租户边界；远端后端要做好认证、网络和数据保护。计时隔离参数只能缓解特定风险，不能代替服务进程或部署级隔离。
 
 ## 40.34 标准回答模板
 
-如果面试官问“设计一个多级 KV Cache”，可以这样回答：
+如果面试官问“设计一个多级 KV Cache”，可以按请求路径回答：
 
-```text
-我会先把 KV 分成热、温、冷几类。活跃 decode 的 KV 必须留在 GPU，因为 attention kernel 每步都要读，不能让 CPU 或远端访问进入 TPOT 关键路径。暂时 idle 的 session、被 preempt 的请求、短期可能恢复的长 prefix 可以 demote 到 CPU。更冷、复用频率低但重算成本高的 prefix 可以放到 SSD 或远端。远端 KV 主要用于跨 worker 复用和 PD 分离中的 KV 交接。
+> 我会先区分活跃 KV 和可复用但暂时闲置的 KV。活跃请求需要按引擎要求在低延迟层级读取；闲置会话或重复前缀可以考虑保存到 CPU、SSD 或远端，但每往外一层都要比较容量收益和恢复成本。Cache hit 之后，我还会检查数据位置、块是否完整、格式能否读取、目标空间是否足够，再决定直接复用、异步搬运还是重新 Prefill。系统要有明确的引用生命周期、在途传输保护、失败回退和租户权限。验收时我会按命中层级观察 TTFT、TPOT/ITL、排队、传输 p95/p99、避免的 Prefill 和资源占用。只有实际请求更快或容量目标得到满足，新增层级才有意义。
 
-系统上我会让 scheduler、KV cache manager 和 prefix cache 协同工作。prefix cache 命中时，不只返回 hit length，还要返回 blocks 当前在哪一层、promote 成本、是否需要 recompute。scheduler 根据 compute cost、transfer cost、GPU block budget 和用户 latency SLO 决定是 promote、fetch remote、recompute 还是等待。
-
-正确性上，KV cache key 必须包含 model revision、tokenizer、token ids、position、attention config、dtype、parallel config、adapter 和 tenant scope。初版我会只允许 full block 进入共享 prefix cache，partial block 保持 request-private。
-
-策略上，先保证活跃 decode 的 TPOT 稳定，再优化 TTFT 和命中率。remote fetch 和 prefetch 都不能无脑做，必须比较 transfer cost 和 recompute cost，并通过指标观察 promote latency、remote hit latency、recompute fallback、TPOT 抖动和 cache hit 是否真的降低端到端延迟。
-```
+若面试官继续追问，可以拿一条长文档请求画时间线：第一次 Prefill 生成 KV；空闲后根据复用频率迁到后备层；再次提问时查缓存；根据层级和队列决定搬回还是重算；完整就绪后再进入常规执行。这样能把缓存策略和真实请求连起来。
 
 ## 40.35 小练习
 
-1. 画出 GPU、CPU、SSD、Remote、Recompute 五层 KV Cache 的访问路径。
-2. 解释为什么 CPU KV 不适合作为 decode 每步在线读取层。
-3. 设计一个判断 remote fetch 还是 recompute 的成本模型。
-4. 给一个 32000-token prompt，分析哪些 KV 应该留 GPU，哪些可以 demote。
-5. 说明 prefix cache 命中为什么还要返回 residency level。
-6. 设计 `KVBlockMeta` 的字段，并解释每个字段用途。
-7. 分析 partial block 为什么不适合跨请求共享。
-8. 设计一个多租户 KV Cache 的隔离策略。
-9. 列出 10 个观测多级 KV Cache 的指标。
-10. 说明多级 KV Cache 如何服务 PD 分离。
+**练习一：手算容量**
+
+使用本章的示例配置，估算一个 32,768-token 请求的 KV 占用。说明若换成更少 KV heads、更低精度或混合注意力，哪些假设要改。
+
+**自检：** 计算里是否分别计入 K 和 V？是否使用 KV heads 而非 query heads？是否说明忽略了 metadata 和对齐？
+
+**练习二：命中还是重算**
+
+某请求命中 2 GiB 的远端 KV。当前有效读取速率约 20 GiB/s，但网络队列和目标 GPU 恢复时间未知。列出测量项，并说明何时选择重算。
+
+**自检：** 是否把传输时间当作下限？是否比较 Prefill 队列、目标容量和 p95/p99，而非只看标称带宽？
+
+**练习三：设计安全边界**
+
+同一 serving 进程服务两个租户，两边都会使用相同的公开 system prompt 和各自的私有文档。设计可共享与不可共享的数据范围。
+
+**自检：** 是否区分公共前缀和私有上下文？是否指出缓存 salt 等参数不能代替完整租户隔离？
 
 ## 40.36 本章总结
 
-多级 KV Cache 的核心是把 KV 从 GPU 显存中的临时对象，升级成跨层级、跨节点、可迁移、可淘汰、可预取的系统级资源。
+多级 KV Cache 把“缓存有没有命中”扩展成一条完整路径：在哪找到、如何取回、何时就绪、谁在引用、何时可以回收，失败后是等待还是重算。
 
-GPU 层负责活跃 decode 和低延迟访问；CPU 层适合 idle session、preemption 和短期恢复；SSD 和远端层适合更冷、更大、跨 worker 复用的 KV；recompute 则是最后的兜底层。
+GPU 适合当前执行工作集；CPU、SSD 和远端可以保存不同冷热程度的数据，但每层都引入传输、排队、格式和运维成本。Recompute 是缓存缺失或取回不划算时的回退路径，不是另一种存储介质。
 
-多级缓存不是单纯提高命中率。真正重要的是在显存、计算、传输、延迟和正确性之间做权衡。
+正确性依赖输入状态、模型配置、布局和权限的一致；多租户共享还要考虑计时侧信道和远端访问控制。工程上要按命中层级观察恢复成本和真实 SLO，并逐层验证，而不是只追求更高命中率。
 
-实现时，scheduler 必须知道 KV 的 residency 和移动成本；prefix cache 必须和 block manager 结合；attention kernel 的主路径应尽量只面对 GPU-resident KV；cache key 必须包含模型、token、position、adapter、并行配置和租户权限等正确性信息。
+## 研究证据记录
 
-下一章会继续讨论跨节点 serving 和网络瓶颈。多级 KV Cache 一旦进入远端访问，就不可避免地受到网络拓扑、带宽、延迟、拥塞和通信模式的限制。
+本章来源版本、证据边界和未验证项见[研究记录](../../research/book24-multilevel-kv-cache-evidence-2026-12-09.md)。

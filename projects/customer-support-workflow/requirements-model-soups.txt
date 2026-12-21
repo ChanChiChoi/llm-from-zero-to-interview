@@ -1,0 +1,2 @@
+# Install the CUDA-specific PyTorch build separately; the runner must match the source SFT reports.
+safetensors==0.8.0

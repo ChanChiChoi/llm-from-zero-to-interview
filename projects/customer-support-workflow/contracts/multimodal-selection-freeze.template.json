@@ -1,0 +1,17 @@
+{
+  "record_type": "multimodal-selection-freeze-v0.1",
+  "dataset_family": "multimodal_support_attachment",
+  "status": "draft",
+  "source_draft_sha256": "",
+  "train_manifest_sha256": "",
+  "dev_manifest_sha256": "",
+  "evaluation_contract_sha256": "",
+  "selected_method": "",
+  "selected_model_id": "Qwen/Qwen3-VL-2B-Instruct",
+  "selected_model_revision": "89644892e4d85e24eaac8bacfd4f463576704203",
+  "selected_adapter_sha256": "",
+  "selection_reason": "",
+  "holdout_opened_at_utc": "",
+  "reviewer_id": "",
+  "reviewed_at_utc": ""
+}

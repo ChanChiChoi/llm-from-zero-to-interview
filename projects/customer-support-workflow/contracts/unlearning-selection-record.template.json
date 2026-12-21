@@ -1,0 +1,11 @@
+{
+  "format": "support-unlearning-selection-v0.1",
+  "status": "pending_review",
+  "bundle_manifest_sha256": "REPLACE_WITH_BUNDLE_MANIFEST_SHA256",
+  "selected_method": "",
+  "selected_checkpoint_sha256": "REPLACE_WITH_SELECTED_CHECKPOINT_SHA256",
+  "frozen_by": "",
+  "frozen_at": "",
+  "selection_reason": "",
+  "holdout_consumed": false
+}

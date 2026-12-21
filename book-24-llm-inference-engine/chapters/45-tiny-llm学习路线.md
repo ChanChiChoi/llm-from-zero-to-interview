@@ -1,748 +1,333 @@
 # 第 45 章 tiny-llm 学习路线
 
-上一章讲了 nano-vLLM 学习路线。nano-vLLM 更像一个浓缩版 vLLM-like serving engine：重点是 `Sequence`、`Scheduler`、`BlockManager`、`ModelRunner`、attention 和 sampler 如何组成一个推理引擎。
+上一章用 nano-vLLM 学了一个小型 serving engine 的内部结构。本章换一种学法：从一段最简单的模型生成代码开始，逐步看它怎样增加 KV Cache、批量调度和分页管理，最后成为一个小型 serving engine。
 
-这一章看另一个教学项目：`tiny-llm`。
+先把路线说清楚：tiny-llm 是一个面向系统工程师的动手课程，基于 MLX 和 Apple Silicon 环境，从矩阵与模型组件一路做到推理 serving。它的课程顺序已经更新为四周：第一周从矩阵到文本；第二周优化单请求；第三周搭建 mini-vLLM；第四周扩展到 coding agent。[tiny-llm 官方 README](https://github.com/skyzh/tiny-llm/blob/main/README.md)
 
-`tiny-llm` 的定位有所不同。它是一个面向系统工程师的 LLM serving 课程项目，目标是在 Apple Silicon 和 MLX 环境中，从底层数组和矩阵 API 开始，一步步实现 Qwen 类模型推理和 serving 系统。
-
-它的路线大致是：
-
-1. 第 1 周：attention、RoPE、GQA、RMSNorm、MLP、模型加载、generate、sampling。
-2. 第 2 周：KV cache、量化 matmul、FlashAttention、continuous batching、chunked prefill。
-3. 第 3 周：paged attention、MoE、speculative decoding、RAG、Agent、long context 等高级主题。
-
-一句话概括：
-
-> 学 tiny-llm 的重点是从“模型算子和单请求 generate”一路走到“KV cache、batching、chunked prefill、paged attention 这些 serving 优化”，理解推理系统不是凭空出现的，而是在模型 forward 的每个瓶颈上逐步长出来的。
+读这套课程时，先追一条真实的请求路径：用户输入如何变成 token，模型怎样处理 prompt，后续生成怎样复用已经算过的 KV，多个请求怎样共享执行机会，KV 空间又怎样被管理。这样每个新技术都有明确的工程问题作为背景。
 
 ## 45.0 本讲范围与资料
 
-本章参考 `skyzh/tiny-llm` 官方仓库和课程首页对 tiny-llm 作为面向系统工程师的 LLM serving 课程项目、基于 Apple Silicon / MLX / 矩阵 API 从零实现 Qwen3 推理和 serving 系统的定位说明；参考课程路线对 attention、RoPE、GQA、RMSNorm、MLP、模型加载、generate、sampling、KV cache、quantized matmul、FlashAttention、continuous batching、chunked prefill、paged attention、MoE、speculative decoding、RAG、Agent 和 long context 的分周安排；并结合本书前面关于最小 generate、KV cache、sampling、batched prefill/decode、continuous batching、chunked prefill、PagedAttention 和 serving 性能指标的章节。
+本章按照检索日的官方课程路线讲解，从模型组件和单请求生成，逐渐走到多请求调度、chunked prefill 和 paged KV Cache。课程中的 Week 3 页面目前带有持续审核标记，章节顺序和实现细节可能继续调整；动手前请查看你固定版本的仓库和课程页面。[课程前言](https://skyzh.github.io/tiny-llm/preface.html)；[Week 3 概览](https://skyzh.github.io/tiny-llm/week3-overview.html)
 
-本讲只讲“如何用 tiny-llm 从模型实现一路读到 serving 优化”：算子 shape、position 对齐、GQA 与 KV cache、generate loop、sampling、KV cache 等价性、TTFT / TPOT、batching trace、chunk position continuity 和 block table trace。不把 MLX API 细节、某个课程版本的目录顺序、真实性能数字、硬件特性、生产级 vLLM/SGLang worker 架构或完整分布式控制面写成通用结论。
+本章帮助读者理解机制与项目边界，不要求照抄某个 commit 的函数名。tiny-llm 使用 MLX 和 Apple Silicon；如果你的学习设备不同，应先核对课程的环境要求、可用模型和替代路径。课程代码与发布状态、模型配置和 benchmark 都以当前仓库版本为准。
 
 ## 45.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章后，你应该能够：
 
-1. tiny-llm 和 nano-vLLM 的学习重点有什么不同。
-2. 为什么 tiny-llm 适合系统工程师学习 LLM inference serving。
-3. 应该按什么顺序读 tiny-llm 的课程和源码。
-4. 如何从 attention、RoPE、GQA、RMSNorm、MLP 过渡到完整模型推理。
-5. 如何从单请求 generate 过渡到 KV cache 和 continuous batching。
-6. 如何理解 FlashAttention、chunked prefill、paged attention 在 serving 中的位置。
-7. 如何基于 tiny-llm 设计改造练习和面试项目。
+1. 解释 tiny-llm 和 nano-vLLM 各自适合学习什么。
+2. 按当前课程顺序从模型算子走到 serving，而不是从目录里随意跳读。
+3. 用普通语言说明 Attention、RoPE、GQA、RMSNorm 和 MLP 在推理中分别做什么。
+4. 追踪一轮 generate，说明 KV Cache 为什么能省掉重复计算。
+5. 区分权重量化、FlashAttention、Continuous Batching、Chunked Prefill 和 Paged KV Cache 各自解决的问题。
+6. 设计一组可复现的小实验，用 TTFT、TPOT、资源占用和错误行为解释改动结果。
+7. 在面试中用项目证据说明自己读懂了哪些路径、验证了哪些效果。
 
 ## 45.2 tiny-llm 和 nano-vLLM 的区别
 
-两个项目都适合学习推理框架，但侧重点不同。
+这两个项目都能帮助你学推理系统，但进入问题的方向不同。
 
-| 项目 | 更适合学习 | 阅读主线 |
-|---|---|---|
-| nano-vLLM | vLLM-like engine 骨架 | API、engine、scheduler、sequence、block manager、model runner |
-| tiny-llm | 从模型实现到 serving 优化 | attention、RoPE、GQA、模型加载、generate、KV cache、batching、paged attention |
+| 项目 | 学习起点 | 最适合追的问题 |
+| --- | --- | --- |
+| tiny-llm | 模型组件和单请求生成 | 算子、KV、内核和调度优化是怎样逐步加入的？ |
+| nano-vLLM | 小型 engine 的整体骨架 | 一个请求怎样在 API、Sequence、Scheduler、Block Manager 和 Model Runner 之间流动？ |
 
-nano-vLLM 更像：
+tiny-llm 的课程会先让你实现模型组件，再补单请求缓存和优化，之后搭建 mini-vLLM。nano-vLLM 则更适合快速看到一个轻量 engine 如何把入口、请求状态、调度和模型执行组合起来。
 
-```text
-给你一个已经成型的轻量 serving engine，学习它的模块边界。
-```
-
-tiny-llm 更像：
-
-```text
-从 attention 和模型 forward 开始，逐步把它改造成 serving engine。
-```
-
-所以两者互补。
-
-推荐学习顺序是：
-
-1. 先用 tiny-llm 理解模型推理和底层算子。
-2. 再用 nano-vLLM 理解 vLLM-like engine 的整体骨架。
-3. 最后用 mini-sglang 理解 SGLang 的 runtime、prefix sharing 和 structured generation。
-
-如果你已经读过 nano-vLLM，再读 tiny-llm，就要反过来问：
-
-```text
-nano-vLLM 里的 ModelRunner、Attention、BlockManager、Scheduler，分别是从 tiny-llm 哪些基础步骤演进来的？
-```
+两者可以配合学习：先用 tiny-llm 理解“某项 serving 优化为什么出现”，再用 nano-vLLM 看“类似能力在 engine 里由哪些模块协作”。不要把它们理解为生产框架的完整替代品。
 
 ## 45.3 tiny-llm 的课程式结构
 
-tiny-llm 的一个优点是路线非常课程化。
+当前课程有四个阶段，结构比旧版路线更完整：
 
-它不是一上来给你一个完整框架，而是分周推进。
+| 周次 | 主题 | 读完要能解释什么 |
+| --- | --- | --- |
+| Week 1：From Matmul to Text | 从矩阵和模型组件生成文本 | Attention、RoPE、GQA、归一化、MLP 如何组成一次生成 |
+| Week 2：A Faster Single Request | 优化一个请求的推理 | KV Cache、权重表示、Decode matvec、Prefill kernel 怎样影响成本 |
+| Week 3：Build a Mini vLLM | 支持并发请求和分页 KV | Continuous Batching、Chunked Prefill、Paged KV、分页 Attention 如何协作 |
+| Week 4：Build a Coding Agent | 将模型接入受限的工具流程 | 请求之外的会话状态、工具执行、证据和上下文管理如何工作 |
 
-第 1 周主要回答：
-
-```text
-如何不用高级神经网络封装，从基础矩阵 API 实现一个能生成文本的 Qwen-like decoder-only 模型？
-```
-
-包括：
-
-1. Attention。
-2. RoPE positional encoding。
-3. Grouped Query Attention。
-4. RMSNorm 和 MLP。
-5. 模型权重加载。
-6. Generate response。
-7. Sampling。
-
-第 2 周主要回答：
-
-```text
-如何把能跑的单请求模型，变成更高效的 inference serving 系统？
-```
-
-包括：
-
-1. KV cache。
-2. Quantized matmul and linear。
-3. FlashAttention。
-4. Continuous batching。
-5. Chunked prefill。
-
-第 3 周主要回答：
-
-```text
-如何继续向生产级推理框架靠近？
-```
-
-包括：
-
-1. Paged attention。
-2. MoE。
-3. Speculative decoding。
-4. RAG pipeline。
-5. Agent / tool calling。
-6. Long context。
-
-这条路线和本书前面章节高度对应。
+Week 1 到 Week 3 是从模型到 serving 的主要路径；Week 4 是在模型能力之上做应用编排。课程 README 当前仍提示部分内容处于审核或逐步发布中，因此按自己正在学习的 commit 和页面状态安排时间。[官方 README](https://github.com/skyzh/tiny-llm/blob/main/README.md)
 
 ## 45.4 推荐阅读顺序
 
-tiny-llm 最好按课程顺序读，而不是按目录随便跳。
+先把 Week 1 的一次生成跑通并看懂，再进入 Week 2 的单请求优化，之后读 Week 3 的多请求和 KV 分页。Week 4 可以放在主线之后，当作应用层扩展。
 
-推荐顺序是：
+1. 看环境说明、README 和课程路线，固定仓库 commit。
+2. Week 1：读 Attention、RoPE、GQA、RMSNorm、MLP、模型组装、Generate 和 Sampling。
+3. Week 2：先读 KV Cache，再看权重打包、量化矩阵向量计算、Prefill 矩阵优化和融合算子。
+4. Week 3：按课程顺序读 Continuous Batching、Chunked Prefill、Paged KV、Direct Paged Attention 和 Paged FlashAttention。
+5. 每学一阶段就画状态变化、记录指标，并对照前一阶段做差异比较。
+6. 最后再学 Week 4 coding agent，区分模型生成和模型驱动的工具执行。
 
-1. 先读 README 和 book overview，确认课程目标和环境。
-2. Week 1 overview：建立“从算子到模型”的全局图。
-3. Attention：理解最小 attention 计算。
-4. RoPE：理解 position 如何进入 Q/K。
-5. GQA：理解 query heads 和 KV heads 为什么可以不同。
-6. RMSNorm and MLP：补齐 decoder layer。
-7. Qwen3 model：把模块组装成完整模型。
-8. Generate response：实现自回归生成。
-9. Sampling：从 logits 到 token。
-10. Week 2 overview：切换到 serving 优化视角。
-11. KV cache：理解为什么 decode 不能每步重算全上下文。
-12. Quantized matmul：理解权重量化和推理算子。
-13. FlashAttention：理解 memory-efficient attention。
-14. Continuous batching：理解多请求调度。
-15. Chunked prefill：理解长 prompt 和 decode 抖动。
-16. Paged attention：理解 block-based KV 管理。
-
-这个顺序有一个清晰主线：
-
-```text
-模型能算 -> 模型能生成 -> 生成能复用 KV -> 多请求能 batch -> 长 prompt 能切 chunk -> KV 能分页管理
-```
-
-这也是一个 naive inference 程序演进成 serving engine 的过程。
+当前课程把 Week 2 的一些优化放在单请求路径里，Week 3 才进入 mini-vLLM。不要再按旧版的“第三周同时学 paged attention、MoE、RAG、Agent”等顺序安排学习。官方课程序言会说明哪些是当前主线、哪些只是历史路线。[课程序言](https://skyzh.github.io/tiny-llm/preface.html)
 
 ## 45.5 第一阶段：从 Attention 开始
 
-tiny-llm 的第一站是 attention。
+先用一个直观问题理解 Attention：**模型生成当前 token 时，需要从之前的 token 中找哪些信息？**
 
-不要觉得 attention 公式已经学过就跳过。
+每一层会把输入变成几类向量：Q 用来表达当前 token 正在找什么，K 用来标记历史 token 的信息，V 则提供被取回的内容。Attention 根据当前 Q 和历史 K 的相关程度，组合对应的 V，再把结果交给后续层。
 
-在 serving 语境下，attention 需要关注的不只是：
+第一次读代码时，先看数据形状和流程：
 
-```text
-softmax(QK^T / sqrt(d))V
-```
+- prompt 里的多个 token 如何一起进入模型；
+- 每个 token 如何产生 Q、K 和 V；
+- causal mask 如何阻止 token 查看未来位置；
+- Attention 的结果如何回到后续网络层；
+- Prefill 和单 token Decode 的输入长度有什么不同。
 
-还要关注：
-
-1. Q/K/V 的 shape。
-2. batch 维度如何组织。
-3. causal mask 如何生效。
-4. prefill 和 decode 的 attention shape 有什么不同。
-5. 中间 attention score 是否占用大量内存。
-6. 后续 KV cache 会缓存 K/V 的哪一部分。
-
-建议你在读 attention 时写下两个 shape。
-
-Prefill：
-
-```text
-Q: [batch, prompt_len, num_heads, head_dim]
-K: [batch, prompt_len, num_kv_heads, head_dim]
-V: [batch, prompt_len, num_kv_heads, head_dim]
-```
-
-Decode：
-
-```text
-Q: [batch, 1, num_heads, head_dim]
-K/V cache: [batch, past_len + 1, num_kv_heads, head_dim]
-```
-
-这个差异是后面 KV cache、FlashAttention、continuous batching 和 PD 分离的基础。
+不必一上来推公式。先拿两个或三个 token 画出“当前 token 可以查看哪些历史 token”，再沿代码找输入、mask 和输出。这样你会看到 KV Cache 为什么可以保存历史 K/V。
 
 ## 45.6 第二阶段：RoPE 和位置
 
-RoPE 是很多 decoder-only LLM 的关键组件。
+模型除了要知道前面有哪些 token，还要知道它们的先后位置。RoPE 是把位置信息融入 Attention 使用的 Q/K 表示的一种方式。
 
-读 tiny-llm 的 RoPE 时，重点不是背公式，而是理解：
+对 Serving 工程师来说，最实用的问题是：**接着已有上下文生成时，新 token 的 position 怎样保证连续？**
 
-```text
-为什么 decode 时 position 必须和 KV cache 长度严格对齐？
-```
+如果 prompt 已经处理了 1,000 个 token，后续 Decode 不能把新 token 当成位置 0。Chunked Prefill 把 prompt 拆段时，每一段的起始位置也必须接在前一段后面。Prefix/KV 复用时，恢复出的缓存长度也要和模型收到的位置一致。
 
-在自回归生成中，第 $t$ 个 token 的 position 不能错。
-
-如果 position 错了，表面上模型仍然能 forward，但输出质量会明显异常。
-
-Serving 系统里 position 相关 bug 很常见：
-
-1. prompt length 计算错。
-2. padding 后 position 没处理好。
-3. chunked prefill 后 position 没连续。
-4. KV cache 复用后 position 偏移错。
-5. sliding window 或 long context 扩展后 position 策略不一致。
-
-所以读 RoPE 时，要把它和后面的 KV cache 连接起来：
-
-```text
-KV cache 记录历史 token 的 K/V，RoPE 决定这些 K/V 对应的位置信息。
-```
+读代码时找 position 的来源、传递路径和 cache offset 检查。遇到输出异常时，位置错位是值得检查的原因之一，但还要结合输入 token、KV 内容和模型配置一起定位。
 
 ## 45.7 第三阶段：Grouped Query Attention
 
-GQA 是现代 LLM serving 非常重要的结构。
+GQA 让多个 Q head 共用较少的 K/V head。可以用一个简单例子理解：如果有 32 个 Q head、8 个 KV head，那么每 4 个 Q head 可以共享一组 K/V。这样历史 K/V 所需的存储量会少于“每个 Q head 都有独立 K/V”的设计。
 
-它的核心是：
+对服务系统而言，这会影响两个地方：一是更长上下文或更多并发请求时 KV Cache 的容量；二是 Decode 每轮要从内存读多少历史 K/V。更少的 KV head 往往意味着更小的缓存和更少的数据读取，但最终效果仍取决于模型结构、硬件和实现。
 
-```text
-num_query_heads > num_kv_heads
-```
-
-也就是说，多个 query heads 共享更少的 K/V heads。
-
-这对 serving 很重要，因为 KV cache 大小和 `num_kv_heads` 成正比。
-
-KV bytes 近似为：
-
-```text
-KV bytes ~= 2 * num_layers * seq_len * num_kv_heads * head_dim * bytes_per_elem
-```
-
-所以 GQA 可以显著降低 KV cache 内存。
-
-读 tiny-llm 的 GQA 时，重点看：
-
-1. Q heads 和 KV heads 的 shape 差异。
-2. K/V 如何 repeat 或 broadcast 给 Q heads。
-3. GQA 对 attention 计算的影响。
-4. GQA 对 KV cache 容量的影响。
-
-这也是面试常问点：
-
-```text
-为什么 GQA/MQA 对推理更友好？
-```
-
-答案不是“参数少”这么简单，而是 KV cache 更小，decode 阶段读 KV 的内存压力更低。
+读课程实现时看 Q head 数、KV head 数、映射关系和 Attention 如何复用 K/V。不要把“GQA 省 KV”说成“整个模型推理成本按同一比例下降”：权重、MLP、调度和通信也会影响端到端成本。
 
 ## 45.8 第四阶段：RMSNorm 和 MLP
 
-RMSNorm 和 MLP 看起来更偏模型结构，但也影响推理性能。
+RMSNorm 和 MLP 是每层模型计算的一部分。它们不像 Scheduler 一样管理请求，但会影响一次模型执行用了多少计算和内存带宽。
 
-读这一部分时，重点看：
+可以按这几个问题读：
 
-1. RMSNorm 是否在 attention 和 MLP 前使用。
-2. Norm 是否是逐 token 计算。
-3. MLP 是普通 FFN 还是 gated MLP。
-4. 中间维度 expansion 有多大。
-5. 激活函数是什么。
-6. 权重 shape 如何加载。
+- 模型层在 Attention 前后怎样做归一化？
+- MLP 是否由多个投影和激活组成？
+- 中间维度比输入宽多少？
+- 权重从模型文件怎样加载到这些层？
+- Prefill 和 Decode 是否都要执行这些计算？
 
-Serving 中，MLP 往往贡献大量矩阵乘计算。
-
-Attention 在长上下文时很显眼，但每层 MLP 的 GEMM 也非常重要。
-
-后面读量化 matmul 时，要记住：
-
-```text
-量化优化的主要对象之一就是 linear/MLP 权重矩阵。
-```
+这会帮助你把“服务慢”拆成不同根因。长 prompt 可能让 Attention 工作变重；Decode 每步还要走各层投影和 MLP；量化某些权重可能减少权重内存或数据读取，但不会自动解决 Scheduler 排队或远程检索延迟。
 
 ## 45.9 第五阶段：组装 Qwen-like 模型
 
-读到 Qwen3 model 时，要从组件视角切换到完整 forward 视角。
-
-一个 decoder-only 模型大致是：
+单个算子能运行，还需要按模型配置把它们串成完整网络。把一次 forward 想成这条路径：
 
 ```text
-token ids
-  -> token embedding
-  -> N x decoder layer
-       -> RMSNorm
-       -> attention with RoPE/GQA/KV
-       -> residual
-       -> RMSNorm
+token IDs
+  -> embedding
+  -> 多层 decoder block
+       -> Attention 与位置处理
+       -> 残差和归一化
        -> MLP
-       -> residual
-  -> final norm
-  -> lm head
-  -> logits
+       -> 残差和归一化
+  -> 输出层产生 logits
 ```
 
-读模型组装代码时，要回答：
+阅读模型组装代码时，跟踪模型配置、权重加载、每层的输入输出和 Attention 收到的 position/KV 信息。再确认模型给出的 logits 对应哪个位置，后面由谁采样出下一个 token。
 
-1. config 如何定义层数、hidden size、head 数、kv head 数。
-2. 权重文件如何映射到模块。
-3. 每层 forward 的输入输出 shape 是什么。
-4. attention 如何接收 position 和 KV cache。
-5. logits 只取最后一个 token 还是所有 token。
-
-推理服务通常只关心最后位置的 logits：
-
-```text
-prefill: 需要 prompt 最后一个位置的 logits 来采样首 token
-decode: 每步输入一个 token，输出这个位置的 logits
-```
-
-理解这一点，才能理解为什么 prefill 和 decode 可以分阶段优化。
+这一步的工程价值是把小算子放回真实请求路径。之后优化 Attention、权重或 KV 时，你要知道它影响了完整 forward 的哪一段。
 
 ## 45.10 第六阶段：Generate Response
 
-有了模型 forward，还不等于有推理服务。
-
-下一步是自回归生成：
+Generate 是最简单的自回归循环。模型先处理 prompt，产生一个 token；程序把这个 token 接到当前序列，再运行下一步，直到达到结束条件。
 
 ```text
-input prompt
-  -> model forward
-  -> logits
-  -> sample next token
-  -> append token
-  -> repeat until eos or max_tokens
+接收 prompt
+  -> tokenize
+  -> 处理 prompt
+  -> 产生下一个 token
+  -> 更新当前序列
+  -> 继续生成，直到结束
 ```
 
-这就是最小 generate loop。
+第一版可以让模型每一步都重新处理完整上下文。这样容易理解，却会反复做已经完成的工作。读代码时要找：第一次 forward 输入什么、生成 token 后更新了哪些状态、EOS 和最大输出长度在哪里检查。
 
-读 tiny-llm 的 generate 时，要重点看：
-
-1. prompt 如何 tokenize。
-2. 第一次 forward 输入的是完整 prompt 还是最后 token。
-3. 新 token 如何 append。
-4. eos 如何判断。
-5. max tokens 如何限制。
-6. 是否每一步都重算完整上下文。
-
-如果没有 KV cache，naive generate 的复杂度会很差：
-
-```text
-step 1: compute prompt_len
-step 2: compute prompt_len + 1
-step 3: compute prompt_len + 2
-...
-```
-
-这就是第 2 周 KV cache 出现的动机。
+注意模型 forward 不等于 Serving。这个最小循环还没有解决多个请求如何共享 GPU、长输入如何公平调度、缓存如何回收和客户端怎样持续收 token。
 
 ## 45.11 第七阶段：Sampling
 
-Sampling 把 logits 变成 next token。
+模型输出 logits，也就是每个候选 token 的分数。Sampling 决定怎样从这些分数选出实际输出的 token。
 
-读 tiny-llm 的 sampling 时，重点看：
+先理解两种常见选择：贪心方式每次选分数最高的 token；随机采样会按调整后的概率选择候选。Temperature、top-k、top-p 等参数会改变候选分布或范围。
 
-1. greedy 如何实现。
-2. temperature 如何缩放 logits。
-3. top-k 如何截断候选集合。
-4. top-p 如何按累计概率截断。
-5. 随机数如何采样。
-6. 采样结果如何写回 generate loop。
-
-在 serving 系统里，sampling 还有一个重要工程问题：
-
-```text
-同一个 batch 里的不同请求，可能有不同 sampling params。
-```
-
-例如：
-
-1. 请求 A 使用 greedy。
-2. 请求 B 使用 temperature 0.8。
-3. 请求 C 使用 top-p 0.9。
-
-所以生产级 sampler 通常要支持 per-request sampling params。
-
-如果 tiny-llm 的实现更简单，也可以把它作为改造练习。
+在服务里，每个请求可能有不同配置。因此要看 sampling 参数怎样随请求传递，是否正确处理不同请求的参数、随机种子、停止 token 和最大生成长度。若同一批里参数不同，不能让一个请求的配置意外影响另一个请求。
 
 ## 45.12 第八阶段：KV Cache
 
-KV cache 是从“模型推理”进入“推理系统”的分水岭。
+KV Cache 用来保存已经处理过 token 的 K/V。没有缓存时，生成下一 token 要再次处理此前的上下文；有缓存后，prefill 阶段先处理 prompt 并保存每层 K/V，之后 Decode 主要处理新 token，把新 K/V 接到已有缓存。
 
-没有 KV cache，decode 每一步都要重算历史 token。
+当前课程的 Week 2 从每个请求拥有自己的 dense KV Cache 开始。这种布局容易理解：每层维护一段按序增长的 K/V。你可以先检查同一 prompt 在有缓存和无缓存情况下，输出是否满足预期，再记录生成各 token 所需的时间。
 
-有了 KV cache，流程变成：
-
-```text
-prefill:
-  input full prompt
-  compute K/V for prompt
-  store K/V in cache
-  output next-token logits
-
-decode:
-  input only last token
-  compute K/V for new token
-  append to cache
-  attend over cached K/V
-  output next-token logits
-```
-
-读 tiny-llm 的 KV cache 时，要重点看：
-
-1. cache 的 shape。
-2. 每层是否有独立 cache。
-3. K 和 V 是否分开存。
-4. prefill 如何写入 cache。
-5. decode 如何 append cache。
-6. current position 如何维护。
-7. cache 最大长度如何限制。
-
-这部分要和第 9 章、第 18 章、第 21 章联系起来。
-
-KV cache 不是一个模型小优化，而是 serving engine 的核心资源。
+特别注意 offset：模型认为新 token 的 position、调用方记录的已缓存长度、KV Cache 实际长度必须一致。课程的 [KV Cache 章节](https://skyzh.github.io/tiny-llm/week2-01-kv-cache.html)也把这条一致性作为实现要求。
 
 ## 45.13 第九阶段：量化 Matmul
 
-tiny-llm 包含 quantized matmul and linear，这是系统工程师很值得看的部分。
+当前 Week 2 的量化路径主要围绕模型权重和投影计算展开。量化是用更紧凑的数值表示权重，再在模型执行时完成对应的矩阵计算；具体精度、打包格式和 kernel 以课程当前 checkpoint 为准。
 
-LLM 推理里，大量时间花在矩阵乘：
+课程把单请求 Decode 的量化矩阵向量计算，与 Prefill 的矩阵计算优化分开讲。原因很直观：Decode 每次通常只推进少量 token，权重读取方式与处理长 prompt 时的大批计算不同。同一个模型算子，输入形状不同，合适的 kernel 也可能不同。
 
-1. Q/K/V projection。
-2. Attention output projection。
-3. MLP up/gate/down projection。
-4. LM head。
-
-量化的目标是降低：
-
-1. 权重显存。
-2. 内存带宽压力。
-3. 部分计算成本。
-
-读量化 matmul 时，重点看：
-
-1. 权重如何存储。
-2. scale 和 zero point 如何表示。
-3. 反量化是在 matmul 前做，还是融合进 matmul。
-4. CPU 和 GPU 实现差异。
-5. 精度和速度如何测试。
-
-要记住一个工程判断：
-
-```text
-量化不是只看模型文件变小，还要看端到端 TTFT、TPOT、吞吐和质量是否可接受。
-```
+读这部分要分清三件事：权重怎样存、何时解码或参与计算、结果质量怎样检查。权重量化和 KV Cache 量化不是同一件事；做了权重量化也不代表 KV 占用自动下降。
 
 ## 45.14 第十阶段：FlashAttention
 
-FlashAttention 的核心价值是减少 attention 中间矩阵的内存读写。
+FlashAttention 关注 Attention 的内存读写。朴素实现可能先把大量 token 两两比较的中间分数存到显存，再继续做后续计算；长 prompt 下，这些中间数据会很大。
 
-普通 attention 可能显式形成：
+分块 Attention 按小块读取 Q/K/V，边处理边累积结果，避免长期保存完整的中间分数矩阵。这样减少内存流量，但实现必须保持与原始 Attention 一致的 mask、位置和精度语义。
 
-```text
-attention scores: [batch, heads, query_len, key_len]
-```
-
-长上下文下，这个矩阵非常大。
-
-FlashAttention 通过分块和在线 softmax，避免把完整 attention score materialize 到显存。
-
-读 tiny-llm 的 FlashAttention 时，重点看：
-
-1. 为什么要分 block。
-2. softmax 的 max 和 sum 如何在线维护。
-3. causal mask 如何处理。
-4. CPU 和 GPU 实现差异。
-5. prefill 和 decode 哪个更受益。
-
-和 serving 的关系是：
-
-```text
-prefill 阶段 query_len 大，FlashAttention 通常更关键；decode 阶段 query_len 通常为 1，瓶颈更多在读 KV 和小 batch 效率。
-```
+当前 tiny-llm 路线里有 Week 2 的 tiled prefill attention，也有 Week 3 直接读取 paged KV 的 Paged FlashAttention。它们的接口和适用形状不同。读时先看哪种输入能走快速路径、其他形状怎样回退，再看课程的匹配 workload 如何比较；不要因为名称里有 FlashAttention 就假设所有请求都走同一个 kernel。[Week 3 官方概览](https://skyzh.github.io/tiny-llm/week3-overview.html)
 
 ## 45.15 第十一阶段：Continuous Batching
 
-Continuous batching 是从单请求 generate 到 serving engine 的关键一步。
+一次只服务一个请求时，GPU 可能在请求之间空等；把很多请求一次性绑成固定 batch，又会让短请求等长请求。Continuous Batching 的思路是每轮执行时重新看等待队列和正在生成的请求，按可用资源组成下一批工作。
 
-Naive batching 是：
+当一个请求完成，它占用的执行位置可以让等待中的请求进入后续轮次。不同请求可以在不同时间到达，也可以在不同 token 数时结束。
 
-```text
-一批请求一起开始，一起生成到结束。
-```
-
-问题是不同请求输出长度不同，短请求会等待长请求，或者 batch 很快变空。
-
-Continuous batching 是：
-
-```text
-每一轮 decode 都重新组织 active requests，新请求可以在合适时机加入，完成请求可以立刻退出。
-```
-
-读 tiny-llm 的 continuous batching 时，重点看：
-
-1. 请求状态如何表示。
-2. waiting 和 running 如何维护。
-3. 每轮 batch 如何构造。
-4. prefill 和 decode 是否混合。
-5. 新请求何时加入。
-6. 完成请求何时移除。
-7. KV cache 如何跟随请求状态变化。
-
-这部分可以和第 19 章、第 20 章、第 44 章 nano-vLLM 对照。
+看实现时追这些事件：新请求何时进入等待队列、何时能参加 Prefill、Decode 每轮如何选序列、完成请求何时退出、KV block 什么时候释放。再测不同长度请求混合时的 TTFT、TPOT 和资源使用，才能解释调度策略造成了什么变化。
 
 ## 45.16 第十二阶段：Chunked Prefill
 
-Chunked prefill 是处理长 prompt 和 decode 抖动的重要技术。
+长 prompt 需要较多计算。如果把它作为一个不可打断的大任务执行，其他正在生成的请求可能等待较久。Chunked Prefill 把 prompt 分成若干段，让 scheduler 可以在合适的边界安排其他 Decode 工作。
 
-长 prompt prefill 会占用较长计算时间。
+拆分后要保持三件事：每个 chunk 的位置连续；前面 chunk 写入的 KV 可供后续 chunk 和 Decode 使用；请求尚未完成 Prefill 时不能误当成完整上下文进入最终生成阶段。
 
-如果它和 decode 混在同一个 engine 中，可能导致：
-
-```text
-decode token 间隔变大，streaming 卡顿，TPOT p99 变差。
-```
-
-Chunked prefill 的思路是：
-
-```text
-不要一次处理完整长 prompt，而是拆成多个 chunk，让 scheduler 可以在 chunk 之间插入 decode。
-```
-
-读 tiny-llm 的 chunked prefill 时，重点看：
-
-1. prompt 如何切 chunk。
-2. chunk 之间 position 如何连续。
-3. KV cache 如何逐 chunk append。
-4. scheduler 如何在 prefill chunk 和 decode 之间取舍。
-5. chunk size 如何影响 TTFT、TPOT 和吞吐。
-
-这部分可以直接连接第 39 章。
-
-也是后续 PD 分离之前最值得尝试的优化之一。
+chunk 越小，调度器更容易插入其他请求，但也会增加分段和调度开销；chunk 越大，单次任务更长。实验时对比几种设置下的 TTFT、TPOT 高分位、吞吐和长短请求间的公平性。具体最佳设置取决于硬件、请求分布和调度规则。
 
 ## 45.17 第十三阶段：Paged Attention
 
-Paged attention 是 vLLM 的核心思想之一。
+KV Cache 会随着请求变长而增长。若每个请求都预留一整段连续大空间，容易浪费显存，也难以让不同长度、不同生命周期的请求灵活共享容量。Paged KV 把缓存拆成固定大小的页，由页表记录一个请求的 token 位置对应哪些物理页。
 
-tiny-llm 的第 3 周进入 paged attention，非常适合作为从 fixed KV cache 到 block-based KV cache 的过渡。
+这里有两个相关但不同的学习目标：
 
-普通 KV cache 通常按 request 分配连续空间：
+1. **Paged KV 管理**：怎样分配页、维护页表、追加新 token、释放或复用页面。
+2. **Paged Attention**：Attention kernel 怎样按页表直接读取散布的 KV 数据。
 
-```text
-request A: [0 ... max_len]
-request B: [0 ... max_len]
-```
-
-这会浪费显存，因为很多请求不会生成到 max_len。
-
-Paged attention 把 KV cache 拆成固定大小 block：
-
-```text
-logical tokens -> block table -> physical KV blocks
-```
-
-读 paged attention 时，重点看：
-
-1. block size 如何选择。
-2. logical token position 如何映射到 block id 和 offset。
-3. block table 如何传给 attention。
-4. decode 追加 token 时何时分配新 block。
-5. 请求结束时如何释放 block。
-6. attention kernel 如何按 block table 读取不连续 KV。
-
-这部分和第 17、18、21 章完全对应。
+当前 Week 3 先建立共享 paged KV pool，并用简单方式把页收集起来验证映射；之后学习直接在 Attention 中读取这些页，再学习长 prompt 的 paged FlashAttention。这个顺序很实用：先证明页表和数据位置正确，再优化读取路径。[Week 3 官方概览](https://skyzh.github.io/tiny-llm/week3-overview.html)
 
 ## 45.18 tiny-llm 和本书章节映射
 
-可以把 tiny-llm 当成本书前半部分的代码练习索引。
+| tiny-llm 主题 | 对应本书主题 | 看代码时关注 |
+| --- | --- | --- |
+| Attention、RoPE、GQA | Transformer 与推理执行 | shape、mask、位置和 KV heads |
+| Generate、Sampling | 最小推理循环与采样 | token 如何产生、更新和结束 |
+| KV Cache | KV 生命周期 | prompt 如何缓存、Decode 如何续写 |
+| Quantized Matmul | 推理性能优化 | 权重表示、kernel 路径和质量检查 |
+| Tiled/Paged Attention | Attention 内存优化 | tile、页表和回退路径 |
+| Continuous Batching | 请求调度 | waiting/running 和每轮 batch |
+| Chunked Prefill | 长 prompt 调度 | chunk 位置与 P/D 交错 |
+| Week 4 Coding Agent | 应用编排 | 工具调用、状态和证据如何围绕模型生成组织 |
 
-| tiny-llm 主题 | 对应本书章节 | 学习重点 |
-|---|---|---|
-| Attention | 第 4、9、17 章 | Q/K/V、causal mask、KV cache 入口 |
-| RoPE | 第 4、9 章 | position 和 KV cache 对齐 |
-| GQA | 第 4、15、21 章 | KV cache 显存和 decode 读带宽 |
-| RMSNorm/MLP | 第 1、15 章 | 模型层计算成本 |
-| Generate | 第 7 章 | 最小自回归循环 |
-| Sampling | 第 8 章 | logits 到 token |
-| KV Cache | 第 9、18、21 章 | prefill/decode 分离基础 |
-| Quantized Matmul | 第 15、25 章 | 显存、带宽、精度取舍 |
-| FlashAttention | 第 15、17 章 | attention IO 优化 |
-| Continuous Batching | 第 19、20 章 | iteration-level scheduling |
-| Chunked Prefill | 第 39 章 | 长 prompt 和 TPOT 抖动 |
-| Paged Attention | 第 17、18、21 章 | block-based KV 管理 |
-
-这样读 tiny-llm 时，每个课程章节都能对应到本书的系统概念。
+这张表帮助你把课程主题映射到书中已学机制。实际课程页面的周次和实现顺序可能变化，先看当前课程概览再对照。
 
 ## 45.19 适合做的改造练习
 
-tiny-llm 很适合做从底层到系统的改造练习。
+做实验前先固定模型、设备、prompt 和输出长度、并发量及版本。先记录基线，再一次只改一个变量。
 
-练习一：画 shape trace。
+1. **画一次生成的时间线。** 记录请求进入、prefill 开始/结束、首 token、后续 token 和完成时间，区分等待与执行。
+2. **对照有无 KV Cache。** 使用同一个 prompt 和模型，确认输出路径、offset 和缓存长度一致，再测上下文变长后的时间变化。
+3. **比较权重与执行路径。** 记录量化权重大小、Decode matvec 和 Prefill 路径的输入形状、输出质量和延迟。
+4. **检查 GQA 缓存布局。** 根据模型配置计算 Q/KV head 的对应关系，确认每层 cache 实际保存哪些 K/V。
+5. **分析 Continuous Batching。** 混合短长请求，记录每轮有哪些序列参加、等待时间和完成后的资源回收。
+6. **比较 Chunked Prefill。** 在固定流量下对比不同 chunk 策略的 TTFT、TPOT 高分位和吞吐。
+7. **追踪 Paged KV。** 观察申请、页表更新、追加、释放和复用，覆盖正常完成、取消和空间不足路径。
+8. **检查 Paged Attention 回退。** 找出哪些形状能走直接分页 kernel，哪些仍走其他路径。
+9. **把 Week 4 单独作为应用练习。** 观察工具调用怎样改变会话状态，区分模型生成、工具副作用和结果验证。
 
-对 attention、RoPE、GQA、MLP、lm head 画出每一步 tensor shape。
-
-练习二：实现并对比 naive generate 和 KV cache generate。
-
-记录每生成一个 token 的耗时，观察上下文变长后的差异。
-
-练习三：给 generate loop 增加 TTFT 和 TPOT 统计。
-
-区分 prompt prefill 时间和 decode token 时间。
-
-练习四：实现 per-request sampling params。
-
-让同一批请求支持不同 temperature、top-k、top-p。
-
-练习五：对比不同量化 matmul 的速度和误差。
-
-记录输出误差、perplexity 近似指标或生成质量差异。
-
-练习六：给 continuous batching 增加 scheduler 日志。
-
-每轮记录 waiting、running、batch size、prefill token 数和 decode request 数。
-
-练习七：实现 chunked prefill 的不同 chunk size。
-
-比较 TTFT、TPOT p95/p99 和吞吐。
-
-练习八：实现简单 paged KV block manager。
-
-支持 allocate、append、free 和 block table 查询。
-
-练习九：模拟 KV cache OOM。
-
-观察 scheduler 如何拒绝新请求或等待 finished 请求释放 KV。
-
-练习十：写一份从 tiny-llm 到 vLLM 的差距分析。
-
-列出缺失的 API server、streaming、block manager、worker/executor、metrics、分布式和故障恢复能力。
+结果要写明设备、模型、版本、prompt 分布和对照方案。一次小样本跑得更快，不足以证明生产吞吐或服务质量普遍提升。
 
 ## 45.20 适合写进简历的项目描述
 
-如果你基于 tiny-llm 做过实战，可以这样写：
+简历应写你实际实现和验证的内容，可以按下面格式组织：
 
 ```text
-基于 tiny-llm 从底层矩阵 API 实现 Qwen-like LLM 推理流程，完成 attention、RoPE、GQA、RMSNorm、MLP、模型加载、generate 和 sampling；进一步实现 KV cache、continuous batching 和 chunked prefill，并增加 TTFT/TPOT 统计，对比 naive generate、KV cache decode 和不同 chunk size 下的延迟与吞吐表现。
+基于 tiny-llm 固定版本实现/改造了 [具体机制]，覆盖 [对应请求路径或模块]；在 [设备、模型、输入输出分布和并发] 条件下对照 [基线]，测量 [TTFT、TPOT、吞吐、内存或质量指标]，发现 [实际结果和适用边界]。
 ```
 
-更偏系统优化可以写：
+例如，只有确实完成测量时，才能写：
 
 ```text
-在 tiny-llm 基础上实现推理 serving 优化实验，包括量化 matmul、FlashAttention、KV cache、continuous batching 和 paged KV block manager；通过 scheduler 日志和 KV 使用统计分析长 prompt、decode 抖动、显存利用率和 batch size 对 TTFT/TPOT 的影响。
+在 tiny-llm 中实现 chunked prefill 实验，记录 chunk 位置、KV 长度与 scheduler 决策；使用固定模型和混合长短 prompt，对比统一 Prefill 与分块策略的 TTFT、TPOT p95/p99 和完成请求数，并分析长请求等待与短请求响应之间的取舍。
 ```
 
-面试时要强调：
-
-1. 你不是只跑了 demo。
-2. 你理解每个模型组件的 shape 和推理作用。
-3. 你知道 KV cache 为什么改变复杂度。
-4. 你做过 batching、chunked prefill 或 paged attention 相关实验。
-5. 你能把 tiny-llm 的实现映射到 vLLM-like serving engine。
+面试官可能会继续问：你如何保证对照公平、是否重复运行、输出质量怎样验证、不同请求长度下结果是否一致。把这些细节准备好，简历项目才经得起追问。
 
 ## 45.21 常见误区
 
-误区一：只把 tiny-llm 当模型实现教程。
+**沿用旧版周次安排。** 当前课程已调整为四周，Week 2 和 Week 3 的内容也有变化；先看当前 README、课程前言和页面状态。
 
-它确实从模型组件开始，但后半部分重点是 inference serving。
+**把 MLX 当成可在所有 GPU 上直接运行的通用后端。** 课程针对 Apple Silicon/MLX 环境。其他平台要核对可用运行时和课程替代路径。
 
-误区二：跳过 attention/RoPE/GQA，直接看 batching。
+**把权重量化、KV Cache 和 KV 量化混成一件事。** 权重量化改变模型权重表示；KV Cache 复用已算出的中间状态；KV 量化改变缓存数据精度。一个功能不会自动带来另一个功能的效果。
 
-这样很容易不理解 KV cache 的 shape、position 和内存成本。
+**看到 FlashAttention 就假设所有输入都走快速 kernel。** 不同形状可能使用不同实现或回退；读实际路由和支持范围。
 
-误区三：只看能不能生成文本。
+**只看能否生成文本。** 还要看延迟拆分、KV 内存、队列、并发和完成条件。
 
-生成文本只是第一步，更重要的是 TTFT、TPOT、吞吐、显存和 batch 行为。
+**把 Week 4 Agent 课程当作 serving runtime。** Agent 是模型之上的应用流程，不替代前面学的推理执行和服务调度。
 
-误区四：把 MLX 细节当成唯一重点。
-
-MLX 是实现环境，真正可迁移的是推理系统思想：KV cache、batching、attention 优化、block 管理。
-
-误区五：认为 tiny-llm 可以替代生产框架。
-
-它更适合学习和实验，不是完整生产 serving 系统。
+**把课程 benchmark 当成生产保证。** 课程结果只说明指定版本和条件下的观察，应自己固定模型、设备和请求做对照。
 
 ## 45.22 面试官会怎么问
 
-问题一：tiny-llm 适合学什么？
+### 问：tiny-llm 适合学什么？
 
-回答要点：适合从底层实现理解 LLM inference serving 的演进路径：先实现 attention、RoPE、GQA、RMSNorm、MLP、模型加载、generate 和 sampling，再加入 KV cache、量化 matmul、FlashAttention、continuous batching、chunked prefill 和 paged attention。
+说明它能让你从模型组件、单请求生成一路追到缓存、内核、批处理和 KV 分页；再补充它的运行环境和课程状态，避免把教学路径说成生产能力。
 
-问题二：tiny-llm 和 nano-vLLM 有什么区别？
+### 问：tiny-llm 和 nano-vLLM 怎么配合学习？
 
-回答要点：nano-vLLM 更像一个已经成型的轻量 vLLM-like engine，重点看 engine、scheduler、sequence、block manager、model runner；tiny-llm 更课程化，从模型算子和单请求 generate 开始，逐步引入 KV cache、batching、chunked prefill、paged attention 等 serving 优化。
+tiny-llm 帮你理解各项机制为什么出现、计算和内存路径怎么变；nano-vLLM 帮你看这些机制怎样放进 engine、scheduler 和 block manager 的模块结构。
 
-问题三：为什么 GQA 对推理重要？
+### 问：KV Cache 和权重量化分别解决什么问题？
 
-回答要点：GQA 让多个 query heads 共享更少的 KV heads，降低 KV cache 大小和 decode 阶段读取 KV 的带宽压力。KV cache 大小与 `num_kv_heads` 成正比，所以 GQA 对长上下文和高并发 serving 很重要。
+KV Cache 避免生成后续 token 时重算整个 prompt 的历史状态；权重量化用更紧凑的表示保存/读取模型参数。它们作用在不同数据上，改善的瓶颈也不同。
 
-问题四：KV cache 如何改变 generate 的复杂度？
+### 问：Chunked Prefill 为什么有用？
 
-回答要点：没有 KV cache 时，每生成一个 token 都要重算完整上下文；有 KV cache 后，prefill 计算 prompt 并缓存 K/V，decode 每步只输入新 token，追加新 K/V，并 attend over cached K/V，从而避免重复计算历史 token。
+它将长 prompt 拆段，让 scheduler 有机会在段与段之间安排其他请求，从而减少长 Prefill 持续占用执行资源的影响；代价是位置、KV 和调度需要处理得更仔细。
 
-问题五：chunked prefill 解决什么问题？
+### 问：怎样证明一个 serving 优化有效？
 
-回答要点：长 prompt prefill 会阻塞 decode，导致 streaming TPOT 抖动。Chunked prefill 把长 prompt 拆成多个 chunk，让 scheduler 能在 chunk 之间插入 decode，改善 decode 尾延迟，但会引入 chunk size、position 连续性和 KV 逐步写入的复杂度。
+固定模型、设备、请求分布和资源预算，说明指标定义，比较 TTFT、TPOT 高分位、吞吐、错误和内存使用，再按请求长度检查谁得益、谁受损。
 
 ## 45.23 标准回答模板
 
 如果面试官问“你怎么通过 tiny-llm 学推理系统”，可以这样回答：
 
 ```text
-我会把 tiny-llm 当成从模型 forward 演进到 serving engine 的课程来读。第一阶段先实现 attention、RoPE、GQA、RMSNorm 和 MLP，重点不是背公式，而是把 Q/K/V shape、position、num_heads 和 num_kv_heads 搞清楚，因为这些直接决定后面 KV cache 的 shape 和显存成本。
+我会先固定课程版本和环境，再沿四周主线学习。Week 1 从 Attention、RoPE、GQA、归一化和 MLP 走到模型加载、generate 和 sampling，重点看一次请求里的 token、position 和 KV 信息怎样流动。
 
-第二阶段把这些组件组装成 Qwen-like decoder-only 模型，完成模型加载、generate loop 和 sampling。这里我会重点区分 prefill 和 decode：prefill 输入完整 prompt，decode 每次生成一个 token。没有 KV cache 时，每步都重算历史上下文，复杂度很差。
+Week 2 在单请求路径上加入 KV Cache，并观察权重表示、Decode 矩阵向量计算和 Prefill kernel 的变化。这里我会分清缓存复用和权重量化：一个减少重复历史计算，一个改变权重存储和读取方式。
 
-第三阶段进入 serving 优化，引入 KV cache，让 prefill 写入 prompt K/V，decode 每步只计算新 token 的 K/V 并追加到 cache。然后继续看量化 matmul、FlashAttention、continuous batching、chunked prefill 和 paged attention。量化主要降低权重显存和带宽，FlashAttention 优化长 prompt attention 的 IO，continuous batching 让多个请求按 iteration 动态组成 batch，chunked prefill 缓解长 prompt 阻塞 decode，paged attention 则用 block table 管理不连续 KV，降低显存浪费。
+Week 3 再把系统扩展到 Continuous Batching、Chunked Prefill 和 Paged KV。先验证每轮请求状态和页表正确，再看 Attention 如何直接读分页缓存。Week 4 的 coding agent 是应用层扩展，我会和 serving runtime 的学习目标分开。
 
-相比 nano-vLLM，tiny-llm 更适合理解这些能力是怎么从底层一步步长出来的；nano-vLLM 更适合看一个 vLLM-like engine 的模块边界。两个结合起来，一个解释底层计算和优化动机，一个解释 engine 架构。
-
-如果做项目，我会基于 tiny-llm 增加 TTFT/TPOT 统计、scheduler 日志、KV cache 使用统计，比较 naive generate、KV cache decode、continuous batching 和不同 chunked prefill size 下的延迟、吞吐和显存变化。
+项目实验会固定模型、设备和请求分布，记录 TTFT、TPOT、吞吐、KV 占用和错误，再按长短请求分析取舍。tiny-llm 帮我从底层理解优化动机，nano-vLLM 帮我理解这些能力怎样组织成 engine 模块。
 ```
 
 ## 45.24 小练习
 
-1. 画出 tiny-llm 中 attention、RoPE、GQA 的 tensor shape。
-2. 推导 GQA 对 KV cache 大小的影响。
-3. 对比 naive generate 和 KV cache generate 的计算流程。
-4. 给 generate loop 增加 TTFT 和 TPOT 统计。
-5. 解释 prefill 和 decode 在输入 shape、计算量和 KV 写入上的差异。
-6. 实现 per-request sampling params，并说明 batch sampler 如何处理不同参数。
-7. 对比量化 matmul 前后的显存、速度和生成质量。
-8. 解释 FlashAttention 为什么更适合长 prefill。
-9. 设计一个 continuous batching 的状态机。
-10. 实验不同 chunk size 对 TTFT、TPOT 和吞吐的影响。
-11. 设计一个最小 paged KV block manager。
-12. 写一个面试回答：tiny-llm 和 nano-vLLM 应该如何结合学习？
+1. 用一段普通语言解释 Attention 如何让当前 token 利用历史信息。
+2. 说明 Prefill 拆 chunk 时为什么必须保持 position 连续。
+3. 用一个小的 Q head/KV head 数量例子说明 GQA 如何减少 KV 保存量。
+4. 画出有 KV Cache 和无 KV Cache 时的 generate 路径。
+5. 解释权重量化与 KV Cache 分别影响哪类数据和瓶颈。
+6. 画出一个短请求与长请求共享 Continuous Batching 的状态变化。
+7. 设计一份 chunked prefill 对照实验，写明输入分布、TTFT/TPOT 指标和停止条件。
+8. 解释为什么 paged KV 正确不代表 paged Attention kernel 已经实现。
+9. 写出 tiny-llm 和 nano-vLLM 的互补学习路线。
+10. 选一个自己实现过的改动，按面试回答说明代码路径、测量方法和结果边界。
 
 ## 45.25 本章总结
 
-tiny-llm 是一个从底层模型实现走向 LLM serving 的课程型项目。
+tiny-llm 当前课程从模型组件和单请求生成开始，接着优化 KV 与单请求执行，再引入连续批处理、分块 Prefill 和分页 KV，最后扩展到 coding agent 应用流程。
 
-它的价值在于把推理系统拆成一条清晰演进线：先实现 attention、RoPE、GQA、RMSNorm、MLP、模型加载、generate 和 sampling，再引入 KV cache、量化 matmul、FlashAttention、continuous batching、chunked prefill 和 paged attention。
+每一阶段都对应一个工程问题：模型怎样处理位置和历史信息；Decode 怎样避免重复计算；模型权重和 Attention 怎样减少数据搬运；多个请求怎样共享 GPU；KV Cache 怎样避免连续大块分配带来的浪费。
 
-读 tiny-llm 时，不要只关注“能不能生成文本”，而要关注每一步为什么会成为 serving 优化的前置条件：GQA 影响 KV cache 大小，RoPE 影响 position 对齐，KV cache 区分 prefill/decode，continuous batching 改变请求调度，chunked prefill 缓解长 prompt 阻塞，paged attention 解决 KV 显存管理。
+读者掌握这条路线后，应能从实际代码解释每种优化改了哪段请求路径、依赖哪些状态、如何验证收益和边界。tiny-llm 让你看清机制怎样逐步长出来，nano-vLLM 让你看清 engine 模块怎样组合起来。
 
-nano-vLLM 和 tiny-llm 应该结合起来学：tiny-llm 帮你理解底层计算和优化动机，nano-vLLM 帮你理解 vLLM-like engine 的模块边界。
+下一章将继续看 `mini-sglang`，重点转向 runtime 调度、Prefix Sharing 和结构化生成等系统能力。
 
-下一章会进入 `mini-sglang` 学习路线，重点会从 vLLM-like engine 转向 SGLang 的 runtime、prefix sharing、structured generation 和 agent/tool serving 支持。
+## 研究证据记录
+
+课程版本、官方来源和未验证边界见[研究记录](../../research/book24-tinyllm-learning-route-evidence-2026-12-09.md)。

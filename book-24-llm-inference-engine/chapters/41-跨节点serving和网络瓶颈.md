@@ -1,955 +1,414 @@
 # 第 41 章 跨节点 Serving 和网络瓶颈
 
-上一章讲了多级 KV Cache：当 KV 不能只放在单个 GPU 上时，需要 GPU、CPU、SSD、远端缓存和 recompute 共同组成一个系统级缓存层级。
+线上服务从单机扩到多机时，最容易被忽略的问题是：到底有什么数据要跨机器移动？
 
-一旦 KV、模型分片、请求调度或 prefix cache 走出单机，网络就会进入关键路径。
+如果一台机器只负责接收请求，再把请求发给一个完整模型副本，网络主要承担请求和响应。如果一个模型被切到多台机器，机器之间还可能传 activation 或同步张量。如果 Prefill 和 Decode 分在不同节点，就要交接 KV Cache。如果 worker 复用远端前缀，还要查索引并取回缓存。
 
-跨节点 serving 的难点不只是“多几台机器”。真正的问题是：
-
-```text
-模型计算、KV Cache、调度状态、请求流和 streaming 输出，哪些必须跨节点通信？
-这些通信是否会进入 TTFT 或 TPOT 的关键路径？
-```
-
-一句话概括：
-
-> 跨节点 serving 的核心不是把 GPU 堆起来，而是在模型并行、数据并行、PD 分离、KV transfer 和网络拓扑之间做取舍，避免网络把吞吐收益吃掉。
+这些路径虽然都叫“跨节点 serving”，通信频率和对用户的影响完全不同。本章会沿着请求路径拆开看，而不是把网络延迟归结成一个数字。
 
 ## 41.0 本讲范围与资料
 
-本章参考 vLLM parallelism / scaling 文档对 tensor parallel、pipeline parallel、data parallel、单节点 / 多节点部署和 Ray backend 的公开口径；参考 SGLang server arguments、PD disaggregation 和多节点部署相关文档对 TP / DP、PD worker、KV transfer、routing policy 和多节点运行边界的说明；参考 NCCL collective communication 文档对 all-reduce、all-gather、reduce-scatter 等 collective 通信的稳定抽象；并参考 DistServe、Splitwise、Mooncake 等论文对 P/D 分离、KV transfer、goodput、跨节点资源池和网络代价的系统动机说明。
+本章比较五条常见通信路径：多个模型副本之间的请求分流，Tensor Parallel 的 rank 间通信，Pipeline Parallel 的 stage 间 activation，Prefill/Decode 分离中的 KV transfer，以及远端 KV Cache 的读写。重点是判断它们进入 TTFT 还是 TPOT 的关键路径，并说明怎样观测和定位。
 
-本讲只讲跨节点 serving 的通用网络瓶颈：DP 请求分流、TP 高频 collective、PP activation 传输、PD KV transfer、remote KV fetch、topology-aware routing、data plane / control plane 隔离、admission control、backpressure 和 p99 观测。不把某个框架版本的 CLI 参数、Ray / Kubernetes 部署命令、NCCL 环境变量、网卡型号、带宽实测值或 benchmark 排名写成通用标准。
+并行部署的工程建议参考 [vLLM 并行与扩展文档](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/)；Data Parallel 的请求负载均衡和 KV locality 参考 [vLLM DP 部署文档](https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/)。collective 的参与方式参考 [NCCL collective 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)，网络与拓扑诊断参考 [NCCL troubleshooting 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html)。
+
+PD 分离的带宽感知放置参考 [DistServe 的 OSDI 2024 论文](https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin)；KVCache 流水传输参考 [Mooncake 论文](https://madsys.cs.tsinghua.edu.cn/publication/mooncake-a-kvcache-centric-disaggregated-architecture-for-llm-serving/ToS2025-Qin.pdf)。这些资料说明的是特定算法或框架行为，不能替代目标集群上的网络测量。
+
+本章不把网卡标称带宽、固定的 TP/PP 拓扑、NCCL 参数或论文 benchmark 当作通用部署标准。设备、网络、模型和框架版本都会改变实际结果。
 
 ## 41.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章，你应该能做到：
 
-1. 跨节点 serving 为什么比单机多卡复杂得多。
-2. TP、PP、DP、PD 分离在跨节点时分别产生什么网络通信。
-3. 为什么 TP 通常不适合跨低速网络。
-4. KV transfer、remote KV cache 和 prefix sharing 如何受网络影响。
-5. 带宽、延迟、拥塞、拓扑距离如何影响 TTFT、TPOT 和吞吐。
-6. 如何判断网络瓶颈来自 all-reduce、pipeline activation、KV transfer 还是 router。
-7. 跨节点 serving 的部署策略和调优方法。
-8. 面试中如何设计一个跨节点推理服务。
+1. 说清楚请求、激活、KV 和控制消息分别在哪条路径跨节点。
+2. 区分 DP 请求分流、TP collective、PP activation 和 PD KV transfer。
+3. 解释为什么跨节点 TP 可能反复影响 Decode 的 token 间隔。
+4. 估算 KV transfer 的最低传输时间，并说明这还漏了哪些成本。
+5. 判断远端缓存命中和 PD 分离是否值得承担网络开销。
+6. 设计会考虑队列、KV locality 和拓扑距离的路由策略。
+7. 用分阶段指标和请求时间线定位网络瓶颈。
+8. 在面试中给出有测量步骤的多节点部署方案。
 
 ## 41.2 跨节点 Serving 到底跨了什么
 
-跨节点不一定只有一种形态。
+用一次请求把通信路径拆开看：
 
-常见有四类：
+| 路径 | 跨节点的内容 | 典型发生时机 | 优先关注的指标 |
+|---|---|---|---|
+| DP 请求分流 | 请求、少量路由信息、流式响应 | 请求到达和返回时 | 路由时间、队列、KV locality |
+| TP | 分片张量或 collective 结果 | 模型层执行期间，可能每个生成 step 多次 | collective 时间、TPOT、链路状态 |
+| PP | stage 之间的 activation | 每个请求或生成 step 经过 stage 边界时 | stage 等待、activation 传输 |
+| PD 分离 | Prefill 产生的 KV 和请求元数据 | Prefill 完成或增量产生 KV 时 | KV 字节、等待、transfer p95/p99 |
+| Remote KV Cache | 索引请求和缓存块 | 查找、恢复或写出缓存时 | lookup、fetch、恢复、缓存回退 |
 
-1. 多个独立 replica，外部负载均衡。
-2. 一个模型 replica 内部跨节点做 TP/PP。
-3. Prefill worker 和 Decode worker 跨节点，也就是跨节点 PD 分离。
-4. KV Cache、prefix cache 或 session state 跨节点共享。
-
-它们的通信模式完全不同。
-
-```text
-DP replica:
-  request -> one replica
-  replicas mostly independent
-
-TP across nodes:
-  every layer may communicate across nodes
-
-PP across nodes:
-  stage boundary transfers hidden states
-
-PD across nodes:
-  prefill side transfers KV to decode side
-
-remote KV cache:
-  worker fetches or pushes KV blocks over network
-```
-
-所以不能笼统说“跨节点慢”。要问清楚：跨节点的是请求、激活、KV、权重分片通信，还是控制面 metadata。
+先确认传的是什么，再决定该看哪项网络指标。只看服务器总网卡利用率，无法区分 TP collective、KV 传输还是大量 HTTP 流量。
 
 ## 41.3 网络为什么会进入关键路径
 
-Serving 的延迟指标主要有两个：
+请求总耗时由一串可能重叠的工作组成：排队、输入处理、模型执行、KV 传输、Decode 和响应发送。有些工作可以并行；有些必须等前一步完成。网络只有在关键依赖上等待时，才会直接加到用户看到的延迟上。
 
-1. TTFT：从请求进入系统到首 token 返回。
-2. TPOT：生成过程中每个 token 的平均或尾部间隔。
+例如，远端 KV 恢复在首 token 之前完成，可能影响 TTFT；TP rank 之间的同步若位于每个 Decode step 内，可能反复影响 TPOT。相反，如果后台缓存写入与请求执行顺利重叠，虽然网络确实在传数据，也未必增加该请求的关键路径时间。
 
-网络可能进入 TTFT：
-
-```text
-request arrives
-  -> router selects remote worker
-  -> remote prefix lookup
-  -> fetch KV from remote cache
-  -> prefill or decode
-  -> first token returns
-```
-
-网络也可能进入 TPOT：
-
-```text
-decode step
-  -> TP all-reduce across nodes
-  -> next layer
-  -> TP all-reduce across nodes
-  -> ...
-  -> output token
-```
-
-或者：
-
-```text
-decode step waits for missing KV from remote
-```
-
-只影响 TTFT 的网络开销，有时还能接受。影响每个 decode step 的网络开销，通常更危险。
-
-因为 decode 是高频循环：
-
-```text
-one network hiccup per request -> occasional TTFT spike
-one network hiccup per token   -> continuous TPOT jitter
-```
+排查时要把“网络有流量”和“网络导致请求等待”分开。应记录请求在每个阶段的开始、结束和等待点，并检查 GPU 是否在等通信、通信是否在等队列或另一 rank。
 
 ## 41.4 带宽和延迟不是一回事
 
-网络瓶颈通常分成两个维度：
+**带宽**回答“持续传输时每秒能搬多少数据”；**延迟**回答“一次通信要等多久”。大块 KV 更容易受传输容量和拥塞影响；小而频繁的 collective 更容易受通信延迟和同步影响。实际请求还要支付排队、协议、复制和恢复成本。
 
-1. Bandwidth：单位时间能传多少数据。
-2. Latency：一次通信来回或单向需要多久。
+用第四十章的示例容量做一次传输下限估算：如果 32,768 个 token 的 KV 约为 4 GiB，且当前链路实际能提供 25 GiB/s，那么仅传数据就至少需要约 160 ms。这个数字不包含索引查询、队列、布局转换、接收端分配和校验。标称链路带宽也不等于当前可用带宽。
 
-大对象传输更看带宽。
-
-例如 KV transfer：
-
-```text
-KV bytes = 2 GB
-effective bandwidth = 25 GB/s
-transfer time ~= 80 ms
-```
-
-小而频繁的通信更看延迟。
-
-例如 TP all-reduce：
-
-```text
-每层一次或多次 collective
-每个 decode token 走几十层
-```
-
-即使每次传的数据不大，如果通信频率极高，延迟也会累积成 TPOT。
-
-面试中可以这样说：
-
-```text
-KV transfer 更偏大块带宽问题，跨节点 TP 更偏高频 latency + collective bandwidth 问题。
-```
+小消息也可能很慢。即使一次传输只有少量字节，只要它出现在模型执行的高频同步点，每次等待都可能被用户感知。若通信可以和计算重叠，则要测量未被覆盖的等待时间，而不能把所有通信耗时简单相加。
 
 ## 41.5 常见互联层级
 
-从快到慢，常见互联大致是：
+常见数据路径可能经过 GPU 间互联、主机 PCIe/NUMA、机内网卡、机架网络或更远的集群网络。NVLink、PCIe、InfiniBand、RoCE 和 Ethernet 是不同技术和部署配置的例子；名称本身不能告诉你当前链路的可用带宽或 p99 延迟。
 
-```text
-GPU HBM
-  -> NVLink / NVSwitch
-  -> PCIe
-  -> InfiniBand / RoCE / RDMA network
-  -> ordinary Ethernet
-```
+| 通信范围 | 需要核对什么 | 常见用途 |
+|---|---|---|
+| GPU 到 GPU，机内 | GPU 拓扑、互联路径、rank 到设备映射 | TP、机内 activation 或 KV 复制 |
+| GPU 到主机 | PCIe/NUMA、pinned memory、拷贝路径 | CPU offload、staging buffer |
+| 节点到节点，同机架 | 网卡、RDMA/TCP 路径、oversubscription、队列 | 多节点 PP、PD transfer |
+| 跨机架或更远 | 路由跳数、拥塞域、故障域和服务策略 | DP 请求分流、远端缓存，经过验证的 KV 路径 |
 
-不同层级适合的通信不同。
-
-| 互联 | 典型范围 | 特点 | 适合通信 |
-| --- | --- | --- | --- |
-| NVLink/NVSwitch | 单机多 GPU | 低延迟高带宽 | TP、GPU-GPU KV copy |
-| PCIe | 单机 CPU-GPU/GPU-GPU | 带宽和拓扑受限 | CPU offload、一般 GPU copy |
-| InfiniBand/RDMA | 跨节点 | 高性能网络，但部署复杂 | PP、PD KV transfer、跨节点通信 |
-| RoCE | 跨节点以太网 RDMA | 依赖网络配置 | RDMA transfer、分布式 serving |
-| 普通以太网 | 跨节点 | 延迟高、抖动大 | 控制面、低频请求转发 |
-
-跨节点 serving 通常要尽量把高频同步通信限制在高速互联范围内。
+NCCL 会根据拓扑选择通信路径；部署者仍要确认它发现了正确的 GPU、网卡和连接。[NCCL overview](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/overview.html)。实际调优应以目标机器的拓扑和诊断结果为准，不套用固定速度排序。
 
 ## 41.6 Data Parallel 跨节点
 
-Serving 中的 Data Parallel 通常是多个独立 replica。
+在常见的 Dense serving 部署中，DP 是多个模型副本分别处理不同请求。Router 把请求交给其中一个副本，Decode 期间各副本通常不需要为该请求交换张量。这样横向扩展的主要通信是请求转发、状态查询和响应返回。
 
-例如：
+但不能把“DP 一定完全独立”当成所有模型的事实。MoE、Expert Parallel 或混合并行可能需要不同 rank 之间同步；vLLM 文档明确指出某些 DP 与专家层组合下 rank 并非完全独立。[vLLM DP 部署文档](https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/)。
 
-```text
-router
-  -> replica 0: model copy + KV cache
-  -> replica 1: model copy + KV cache
-  -> replica 2: model copy + KV cache
-  -> replica 3: model copy + KV cache
-```
-
-DP 的跨节点通信最少。
-
-每个请求只进入一个 replica，decode 过程中不需要和其他 replica 同步。
-
-它的优点是：
-
-1. 横向扩吞吐简单。
-2. 故障隔离好。
-3. TPOT 不依赖跨 replica 通信。
-4. 调试相对容易。
-
-它的代价是：
-
-1. 每个 replica 都要一份权重。
-2. 每个 replica 有独立 KV Cache。
-3. prefix cache 容易重复。
-4. 负载均衡要考虑 KV locality。
-5. 热点 session 可能集中到某个 replica。
-
-DP 适合模型单个 replica 能放下，主要目标是提升总 QPS 的场景。
+路由也不是只看 GPU 利用率。每个副本有自己的 KV Cache；若请求的公共前缀只在副本 A 上，而副本 B 需要重新 Prefill 或远端拉取，较低负载的 B 不一定更快。vLLM 文档建议在负载均衡中考虑队列和 KV 状态。扩容后要测路由收益是否抵消了缓存局部性损失。
 
 ## 41.7 Tensor Parallel 跨节点
 
-Tensor Parallel 把每层矩阵或 attention heads 切到多个 rank。
+Tensor Parallel 会把一个模型层内的张量工作分给多个 GPU rank。很多实现需要在层执行过程中让 rank 做 collective 或其他同步通信。NCCL 的 AllReduce 会让每个参与 rank 提供输入，并让各 rank 获得相同的归约结果；collective 需要所有参与 rank 按约定完成操作。[NCCL collective 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)。
 
-它的问题是通信频率高。
+若 TP group 跨节点，通信可能在很多层、很多 Decode step 中反复出现。Decode 每次只推进有限的 token 工作，因此通信等待可能直接影响 token 间隔。长 Prefill 也会传输张量，但其计算和通信形态与逐 token Decode 不同，不能只用一个延迟指标概括。
 
-decode 每生成一个 token，都要经过所有层。每层可能需要：
-
-1. all-reduce。
-2. all-gather。
-3. reduce-scatter。
-4. rank 间同步。
-
-如果 TP group 跨节点，通信路径变成：
-
-```text
-GPU rank on node A
-  -> network
-  -> GPU rank on node B
-```
-
-这会直接影响 TPOT。
-
-因此常见原则是：
-
-```text
-TP 尽量限制在单节点 NVLink/NVSwitch 内。
-跨节点扩展优先考虑 PP 或 DP。
-```
-
-例如 2 台 8 卡机器：
-
-```text
-推荐：TP=8, PP=2
-谨慎：TP=16, PP=1
-```
-
-前者把高频 TP 通信留在节点内，只让 pipeline stage 跨节点传 hidden states。后者每层都可能跨节点 collective，TPOT 更容易变差。
-
-当然，如果网络极强、collective 优化很好、模型必须这样切，也不是绝对不能跨节点 TP。但它应该是经过压测验证的选择，而不是默认选择。
+当模型能放入单节点多卡时，通常先把 TP 放在该节点高速互联范围内。若必须跨节点切模型，vLLM 文档给出的常见做法是每节点内部使用 TP，节点之间使用 PP；它也指出跨节点 TP 需要高速网络适配器。[vLLM 并行与扩展文档](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/)。这是一种起始方案，是否最好还要通过目标负载测量。
 
 ## 41.8 Pipeline Parallel 跨节点
 
-Pipeline Parallel 按层切分模型。
+Pipeline Parallel 按模型层划分 stage，stage 之间传递 activation。一个请求从前面的 stage 运行到后面的 stage；生成每个新 token 时也要走完所需 stage。因此 PP 同样可能影响 Decode 延迟，只是通信位置和频率不同于 TP 的层内同步。
 
-跨节点时，stage 之间传递 hidden states。
+PP 需要观察的不只是网络耗时，还包括：
 
-例如：
+- 每个 stage 的计算时间是否均衡；
+- 某个 stage 是否经常等待前后 stage；
+- batch 是否足以填充流水线；
+- activation 是否在跨节点链路中排队；
+- 失败后一个 stage group 怎样恢复或退出。
 
-```text
-node 0: layers 0-19
-node 1: layers 20-39
-```
-
-请求执行路径是：
-
-```text
-input hidden states
-  -> node 0 forward
-  -> transfer activations to node 1
-  -> node 1 forward
-  -> logits
-```
-
-PP 的跨节点通信频率通常低于 TP，因为它不是每层都 collective，而是在 stage 边界传 activation。
-
-但 PP 有自己的问题：
-
-1. 单请求延迟增加。
-2. pipeline bubble。
-3. stage 负载不均。
-4. continuous batching 更复杂。
-5. stage 之间的通信也会影响 TPOT。
-
-Serving 中 decode step 很小，如果 batch 不够或调度不好，pipeline 很容易填不满。
-
-所以 PP 适合：
-
-1. 模型单节点放不下。
-2. 跨节点 TP 通信太贵。
-3. 层切分比较均衡。
-4. 有足够并发填 pipeline。
-
-不适合：
-
-1. 极低延迟、小并发场景。
-2. stage 间网络很差。
-3. 模型层耗时严重不均且无法均衡切分。
+当单节点放不下模型时，节点内 TP、节点间 PP 是常见组合。若并发太低、stage 很多或链路较慢，流水线可能等待多于计算。评估端到端 TTFT、TPOT 和各 stage 的等待时间，不要只看 GPU 利用率。
 
 ## 41.9 TP + PP 组合
 
-大模型 serving 常见组合是节点内 TP、节点间 PP。
+假设有两台机器，每台 8 张 GPU，模型需要 16 张卡才能运行。一种清晰的教学拓扑是：每台机器内部使用 TP=8，两台机器按模型层分成 PP=2 个 stage。
 
-例如 4 台机器，每台 8 张 GPU：
+~~~text
+节点 A：8 张 GPU，负责前半段模型层，节点内 TP
+                    |
+                    | stage activation
+                    v
+节点 B：8 张 GPU，负责后半段模型层，节点内 TP
+~~~
 
-```text
-TP = 8
-PP = 4
-total GPUs = 32
-```
+这个例子说明的原则是把高频层内通信尽量留在节点内，让跨节点路径承担 stage 之间的 activation。vLLM 的多节点文档也以每节点 TP、节点数 PP 展示常见配置。[vLLM 并行与扩展文档](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/)。
 
-含义是：
-
-```text
-每个 pipeline stage 用一整台机器的 8 张 GPU 做 TP
-4 台机器按层组成 PP
-```
-
-这样做的好处是：
-
-1. 每层内部高频 TP 通信走节点内 NVLink/NVSwitch。
-2. 跨节点只传 stage activation。
-3. 可以支持单节点放不下的大模型。
-4. 网络通信模式更可控。
-
-代价是：
-
-1. 单个 replica 占用大量 GPU。
-2. pipeline bubble 需要并发填充。
-3. 任一节点慢都会拖慢整个 replica。
-4. KV Cache 也按 stage/rank 分布，管理更复杂。
-
-面试中这个组合非常常见，应该熟练表达。
+这不是所有模型都适合的固定配置。最终还要根据层数、每 stage 计算量、设备拓扑、可用网络和并发重新切分。一个节点故障或变慢可能拖住所在模型副本，所以容量和故障恢复也要纳入方案。
 
 ## 41.10 PD 分离跨节点
 
-PD 分离把 prefill 和 decode 放到不同 worker 或资源池。
+PD 分离把输入处理和后续生成放到不同实例或资源池。两个池若在不同节点，Prefill 侧要把请求所需的 KV 状态交给 Decode 侧。传输可以在 Prefill 完成后发生，也可能按实现逐步进行；时机取决于 connector 和调度协议。
 
-跨节点 PD 的通信核心是 KV transfer。
+DistServe 论文指出，Prefill 与 Decode 分离可以分别配置资源，但同时要按集群带宽放置两阶段以减少通信成本。[DistServe OSDI 2024](https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin)。因此决策要比较两边的计算隔离收益与 KV 交接成本。
 
-流程大致是：
-
-```text
-request -> prefill worker
-prefill worker computes prompt KV
-prefill worker transfers KV to decode worker
-decode worker starts streaming decode
-```
-
-网络开销主要体现在：
-
-1. prefill 完成后 KV 传输时间。
-2. decode worker 等待 KV 的时间。
-3. 多个 transfer 并发导致的网络拥塞。
-4. 传输失败或超时后的恢复。
-
-PD 分离是否值得，取决于：
-
-```text
-P/D 资源隔离收益
-  > KV transfer 成本 + 调度复杂度 + 网络抖动成本
-```
-
-如果网络很差，跨节点 PD 可能把原来的 compute interference 变成 network interference。
-
-这也是为什么 PD 分离常常需要高性能 transfer backend，例如 RDMA、GPUDirect RDMA、UCX、NIXL、Mooncake 这类能力或系统。
+跨节点 PD 常见等待点包括：KV 尚未传完、Decode 目标空间未准备好、传输队列排队、或者目标 worker 负载过高。只看到 Prefill worker 更空闲，不能证明用户首 token 会更快。应把 KV transfer 和 decode admission 加进 TTFT 时间线。
 
 ## 41.11 KV Transfer 的网络成本
 
-KV transfer 的数据量与 prompt length、层数、KV heads、head dim、dtype 和 TP 切分有关。
+KV transfer 的数据规模主要受输入中需要交接的 token 数、模型层数、KV heads、head dimension、KV 数据格式和并行布局影响。输入越长，通常要交接的 KV 越多；GQA/MQA 等减少 KV heads 的结构会改变每 token 的缓存大小。第四十章的示例可以帮助估算单请求容量，但跨节点真实 payload 还会受 sharding、padding、传输格式和转换方式影响。
 
-可以粗略理解为：
+把请求按阶段拆开：
 
-```text
-kv_bytes
-  ~= num_tokens
-    * num_layers
-    * kv_heads
-    * head_dim
-    * 2  # K and V
-    * bytes_per_element
-```
+~~~text
+Prefill 计算 KV
+    -> 传输队列等待
+    -> 数据经网络到达
+    -> 目标侧接收、校验、映射
+    -> Decode 确认可用后继续生成
+~~~
 
-如果模型使用 GQA/MQA，KV heads 更少，KV transfer 压力会降低。
-
-如果 prompt 很长，KV transfer 会非常大。
-
-例如：
-
-```text
-short prompt: 512 tokens
-long prompt: 32000 tokens
-```
-
-后者 KV bytes 可能是前者的 62.5 倍。
-
-因此跨节点 PD 对长 prompt 更敏感。Chunked prefill 可以把 transfer 流水化，但不能消除总 bytes。
+传输可以与计算重叠时，用户只承担未被隐藏的部分；若目标先等待全部 KV，则等待点可能更明显。应量出每阶段字节数、队列时间、实际传输时间和目标侧准备时间。
 
 ## 41.12 Remote KV Cache 的网络成本
 
-Remote KV Cache 和 PD KV transfer 很像，但访问模式可能不同。
+Remote KV Cache 的读写模式可能比一次 PD 交接更复杂：一个 worker 先查元数据，命中后再从某个后端取块；后续请求可能在另一个 worker 命中同一份缓存。它也可能完全命中本地副本，因此“用了 remote KV Cache”不等于“每次都跨节点”。
 
-PD transfer 通常是一次请求内从 prefill 到 decode 的交接。
+取远端缓存的总成本包括查询、排队、读取、网络、校验、布局处理和放入可执行层级的时间。该时间应与重算输入的等待和 Prefill 时间比较。如果数据正在热点节点、网络拥塞，或者目标层级没有空间，命中仍可能增加延迟。
 
-Remote KV Cache 可能是多请求、多 worker 共享的缓存。
-
-访问路径可能是：
-
-```text
-worker -> metadata service -> remote KV store -> worker
-```
-
-它的成本包括：
-
-1. metadata lookup。
-2. remote read/write。
-3. 网络传输。
-4. 反序列化或解压。
-5. CPU staging。
-6. GPU copy。
-7. consistency check。
-
-所以 remote cache hit 不等于快。
-
-更准确的判断是：
-
-```text
-remote_hit_latency + promote_latency < recompute_latency
-```
-
-并且不能明显影响其他请求的 TPOT。
+PD handoff 通常为一个正在处理的请求交付状态；remote cache 更偏向以后复用或跨 worker 查找。两者都可能移动 KV，但缓存生命周期和责任不一样。
 
 ## 41.13 Router 也会制造网络瓶颈
 
-很多人只关注 GPU 间通信，忽略 router。
+Router 不只把 HTTP 请求转发给空闲 worker。跨节点部署中，它可能要选择 DP 副本、Prefill/Decode 配对、缓存位置，并判断哪些 worker 有足够 KV 空间。
 
-跨节点 serving 中，router 负责：
+若 router 只按当前 GPU 利用率选最空闲节点，可能把请求发到没有前缀缓存的远端，增加一次远程拉取；也可能让 P 和 D 分到网络距离很远的节点。相反，若只追求缓存命中，也可能将流量集中到一个热点 worker。
 
-1. 选择 replica。
-2. 选择 prefill worker。
-3. 选择 decode worker。
-4. 根据 KV locality 路由。
-5. 做 admission control。
-6. 管理 streaming 连接。
-7. 处理重试和故障转移。
-
-如果 router 不理解网络拓扑，就可能做出坏决策。
-
-例如：
-
-```text
-prefill worker on rack A
-decode worker on rack B
-remote KV cache on rack C
-```
-
-这个请求可能经历多次跨 rack 传输。
-
-更好的路由要考虑：
-
-1. worker 当前负载。
-2. GPU KV capacity。
-3. prefix cache locality。
-4. P/D worker 网络距离。
-5. pending KV transfers。
-6. 当前网络拥塞。
-7. tenant 或 session affinity。
-
-这就是 topology-aware routing 和 KV-aware routing。
+实用路由需要比较候选 worker 的预计成本：队列、并发数、KV 容量、prefix locality、跨节点传输、当前网络排队和目标 SLO。vLLM DP 文档也描述了根据运行/等待队列和各 rank KV 状态做请求平衡的考虑。[vLLM DP 部署文档](https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/)。
 
 ## 41.14 拓扑距离
 
-网络拓扑不是平的。
+拓扑距离不只是地理距离，还包括路径经过的交换机、共享带宽、网卡和拥塞域。两个节点即使在同一机房，也可能因为路径不同而表现差异很大。
 
-常见层级包括：
+把通信需求映射到拓扑时，可以按这几个问题判断：
 
-```text
-same GPU island
-same node
-same rack
-same cluster fabric
-cross rack
-cross zone
-```
+- TP collective 是否经过节点间网络？如果是，测每 step 的影响。
+- PP activation 路径是否经过拥塞链路？检查 stage 等待。
+- P 与 D 是否能放在低延迟、带宽足够的节点组合？
+- Remote KV 数据在哪个机架或存储池，能否本地优先？
+- Router 与 API gateway 是否需要经过额外 hop？
 
-同样是“远端”，距离可能完全不同。
-
-例如：
-
-```text
-same node NVLink transfer: very fast
-same rack RDMA: acceptable
-cross rack under congestion: unstable
-cross zone: usually not for TPOT path
-```
-
-跨节点 serving 的原则是：
-
-```text
-高频、低延迟通信放近；低频、大块、可异步通信可以放远。
-```
-
-对应到不同通信：
-
-1. TP collective：尽量同机。
-2. PP activation：尽量同 rack 或高性能 fabric。
-3. PD KV transfer：最好 topology-aware 配对。
-4. remote KV cache：尽量按 locality 分片或复制。
-5. 控制面 metadata：可以更远，但要有缓存和超时。
+一个实用原则是：频繁同步的通信尽量放在短且稳定的路径；可以异步的大对象写入或低频缓存恢复，才考虑更远的层级。最终仍要用真实拓扑与流量验证，不能只按“同机架”或“跨机架”标签推断速度。
 
 ## 41.15 拥塞和尾延迟
 
-网络平均带宽够，不代表 serving 稳定。
+带宽平均值合格，不表示每个请求都稳定。多个 Prefill 同时传大块 KV、TP collective、远端缓存读取和 HTTP streaming 都可能争用链路或网卡队列。遇到突发流量时，排队会让 p95/p99 远高于 p50。
 
-LLM serving 很怕 tail latency。
+Collective 还要求参与 rank 按同一操作协作；若某个 rank 所在链路或 GPU 更慢，整个同步阶段可能等它完成。NCCL 文档强调 collective 需要各 rank 正确参与，排查时应结合拓扑和诊断工具，而不是只调模型 batch。[NCCL collective 文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)。
 
-例如：
-
-```text
-p50 transfer latency = 20 ms
-p99 transfer latency = 300 ms
-```
-
-如果 p99 transfer 在 TTFT 关键路径上，用户会感到首 token 很慢。
-
-如果 p99 communication 在 decode step 中，streaming 会卡顿。
-
-造成 tail latency 的原因包括：
-
-1. 多个 worker 同时传大 KV。
-2. collective 与 KV transfer 争用网络。
-3. remote cache 热点 shard。
-4. rack 间 oversubscription。
-5. RDMA 配置或网卡队列问题。
-6. TCP retransmission 或 congestion control。
-7. metadata service 抖动。
-
-因此观测 p50 不够，必须看 p95/p99。
+看 p50 和 p99 的差距、队列深度、重传/错误、每个 rank 的时长和链路利用率。不要把每个 p99 问题都归因于模型推理时间。
 
 ## 41.16 Control Plane 和 Data Plane
 
-跨节点 serving 可以分成控制面和数据面。
+**Control Plane** 管理 worker 注册、健康状态、负载信息、路由和传输元数据；**Data Plane** 搬运请求内容、KV、activation、collective 张量和 streaming token。
 
-控制面包括：
+两者的数据量和时效要求不同。控制消息通常较小，但如果健康检查或路由请求被拥塞队列拖延，系统可能误判 worker 不健康；数据面的大流量如果没有容量管理，则会挤压其他关键路径。
 
-1. worker 注册。
-2. heartbeat。
-3. 负载信息上报。
-4. KV metadata 查询。
-5. 路由决策。
-6. transfer plan。
-7. 失败恢复。
-
-数据面包括：
-
-1. 请求输入。
-2. streaming token 输出。
-3. KV transfer。
-4. activation transfer。
-5. collective communication。
-6. remote cache read/write。
-
-控制面通常数据量小，但对一致性和超时敏感。
-
-数据面数据量大，直接影响带宽和延迟。
-
-设计上要避免控制面阻塞数据面，也要避免数据面拥塞导致控制面心跳误判。
+可以用独立队列、优先级或网络策略降低互相干扰，但不一定要物理上使用两张网卡。先测到实际竞争，再选择隔离方式。需要定义超时和重试边界，避免控制面重试反而加重数据面拥塞。
 
 ## 41.17 Streaming 输出路径
 
-Serving 不是只算完返回一个结果，很多场景需要 token streaming。
+Streaming token 很小，但需要连续送达客户端。一个常见路径是：
 
-跨节点时，streaming 路径可能是：
+~~~text
+Decode worker -> API server 或 gateway -> 客户端连接
+~~~
 
-```text
-decode worker -> router/gateway -> client
-```
+若 gateway、NIC 或传输队列同时承载大块 KV，拥塞可能延迟 token 返回；若 API server 单节点承担太多流连接，也可能成为瓶颈。具体是否共用队列取决于部署结构，不能假设 GPU 慢就是 token 卡顿的原因。
 
-也可能是：
-
-```text
-decode worker -> frontend connection owner -> client
-```
-
-需要注意：
-
-1. token 输出很小但频繁。
-2. 不应被大 KV transfer 阻塞。
-3. gateway 不能成为单点瓶颈。
-4. backpressure 要能传回 decode scheduler。
-5. worker fail 后 streaming 如何结束要明确。
-
-如果 streaming channel 和大对象 transfer 共用同一拥塞路径，也可能出现用户看到 token 断断续续的问题。
+排查时分别记录生成 token 的时间戳、worker 发出时间、gateway 收到时间和客户端收到时间。如果 worker 连续生成而客户端间隔不稳，重点查响应转发、缓冲和网络队列。请求取消或客户端断连时，也要确保后端请求停止或释放资源。
 
 ## 41.18 跨节点 Batch 和负载均衡
 
-Continuous batching 在单机内已经复杂，跨节点后更复杂。
+Continuous batching 在单机内动态组织请求；跨节点后还要先决定请求由哪个副本或 rank 处理。一次路由如果忽略缓存和网络，可能在“看起来负载均衡”的同时增加远端读取或 Prefill 重算。
 
-对于 DP replicas，router 要把请求分配给不同 replica。
+举例：
 
-简单 least-loaded 策略可能不够。
+~~~text
+节点 A：当前队列略长，但已有该请求的长前缀
+节点 B：当前队列较短，但没有缓存，需要远端读取或重新 Prefill
+~~~
 
-因为一个 worker 负载低，不代表它适合这个请求。
+到底选 A 还是 B，要比较预计完成成本，而非只比较队列长度。还要防止所有请求都被同一个热门前缀吸引到 A，造成热点。可根据缓存命中收益、负载和迁移成本做带约束的分流。
 
-还要看：
-
-1. 该请求 prefix 是否在这个 worker。
-2. 这个 worker 的 KV blocks 是否足够。
-3. 当前 decode batch 是否稳定。
-4. 是否有 pending transfer。
-5. 网络距离是否近。
-6. 租户配额是否允许。
-
-例如：
-
-```text
-worker A: load 70%, prefix hit on GPU
-worker B: load 20%, no prefix hit, remote fetch required
-```
-
-worker A 可能反而更快。
-
-所以跨节点路由目标不是最小当前负载，而是最小预计完成成本。
+不同引擎的 DP rank 共享、coordinator 和 API 进程组织方式会随版本变化。扩展到更多节点时，还要测 router/API server 本身是否成为流量瓶颈。
 
 ## 41.19 Admission Control
 
-跨节点系统更需要 admission control。
+Admission Control 在系统来不及处理新请求时，决定接收、排队、限速或拒绝哪些请求。跨节点场景可以按请求数，也可以按 token、预计 KV 字节和传输队列容量做限制。
 
-如果没有限制，可能出现：
+需要关注的资源包括：
 
-```text
-大量长 prompt 同时进入
-  -> prefill worker 忙
-  -> KV transfer 排队
-  -> decode worker 等 KV
-  -> network saturated
-  -> TTFT/TPOT 全部恶化
-```
+- Prefill 队列和预计 KV 产出；
+- 每个 Decode worker 可用 KV block；
+- 在途 KV transfer 字节和队列；
+- 远端缓存读取并发；
+- 租户长 prompt 并发；
+- API 和 router 的待处理连接。
 
-Admission control 可以限制：
+只有请求数上限可能不够：一个 500-token 请求和一个 50,000-token 请求对 Prefill 与 KV 传输的压力不同。可以在队列或在途字节接近上限时暂停放入新的长 Prefill，并给用户明确的排队、限速或过载响应。
 
-1. 同时进行的 KV transfer 数。
-2. 每个 worker 的 pending transfer bytes。
-3. 每个租户的长 prompt 并发。
-4. remote cache read/write QPS。
-5. 跨 rack traffic。
-6. prefill queue length。
-7. decode queue length。
-
-一个简单规则是：
-
-```text
-if pending_kv_transfer_bytes > threshold:
-    stop admitting long-prefill requests
-```
-
-这不是降低吞吐，而是避免系统进入拥塞崩溃。
+具体阈值要以实测容量和 SLO 设定。vLLM DP 文档展示了队列请求数和 token admission 控制的作用范围；这些参数的语义属于对应版本。[vLLM DP 部署文档](https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/)。
 
 ## 41.20 Backpressure
 
-Backpressure 是下游压力向上游传递。
+Backpressure 是下游拥塞时让上游减慢或停止继续投递。PD 分离中，如果 Decode 没有空闲 KV 空间或 transfer 队列已满，Prefill 侧继续计算更多请求，会让已生成 KV 堆积。
 
-跨节点 PD 中尤其重要。
+可以把反馈路径设计成：
 
-例如 decode worker 消费不过来：
+~~~text
+Decode 可用空间下降 / transfer 队列增长
+    -> router 降低该目标的分配权重
+    -> Prefill 降低新长请求准入
+    -> 在途传输回到可控范围
+~~~
 
-```text
-decode worker KV capacity low
-  -> pending transfers increase
-  -> prefill workers should slow down
-  -> router should stop assigning more long prompts
-```
-
-如果没有 backpressure，prefill 侧会继续生成大量 KV，最后造成：
-
-1. 网络排队。
-2. CPU staging buffer 堆积。
-3. GPU blocks 预留失败。
-4. 请求超时。
-5. 大量无用 prefill 计算。
-
-Backpressure 信号可以包括：
-
-1. decode queue length。
-2. available KV blocks。
-3. pending transfer bytes。
-4. network utilization。
-5. remote cache latency。
-6. TPOT p95/p99。
+选择信号时不要只看网络利用率。还要看目标 KV 空间、待接收字节、请求剩余 deadline、传输失败和 Decode 队列。阈值最好带恢复区间，避免一会儿暂停、一会儿恢复造成反复震荡。
 
 ## 41.21 故障模式
 
-跨节点 serving 的故障模式比单机多。
+跨节点路径会新增链路和状态故障：
 
-常见包括：
+- worker 或某个并行 rank 退出；
+- collective 超时或参与 rank 状态不一致；
+- KV 只传到一部分，或目标 buffer 分配失败；
+- 元数据已经更新，但远端对象不可读；
+- 请求超时或客户端取消时仍有大传输在跑；
+- router 重试造成重复计算或重复传输；
+- 网络恢复后迟到的旧结果又被应用到新请求；
+- gateway 或共享网络拥塞导致 streaming 断开。
 
-1. worker crash。
-2. network timeout。
-3. partial KV transfer。
-4. remote cache write succeeded but metadata update failed。
-5. metadata says KV exists but data missing。
-6. TP/PP group 中一个 rank 掉线。
-7. router 重试导致重复请求。
-8. streaming 中途断开。
-9. prefill 成功但 decode worker 已不可用。
-10. remote cache shard 热点或不可用。
-
-系统要明确每种失败后的策略：
-
-1. retry。
-2. reroute。
-3. recompute。
-4. cancel request。
-5. clean partial KV。
-6. degrade to local only。
-
-不要让半完成的 KV 长期占用 cache，也不要让 metadata 指向不存在的数据。
+系统需要为每个请求保存明确的终态和代次，传输完成后再发布可读状态。取消后应停止或丢弃无效传输，并清理目标 buffer 和索引。一个 rank 失败后整个 group 是否能恢复，取决于运行时；不要把“重试一次”当成统一策略。
 
 ## 41.22 观测指标
 
-跨节点 serving 的指标要按通信类型拆开。
+把指标按请求阶段和通信类型组织：
 
-总体指标：
+| 观察面 | 指标例子 |
+|---|---|
+| 用户请求 | TTFT、TPOT/ITL、端到端延迟、取消/超时率，按输入长度和输出长度分组 |
+| 路由与排队 | router 决策时间、各 worker running/waiting 队列、拒绝数、缓存 locality |
+| KV transfer | 发送/接收字节、队列时间、传输 p50/p95/p99、失败与重试、目标 buffer 等待 |
+| TP/PP | collective 时间、stage activation 等待、rank 间最大/最小耗时差 |
+| 网络 | NIC 利用率、错误/重传、拥塞丢包、队列和跨机架流量 |
+| GPU 与缓存 | Prefill/Decode step 时间、KV block 使用、显存、抢占与重算 |
 
-1. TTFT p50/p95/p99。
-2. TPOT p50/p95/p99。
-3. end-to-end latency。
-4. throughput tokens/s。
-5. request timeout rate。
+vLLM 的指标文档定义了 request queue、TTFT、TPOT 等服务观测项；NCCL 提供拓扑与通信诊断入口。[vLLM metrics](https://docs.vllm.ai/en/latest/design/metrics/)；[NCCL diagnostics](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/diagnostics.html)。
 
-网络数据面指标：
-
-1. KV transfer bytes/s。
-2. KV transfer latency p50/p95/p99。
-3. remote KV read latency。
-4. remote KV write latency。
-5. activation transfer latency。
-6. collective communication time。
-7. RDMA/TCP error count。
-8. network retransmission。
-9. NIC utilization。
-10. cross-rack traffic bytes。
-
-调度指标：
-
-1. pending transfer count。
-2. pending transfer bytes。
-3. prefill queue length。
-4. decode queue length。
-5. router decision latency。
-6. topology-aware routing hit rate。
-7. prefix locality hit rate。
-8. admission rejection count。
-9. backpressure activation count。
-
-GPU 侧指标：
-
-1. GPU utilization。
-2. GPU memory utilization。
-3. KV block utilization。
-4. preemption count。
-5. decode step latency。
-6. prefill latency。
-
-关键是把延迟拆到阶段，否则只看总 latency 不知道瓶颈在哪。
+指标最好带 request ID、worker、rank、阶段和时间戳来串联；避免把用户文本或高基数字段直接作为 Prometheus 标签。关键是能沿一条请求追踪等待发生在哪，而不是堆很多无法关联的平均值。
 
 ## 41.23 如何定位网络瓶颈
 
-可以按路径定位。
+按这个顺序排查：
 
-第一步，看是 TTFT 还是 TPOT 变差。
+1. **先判断哪里变差。** TTFT 变差时，查队列、Prefill、KV lookup/transfer 和路由；TPOT 变差时，查 Decode step、TP collective、PP stage 等待，以及是否有远端读取进入生成路径。
+2. **按请求大小分组。** 长输入更差，检查 Prefill 和 KV 传输字节；长输出更差，检查重复 Decode step 通信。
+3. **串起阶段时间线。** 对同一个 request ID 记录排队、计算、传输、恢复、首 token 和 streaming 发送时间。
+4. **比较 rank 和节点。** 同一 collective 中找最慢 rank，检查它对应的 GPU、网卡和链路。
+5. **比较拓扑路径。** 在等价负载下比较单节点、同机架或不同部署路径，确认差异是否随网络边界出现。
+6. **先做链路诊断，再改框架参数。** NCCL 文档建议用其 diagnostics 和底层网络工具检查拓扑、GPU/NIC 路径和设备连通性。[NCCL troubleshooting](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html)。
+7. **验证是否真在关键路径。** 如果传输时间被计算覆盖，优化它未必改善 TTFT；如果请求在等待它，就优先处理排队、带宽或布局。
 
-```text
-TTFT 变差，TPOT 正常：
-  优先看 prefill queue、remote prefix lookup、KV transfer、admission、router。
-
-TPOT 变差：
-  优先看 decode step、TP collective、PP activation、remote KV 是否进入 decode 路径、网络拥塞。
-```
-
-第二步，看是否和请求长度相关。
-
-```text
-长 prompt 更差：可能是 prefill 或 KV transfer。
-长 output 更差：可能是 decode step 或 TP/PP 通信。
-```
-
-第三步，看是否和拓扑相关。
-
-```text
-same-node 正常，cross-node 差：网络或跨节点通信。
-same-rack 正常，cross-rack 差：拓扑/oversubscription。
-某些 worker 差：网卡、链路、配置或热点。
-```
-
-第四步，看 p99 是否远高于 p50。
-
-```text
-p50 正常，p99 很差：拥塞、排队、热点、重试或 metadata 抖动。
-```
+一次只改一个变量，并保留同一流量和版本的基线，才能判断改善来自网络、调度还是缓存命中变化。
 
 ## 41.24 部署策略
 
-一个务实的部署策略是：
+部署时从模型能否放下和服务目标开始：
 
-1. 能用 DP 扩吞吐时，优先用 DP。
-2. 单节点能放下模型时，尽量避免跨节点模型并行。
-3. 需要 TP 时，优先把 TP 限制在单节点高速互联内。
-4. 模型单节点放不下时，用节点内 TP + 节点间 PP。
-5. PD 分离跨节点时，让 P/D worker topology-aware 配对。
-6. remote KV cache 不要无脑进入关键路径。
-7. 大 KV transfer 要做 admission control 和 backpressure。
-8. prefix cache 要考虑 locality，而不是全局命中率至上。
+| 条件 | 初步考虑 | 重点验证 |
+|---|---|---|
+| 模型单卡能放下，主要要扩总吞吐 | 多个单卡副本做 DP | 请求路由、KV locality、API 入口容量 |
+| 模型需要单机多卡 | 节点内 TP | 卡间互联、KV 容量、Decode 间隔 |
+| 模型单节点放不下 | 节点内 TP 加跨节点 PP 常作为起点 | stage 均衡、activation 等待、网络稳定性 |
+| Prefill 明显干扰 Decode | 先比较 chunk 调度；再评估 PD 分离 | 两池资源比例、KV transfer 和目标容量 |
+| 前缀跨 worker 重复率高 | 先测本地缓存，再评估共享层 | 远端恢复成本、网络拥塞和权限边界 |
 
-可以用一个决策树：
-
-```text
-模型单节点能放下？
-  yes -> 用单节点 TP + 多 replica DP
-  no  -> 节点内 TP + 节点间 PP
-
-长 prompt 严重干扰 decode？
-  yes -> 考虑 PD 分离
-       -> 网络能承受 KV transfer？
-          yes -> 跨节点 PD
-          no  -> 同机 PD 或 chunked prefill
-
-prefix 复用率很高？
-  yes -> local prefix cache first
-       -> remote cache only if fetch < recompute
-```
+跨节点 TP 在高速网络上可能可用，但应由 collective 测量和 SLO 验证决定，不应仅凭 GPU 数量决定。PD 分离也需要确认 KV 交接成本没有抵消资源隔离收益。
 
 ## 41.25 调优思路
 
-调优跨节点 serving，不要一上来改复杂架构。
+使用逐步扩展的对比方法：
 
-先做基线：
+1. **固定基线。** 选定模型、精度、提示/输出长度分布、并发和目标 SLO，记录请求阶段指标。
+2. **扩展副本数。** 观察 DP 提升是否被 API/router 或 KV locality 限制。
+3. **再扩单副本并行度。** 如果单机多卡，先测节点内 TP；模型放不下再测试 PP 或跨节点通信。
+4. **单独测通信类型。** 对 collective、activation、KV transfer 和 remote fetch 分别记录大小、延迟、排队和 p99。
+5. **一次变一项。** 改 rank 放置、router 权重、transfer 并发或 admission 阈值中的一个，再按同一流量复测。
+6. **检查尾延迟和资源代价。** 同时看 TTFT、TPOT、tokens/s、GPU 空闲、NIC 队列、KV block 和超时。
+7. **保留回退方案。** 如果远端路径过慢，能否回本地 Prefill、重算或迁移到其他副本。
 
-1. 单机单卡。
-2. 单机多卡 TP。
-3. 多 replica DP。
-4. 节点内 TP + 节点间 PP。
-5. PD 分离。
-6. remote KV cache。
-
-每一步都记录：
-
-1. TTFT。
-2. TPOT。
-3. tokens/s。
-4. GPU utilization。
-5. network utilization。
-6. p95/p99。
-
-常见调参方向：
-
-1. 减小跨节点 TP group。
-2. 增加 DP replicas。
-3. 调整 PP stage 切分。
-4. 限制并发 KV transfer bytes。
-5. 提高 prefix locality routing 权重。
-6. 限制 remote cache 进入关键路径。
-7. 为 streaming 与大对象 transfer 隔离队列或连接。
-8. 增加 backpressure 阈值。
+不必为了完整性一次部署 DP、TP、PP、PD 和 remote cache。先解决被数据证明的瓶颈，再增加网络路径。
 
 ## 41.26 常见坑
 
-坑一：把 TP 横跨普通网络。
+- 把所有跨节点通信都说成同一类“网络慢”。
+- Dense DP 副本和 MoE/EP 混合并行使用同一个“完全独立”假设。
+- 不测网络就把 TP group 扩到多节点。
+- 只看网卡平均带宽，不看 collective 等待和 p99 队列。
+- 把远端 KV 命中率当成用户延迟收益。
+- Router 只看 GPU 负载，忽略 prefix locality、目标空间和网络拥塞。
+- Prefill 持续生成 KV，却没有对在途 transfer 做 admission/backpressure。
+- 假设所有 KV transfer 都在 TTFT 上完全串行，或都能被 Prefill 计算完全覆盖。
+- streaming 与大对象共享拥塞队列时，仍只检查 GPU 利用率。
+- 元数据先发布，数据尚未完整到达；或取消后没有清理部分 transfer。
+- 使用另一版本的框架参数或 rank 拓扑，直接套用历史 benchmark 数字。
 
-每层高频 collective 进入网络，TPOT 可能严重恶化。
-
-坑二：只看总带宽，不看 p99。
-
-Serving 对尾延迟敏感，p99 transfer 或 p99 collective 会直接影响用户体验。
-
-坑三：remote cache hit 率很高但延迟更差。
-
-远端命中如果比 recompute 还慢，就是错误优化。
-
-坑四：router 只看 worker load。
-
-跨节点路由还要看 KV locality、网络距离、pending transfer 和 KV capacity。
-
-坑五：KV transfer 没有 backpressure。
-
-prefill 侧持续产出 KV，decode 侧消费不过来，会造成网络拥塞和大量请求超时。
-
-坑六：控制面和数据面互相影响。
-
-大对象传输拥塞导致 heartbeat 或 metadata 请求超时，系统可能误判 worker 故障。
-
-坑七：streaming 输出和 KV transfer 争用路径。
-
-用户看到 token 卡顿，但 GPU 可能并不慢，真正问题是网络队列被大对象堵住。
-
-坑八：跨节点故障清理不完整。
-
-partial KV、预留 blocks、metadata 和请求状态没有一致清理，会造成内存泄漏和错误命中。
+线上服务的 p95/p99 往往比平均网络吞吐更能解释用户看到的卡顿。每个判断都要落到一条具体请求的通信阶段和等待时间。
 
 ## 41.27 面试官会怎么问
 
-问题一：为什么 TP 不建议跨节点？
+**问：DP 和 TP 跨节点有什么主要区别？**
 
-回答要点：TP 每层都可能有 all-reduce/all-gather/reduce-scatter，decode 每个 token 都要经过所有层。如果跨节点，通信频率高、延迟累积，会直接影响 TPOT。通常建议 TP 放在单节点 NVLink/NVSwitch 内，跨节点用 PP 或 DP。
+答题要点：Dense DP 通常把请求分给独立副本，副本间没有该请求的逐层张量同步；TP 会在层执行中让模型 rank 协作，通信更频繁。MoE/EP 或混合并行可能改变 DP 的通信行为，要先说明模型结构。
 
-问题二：跨节点 PD 分离的最大瓶颈是什么？
+**问：为什么很多部署把 TP 放在节点内？**
 
-回答要点：Prefill 生成的 KV 必须传给 decode worker，KV transfer 的 bytes 与 prompt length、层数、KV heads、dtype 等相关。网络带宽、延迟、拥塞和 transfer backend 会决定 PD 分离收益是否大于传输成本。
+答题要点：TP 在模型层执行过程中可能反复使用 collective；跨节点链路会把延迟和拥塞带进多个 Decode step。节点内高速互联通常是优先选择，但模型、网络和框架经过测量后也可以采用其他布局。
 
-问题三：Remote KV Cache 命中一定能降低延迟吗？
+**问：PD 分离的网络成本怎么估？**
 
-回答要点：不一定。要比较 remote lookup、read、network transfer、deserialize、promote 到 GPU 的总成本与 recompute 成本。如果 remote hit 在关键路径上更慢，或者影响 TPOT，就不应该用。
+答题要点：按输入 token、层数、KV heads、精度和布局估 KV payload，再用当前有效带宽估最低传输时间；加上队列、接收端准备和错误重试，与 Prefill/Decode 隔离带来的收益比较。
 
-问题四：跨节点 router 应该考虑哪些信息？
+**问：远端缓存命中为什么还会增加延迟？**
 
-回答要点：除了 worker load，还要考虑 KV capacity、prefix locality、pending transfers、P/D worker 网络距离、当前网络拥塞、decode TPOT、租户配额和 session affinity。
+答题要点：还要查索引、等队列、传输、校验并恢复到执行层级。必须和重新 Prefill 的等待及计算成本比较。
 
-问题五：如何定位跨节点 serving 的网络瓶颈？
+**问：TPOT p99 突然变差，你先查什么？**
 
-回答要点：先看 TTFT 还是 TPOT 变差；再按 prefill、decode、KV transfer、remote cache、collective、PP activation、router 分阶段打点；比较 same-node/same-rack/cross-rack；看 p50/p95/p99 和 pending transfer bytes。
+答题要点：先看 Decode step 与 collective 时间，再按 rank 找慢节点和链路；检查 TP/PP 通信是否跨了新拓扑、网络队列和重传；确认远端 KV 是否意外进入生成关键路径。
+
+**问：怎么做跨节点流量控制？**
+
+答题要点：基于待传字节、目标 KV 容量、队列和 SLO 做 admission control/backpressure，避免 Prefill 侧无限生产 KV，并对取消、超时和部分传输设置清理策略。
 
 ## 41.28 标准回答模板
 
 如果面试官问“如何设计跨节点 LLM serving”，可以这样回答：
 
-```text
-我会先区分跨节点通信类型。Serving 里跨节点可能是 DP replica 之间的请求分流，也可能是一个 replica 内部的 TP/PP 模型并行，也可能是 PD 分离里的 KV transfer，还可能是 remote KV cache。不同通信对网络的敏感性不同。
+> 我会先分清跨节点传的是什么。Dense DP 主要把请求分给不同副本；TP 在模型层执行中需要 rank 间协作；PP 在 stage 之间传 activation；PD 分离需要把 Prefill 的 KV 交给 Decode；远端 KV Cache 则承担缓存查找和复用。
+>
+> 如果模型能在一个节点上运行，我会先测节点内 TP 和多副本 DP。若单节点放不下，节点内 TP、跨节点 PP 是一个常见起点，但还要看 stage 是否均衡以及链路是否足够稳定。PD 分离要把 KV transfer 计入首 token 路径，远端缓存则要比较恢复和重算成本。
+>
+> Router 除了队列和 GPU 负载，还要看 KV locality、目标容量、网络距离和待传字节。过载时用 admission control/backpressure 限制长 Prefill 和大传输。观测上我会按请求阶段记录 TTFT、TPOT、collective、activation/KV transfer、队列和网卡 p95/p99，再用单请求时间线确认真正的等待点。
 
-部署上，能用 DP 横向扩吞吐时优先用 DP，因为每个 replica 独立，decode 过程不需要跨节点同步。如果模型单节点放不下，我会优先采用节点内 TP、节点间 PP，让高频 TP collective 留在 NVLink/NVSwitch 内，跨节点只传 pipeline activation。除非网络和 collective 优化非常强，否则不默认让 TP 跨节点。
-
-如果长 prompt prefill 干扰 decode，再考虑 PD 分离。但跨节点 PD 的关键是 KV transfer，必须比较 P/D 隔离收益和 KV 传输成本。Router 要做 topology-aware 和 KV-aware routing，考虑 decode worker 的 KV capacity、pending transfer、prefix locality 和 P/D 网络距离，而不是只看 worker load。
-
-对 remote KV cache，我不会只看命中率，而会比较 remote fetch + promote 的成本和 recompute 成本，并避免 remote fetch 进入 TPOT 关键路径。系统还需要 admission control 和 backpressure，限制同时进行的大 KV transfer，防止网络拥塞把 TTFT 和 TPOT 一起拖垮。
-
-观测上，我会按阶段拆指标：TTFT、TPOT、KV transfer latency、collective time、PP activation transfer、remote cache latency、pending transfer bytes、network p95/p99、router decision latency。这样才能判断瓶颈到底在 compute、KV、network 还是 routing。
-```
+回答后用一个具体拓扑画出请求经过的节点和每段数据，能让面试官看出你会区分模型通信和缓存通信。
 
 ## 41.29 小练习
 
-1. 画出 DP、TP、PP、PD 分离四种跨节点 serving 的通信路径。
-2. 解释为什么 TP 跨节点会影响 TPOT。
-3. 对比 KV transfer 和 TP all-reduce 的网络瓶颈差异。
-4. 给定 2 台 8 卡机器，说明为什么常见选择是 TP=8、PP=2。
-5. 设计一个 topology-aware router 的打分函数。
-6. 设计一个 admission control 策略限制大 KV transfer。
-7. 分析 remote KV hit 什么时候不如 recompute。
-8. 说明 streaming 输出为什么可能被大对象 transfer 间接影响。
-9. 列出跨节点 serving 的 15 个关键观测指标。
-10. 设计一个排查 TPOT p99 突然升高的流程。
+**练习一：标记通信路径**
+
+画出一套两节点 serving：每节点有本地模型副本，一条请求由 router 分给其中一个副本。再画出将模型切为 TP、PP 或 PD 分离后的跨节点数据。
+
+**自检：** 图中是否标出请求、activation、KV 和 collective？是否说明它们发生在一次请求的哪个阶段？
+
+**练习二：估算 KV transfer**
+
+沿用第四十章的示例：32,768 个 token 的 KV 约 4 GiB。若当前有效链路能提供 20 GiB/s，算出传输下限，再列出让真实时间变长的三个因素。
+
+**自检：** 是否说明 4 GiB 是特定模型假设？是否把有效带宽和链路标称值区分开？
+
+**练习三：排查 TPOT p99**
+
+跨节点 TP 服务的平均 TPOT 稳定，p99 却突然升高。按顺序列出你要关联的请求、rank、collective、NIC 和链路数据。
+
+**自检：** 是否先定位到具体 step/rank？是否检查慢节点、排队、错误和拓扑变化？是否避免一上来调整 batch size？
+
+**练习四：决定是否做 PD 分离**
+
+Prefill 与 Decode 资源互相干扰，但 P/D 需要跨机架传 KV。列出需要比较的两侧收益和成本。
+
+**自检：** 是否把隔离收益与 KV 字节、网络 p99、目标 KV 空间、transfer 队列和失败恢复放在一起？
 
 ## 41.30 本章总结
 
-跨节点 serving 的核心问题是通信模式。DP 主要跨节点分流请求，通信最少；TP 是高频 collective，通常应限制在单节点高速互联内；PP 跨节点传 activation，适合模型单节点放不下的场景；PD 分离跨节点的关键瓶颈是 KV transfer；remote KV cache 则要比较 fetch 成本和 recompute 成本。
+跨节点 serving 要先按通信对象分类。DP 主要分发请求，TP 在层执行中需要 rank 协作，PP 在 stage 间传 activation，PD 分离传递 KV，远端缓存还增加索引和恢复路径。
 
-网络瓶颈不只是带宽问题，也包括延迟、拥塞、拓扑距离、tail latency、metadata 抖动和失败恢复。
+网络是否影响用户，取决于它是否落在请求关键依赖上、能否与计算重叠，以及队列是否稳定。带宽、延迟、拓扑、拥塞和 p99 都要一起看。
 
-设计跨节点 serving 时，要优先保护 TPOT 稳定性，避免高频通信进入慢网络；用 topology-aware 和 KV-aware routing 提高 locality；用 admission control 和 backpressure 限制大 KV transfer；用分阶段指标定位瓶颈。
+部署从模型容量和服务目标出发：尽量用简单拓扑满足需求；增加节点并行或远端缓存前，测清通信成本。发生卡顿时，沿请求时间线拆出排队、计算、传输、恢复和响应转发，再决定改并行度、路由、流控还是缓存策略。
 
-下一章会回到架构取舍，系统讨论 PD 分离的优缺点、适用场景和反模式。不是所有系统都应该做 PD 分离，也不是所有长 prompt 问题都应该通过跨节点架构解决。
+## 研究证据记录
+
+本章来源版本、证据边界和未验证项见[研究记录](../../research/book24-cross-node-serving-network-evidence-2026-12-09.md)。

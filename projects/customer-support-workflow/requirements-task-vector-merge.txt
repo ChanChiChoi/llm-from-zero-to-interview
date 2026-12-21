@@ -1,0 +1,5 @@
+# Install the PyTorch wheel separately for the target device/CUDA runtime.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+safetensors==0.8.0

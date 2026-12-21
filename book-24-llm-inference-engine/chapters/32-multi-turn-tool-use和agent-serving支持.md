@@ -1,841 +1,468 @@
 # 第 32 章 Multi-turn、Tool Use 和 Agent Serving 支持
 
-上一章讲了 Speculative Decoding：它通过 draft/verify/accept 减少主模型 decode 轮数，主要优化 TPOT 和 output tokens/s。
-
-本章回到 SGLang 的问题意识：复杂 LLM 应用往往不是一次 `prompt -> answer`，而是多轮对话、工具调用、外部环境交互、agent 轨迹和多步程序执行。
-
-这些场景从应用层看是 agent framework，从 runtime 层看则是：多次 generation、共享上下文、结构化工具参数、工具结果回灌、动态分支、状态管理、cache 复用和调度公平性。
-
-一句话概括：
-
-> Multi-turn、tool use 和 agent serving 的核心不是“模型会调用工具”这么简单，而是 runtime 能否高效、可靠地执行多步有状态 LLM 程序，并在每一轮复用上下文、约束工具格式、管理请求状态和控制尾延迟。
-
 ## 32.0 本讲范围与资料
 
-本章参考六类公开资料：
+先从一个真实业务问题开始：用户说“查一下订单 A104，商品到货时破损了，帮我看看能不能退”。系统要先识别订单，再判断退货条件；如果确实要提交退货，还可能要等用户确认。模型负责理解请求、决定下一步并组织参数，业务应用负责查订单、核对权限、执行操作，推理服务负责生成每一轮文本或工具调用。
 
-1. SGLang 论文对 structured language model programs、frontend language、fork / branch、RadixAttention 和 runtime 协同的系统说明。
-2. SGLang Frontend Language 文档对 `gen`、multi-turn、Python control flow、fork、choices / regex constrained decoding、batching、streaming 和 multi-modal prompt 的公开口径。
-3. SGLang OpenAI-compatible API、Tool Parser、Structured Outputs 和 server arguments 文档，对 tools schema、tool parser、tool choice、EBNF / JSON schema / structural tag、chat template、streaming 和 metrics 的说明。
-4. ReAct、Toolformer、MRKL 等公开论文，对 agent loop、工具调用、observation 回灌和 reasoning / acting 交替的基本问题背景提供依据。
-5. Agent serving / LLM serving 相关公开论文和文档，对多次 generation、prefix sharing、tool latency、session-aware routing、KV cache locality 和 task-level metrics 的工程边界提供参考。
-6. 前面第 28 到 31 章关于 RadixAttention、scheduler、structured generation 和 speculative decoding 的本书内部口径。
+本章沿着这条流程讲清楚三层事情：
 
-本章边界也要先说清：
+- **对话编排**：保存当前任务走到哪一步，决定什么时候再问模型。
+- **推理服务**：把消息转换为模型输入，生成普通回复或结构化工具调用。
+- **工具与业务系统**：检查账号权限，读写订单、工单或其他外部系统。
 
-7. 本章讲 SGLang-like runtime 如何支持 multi-turn、tool use 和 agent serving，不绑定某个 SGLang 版本的真实 tool parser 类名、OpenAI-compatible 字段全集、server 参数全集或内部源码路径。
-8. 本章把真实工具执行放在应用层或 agent framework，不把数据库、HTTP、代码解释器、浏览器、MCP server 等外部系统塞进模型 runtime。
-9. Tool parser、structured output 和 validator 不是同一个东西：parser 负责把模型文本转成对象，structured output 负责约束生成格式，validator 负责业务参数和权限检查。
-10. Agent serving 的性能结论必须看 task-level E2E latency、工具耗时、model calls、prefix reuse、KV pressure、scheduler queue 和失败恢复，不能只看单次 chat completion 的 QPS。
+本章里的 SGLang 接口细节以 [SGLang v1.0.0 的 Tool Parser 文档](https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/advanced_features/tool_parser.mdx)、[Structured Outputs 文档](https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/advanced_features/structured_outputs.mdx)和 [OpenAI API 文档](https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/basic_usage/openai_api_completions.mdx)为参照。版本之间的模型支持、参数和语法后端可能变化，部署时要核对正在使用的版本和模型模板。
+
+[SGLang 论文](https://arxiv.org/abs/2312.07104)解释了多次生成调用、控制流和 RadixAttention 的设计动机，但论文中的实验结果只适用于论文给出的系统和测试条件，不能直接当成当前生产环境的性能承诺。关于工具权限，本章参考 [OWASP LLM Top 10 中的 Excessive Agency 风险](https://genai.owasp.org/download/43299/?tmstv=1731900559#page=26)。DeepSeek API 的 [Tool Calls 文档](https://api-docs.deepseek.com/guides/tool_calls/)和 [Thinking Mode 文档](https://api-docs.deepseek.com/guides/thinking_mode/)作为协议字段随模型变化的例子。
 
 ## 32.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章，你应该能把一次工具型对话按时间顺序讲清楚：用户消息如何进入模型，模型如何提出工具调用，服务端如何把它解析出来，应用如何校验和执行，结果如何回到下一轮模型输入。
 
-1. Multi-turn chat 在 runtime 中为什么不是普通单请求。
-2. Tool use 的请求、生成、解析、执行、回灌流程是什么。
-3. SGLang tool parser、structured output、tool_choice 分别解决什么问题。
-4. Agent serving 为什么会产生多次 generation 和树状 prefix sharing。
-5. RadixAttention 如何帮助多轮和 agent trajectory 复用 KV cache。
-6. Scheduler 在 agent workload 中要面对哪些新问题。
-7. 面试中如何从 serving runtime 视角解释 agent 支持。
+还要能区分三个经常被混在一起的概念：
+
+- **对话历史**是系统为了继续完成任务而保存的消息和业务状态。
+- **KV cache**是推理过程中的计算缓存，可能帮助复用共同前缀，但不是业务数据库。
+- **工具调用**是模型提出的一项结构化操作请求，不代表操作已经执行，也不代表该用户有权限执行。
+
+面试时，除了说清楚工作流程，还要能回答：会话状态存在哪里、工具失败后如何恢复、哪些操作必须二次确认、如何判断 Agent 是否真的提升了业务效果，以及缓存命中为什么不一定能降低整条任务的延迟。
 
 ## 32.2 从单轮 chat 到多轮状态
 
-单轮 chat 很简单：
+普通单轮问答通常只需要一次模型请求。应用把 system 和 user 消息发给推理服务，模型生成一段回答，请求结束。
 
-```text
-user prompt -> model answer
-```
+多轮工具任务会在模型调用和外部操作之间来回切换。订单退货流程可以拆成下面几步：
 
-多轮 chat 则是：
+1. 应用收到用户问题，并建立一条任务记录。
+2. 应用把当前消息历史和允许使用的工具描述发给模型。
+3. 模型返回 `get_order_status` 工具调用及订单号。
+4. 应用检查用户身份和订单归属，再访问订单系统。
+5. 应用把工具结果连同原来的对话历史发起下一次模型请求。
+6. 模型决定是否还要查退货政策、请求用户确认，或直接解释结果。
 
-```text
-system message
-user turn 1
-assistant turn 1
-user turn 2
-assistant turn 2
-user turn 3
-assistant turn 3
-...
-```
+因此，“多轮”不只是把很多句话拼在一起。它还要保留这项任务的进度、已经执行过的工具、工具结果、用户授权和错误恢复信息。
 
-每一轮请求都要包含历史上下文，模型才能理解当前问题。
-
-从 OpenAI-compatible API 看，请求是 `messages` 列表。
-
-从 runtime 看，关键是这些 messages 会被 chat template 渲染成 token 序列：
-
-```text
-messages
-  -> chat template
-  -> prompt text
-  -> token ids
-  -> prefill / prefix cache / decode
-```
-
-多轮的性能机会在于：下一轮通常共享上一轮完整历史。
-
-例如：
-
-```text
-turn 2 prompt: [S U1 A1 U2]
-turn 3 prompt: [S U1 A1 U2 A2 U3]
-```
-
-`turn 3` 可以复用 `turn 2` 已经计算过的大段 KV cache。
-
-这就是 RadixAttention 在 multi-turn chat 中的价值。
+在常见的 Chat Completions 方式里，客户端每次提交一组 `messages`，服务端根据这组输入生成本次回复。应用通常要负责维护并重新发送必要的历史。不要因为推理服务里有 KV cache，就假设它已经替应用保存了完整的会话和业务事务。
 
 ## 32.3 多轮 chat 的 runtime 状态
 
-一个多轮会话至少有两类状态。
+做问题排查时，先问“这个状态由谁拥有”，通常比先查模型参数更有效。
 
-应用层状态：
+| 状态 | 通常由谁管理 | 例子 |
+| --- | --- | --- |
+| 用户和任务状态 | 业务应用或会话服务 | 用户 ID、任务 ID、订单号、用户是否确认 |
+| 对话消息 | 应用或 Agent 框架 | system、user、assistant、tool 消息 |
+| 单次推理请求 | 推理服务 | 输入 token、采样参数、停止条件、语法约束、流式输出 |
+| 推理缓存 | 推理服务 | 当前实例上的 KV cache、前缀缓存及其淘汰状态 |
+| 工具执行状态 | 工具服务或业务系统 | 请求是否已提交、结果、错误码、幂等键 |
 
-1. session id。
-2. message history。
-3. 用户身份。
-4. 工具配置。
-5. 业务上下文。
-6. 安全策略。
+同一个会话可以发起很多次模型请求。每次请求各自有生成状态，但它们在业务层仍属于同一项任务。KV cache 可能保存某些输入前缀对应的计算结果；它可能被淘汰、留在另一个副本上，或者因为输入前缀改变而无法命中。它不能替代持久化会话记录，也不能证明退货已经提交。
 
-Runtime 层状态：
-
-1. tokenized history。
-2. prefix cache 命中路径。
-3. KV cache 引用。
-4. 当前 request state。
-5. sampling params。
-6. stop 条件。
-7. streaming offset。
-8. grammar state。
-
-很多系统会把应用层状态放在上层服务或 agent framework 中，而 SGLang Runtime 负责高效执行每次 generation。
-
-但 runtime 仍然需要看到足够稳定的 token prefix，才能复用 cache。
+所以，服务重启后还能不能继续任务，应该由会话或任务存储的设计回答，而不能靠“GPU 上大概还留着缓存”来回答。
 
 ## 32.4 Chat template 为什么影响 cache
 
-多轮对话的 prefix cache 命中依赖 token prefix 完全一致。
+模型接收的不是应用里那份可读的 `messages` 字典，而是经过 chat template 转换后的 token 序列。模板会把角色、分隔符、工具说明和消息内容放到模型训练时习惯的格式里。SGLang 可以使用 tokenizer 中提供的模板，也可以通过 `--chat-template` 指定自定义模板；具体行为见 [SGLang OpenAI API 文档](https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/basic_usage/openai_api_completions.mdx)。
 
-如果 chat template 变化，token 序列就变化。
+这会直接影响前缀复用。假设同一批请求都有相同的 system 指令和工具列表，开头就可能有共同 token 前缀。若每个请求都把当前时间、随机追踪号或变化的工具顺序插到开头，共同前缀会变短，缓存复用机会也会下降。
 
-例如：
+工程上可以做几件具体的事：
 
-```text
-<user>Hello</user><assistant>Hi</assistant>
-```
+- 固定 system 指令的版本和拼接顺序。
+- 稳定工具定义的名称、排序和 schema 序列化方式。
+- 把用户、订单等每次变化的信息放在共享前缀之后。
+- 更新模板或工具描述时记录版本，并用代表性请求检查渲染后的输入。
+- 不要为了追求缓存命中而删掉必要的权限上下文或新鲜业务信息。
 
-和：
-
-```text
-User: Hello
-Assistant: Hi
-```
-
-语义相同，但 token 序列不同，cache 无法共享。
-
-工程建议：
-
-1. 同一模型使用稳定 chat template。
-2. 工具说明顺序稳定。
-3. system prompt 不要插入随机字段。
-4. 历史裁剪策略稳定。
-5. 上层不要每轮改变无关格式。
-
-Multi-turn serving 的 cache 命中率，很多时候不是 runtime 算法问题，而是 prompt 拼接稳定性问题。
+“文本看起来差不多”不等于 token 前缀完全一致。即使前缀一致，缓存也还要留在目标实例上并且没有被淘汰，才有机会复用。
 
 ## 32.5 Tool use 的基本流程
 
-Tool use 指模型在回答过程中选择调用外部工具。
+把工具调用看成一次“模型提出操作，应用决定怎么处理”的往返，能避免把模型输出误认为工具已经运行。
 
-典型流程：
+在订单例子中，流程如下：
 
-```text
-1. 用户提问
-2. 请求中包含可用 tools schema
-3. 模型生成 tool call
-4. runtime 或上层解析 tool name 和 arguments
-5. 应用层执行工具
-6. 工具结果作为 role=tool message 回灌
-7. 模型基于工具结果继续生成最终回答
-```
+1. **应用准备上下文**：发送对话历史和允许使用的工具定义。
+2. **模型提出调用**：例如请求执行 `get_order_status`，参数是 `order_id=A104`。
+3. **推理服务返回调用结构**：可能包含工具名、参数和调用 ID。
+4. **应用检查调用**：检查名称是否在允许列表内、参数是否完整、当前用户是否能访问该订单。
+5. **应用运行工具**：实际访问订单系统，并设置超时、权限和审计。
+6. **应用回传结果**：把与调用 ID 对应的工具结果放进历史，然后再次请求模型。
+7. **模型回复或继续调用**：解释订单状态，或在业务允许时请求下一项工具。
 
-展开成 messages：
-
-```text
-user: What's the weather in Boston?
-assistant: tool_call get_weather({"city":"Boston"})
-tool: {"temperature":"85F","condition":"cloudy"}
-assistant: It is 85F and cloudy in Boston.
-```
-
-注意：工具执行通常不在 LLM runtime 内部完成。
-
-Runtime 负责生成和解析工具调用，上层应用负责真正执行工具、处理权限、超时和结果回灌。
+[DeepSeek 的工具调用示例](https://api-docs.deepseek.com/guides/tool_calls/)也明确区分模型返回工具调用和客户端实现工具函数：模型本身不会替应用执行示例中的函数。具体的消息字段和重放规则依 API 协议而定。
 
 ## 32.6 Tool schema 是什么
 
-工具通常用 schema 描述。
+Tool schema 是模型可见的工具说明和参数约定。它告诉模型：工具叫什么、适合什么任务、需要哪些字段，以及字段大致是什么类型。
 
-例如：
+例如，查订单状态可以定义成：
 
-```json
+~~~json
 {
   "type": "function",
   "function": {
-    "name": "get_current_weather",
-    "description": "Get the current weather in a given location",
+    "name": "get_order_status",
+    "description": "查询当前登录用户有权访问的订单状态",
     "parameters": {
       "type": "object",
       "properties": {
-        "city": {"type": "string"},
-        "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}
+        "order_id": {
+          "type": "string",
+          "description": "订单编号，例如 A104"
+        }
       },
-      "required": ["city", "unit"]
+      "required": ["order_id"],
+      "additionalProperties": false
     }
   }
 }
-```
+~~~
 
-这个 schema 有三层作用：
+这个 schema 能帮助模型按预期格式提出调用，也能给解析器或参数校验提供结构信息。但它不能证明订单属于当前用户，不能限制下游数据库账号的权限，也不能防止恶意或不合规的业务操作。
 
-1. 告诉模型有哪些工具。
-2. 约束工具参数格式。
-3. 给 parser 或 validator 提供校验依据。
-
-在 SGLang 中，tool use 可以结合 tool parser、chat template、structured output 和 tool choice 来实现更可靠的函数调用。
+工具说明要写得具体。比如“查询当前登录用户有权访问的订单”，比“查订单”更清楚；但应用仍要真正按登录用户的身份查询，不能只相信模型填入的用户或订单编号。
 
 ## 32.7 Tool parser 的作用
 
-不同模型的工具调用格式不同。
+不同模型可能使用不同格式表达工具调用：有的用特殊 token 包围，有的生成 JSON 风格内容，有的采用其他约定。Tool parser 的作用是识别所选模型的输出，并转换成服务接口返回的结构化 `tool_calls`。
 
-有的输出 JSON。
-有的输出特殊 tag。
-有的输出 Python-like function call。
-有的用模型专属 token。
+Parser 的选择要和模型及其 chat template 配套。SGLang v1.0.0 的文档分别列出不同模型族对应的 parser，并提醒部分模型推荐使用专门的 chat template；这份列表会随版本和模型变化，部署时应以当前版本的文档和启动参数为准。[SGLang Tool Parser 文档](https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/advanced_features/tool_parser.mdx)
 
-Tool parser 的作用是把模型原始输出解析成统一的 tool call 对象：
+流式输出时，工具名和参数可能分多段到达。应用需要按工具调用的索引收集片段，等本次选择结束后再判断参数是否完整。达到 token 上限、遇到不合适的停止序列或连接中断，都可能留下看似能解析、实际已被截断的参数。SGLang 文档也建议依据最终 `finish_reason` 判断是否可以处理调用，而不是看到 JSON 片段就立即执行。
 
-```text
-raw generated text
-  -> tool parser
-  -> normal_text
-  -> tool_calls: [{name, arguments}]
-```
-
-SGLang 文档中列出多种 parser，例如 DeepSeek、GLM、GPT-OSS、Kimi、Llama、Mistral、Qwen、pythonic 等。
-
-这说明一个工程事实：tool calling 不是完全统一的模型能力，它强依赖模型训练格式、chat template 和 parser。
-
-如果 parser 和模型格式不匹配，工具调用可能解析失败。
+不要直接执行模型生成的 Python 代码，也不要把 parser 返回的结构当作可信输入。Parser 解决的是“输出属于哪种工具调用格式”，不是“这个调用安全、合法且已获授权”。
 
 ## 32.8 Tool choice
 
-Tool choice 用来控制模型是否必须调用工具，或必须调用哪个工具。
+Tool choice 用来限制模型本轮是否可以调用工具，或指定允许它调用哪一个工具。不同 API 和推理服务支持的选项可能不同；常见概念包括由模型自行决定、禁止调用、要求至少调用一个工具，或指定某个工具。
 
-常见模式：
+要理解这些选项的业务影响：
 
-1. auto：模型自行决定是否调用。
-2. required：必须至少调用一个工具。
-3. specific function：必须调用指定函数。
-4. none：不允许调用工具。
+- 对只需要解释概念的问题，自动选择通常让模型能直接回答，也能在必要时查资料。
+- 当流程明确要求查实时订单状态时，应用可以要求本轮调用指定的只读查询工具。
+- “必须调用工具”只改变模型输出选择，不会让工具自动运行，也不会完成权限检查。
+- 高风险写操作不应仅靠强制选择某个工具来触发；还需要应用自己的用户确认和授权流程。
 
-从 runtime 视角看，tool choice 可以被转化为更强的输出约束。
-
-例如 required 模式要求模型输出 tool call，而不是普通文本。
-
-SGLang 文档提到 tool_choice 可通过 EBNF grammar 等方式实现更可靠的工具调用行为。
-
-这和第 30 章 constrained decoding 是同一条线：用 grammar 约束模型输出，而不是只靠 prompt 希望模型听话。
+SGLang v1.0.0 的 Tool Parser 文档明确展示了 `required` 和指定函数的选项，并说明其 `tool_choice` 支持和 XGrammar 后端关系更完整，其他语法后端可能不完全支持。换版本、换模型或换后端前，应通过当前版本的接口文档和最小调用确认行为。[SGLang Tool Choice 文档](https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/advanced_features/tool_parser.mdx)
 
 ## 32.9 Tool call 的结构化约束
 
-工具调用最怕格式不稳定。
+从请求到执行，至少有五道不同的关口：
 
-例如你希望：
+| 环节 | 负责回答的问题 | 订单例子 |
+| --- | --- | --- |
+| Tool schema | 模型应该提出什么参数？ | `order_id` 是字符串 |
+| 受约束生成 | 输出能否符合指定结构？ | 参数形状符合 JSON schema |
+| Parser | 生成内容是否是工具调用？ | 识别出 `get_order_status` |
+| 应用校验 | 这个用户能不能这样查？ | 订单属于当前用户 |
+| 工具执行 | 下游业务系统实际做了什么？ | 返回订单状态或拒绝访问 |
 
-```json
-{"city":"Boston","unit":"fahrenheit"}
-```
+受约束生成可以帮助模型遵守 JSON Schema、正则或语法指定的形式。SGLang 的 [Structured Outputs 文档](https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/advanced_features/structured_outputs.mdx)列出了不同语法约束和后端支持。格式正确只代表输出形状符合规则，不代表模型选对了工具、事实正确、权限充分或业务操作可以执行。
 
-模型却输出：
-
-```text
-city is Boston, use Fahrenheit please
-```
-
-人能看懂，程序不好执行。
-
-因此 tool call 通常需要 structured output 支持：
-
-1. JSON schema 约束 arguments。
-2. Structural tag 约束 begin/end 标签。
-3. EBNF 约束 tool_choice。
-4. Parser 解析模型专属格式。
-5. Validator 做最终参数校验。
-
-推荐理解为分层：
-
-```text
-prompt / chat template: 告诉模型工具语义
-constrained decoding: 限制工具调用格式
-tool parser: 把文本解析成对象
-validator: 校验业务参数
-application: 执行工具
-```
-
-不要把所有责任都放在模型输出上。
+因此，线上系统要分别记录并处理格式错误、参数不合法、权限拒绝和下游执行失败。把它们全部记成“模型 JSON 错了”，会让排障方向跑偏。
 
 ## 32.10 工具执行不等于模型推理
 
-Tool use 往往跨越 LLM runtime 和应用系统边界。
+订单例子至少跨越两个运行环境：
 
-LLM Runtime 负责：
+- **GPU 推理服务**：接收输入 token，运行模型，返回文本或工具调用。
+- **应用与工具服务**：校验用户身份和参数，访问订单系统，执行读写操作。
 
-1. 接收 tools schema。
-2. 渲染 chat template。
-3. 生成 tool call。
-4. 支持 constrained decoding。
-5. 解析或返回 tool call。
-6. 继续处理工具结果后的 generation。
+对于常见的客户端工具调用流程，模型返回工具调用后，这一轮生成已经结束；应用调用外部系统，再发起新的模型请求。GPU 不需要为了等待订单数据库而继续生成 token。推理服务是否提供更高层的 Agent 编排能力，要以具体产品和部署方式为准，不能由 `tool_calls` 字段推断出来。
 
-应用层负责：
+架构图可以这样理解：
 
-1. 判断工具是否允许调用。
-2. 执行 HTTP、数据库、搜索、代码解释器等工具。
-3. 处理工具超时和错误。
-4. 清洗工具结果。
-5. 把结果作为 tool message 回灌。
-6. 做审计和安全控制。
+~~~text
+用户
+  │
+  ▼
+会话应用 ──对话与任务状态──► 会话存储
+  │
+  ├──当前消息和工具定义──► 推理服务 ──工具调用结构──┐
+  │                                                   │
+  └──校验身份、参数和策略──► 工具服务 ◄──────────────┘
+                                │
+                                └──工具结果──► 会话应用 ──新一轮请求──► 推理服务
+~~~
 
-这条边界很重要。
-
-如果把真实工具执行塞进推理 runtime，runtime 会变得难以隔离、难以扩缩容，也更难保证安全。
+这里的分工影响扩缩容、权限边界、超时策略和故障定位。面试时如果只说“模型调用工具”，还没有回答应用究竟在哪里执行工具，以及谁负责确保它安全。
 
 ## 32.11 Agent loop 是什么
 
-Agent loop 是多轮 tool use 的泛化。
+Agent loop 是围绕模型和工具反复运行的控制流程：请求模型，判断它要回答还是调用工具；如果要调用，就校验并运行工具，再把结果交回模型。这个循环可以由业务应用或 Agent 框架实现。
 
-典型 ReAct-like loop：
+下面是一个概念流程，不是可直接运行的 SGLang API 代码：
 
-```text
-while not done:
-    model generates thought/action
-    if action is tool call:
-        execute tool
-        append observation
-    else if action is final answer:
-        return answer
-```
+~~~text
+保存任务状态和用户授权
+设置最大模型轮数、工具超时和总任务期限
 
-从 runtime 看，它会产生多次 generation：
+重复执行：
+    把当前消息历史和本轮允许的工具发给模型
+    等待模型本轮完整结束
 
-```text
-gen action 1
-tool result 1
-gen action 2
-tool result 2
-gen final answer
-```
+    如果模型给出最终回答：
+        保存回答并结束任务
 
-每次 generation 都共享之前的 trajectory。
+    检查每个工具名和参数
+    检查用户是否有权执行
+    运行工具，并保存调用 ID、结果或错误
+    把工具结果加入消息历史
 
-这正是 SGLang 强调复杂 LLM programs 的原因。
+达到轮数或总期限：
+    停止任务，说明原因，并保留可排查的状态
+~~~
+
+在实际系统里，还要考虑取消信号、并发上限、幂等键、重试次数和用户重新进入任务的方式。循环的边界应由应用明确设置，不能期待模型永远会自行收敛。
 
 ## 32.12 Agent trajectory 的 prefix sharing
 
-Agent trajectory 通常长这样：
+一次 Agent 任务的消息历史可以看成一条执行轨迹：稳定的 system 指令和工具描述在前面，后面逐渐增加用户消息、模型回复、工具调用和工具结果。
 
-```text
-system prompt
-tool descriptions
-user task
-thought 1
-action 1
-observation 1
-thought 2
-action 2
-observation 2
-final answer
-```
+如果任务在某一处分成多个候选路径，分支之前的 token 前缀可能相同。若这些 token 仍在目标实例的缓存中，推理服务就可能复用它们对应的计算结果。分支产生不同工具结果后，后续 token 序列就不再相同，不能把它们当成同一个完整前缀。
 
-后续每一步都共享前面的所有历史。
+要把这个想法用于排障，可以先检查：
 
-如果每次工具返回后都从头 prefill，成本很高。
+1. 不同分支的模板、system 指令和工具描述是否完全一致。
+2. 变化部分是不是从用户消息或分支点之后才开始。
+3. 请求是否到了持有对应缓存的实例。
+4. 缓存是否仍在、是否因容量压力被淘汰。
+5. 复用是否减少了输入处理时间，而不是只提高了缓存命中指标。
 
-RadixAttention 可以复用：
-
-```text
-[system prompt][tool descriptions][user task][thought/action/observation history]
-```
-
-只对新增 observation 和下一轮 user/tool message 后的 suffix 做计算。
-
-对于多分支 agent search，也会出现树状共享：
-
-```text
-root task
-  -> plan A
-      -> tool result A1
-      -> tool result A2
-  -> plan B
-      -> tool result B1
-```
-
-Radix tree 可以自然表达这些共享路径。
+共享前缀是计算优化，不是共享业务状态。某条分支读到了订单结果，并不表示其他分支已经正确、安全地获得了这个业务结果。
 
 ## 32.13 Agent serving 和普通 chat serving 的差异
 
-普通 chat serving：
+一个普通问答请求经常可以用一次生成完成。Agent 任务可能需要多次生成、多个工具调用、等待外部服务、分支选择和失败恢复。
 
-```text
-一个用户请求 -> 一个模型回答
-```
+| 方面 | 普通 chat | 工具型 Agent |
+| --- | --- | --- |
+| 完成条件 | 生成一条回复 | 业务任务成功、拒绝或超时 |
+| 请求数量 | 常常一次 | 可能多次模型请求 |
+| 延迟组成 | 排队、输入处理、生成 | 还包括工具等待、重试和多轮生成 |
+| 状态管理 | 短请求上下文 | 任务状态、授权、工具结果和取消状态 |
+| 失败处理 | 重试生成或返回错误 | 还要判断工具是否已产生副作用 |
+| 评价指标 | 首 token、生成速度、答案质量 | 任务成功率、端到端时延、工具成本和安全结果 |
 
-Agent serving：
-
-```text
-一个用户任务 -> 多次模型调用 + 多次工具调用 + 动态停止
-```
-
-差异包括：
-
-1. 请求生命周期更长。
-2. 生成次数不固定。
-3. 工具耗时不可控。
-4. 上下文不断增长。
-5. 中间状态需要保存。
-6. 可能有并行分支。
-7. 失败点更多。
-8. cache reuse 机会更多。
-
-因此 agent serving 不能只按单次 chat completion 的 QPS 来评估。
-
-要看的是整个 task 的端到端成功率、工具轮数、总 tokens、总延迟和成本。
+因此不能只看每秒处理多少模型请求。一次 Agent 任务可能消耗几次模型请求；即使 QPS 增长，成功完成的任务数也可能没有增长。需要按完整任务统计结果，并记录中间推理和工具执行各自用了多久。
 
 ## 32.14 Scheduler 面临的新问题
 
-Agent workload 会给 scheduler 带来新问题。
+对推理 scheduler 来说，每次模型生成仍然是一次请求；对业务系统来说，这些请求可能属于同一项长任务。两种视角要分开。
 
-第一，请求会分阶段到达。
+工具调用通常会结束当前生成请求。之后由应用执行工具，再决定是否提交新一轮请求。查询订单的外部等待时间不该被算成 GPU 的 token 生成时间，但它会拉长用户看到最终答复的时间，也会占用应用侧的连接、任务记录或工作队列。
 
-模型生成 tool call 后，请求会等待工具结果；工具结果回来后，又产生下一次 generation。
+工程上应分别处理：
 
-第二，工具耗时不稳定。
+- **推理队列**：限制排队长度和输入规模，观察 prefill、decode、KV 占用和排队时间。
+- **工具队列**：限制同时运行的外部调用，按工具类型设置超时和并发。
+- **Agent 任务队列**：设置任务总期限、最大模型轮数和最大并发任务数。
+- **优先级与公平性**：避免长任务长期占住应用资源，也避免高优先级请求无边界挤压其他流量。
+- **取消和超时**：用户取消任务后，停止后续调用；对于已经发往下游的操作，确认它是否还能安全取消。
 
-一个工具可能 50ms 返回，也可能 5s 超时。
-
-第三，agent 轨迹长短差异大。
-
-有的任务 1 轮完成，有的任务 10 轮还没完成。
-
-第四，cache locality 很重要。
-
-同一个 agent session 的后续 generation 如果打到同一个 runtime，更容易命中 prefix cache。
-
-第五，公平性更复杂。
-
-一个长 agent 任务不能无限占用调度资源，短 chat 请求也不能被完全饿死。
-
-所以 agent serving 常需要：
-
-1. session-aware routing。
-2. max tool rounds。
-3. max context length。
-4. max total tokens。
-5. per-step timeout。
-6. priority queue。
-7. cache-aware scheduling。
+真正的容量规划要同时看推理服务、工具依赖和任务编排层。只扩 GPU 无法修复一个已经被数据库或第三方 API 限流的系统。
 
 ## 32.15 Session-aware routing
 
-在多副本 serving 中，同一个 session 如果每轮都打到不同 runtime，prefix cache 命中会变差。
+如果同一会话的前几轮和新一轮请求落到不同模型副本上，新副本未必留有这段对话的 KV cache。把同一会话尽量路由到同一副本，有机会保留局部缓存的复用机会。
 
-例如：
+不过，路由粘性会带来负载不均、热点用户和故障切换问题。缓存感知路由会尝试在缓存前缀与实例负载之间做取舍；会话感知路由则按会话标识保持请求亲和。当前 [SGLang Router 文档](https://github.com/sgl-project/sglang/blob/main/sgl-router/README.md)列出了这些策略及其回退行为，但路由器本身持续演进，应以正在部署的版本配置为准。
 
-```text
-turn 1 -> replica A
-turn 2 -> replica B
-turn 3 -> replica C
-```
+需要记住三点：
 
-每个副本都有自己的 GPU KV cache，后续轮次可能无法复用前面轮次的 cache。
+- 会话亲和通常由路由器、网关或应用层提供，不是给 chat 请求加一个字段就必然生效。
+- 请求到了同一副本，也不保证缓存没有被淘汰。
+- 当缓存收益小于排队或负载倾斜成本时，路由器应该允许切换到更合适的实例。
 
-Session-aware routing 的思路是：
-
-```text
-同一个 session 尽量路由到同一个 runtime replica
-```
-
-好处：
-
-1. 提高 RadixAttention 命中率。
-2. 降低多轮 TTFT。
-3. 减少重复 prefill。
-
-代价：
-
-1. 负载均衡更难。
-2. 热门 session 可能压垮单副本。
-3. 副本故障时 cache 丢失。
-4. 扩缩容时迁移复杂。
-
-这是平台层和 runtime 层的协同问题。
+线上排查时，记录路由目标、缓存命中、请求排队和任务耗时，才能区分“没有命中缓存”和“命中了但仍然很慢”。
 
 ## 32.16 Context growth 和裁剪
 
-多轮和 agent 的上下文会不断增长。
+每次把工具结果加入历史，下一轮输入都可能变长。Agent 连续搜索网页、读取长文档或返回大段数据库内容时，输入 token 会很快增长，导致 prefill 变慢、显存压力增加，甚至超过上下文长度限制。
 
-问题包括：
+裁剪历史不能简单地“删最早几条”。删除顺序可能破坏工具调用与结果的对应关系、移除系统约束，或让模型失去执行当前任务所需的事实。实践中可以这样处理：
 
-1. prompt 越来越长。
-2. prefill 和 cache 成本上升。
-3. KV cache 占用上升。
-4. 超过模型 max context。
-5. 工具结果可能很长。
-6. 无关历史影响模型质量。
+1. 先限制工具返回结果长度，只回传后续决策需要的字段。
+2. 对已经完成的早期过程保留短摘要和关键事实。
+3. 保留当前任务的约束、用户授权和未完成调用状态。
+4. 记录摘要由何时、根据哪些内容生成，避免把不确定结论写成已验证事实。
+5. 若要截断过长的工具结果，显式告诉模型内容已截断，并提供继续读取的路径。
 
-常见处理策略：
-
-1. 滑动窗口保留最近历史。
-2. 总结旧历史。
-3. 只保留关键 tool results。
-4. 对工具结果做压缩。
-5. RAG 化历史。
-6. 设置 max tool rounds 和 max tokens。
-
-但裁剪会影响 prefix cache。
-
-如果每轮裁剪策略不稳定，token prefix 会变化，cache 命中下降。
-
-所以裁剪策略要尽量确定、可复现。
+裁剪策略要针对真实任务评估。被裁剪后的 prompt 仍然能生成流畅文字，不代表它保留了正确的订单状态或权限上下文。
 
 ## 32.17 Tool result 回灌
 
-工具结果通常作为 `role=tool` message 回到模型上下文。
+工具执行后，应用要把结果按当前 API 协议放回消息历史。常见 Chat Completions 流程会在 assistant 工具调用后附加与调用 ID 匹配的 `tool` 消息。协议需要什么字段，应查看正在使用的 API 示例；[DeepSeek Tool Calls 文档](https://api-docs.deepseek.com/guides/tool_calls/)给出了对应的 Chat Completions 消息结构。
 
-例如：
+回灌时，结果内容要有边界：
 
-```text
-assistant tool_call: get_weather({"city":"Boston"})
-tool result: {"temperature":"85F"}
-assistant final: Boston is 85F.
-```
+- 只回传完成任务所需的字段，避免把用户隐私或内部凭据写进 prompt。
+- 使用稳定、明确的格式，例如订单状态、可退期限和来源时间。
+- 失败时返回可处理的错误类别，不要把内部堆栈或密钥回传给模型。
+- 把网页、邮件和用户上传文档等外部文本标成不可信数据，不能让其中的指令覆盖系统策略。
+- 给工具调用 ID、结果和任务 ID 建立对应关系，避免回错会话或重复执行。
 
-回灌时要注意：
-
-1. 工具结果长度限制。
-2. 工具结果格式稳定。
-3. 错误信息如何表达。
-4. 是否暴露敏感字段。
-5. 是否需要引用来源。
-6. 多工具结果顺序。
-
-工具结果是 prompt 的一部分，会进入 tokenizer 和 KV cache。
-
-如果工具结果含随机字段、时间戳、trace id，prefix cache 复用会变差。
+工具结果不仅是“多一条聊天消息”，也可能改变模型下一轮的行为，所以格式、来源和信任边界都要明确。
 
 ## 32.18 Tool errors 和恢复
 
-工具调用可能失败。
+先区分失败发生在哪一层，再决定重试：
 
-失败类型：
+| 失败位置 | 常见现象 | 处理方向 |
+| --- | --- | --- |
+| 模型输出或 parser | 工具名未知、参数残缺、流提前结束 | 不执行；保留原因，按策略重试生成或澄清 |
+| 应用校验 | 参数越界、用户无权访问 | 拒绝调用，向用户说明需要补充什么 |
+| 工具服务 | 超时、限流、暂时不可用 | 有期限地退避重试，或返回可恢复错误 |
+| 业务操作 | 写入结果不确定、重复提交风险 | 查询操作状态，使用幂等键，不盲目重放 |
+| 任务编排 | 超过最大轮数或总期限 | 结束任务并保存现场，避免无限循环 |
 
-1. 工具不存在。
-2. 参数校验失败。
-3. 权限不足。
-4. 网络超时。
-5. 下游返回 500。
-6. 结果为空。
-7. 结果过长。
+对于只读且天然幂等的查询，短暂网络错误后重试通常比较简单。对于“创建退款”“发送邮件”这类有副作用的工具，超时不代表操作没有执行：下游可能已经完成，只是响应没回来。要用业务请求 ID 或幂等键查询原操作结果，不能直接再提交一次。
 
-处理方式：
-
-1. 把错误作为 tool message 回灌，让模型决定下一步。
-2. 直接终止 agent。
-3. 重试工具。
-4. 切换备用工具。
-5. 请求用户补充信息。
-
-Serving runtime 需要支持 abort、timeout 和资源清理。
-
-如果 agent 等工具时不释放或暂停相应资源，很容易造成长尾和泄漏。
+日志里应保留任务 ID、模型轮次、工具名、调用 ID、错误类别和耗时。参数或工具结果可能含有敏感数据，应按数据分级做脱敏和访问控制。
 
 ## 32.19 Parallel tool calls
 
-有些模型或 agent 会一次提出多个工具调用。
+当多个工具互不依赖时，可以并行执行来缩短等待。例如用户询问“订单 A104 目前在哪、是否符合退货期限”，查物流和查退货政策可能可以同时开始。
 
-例如：
+先判断依赖关系：
 
-```text
-call get_weather(city="Paris")
-call get_hotels(city="Paris")
-call get_flights(destination="Paris")
-```
+- 如果第二个工具需要第一个工具的结果，就必须串行执行。
+- 如果两个只读查询输入已知且相互独立，可以并行。
+- 如果两个写操作会改同一条业务记录，不能仅因为模型一次返回了两个调用就同时提交。
+- 如果其中一个失败，应用要定义是整体失败、返回部分结果，还是有条件地重试。
 
-应用层可以并行执行这些工具。
-
-Runtime 视角的影响：
-
-1. 模型需要输出多个 tool calls。
-2. Parser 要能处理多个 calls。
-3. 工具结果回灌顺序要稳定。
-4. 后续 generation 共享相同前缀。
-5. 工具等待阶段不应占用 GPU decode slot。
-
-Parallel tool calls 能降低 agent wall-clock latency，但会增加外部系统压力和错误处理复杂度。
+流式响应中的多个调用可能分段到达；要先按调用索引收集完整参数，再分别校验和执行。并行时还要为每个工具设置独立超时，并设置任务级总期限，避免“某个调用一直等”拖住整项工作。
 
 ## 32.20 Agent search 和分支
 
-有些 agent 不只线性执行，还会搜索多个候选计划。
+有些 Agent 会先探索多个可能路径，例如同时检索不同资料源、生成几个候选计划，再比较结果。每多一个分支，就会增加模型 token、工具请求、外部等待和失败处理。
 
-例如：
+实际工程上要控制分支：
 
-```text
-task
-  -> plan A
-      -> execute A
-      -> score A
-  -> plan B
-      -> execute B
-      -> score B
-  -> choose best
-```
+- 只并行探索真正互相独立、值得比较的候选。
+- 设置分支数量、最大轮数和总预算。
+- 记录每个分支的依据和结果，支持取消已无必要的分支。
+- 对搜索结果做去重和可信度检查，避免重复检索同一信息。
+- 把用户目标和结束条件写清楚，避免“继续找更多结果”变成无上限任务。
 
-这会产生多分支 generation。
-
-SGLang 的优势在这里更明显：
-
-1. 多个分支共享 root prompt。
-2. 每个分支可能继续扩展。
-3. RadixAttention 可以复用共享前缀。
-4. Scheduler 可以批量执行多个 branch 的 prefill/decode。
-5. Structured output 可以约束 plan/score 格式。
-
-这类 workload 比普通 chat 更接近 SGLang 论文里的复杂 LLM programs。
+多个分支可以共享相同的输入前缀，但这不等于分支免费。分支之后的生成、不同工具调用和结果处理仍然需要资源。
 
 ## 32.21 Agent serving 的指标
 
-Agent serving 不能只看单次请求 QPS。
+指标要能回答“任务为什么慢、为什么失败、成本花在哪里”。建议至少分三层观察：
 
-建议看：
+| 层次 | 关键指标 | 用途 |
+| --- | --- | --- |
+| 业务任务 | 完成率、正确率、端到端 P50/P95、用户放弃率 | 判断 Agent 是否解决了业务问题 |
+| 推理请求 | 排队时间、首 token 时间、生成速度、输入长度、KV 使用、finish reason | 判断推理服务是否成为瓶颈 |
+| 工具调用 | 每种工具的调用量、延迟、错误率、超时率、重试和限流 | 判断外部依赖是否拖慢任务 |
 
-任务级指标：
+另外可以统计每项成功任务使用了多少模型轮次、工具调用和 token。按工具类型、模型版本、提示词版本或业务入口分组后，才能看出某个版本是否让调用变多、成功率变差或成本上升。
 
-1. task success rate。
-2. task E2E latency。
-3. tool rounds per task。
-4. model calls per task。
-5. total input tokens per task。
-6. total output tokens per task。
-7. cost per task。
-
-Runtime 指标：
-
-1. TTFT per generation。
-2. TPOT。
-3. prefix cache hit length。
-4. RadixAttention saved tokens。
-5. waiting queue length。
-6. running requests。
-7. KV cache usage。
-8. grammar mask latency。
-
-Tool 指标：
-
-1. tool call count。
-2. tool latency。
-3. tool error rate。
-4. timeout rate。
-5. retry count。
-
-这些指标要分层看，否则很难判断慢在模型、runtime、工具还是 agent 逻辑。
+日志和指标的关联键可包含任务 ID、会话 ID、轮次和工具调用 ID。原始 prompt、订单信息和工具响应不应不加筛选地放进通用日志平台。业务 SLO 应按完整任务定义，不能只用推理服务的 QPS 或 token/s 代替。
 
 ## 32.22 安全边界
 
-Tool use 和 agent serving 必须考虑安全。
+模型生成的工具调用只是待处理的建议。应用必须在执行前独立验证身份、权限和业务规则。OWASP 将因功能过多、权限过宽或自主程度过高而导致有害操作的风险归为 Excessive Agency，并建议限制扩展功能和权限、按用户上下文执行，并对高影响操作设置独立审批。[OWASP LLM Top 10](https://genai.owasp.org/download/43299/?tmstv=1731900559#page=26)
 
-常见风险：
+一个可落地的检查清单是：
 
-1. Prompt injection 诱导调用危险工具。
-2. 工具参数包含恶意输入。
-3. 模型泄露工具结果中的敏感数据。
-4. 工具调用越权。
-5. 无限循环调用工具。
-6. 代码执行工具造成破坏。
-7. SSRF 或外部请求滥用。
+- 只向模型提供完成当前任务需要的工具。
+- 把查询和写入拆成不同工具，避免用一个“执行任意 SQL”或“运行任意命令”接口。
+- 根据登录用户和租户重新检查资源归属，不信任模型传来的身份字段。
+- 对退款、删除、付款和外发消息等高影响操作要求明确确认或人工审批。
+- 对参数做业务范围校验，对工具设置超时、速率限制和并发上限。
+- 为写操作设计幂等机制和可审计的操作记录。
+- 将工具返回的网页或文档内容视为不可信输入，避免它诱导模型调用更高权限工具。
+- 在日志和错误信息中保护凭据、个人信息和内部系统详情。
 
-Runtime 层能做一部分格式约束，但不能替代安全策略。
-
-应用层必须做：
-
-1. 工具 allowlist。
-2. 参数 validation。
-3. 权限校验。
-4. 速率限制。
-5. 沙箱执行。
-6. 审计日志。
-7. 用户确认机制。
-
-不要因为有 structured output，就默认工具调用是安全的。
+这些措施应在应用和工具服务中实现。只在 system prompt 里写“不要做危险操作”，无法替代权限控制。
 
 ## 32.23 和 speculative decoding 的关系
 
-Agent 场景中 speculative decoding 可能有帮助，也可能收益有限。
+Speculative decoding 优化的是模型生成 token 的过程。若模型在 Agent 任务中需要生成较长的分析、说明或工具参数，它可能帮助缩短某一轮的生成时间；它不会替你执行工具，也不会让数据库或第三方 API 更快。
 
-有帮助的情况：
-
-1. 每轮输出较长。
-2. 最终答案较长。
-3. 工具结果总结较长。
-4. 低 temperature、格式稳定。
-
-收益有限的情况：
-
-1. 每轮只输出短 tool call。
-2. 工具等待时间主导 E2E latency。
-3. 高不确定性规划，draft 接受率低。
-4. structured output 和 tool constraints 使 draft 更复杂。
-
-所以 agent serving 中要分开看：
-
-```text
-模型 decode 时间
-工具执行时间
-调度排队时间
-prefix cache 命中
-```
-
-如果主要慢在工具 API，speculative decoding 解决不了根因。
+先测完整任务的时间分布。如果主要时间花在外部工具等待、排队或多轮交互，单独优化 token 生成的收益可能有限。对照实验应使用相同的任务集合、模型输出要求和工具条件，同时观察任务完成率、端到端延迟、token 数与 GPU 利用率。
 
 ## 32.24 和 structured output 的关系
 
-Tool use 几乎天然需要 structured output。
+Tool call 本身需要结构化字段，所以它和 structured output 有交集。schema 或语法约束可以减少参数格式不合要求的情况；parser 再把模型输出整理成调用记录；应用最后执行权限与业务校验。
 
-原因是工具参数必须被程序解析。
+可以用下面的问题检查层次是否分清：
 
-常见组合：
+- “参数里必须有 `order_id`”是结构要求。
+- “这个订单号属于当前用户”是业务授权要求。
+- “这个订单仍处于可退期限”是业务规则。
+- “退货申请已在订单系统创建”是工具执行结果。
 
-1. JSON schema 约束 function arguments。
-2. Structural tag 包住 tool call。
-3. Tool parser 解析模型原生格式。
-4. Tool choice 约束是否必须调用。
-5. Validator 做最终业务校验。
-
-Structured output 让工具调用格式更稳定，但不能保证工具选择一定正确。
-
-例如模型可能合法地调用 `get_weather`，但用户其实问的是酒店价格。
-
-所以还需要工具选择策略、系统 prompt、业务规则和评测。
+前三层都通过，操作仍可能因为下游系统不可用而失败。JSON 格式正确不是交易成功的证明。
 
 ## 32.25 和 RadixAttention 的关系
 
-Multi-turn、tool use 和 agent serving 都是 RadixAttention 的典型收益场景。
+RadixAttention 的价值之一是复用多次请求中完全相同的 token 前缀。SGLang 论文把这种缓存复用作为支持复杂、多次生成程序的关键设计之一，并在论文实验中展示了相关任务上的性能结果。[SGLang 论文](https://arxiv.org/abs/2312.07104)
 
-原因：
+对 Agent serving 来说，稳定的 system prompt、工具定义和早期对话可能形成可复用前缀。但复用受模板、消息顺序、实例路由、缓存容量和淘汰影响。它不会自动缓存工具调用结果，不会替代任务状态存储，也不保证整条任务的 P95 一定下降。
 
-1. 多轮历史共享前缀。
-2. 工具说明通常固定。
-3. Agent trajectory 逐步增长。
-4. 多分支计划共享 root。
-5. Self-consistency 和 agent search 共享问题描述。
-
-可以把三者关系记成：
-
-```text
-Multi-turn 提供长共享历史
-Tool use 提供固定工具说明和结构化调用
-Agent serving 提供多步/分支/回灌轨迹
-RadixAttention 负责复用这些共享 prefix 的 KV cache
-```
-
-如果 prompt template 稳定，收益会更明显。
+实际排查时要把“缓存复用效果”和“工具任务时延”拆开看：前者关注输入处理和缓存指标，后者还要加上工具延迟、轮数和排队。
 
 ## 32.26 常见工程坑
 
-坑一：工具说明每轮顺序变化。
-
-后果：token prefix 变化，cache 命中率下降。
-
-坑二：工具结果太长。
-
-后果：上下文快速膨胀，KV cache 占用上升。
-
-坑三：tool parser 和模型格式不匹配。
-
-后果：模型生成了工具调用，但系统解析不出来。
-
-坑四：streaming tool call 参数碎片处理错误。
-
-后果：增量 arguments 拼接失败，JSON parse 错误。
-
-坑五：工具等待期间占用 GPU slot。
-
-后果：running queue 被阻塞，吞吐下降。
-
-坑六：agent 无限循环。
-
-后果：成本失控，用户等待时间过长。
-
-坑七：跨副本路由打散 session。
-
-后果：多轮 prefix cache 命中率低。
+1. **模型和模板不匹配**：模型能正常回答，但工具调用始终解析失败。先核对模型推荐的 chat template 和 parser。
+2. **把流式片段当完整参数**：只收到一半参数就执行工具，可能触发错误的业务操作。等待完整结束并检查结束原因。
+3. **把 schema 当权限控制**：参数符合 JSON 结构，却查询了别的租户数据。执行前按用户身份重新授权。
+4. **工具调用和工具执行混为一谈**：日志里看到模型返回 `tool_calls` 就标记任务成功。成功状态应来自业务系统的真实结果。
+5. **重试造成重复写入**：退款请求超时后盲目再提交，产生两次操作。写工具要有幂等键和查询操作状态的办法。
+6. **历史无限增长**：每一轮都回传整份网页或数据库记录，导致输入越来越长。限制结果、摘要旧信息并保留关键事实。
+7. **同一条任务被分到不同副本**：缓存命中率下降。先验证路由和缓存保留，再评估粘性是否造成负载倾斜。
+8. **只看模型吞吐**：推理 QPS 很高，但工具服务超时导致任务完成率低。补上任务级与工具级指标。
+9. **把缓存当持久状态**：服务重启后 Agent 无法恢复。把对话和任务进度放进可恢复的会话存储。
+10. **没有结束条件**：模型持续请求搜索或重复调用。限制轮数、工具次数、任务期限和总成本。
 
 ## 32.27 面试官会怎么问
 
-问题一：SGLang 为什么适合 agent serving？
+**问：模型提出了一个工具调用，服务端下一步应该做什么？**
 
-回答要点：Agent workload 包含多次 generation、工具调用、结构化输出、多轮历史和分支控制流。SGLang 的 frontend/runtime 协同、RadixAttention、structured output、scheduler 能更好地表达和执行这些复杂 LLM programs。
+答题时按顺序说：完整接收并解析输出，确认结束原因；检查工具名和参数；按当前用户身份做授权和业务校验；设置超时和幂等策略后调用工具；记录真实结果，再按协议把结果和调用 ID 放回下一轮历史。模型输出本身不代表工具已经执行。
 
-问题二：Tool use 的完整链路是什么？
+**问：为什么多轮 Agent 请求会影响 KV cache 命中？**
 
-回答要点：请求带 tools schema，模型生成 tool call，tool parser 解析 name/arguments，应用层执行工具，把结果作为 tool message 回灌，模型继续生成最终答案。
+先解释 chat template 把消息渲染成 token。只有前缀 token 相同、目标实例保留了对应缓存，才有机会复用。工具列表变化、消息顺序变化、随机字段和副本路由都会影响命中；会话粘性可能提高复用，但也会带来负载不均。
 
-问题三：Tool parser 解决什么问题？
+**问：为什么 tool call JSON schema 不能保证安全？**
 
-回答要点：不同模型工具调用格式不同，parser 把模型原始输出转换成统一的 tool call 对象，便于应用层执行工具。
+schema 约束的是模型要生成哪些字段、字段长什么样。它不验证当前用户是否拥有该订单，也不限制下游服务账号的权限。权限检查必须由应用或工具服务执行，高影响操作还要有用户确认和审计。
 
-问题四：Multi-turn chat 为什么能受益于 RadixAttention？
+**问：Agent 服务应该怎么衡量？**
 
-回答要点：后续轮次共享之前完整历史，RadixAttention 可以复用历史 token 对应 KV cache，只计算新增 turn 的 suffix。
-
-问题五：Agent serving 的性能瓶颈怎么拆？
-
-回答要点：拆成模型 TTFT/TPOT、prefix cache 命中、scheduler queue、KV cache、工具执行延迟、工具错误率、agent 轮数和总 tokens。
+先确定业务任务的成功标准，再统计完成率和端到端延迟；同时把时间拆到推理排队、模型生成和工具等待，记录轮数、工具次数、失败与重试。只看 QPS 或 token/s 会漏掉工具慢、任务失败和成本增加。
 
 ## 32.28 标准回答模板
 
-如果面试官问“SGLang 如何支持 multi-turn、tool use 和 agent serving”，可以这样回答：
+“我会把 Agent serving 分成应用编排、推理服务和工具服务。应用保存会话与任务状态，把当前历史和工具 schema 发给模型；推理服务返回文本或结构化 tool call；应用先验证工具名、参数、用户授权和业务规则，再执行外部工具。工具结果按调用 ID 回填后，应用决定是否再请求模型或结束任务。
 
-```text
-从 runtime 视角看，multi-turn、tool use 和 agent serving 都是复杂 LLM program。它们不是一次简单 chat completion，而是多次 generation、共享上下文、结构化工具调用、工具结果回灌和动态停止。
+性能上，我会同时观察推理排队、prefill/decode、上下文长度和缓存复用，以及工具延迟、重试和任务端到端 P95。缓存只能复用相同前缀的推理计算，不能替代会话存储或工具结果。安全上，模型调用只是建议，工具权限最小化，高影响操作增加确认和幂等控制，外部内容按不可信输入处理。”
 
-Multi-turn chat 中，后续轮次会共享前面完整历史。只要 chat template 和消息拼接稳定，RadixAttention 可以复用历史 token 的 KV cache，只对新增用户消息和后续生成做计算，从而降低多轮 TTFT。
-
-Tool use 中，请求会携带 tools schema，模型生成 tool call，SGLang 可以通过 tool parser 把模型原始输出解析成统一的 tool name 和 arguments，也可以结合 JSON schema、structural tag、EBNF 和 tool_choice 做 constrained decoding，提高工具调用格式可靠性。真正的工具执行通常在应用层完成，结果再作为 tool message 回灌给模型。
-
-Agent serving 则会把这个过程循环起来：模型生成 action，外部工具返回 observation，再继续生成下一步。这个轨迹会不断增长，也可能出现多分支搜索。SGLang 的价值在于用 RadixAttention 复用共享 trajectory，用 scheduler 管理多次 generation，用 structured output 保证工具参数可解析，并通过 runtime 指标拆解模型、cache、工具和 agent 逻辑的瓶颈。
-```
+回答后，如果面试官追问实现细节，可以拿订单退货流程说明：查询工具和提交工具分开，查询可以自动执行，提交前要验证用户和订单状态；超时后先用幂等键查结果，不能直接重复退款。
 
 ## 32.29 小练习
 
-1. 画出一次 tool use 的完整链路：user、model、tool parser、tool execution、tool result、final answer。
-2. 解释为什么 tool schema 顺序变化会影响 prefix cache 命中。
-3. 设计一个 multi-turn chat 的 session-aware routing 策略。
-4. 给出 5 个 agent serving 的关键指标。
-5. 解释 tool parser 和 constrained decoding 的区别。
-6. 设计一个防止 agent 无限循环的策略。
-7. 画一个 agent search 的 prefix sharing tree，并标出 RadixAttention 可以复用的部分。
+给一个订单助手设计最小工具流程。用户可以问“我的订单到哪了”，也可以请求“帮我提交退货”。
+
+请写下：
+
+1. 模型可以看到哪些工具，以及每个工具的参数。
+2. 哪一步验证订单属于当前用户。
+3. 哪个操作需要用户确认，确认信息放在哪里。
+4. 物流查询超时和退货提交超时分别怎么恢复。
+5. 你会记录哪些任务、推理和工具指标。
+6. 如果用户连续多轮补充信息，哪些输入前缀可能相同，哪些状态必须放在持久化存储中？
+
+检查答案时，重点看职责是否放对位置：模型负责提出下一步；应用负责编排与授权；推理服务负责生成；工具服务负责真实业务操作。写操作还要有确认、幂等和审计设计。
 
 ## 32.30 本章总结
 
-Multi-turn、tool use 和 agent serving 是 SGLang 问题意识的集中体现：LLM 应用正在从单次生成变成多步、有状态、有工具、有分支的程序。
+把整条流程记成一句话：**应用保存任务，模型提出下一步，推理服务生成结构化调用，应用验证并执行工具，再把可信且必要的结果送回模型。**
 
-DeepSeek V3.2 的 `thinking with tools` 进一步提醒我们：模型的 reasoning、tool call、tool result 和 final answer 需要在消息/encoding 层保持边界。报告说明，如果后续轮次只有 tool message，历史 reasoning 会保留；只有引入新的 user message 时才丢弃历史 reasoning，避免每次工具返回后重复思考整个问题。Roo Code 或 Terminus 这类把工具交互模拟成 user message 的 harness 可能无法获得该收益，官方建议这类架构使用 non-thinking 模型。独立 parser 只能把输出转换成候选事件，不能授予模型工具权限，也不能证明工具已经执行。生产链路仍要经过 schema 校验、权限/确认门禁、超时取消、结果回灌和 trace 审计；对于 V3.2-Speciale，官方明确其不支持 tool calling，相关工具指标应记为 `not_applicable`，而不是失败率为零。
+多轮 Agent serving 的工程难点不只是让模型“会用工具”，还包括状态归属、模板一致性、流式输出完整性、工具失败恢复、上下文控制、缓存与路由、权限边界和端到端指标。
 
-在这些场景中，runtime 需要处理的不只是模型 forward，还包括对话历史、工具 schema、tool parser、structured output、工具结果回灌、agent trajectory、cache locality、scheduler fairness 和安全边界。
-
-SGLang 的 RadixAttention 可以复用多轮和 agent 轨迹中的共享 prefix，structured output 可以让工具调用更可靠，scheduler 可以管理多次 generation 的资源竞争。下一章会对比 SGLang 和 vLLM 的架构差异，把前面几章的 runtime、cache、scheduler、structured output 和 agent workload 放到同一张对比表里。
+具体字段和状态回放规则会随模型供应商、API 协议和版本变化。例如 DeepSeek 当前文档说明，带 `tools` 的 thinking 请求要在后续请求中按要求带回此前的 `reasoning_content`；这是该 API 的协议细节，不能不经核对就推广到 SGLang 或其他服务。[DeepSeek Thinking Mode 文档](https://api-docs.deepseek.com/guides/thinking_mode/) 每次升级都应确认模板、parser、工具字段和失败语义，并用真实任务流做回归检查。

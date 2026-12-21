@@ -1,982 +1,438 @@
-# 第 52 章 把调度、KV cache、prefix cache 和 preemption 串起来
+# 第五十二章 把调度、KV cache、prefix cache 和 preemption 串起来
 
-前面几章我们按模块升级了 mini engine。
+前几章分别介绍了请求如何进入 batch、KV cache 如何分块、相同前缀如何复用，以及显存紧张时如何暂停请求。本章把它们放进一轮模型执行里看。
 
-第 48 章把 naive scheduler 升级成 continuous batching。
+先想一个常见场景：两条请求正在生成，第三条带着相同的 system prompt 到达；GPU 上的 KV blocks 已经快用完了。Engine 这一轮既要安排已有请求继续生成，也要确认新请求能复用多少前缀、处理多少 prompt，还要决定是否需要延后或暂停请求。
 
-第 49 章把 request 私有 list KV cache 升级成 paged KV cache。
-
-第 50 章在 paged KV cache 上实现了 prefix cache。
-
-第 51 章补上了 KV 空间不足时的 preemption、recompute 和 swap。
-
-这些机制单独看都不难。
-
-真正容易出问题的是：
-
-```text
-它们在同一个 engine step 里怎么配合？
-```
-
-本章就把这些机制串成一个完整调度循环。
+读这章时抓住一条主线：**计划中的 token、已经由模型写入 KV 的 token、刚采样出来的输出 token，是三件不同的事。** 把它们分清，调度、缓存和抢占才有共同的状态口径。
 
 ## 52.0 本讲范围与资料
 
-本章聚焦教学版 vLLM-like engine step 如何把 continuous batching、paged KV cache、prefix cache、chunked prefill 和 preemption 串成一个统一调度循环。
+本章用一个教学版 serving engine 把 continuous batching、paged KV cache、prefix cache、chunked prefill 和 recompute preemption 串起来。重点是理解一次调度循环的职责交接，不是复刻某个框架的函数调用顺序。
 
-公开资料校准主要参考四类口径：
+当前 vLLM V1 架构文档描述的是一个跨 running 与 waiting 请求分配 token budget 的调度循环，并明确说明 prefill 和 decode 不是两个彼此独立的调度阶段。正文仍会用 prefill、decode 来说明本轮处理的输入是什么，但不会把这些词当成所有 runtime 的内部模块划分。[vLLM Architecture Overview](https://docs.vllm.ai/en/latest/design/arch_overview/)
 
-1. vLLM scheduler / optimization 文档对 decode 优先、chunked prefill、`max_num_batched_tokens`、`max_num_seqs`、KV cache usage 和 preemption 的公开说明。
-2. vLLM prefix caching 设计文档对 `KVCacheBlock`、block hash、parent hash、ref count、cached-free block、free queue 和 eviction 的公开说明。
-3. vLLM / PagedAttention 论文对 block-based KV cache、logical block 到 physical block 映射、动态 serving request 和高吞吐调度的基础抽象。
-4. 本书第 48 到 51 章对 continuous batching、paged KV cache、prefix cache、preemption、recompute 和 swap 的教学版实现边界。
+按 iteration 调整 batch 成员的动机可以追溯到 Orca：自回归生成需要多轮模型执行，逐轮重新选择请求能让已完成请求离开，也让新请求不必等旧 batch 整体结束。[Orca: A Distributed Serving System](https://www.usenix.org/conference/osdi22/presentation/yu) 论文能说明这种调度粒度的价值，不能证明今天所有 serving engine 都采用同一套策略。
 
-本章不复刻某个框架版本的源码字段、线程模型、CUDA kernel、multi-worker 通信、KV connector、真实 swap 后端、分布式 prefix cache 或完整生产优先级策略。我们只验证一个最小闭环：
-
-```text
-waiting/running 队列 -> prefix lookup once -> decode-first -> suffix prefill -> token/KV budget -> eviction/preemption -> commit plan -> BatchBuilder metadata -> OutputProcessor 状态更新 -> invariants
-```
-
-```text
-prefix cache lookup 是否只对 waiting 请求做一次；
-decode 是否先拿到预算，避免 streaming TPOT 抖动；
-prefix hit 后是否只调度 suffix prefill；
-token budget 和 KV block budget 是否同时生效；
-KV 压力下是否先 evict cached-free block，再 preempt active request；
-commit plan 是否先分配 block，再让 BatchBuilder 读 metadata；
-positions、slot mapping、block table 是否按真实上下文位置构造；
-OutputProcessor 是否正确更新 output token 和 num_computed_tokens；
-队列、block、computed token、metadata 和 cleanup 不变量是否能被检查。
-```
+本章出现的循环、SchedulePlan 和 BlockManager 都是教学接口。生产系统可能合并步骤、并行准备下一轮、让 scheduler 与 GPU 执行重叠，也可能使用不同的队列、抢占策略和字段定义。要判断某个具体系统，需固定它的版本，再查对应文档和实现。
 
 ## 52.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能做到：
 
-1. 一个 vLLM-like engine step 里 scheduler 大致做哪些事。
-2. waiting、running、preempted、finished 请求如何流转。
-3. prefix cache lookup 应该发生在什么时候。
-4. KV block 预算应该在调度前还是调度后计算。
-5. decode、prefill、chunked prefill 的优先级如何取舍。
-6. free blocks 不够时，cache eviction 和 preemption 的顺序如何安排。
-7. BatchBuilder 如何把 scheduler 决策变成模型可执行的 batch metadata。
-8. ModelRunner、Sampler、OutputProcessor 如何更新 request 状态。
-9. 哪些日志和断言能帮助定位调度 bug。
-10. 面试里如何描述一个完整 serving engine 的主循环。
-
-这一章不是引入新概念。
-
-它的目标是把前面所有零件装成一台能转起来的机器。
+- 从请求进入队列开始，讲清它怎样经过计划、KV 分配、batch 构造、模型执行和结果提交。
+- 区分 token budget 和 KV block budget：前者限制本轮处理多少输入，后者限制 KV 能否放得下。
+- 解释 prefix lookup 何时发生，以及为什么不能在每一轮都重复增加缓存引用。
+- 追踪 prompt、已计算 KV、已采样输出和待处理 decode token 的位置关系。
+- 说明 preemption 后哪些状态保留、哪些资源释放，以及请求恢复时如何重新接入。
+- 从 TTFT、后续 token 延迟、队列等待、block 占用和抢占次数判断系统表现。
 
 ## 52.2 先看完整循环
 
-一个最小 engine loop 可以抽象成：
+先用五步看一轮执行：
 
-```python
-while engine_has_work():
-    new_requests = api_server.pop_new_requests()
-    scheduler.add_requests(new_requests)
+| 步骤 | 发生什么 | 此时要对齐的状态 |
+| --- | --- | --- |
+| 接收与准备 | 收到请求、取得 token IDs、进入 waiting；第一次参与时查 prefix cache | 输入内容、缓存命中和活动 block 引用 |
+| 选择本轮工作 | 根据请求进度与两个预算，选择 decode 输入或一段 prefill | 计划处理的 token 位置和数量 |
+| 准备 batch | BatchBuilder 准备输入、位置、block table 和 slot mapping | 每个逻辑位置映射到正确的物理 KV |
+| 执行模型 | ModelRunner 处理输入、写入 KV 并返回 logits | 实际成功执行到的位置 |
+| 提交结果 | 采样输出、更新状态、发给客户端或清理结束请求 | 记录中的进度与实际执行结果一致 |
 
-    schedule = scheduler.schedule()
-    if schedule.is_empty():
-        wait_for_new_work()
-        continue
+教学循环可以画成：
 
-    batch = batch_builder.build(schedule)
-    model_outputs = model_runner.forward(batch)
-    sampled_tokens = sampler.sample(model_outputs, batch)
-    output_processor.process(schedule, sampled_tokens)
-```
+接收请求 → 查可复用前缀 → 选择本轮计划 → 预留 KV blocks → 构造 batch → 执行模型 → 提交结果 → 清理或进入下一轮
 
-这段代码看起来简单。
-
-但复杂度都藏在 `scheduler.schedule()` 和 `output_processor.process()` 里。
-
-其中 scheduler 负责回答：
-
-```text
-这一轮哪些请求可以执行？每个请求执行 prefill 还是 decode？需要多少 token budget 和 KV blocks？
-```
-
-OutputProcessor 负责回答：
-
-```text
-模型执行完之后，请求状态、KV blocks、prefix cache、streaming 输出和 metrics 怎么更新？
-```
+注意，计划选中了某个 token，不代表模型已经处理了它；模型处理成功，才代表对应 KV 已经存在。采样出一个新输出，也不代表这个输出 token 的 KV 已经写好。这条界线会贯穿本章。
 
 ## 52.3 request 队列
 
-先定义几个队列。
+队列回答“请求现在等待什么”，状态回答“请求生命周期走到哪里”。两者有关联，但不必是同一个字段。
 
-```python
-class Scheduler:
-    def __init__(self):
-        self.waiting = deque()
-        self.running = []
-        self.swapped = deque()
-        self.finished = []
-```
+| 状态 | 常见位置 | 含义 |
+| --- | --- | --- |
+| WAITING | waiting queue | 尚未开始 prompt 计算，或资源暂时不足 |
+| PREFILLING | running 集合或本轮计划 | prompt 尚有未处理部分 |
+| DECODING | running 集合 | 上下文已可用于生成，等待处理最新的待处理 token |
+| PREEMPTED_RECOMPUTE | waiting queue | 活动 KV 引用已释放，恢复时需要重新计算缺失部分 |
+| SWAPPED | swap queue，仅支持 swap 的实现需要 | KV 数据迁到其他存储，恢复时需要搬回 |
+| FINISHED / ABORTED | 活动队列之外 | 请求完成或取消，等待统一清理资源 |
 
-这里 `waiting` 包含三类请求：
+一个只实现 recompute 的 engine 不需要维护 SWAPPED 状态。如果实现 KV swap，还应区分正在搬出和正在搬入，避免普通调度误选尚未准备好的请求。
 
-1. 新进入 engine、还没 prefill 的请求。
-2. recompute preemption 后等待恢复的请求。
-3. prefix cache lookup 完成但还没被调度的请求。
-
-`running` 是当前持有 GPU KV、可以继续 prefill 或 decode 的请求。
-
-`swapped` 是 KV 在 CPU 上、等待 swap in 的请求。
-
-`finished` 通常不会长期留在 scheduler 里，只是为了本轮统一清理和统计。
-
-教学版如果不实现 swap，可以先没有 `swapped`。
+收到取消、超时或模型错误时，不要只把请求从队列中删除。若 GPU 仍在写它的 KV，要等到安全边界，再释放 block 和缓存引用。否则新请求可能拿到仍被旧执行访问的物理内存。
 
 ## 52.4 request 的最小状态
 
-request 需要保存逻辑状态和执行状态。
+做一个能正确调度的最小模型，至少要把四类信息分开：输入历史、已经写入 KV 的进度、已经采样的输出、当前持有的物理 blocks。
 
-```python
-class RequestState:
-    def __init__(self, request_id, prompt_token_ids, sampling_params):
-        self.request_id = request_id
-        self.prompt_token_ids = prompt_token_ids
-        self.output_token_ids = []
-        self.sampling_params = sampling_params
+| 字段 | 教学含义 |
+| --- | --- |
+| prompt_token_ids | 模板处理和 tokenizer 转换后的输入 token |
+| output_token_ids | 已采样并确认的输出历史 |
+| num_computed_tokens | prompt 与输出序列中，KV 已实际存在的连续前缀长度 |
+| pending_decode_token | 已采样但尚未由下一次模型执行写入 KV 的输出 token |
+| block_table | 请求的逻辑 token blocks 到物理 KV blocks 的映射 |
+| prefix_lookup_done | 当前等待或恢复周期是否已经查过 prefix cache |
+| streamed_output_count | 已发给客户端的输出数量，防止恢复时重复发送 |
+| status、preempted_count | 生命周期状态和抢占历史 |
 
-        self.status = RequestStatus.WAITING
-        self.block_table = []
-        self.num_computed_tokens = 0
+在这套教学口径下，num_computed_tokens 只因两类事件增长：查到并持有了有效的缓存前缀，或模型执行成功写入了相应位置。计划、预留 block、构造输入，都不会单独增加这个数。
 
-        self.prefix_hit_tokens = 0
-        self.preempted_count = 0
-        self.arrival_time = now_ms()
-        self.last_scheduled_time = None
-```
-
-这里最关键的字段是 `num_computed_tokens`。
-
-它表示：
-
-```text
-当前 request 已经有多少上下文 tokens 的 KV 可用。
-```
-
-不同机制都会修改它：
-
-1. 新请求初始为 0。
-2. prefix cache 命中后变成 hit tokens。
-3. prefill chunk 执行后增加 chunk size。
-4. decode 生成一个 token 后增加 1。
-5. recompute preemption 后重置为 0，或者重新经过 prefix cache lookup 后变成 hit tokens。
-
-只要 `num_computed_tokens` 维护错，后面 positions、slot mapping、attention metadata 都会错。
+一个新采样出来的输出 token 可以马上发给用户，但通常要等它作为下一轮模型输入时，才会写入自己的 KV。因此 output_token_ids 可能比 num_computed_tokens 所覆盖的输出历史多一个 pending_decode_token。不同框架的字段名和统计口径可能不同，读源码时要确认它代表“已计划”“已执行”还是“KV 可用”。
 
 ## 52.5 scheduler 每轮要做的事
 
-一个完整的 `schedule()` 可以分成八步：
+把 scheduler 当成每轮的交通调度员：它查看当前路况，挑选这一轮能走的请求和 token 范围，再把明确的计划交给执行侧。
 
-```text
-1. 清理已经 finished / aborted 的请求。
-2. 尝试 swap in 或恢复 preempted 请求。
-3. 对新 waiting 请求做 prefix cache lookup。
-4. 预留 running decode 的 KV 增长预算。
-5. 在 token budget 内选择 prefill chunks。
-6. 如果 KV blocks 不够，先 cache eviction，再 preemption。
-7. 生成本轮 schedule plan。
-8. 更新被选中请求的临时调度状态。
-```
+教学版可以按下面的顺序理解：
 
-不要把这些步骤写成一团。
+1. 接入新请求，并把已完成、已取消且能安全清理的请求移出活动集合。
+2. 对新接入或刚恢复的请求做一次 prefix lookup，并取得命中 blocks 的活动引用。
+3. 汇总本轮可用 token budget 与实际可分配的 KV blocks。
+4. 从 running 请求和 waiting 请求中选择本轮工作，决定处理哪些位置。
+5. 空间不足时调整计划、清理可回收资源，或按策略推迟和抢占请求。
+6. 预留计划所需的 KV blocks，形成 BatchBuilder 能直接使用的 SchedulePlan。
+7. 模型执行成功后，更新真实计算进度、采样结果、请求状态和客户端输出。
 
-工程上最容易 debug 的方式是让 `schedule()` 返回一个明确的 plan。
-
-```python
-class SchedulePlan:
-    def __init__(self):
-        self.prefill_items = []
-        self.decode_items = []
-        self.preempted = []
-        self.evicted_blocks = []
-```
-
-plan 是 scheduler 和 BatchBuilder 之间的契约。
+生产系统不一定有一个函数按这七步逐行执行。拆开这些职责的好处，是出现错位时能问清楚：是请求没有入队、选错了位置、资源没预留、batch 映射错误，还是执行成功后状态提交错了。
 
 ## 52.6 decode 优先还是 prefill 优先
 
-在线 serving 通常会偏向 decode 优先。
+正在生成的请求如果连续几轮拿不到模型执行，用户会感觉输出停顿；刚到达的请求如果一直等不到 prompt 计算，用户就会感觉首字延迟很长。两类延迟会争用同一轮的执行预算。
 
-原因是 decode 决定 TPOT。
+可以先把它看作两种待办工作：
 
-如果已经在 streaming 的请求长时间拿不到 decode step，用户会看到输出卡顿。
+- **decode 工作**：处理已有请求最新的待处理 token，推进输出。
+- **prefill 工作**：处理新请求或恢复请求尚未进入模型的上下文 token。
 
-所以常见策略是：
+偏向 decode，通常有利于已有请求的 token 间隔，但可能推迟新请求；偏向 prefill，有利于尽快开始新请求，却可能让已在 streaming 的请求停顿。等待时间、公平性、业务优先级和吞吐也会改变选择。
 
-```text
-先为 running decode 请求预留预算，再用剩余 budget 安排 waiting prefill。
-```
+当前 vLLM 的 chunked prefill 文档给出一种偏向 pending decode、再用剩余 token budget 处理 prefill 的策略。它是特定 runtime 的设计和配置说明，不是所有引擎必须遵守的全局顺序。[vLLM Optimization and Tuning](https://docs.vllm.ai/en/latest/configuration/optimization/)
 
-伪代码：
-
-```python
-decode_items = select_running_decode_requests(running)
-remaining_token_budget = max_num_batched_tokens - len(decode_items)
-prefill_items = select_prefill_chunks(waiting, remaining_token_budget)
-```
-
-但这不是绝对规则。
-
-如果完全偏向 decode，新请求 TTFT 会变差。
-
-如果过度偏向 prefill，已有 streaming 请求 TPOT 会抖。
-
-调度的本质就是在 TTFT、TPOT、吞吐和公平性之间做权衡。
+工程上不要只问“哪种优先级更快”，还要先说清楚要保护哪项体验：新请求 TTFT、已有请求的 TPOT、队列公平性，还是单位时间完成请求数。最后用目标负载测量，而不是只凭策略名称下结论。
 
 ## 52.7 token budget 和 block budget
 
-scheduler 至少要同时管两个 budget。
+一次计划至少要过两道不同的检查：
 
-第一个是 token budget。
+| 预算 | 回答的问题 | 常见误判 |
+| --- | --- | --- |
+| token budget | 本轮最多处理多少输入 token positions？ | 认为算得少就一定能执行 |
+| KV block budget | 对应的位置是否有足够的物理 blocks 存放 KV？ | 认为命中缓存就不占显存 |
 
-```text
-本轮最多处理多少 input tokens。
-```
+例如，一个 decode 请求本轮只输入一个 token，但这个 token 位于新的逻辑 block 起点，仍可能需要申请一个物理 block。另一个请求命中了共享前缀，本轮少算了很多 token，但命中的 blocks 仍然占用 KV pool，并且要保持有效引用。
 
-它主要由 `max_num_batched_tokens` 控制。
-
-第二个是 block budget。
-
-```text
-本轮最多能分配多少新的 KV blocks。
-```
-
-它由 block pool 的 free blocks 决定。
-
-两者不能互相替代。
-
-例如 decode 一轮只处理 1 个 token，但如果这个 token 正好跨过 block 边界，就需要新分配一个 block。
-
-又比如 prefix cache 命中 8K tokens，token budget 可能只消耗 suffix 128 tokens，但 block table 已经引用了大量 cached blocks。
-
-所以调度时要同时检查：
-
-```python
-if used_tokens + new_tokens > max_num_batched_tokens:
-    reject_this_chunk()
-
-if required_new_blocks > free_blocks:
-    handle_memory_pressure()
-```
+所以“本轮 token 数符合上限”和“KV 能分配成功”要分别判断。共享缓存减少的是重复计算，不会自动让已经驻留的 KV 从显存消失。
 
 ## 52.8 prefix cache lookup 的时机
 
-prefix cache lookup 应该在 waiting 请求第一次参与调度前完成。
+新请求已完成模板处理、取得 token IDs 后，第一次进入调度准备时就可以查找兼容的前缀：
 
-流程是：
+接收请求 → 取得 token IDs → 查找最长可复用前缀 → 将命中 blocks 关联到请求 → 从第一个未命中位置继续安排计算
 
-```text
-new request -> tokenize -> waiting queue -> prefix cache lookup -> update block_table / num_computed_tokens -> schedule suffix prefill
-```
+把缓存块关联给请求时，必须同步取得活动引用。只拿到 block ID、却没有保护它不被回收，会出现“查找时有效，构造 batch 时已被复用”的竞态。
 
-伪代码：
+同一个仍在等待、block table 未释放的请求，不应每轮重新 lookup 并重复增加引用。若请求被 recompute 抢占，活动 KV 引用已经释放，恢复时可重新查找，因为这段时间缓存可能有变化。若请求采用 swap，则按 swap 状态恢复，不能当作没有 KV 的全新请求处理。
 
-```python
-def prepare_waiting_request(req):
-    if req.prefix_lookup_done:
-        return
-
-    hit_blocks, hit_tokens = block_manager.find_cached_prefix(req.prompt_token_ids)
-    if hit_blocks:
-        block_manager.add_active_refs(hit_blocks)
-        req.block_table.extend(hit_blocks)
-        req.num_computed_tokens = hit_tokens
-        req.prefix_hit_tokens = hit_tokens
-
-    req.prefix_lookup_done = True
-```
-
-prefix cache lookup 不应该每轮都重复做。
-
-否则会引入额外开销，也可能重复增加 ref count。
-
-如果 request 被 recompute preempt，释放了 active refs 后，可以把 `prefix_lookup_done` 重置，让它恢复时重新查一次 prefix cache。
-
-因为这期间 cache 状态可能已经变化。
+全 prompt cache hit 还要检查模型所需的 logits 路径：后端可能需要重新执行最后一个输入位置，或按 block 对齐规则留下部分 token。这一边界与具体实现有关，详见上一章的 cache 处理说明和目标 runtime 文档。
 
 ## 52.9 prefill chunk 怎么选
 
-对 waiting 请求，scheduler 不一定一次 prefill 完。
+长 prompt 不一定要在一轮内全部处理。Scheduler 可以从第一个尚未计算的位置开始，只取一段放进本轮计划。
 
-它可以选择一个 chunk。
+假设请求 A 的 prompt 有 10 个 token，前 8 个已由 prefix cache 提供，本轮只给它安排 1 个新 token。它的输入位置是 8；下一轮从 9 开始。不能因为本轮的 chunk 长度是 1，就把请求标记为 prompt 已全部完成。
 
-```python
-def next_prefill_chunk(req, remaining_token_budget):
-    context_tokens = req.prompt_token_ids + req.output_token_ids
-    start = req.num_computed_tokens
-    remaining = len(context_tokens) - start
-    chunk_size = min(remaining, remaining_token_budget, max_prefill_chunk_size)
-    return start, chunk_size
-```
+chunk 的大小会影响多项体验：chunk 过大，可能让短请求和 decode 等待；chunk 过小，则同一个 prompt 会经过更多轮调度，并增加管理开销。具体大小要和 token budget、模型执行效率及负载一起测。
 
-注意这里用的是 `context_tokens`，不是只有 prompt。
-
-对普通新请求，`output_token_ids` 为空。
-
-对 recompute 恢复请求，`output_token_ids` 可能不为空。
-
-因此这一个函数同时覆盖新请求和 recompute 请求。
+被 recompute 的请求还要把已生成输出纳入逻辑上下文。恢复时从有效缓存前缀或位置 0 继续补算，而不是只重算原始 prompt、漏掉之前采样的输出。
 
 ## 52.10 running 请求何时 decode
 
-一个 request 可以 decode 的前提是：
+用一条请求追踪“输入”和“输出”就能看清 decode 边界：
 
-```text
-num_computed_tokens == len(prompt_token_ids) + len(output_token_ids)
-```
+1. 模型成功处理 prompt 的 10 个 token 后，KV 覆盖位置 0 到 9，已计算长度为 10。
+2. 采样器根据最后位置的 logits 选出第一个输出 Y0。它可以马上发送给客户端，但已计算长度仍是 10。
+3. Y0 成为待处理 decode token。下一轮模型把它作为位置 10 的输入。
+4. 这次 forward 成功后，KV 才覆盖位置 10，已计算长度变成 11；新的 logits 再用于采样 Y1。
+5. 若 Y0 已触发停止条件，请求可以直接完成和释放资源，不必为了让计数对齐再多跑一次模型。
 
-也就是完整上下文 KV 已经可用。
-
-如果还没 prefill 完，它仍然处于 prefill 阶段。
-
-伪代码：
-
-```python
-def is_ready_to_decode(req):
-    return req.num_computed_tokens == len(req.prompt_token_ids) + len(req.output_token_ids)
-```
-
-decode 后会采样出一个新 token。
-
-这个 token 在下一轮成为上下文的一部分。
-
-所以 OutputProcessor 要做：
-
-```python
-req.output_token_ids.append(next_token)
-req.num_computed_tokens += 1
-```
-
-这里有一个容易混淆的点。
-
-decode step 的输入是上一 token 或最后一个 prompt token，但执行后生成的是新 token 的 logits。
-
-工程实现里 `num_computed_tokens` 如何增加，取决于 KV 写入的是哪个 token 的 KV。
-
-教学版可以采用简化模型：每轮 decode 会为新加入上下文的 token 补齐 KV，并让 `num_computed_tokens` 增加 1。
-
-真实框架里要更严格地区分 input token、sampled token 和下一轮 decode token。
-
-面试时重点讲状态一致性，不必纠缠某个教学伪代码的 off-by-one。
+这条规则帮助排除常见的 off-by-one 错误：**采样输出时更新输出历史，模型成功处理输入时更新已计算 KV 进度。** 某些后端采用不同计数方式，但状态记录必须表达出这两件事的区别。
 
 ## 52.11 KV block 分配的统一入口
 
-不要让 BatchBuilder、ModelRunner、OutputProcessor 到处直接分配 block。
+让一个明确的 KV 管理组件负责“逻辑位置需要哪些物理 blocks、哪些能复用、哪些要新分配、哪些可以释放”。Scheduler 提交本轮的 token 范围，BlockManager 返回资源是否准备成功以及更新后的映射。
 
-建议所有 KV 分配都经过 BlockManager。
+分配时会遇到三种位置：
 
-```python
-class BlockManager:
-    def ensure_blocks_for_tokens(self, req, target_num_tokens):
-        required_blocks = ceil_div(target_num_tokens, self.block_size)
+- 请求已有的私有 block，可以继续按该请求的逻辑位置读写。
+- prefix cache 命中的共享 block，引用关系要保护好，写入行为要符合共享约定。
+- 尚未映射的逻辑位置，需要从 pool 申请新的物理 block。
 
-        while len(req.block_table) < required_blocks:
-            block_id = self.allocate_one()
-            req.block_table.append(block_id)
-```
+reserve 接口应该能清楚表达“整个计划成功”或“没有成功”，或者返回足够精确的部分结果供 scheduler 重排。如果只分配了一半，却让 BatchBuilder 以为全部准备好了，错误就会在更后面表现为位置映射、attention 或显存访问问题。
 
-scheduler 在生成 plan 前先做预算。
-
-真正分配可以发生在 schedule commit 阶段。
-
-这样 BatchBuilder 拿到的 request 已经有足够 block table。
-
-```python
-def commit_plan(plan):
-    for item in plan.prefill_items:
-        target = item.start + item.num_tokens
-        block_manager.ensure_blocks_for_tokens(item.request, target)
-
-    for item in plan.decode_items:
-        target = len(item.request.prompt_token_ids) + len(item.request.output_token_ids) + 1
-        block_manager.ensure_blocks_for_tokens(item.request, target)
-```
-
-不要等 kernel 执行到一半才发现 block 不够。
+因此 BatchBuilder 和 OutputProcessor 不应各自私下申请 blocks。所有组件使用一致的分配和释放入口，才能从日志中还原引用计数与物理块的生命周期。
 
 ## 52.12 memory pressure 处理顺序
 
-当 block budget 不够时，推荐顺序是：
+当显存紧张时，可以把下面顺序作为教学排查路径：
 
-1. 缩小本轮 prefill chunk。
-2. 暂缓接纳部分 waiting 请求。
-3. 淘汰无 active refs 的 prefix cache blocks。
-4. preempt 低优先级 running 请求。
-5. 触发入口 backpressure 或拒绝新请求。
+1. 看本轮 prefill chunk 是否过大，是否能缩小或延后部分 waiting 请求。
+2. 清理已完成请求的活动引用，并确认设备执行已到安全边界。
+3. 回收没有活动请求引用、且允许淘汰的 prefix-cache blocks。
+4. 仍不足时，按本系统策略选择 running 请求进行 preemption。
+5. 如果没有合适 victim 或仍无法满足请求，就继续排队、施加 backpressure，或按服务契约拒绝。
 
-伪代码：
+这是一种帮助理解的顺序，不代表所有 runtime 的固定实现。当前 vLLM 文档讲述的是其调度器在 KV 分配不足时的抢占行为，内部回收和调度步骤会随版本变化。[vLLM Architecture Overview](https://docs.vllm.ai/en/latest/design/arch_overview/)
 
-```python
-def handle_memory_pressure(required_blocks):
-    shrink_prefill_plan()
-
-    if enough_blocks(required_blocks):
-        return
-
-    block_manager.evict_cached_blocks_until(required_blocks)
-
-    if enough_blocks(required_blocks):
-        return
-
-    preempt_until_enough(required_blocks)
-
-    if not enough_blocks(required_blocks):
-        enable_backpressure()
-```
-
-这不是唯一顺序。
-
-但它体现了一个原则：
-
-```text
-先减少新增压力，再释放可牺牲缓存，最后才动 active request。
-```
+每一步之后都要重新看实际可用 blocks。缓存 entry 被删除，不一定马上释放物理块；如果还有活动请求引用，block 仍然在用。GPU 异步执行还没结束时，已从主机侧移除请求也不等于设备侧可以立即复用它的内存。
 
 ## 52.13 schedule plan 的数据结构
 
-plan item 要明确告诉 BatchBuilder 做什么。
+SchedulePlan 是 scheduler 与执行准备阶段之间的清单。它至少要回答：本轮选中了哪些请求、各自处理什么位置、要消耗多少 token、依赖哪些 block，以及计划依据哪个状态版本生成。
 
-```python
-class PrefillItem:
-    def __init__(self, request, start, num_tokens):
-        self.request = request
-        self.start = start
-        self.num_tokens = num_tokens
+| 计划字段 | 用途 |
+| --- | --- |
+| request_id、request_epoch | 确认请求身份，避免旧计划作用到已变化的请求 |
+| work_type | 标记教学上的 prefill chunk 或 decode input |
+| start_position、token_ids | 指定本轮输入内容及其逻辑起点 |
+| token_count | 统计本轮实际安排的输入量 |
+| block_reservation | 记录需要的 block 和预留结果 |
+| priority_or_reason | 说明选择原因，便于复盘调度决策 |
+| plan_id | 将调度日志、模型执行和结果提交关联起来 |
 
-class DecodeItem:
-    def __init__(self, request):
-        self.request = request
-
-class SchedulePlan:
-    def __init__(self):
-        self.prefill_items = []
-        self.decode_items = []
-```
-
-`PrefillItem.start` 很重要。
-
-它可能不是 0。
-
-常见原因：
-
-1. prefix cache 命中了前缀。
-2. chunked prefill 已经完成前几个 chunk。
-3. recompute 恢复时部分上下文再次命中 prefix cache。
-
-BatchBuilder 必须从 `start` 开始构造 input ids、positions 和 slot mapping。
+这里的 epoch 和 plan_id 是教学上建议携带的防错信息，不要求某个具体框架使用相同字段。关键是 BatchBuilder 能拿到一个完整、稳定、可追踪的计划，而不是重新猜 scheduler 的意图。
 
 ## 52.14 BatchBuilder 做什么
 
-BatchBuilder 把 plan 转成模型执行需要的 batch。
+BatchBuilder 把计划翻译成模型执行需要的输入。它根据 request 的 token IDs 和逻辑位置，整理 batch input、position IDs、attention metadata、block table 与 slot mapping。
 
-它通常构造：
+比如计划说“请求 A 处理位置 8 和 9”，Builder 就要确认这两个逻辑位置各自对应哪个物理 block 和 block 内槽位。请求在 batch 中排第几个，不应该改变它在上下文中的绝对位置。
 
-1. input token ids。
-2. positions。
-3. request 到 batch row 的映射。
-4. block tables。
-5. slot mapping。
-6. attention metadata。
-
-对 prefill item：
-
-```python
-tokens = context_tokens[item.start : item.start + item.num_tokens]
-positions = range(item.start, item.start + item.num_tokens)
-```
-
-对 decode item：
-
-```python
-tokens = [last_context_token(req)]
-positions = [len(req.prompt_token_ids) + len(req.output_token_ids) - 1]
-```
-
-不同框架对 decode token 的定义略有不同。
-
-但无论如何，positions 不能因为 batch 拼接而从 0 重置。
-
-这是 BatchBuilder 最容易犯的错误之一。
+Builder 不应该重新进行 prefix lookup、临时抢占请求或修改已计算进度。若发现计划引用的 block 已失效，应该让本轮构造失败并反馈给上游处理，而不是带着不完整映射继续执行。
 
 ## 52.15 OutputProcessor 做什么
 
-模型执行后，OutputProcessor 要更新系统状态。
+OutputProcessor 接收模型执行结果，并把它变成请求状态更新。模型 forward 成功后，它可以提交本轮真实处理的位置、取得 logits、按请求采样、检查停止条件、发送新输出并安排资源清理。
 
-对 prefill item：
+更新顺序要保留清楚的事实：
 
-```python
-req.num_computed_tokens += item.num_tokens
+- forward 成功处理的输入位置，才推进 KV 已计算长度。
+- sampler 选出的 token，加入输出历史并成为新的 pending token。
+- 停止条件满足时，不再把待处理 token 当成必须执行的工作。
+- 抢占、取消和异常路径按各自状态清理，不重复发送已发出的输出。
 
-if req.num_computed_tokens == len(req.prompt_token_ids) + len(req.output_token_ids):
-    req.status = RequestStatus.RUNNING
-```
-
-如果 prefill 完成的是 full block，还可以注册 prefix cache。
-
-```python
-block_manager.register_new_full_blocks(req)
-```
-
-对 decode item：
-
-```python
-token = sampled_tokens[req.request_id]
-req.output_token_ids.append(token)
-req.num_computed_tokens += 1
-stream(token)
-
-if should_stop(req):
-    finish_request(req)
-```
-
-finish 时要释放 active KV refs。
-
-```python
-def finish_request(req):
-    block_manager.free_request_blocks(req)
-    req.status = RequestStatus.FINISHED
-```
-
-如果某些 blocks 已经注册到 prefix cache，它们不会立即回到 free list。
+如果 forward 失败，OutputProcessor 不能假装整批请求都成功；如果采样成功但网络发送失败，也要区分模型状态已推进和客户端确认状态。真实系统通常有更完整的流式协议，本章只强调各状态不能混成一个计数。
 
 ## 52.16 一个完整 schedule 伪代码
 
-把前面拼起来，可以得到一个教学版 scheduler。
+下面的伪代码强调提交边界，不规定线程、协程或设备调用方式。注释里的“成功”指执行结果已确认可用，而不是只收到异步提交的返回值。
 
-> 代码状态：教学示例，未运行；依赖本章定义的教学接口与运行条件。
+~~~python
+def engine_iteration():
+    cleanup_requests_at_safe_boundary()
+    admit_new_requests()
 
-```python
-def schedule(self):
-    self.cleanup_finished()
-    self.restore_preempted_requests()
+    for request in requests_needing_initial_lookup_or_restore:
+        lookup_prefix_and_acquire_refs(request)
 
-    for req in self.waiting:
-        self.prepare_prefix_cache(req)
+    plan = scheduler.choose_work(
+        running_requests=running,
+        waiting_requests=waiting,
+        token_budget=current_token_budget,
+        block_budget=block_manager.available_capacity(),
+    )
 
-    plan = SchedulePlan()
-    token_budget = self.max_num_batched_tokens
+    reservation = block_manager.reserve(plan)
+    if not reservation.success:
+        plan = scheduler.reduce_or_delay_work(plan)
+        reservation = block_manager.reserve(plan)
+        if not reservation.success:
+            scheduler.apply_backpressure_or_preemption()
+            return
 
-    for req in self.running:
-        if self.is_ready_to_decode(req):
-            plan.decode_items.append(DecodeItem(req))
-            token_budget -= 1
+    batch = batch_builder.build(plan, reservation)
 
-            if token_budget == 0:
-                break
+    try:
+        result = model_runner.forward(batch)
+        wait_until_result_and_kv_writes_are_safe_to_commit(result)
+    except ExecutionError:
+        wait_until_device_access_is_safe_to_release()
+        block_manager.rollback_unwritten_reservations(reservation)
+        reconcile_requests_after_failed_iteration(plan)
+        return
 
-    for req in list(self.waiting):
-        if token_budget <= 0:
-            break
+    for item in plan.items:
+        commit_computed_positions(item.request, item.token_count)
+        sampled = output_processor.sample_if_ready(item, result)
+        if sampled is not None:
+            append_and_stream_output(item.request, sampled)
+            item.request.pending_decode_token = sampled
 
-        start, n = self.next_prefill_chunk(req, token_budget)
-        if n == 0:
-            continue
+    finish_requests_and_release_refs_at_safe_boundary()
+~~~
 
-        plan.prefill_items.append(PrefillItem(req, start, n))
-        token_budget -= n
-
-    required_blocks = self.estimate_new_blocks(plan)
-    self.handle_memory_pressure(required_blocks, plan)
-    self.commit_plan(plan)
-
-    return plan
-```
-
-真实系统会复杂很多。
-
-但主干就是这几步。
+实际实现需要更精细地处理部分 batch 成功、异步错误、取消、并发请求变化和 sampling 状态。伪代码的核心约束是：资源预留、计划、模型执行和进度提交各有边界；不能把计划中的工作提前记为完成。
 
 ## 52.17 commit plan 为什么重要
 
-scheduler 不能只“想好”要执行哪些请求。
+Scheduler 选出计划后，执行侧需要知道这个计划是否仍有效。若 BatchBuilder 已按计划读取 block table，scheduler 又把对应 block 释放或改派给另一个请求，就会出现两个组件对同一物理资源认知不同。
 
-它还要把状态推进到一个可执行的中间状态。
+教学流程中可以把“计划提交”理解为：为计划绑定请求状态版本，预留所需 blocks，并保证后续构造和执行期间不会被不相关的调度动作随意改写。计划提交不等于 token 已计算完成。
 
-commit plan 至少要做：
-
-1. 为 plan 中的请求分配需要的 KV blocks。
-2. 把 waiting 请求移动到 running。
-3. 标记本轮被调度的 token 范围。
-4. 记录 last scheduled time。
-5. 更新统计指标。
-
-伪代码：
-
-```python
-def commit_plan(plan):
-    for item in plan.prefill_items:
-        req = item.request
-        target = item.start + item.num_tokens
-        block_manager.ensure_blocks_for_tokens(req, target)
-        move_to_running_if_needed(req)
-        req.last_scheduled_time = now_ms()
-
-    for item in plan.decode_items:
-        req = item.request
-        target = len(req.prompt_token_ids) + len(req.output_token_ids) + 1
-        block_manager.ensure_blocks_for_tokens(req, target)
-        req.last_scheduled_time = now_ms()
-```
-
-commit 成功后，BatchBuilder 才能安全读取 block table。
+真正的计算进度要等 forward 成功并确认 KV 写入后再提交。如果本轮只成功了一部分，按可确认的实际范围更新，或者将受影响请求恢复到安全状态；不要为了简单而把整轮 token_count 一次性加到所有请求上。
 
 ## 52.18 失败要能回滚
 
-如果 commit plan 过程中分配 block 失败怎么办？
+回滚首先要知道失败发生在哪个阶段：
 
-最差的实现是分配了一半，然后直接抛异常。
+| 失败位置 | 通常可以确认什么 | 处理重点 |
+| --- | --- | --- |
+| block reservation 之前 | 没有本轮新增预留 | 调整计划或等待 |
+| reservation 过程中 | 可能只有部分资源已预留 | 释放本轮未使用的 reservation，并核对引用 |
+| BatchBuilder 构造期间 | 模型还未必执行 | 丢弃不完整 batch，恢复未提交的计划状态 |
+| GPU forward 期间 | 设备可能仍在访问 KV | 等安全边界后再释放，检查部分写入 |
+| OutputProcessor 期间 | 模型可能已完成，输出状态可能只提交一部分 | 区分 KV 进度、采样结果、客户端发送记录 |
 
-这会留下脏状态。
+不能假定主机端收到异常就代表 GPU 已停止读写。具体同步方式、事件依赖和 deferred-free 行为要查目标执行后端。若请求在一轮中途取消，也要防止迟到的异步结果把它重新标记成 running。
 
-更好的方式是让分配具备事务感：
-
-```python
-allocated = []
-try:
-    for req in requests:
-        new_blocks = block_manager.allocate_for(req)
-        allocated.extend((req, new_blocks))
-except AllocationError:
-    for req, blocks in allocated:
-        block_manager.free_blocks_from_request(req, blocks)
-    raise
-```
-
-教学版可以简单一点：
-
-```text
-先 estimate，确认足够后再 allocate。
-```
-
-但要知道 estimate 和真实 allocate 之间可能有差异。
-
-比如 cached blocks 的 ref count、并发修改、异步 abort 都可能改变实际 free blocks。
-
-单线程教学引擎里问题不大，多线程真实引擎里必须小心。
+排障时给 plan、request epoch 和执行轮次加关联 ID，才能回答“这次失败的写入属于哪个计划、是否被提交、关联的 blocks 后来是否又被复用”。
 
 ## 52.19 状态不变量
 
-复杂 scheduler 必须有 invariants。
+下面这些不变量适合做代码审查和调试检查：
 
-建议每轮结束后检查：
+1. num_computed_tokens 不超过 prompt 与已采样输出序列的有效长度。
+2. 该计数覆盖的位置必须有有效 KV，或由仍有效的 prefix-cache block 提供。
+3. pending_decode_token 已进入输出历史，但在它被模型处理前，不计入已计算 KV 长度。
+4. 一个请求的 block table 不能指向已释放并被其他请求复用的物理 block。
+5. 计划预留的 blocks、batch slot mapping 和模型实际写入位置必须对应同一批逻辑 token positions。
+6. 已完成或已取消请求不得在异步执行安全边界之前释放仍被设备访问的资源。
+7. 恢复后不能重复发送已对外确认的输出，也不能跳过尚未写入 KV 的输入。
 
-1. 一个 request 只能出现在一个队列里。
-2. running request 必须有合法 block table。
-3. `num_computed_tokens <= len(prompt_token_ids) + len(output_token_ids)`。
-4. block ref count 不能为负。
-5. free list 里不能包含 active request 正在引用的 block。
-6. cached block 如果在 cache map 中，不能同时作为普通 free block。
-7. prefix cache hit tokens 必须是 block size 的整数倍，除非明确支持 partial block。
-8. preempted request 不能持有 GPU-only active refs。
-9. swapped request 不能同时持有 GPU block table 和 CPU block table，除非处于迁移中间态。
-10. finished request 不能留在 running 队列。
-
-这些断言比很多日志都有用。
-
-它们可以在 bug 刚出现时立刻失败，而不是等生成结果错乱才发现。
+这些检查不只适用于单测。线上结构化日志和低频断言也能帮助区分队列问题、位置问题和 block 生命周期问题。
 
 ## 52.20 可观测性：每轮调度日志
 
-建议每轮 scheduler 输出一条 debug 级别结构化日志。
+每个 plan 关联一条可检索的调度记录，至少包括：
 
-字段包括：
+- plan_id、iteration_id、请求 ID 与请求状态版本。
+- 各请求本轮工作类型、逻辑起点、token 数和选择原因。
+- token budget 的上限与使用量。
+- 新申请、缓存命中、回收、释放和保留的 KV block 数。
+- prefix 命中位置、preemption 原因、victim 和恢复方式。
+- batch 构造结果、forward 结果、提交位置和失败阶段。
+- 本轮前后的 waiting/running 数量及关键队列等待时间。
 
-| 字段 | 含义 |
-|---|---|
-| step_id | engine step 编号 |
-| num_waiting | waiting 请求数 |
-| num_running | running 请求数 |
-| num_swapped | swapped 请求数 |
-| prefill_reqs | 本轮 prefill 请求数 |
-| prefill_tokens | 本轮 prefill tokens |
-| decode_reqs | 本轮 decode 请求数 |
-| free_blocks_before | 调度前 free blocks |
-| free_blocks_after | commit 后 free blocks |
-| cached_blocks | prefix cache blocks |
-| evicted_blocks | 本轮 eviction blocks |
-| preempted_reqs | 本轮 preempt 请求数 |
-
-示例：
-
-```text
-schedule step=1024 waiting=8 running=64 prefill_reqs=2 prefill_tokens=512 \
-decode_reqs=62 free_blocks_before=120 free_blocks_after=88 cached_blocks=300 \
-evicted_blocks=0 preempted_reqs=0
-```
-
-当 TTFT 或 TPOT 抖动时，这条日志能快速告诉你：
-
-1. 是 waiting 太多。
-2. 还是 decode 太少。
-3. 还是 free blocks 快没了。
-4. 还是 preemption/eviction 在频繁发生。
+生产日志要控制采样率、字段脱敏和日志体量。通常记录 token 数量、哈希或阶段信息就够了，不应为了定位调度问题把用户 prompt 明文写入普通日志。
 
 ## 52.21 指标分层
 
-不要只暴露一个总吞吐。
+把指标按“用户感受、请求队列、调度决策、KV 资源、模型执行”分层看，才能从结果找到原因：
 
-至少分四层指标。
+| 层次 | 可观察指标例子 | 能帮助回答的问题 |
+| --- | --- | --- |
+| 用户体验 | TTFT、TPOT、端到端延迟的 p50/p95/p99 | 用户何时看到首 token，后续输出是否停顿 |
+| 请求队列 | waiting 数、排队时间、完成数、拒绝数 | 请求是否进得来、是否长期饥饿 |
+| 调度 | 每轮输入 token、decode/prefill 构成、chunk 大小、抢占数 | 预算和策略实际怎样分配 |
+| KV 资源 | 活动 blocks、缓存保留 blocks、可用 blocks、分配失败 | 空间花在哪里，容量何时不足 |
+| 执行 | batch 形状、forward 时间、失败和重试 | 算力执行是否跟得上计划 |
 
-第一层，请求层：
-
-1. QPS。
-2. TTFT p50/p99。
-3. TPOT p50/p99。
-4. E2E latency p50/p99。
-5. active requests。
-6. waiting queue length。
-
-第二层，调度层：
-
-1. scheduled_prefill_tokens。
-2. scheduled_decode_tokens。
-3. max_num_batched_tokens utilization。
-4. running requests。
-5. preemptions。
-6. chunked prefill count。
-
-第三层，KV 层：
-
-1. free blocks。
-2. used blocks。
-3. cached blocks。
-4. allocation failures。
-5. block reuse rate。
-6. eviction count。
-
-第四层，模型执行层：
-
-1. forward latency。
-2. GPU utilization。
-3. input tokens/s。
-4. output tokens/s。
-5. kernel time。
-6. sampling time。
-
-分层之后，问题定位会清楚很多。
+字段名和直方图定义依 runtime 而异。TTFT 或 TPOT 单独变差时，先关联队列等待、调度日志、block 压力和执行时间，再判断是请求 admission、prefill、decode 还是模型本身的问题。QPS 和 cache hit ratio 都不能单独说明用户体验变好。
 
 ## 52.22 压测场景一：稳定短请求
 
-workload：
+先用长度和到达速率较稳定的短请求建立 baseline。观察请求能否持续进入和完成，队列是否逐渐堆积，输出延迟是否随并发增加而变化。
 
-```text
-prompt 128 tokens
-output 128 tokens
-固定并发
-无共享 prefix
-```
+这时重点关注队列等待、TTFT/TPOT、每轮 token 使用量、活动 blocks 和抢占次数。prefix hit 接近零可能是合理的，因为测试没有设计共享前缀；不要为了追求高 hit ratio 改变 baseline 的意义。
 
-预期：
-
-1. waiting queue 稳定。
-2. preemption 为 0。
-3. prefix cache hit ratio 接近 0。
-4. free blocks 在稳定区间波动。
-5. decode batch size 接近 running 请求数。
-
-这个场景是 baseline。
-
-如果 baseline 都不稳定，不要急着测复杂场景。
+如果请求量稳定但 waiting 持续增加，先核对接入速率、完成速率、调度饥饿和模型执行时间。不要仅凭“GPU 利用率高”断言系统已达到合理吞吐。
 
 ## 52.23 压测场景二：共享 system prompt
 
-workload：
+让多条请求拥有完全一致的 system prompt，后面接不同的问题。对比缓存开启前后的重复计算量和延迟，同时观察 cache block 引用是否随并发正确增加、请求结束后是否正确释放。
 
-```text
-system prompt 2K tokens 固定
-user prompt 64 tokens 随机
-output 128 tokens
-```
+若 cache hit 上升但 TTFT 没有改善，按链路逐项查：
 
-预期：
+1. 经过模板和 tokenizer 后，前缀是否真的相同。
+2. 本轮是否命中了可复用的 block，而不是只匹配到不可复用的尾部。
+3. 命中 blocks 是否被加入该请求的有效 block table。
+4. scheduler 是否从正确的未命中位置继续 prefill。
+5. 模型执行时间或排队时间是否已成为更大的部分。
 
-1. prefix cache hit tokens 上升。
-2. TTFT 下降。
-3. scheduled_prefill_tokens 中真实计算部分下降。
-4. cached blocks 上升后趋于稳定。
-5. preemption 不应该明显增加。
-
-如果 TTFT 没下降，检查 prefix cache lookup、ref count、suffix prefill start position。
-
-如果 preemption 增加，检查 cached block eviction 水位线。
+命中率是中间信号，不是最终收益。并发、前缀长度、缓存保留策略和后缀长度都可能改变实际效果。
 
 ## 52.24 压测场景三：长上下文混合短请求
 
-workload：
+把长 prompt 与短请求混合到同一负载，观察长请求是否长期占据 token budget，短请求是否还能及时启动，以及已在生成的请求是否出现明显 token 间隔。
 
-```text
-80% 请求：prompt 128 tokens，output 128 tokens
-20% 请求：prompt 16K tokens，output 512 tokens
-```
+用调度日志确认 chunked prefill 是否按计划工作、等待请求是否获得服务、每轮计划是否符合 token 和 block 两种容量。再对照 TTFT、TPOT 与队列时间，判断当前偏向策略保护了哪类请求。
 
-预期：
-
-1. chunked prefill 生效。
-2. 短请求 TTFT 不被长请求完全拖垮。
-3. prefill tokens 和 decode tokens 在每轮都有合理比例。
-4. free blocks 下降但不频繁归零。
-5. preemption 只在压力峰值偶发。
-
-这个场景最能验证完整 scheduler 的工程质量。
+如果短请求延迟升高，可能是长 prompt chunk 太大、请求优先级或队列策略造成；如果已有请求输出变慢，可能是 prefill 占用过多、batch 变大或执行时间变长。需要按目标服务的延迟目标调参并重测。
 
 ## 52.25 压测场景四：故意打爆 KV
 
-workload：
+逐步增加并发、上下文长度或生成长度，让 KV pool 接近容量上限。目的不是追求一次成功，而是观察系统是否按设计退让，并保持状态一致。
 
-```text
-逐步增加并发和 max output tokens
-直到 KV block pool 接近耗尽
-```
+检查 allocation failure、cache eviction、preemption、waiting 增长、拒绝数和恢复耗时。出现抢占时，确认请求恢复后没有漏算 prompt/output、重复发 token 或重复占用 blocks。发生执行异常时，确认 GPU 安全边界和 reservation 回滚都留下可追踪记录。
 
-预期不是“永远不 preempt”。
-
-预期是：
-
-1. allocation failures 不导致 engine crash。
-2. 先出现 chunk 缩小或 waiting 增长。
-3. 然后出现 cache eviction。
-4. 最后才出现 preemption。
-5. preempted request 能恢复并完成，或被明确 abort。
-
-这个场景验证鲁棒性。
-
-不要只测性能好看的区间。
+不同 runtime 可能采取不同的回收和抢占顺序。压测结果应说明测试配置、runtime 版本、硬件和 workload，不能只报告一个抢占次数或 cache hit ratio。
 
 ## 52.26 常见 bug
 
-bug 一：prefix cache lookup 每轮重复执行。
-
-```text
-结果：ref count 重复增加，cached block 永远无法释放。
-```
-
-bug 二：chunked prefill 的 positions 从 0 开始。
-
-```text
-结果：RoPE position 错误，长 prompt 输出异常。
-```
-
-bug 三：recompute 请求只 prefill prompt。
-
-```text
-结果：已生成 output tokens 没有进入 KV，上下文断裂。
-```
-
-bug 四：commit plan 后 waiting/running 队列重复持有同一请求。
-
-```text
-结果：同一个 request 被重复调度。
-```
-
-bug 五：估算 block 足够，但实际分配失败后没有回滚。
-
-```text
-结果：block table 半更新，free list 和 ref count 不一致。
-```
-
-bug 六：finish request 时把 cached block 放回 free list。
-
-```text
-结果：prefix cache 悬挂引用。
-```
-
-bug 七：过度 decode 优先。
-
-```text
-结果：TPOT 稳定但新请求 TTFT 很差。
-```
-
-bug 八：过度 prefill 优先。
-
-```text
-结果：TTFT 看似不错，但 streaming 输出卡顿。
-```
+| Bug | 表现 | 检查方法 |
+| --- | --- | --- |
+| 每轮对同一请求重复 prefix lookup | block 引用持续增加或 cache 被错误钉住 | 记录 lookup 周期及引用增减 |
+| 采样后立即增加已计算 KV 长度 | 恢复时跳过待处理 token，positions 错一位 | 分开记录 sampled 与 forward-computed |
+| chunk 结束位置计算错误 | 重复计算或漏掉 prompt token | 打印每轮逻辑 start、end 和 token IDs 数量 |
+| 只看 token budget、不看 block 容量 | batch 选中后分配失败 | 计划前后分别记录两种预算 |
+| 抢占后只保留 prompt，不保留输出历史 | 恢复后的回答不连续 | 用生成到一半的请求触发抢占并检查输出序列 |
+| 异步执行尚未安全结束就复用 block | 偶发错误、KV 内容串扰 | 关联 GPU 完成事件与物理 block 生命周期 |
+| 前缀 hit 数增加但请求没少算 | 延迟无改善或位置错位 | 对比 lookup 位置、block table 和实际输入范围 |
+| 失败路径仍提交整轮进度 | 计数超过实际有效 KV | 在构造、forward、提交阶段分别注入故障验证 |
 
 ## 52.27 面试高频问题
 
-问题一：一个 serving engine 的 scheduler 每轮大概做什么？
+**问：你会怎样解释一个把调度、KV cache、prefix cache 和 preemption 串起来的 serving loop？**
 
-回答要点：每轮在 iteration boundary 上重新选择 batch。它会处理 waiting/running 请求，做 prefix cache lookup，优先安排 running decode，再用剩余 token budget 安排 prefill chunk，同时检查 KV block budget。如果 free blocks 不够，先缩小 prefill 或推迟请求，再做 cache eviction，最后 preempt running 请求。最后生成 schedule plan 给 BatchBuilder。
+回答时沿着同一条请求路径说，不要只报组件名：
 
-问题二：为什么 scheduler 要同时看 token budget 和 KV block budget？
+1. 请求取得 token IDs 后进入队列，在合适的生命周期边界查一次 prefix cache，并保留命中 blocks 的有效引用。
+2. Scheduler 根据请求实际计算进度和策略选择本轮输入，同时检查 token budget 与 KV block 容量。
+3. BatchBuilder 把逻辑 token 位置映射到模型输入、位置编码和物理 KV slots。
+4. ModelRunner 成功执行后，才推进已写入 KV 的位置；采样得到的输出另记为待处理 token。
+5. 资源不足时先按目标 runtime 的规则调整计划、回收可用资源或抢占请求；恢复时补算缺失上下文，并避免重复发送输出。
+6. 用 TTFT、TPOT、队列等待、KV blocks、cache 命中和抢占日志验证策略结果。
 
-回答要点：token budget 控制本轮计算量，KV block budget 控制显存资源。decode 可能只加一个 token 但跨 block 边界需要新 block；prefix cache 命中会减少计算 tokens，但仍引用 KV blocks。两者约束不同，必须同时管理。
-
-问题三：prefix cache lookup 放在哪里？
-
-回答要点：通常在 waiting 请求第一次参与调度前做。命中后更新 request 的 block table、active refs、`num_computed_tokens` 和 hit tokens，然后 scheduler 只调度 suffix prefill。不能每轮重复 lookup，否则 ref count 和开销都会出问题。
-
-问题四：BatchBuilder 最容易出什么错？
-
-回答要点：最容易把 positions 从 0 重置，或者忽略 prefill chunk 的 start offset。prefix cache、chunked prefill、recompute 都可能导致 prefill 从非零位置开始，因此 input ids、positions、slot mapping 和 block table 必须按真实上下文位置构造。
-
-问题五：如何判断调度策略有问题？
-
-回答要点：要看 TTFT、TPOT、E2E latency、waiting queue、running queue、scheduled prefill/decode tokens、free blocks、cached blocks、evictions、preemptions 和 allocation failures。如果 TTFT 高，可能新请求进不来或 prefill budget 太小；如果 TPOT 抖，可能 decode 被 prefill 挤压；如果 preemption 高，说明 KV budget 或并发参数有问题。
+面试官继续追问时，主动说明状态口径、失败回滚和目标 runtime 版本。这样能证明你理解了数据怎样流过系统，而不是只记住几个模块名称。
 
 ## 52.28 标准回答模板
 
-如果面试官问“你怎么设计一个 vLLM-like scheduler 主循环”，可以这样回答：
+可以用下面这段作为一分钟回答的骨架，再按面试官关注点展开：
 
-```text
-我会把 engine 看成 iteration-level 调度系统。每个 engine step 在 GPU forward 结束后重新调度一次，scheduler 维护 waiting、running、swapped 或 preempted 请求队列。新请求进入 waiting 后先 tokenize，真正参与调度前做 prefix cache lookup；如果命中，就把 cached blocks 加到 block table，增加 active refs，并把 num_computed_tokens 设置为 hit tokens。
-
-每轮调度时，我会优先考虑 running 请求的 decode，保证 streaming TPOT 不抖；然后用剩余 max_num_batched_tokens 选择 waiting 请求的 prefill chunks。这里要同时管理 token budget 和 KV block budget。token budget 控制本轮计算量，block budget 控制 KV cache 显存。调度前会估算本轮新增 blocks，commit plan 时统一通过 BlockManager 分配，避免执行中才发现 OOM。
-
-如果 KV blocks 不够，我不会直接 OOM。处理顺序一般是缩小本轮 prefill chunk、推迟部分 waiting 请求、淘汰无 active refs 的 prefix cache blocks；还不够时再 preempt 低优先级或 recompute 成本低的 running 请求。preemption 后保留 prompt tokens 和已生成 output tokens，释放 GPU KV，恢复时重新 prefill prompt + output tokens。
-
-BatchBuilder 根据 schedule plan 构造 input ids、positions、slot mapping、block tables 和 attention metadata。这里最关键的是不要把 positions 重置为 0，因为 prefix cache、chunked prefill 和 recompute 都可能让 prefill 从非零位置开始。ModelRunner 执行后，OutputProcessor 更新 num_computed_tokens、追加 sampled tokens、注册 prefix cache blocks、释放 finished 请求的 active refs，并记录 TTFT、TPOT、free blocks、eviction 和 preemption 指标。
-
-最后我会用 invariants 和分层指标保证系统可 debug，比如一个 request 只能在一个队列里，ref count 不能为负，free list 不能包含 active block，cached block 不能被误释放。压测会覆盖短请求 baseline、共享 prefix、长短混合和故意打爆 KV 的场景。
-```
+> 我会先把一次调度迭代里的状态口径定清楚：请求输入有哪些 token，哪些位置已经成功写入 KV，哪些输出已经采样，以及是否有尚未写入 KV 的 pending token。新请求在进入计算时查一次兼容的 prefix cache，命中块要取得有效引用。随后 scheduler 同时考虑本轮 token budget 和可用 KV blocks，选出一组输入范围；BatchBuilder 再把这些逻辑位置映射成模型输入和 KV slots。模型执行成功后才提交计算进度，采样 token 则单独进入输出历史和下一轮待处理状态。容量不足时依据目标 runtime 调整 chunk、等待或抢占，并在恢复时重建缺失 KV。最后我会结合首 token 延迟、后续 token 延迟、队列等待、block 占用和抢占日志做负载测试。具体策略要看框架和版本，不能把某一个 scheduler 的顺序说成通用标准。
 
 ## 52.29 小练习
 
-1. 定义 `SchedulePlan`、`PrefillItem` 和 `DecodeItem`。
-2. 给 scheduler 增加 waiting、running、swapped 队列。
-3. 实现 `prepare_prefix_cache(req)`，确保只执行一次 lookup。
-4. 实现 `next_prefill_chunk(req, token_budget)`。
-5. 实现 `is_ready_to_decode(req)`。
-6. 实现 decode 优先的 `schedule()`。
-7. 给 schedule 增加 token budget 检查。
-8. 给 schedule 增加 block budget 估算。
-9. 实现 `commit_plan(plan)`，统一分配 KV blocks。
-10. 实现 memory pressure 处理顺序：缩小 chunk、evict cache、preempt request。
-11. 实现 BatchBuilder 的 prefill positions，验证 start 不为 0。
-12. 实现 OutputProcessor 更新 `num_computed_tokens`。
-13. finish request 时释放 active refs，并保留 cached blocks。
-14. 增加每轮 schedule debug 日志。
-15. 增加状态不变量检查。
-16. 构造短请求 baseline 压测。
-17. 构造共享 system prompt 压测。
-18. 构造长短混合压测。
-19. 构造 KV block pool 打爆压测。
-20. 写一段面试回答：scheduler 如何同时管理 token budget 和 KV budget？
+1. **手工走一轮计划**：block size 取 4。请求 A 的 10-token prompt 命中前 8 个 token；请求 B 已计算到位置 11，正等待处理位置 12 的 pending token；请求 C 有 7-token prompt 且没有缓存命中。本轮 token budget 为 4。安排 B 一个 token、A 两个 token、C 一个 token。写出三条请求本轮的输入位置、各自还需要的物理 blocks，以及 forward 成功后哪些计数改变。
+2. **故障定位**：把练习 1 中 B 新 block 的 reservation 改成失败。说明哪些请求可以保留在原状态，哪些计划需要重选，什么情况下可以回收已申请的 blocks。
+3. **抢占恢复**：让 A 在生成两个输出后被 recompute 抢占。列出保留的 prompt/output 历史、释放的活动资源、恢复时可能复用的前缀，以及哪些输出不能再次发送。
+4. **策略讨论**：设计一个“长 prompt 与短请求混合”的负载。说明你要优先保护哪项延迟、会观测哪些指标，并写出什么结果会让你调整 prefill chunk 或队列策略。
+5. **实现检查**：为 token 计划、forward 成功、采样输出、客户端发送各加一条结构化事件。设计一个能发现 off-by-one 的日志查询或断言。
 
 ## 52.30 本章总结
 
-到这一章，mini engine 的主干已经成型。
+把这些模块串起来，关键是让所有组件共享同一套状态事实：
 
-continuous batching 负责在 iteration boundary 上动态组织请求。
+- Scheduler 决定“本轮准备处理什么”。
+- BlockManager 保证“这些位置有可用且受保护的 KV blocks”。
+- BatchBuilder 保证“逻辑位置映射到正确的模型输入和物理槽位”。
+- ModelRunner 确认“哪些输入真正执行并写入 KV”。
+- OutputProcessor 区分“已经计算的 KV”和“新采样、等待下一轮处理的输出”。
+- Preemption 和恢复保证“请求暂停后能从正确位置继续，资源可安全复用”。
 
-paged KV cache 让 KV 显存变成可分配、可释放、可统计的 block pool。
+读到生产系统时，先查版本和字段口径，再沿一条请求检查队列、位置、block table、引用关系、执行结果和客户端输出。这样你就能从“调度器大概做什么”走到“为什么这个请求重复计算、延迟变高或恢复错位”的工程排查。
 
-prefix cache 让新请求可以复用已有 full blocks，只计算 suffix。
+## 研究证据记录
 
-preemption 让系统在 KV 压力下不会轻易 OOM。
-
-这些机制必须通过 scheduler 主循环串起来。
-
-真正的难点不是某个单点算法，而是状态一致性：队列状态、`num_computed_tokens`、block table、ref count、positions、slot mapping、cache entry 和 metrics 必须一起正确。
-
-工程上要用明确的 schedule plan、统一的 BlockManager 入口、commit 阶段、状态不变量、结构化日志和分层指标来控制复杂度。
-
-下一章可以继续讨论如何把这个 mini engine 变成一个可压测、可调参、可回归的实验框架，让每次优化都有数据支撑。
+- 本章的来源版本、证据边界和未验证事项见[研究记录](../../research/book24-scheduler-kv-prefix-preemption-evidence-2026-12-09.md)。

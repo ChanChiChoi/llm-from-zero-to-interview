@@ -13,6 +13,37 @@
   - 证据等级：source-backed（该版本评测集设计、受测类别及作者明确列出的限制）。
   - 适用边界：基准只能说明受测数据、模型和评分设置下的表现，不能单独证明 RM 对当前 policy rollout 的可靠性或下游训练收益。
 
+## RewardBench v2 与统一比较接口
+
+本节复核日期：2026-12-17。
+
+- Lambert et al., “RewardBench 2: Evaluating Reward Models as Judges of LLM Responses,” [arXiv:2506.01937](https://arxiv.org/abs/2506.01937)，2025-06。
+  - 实际阅读范围：摘要、benchmark 任务与数据设计说明、结果解释及限制相关章节。
+  - 来源支持：论文提出以更具挑战性、主要来自未见 human prompts 的评估样本测试 reward models，并讨论 reward-model 指标与下游 best-of-N / RLHF 表现的关系。这里的相关性是论文在其模型、数据和实验设置中的报告，不是任意领域中的保证。
+  - 适用边界：benchmark 分数不能代替客服项目的人工 preference、pointwise rubric、关键失败与候选来源审计；不能据其结果直接推断本项目 GRM 或标量 RM 的优劣。
+  - 证据等级：source-backed（该论文提出的样本设计和其所报告的实验关系）。
+- AllenAI, [RewardBench official repository](https://github.com/allenai/reward-bench)。
+  - 实际阅读范围：仓库 README 的 inference、模型适配与数据格式说明。
+  - 来源支持：官方实现提供统一推理流程和数据格式适配，以便在同一 benchmark 数据组织下运行不同类别的 reward models。
+  - 适用边界：该统一接口是 benchmark 工程设计的实例，不证明不同训练标签或 rubric 可视为等价。本项目仍须核验 pair/candidate ID、文本 hash、family split 与各模型训练 lineage。
+  - 证据等级：source-backed（官方仓库当前公开的工程接口说明）。
+
+## 提示式 pairwise judge 的位置诊断与人工对照
+
+本节复核日期：2026-12-17。
+
+- Shi et al., “Judging the Judges: A Systematic Study of Position Bias in LLM-as-a-Judge,” [IJCNLP-AACL 2025](https://aclanthology.org/2025.ijcnlp-long.18/)。
+  - 实际阅读范围：ACL Anthology 论文摘要与出版信息。
+  - 来源支持：论文研究 pairwise/listwise judge 的位置偏差，报告该偏差会因 judge、任务和候选质量差距而不同。它支持在交换候选顺序后分别观察位置一致性和候选一致性；不能由两次顺序推理推断位置偏差已被消除。
+  - 适用边界：来源为 MTBench/DevBench 等设定的探索性研究，不提供本项目 Qwen judge 的预期指标或阈值。
+  - 证据等级：source-backed（论文摘要所述研究范围与主要结论）。
+- Brocai and Becker, “Pair Difficulty Matters: Rethinking Pairwise LLM-as-a-Judge Evaluation and Consistency,” [EMNLP 2026](https://aclanthology.org/2026.emnlp-main.2676/)。
+  - 实际阅读范围：ACL Anthology 论文摘要与出版信息。
+  - 来源支持：作者在受控模拟和两个人工评分语料上报告，位置偏差、传递性与 pairwise agreement 等常用 proxy 与 gold 排名准确性的相关性较弱；并建议按排序差距分层，并尽量对照人工排序。
+  - 适用边界：结论针对作者使用的 Bradley–Terry 排序几何、语料和评估设置；不表示位置一致性无用，也不提供本项目的置信区间或稳定阈值。
+  - 证据等级：source-backed（论文摘要所述分析和实验结果）。
+- 设计含义：同候选比较应把“是否作出稳定选择、选择覆盖率、与独立人工选择的一致性、交换顺序诊断”分别报告。稳定地重复同一个选择是可靠性诊断，不能取代与人工偏好结果的效度对照。
+
 ## Reward Model 过度优化的合成研究
 
 - Gao, Schulman, and Hilton, “Scaling Laws for Reward Model Overoptimization,” [arXiv:2210.10760v1](https://arxiv.org/abs/2210.10760)，2022-10-19；论文 HTML：<https://arxiv.org/html/2210.10760>。

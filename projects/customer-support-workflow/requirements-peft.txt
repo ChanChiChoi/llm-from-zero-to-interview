@@ -1,0 +1,6 @@
+# Install PyTorch separately with the CUDA wheel selected for the target machine.
+# PEFT 0.22.0 and Transformers 5.27.0 require Python 3.11 or newer.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+bitsandbytes==0.50.2

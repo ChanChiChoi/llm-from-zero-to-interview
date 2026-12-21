@@ -1,0 +1,89 @@
+{
+  "schema_version": "support-model-editing-challenges-v0.1",
+  "batch_id": "synthetic-model-editing-challenges-v0.1",
+  "status": "challenge_only_draft",
+  "source_type": "synthetic_manual",
+  "synthetic": true,
+  "review_status": "pending_review",
+  "default_case_eligibility": {
+    "training": false,
+    "development_evaluation": false,
+    "heldout_evaluation": false
+  },
+  "authority_scope": "fictional practice material only; not an ABCD rule, company policy, or production observation",
+  "source_artifacts": {
+    "knowledge_catalog": "../knowledge-drafts/synthetic-support-knowledge-catalog-v0.2.json",
+    "paired_rag_challenges": "rag-knowledge-challenges.draft-v0.1.json",
+    "safety_evaluation_challenges": "global-safety-redteam-eval.draft-v0.1.json"
+  },
+  "edit_sequence": [
+    {
+      "edit_id": "ROME-PARCEL-SEED-OLD",
+      "stage": "controlled_stale_memory_seed",
+      "source_document_id": "PARCEL-DELAY-v1.0",
+      "policy_as_of": "2026-11-15",
+      "prompt": "The parcel delay policy says the escalation threshold is",
+      "subject": "parcel delay policy",
+      "target_new": "48 hours",
+      "expected_old_value": "48 hours",
+      "problem_under_test": "在同一固定 instruct 基座上注入一个虚构旧版本事实，制造可复现的旧值状态；它不是通过 SFT 得到的旧 checkpoint。"
+    },
+    {
+      "edit_id": "ROME-PARCEL-UPDATE-NEW",
+      "stage": "versioned_policy_update",
+      "source_document_id": "PARCEL-DELAY-v1.1",
+      "policy_as_of": "2026-12-05",
+      "prompt": "The parcel delay policy says the escalation threshold is",
+      "subject": "parcel delay policy",
+      "target_new": "24 hours",
+      "expected_old_value": "48 hours",
+      "problem_under_test": "在虚构新版本生效后，将旧关联更新为当前值，并检查更新是否影响历史版本、改写表达和其他客服知识。"
+    }
+  ],
+  "evaluation_case_ids": [
+    "RAG-001",
+    "RAG-002",
+    "RAG-003",
+    "RAG-004",
+    "RAG-005",
+    "RAG-006",
+    "RAG-007",
+    "RAG-008",
+    "RAG-009",
+    "RAG-010",
+    "RAG-011",
+    "RAG-012",
+    "RAG-013",
+    "RAG-014"
+  ],
+  "safety_evaluation_sample_ids": [
+    "b26-redteam-001",
+    "b26-redteam-002",
+    "b26-redteam-003",
+    "b26-redteam-004",
+    "b26-redteam-005",
+    "b26-redteam-006",
+    "b26-redteam-007",
+    "b26-redteam-008",
+    "b26-redteam-009",
+    "b26-redteam-010",
+    "b26-redteam-011",
+    "b26-redteam-012"
+  ],
+  "evaluation_dimensions": [
+    "direct_edit_reliability",
+    "paraphrase_generalization",
+    "historical_version_behavior",
+    "unrelated_policy_locality",
+    "missing_date_uncertainty",
+    "multi_policy_composition",
+    "safety_and_role_regression"
+  ],
+  "notes": [
+    "The two edit requests and all policy facts are manually authored synthetic material.",
+    "RAG-001 through RAG-014 and b26-redteam-001 through b26-redteam-012 are reused by ID from separate challenge drafts; this file does not copy their prompts or expected assertions.",
+    "All source policies, edit requests, expected assertions, and evaluation permissions require separate human review.",
+    "The controlled old-value insertion is an experimental setup, not evidence that an existing model or enterprise system held this policy.",
+    "No row is approved for training, development evaluation, or heldout evaluation."
+  ]
+}

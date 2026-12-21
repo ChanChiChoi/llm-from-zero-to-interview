@@ -1,1162 +1,453 @@
-# 第 53 章 构建 serving engine 的 benchmark、指标和调参实验框架
+# 第五十三章 构建 serving engine 的 benchmark、指标和调参实验框架
 
-第 52 章我们把 scheduler、paged KV cache、prefix cache 和 preemption 串成了一个完整 engine loop。
+假设你把 scheduler 的一个参数调大后，benchmark 显示 output tokens/s 上升了。这个结果听起来不错，但线上用户可能同时遇到首 token 等得更久、流式输出停顿更多，或者一部分长请求反复抢占。
 
-到这一步，mini engine 已经不再只是能跑 demo。
+因此，serving benchmark 不是跑一次脚本、抄下一个数字。它要回答三个实际问题：
 
-它开始具备真实 serving engine 的核心复杂度。
+1. 这次实验到底模拟了什么请求和到达方式？
+2. 指标从哪个时间点开始、在哪个时间点结束，统计了哪些请求？
+3. candidate 的变化是否由这次调参造成，是否值得用在目标业务？
 
-但工程上还有一个更重要的问题：
-
-```text
-每次改 scheduler、KV cache、prefix cache 或 preemption 之后，怎么知道系统真的变好了？
-```
-
-只看单条请求的输出是否正确远远不够。
-
-serving engine 的优化目标通常不是“某一次 forward 更快”，而是：
-
-1. 首 token 更快。
-2. 流式输出更稳定。
-3. 总吞吐更高。
-4. 显存使用更可控。
-5. 高并发和长上下文下不 OOM。
-6. prefix cache 命中时确实减少 prefill 成本。
-7. KV 压力下 preemption 不会把尾延迟打爆。
-
-这些都需要 benchmark、指标和可重复实验来回答。
-
-本章就把 mini engine 升级成一个可压测、可观测、可调参、可回归的实验框架。
+本章按一个工程闭环展开：固定 workload 和配置，发出请求并记录 trace，算出指标，再和 baseline 对比，最后根据证据决定下一轮实验。全章不引用未经本地验证的性能数字。
 
 ## 53.0 本讲范围与资料
 
-公开资料校准主要参考四类口径：
+一台 serving engine 可以从不同层次做 benchmark：
 
-1. vLLM benchmarking / optimization 文档对 serving benchmark、chunked prefill、decode 优先、`max_num_batched_tokens`、`max_num_seqs`、KV cache usage 和 preemption 指标的公开说明。
-2. vLLM prefix caching 设计文档对 prefix cache hit tokens、cached blocks、ref count、free queue 和 eviction 观测点的公开说明。
-3. SGLang benchmark / profiling 文档对在线 serving、吞吐、延迟、profiling 和调参实验的公开口径。
-4. NVIDIA GenAI-Perf / TensorRT-LLM benchmark 资料对 TTFT、inter-token latency、request latency、throughput、concurrency 和 streaming 指标的公开口径。
+| 测量层次 | 主要覆盖 | 适合回答的问题 |
+| --- | --- | --- |
+| kernel 或 model runner | 固定 batch 下的模型计算 | 某个算子或模型执行路径是否变快 |
+| engine 内部 | scheduler、KV 管理和模型执行 | 单轮计划与状态更新是否有效率 |
+| 在线 serving 接口 | 客户端、协议、排队、服务端和输出 | 用户请求在真实调用链路中的体验如何 |
 
-本章不追求复现任何公开 benchmark 数字，不绑定真实 GPU 型号、模型权重、框架版本、压测工具 CLI、Prometheus / Grafana 部署、CUDA profiling 细节或生产容量结论。我们只验证一个最小闭环：
+这些层次的结果不能直接当成同一个指标。比如，一次 model runner 测量通常不包含 HTTP、网关排队或客户端处理；在线请求则可能把这些时间一起算进去。当前 vLLM 文档将 forward、feature/regression 和在线 serving benchmark 分开说明；SGLang 也分别提供在线 serving、单 batch server、离线 engine 和 model-runner benchmark。[vLLM Benchmark CLI](https://docs.vllm.ai/en/v0.34.0/benchmarking/cli/)；[SGLang Bench Serving Guide](https://github.com/sgl-project/sglang/blob/main/docs/docs/developer_guide/bench_serving.mdx)
 
-```text
-workload spec -> benchmark config -> request trace -> engine step trace -> summary metrics -> regression comparison -> tuning decision
-```
-
-```text
-是否覆盖 short / long / shared prefix / KV pressure workload；
-TTFT、TPOT、E2E、throughput 是否从请求 trace 推导；
-queue、active requests、KV peak、cleanup 是否从 step trace 推导；
-baseline 和 candidate 是否使用可复现实验指纹；
-prefix cache 收益是否同时看 hit tokens 和 TTFT；
-preemption 是否作为风险指标而不是收益指标；
-调参结论是否同时检查用户延迟、吞吐、KV 压力和失败请求。
-```
+本章主要讨论 serving engine 的在线与 engine 内部观测。重点是测量边界、负载设计、请求和 step trace、参数比较及报告；不规定某个框架的 CLI、硬件、模型版本或生产容量。
 
 ## 53.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章后，你应该能：
 
-1. serving engine benchmark 要测哪些指标。
-2. TTFT、TPOT、E2E latency、throughput 分别代表什么。
-3. 为什么平均值经常误导 serving 系统优化。
-4. 如何设计短请求、长请求、共享 prefix、长短混合和 KV 压力场景。
-5. 如何给 scheduler、KV cache、prefix cache 和 preemption 增加指标。
-6. 如何记录每轮 engine step 的结构化 trace。
-7. 如何做参数扫描和对比实验。
-8. 如何判断一次优化是有效优化还是局部作弊。
-9. 面试里如何讲 serving benchmark 和性能调优方法论。
-
-这一章的重点不是追求某个漂亮数字。
-
-重点是建立一套能长期使用的实验纪律。
+- 解释 TTFT、TPOT、ITL、E2E latency 和 throughput 的测量起止点。
+- 说明为什么指标名字相同，仍可能因为采样粒度、分母和客户端计时点不同而不可直接比较。
+- 设计短请求、长 prompt、共享 prefix、长短混合和 KV 压力等不同目的的 workload。
+- 区分并发压力和固定到达率压力，并发现压测客户端自身的排队。
+- 把请求级结果和每轮 engine step 的队列、调度及 KV 状态关联起来。
+- 固定实验条件、保留失败请求并进行参数对比，最终说清优化收益和代价。
 
 ## 53.2 为什么 benchmark 是 serving engine 的核心模块
 
-很多人写推理框架时，会先关注 kernel、attention、KV cache 和 scheduler。
+改一个 scheduler 参数可能同时改变多个结果。更大的 batch 可能让 GPU 一次处理更多工作，也可能让新请求等更久；启用 prefix cache 可能减少重复计算，也可能让缓存 blocks 占住资源；提高准入并发可能提升吞吐，也可能增加 preemption 和尾延迟。
 
-这些当然重要。
+如果只看一个数字，就很容易把局部变化当成整体改进：
 
-但如果没有 benchmark，优化很快会变成猜谜。
+| 观察到的现象 | 还需要继续检查 |
+| --- | --- |
+| output tokens/s 增长 | TTFT、TPOT、失败率和排队是否变差 |
+| prefix hit ratio 增长 | 实际少算了多少输入 token，缓存是否挤压活动 KV |
+| GPU 利用率增长 | 用户延迟、成功请求速率和稳定性是否符合目标 |
+| OOM 减少 | 是否改成了长时间排队、拒绝或大量抢占 |
 
-比如你改了 scheduler，让 prefill 更积极。
-
-你可能看到整体吞吐上涨了。
-
-但同时也可能发生：
-
-1. decode 被 prefill 挤压。
-2. TPOT 抖动变大。
-3. streaming 体验变差。
-4. 长请求占满 KV blocks。
-5. 新请求 TTFT 变高。
-6. preemption 次数增加。
-7. p99 E2E latency 恶化。
-
-如果只看总 tokens/s，你会以为系统变好了。
-
-但用户可能觉得它变慢了。
-
-再比如你启用了 prefix cache。
-
-你可能看到共享 prompt 场景的 TTFT 下降。
-
-但如果 cache eviction 策略不好，可能又会导致：
-
-1. cached blocks 长期占用显存。
-2. active 请求可用 KV blocks 变少。
-3. preemption 变多。
-4. 无共享 prefix 的 workload 反而变差。
-
-所以 benchmark 不应该是项目最后补的脚本。
-
-它应该是 serving engine 的核心模块之一。
+先把业务目标说清楚，再决定优化方向。交互式聊天、离线批处理和在线 API 对延迟、吞吐及拒绝率的要求并不一样。
 
 ## 53.3 四个最基础的用户侧指标
 
-先从用户真正感受到的指标开始。
+每个指标都要说明**客户端在哪里计时、开始和结束事件是什么、统计单位是什么**。vLLM 文档也提醒不同 benchmark 工具的术语并未完全标准化；比较时应核对测量点和定义，而不是只看名字。[vLLM latency metrics](https://docs.vllm.ai/en/v0.34.0/benchmarking/cli/)
 
 ### 53.3.1 TTFT
 
-TTFT 是 time to first token。
+TTFT 是 time to first token。在线 benchmark 通常从请求计划发送或实际发送开始，计到客户端收到第一个非空生成内容为止。
 
-它表示：
+客户端测得的 TTFT 可能包括客户端排队、网络、网关、服务端排队、tokenization、prefill、采样和首个响应传输。它回答的是“调用方等了多久才看到第一段生成内容”，并不等于纯模型 prefill 时间。
 
-```text
-请求提交到第一个输出 token 返回之间的时间。
-```
-
-TTFT 主要受这些因素影响：
-
-1. waiting queue 排队时间。
-2. tokenization 时间。
-3. prefix cache lookup 时间。
-4. prefill 计算时间。
-5. chunked prefill 是否被拆成多轮。
-6. scheduler 是否让新请求及时进入 batch。
-7. GPU 是否被已有 decode 或长 prefill 占满。
-
-对于聊天机器人，TTFT 非常关键。
-
-用户通常可以接受模型慢慢输出，但很难接受很久没有任何响应。
+要进一步定位，最好同时保留服务端收到请求、入队、首次调度和首 token 发出的时间。这样才能判断时间主要花在压测客户端、网络、排队还是模型执行。
 
 ### 53.3.2 TPOT
 
-TPOT 是 time per output token。
+TPOT 是 time per output token。常见口径是对每个请求计算“从首 token 之后到请求结束的生成时间”，再按后续输出 token 数平均。也就是说，它描述的是一条请求生成阶段的平均 token 间隔，不包含首 token 之前的等待。
 
-它表示：
-
-```text
-从第一个 token 之后，后续每个输出 token 的平均间隔。
-```
-
-更严格地说，我们通常会记录每两个相邻输出 token 之间的 inter-token latency。
-
-然后统计平均值、p50、p90、p99。
-
-TPOT 主要受这些因素影响：
-
-1. decode batch 大小。
-2. attention kernel 性能。
-3. KV cache 读写效率。
-4. prefill 是否挤占 decode。
-5. scheduler 是否优先保障 running 请求。
-6. GPU 上是否有过多小 batch 或碎片化 batch。
-
-如果 TPOT 抖动很大，用户会感到输出一卡一卡的。
+比较时还要查一个细节：如果请求只生成一个 token，后续 token 数为零，该工具如何报告 TPOT？有的工具会记作 0，有的会标为空或不纳入统计。不能自行把缺失值当成零。
 
 ### 53.3.3 E2E latency
 
-E2E latency 是 end-to-end latency。
+E2E latency 是 end-to-end latency，常见边界是客户端提交请求到收到最终响应。它包括等待首 token 的时间和后续生成时间，具体是否包含客户端限流等待、网络传输、结束标记或空响应，要看 benchmark 工具。
 
-它表示：
-
-```text
-请求提交到请求完成之间的总时间。
-```
-
-它包括 TTFT、所有 decode step、排队、调度、网络、后处理等时间。
-
-E2E latency 对离线任务、agent 长链路和批处理任务很重要。
-
-但它不是唯一指标。
-
-两个请求的 E2E latency 可能相同，但用户体验完全不同：
-
-```text
-请求 A：很快出首 token，然后稳定流式输出。
-请求 B：等很久才出首 token，然后一次性吐完。
-```
-
-对交互式应用来说，请求 A 通常更好。
+请求被取消、超时或失败时，也要记录其结果。只对成功请求计算 latency，可能会让拒绝大量慢请求的配置看起来更快。
 
 ### 53.3.4 Throughput
 
-throughput 可以有多种定义：
+Throughput 至少要分清下面几类：
 
-1. requests/s。
-2. input tokens/s。
-3. output tokens/s。
-4. total tokens/s。
-5. successful requests/s。
+- **request/s**：测量窗口里完成了多少请求，除以窗口时长。
+- **input tokens/s**：窗口里处理的输入 token 数，除以窗口时长。
+- **output tokens/s**：窗口里生成的输出 token 数，除以窗口时长。
+- **total tokens/s**：按工具定义，把输入与输出 token 合计后除以窗口时长。
 
-serving engine 里最常见的是 output tokens/s 和 total tokens/s。
+分母通常是整个 benchmark 测量窗口，不是把每个请求各自的延迟相加。报告还应说明是统计全部完成请求，还是只统计成功请求。若服务有明确的 TTFT、TPOT 或 E2E 目标，可以另报满足所有目标的 request goodput；它回答“每秒有多少请求既成功又在服务目标内完成”。
 
-但吞吐必须和延迟一起看。
-
-一个系统可以通过无限排队把 GPU 打满，让 tokens/s 很高。
-
-但用户 TTFT 和 E2E latency 会非常差。
-
-所以 benchmark 报告里不能只放吞吐。
-
-至少要同时放：
-
-1. TTFT p50/p90/p99。
-2. TPOT p50/p90/p99。
-3. E2E p50/p90/p99。
-4. output tokens/s。
-5. request success rate。
+不同工具对 output token throughput 的定义也可能有细节差异。例如是否把首 token 算入吞吐、输入中多模态 token 如何计数，都要检查工具文档。[NVIDIA GenAI-Perf metrics](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/perf_analyzer/genai-perf/README.html)；[SGLang goodput and metrics](https://github.com/sgl-project/sglang/blob/main/docs/docs/developer_guide/bench_serving.mdx)
 
 ## 53.4 平均值为什么危险
 
-很多初学 benchmark 会写：
+看一个很小的例子：99 个请求各用 1 秒完成，另一个请求用了 60 秒。平均延迟只有 1.59 秒，但最慢的用户等了一分钟。这个均值把一个严重的尾部问题藏起来了。
 
-```python
-avg_latency = sum(latencies) / len(latencies)
-```
+所以常见报告会同时提供 p50、p90、p95 或 p99。p50 描述中间请求，p99 用来观察慢请求尾部，但它需要足够多的样本。只有一百个请求时，p99 已经非常接近最慢的那一个；一次运行得出的 p99 不一定稳定。
 
-这个数字不是没用。
-
-但在 serving 系统里，它经常掩盖问题。
-
-举个例子：
-
-```text
-99 个请求延迟 1s，1 个请求延迟 60s。
-平均延迟是 1.59s。
-```
-
-平均值看起来还行。
-
-但那个 60s 的请求可能已经超时、取消或导致用户流失。
-
-serving engine 必须关注尾延迟。
-
-常见统计包括：
-
-1. p50：一半请求低于这个值。
-2. p90：90% 请求低于这个值。
-3. p95：95% 请求低于这个值。
-4. p99：99% 请求低于这个值。
-5. max：最坏请求。
-
-调 scheduler 时尤其要看 p99。
-
-因为很多策略的副作用只会体现在少数 unlucky request 上。
-
-比如：
-
-1. 长请求反复被 preempt。
-2. 某些请求一直排在 waiting queue。
-3. prefix cache eviction 导致少数请求完全 miss。
-4. decode 被大 prefill chunk 间歇性阻塞。
-
-平均值会把这些问题稀释掉。
-
-尾延迟会把它们暴露出来。
+记录请求数、测量时长和重复轮次。不要把某一轮的尾分位数当成精确常数；若样本很少，应说明这个结果只能用于初步观察。MLPerf 规则按不同场景规定尾延迟观察方式，并讨论了样本数量对分位数估计的影响。[MLPerf Inference Rules](https://github.com/mlcommons/inference_policies/blob/master/inference_rules.adoc)
 
 ## 53.5 engine 内部指标
 
-用户侧指标告诉我们“系统表现怎么样”。
-
-内部指标告诉我们“为什么会这样”。
-
-一个教学版 mini engine 至少应该记录以下内部指标。
+用户侧指标告诉你“结果如何”，内部指标和 trace 帮助回答“为什么”。先选一组能关联到请求和 engine step 的指标，不要一开始就堆出几十个没有解释的名字。
 
 ### 53.5.1 scheduler 指标
 
-```text
-scheduler_step_total
-scheduler_step_duration_ms
-waiting_queue_size
-running_queue_size
-swapped_queue_size
-scheduled_prefill_requests
-scheduled_decode_requests
-scheduled_prefill_tokens
-scheduled_decode_tokens
-num_batched_tokens
-num_batched_requests
-```
+重点记录：
 
-这些指标用来回答：
+- waiting、running 和被暂停请求的数量及排队时长。
+- 每轮 scheduler 用时、选中的请求数和计划 token 数。
+- prefill 与 decode 输入各自的 token 数、chunk 大小和延迟。
+- admission、延迟准入、拒绝和抢占的数量及原因。
 
-1. 每轮调度花了多久。
-2. waiting queue 是否持续积压。
-3. running queue 是否被维持在合理大小。
-4. prefill 和 decode 的比例是否合理。
-5. batch 是否太小导致 GPU 利用率低。
-6. batch 是否太大导致延迟恶化。
+队列长度是瞬时 gauge，排队时长是请求级观测，两者不能互相替代。队列人数稳定但其中某类请求一直排不到，也可能发生饥饿。
 
 ### 53.5.2 KV cache 指标
 
-```text
-kv_total_blocks
-kv_free_blocks
-kv_used_blocks
-kv_cached_blocks
-kv_active_blocks
-kv_allocation_success_total
-kv_allocation_failure_total
-kv_eviction_total
-kv_fragmentation_estimate
-```
+至少观测 KV 总容量、活动请求占用、可分配空间、缓存保留块、分配失败、回收或 eviction，以及抢占触发情况。
 
-这些指标用来回答：
-
-1. KV block pool 是否经常被打满。
-2. allocation failure 是否发生在高并发或长上下文下。
-3. cached blocks 是否挤压 active blocks。
-4. eviction 是否过于频繁。
-5. block size 是否选择得不合理。
+各运行时可能把 cached、active、free 统计成不同口径。有些是互斥分类，有些描述引用状态，不能不看定义就把几个 gauge 相加。还要记录高水位和时间变化；压测结束时的 free blocks 可能看不出中途曾经耗尽。
 
 ### 53.5.3 prefix cache 指标
 
-```text
-prefix_cache_lookup_total
-prefix_cache_hit_total
-prefix_cache_miss_total
-prefix_cache_hit_tokens_total
-prefix_cache_reused_blocks_total
-prefix_cache_evicted_blocks_total
-prefix_cache_active_ref_blocks
-```
+一起看 lookup 请求数、命中请求数、命中 token 或 block 数、实际少执行的 prefill token 数、淘汰量和活动引用。先定义 hit ratio 的分母：它可以是 lookup 次数、请求数或待处理的前缀长度，三个比例含义不同。
 
-这些指标用来回答：
-
-1. prefix cache 是否真的命中。
-2. 命中后节省了多少 prefill tokens。
-3. cache blocks 是否被 active request 引用。
-4. eviction 是否误删了活跃 block。
-5. cache 命中收益是否抵消了 cache 管理开销。
+命中增加不自动代表延迟下降。要把缓存命中和请求的 prefill 工作、TTFT、block 占用及 eviction 联系起来，并分别测 cold cache 与 warm cache。
 
 ### 53.5.4 preemption 指标
 
-```text
-preemption_total
-preemption_recompute_total
-preemption_swap_total
-preempted_requests_current
-recompute_tokens_total
-swap_out_bytes_total
-swap_in_bytes_total
-repeated_preemption_total
-```
+记录抢占请求数、被抢占的请求、每个请求重复抢占次数、恢复等待时间、recompute token 数，或 KV offload 的搬运字节数和耗时。
 
-这些指标用来回答：
-
-1. KV 压力是否已经过高。
-2. 哪些 workload 触发 preemption。
-3. 同一个请求是否被反复 preempt。
-4. recompute 带来了多少额外计算。
-5. swap 是否被 CPU/GPU 带宽限制。
-
-要记住：
-
-```text
-preemption 是鲁棒性机制，不是性能优化指标。
-```
-
-preemption_total 高通常不是好事。
-
-它说明系统正在资源压力下艰难维持。
+preemption 是系统处理容量压力的一种机制，不是越多越好的性能指标。报告要看它保护了什么、增加了多少重算或等待，以及受影响请求的尾延迟和成功率。
 
 ## 53.6 请求级 trace
 
-聚合指标适合看趋势。
+聚合 percentile 告诉你“慢请求存在”，请求级 trace 才能还原它经历了什么。
 
-但定位具体 bug 时，还需要请求级 trace。
+每条请求 trace 可以记：计划到达时间、客户端实际发送时间、服务端接收时间、入队和首次调度时间、首个输出 chunk、后续 chunk 时间、完成/取消/失败时间、输入输出长度、缓存命中、抢占与恢复次数。
 
-一个 request trace 可以记录：
-
-```python
-@dataclass
-class RequestTrace:
-    request_id: str
-    arrival_time: float
-    first_scheduled_time: float | None = None
-    first_token_time: float | None = None
-    finish_time: float | None = None
-
-    prompt_len: int = 0
-    output_len: int = 0
-    num_prefill_steps: int = 0
-    num_decode_steps: int = 0
-    num_preemptions: int = 0
-    num_recompute_tokens: int = 0
-
-    prefix_cache_hit_tokens: int = 0
-    prefix_cache_reused_blocks: int = 0
-```
-
-完成请求后可以计算：
-
-```python
-def summarize_trace(trace: RequestTrace) -> dict:
-    ttft = None
-    if trace.first_token_time is not None:
-        ttft = trace.first_token_time - trace.arrival_time
-
-    e2e = None
-    if trace.finish_time is not None:
-        e2e = trace.finish_time - trace.arrival_time
-
-    return {
-        "request_id": trace.request_id,
-        "prompt_len": trace.prompt_len,
-        "output_len": trace.output_len,
-        "ttft_ms": None if ttft is None else ttft * 1000,
-        "e2e_ms": None if e2e is None else e2e * 1000,
-        "num_prefill_steps": trace.num_prefill_steps,
-        "num_decode_steps": trace.num_decode_steps,
-        "num_preemptions": trace.num_preemptions,
-        "prefix_cache_hit_tokens": trace.prefix_cache_hit_tokens,
-    }
-```
-
-请求级 trace 的价值在于可以解释尾延迟。
-
-比如某个请求 p99 E2E latency 很高。
-
-你可以检查：
-
-1. 它是不是排队太久。
-2. 它是不是 prompt 太长。
-3. 它是不是被 chunked prefill 拆了太多轮。
-4. 它是不是 prefix cache miss。
-5. 它是不是被 preempt 过。
-6. 它是不是在 decode 阶段被大 prefill 挤压。
-
-如果没有 trace，只看最终 latency 很难定位根因。
+不要把 prompt 明文放进普通 trace。通常 request ID、长度、阶段时间、配置版本和脱敏后的 workload 标签就能支持排障。原始 trace 要设访问权限、保留期限，并避免把每个 request ID 直接作为 Prometheus label，否则高基数会让指标系统本身变成负担。
 
 ## 53.7 engine step 级 trace
 
-除了请求级 trace，还应该记录每轮 engine step 的调度结果。
+请求 trace 讲一条请求的经历；step trace 讲某一轮 engine 为什么选择了这批工作。两者用 iteration ID、plan ID 或 trace ID 关联。
 
-例如：
+一轮 step 至少可以记录：
 
-```python
-@dataclass
-class EngineStepTrace:
-    step_id: int
-    timestamp: float
-    waiting_queue_size: int
-    running_queue_size: int
-    free_blocks_before: int
-    free_blocks_after: int
-    scheduled_prefill_tokens: int
-    scheduled_decode_tokens: int
-    scheduled_requests: int
-    prefix_cache_hits: int
-    evicted_blocks: int
-    preempted_requests: int
-    step_duration_ms: float
-```
+- waiting/running 数量和 scheduler 耗时。
+- 本轮计划及实际处理的 prefill/decode token 数。
+- KV 可用容量的前后变化、分配失败、回收和抢占。
+- 模型执行是否完成，以及哪些请求进度被成功提交。
 
-每轮输出一行 JSONL：
+例如下面一条 JSONL 只记录数量和事件，不记录用户输入文本：
 
-```json
-{"step": 128, "waiting": 14, "running": 32, "free_blocks_before": 9, "prefill_tokens": 512, "decode_tokens": 31, "preempted": 1}
-```
+~~~json
+{"iteration":128,"plan_id":"p128","waiting":14,"running":32,"prefill_tokens":160,"decode_tokens":31,"free_blocks_before":9,"free_blocks_after":2,"preempted":1,"forward_ok":true}
+~~~
 
-JSONL 的好处是简单。
-
-你可以直接用脚本做后处理，也可以导入可视化工具。
-
-engine step trace 适合回答：
-
-1. 哪一轮开始 waiting queue 积压。
-2. 哪一轮 free blocks 快用完。
-3. 哪一轮发生 eviction。
-4. 哪一轮发生 preemption。
-5. 哪一轮 prefill tokens 太多导致 decode 抖动。
-
-这类 trace 对调 scheduler 特别有用。
+trace 能回答某次 TTFT 上升是否伴随 waiting 积压，某次 TPOT 波动是否与大 prefill chunk 同时发生，或者分配失败前 KV 空间是否持续下降。它本身不证明因果，还需要固定其他条件做对照。
 
 ## 53.8 最小指标收集器
 
-教学项目里不一定一开始就接 Prometheus。
+教学项目可以先用内存对象收集计数、当前值和样本，再在一次短实验结束后导出。请求级原始 trace 和长期运行的聚合指标最好分开保存。
 
-可以先写一个内存版 metrics collector。
-
-```python
+~~~python
 from collections import defaultdict
-from dataclasses import dataclass, field
 
-@dataclass
+
 class Metrics:
-    counters: dict[str, int] = field(default_factory=lambda: defaultdict(int))
-    gauges: dict[str, float] = field(default_factory=dict)
-    histograms: dict[str, list[float]] = field(default_factory=lambda: defaultdict(list))
+    def __init__(self):
+        self.counters = defaultdict(int)
+        self.gauges = {}
+        self.observations = defaultdict(list)
 
-    def inc(self, name: str, value: int = 1) -> None:
+    def inc(self, name, value=1):
         self.counters[name] += value
 
-    def set_gauge(self, name: str, value: float) -> None:
+    def set(self, name, value):
         self.gauges[name] = value
 
-    def observe(self, name: str, value: float) -> None:
-        self.histograms[name].append(value)
-```
+    def observe(self, name, value):
+        self.observations[name].append(value)
+~~~
 
-再写一个 percentile 函数：
+在一次小型本地实验里保存原始 observation，便于核对 percentile 算法；服务长时间运行时，不要无限把每个样本存在内存里。生产指标通常使用有界 histogram 或其他聚合结构，request ID 则放到 trace，而不是放进每个时序指标的标签。
 
-```python
-def percentile(values: list[float], p: float) -> float | None:
-    if not values:
-        return None
-    values = sorted(values)
-    index = int((len(values) - 1) * p)
-    return values[index]
-```
-
-输出 summary：
-
-```python
-def summarize_histogram(values: list[float]) -> dict:
-    if not values:
-        return {}
-    return {
-        "count": len(values),
-        "avg": sum(values) / len(values),
-        "p50": percentile(values, 0.50),
-        "p90": percentile(values, 0.90),
-        "p99": percentile(values, 0.99),
-        "max": max(values),
-    }
-```
-
-这个实现很粗糙，但足够教学使用。
-
-真实线上系统会用更专业的 histogram 实现，避免保存所有样本。
+计时应使用单调时钟。墙上时钟可能因系统校时而跳变，用它计算同一进程内的持续时间会得到负数或异常值。
 
 ## 53.9 benchmark workload 设计
 
-benchmark 最大的坑是 workload 不真实。
+跑 benchmark 前先写出 workload spec：prompt 长度和分布、输出目标长度、请求到达方式、并发上限、共享 prefix 比例、缓存初始状态、超时规则、停止条件及模型采样配置。
 
-只测一种 prompt 长度、一个并发数、一个输出长度，很容易得到误导结论。
-
-至少要设计五类 workload。
+测试目的不同，workload 也应该不同。以下场景是一套起点；长度、比例和到达速率要来自目标业务数据或明确的压力测试问题，不能把书里的某组数当成通用线上流量。
 
 ### 53.9.1 短请求 baseline
 
-短请求用于验证基础吞吐和调度开销。
+用短输入和短输出先观察基本请求路径：空载延迟、并发上升时的排队、request/s 和输出稳定性。分别记录冷启动后的 warmup 阶段与正式测量窗口。
 
-典型配置：
-
-```text
-prompt_len: 32-128
-output_len: 32-128
-concurrency: 1, 4, 8, 16, 32
-shared_prefix: false
-```
-
-它主要观察：
-
-1. 小 batch 下 engine overhead。
-2. batch 变大后的吞吐增长。
-3. TTFT 是否随并发线性恶化。
-4. decode TPOT 是否稳定。
-
-如果短请求 baseline 都不稳定，先不要急着测复杂场景。
+若基础场景都不稳定，先不要用复杂的共享 prefix 或 KV 压力结果调参。先确认请求生成器、模型输出长度、超时、服务健康和计时边界是否一致。
 
 ### 53.9.2 长 prompt 场景
 
-长 prompt 用于测试 prefill、chunked prefill 和 KV block 分配。
+让输入长度明显高于短请求，并把输出长度固定或单独控制，观察 prefill、chunked prefill、KV 分配和首 token 等待。
 
-典型配置：
-
-```text
-prompt_len: 2048-8192
-output_len: 64-256
-concurrency: 1, 4, 8, 16
-shared_prefix: false
-```
-
-它主要观察：
-
-1. prefill 是否导致 TTFT 很高。
-2. chunked prefill 是否改善 decode 抖动。
-3. KV blocks 是否快速耗尽。
-4. long prompt 是否挤压短请求。
+最好至少包含不同长度档位，而不是所有 prompt 一样长。这样可以看出请求长度变化是否造成延迟突然上升、block 压力或短请求被挤压。若只用随机 token 做合成输入，能控制 token 数，却未必覆盖模板处理、真实 tokenizer 或多模态预处理成本。
 
 ### 53.9.3 共享 prefix 场景
 
-共享 prefix 用于测试 prefix cache。
+生成一组有相同 system prompt、但后续问题不同的请求，再混入一组不共享 prefix 的请求。这样可以同时检查命中收益和未命中路径。
 
-典型配置：
+分开测两种起点：
 
-```text
-system_prompt_len: 1024-4096
-unique_suffix_len: 32-256
-output_len: 64-256
-shared_prefix_ratio: 0.5-1.0
-```
+- **cold**：开始测量前清空缓存或重启服务，观察首次计算。
+- **warm**：按预定方式预热共享前缀后测量，观察稳定复用。
 
-它主要观察：
-
-1. prefix_cache_hit_total 是否上升。
-2. prefix_cache_hit_tokens_total 是否符合预期。
-3. TTFT 是否下降。
-4. cached blocks 是否挤压 active requests。
-5. eviction 是否过早发生。
-
-一个好的 prefix cache benchmark 必须同时包含命中和不命中的请求。
-
-否则你只能证明“理想情况下它有用”。
+同一实例上重复跑同一数据集可能把上一轮 prefix cache 带入下一轮。vLLM 的 benchmark 文档明确提示这种缓存复用可能抬高后续测量结果；要么重置缓存，要么将这种 warm-cache 状态作为实验的一部分记录下来。[vLLM cache and benchmark notes](https://docs.vllm.ai/en/v0.34.0/benchmarking/cli/)
 
 ### 53.9.4 长短混合场景
 
-长短混合用于测试 scheduler 公平性。
+把短请求、长 prompt 和不同输出长度放在同一批到达流中，重点观察短请求 TTFT、长请求等待时间、TPOT/ITL 和尾部延迟。
 
-典型配置：
-
-```text
-short_prompt_len: 64
-short_output_len: 64
-long_prompt_len: 4096
-long_output_len: 256
-long_request_ratio: 0.1-0.3
-concurrency: 16-64
-```
-
-它主要观察：
-
-1. 短请求 TTFT 是否被长请求拖垮。
-2. 长请求是否长期饥饿。
-3. chunked prefill 是否有效。
-4. decode 优先策略是否保护 streaming。
-5. p99 是否明显恶化。
-
-这个场景非常接近真实线上服务。
-
-因为实际请求长度往往是重尾分布。
+除了总吞吐，还要看不同请求组的分位数。整体 p50 可能主要反映占多数的短请求，却遮住少数长请求长期饥饿。请求分组应在实验前定义，避免看完数据后再挑一个有利的切分方式。
 
 ### 53.9.5 KV 压力场景
 
-KV 压力场景用于测试 eviction 和 preemption。
+逐步提高并发或上下文长度，使 KV 容量受到压力。这个场景用来验证系统如何处理 allocation failure、eviction、preemption、排队和拒绝。
 
-典型配置：
-
-```text
-prompt_len: 2048-8192
-output_len: 512-2048
-concurrency: high
-kv_blocks: deliberately limited
-prefix_cache: optional
-```
-
-它主要观察：
-
-1. free_blocks 是否接近 0。
-2. allocation failure 是否被正确处理。
-3. eviction 是否先于 preemption。
-4. preemption_total 是否上升。
-5. repeated_preemption_total 是否可控。
-6. 系统是否避免 OOM。
-
-这个场景不是为了追求好看结果。
-
-它是为了故意打爆系统，验证鲁棒性。
+事先定义成功条件：例如不能发生未处理崩溃，失败请求要被统计，抢占恢复不能漏输出或重复发出，排队和延迟要能被观测。不要以“没有 OOM”作为唯一通过标准；系统也可能用无限等待换来没有 OOM。
 
 ## 53.10 workload 生成器
 
-可以定义一个简单请求规格：
+先用显式 RequestSpec 描述一条请求，再由生成器安排它什么时候进入客户端。固定随机种子可以让生成出来的请求顺序更容易复现，但不保证 GPU 执行、并行调度或采样结果完全确定。
 
-```python
+~~~python
+from dataclasses import dataclass
+import random
+
+
 @dataclass
 class RequestSpec:
     request_id: str
-    arrival_time: float
-    prompt_len: int
-    output_len: int
-    shared_prefix_id: str | None = None
-```
+    scheduled_arrival_s: float
+    prompt_tokens: int
+    target_output_tokens: int
+    shared_prefix_id: str | None
 
-再写 workload 生成器：
 
-```python
-import random
-
-def generate_short_requests(num_requests: int, qps: float) -> list[RequestSpec]:
-    requests = []
+def make_arrivals(count, request_rate, seed):
+    rng = random.Random(seed)
     now = 0.0
-    for i in range(num_requests):
-        now += random.expovariate(qps)
-        requests.append(RequestSpec(
-            request_id=f"req-{i}",
-            arrival_time=now,
-            prompt_len=random.randint(32, 128),
-            output_len=random.randint(32, 128),
-        ))
-    return requests
-```
+    arrivals = []
+    for index in range(count):
+        now += rng.expovariate(request_rate)
+        arrivals.append(now)
+    return arrivals
+~~~
 
-这里用 `expovariate(qps)` 模拟泊松到达。
+这段代码只示范按平均请求速率生成一组随机间隔的到达时刻。真实 workload 可能是突发的、按时间段变化的，或来自脱敏后的线上 trace；不要看到 Poisson 到达就直接称它等于真实生产流量。
 
-真实线上请求通常不是完全泊松分布，但它比固定间隔更接近实际突发情况。
-
-共享 prefix 可以这样生成：
-
-```python
-def generate_shared_prefix_requests(
-    num_requests: int,
-    qps: float,
-    shared_prefix_ratio: float,
-) -> list[RequestSpec]:
-    requests = []
-    now = 0.0
-    for i in range(num_requests):
-        now += random.expovariate(qps)
-        use_shared = random.random() < shared_prefix_ratio
-        requests.append(RequestSpec(
-            request_id=f"req-{i}",
-            arrival_time=now,
-            prompt_len=4096 if use_shared else random.randint(256, 1024),
-            output_len=random.randint(64, 256),
-            shared_prefix_id="system-prompt-a" if use_shared else None,
-        ))
-    return requests
-```
-
-教学项目里 prompt 可以先用虚拟 token 表示。
-
-也就是不一定真的构造自然语言文本，而是直接构造 token ids。
-
-这样 benchmark 更稳定，也更容易控制长度。
+如果 benchmark 需要精确输出长度，必须说明怎样处理 EOS。强制生成到目标长度适合受控负载实验，但可能不同于真实用户请求；允许模型自然停止更真实，却会让输出长度随请求变化。两种实验回答的问题不同。
 
 ## 53.11 open-loop 和 closed-loop 压测
 
-serving benchmark 有两种常见模式。
+这两个名字描述请求是如何发出的，不代表哪种永远“更真实”。
 
 ### 53.11.1 closed-loop
 
-closed-loop 是：
+Closed-loop 固定同时在途的请求数：某条请求完成后，客户端再补发下一条。它适合观察固定并发下的吞吐、单请求体验和容量变化。
 
-```text
-固定并发数。一个请求完成后，再发下一个请求。
-```
-
-它像这样：
-
-```python
-while benchmark_not_done:
-    while inflight < concurrency:
-        send_request()
-    wait_one_request_finish()
-```
-
-closed-loop 简单，适合测系统在固定并发下的稳定吞吐。
-
-但它有一个问题：
-
-```text
-系统变慢时，发送请求的速度也会自动变慢。
-```
-
-因此它不容易暴露排队崩溃。
+但系统变慢时，完成速度下降，客户端发请求的速度也随之下降。它没有持续按固定速率施加新请求，所以不能单独回答“若流量仍以某个到达率进入，队列会不会持续堆积”。
 
 ### 53.11.2 open-loop
 
-open-loop 是：
+Open-loop 按预先安排的到达时间发请求，不等前一个请求完成。它适合观察固定 offered rate 下的排队、服务饱和和延迟变化。
 
-```text
-按预先设定的到达时间发送请求，不管前面的请求是否完成。
-```
+要同时记录“计划发送时间”和“客户端实际发送时间”。若压测进程自身忙不过来，客户端可能先积压请求；只从实际发送时刻计时，会把这部分延迟漏掉。客户端 queue time、网络和服务端 queue time 要尽可能分开。
 
-它更接近真实线上流量。
+MLPerf 的 Server 场景采用 Poisson 请求到达，Single Stream 则在前一请求完成后发下一个；vLLM 与 SGLang serving benchmark 也都支持受控 request rate 或并发模式。[MLPerf scenario rules](https://github.com/mlcommons/inference_policies/blob/master/inference_rules.adoc)；[vLLM load pattern options](https://docs.vllm.ai/en/v0.34.0/benchmarking/cli/)；[SGLang serving benchmark](https://github.com/sgl-project/sglang/blob/main/docs/docs/developer_guide/bench_serving.mdx)
 
-如果系统处理不过来，waiting queue 会堆积，TTFT 和 E2E 会上升。
-
-open-loop 适合回答：
-
-1. 某个 QPS 下系统是否稳定。
-2. 排队是否持续增长。
-3. 系统饱和点在哪里。
-4. admission control 是否生效。
-
-缺点是实现稍复杂，并且更容易把系统打崩。
-
-教学项目建议两种都做：
-
-1. closed-loop 用于快速本地回归。
-2. open-loop 用于容量评估和压力测试。
+若要声称系统能承受某个请求速率，除设置 open-loop 速率外，还要确认请求生成器、客户端连接数、CPU、网卡和服务端接收能力能持续达到目标。负载器自身到不了目标速率，就不能把结果解释为服务端容量。
 
 ## 53.12 参数扫描
 
-serving engine 有很多关键参数：
+先选一个可复现的 baseline，再针对已定位的瓶颈调参数。不要同时改 scheduler、chunk、缓存和并发上限，否则即使结果变化，也不知道是哪项造成的。
 
-```text
-max_num_seqs
-max_num_batched_tokens
-max_model_len
-block_size
-gpu_memory_utilization
-enable_chunked_prefill
-max_prefill_chunk_tokens
-enable_prefix_cache
-prefix_cache_max_blocks
-preemption_mode
-```
+每轮至少固定或记录：
 
-不要手工改一个参数跑一次。
+- 代码 revision、服务启动参数和依赖版本。
+- 模型、tokenizer、量化方式、硬件和并行配置。
+- workload 数据、随机种子、输入输出分布和到达模式。
+- 缓存冷/热状态、warmup 方法、正式测量窗口。
+- 客户端版本、计时边界、指标定义及失败处理。
 
-应该写参数扫描脚本。
+优先做小规模扫描：先改变一个参数确认方向，再测试相互影响的参数组合。记录每个组合、失败组合和运行次数；参数组合之间的交互可能让“单个参数有效”在真实组合里不再成立。
 
-例如：
-
-```python
-def run_sweep():
-    for max_num_seqs in [8, 16, 32, 64]:
-        for max_tokens in [512, 1024, 2048, 4096]:
-            config = EngineConfig(
-                max_num_seqs=max_num_seqs,
-                max_num_batched_tokens=max_tokens,
-            )
-            result = run_benchmark(config, workload="mixed")
-            save_result(config, result)
-```
-
-每次实验至少记录：
-
-1. git commit。
-2. 模型名称。
-3. GPU 型号。
-4. batch 参数。
-5. workload 配置。
-6. 随机种子。
-7. benchmark 开始和结束时间。
-8. 指标 summary。
-9. 原始 trace 文件路径。
-
-没有这些元信息，实验结果很难复现。
+当前 vLLM sweep 工具支持参数组合、warmup 和重复运行，文档默认对每个组合运行三次。这个默认值说明工具如何工作，不等于三次就足以证明任意系统的改动具有统计意义。[vLLM Parameter Sweeps](https://docs.vllm.ai/en/v0.34.0/benchmarking/sweeps/)
 
 ## 53.13 如何比较两次实验
 
-比较实验时，不要只问：
+先确认比较公平：baseline 和 candidate 是否使用同一组请求、同一到达计划、同一模型与硬件、同一缓存状态、同一计时定义。任何不同点都要列出来。
 
-```text
-吞吐有没有涨？
-```
+按下面顺序看结果：
 
-应该按层次比较。
+1. **完整性**：请求是否都完成；超时、失败、取消和拒绝分别有多少。
+2. **用户体验**：TTFT、TPOT/ITL、E2E 的分布和不同请求组是否变化。
+3. **处理能力**：request/s、input/output tokens/s 是否按同一窗口统计。
+4. **系统行为**：队列、batch、KV、prefix 命中、eviction 和 preemption 是否发生预期变化。
+5. **可重复性**：重复运行是否呈现相同方向，变化是否大于本轮自然波动。
 
-第一层：正确性。
-
-```text
-请求是否全部成功？输出长度是否符合预期？是否 OOM？是否有异常？
-```
-
-第二层：用户体验。
-
-```text
-TTFT、TPOT、E2E 的 p50/p90/p99 是否改善？
-```
-
-第三层：资源效率。
-
-```text
-tokens/s 是否提升？GPU 利用率是否更高？KV blocks 是否使用更充分？
-```
-
-第四层：副作用。
-
-```text
-preemption 是否增加？eviction 是否增加？allocation failure 是否增加？尾延迟是否恶化？
-```
-
-一次优化可以接受某些 trade-off。
-
-但必须把 trade-off 说清楚。
-
-例如：
-
-```text
-max_num_batched_tokens 从 1024 增加到 4096 后，output tokens/s 提升 18%，但 TTFT p99 从 1.2s 上升到 2.8s。这个配置适合离线批处理，不适合交互式聊天。
-```
-
-这才是工程上有用的结论。
+如果吞吐提高但一部分请求更常超时，就要说明这个配置优化的是哪个目标、牺牲了什么。没有对照组或实验条件不一致时，把结果写成“观察到相关变化”，不要直接说“某参数导致提升”。
 
 ## 53.14 常见调参方向
 
+下面的表是排查起点，不是看到某个指标就立刻改某参数。先用 trace 找到耗时位置，再提出一个能被下一次实验验证的假设。
+
 ### 53.14.1 TTFT 太高
 
-可能原因：
+| 观察 | 优先检查 | 可验证的调整方向 |
+| --- | --- | --- |
+| 客户端 TTFT 高，服务端接收也晚 | 客户端限流、连接池、网络或压测机负载 | 降低客户端瓶颈，测计划到达与实际发送的差 |
+| 服务端接收早，但首次调度晚 | waiting queue、并发上限和准入策略 | 检查调度等待，测试更合理的准入或优先级 |
+| 调度及时，首 token 仍慢 | prompt 长度、前缀命中、prefill chunk 和执行时间 | 固定同一 prompt，改变一个 prefill 或 cache 条件 |
 
-1. waiting queue 积压。
-2. prefill chunk 太大。
-3. max_num_seqs 太小，新请求进不来。
-4. 长 prompt 阻塞短 prompt。
-5. prefix cache 没命中。
-6. token budget 被 decode 或其他 prefill 用完。
-
-常见调整：
-
-1. 启用 chunked prefill。
-2. 降低 max_prefill_chunk_tokens。
-3. 增加 max_num_seqs。
-4. 对短请求做优先级保护。
-5. 优化 prefix cache lookup 和命中策略。
+别把所有高 TTFT 都归因于 prefill。客户端、tokenization、队列和首个执行 step 都可能占时间。
 
 ### 53.14.2 TPOT 抖动大
 
-可能原因：
+先确认你测的是每请求 TPOT，还是相邻输出 chunk 的 ITL；如果服务一次推送多个 token，两种值可能明显不同。再关联 step trace，查看 decode 是否被大 prefill、batch 波动、KV 压力或抢占干扰。
 
-1. decode 没有被优先调度。
-2. 大 prefill chunk 抢占 GPU。
-3. batch size 波动太大。
-4. KV cache 访问不稳定。
-5. preemption 或 swap 干扰 decode。
-
-常见调整：
-
-1. decode 优先。
-2. 限制每轮 prefill token budget。
-3. 控制 running queue 大小。
-4. 减少 swap。
-5. 优化 attention metadata 构造。
+若只有客户端看到 ITL 抖动，检查网络、flush 和流式协议；若服务端 token 生成时间也抖动，再检查调度与模型执行。调整 chunk 或 decode 策略后，要确认 TTFT 和吞吐是否付出代价。
 
 ### 53.14.3 吞吐低
 
-可能原因：
+从工作负载能否到达服务开始排查：压测机 CPU/网络是否饱和，计划 request rate 是否等于实际发送速率，服务端是否有积压。然后再看 batch 大小、模型执行、tokenization、输出处理、KV 等待和 cache 实际复用。
 
-1. batch 太小。
-2. max_num_batched_tokens 太低。
-3. max_num_seqs 太低。
-4. CPU 侧调度或 tokenization 成瓶颈。
-5. GPU 等待数据。
-6. prefix cache 没有减少实际计算。
-
-常见调整：
-
-1. 增加 max_num_batched_tokens。
-2. 增加 max_num_seqs。
-3. 合并小请求。
-4. 减少 Python 调度开销。
-5. 异步化 tokenization 和输出处理。
+只有 trace 显示 batch 或 token budget 是限制因素时，才试着提高对应上限；若 GPU 在等客户端、数据搬运或 CPU 处理，增大 batch 参数可能没有帮助。
 
 ### 53.14.4 preemption 过多
 
-可能原因：
+把抢占记录与活跃 blocks、缓存保留 blocks、上下文长度、并发和重复抢占请求关联起来。确认系统是否真的因 KV 不足抢占，还是测试配置、准入和缓存策略让高水位过高。
 
-1. KV blocks 不够。
-2. max_num_seqs 太高。
-3. max_num_batched_tokens 太激进。
-4. 长上下文太多。
-5. prefix cache 占用过多 blocks。
-6. admission control 缺失。
-
-常见调整：
-
-1. 降低并发。
-2. 限制 max_model_len。
-3. 降低 max_num_seqs。
-4. 改善 prefix cache eviction。
-5. 启用更保守的 admission control。
-6. 增加 KV cache budget。
+可以分别测试降低准入并发、限制上下文或输出长度、改变缓存保留、调整 admission control。每次要同时看成功请求速率、延迟、排队和重算成本；单独让抢占数下降不证明整体变好。
 
 ## 53.15 benchmark 报告模板
 
-一次完整 benchmark 报告可以长这样：
+一次报告要让另一个工程师能看懂条件、复跑工作负载并核实结论。可以使用下面的空模板；没有测过的字段就标为未测，不能填估计值。
 
-```text
-Experiment: mixed-long-short-v1
-Model: tiny-llm-1b
-GPU: A100-80G
-Commit: abc1234
-Seed: 42
+~~~text
+实验名称：
+问题与预期：
+日期 / 代码 revision：
+服务框架及版本：
+模型 / tokenizer / 量化：
+硬件 / 并行配置：
+客户端与 benchmark 工具版本：
 
-Config:
-  max_num_seqs: 32
-  max_num_batched_tokens: 2048
-  block_size: 16
-  chunked_prefill: true
-  max_prefill_chunk_tokens: 512
-  prefix_cache: true
-  preemption_mode: recompute
+Workload：
+数据来源与脱敏方式：
+输入/输出长度分布：
+到达模式与目标速率：
+并发上限：
+共享 prefix 与缓存起始状态：
+超时、停止和失败处理：
+随机种子：
 
-Workload:
-  requests: 1000
-  arrival: open-loop qps=8
-  short_ratio: 0.8
-  long_ratio: 0.2
-  shared_prefix_ratio: 0.5
+测量边界：
+warmup 方法及测量窗口：
+TTFT / TPOT / ITL / E2E 定义：
+throughput 的计数与时间分母：
+请求总数 / 成功 / 失败 / 超时 / 取消：
 
-Results:
-  success_rate: 100%
-  output_tokens_per_sec: 18420
-  total_tokens_per_sec: 32780
+结果：
+请求级分位数及样本数：
+request / input token / output token throughput：
+queue、batch、KV、prefix cache、preemption：
+原始 trace 位置：
 
-  ttft_ms: avg=420 p50=310 p90=870 p99=2100
-  tpot_ms: avg=42 p50=38 p90=61 p99=120
-  e2e_ms: avg=4300 p50=2800 p90=9200 p99=18000
+与 baseline 的差异：
+改善项：
+退化项：
+重复实验是否一致：
+下一步假设：
+~~~
 
-Internal:
-  prefix_cache_hit_rate: 62%
-  prefix_cache_hit_tokens_total: 1.8M
-  kv_eviction_total: 120
-  preemption_total: 3
-  allocation_failure_total: 0
-
-Conclusion:
-  Prefix cache significantly improves shared-prefix TTFT.
-  p99 E2E still high for long requests under qps=8.
-  Next experiment should reduce max_prefill_chunk_tokens to protect decode latency.
-```
-
-报告里一定要有 conclusion。
-
-没有结论的 benchmark 只是数字堆砌。
+报告中保留具体计数和测量窗口。写“TTFT p99 下降”时，要让读者知道样本量、数据集、客户端测量点、缓存状态和重复次数。
 
 ## 53.16 最容易犯的 benchmark 错误
 
-错误一：只测单请求。
-
-```text
-结果：看不到 continuous batching、排队、KV 压力和 scheduler trade-off。
-```
-
-错误二：只看平均延迟。
-
-```text
-结果：p99 问题被掩盖。
-```
-
-错误三：只看 tokens/s。
-
-```text
-结果：可能牺牲 TTFT 和 TPOT 换吞吐。
-```
-
-错误四：没有固定随机种子。
-
-```text
-结果：两次实验 workload 不一样，结论不可信。
-```
-
-错误五：没有记录配置和 commit。
-
-```text
-结果：数字无法复现。
-```
-
-错误六：只测理想共享 prefix。
-
-```text
-结果：prefix cache 看起来收益巨大，但真实混合流量下收益不稳定。
-```
-
-错误七：没有 warmup。
-
-```text
-结果：首次 kernel 初始化、内存分配、cache cold start 污染数据。
-```
-
-错误八：把 preemption 当成成功指标。
-
-```text
-结果：系统虽然没 OOM，但尾延迟可能已经不可接受。
-```
-
-错误九：没有区分输入 tokens/s 和输出 tokens/s。
-
-```text
-结果：长 prompt workload 下吞吐数字容易被误读。
-```
-
-错误十：没有失败请求统计。
-
-```text
-结果：只统计成功请求会让系统看起来比真实情况更好。
-```
+1. **只测单请求**：看不到并发调度、排队、KV 压力和竞争。
+2. **只看平均值**：慢请求和请求组之间的差异被藏起来。
+3. **只看 tokens/s**：用户延迟、失败率和服务目标可能变差。
+4. **把 input、output 和 total tokens/s 混为一谈**：不同工作负载的数字不再可比。
+5. **只看成功请求**：失败、超时或被拒绝的请求从报告里消失。
+6. **把不同工具的 TPOT/ITL 当成同一统计量**：采样粒度和多 token chunk 会改变定义。
+7. **没有控制缓存状态**：重复运行可能因 prefix cache 变热而显得更快。
+8. **没有 warmup 或测量窗口**：启动、编译或冷缓存污染正式结果。
+9. **认为随机种子保证系统完全确定**：它通常只固定请求生成过程，未必固定 GPU 和并行执行。
+10. **负载器未达到设定速率却用设定值当结果**：服务端实际收到的 offered load 低于配置。
+11. **同时改多个参数**：结果变化无法归因。
+12. **把高 GPU 利用率或低抢占数当成目标本身**：它们都不能独立证明用户体验或资源效率改善。
 
 ## 53.17 面试高频问题
 
-问题一：LLM serving benchmark 你会看哪些指标？
+**问：LLM serving benchmark 你会看哪些指标？**
 
-回答要点：用户侧看 TTFT、TPOT、E2E latency、request success rate、output tokens/s 和 total tokens/s，并且要看 p50/p90/p99。系统侧看 waiting/running queue、scheduled tokens、KV free/used/cached blocks、prefix cache hit tokens、evictions、preemptions 和 allocation failures。
+回答时先讲清客户端用户体验指标，再说明内部指标和测量口径。至少要提 TTFT、TPOT 或 ITL、E2E、成功/失败请求、request/s 和 input/output tokens/s；尾分位数也要与样本数和窗口一起报告。系统侧关联队列等待、调度 token、KV 容量、cache 命中、抢占和执行时间。
 
-问题二：为什么不能只看吞吐？
+**问：为什么不能只看吞吐？**
 
-回答要点：吞吐可以通过扩大 batch 或增加排队来提高，但这可能显著恶化 TTFT、TPOT 和 p99 E2E latency。交互式 serving 需要同时优化吞吐和延迟，尤其要保护首 token 和流式输出稳定性。
+吞吐上升可能伴随队列更长、首 token 更晚或输出停顿。要根据交互式或离线业务，联合比较延迟分布、完成率或 SLO goodput。
 
-问题三：open-loop 和 closed-loop benchmark 有什么区别？
+**问：open-loop 和 closed-loop 有什么区别？**
 
-回答要点：closed-loop 固定并发，请求完成后再发新请求，适合测固定并发下的稳定吞吐；open-loop 按固定到达率发请求，不管前面是否完成，更接近真实线上流量，能暴露排队积压和系统饱和点。
+Closed-loop 控制同时在途请求数，某请求完成后才补发；它适合看固定并发下的表现。Open-loop 按计划到达时间持续发请求，适合观察固定 offered rate 下的排队和饱和。两者回答的问题不同，压测时还要检查客户端是否能达到目标速率。
 
-问题四：如何验证 prefix cache 真的有效？
+**问：怎样证明 prefix cache 真的有用？**
 
-回答要点：要构造共享 prefix 和非共享 prefix 的混合 workload，观察 hit rate、hit tokens、reused blocks、TTFT 改善和 prefill tokens 减少。同时要看 cached blocks 是否挤压 active KV，eviction 和 preemption 是否增加。
+做 cold/warm 和共享/不共享前缀对照，记录命中 token、实际减少的 prefill 工作、TTFT、KV 占用、淘汰和抢占。命中率提高只是过程指标，不足以单独证明用户收益。
 
-问题五：preemption 变多说明系统更鲁棒了吗？
+**问：怎样证明参数优化有效？**
 
-回答要点：不一定。preemption 可以避免 OOM，是鲁棒性兜底机制，但频繁 preemption 通常说明 KV budget、并发参数、上下文长度或 prefix cache 占用有问题。评估时要看 repeated preemption、recompute tokens、尾延迟和成功率。
+固定模型、代码、硬件、workload、缓存状态和统计定义；保留失败请求，进行重复对照；比较目标延迟、吞吐、资源与副作用。若条件不同或样本不足，就报告观察结果和不确定性，不夸大因果。
 
 ## 53.18 标准回答模板
 
-如果面试官问“你会怎么做 LLM serving benchmark 和调优”，可以这样回答：
+面试官问“你会怎么做 LLM serving benchmark 和调优”时，可以按下面顺序回答：
 
-```text
-我会先把指标分成用户侧和系统侧。用户侧重点看 TTFT、TPOT、E2E latency、success rate、output tokens/s 和 total tokens/s，并且一定看 p50/p90/p99，而不是只看平均值。系统侧会记录 waiting/running queue、每轮 scheduled prefill/decode tokens、KV free/used/cached blocks、prefix cache hit tokens、eviction、preemption、allocation failure 等指标。
-
-workload 不能只测单请求。我会至少设计短请求 baseline、长 prompt、共享 prefix、长短混合和 KV 压力场景。短请求看基础开销和吞吐，长 prompt 看 prefill 和 chunked prefill，共享 prefix 看 cache 收益，长短混合看 scheduler 公平性，KV 压力场景故意打爆 block pool 来验证 eviction 和 preemption。
-
-压测模式上我会同时做 closed-loop 和 open-loop。closed-loop 用固定并发做快速回归，open-loop 用固定到达率观察排队、饱和点和 admission control。每次实验都记录模型、GPU、commit、配置、随机种子、workload 和原始 trace，保证可复现。
-
-调优时不会只追求 tokens/s。比如增大 max_num_batched_tokens 可能提高吞吐，但也可能恶化 TTFT 和 TPOT；启用 prefix cache 可能降低共享 prompt 的 TTFT，但也可能占用 KV blocks 导致 eviction 或 preemption。最终要根据业务场景选择配置：交互式聊天更重视 TTFT 和 TPOT，离线批处理可以更偏向吞吐。
-```
+> 我会先确认这次 benchmark 测的是 kernel、engine 还是在线接口，因为它们包含的开销不一样。然后固定模型和代码版本、硬件、tokenizer、请求分布、到达模式、缓存状态及测量窗口。用户侧我会看 TTFT、TPOT 或 ITL、E2E、成功与失败数、request/s 及 input/output tokens/s，并核对具体工具的统计定义；系统侧关联队列、每轮调度、KV 占用、prefix cache 和 preemption。workload 至少覆盖短请求、长 prompt、共享 prefix、长短混合和 KV 压力，再用 open-loop 与 fixed-concurrency 场景回答不同问题。最后从 trace 定位瓶颈，每轮优先改变一个因素，重复对照并记录收益和代价。如果请求量不足以支撑尾分位数，我会明确说明结论边界。
 
 ## 53.19 小练习
 
-1. 给 mini engine 增加 TTFT、TPOT、E2E latency 统计。
-2. 实现一个内存版 `Metrics` collector。
-3. 给 scheduler 增加 waiting/running queue size 指标。
-4. 给 BlockManager 增加 free/used/cached blocks 指标。
-5. 给 prefix cache 增加 hit tokens 和 reused blocks 指标。
-6. 给 preemption 增加 repeated preemption 指标。
-7. 实现请求级 `RequestTrace`。
-8. 实现 engine step 级 JSONL trace。
-9. 写一个 short request closed-loop benchmark。
-10. 写一个 open-loop QPS benchmark。
-11. 构造共享 prefix workload，验证 TTFT 是否下降。
-12. 构造长短混合 workload，观察短请求 p99 TTFT。
-13. 构造 KV block pool 打爆 workload，验证 preemption 是否触发。
-14. 写一个参数扫描脚本，对比不同 `max_num_batched_tokens`。
-15. 写一个 benchmark report markdown 模板。
+1. **口径对齐**：找两种 serving benchmark 工具的 TTFT、TPOT、ITL 和 throughput 定义。写出计时起止点、按请求还是按 chunk 采样、吞吐分母及失败请求处理。
+2. **补齐 trace**：为一个请求记录计划到达、实际发送、服务端接收、首次调度、首 token、完成、取消或失败时间。说明如何从 trace 分别计算客户端等待、TTFT 和 E2E。
+3. **设计负载**：分别设计一个 closed-loop 固定并发场景和 open-loop 固定速率场景。说明它们各自要回答的问题，以及怎样检查负载生成器没有成为瓶颈。
+4. **比较 cache**：写出 cold-cache 与 warm-cache 的可复现实验步骤；解释如何避免上一轮缓存污染下一轮。
+5. **排查调参**：假设 output tokens/s 上升、TTFT p99 变差且 preemption 增加。列出需要关联的请求与 step 指标，再提出一个可证伪的下一轮实验。
+6. **写报告**：用 53.15 的模板记录一次自己运行的 benchmark。若没有 GPU 或 serving engine，可用手造 trace 练习统计口径，但要把模拟结果标成模拟，不能冒充实测。
 
 ## 53.20 本章总结
 
-serving engine 的优化必须靠 benchmark 闭环。
+可靠的 benchmark 先定义问题，再固定工作负载和测量边界。它不只记录一个平均延迟或吞吐数字，还要保留请求失败、尾部分布、缓存状态、队列变化和关键 engine step。
 
-只看单请求、平均延迟或 tokens/s 都不够。
+调参闭环可以简化成六步：
 
-一个可靠的 benchmark 框架至少要包含用户侧指标、系统侧指标、请求级 trace、engine step trace、可重复 workload、参数扫描和实验报告。
+1. 明确业务目标和可测假设。
+2. 固定模型、代码、硬件、workload 和缓存状态。
+3. 选择适合问题的到达模式并核实实际负载。
+4. 记录用户侧指标、内部指标和请求/step trace。
+5. 对照 baseline，检查重复结果和失败请求。
+6. 说明收益、代价与结论边界，再决定下一轮。
 
-TTFT 反映首 token 体验。
+做到这些，你不只是能报“吞吐提高了多少”，还可以解释为什么改动有效、影响了哪些请求，以及它是否适合目标业务。
 
-TPOT 反映流式输出稳定性。
+## 研究证据记录
 
-E2E latency 反映请求总完成时间。
-
-throughput 反映系统处理能力。
-
-它们必须一起看。
-
-workload 也必须覆盖短请求、长 prompt、共享 prefix、长短混合和 KV 压力场景。
-
-否则很容易优化了一个理想场景，却伤害真实线上流量。
-
-从工程习惯上，每次改 scheduler、KV cache、prefix cache、preemption 或调参，都应该跑 benchmark，记录配置和 trace，再用数据判断 trade-off。
-
-下一章可以继续讨论：当 benchmark 发现 CPU 调度、tokenization、输出处理或网络成为瓶颈时，如何把 mini engine 从同步 loop 升级成异步 serving 架构。
+- 本章资料版本、指标口径、证据边界和未验证事项见[研究记录](../../research/book24-serving-benchmark-evidence-2026-12-09.md)。

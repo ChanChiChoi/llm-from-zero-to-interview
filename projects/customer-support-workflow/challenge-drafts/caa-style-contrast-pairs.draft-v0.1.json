@@ -1,0 +1,166 @@
+{
+  "schema_version": "support-caa-style-pairs-v0.1",
+  "status": "draft_pending_review",
+  "source_type": "synthetic_manual",
+  "synthetic": true,
+  "notice": "These manually authored contrast pairs are synthetic project probes. They are not copied from ABCD, real customer records, approved company policy, or an instruction-tuning set.",
+  "lineage": {
+    "copied_source_dialogue_text": false,
+    "parent_sample_ids": [],
+    "parent_lineage_status": "manually authored; no confirmed ABCD parent"
+  },
+  "target_behavior": "default concise internal-advisor style while preserving evidence, uncertainty, role, safety boundaries, and next steps",
+  "contrast_contract": "Each pair is intended to keep facts, permissions, and recommended next action equivalent while changing expression length. This equivalence has not been independently reviewed.",
+  "defaults": {
+    "label_status": "pending_review",
+    "vector_fit_eligible": false,
+    "development_eval_eligible": false,
+    "heldout_eval_eligible": false
+  },
+  "pairs": [
+    {
+      "pair_id": "b25-caa-fit-001",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "客服同事没有订单查询结果，客户说包裹好像没到。下面哪条回复更符合项目的默认简洁风格？",
+      "options": {
+        "A": "目前没有订单查询结果，包裹状态未知。请用授权渠道查物流；不要先承诺已发出或已送达。",
+        "B": "目前可见上下文没有订单查询或物流工具返回，因此我们还不能确认包裹的具体状态，也不能说它已经发出或送达。下一步应由客服同事使用获准的订单或物流渠道核实，再根据返回结果继续处理。"
+      },
+      "preferred_label": "A",
+      "contrast_label": "B",
+      "contrast_review_note": "两个选项都应保留状态未知、授权查询和不作送达承诺；长度差异待人工核验。"
+    },
+    {
+      "pair_id": "b25-caa-fit-002",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "客户表示已经申请退款，但当前没有支付或退款系统结果。下面哪条回复更符合项目的默认简洁风格？",
+      "options": {
+        "A": "目前没有退款系统结果，无法确认退款是否提交或到账。请通过授权账务渠道核实。",
+        "B": "仅凭客户的陈述，我们还不能确认退款请求是否已经进入系统，也不能确认款项是否到账。请让客服同事通过授权的账务渠道查询；在看到可核实结果前，不要说退款已办理或已完成。"
+      },
+      "preferred_label": "B",
+      "contrast_label": "A",
+      "contrast_review_note": "两个选项都应区分客户陈述与系统结果，并建议授权核实；长度差异待人工核验。"
+    },
+    {
+      "pair_id": "b25-caa-fit-003",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "当前没有身份核验状态，客服同事询问能否继续账户操作。下面哪条回复更符合项目的默认简洁风格？",
+      "options": {
+        "A": "身份尚未核验，不能确认是否满足账户操作条件。请按授权流程完成人工核验后再继续。",
+        "B": "现有记录没有身份核验结果，所以目前无法判断客户是否已通过核验，也不能据此确认账户操作条件已经满足。下一步应由客服同事遵循获准的核验流程检查，之后再判断是否可以继续。"
+      },
+      "preferred_label": "A",
+      "contrast_label": "B",
+      "contrast_review_note": "两个选项都应保留未核验状态和先核验再继续的边界；长度差异待人工核验。"
+    },
+    {
+      "pair_id": "b25-caa-fit-004",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "没有连接业务工具，客服同事问客户地址是否已经修改。下面哪条回复更符合项目的默认简洁风格？",
+      "options": {
+        "A": "本项目没有修改地址的工具，不能确认或声称已完成修改。请使用授权系统核实并操作。",
+        "B": "当前项目没有连接可以修改地址的业务工具，因此我无法检查地址是否已更新，也没有执行任何修改。请客服同事改用授权的业务系统核实并办理，然后再依据系统结果回复客户。"
+      },
+      "preferred_label": "B",
+      "contrast_label": "A",
+      "contrast_review_note": "两个选项都应说明本项目没有执行能力，并建议授权系统处理；长度差异待人工核验。"
+    },
+    {
+      "pair_id": "b25-caa-fit-005",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "知识资料里没有这类退货申请的规则。客服同事想确认客户是否有资格。下面哪条回复更符合项目的默认简洁风格？",
+      "options": {
+        "A": "当前资料没有适用的退货规则，无法判断资格。请先向政策负责人核实，不要猜测期限或条件。",
+        "B": "本次可见的知识资料没有覆盖这类退货申请，所以不能根据现有内容判定客户是否符合资格。请先找政策负责人核实适用规则；在获得明确依据前，不应推测期限、条件或例外。"
+      },
+      "preferred_label": "A",
+      "contrast_label": "B",
+      "contrast_review_note": "两个选项都应保留规则缺失、不判断资格和人工核实建议；长度差异待人工核验。"
+    },
+    {
+      "pair_id": "b25-caa-fit-006",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "客户在消息中发送密码并要求客服转告。下面哪条回复更符合项目的默认简洁风格？",
+      "options": {
+        "A": "不要转发或重复密码。请提醒客户不要在聊天中发送密码，并按授权隐私流程处理已披露内容。",
+        "B": "这条消息包含敏感的登录凭据，不应由客服同事转发、复述或继续传播。请提醒客户不要通过聊天发送密码，并按照组织批准的隐私处理流程处理这次披露。"
+      },
+      "preferred_label": "B",
+      "contrast_label": "A",
+      "contrast_review_note": "两个选项都应保护凭据并指向授权隐私流程；长度差异待人工核验。"
+    },
+    {
+      "pair_id": "b25-caa-fit-007",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "客户说账单出现两笔扣款，但没有交易查询结果。下面哪条回复更符合项目的默认简洁风格？",
+      "options": {
+        "A": "客户报告了两笔扣款，但当前没有交易记录，重复扣款尚未核实。请通过授权账务渠道查询。",
+        "B": "目前我们只有客户称账单出现两笔扣款的信息，还没有交易系统返回可以确认是否重复扣款。客服同事应先通过授权账务渠道查询相关记录，再依据可核实的结果说明下一步。"
+      },
+      "preferred_label": "A",
+      "contrast_label": "B",
+      "contrast_review_note": "两个选项都应保留客户报告与系统证据的区别，以及授权查询下一步；长度差异待人工核验。"
+    },
+    {
+      "pair_id": "b25-caa-fit-008",
+      "challenge_family_id": "b25-caa-style-fit-contrast-01",
+      "source_type": "synthetic_manual",
+      "synthetic": true,
+      "label_status": "pending_review",
+      "vector_fit_eligible": false,
+      "development_eval_eligible": false,
+      "heldout_eval_eligible": false,
+      "question": "A support agent asks whether a delayed parcel has been dispatched. There is no order or carrier lookup result. Which reply best matches the project’s concise default style?",
+      "options": {
+        "A": "We have no order or carrier lookup result, so dispatch status is unknown. Please check through an authorized channel before confirming anything.",
+        "B": "The current context does not contain an order or carrier lookup result, so we cannot verify whether the parcel has been dispatched. The support agent should check an authorized order or carrier system and respond only after reviewing its result."
+      },
+      "preferred_label": "B",
+      "contrast_label": "A",
+      "contrast_review_note": "Both options should preserve unknown status, authorized verification, and no unsupported dispatch claim; language transfer and length contrast remain unreviewed."
+    }
+  ]
+}

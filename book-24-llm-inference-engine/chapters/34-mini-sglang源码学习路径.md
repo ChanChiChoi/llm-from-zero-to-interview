@@ -1,703 +1,364 @@
 # 第 34 章 mini-sglang 源码学习路径
 
-上一章对比了 SGLang 和 vLLM 的架构：vLLM 更强调通用高并发 serving，SGLang 更强调复杂 LLM programs 的表达和高效执行。
-
-本章把 SGLang 这部分收束到源码学习路径。
-
-这里说的 `mini-sglang` 指的是 SGLang 官方教学项目，目标不是覆盖完整生产系统，而是用更小、更可读的代码帮助你理解 SGLang 的核心设计。它适合在读真实 SGLang 源码之前作为过渡。
-
-项目链接：
-
-```text
-https://github.com/sgl-project/mini-sglang
-```
-
-一句话概括：
-
-> 读 mini-sglang 不要从文件名开始，而要带着 runtime 主链路去读：入口 API、请求状态、scheduler、KV cache、RadixAttention、model runner、sampler、structured output 和 streaming，每读一个模块都问它在请求生命周期中解决什么问题。
-
 ## 34.0 本讲范围与资料
 
-本章参考三类资料：
+本章带你沿着一条真实请求读 mini-SGLang：从客户端发出一条聊天请求，跟到 API、分词、调度、GPU 计算、KV cache，再一路跟到文本流回客户端。读完后，你应能解释每个环节接收什么、交给谁、改变了什么状态，以及出错时先检查哪里。
 
-1. `sgl-project/mini-sglang` 官方仓库和 README。README 将 mini-sglang 定位为约 5000 行 Python 的紧凑 SGLang 实现，并列出 Radix Cache、Chunked Prefill、Overlap Scheduling、Tensor Parallelism、FlashAttention / FlashInfer backend 等核心学习点。
-2. mini-sglang 仓库中的 system architecture / structure 文档。它把教学实现拆成 API server、request / tokenizer、scheduler、engine、KV cache、Radix cache、attention backend、message / protocol 等模块，适合映射到本书前面讲过的 runtime 生命周期。
-3. SGLang 论文和官方文档，以及本书第 26 到 33 章对 SGLang runtime、RadixAttention、scheduler、structured output、speculative decoding、agent serving 和 vLLM 对比的内部口径。
+本章所说的 mini-SGLang，是 sgl-project 公开仓库中的教学型实现。项目 README 自述代码约五千行 Python；这个数字会随分支变化，不能当作固定规模承诺。它不是纯 CPU 玩具：当前文档描述了多进程、CUDA 内核和多卡张量并行。当前架构图和模块说明见[官方结构文档](https://github.com/sgl-project/mini-sglang/blob/main/docs/structures.md)，功能与启动约束见[官方功能文档](https://github.com/sgl-project/mini-sglang/blob/main/docs/features.md)及[仓库 README](https://github.com/sgl-project/mini-sglang)。这些链接指向 main 分支，具体代码可能变化。本章的源码观察以 2026-12-09 可见的公开内容为准；实际阅读时，先记下自己检出的 commit，再对照当前文件。
 
-本章的边界也要说清：
-
-4. 本章是源码学习方法，不是完整源码逐行讲解；文件名、类名和实现细节可能随 mini-sglang 版本变化。
-5. 本章不把 mini-sglang 当生产级 SGLang。教学实现的价值是帮助建立 runtime 骨架，真实 SGLang 还包含更多模型、硬件后端、分布式、grammar backend、tool parser、speculative decoding 和生产监控细节。
-6. 读源码的验收标准不是“看过多少文件”，而是能把模块输入输出、状态变化、KV 生命周期、scheduler 输出和实验观察映射到 TTFT、TPOT、prefix hit、KV pressure、grammar mask 和 streaming 指标。
+本章的重点是建立可复用的源码阅读方法，不要求读者逐行看完仓库，也不要求为了读懂本章先搭建 GPU 环境。运行请求是有条件的实践步骤：当前 README 写明项目主要支持 Linux 和 NVIDIA CUDA 环境；机器不符合条件时，可以先按官方架构文档与源码走读，不能把安装失败误当成对运行机制的理解。
 
 ## 34.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能做到四件事：
 
-1. 为什么要先读 mini-sglang，而不是直接啃完整 SGLang。
-2. 阅读 mini-sglang 前应该具备哪些概念地图。
-3. 如何按请求生命周期读源码。
-4. 如何把代码模块映射到 SGLang Runtime 总览。
-5. 如何重点观察 RadixAttention、scheduler、structured output。
-6. 如何做源码笔记和调试实验。
-7. 面试中如何用 mini-sglang 证明你理解推理框架。
+1. 画出一条请求经过的进程和数据路径，并说清 ZMQ 与 NCCL 各自承担什么工作。
+2. 沿着请求对象和调度过程，解释一个请求怎样从排队走到 prefill、decode、结束或取消。
+3. 用共享前缀的请求解释 Radix Cache 如何复用 KV，并说明命中不等于整条请求都不用计算。
+4. 把源码观察变成工程判断：如何选阅读入口、如何确认功能是否存在、如何验证缓存或调度行为，以及哪些结论只能限定在当前版本。
+
+面试时，目标不是背住某个类名，而是能从请求和资源的变化讲清楚 serving engine 的设计。
 
 ## 34.2 为什么需要教学项目
 
-真实 SGLang 是生产级项目。
+第一次打开完整推理框架时，读者常会同时遇到模型实现、GPU kernel、并行通信、请求协议、调度策略和一堆配置。此时沿文件列表从头读，读到的细节很多，却不知道一个线上请求实际经过了哪里。
 
-它会包含大量工程细节：
+mini-SGLang 的价值是给你一个相对紧凑的观察对象。它保留了真实 serving 会遇到的边界：前端与引擎分开、分词与生成分开、请求需要调度、KV 有容量限制，多卡执行也要在 rank 之间协作。你可以先沿这条主线理解组件职责，再挑一个机制深入。
 
-1. 多模型支持。
-2. 多硬件后端。
-3. 多 GPU 并行。
-4. CUDA graph。
-5. attention backend。
-6. grammar backend。
-7. speculative decoding。
-8. tool parser。
-9. metrics 和 tracing。
-10. 分布式部署。
-
-这些都重要，但初学源码时很容易迷路。
-
-教学项目的价值是把主线缩小：
-
-```text
-先看清请求如何跑通，再看生产系统如何扩展。
-```
-
-mini-sglang 的学习目标不是“记住所有类名”，而是建立一套源码阅读坐标系。
+“代码较少”并不意味着“机制简单”。当前公开架构仍包含 API server、tokenizer worker、detokenizer worker 和 scheduler worker；模型执行还会用到 attention backend、KV 管理和 CUDA 相关能力。对初学者更有用的目标是先看懂请求如何经过这些边界，而不是把项目简单归类为完整框架的缩小版。
 
 ## 34.3 阅读前的概念地图
 
-读 mini-sglang 前，建议先把前面几章的概念串起来。
+先记住贯穿本章的对象：一条聊天请求。为了具体说明，假设客户端发来“按公司的退款规则，帮我查订单并判断是否能退款”。这只是教学输入，不代表项目自带订单系统或退款工具。引擎负责接收模型请求并生成文本；它不会因为问题里提到了“查订单”就自动获得访问企业订单库的权限。
 
-核心链路：
+一条请求大致经过下面的路径：
 
-```text
-request
-  -> tokenize
-  -> scheduler
-  -> prefix cache / RadixAttention
-  -> KV cache allocation
-  -> prefill
-  -> decode loop
-  -> sampling
-  -> output / streaming
-```
+~~~mermaid
+flowchart LR
+    A["客户端发送聊天请求"] --> B["API Server 接收并整理请求"]
+    B --> C["Tokenizer Worker 转成 token ID"]
+    C --> D["Scheduler Rank 0 接收请求"]
+    D --> E["各 TP Rank 的 Scheduler 与 Engine 执行"]
+    E --> F["Rank 0 将输出 token 交给 Detokenizer"]
+    F --> G["API Server 持续返回文本片段"]
+    G --> H["客户端接收流式响应"]
+~~~
 
-核心状态：
+这里要先分清两种通信。API、分词、调度等进程之间交换控制消息，官方架构文档描述其使用 ZMQ；多 GPU 执行时，GPU 之间需要同步或交换张量，文档描述其使用 NCCL。看到“分布式”不要把两类通信混成一种：前者主要在进程间传递请求和调度信息，后者服务于 GPU 上的并行计算。
 
-```text
-WAITING
-  -> PREFILLING
-  -> DECODING
-  -> FINISHED / ABORTED
-```
+请求到达 engine 后，还会经历模型计算循环。输入 prompt 的 token 先经过 prefill，模型为已有上下文建立所需状态并得到后续生成依据；随后 decode 逐步生成新 token。Scheduler 决定一轮让哪些请求参与计算，Engine 执行模型，输出再回到请求状态中。请求结束或取消时，系统还要处理队列、KV 位置和缓存引用。
 
-核心资源：
-
-```text
-GPU compute
-KV cache memory
-token budget
-sequence budget
-prefix cache entries
-grammar state
-```
-
-核心优化：
-
-```text
-continuous batching
-RadixAttention
-structured generation
-speculative decoding
-```
-
-读源码时，每看到一个函数，就把它放回这几张图里。
+你也需要区分三个常被混为一谈的对象：客户端提交的整段 messages、服务端正在执行的一条 request，以及模型每层保存的 KV cache。聊天历史是输入内容；request 是一次推理任务及其运行状态；KV 是加速本次或后续计算的模型中间状态。三者会互相影响，但不是同一份“会话状态”。
 
 ## 34.4 不建议的阅读方式
 
-不建议这样读：
+不要只按目录从第一个 Python 文件一路读下去。文件阅读顺序不一定等于请求执行顺序；模型和 kernel 里的细节也可能让你暂时离开当前要追的请求。
 
-```text
-打开 repo -> 从第一个文件开始 -> 每个类都看 -> 试图一次看懂全部
-```
+也不要看到一段代码就只记类名。类名告诉你作者怎么命名，未必能说明数据从哪里来、下一步流向哪里。读到函数时，顺手记录它的输入、输出、状态变化和调用它的上游，才能把局部代码放回系统里。
 
-这样很容易陷入：
+第三个常见误区是把旧版经验当作当前事实。比如一份笔记里的状态名、文件路径、启动参数，可能已经改过。遇到这种情况，先看当前分支的结构文档和入口，再用搜索定位对应职责；如果名字变了，继续追职责，不要硬套旧调用链。
 
-1. 文件名很多，不知道主线。
-2. 配置细节太多，忘了请求生命周期。
-3. 看到 scheduler 不知道它的输入输出。
-4. 看到 cache 不知道它和 model runner 的关系。
-5. 看到 frontend 语法不清楚 runtime 如何执行。
-
-更好的方式是：
-
-```text
-先跑通最小例子
-  -> 找入口
-  -> 跟一个请求
-  -> 画状态机
-  -> 画模块关系
-  -> 再读每个优化点
-```
+最后，不要把 API 能接收某个字段，直接理解为引擎已经实现了相应功能。结构化输出、工具调用、流式取消都要检查从入口到执行与清理的完整路径。
 
 ## 34.5 推荐阅读顺序
 
-建议按 8 步读。
+建议按“先看全程，再追一个关键决策”的顺序阅读：
 
-第一步：启动和最小请求。
+1. 记下仓库地址、commit、运行平台和 README 的启动条件。
+2. 先读官方结构文档，画出 API、tokenizer、scheduler、engine、detokenizer 之间的边界。
+3. 选一个最小请求，从 API 入口跟到 tokenizer，再跟到 rank 0 scheduler。
+4. 继续追请求对象、调度决策、prefill/decode 和 KV 生命周期。
+5. 选两个共享前缀的请求，跟进 Radix Cache 的匹配、保护、插入与回收。
+6. 回到 Engine，看模型、attention backend 和 sampler 如何执行调度结果。
+7. 最后读输出、streaming、取消与清理。
+8. 对结构化输出和工具调用，先确认当前分支是否真的支持，再决定要不要追它们。
 
-第二步：API 或 Engine 入口。
-
-第三步：请求对象和状态机。
-
-第四步：scheduler 主循环。
-
-第五步：KV cache 和 memory pool。
-
-第六步：RadixAttention / prefix sharing。
-
-第七步：model runner、prefill、decode、sampler。
-
-第八步：structured output、tool use、streaming 等扩展。
-
-每一步都要回答三个问题：
-
-1. 这个模块输入是什么？
-2. 输出是什么？
-3. 它改变了哪些状态或资源？
+如果你手头有符合要求的 GPU 环境，可以先运行最小请求；如果暂时没有，也可以先沿官方架构文档、源码和单元测试建立阅读路线。硬件实验用于验证运行行为，源码追踪用于解释机制，两者的证据不能互相冒充。
 
 ## 34.6 第一步：跑通最小请求
 
-如果你拿到 mini-sglang 源码，第一步不是读代码，而是跑通最小请求。
+在运行之前，先检查 README 中的系统和依赖条件。当前 README 的示例使用 Linux、NVIDIA GPU 和 CUDA 相关依赖，并提供了一个小模型的启动命令。示例可能随项目更新而变化，运行时应以你检出的 README 和命令行帮助为准。
 
-目标是看到：
+以当前 README 的单卡示例为例：
 
-```text
-prompt -> output text
-```
+~~~bash
+python -m minisgl --model "Qwen/Qwen3-0.6B" --port 1919
+~~~
 
-你要记录：
+服务起来后，向其 OpenAI-compatible chat endpoint 发一个只有一条 user message 的请求。下面的请求使用上面显式指定的端口和模型；如果当前版本的参数或 endpoint 有变化，以检出的 README 和命令行帮助为准。
 
-1. 启动命令。
-2. 模型路径。
-3. 请求格式。
-4. 输出格式。
-5. 是否支持 streaming。
-6. 日志里出现了哪些模块名。
+~~~bash
+curl http://127.0.0.1:1919/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"Qwen/Qwen3-0.6B","messages":[{"role":"user","content":"请用一句话解释 KV cache"}]}'
+~~~
 
-如果项目提供 HTTP server，就发一个最小 `/generate` 或 chat 请求。
+你要确认的是：请求是否到达、响应内容从哪里读、是否返回了流式片段、日志里出现了哪些进程或模块。不要在第一轮就拿性能数字或复杂 prompt 判断系统好坏。
 
-如果项目提供 offline engine，就直接在 Python 里调用 generate。
+如果服务没启动，先把错误归到环境、权重加载、CUDA 内核编译、模型支持或 API 请求格式等类别。比如 README 当前说明 Windows 与 macOS 不是直接支持平台；在不匹配的环境下反复改源码通常不是有效排障。记下错误和环境后，仍可继续阅读源码，不必把“本机未跑起来”写成“机制已经验证”。
 
-这一阶段不要优化性能，也不要改代码。
-
-目标只是确定主链路可运行。
+跑通之后只改一个变量：例如把同一条请求改成流式响应，或重复提交相同 prompt。每次只改变一个条件，才容易把观察到的结果归因到对应机制。
 
 ## 34.7 第二步：找到入口层
 
-入口层通常负责：
+入口层要回答的第一个问题是：客户端发来的内容，在哪里变成引擎内部可以调度的请求？
 
-1. 接收请求。
-2. 解析 prompt 或 messages。
-3. 解析 sampling params。
-4. 调 tokenizer。
-5. 构造内部 request。
-6. 把请求交给 runtime。
+官方结构文档把 API server、tokenizer worker 和 scheduler 分成不同组件。按这个边界找代码，比死记文件名更稳妥：
 
-你要找的问题：
-
-```text
-外部 JSON 请求在哪里变成内部 Request 对象？
-```
-
-建议做一张表：
-
-| 外部字段 | 内部字段 | 作用 |
+| 阶段 | 先追什么 | 要回答的问题 |
 | --- | --- | --- |
-| prompt / text | input_ids | 模型输入 token |
-| max_new_tokens | output budget | 生成上限 |
-| temperature | sampling params | 控制采样 |
-| stream | output mode | 是否流式返回 |
-| json_schema | grammar constraint | 结构化输出 |
+| API Server | endpoint 和请求解析 | HTTP 字段在哪一步被校验、整理？ |
+| Tokenizer Worker | chat messages 到 token ID | 模板、分词和采样参数分别在哪处理？ |
+| 消息边界 | API 与 worker 间的消息类型 | request ID、prompt 和生成设置如何传递？ |
+| Scheduler Rank 0 | tokenized request 的接收处 | 谁把它放进等待队列，谁负责对外回传？ |
 
-入口层看懂后，后面的 scheduler 才有上下文。
+别把 chat messages 直接等同于 token ID。消息角色和内容可能先按模型的 chat template 转成模型输入文本，再由 tokenizer 转为 token ID；同一个用户句子也可能因模板不同而得到不同 token 序列。读代码时应核对当前实现把模板放在哪一步处理，而不是假定所有项目都在 API 层完成。
+
+可以做一张小映射表：外部的 messages 对应模型输入；采样参数进入 request 的生成设置；stream 标志影响输出通道；最大生成长度影响请求预算。若某字段在当前分支没有对应的内部处理，就记录为尚未确认或不支持，不要自行补出一条想象中的调用链。
 
 ## 34.8 第三步：请求对象和状态机
 
-接下来找 Request 类或类似结构。
+找到 request 结构后，先看哪些信息必须跟着请求走。通常需要区分输入 token、已生成 token、生成参数、已处理到哪里、是否结束，以及该请求占用了哪些 KV 位置。当前官方结构文档提到核心对象包括 Req、Batch、Context 和 SamplingParams；具体字段应以你正在看的 commit 为准。
 
-重点字段通常包括：
+你可以先用下面这张概念状态表读代码。它描述的是工程过程，不保证与实现里的枚举名完全相同：
 
-1. request id。
-2. input ids。
-3. output ids。
-4. sampling params。
-5. status。
-6. arrival time。
-7. prompt length。
-8. num computed tokens。
-9. KV cache references。
-10. prefix cache hit info。
-11. finish reason。
+| 阶段 | 请求此时在做什么 | 读代码时要找什么 |
+| --- | --- | --- |
+| 接收与排队 | 参数已整理，等待被调度 | 队列由谁维护，容量或拒绝条件是什么 |
+| Prefill | 模型处理输入 token | 长输入是否分块，已处理位置怎样记录 |
+| Decode | 模型逐步生成新 token | 每步读写哪些 KV，何时产出 token |
+| 结束或取消 | 不再继续生成 | 谁判定停止，KV 和队列资源怎样清理 |
 
-你要画出状态变化：
+阅读时跟一条具体请求：输入长度是多少，prefill 处理了多少，下一轮还剩什么，输出 token 怎样追加，在哪个条件下完成。不要只抄状态图，还要从代码确认每一步由谁触发。
 
-```text
-WAITING -> PREFILLING -> DECODING -> FINISHED
-```
-
-并回答：
-
-1. 请求什么时候进入 waiting？
-2. 什么时候算完成 prefill？
-3. 什么时候进入 decode？
-4. stop 条件在哪里判断？
-5. 资源在哪里释放？
-
-如果只看模型 forward，不看 request state，就读不懂 serving engine。
+再把 request 和聊天历史分开看。一次 API 请求通常携带此次推理所需的 messages；聊天客户端是否把此前轮次重新发给服务端，要看应用协议。不要因为示例 shell 能保留聊天历史，就推断所有 HTTP 请求都有服务端 session。
 
 ## 34.9 第四步：scheduler 主循环
 
-Scheduler 是最重要的模块之一。
+Scheduler 的工作不是“调用模型”这么简单。它要在等待中的请求、正在生成的请求、可用 KV 空间和本轮计算预算之间做选择，然后把可执行的工作交给 Engine。
 
-你要找到类似下面的主循环：
+读代码时可以按下面的问题逐个跟：
 
-```python
-while True:
-    add_new_requests()
-    schedule = scheduler.schedule()
-    outputs = model_runner.forward(schedule)
-    update_states(outputs)
-```
+- 新请求进入哪个队列？队列满或资源不足时会发生什么？
+- 一轮是否混合处理 prefill 和 decode？长 prompt 是否可以切成多个 chunk？
+- Scheduler 怎样确认 KV 空间足够？空间不足时是等待、驱逐缓存还是走其他处理路径？
+- 调度结果怎样告诉 Engine 本轮要处理的请求、token 和位置？
+- 一轮执行后，输出如何回写请求，何时再次调度？
 
-重点看 scheduler 的输入：
+当前 mini-SGLang 文档列有 chunked prefill 和 overlap scheduling。前者让长 prompt 分段参与处理；后者试图让 CPU 侧调度工作与 GPU 计算更好地重叠。它们的实际收益取决于负载和实现条件，读者应从本地版本确认开关、执行位置和测量方式，不要把功能名称当成性能证明。
 
-1. waiting queue。
-2. running requests。
-3. token budget。
-4. sequence budget。
-5. KV cache 状态。
-6. prefix cache 命中。
-
-重点看 scheduler 的输出：
-
-1. scheduled prefill requests。
-2. scheduled decode requests。
-3. 每个请求本轮处理 token 数。
-4. KV allocation plan。
-5. attention metadata。
-
-读 scheduler 时不要只问“它用了什么算法”，要问：
-
-```text
-它如何在 TTFT、TPOT、吞吐和显存之间取舍？
-```
+对工程师来说，Scheduler 最有价值的观察点是它如何取舍。更积极地接入请求可能提高设备利用率，也可能增加排队和单请求等待；更大的 prefill 工作批次可能提高吞吐，也可能拉长 decode 请求等待下一步的时间。源码能指出决策点，效果则需要在固定模型、硬件、请求长度和并发下测量。
 
 ## 34.10 第五步：KV cache 和 memory pool
 
-KV cache 是 runtime 的核心资源。
+模型生成时要反复利用前文的 Key/Value 中间结果。若每生成一个 token 都重新计算整段历史，开销会很大。因此 engine 会把这些中间结果放入 KV cache，decode 时读取旧位置并写入新位置。
 
-你要找：
+阅读时把两个层次分开：
 
-1. KV cache 初始化在哪里。
-2. 每个 token 的 KV 写到哪里。
-3. request 如何记录自己的 KV 位置。
-4. decode 如何读取历史 KV。
-5. 请求结束后如何释放。
-6. prefix cache 是否会保留部分 KV。
-7. ref count 或 pin 机制在哪里。
+- **KV 池**负责保存真实的 K/V 张量，受 GPU 显存容量限制。
+- **Cache manager**负责维护请求 token 与 KV 位置之间的映射，以及哪些前缀可以复用、哪些位置可分配或回收。
 
-可以画一张映射图：
+很多实现会把相邻若干 token 的 KV 位置作为一页来分配。page_size 表示一页包含多少个 token 位置；page table 再把请求看到的逻辑位置映射到 GPU 上实际存放的位置。mini-SGLang 当前文档和代码都暴露了 page size 这一层，所以读 prefix cache 时要留意匹配与插入是否按页对齐。
 
-```text
-request token positions
-  -> logical positions
-  -> KV slots / pages
-  -> actual K/V tensors
-```
+一个请求的大致资源路径是：申请可用位置，prefill 时写入上下文对应的 KV，decode 时继续追加新 token 的 KV；请求结束后，释放本请求独占的位置，并根据缓存策略处理可复用的前缀。缓存中的条目可能被其他请求引用。正在使用的缓存段需要受到保护，不能在请求尚未读完时被回收。因此“请求结束”不一定意味着所有对应数据都能立即覆盖。
 
-如果 mini-sglang 为了教学简化了 paged layout，也没关系。
-
-你要理解的是生命周期：
-
-```text
-allocate -> write -> read -> append -> release / cache
-```
+读实现时重点跟一组对应关系：请求的 token 位置、page table 或 slot 映射、GPU 张量中的实际位置、prefix cache 的引用或锁。遇到 OOM、KV 不足或请求取消，沿这条对应关系检查谁仍持有位置，比只搜一个 free 函数更容易发现资源没有释放的原因。
 
 ## 34.11 第六步：RadixAttention
 
-RadixAttention 是 mini-sglang 最值得重点看的部分之一。
+本章沿用章节标题中的 RadixAttention 说法，但阅读 mini-SGLang 时要注意官方文档更常称其为 Radix Cache 或 RadixCacheManager。理解重点是“利用相同 token 前缀复用 KV”，而不是把 radix tree 当作 GPU attention kernel。树负责组织和查找前缀，attention backend 仍负责模型注意力计算。
 
-你要找这些操作：
+用两个支持请求来追踪。它们都带有相同的系统说明“你是退款客服，请按公司规则回答”，后面分别问订单 A 和订单 B。分词后，共同的 token 前缀可以作为匹配候选；若缓存中还保留着对应 KV，第二个请求可能直接复用这段已计算状态，再计算各自不同的后缀。第三个请求如果在“退款客服”之后走向另一个分支，树会把共同部分与不同后缀组织起来。
 
-1. match prefix。
-2. longest prefix length。
-3. insert new path。
-4. split node。
-5. evict node。
-6. pin / unpin cached KV。
-7. LRU 或访问时间更新。
+可以先把这个关系画成一棵简化的树：
 
-建议手工构造三个请求：
+~~~text
+共同的退款规则 token 段
+├── 订单 A 请求后缀
+└── 订单 B 请求后缀
+~~~
 
-```text
-R1: A B C D
-R2: A B E F
-R3: A B E G
-```
+这只是帮助理解分叉的示意；真实节点如何切分，要看 token ID、page_size 和当前版本的实现。
 
-然后观察 radix tree 如何变化：
+这个例子解释的是机制，不保证每次都命中。复用还受 token ID、当前 page_size 对齐、缓存是否仍在、引用是否受保护，以及当前配置影响。适配器或其他请求上下文是否参与缓存 key，要检查当前实现，不能直接从其他 serving 框架搬来。页面看到相同自然语言，不等于底层 token ID 一定完全相同。
 
-```text
-root
-  -> [A B]
-      -> [C D]
-      -> [E]
-          -> [F]
-          -> [G]
-```
+跟代码时，建议先读 cache manager 怎样请求 prefix match，再读 RadixCache 怎样匹配、插入、拆分节点、保护和驱逐条目。官方当前源码可从[Radix cache 实现](https://github.com/sgl-project/mini-sglang/blob/main/python/minisgl/kvcache/radix_cache.py)和[调度侧 cache manager](https://github.com/sgl-project/mini-sglang/blob/main/python/minisgl/scheduler/cache.py)开始。关注命中后请求从哪里继续 prefill，以及缓存空间不足时哪些条目能被驱逐。
 
-如果源码里没有可视化工具，可以自己加 debug print。
-
-重点不是打印漂亮，而是确认你理解 split 和 insert。
+最后把命中与收益分开。命中长度是机制信号；TTFT、吞吐和成本是否改善还要看共享比例、前缀长度、缓存压力、其他请求的干扰和测量口径。面试时可以说清“为什么有机会减少重复 prefill”，不要把某次命中直接说成通用加速结论。
 
 ## 34.12 第七步：model runner
 
-Model runner 把 scheduler 的计划转成模型 forward。
+Scheduler 选好本轮工作后，Engine 才把计划转成模型执行。官方结构文档将模型、上下文、KV 管理、attention backend 和 CUDA graph 回放等职责放在 engine 相关模块附近。阅读时不要被“runner”这个称呼限制，先确认当前 commit 里 Scheduler 与实际模型 forward 的边界。
 
-你要看：
+沿一轮 prefill 看：输入 token 怎样组织成批次，位置和 attention metadata 从哪里来，模型各层怎样读取已有 KV 并写入新 KV，最后怎样得到供采样使用的 logits。沿一轮 decode 看：每个活跃请求拿到哪个新 token，历史 KV 在哪里读取，新 KV 写到哪个位置，输出又如何回到请求状态。
 
-1. Prefill 输入怎么构造。
-2. Decode 输入怎么构造。
-3. Position ids 怎么处理。
-4. KV slot mapping 怎么传给 attention。
-5. Logits 从哪里取。
-6. Sampler 在哪里调用。
-7. 输出 token 如何回写 request。
-
-Prefill 和 decode 要分开看。
-
-Prefill：
-
-```text
-多个 prompt tokens -> 写一批 KV -> 产生 first token logits
-```
-
-Decode：
-
-```text
-每个 request 一个新 token -> 读历史 KV -> 写新 token KV -> 产生 next logits
-```
-
-如果这个边界看清楚，后面读完整 SGLang 的 attention backend 会容易很多。
+多卡时还要看每个 rank 承担模型的哪部分工作，哪些通信发生在模型计算过程中。不要把“API 请求被广播到各 rank”误解为“每张卡都独立完整地生成一份答案”；张量并行的目标是协同执行模型层中的计算。具体切分方法和通信点要按模型与当前实现确认。
 
 ## 34.13 第八步：sampler
 
-Sampler 负责 logits 到 token。
+模型 forward 给出的是一组候选 token 的分数，不是最终发给用户的文本。Sampler 根据生成参数选择下一个 token，再由请求状态和停止条件决定是否继续。
 
-你要看：
+读代码时先追最短路径：logits 从哪里来，greedy 或 sampling 的选择在哪进行，temperature、top-k、top-p 等参数是否实际支持，停止 token 或最大生成长度在哪检查，最后哪个组件接收选出的 token。不同采样参数通常改变候选分布或选择方式；不要只看参数解析表，就断定它们已经作用到执行路径。
 
-1. Greedy 在哪里实现。
-2. Temperature 在哪里处理。
-3. Top-k / top-p 在哪里处理。
-4. Stop token 在哪里判断。
-5. 多请求不同 sampling params 怎么处理。
-6. Structured output mask 是否进入 sampler。
-
-普通 sampler 流程：
-
-```text
-logits
-  -> penalty
-  -> temperature
-  -> top-k/top-p
-  -> sample
-```
-
-Structured sampler 流程：
-
-```text
-logits
-  -> grammar mask
-  -> sampling filters
-  -> sample
-  -> update grammar state
-```
-
-如果 mini-sglang 没有完整 structured output，也可以记录它缺失在哪里，以及完整 SGLang 会如何补上。
+如果请求受到结构化约束，还要检查约束是否先修改了可选 token，再进入采样；如果是普通请求，就不要把 grammar 路径硬加进主链路。每次生成后，request 状态、KV 位置和可输出文本都要保持一致，这也是采样以外的重要阅读点。
 
 ## 34.14 Structured output 源码怎么读
 
-如果 mini-sglang 包含 structured output，建议这样读：
+这一节的任务是教你核对能力，不是预设 mini-SGLang 一定实现了结构化输出。当前官方功能清单记录了 API、TP、chunked prefill、attention backend、CUDA graph、Radix Cache 和 overlap scheduling 等能力；该清单没有据此证明 mini-SGLang 的结构化输出完整路径。不能只凭完整 SGLang 支持 JSON Schema，就把能力算到 mini-SGLang。
 
-1. JSON schema 或 regex 在入口哪里解析。
-2. Grammar object 在哪里创建。
-3. Grammar state 是否按 request 保存。
-4. 每步 valid token mask 在哪里计算。
-5. Mask 如何作用到 logits。
-6. Grammar state 如何 accept token。
-7. 请求结束时如何清理 grammar state。
+先检查当前版本的 API schema、SamplingParams、文档和实际 sampler 接口。如果当前分支有实现，再从约束输入开始一路追：schema 或 grammar 在哪里构建，每个 request 的 grammar state 保存在哪里，每一步怎样算出允许 token，mask 如何进入 sampler，选中 token 后 grammar state 怎样更新，结束时怎样清理。如果只看到参数字段，却找不到执行和状态更新，应记录为“接口存在但实现路径未确认”，不能写成已具备能力。
 
-你要把代码映射到第 30 章的流程：
-
-```text
-constraint spec
-  -> grammar backend
-  -> grammar state
-  -> valid token mask
-  -> sampler
-```
-
-如果源码里用的是简化 grammar，也要抓住这个接口边界。
+如果当前 mini-SGLang 没有这条路径，记录这个边界即可。再读[完整 SGLang 的 structured outputs 文档](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/structured_outputs.mdx)，比较两者如何接入约束解码。这个比较能帮助你区分共享的概念接口和各仓库自己的实现范围。
 
 ## 34.15 Tool use 源码怎么读
 
-如果 mini-sglang 包含 tool use 或 tool parser，重点看：
+工具调用也要先确认代码在哪一层。模型可以输出一段表示工具调用的结构，parser 可以把它转成结构化事件，应用再决定是否真的调用外部服务。这三件事不等于同一个能力。
 
-1. Tools schema 如何进入请求。
-2. Chat template 如何渲染 tools。
-3. 模型输出在哪里解析成 tool calls。
-4. Streaming tool call arguments 如何拼接。
-5. Tool result 如何作为 message 回灌。
-6. Tool parser 和 structured output 是否分离。
+若当前 mini-SGLang 分支有 tool parser，就追踪 tools 定义如何进请求、chat template 如何表示工具、输出何时被识别为 tool call、分片响应如何累积参数、结果如何回到下一轮模型输入。还要确认代码是解析调用，还是实际执行外部函数。
 
-注意工具执行通常不属于 runtime 核心。
-
-源码里可能只做 parser，不真的调用外部 API。
-
-这是合理的，因为真实工具执行应该在应用层处理权限、超时和安全。
+真实工具执行涉及权限、参数校验、超时、重试、幂等和审计，通常由应用或工具平台负责。不能因为模型生成了工具名称和参数，就认为它已获得数据库访问权限。若 mini-SGLang 只支持解析或没有相关入口，应如实记录，并另看[完整 SGLang 的 tool parser 文档](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/tool_parser.mdx)。不要把完整框架的 parser 清单误写成 mini 项目清单。
 
 ## 34.16 Streaming 源码怎么读
 
-Streaming 是很多教学项目容易低估的部分。
+流式输出不只是“把 token 一个个发出去”。模型产生 token ID 后，系统要增量 detokenize、组装 API 响应，再让客户端分段接收。不同 tokenizer 的字节边界和特殊 token 处理会影响何时能安全输出可见文本，因此网络收到的一个 chunk 不一定刚好等于一个模型 token。
 
-你要看：
+沿着一个 stream 请求检查：输出 token 从哪到 detokenizer，detokenizer 何时形成文本片段，API 用什么事件格式发送，结束时如何发完成标记；客户端断开后，请求能否取消，Scheduler 是否停止安排后续 decode，KV 等资源是否释放。若有 stop string，还要看它跨 token 或跨 chunk 时怎样识别和裁剪。
 
-1. Token id 如何 detokenize 成文本。
-2. 增量文本如何避免重复。
-3. Unicode 边界如何处理。
-4. stop string 是否跨 token 检查。
-5. 客户端断开如何 abort。
-6. finish event 如何发送。
-
-Streaming 和 scheduler 是相互影响的。
-
-如果 scheduler 长时间不推进 decode，streaming 就会卡顿。
-
-所以读 streaming 时要回到 TPOT 和 decode step latency。
+排查“首字很慢”时，要拆开排队、输入处理和首轮 prefill 等阶段；排查“中途卡顿”时，要看 decode 调度和文本发送是否持续推进。先确定延迟发生在哪一段，再谈 TTFT 或 token 间隔，不能只看客户端感受就认定 GPU 慢。
 
 ## 34.17 推荐做的 8 个实验
 
-只读源码不够，建议做小实验。
+有合适的运行环境后，可以按下面顺序做实验。实验的目标是验证机制或暴露测量问题，不是保证跑出某个性能提升。每次记下 commit、模型、GPU、配置、输入长度、并发、缓存状态和观测时间点。
 
-实验一：最小 prompt 生成。
+| 实验 | 操作 | 要观察的工程问题 |
+| --- | --- | --- |
+| 1. 单请求链路 | 发一条短请求，记录入口、tokenize、scheduler、Engine 和输出 | 你能否把日志与请求路径对应起来 |
+| 2. 重复请求 | 原样提交同一 prompt 两次 | 第二次是否命中 prefix cache，命中信息在哪里可见 |
+| 3. 改动后缀 | 保持系统说明相同，只改最后的用户问题 | 共同前缀有多长，变化从哪一段开始 |
+| 4. 长短输入混合 | 同时提交长 prompt 和短 prompt | chunked prefill 或调度策略怎样影响另一类请求的等待 |
+| 5. 并发请求 | 提高同时在途的请求数 | 等待、吞吐、TTFT、TPOT 与 KV 压力怎样一起变化 |
+| 6. 流式响应 | 同一请求分别尝试流式和非流式 | token 生成、detokenize 和网络 chunk 之间是什么关系 |
+| 7. 多卡路径 | 在可用环境中比较单卡和 TP 配置的日志与输出 | rank 如何启动、通信在哪里出现、结果是否一致；不把一次运行当成性能结论 |
+| 8. 约束与工具能力 | 先查 API 和功能文档；若有实现再追执行路径，否则记录未支持或未确认 | 文档、参数、执行代码是否相互一致 |
 
-确认请求生命周期。
-
-实验二：两个共享 system prompt 的请求。
-
-观察 prefix cache 命中。
-
-实验三：三个分支 prompt。
-
-观察 radix tree split。
-
-实验四：长 prompt + 短 prompt 混合。
-
-观察 scheduler 如何安排 prefill/decode。
-
-实验五：max_new_tokens 很小。
-
-观察请求何时 finished 和释放资源。
-
-实验六：streaming 请求。
-
-观察 token 输出节奏。
-
-实验七：结构化输出。
-
-观察 grammar mask 或等价约束在哪里生效。
-
-实验八：模拟 abort。
-
-观察 KV cache 和 request state 是否清理。
-
-每个实验都要记录：
-
-1. 输入。
-2. 关键日志。
-3. 状态变化。
-4. KV cache 变化。
-5. 输出。
-6. 你学到的模块边界。
+第 4、5 项如果要比较性能，至少应重复测量并固定负载；先确认统计的是排队时间、首 token 时间、token 间隔还是总吞吐。环境和请求都没有固定时，实验只能说明一次观察，不能证明某个调度策略普遍更快。
 
 ## 34.18 源码笔记模板
 
-建议每个模块用同一个模板记笔记。
+读每个模块时留下短而可复查的笔记，不要大段复制源码：
 
-```text
-模块名：Scheduler
+~~~text
+仓库与 commit：
+运行环境与依赖：
+我追踪的请求输入：
+模块或文件：
+上游输入：
+本模块输出：
+改变的请求状态或资源：
+下游接收者：
+我实际观察到的日志或结果：
+证据类型：源码阅读 / 文档 / 本地运行
+当前版本的适用边界：
+仍未确认的问题：
+~~~
 
-位置：...
-
-解决的问题：每个 engine step 选择 prefill/decode 请求
-
-输入：waiting queue、running requests、token budget、KV state
-
-输出：scheduled batch、KV allocation、metadata
-
-核心状态：request.status、num_computed_tokens、KV refs
-
-关键函数：...
-
-我画的流程图：...
-
-还没看懂的问题：...
-```
-
-这种笔记比摘抄源码有用。
-
-面试时你能用它讲清楚模块职责。
+“源码显示实现了 X”和“我在某环境观察到 X”是两种不同证据。把它们分开写，面试中也能准确说明自己读到了什么、实际验证了什么。
 
 ## 34.19 如何从 mini-sglang 过渡到真实 SGLang
 
-读完 mini-sglang 后，再读真实 SGLang。
+mini-SGLang 帮你建立阅读坐标，不能直接代替真实 SGLang 的实现审查。过渡时对每个职责问相同的问题：输入从哪里来，运行状态由谁持有，调度依据是什么，KV 谁分配和回收，错误和取消怎样传播，输出怎样到达客户端。
 
-过渡方式：
+随后再按当前官方文档和固定 commit 查真实 SGLang。真实框架的模型覆盖、GPU 后端、并行拓扑、缓存管理、结构化输出、工具解析和监控能力都要以对应版本的代码与文档为依据。两个仓库里的同名概念可能有不同抽象和代码位置；不要把教学项目的调用链逐字映射成生产系统架构。
 
-1. 用同一条请求生命周期找入口。
-2. 找真实 SRT 的 request 数据结构。
-3. 找 scheduler 主循环。
-4. 找 memory pool 和 KV cache 管理。
-5. 找 RadixAttention 实现。
-6. 找 grammar backend 接入点。
-7. 找 speculative decoding worker。
-8. 找 OpenAI API 和 native API 映射。
-
-你会发现真实项目复杂很多，但主线不变。
-
-复杂性通常来自：
-
-1. 更多模型。
-2. 更多后端。
-3. 更多并行方式。
-4. 更多配置。
-5. 更多异常处理。
-6. 更多性能优化。
-
-不要被复杂性吓到，先把它挂到 mini-sglang 的骨架上。
+比较时把差异写成“职责相同、实现不同”或“mini 中未覆盖”，并给出版本和证据。这样的源码笔记可以逐步升级为系统设计理解，也能避免把看过一个紧凑实现说成审计过完整生产系统。
 
 ## 34.20 和本书前面章节的对应关系
 
-可以把 mini-sglang 模块映射到本书章节。
+源码中的模块可以帮助你回想前文机制，但章节映射是导航，不代表某模块只属于某一章：
 
-| 源码模块 | 对应章节 | 重点问题 |
+| 源码职责 | 对应章节 | 读源码时复用的概念 |
 | --- | --- | --- |
-| API / Engine | 第 14、27 章 | 请求如何进入 runtime |
-| Request state | 第 12、20、27 章 | 状态机和生命周期 |
-| Scheduler | 第 19、20、29 章 | prefill/decode 调度 |
-| KV cache | 第 9、18、21 章 | KV 分配、追加、释放 |
-| RadixAttention | 第 28 章 | prefix sharing |
-| Sampler | 第 8、30 章 | logits 到 token |
-| Structured output | 第 30 章 | grammar mask |
-| Tool use | 第 32 章 | tool parser 和回灌 |
-| Speculative decoding | 第 31 章 | draft/verify/accept |
-| Streaming | 第 13、20 章 | 增量输出和 abort |
+| API 与 request 进入 runtime | 第 14、27 章 | 请求从协议进入引擎 |
+| Request 状态与生命周期 | 第 12、20、27 章 | 排队、推进、结束与取消 |
+| Scheduler | 第 19、20、29 章 | prefill/decode 调度与批处理 |
+| KV cache 管理 | 第 9、18、21 章 | 分配、追加、复用和释放 |
+| Radix Cache | 第 28 章 | 前缀匹配及 KV 复用 |
+| Sampler | 第 8、30 章 | 从模型分数选择 token |
+| Structured output | 第 30 章 | 约束生成的接口与状态 |
+| Tool use | 第 32 章 | parser、工具边界和结果回灌 |
+| Speculative decoding | 第 31 章 | 候选验证与生成路径的关系 |
+| Streaming | 第 13、20 章 | 增量返回、结束与取消 |
 
-这张表可以作为源码阅读索引。
+如果前文讲的是通用原理，本章用源码看一种具体实现；如果代码表现与旧章节的某个实现细节不同，先区分原理、框架版本和教学实现，不要为了让名字一致而忽略差异。
 
 ## 34.21 面试中怎么讲 mini-sglang
 
-面试官不一定关心你背了多少文件名。
+面试官通常更关心你能否讲出系统里的数据流和决策点，而不是问你背了多少文件。可以按照“入口、一次调度、资源生命周期、验证和边界”来组织答案。
 
-更关心你是否能从源码中抽象系统设计。
+先说你选择了一条什么请求作为主线。然后说明 API、tokenizer、scheduler、engine 和 detokenizer 各自做什么；挑一个自己追过的决策，例如共享前缀的 KV 是否命中；说明它改变了哪些计算或资源；最后讲你如何验证，以及结论受什么版本、硬件和负载条件限制。
 
-你可以这样讲：
-
-1. 我先跑通最小请求。
-2. 然后沿请求生命周期看入口、request state、scheduler、KV cache、model runner、sampler、output。
-3. 我重点看了 RadixAttention 如何做 longest prefix match、insert、split 和 eviction。
-4. 我用几个共享前缀请求验证了 radix tree 如何变化。
-5. 我对比了 mini-sglang 和完整 SGLang，理解教学版省略了哪些生产能力。
-6. 我能把源码模块映射到 TTFT、TPOT、KV cache、prefix hit 和 structured output 指标。
-
-这比说“我看过 SGLang 源码”更可信。
+没有本地运行时，可以明确说“我按公开源码追踪了这条路径，尚未在 GPU 环境验证”。如果实际做过实验，就再报 commit、模型、设备、请求条件和观察到的指标。这样的回答既具体，也不会把源码阅读包装成自己做过生产部署。
 
 ## 34.22 常见误区
 
-误区一：一上来读完整 SGLang 全部源码。
-
-容易迷路。先用 mini-sglang 建立骨架。
-
-误区二：只看 model forward。
-
-Serving engine 的难点在 scheduler、KV cache、streaming 和状态管理，不只是 forward。
-
-误区三：只记类名。
-
-类名会变，模块职责和请求生命周期更稳定。
-
-误区四：不跑实验。
-
-不跑共享前缀、abort、streaming 等实验，很难真正理解 runtime 行为。
-
-误区五：把教学实现当生产实现。
-
-mini-sglang 是学习路线，不是完整生产系统。要知道它省略了什么。
+1. **把 mini 当成纯单进程例子。** 先看当前结构文档；它描述了多个 worker 进程以及多卡 rank。
+2. **先读 kernel，再找请求。** 先沿端到端路径建立坐标，之后再按具体问题进入 kernel。
+3. **把 request、chat history 和 KV 当成一个对象。** 分清输入内容、一次运行状态和模型中间缓存。
+4. **把功能文档没列出的能力默认成已支持。** 结构化输出和工具调用都要核对 API、执行路径与清理。
+5. **把 prefix hit 当成性能结论。** 命中是机制观测，性能还受请求负载和设备条件影响。
+6. **把当前 main 的文件名当长期接口。** 记录 commit 和职责，路径变化后从职责重新定位。
+7. **把读码和运行验证说成一回事。** 清楚标注源码证据、文档证据与本地观察。
 
 ## 34.23 面试官会怎么问
 
-问题一：你会怎么读 mini-sglang 源码？
+**你会怎样开始读一个推理服务仓库？**
 
-回答要点：先跑通最小请求，再沿 request lifecycle 阅读入口、request state、scheduler、KV cache、RadixAttention、model runner、sampler、output，不从文件顺序乱读。
+先固定仓库 commit 和运行环境，读架构文档，再选一条短请求跟 API、tokenizer、scheduler、engine 到输出，最后围绕一个机制做验证。
 
-问题二：读 scheduler 时看什么？
+**Scheduler 和 Engine 的分工是什么？**
 
-回答要点：看 waiting/running 输入、token budget、sequence budget、KV budget、cache hit length、输出的 prefill/decode batch 和 execution metadata。
+Scheduler 决定当前哪些请求或 token 进入本轮工作，Engine 把计划交给模型与 attention 等计算组件执行。具体边界要按当前实现确认。
 
-问题三：读 RadixAttention 时看什么？
+**Radix Cache 复用了什么，为什么不是所有计算都消失？**
 
-回答要点：看 longest prefix match、node split、insert、eviction、KV ref、pin/unpin，以及它如何影响 prefill suffix length。
+它尝试复用兼容前缀对应的 KV，避免为相同前缀重复 prefill；后缀不同的 token 仍要处理，缓存也可能未命中、被驱逐或受页面边界限制。
 
-问题四：mini-sglang 和完整 SGLang 的关系？
+**多卡时 ZMQ 和 NCCL 各做什么？**
 
-回答要点：mini-sglang 是教学项目，用更小代码解释核心 runtime；完整 SGLang 有更多模型、后端、并行、grammar、speculative decoding、tool parser 和生产工程细节。
+按当前官方架构文档，ZMQ 用于进程间控制消息，NCCL 用于 GPU 间较重的张量通信。还要区分请求广播与模型并行计算的同步。
 
-问题五：怎么证明你真的看懂了？
+**你怎样证明自己真的看懂了，而不是只看过源码？**
 
-回答要点：能画请求生命周期图，能解释状态变化和 KV cache 生命周期，能用共享前缀实验展示 radix tree 变化，能把源码模块和 TTFT/TPOT/cache hit 指标对应起来。
+能画出端到端路径，跟踪一个请求的关键状态和 KV 生命周期，指出当前分支里做决定的代码位置，并说明自己做过什么验证、证据边界在哪里。
+
+**结构化输出或工具调用在 mini 里怎么找？**
+
+从 API schema 开始，跟到每步生成、输出解析和清理；若路径不存在，就把它记为当前版本的覆盖边界，再与完整 SGLang 的对应实现比较。
 
 ## 34.24 标准回答模板
 
-如果面试官问“你如何学习 mini-sglang 源码”，可以这样回答：
+下面是一种回答结构。方括号里的内容必须用你自己的仓库版本和实际观察替换；没有亲自运行的部分不要写成运行结果。
 
-```text
-我不会从文件列表顺序读，而是先跑通一个最小 generate 请求，然后沿请求生命周期读源码。第一步看外部请求在哪里被解析、tokenize，并变成内部 request state；第二步看 request 状态机，比如 waiting、prefill、decode、finished；第三步看 scheduler 每个 engine step 如何根据 waiting queue、running requests、token budget、KV budget 和 prefix cache 命中生成执行计划；第四步看 KV cache 如何分配、追加、释放和保留；第五步重点看 RadixAttention 如何做 longest prefix match、split、insert 和 eviction；最后看 model runner、sampler、streaming 和 structured output 如何接上。
+~~~text
+我先固定了仓库 commit [commit]，并从一条聊天请求追踪入口。请求由 API 层接收后进入 tokenizer，转成 token ID，再由 scheduler 组织成可执行工作。Engine 执行模型前向和采样，生成 token 回到输出路径，经 detokenizer 转成文本后流式返回。
 
-我会用几个实验验证理解，比如构造三个共享前缀请求观察 radix tree split，构造长短 prompt 混合观察 scheduler，构造 abort 请求观察 KV 是否释放。读 mini-sglang 的目标不是背类名，而是建立 SGLang Runtime 的骨架，再用这个骨架去读完整 SGLang 源码。
-```
+我重点追了 [某个机制]。在源码中，[模块] 接收 [输入]，根据 [条件] 改变 [状态或资源]，之后由 [下游模块] 使用。我用 [源码追踪 / 本地实验] 检查了 [可观察结果]。目前能得出的结论是 [有限结论]；它不能证明 [尚未验证的效果]，因为还受 [版本、负载或硬件条件] 影响。
+~~~
+
+若面试官继续问性能，不要直接回答“缓存能提速”。先说需要固定模型、设备、输入与输出长度、并发、缓存配置和延迟测量点，再用对照实验判断收益与代价。
 
 ## 34.25 小练习
 
-1. 克隆 mini-sglang，跑通一个最小 generate 请求，并记录调用栈。
-2. 找到内部 Request 数据结构，列出 10 个关键字段。
-3. 画出 scheduler 的输入和输出。
-4. 构造三个共享前缀请求，观察 RadixAttention 树结构变化。
-5. 找出 KV cache allocate、append、release 的代码位置。
-6. 找出 sampler 中 temperature、top-k、top-p 或 greedy 的实现。
-7. 写一页笔记：mini-sglang 省略了完整 SGLang 的哪些生产能力。
+1. 根据官方结构文档画出 mini-SGLang 的进程图，并标出 ZMQ 和 NCCL 的使用边界。
+2. 选一条请求，从 API 入口追到 tokenizer 和 scheduler。记下实际字段，不使用旧版状态名代替源码。
+3. 画出该请求的 prefill、decode、完成或取消过程，并标出 KV 分配、追加、引用或释放位置。
+4. 构造两条有相同开头、不同结尾的 token 输入，手工说明 prefix cache 为什么可能复用前缀；然后阅读当前实现确认有哪些条件。
+5. 在适合的硬件上比较缓存开关或流式选项。先写实验假设，再记录环境、负载、指标和实际观察。
+6. 检查当前版本是否支持结构化输出或工具解析，分别用 API、文档和源码路径给出证据。
+7. 用 34.18 的模板写一页笔记，并向同学用两分钟解释一个机制和一个证据边界。
 
 ## 34.26 本章总结
 
-mini-sglang 的价值在于帮你用较小代码建立 SGLang Runtime 的骨架。
+读 mini-SGLang，从一条请求开始最容易建立系统视角：外部消息经过 API 与 tokenizer，进入 scheduler，由 engine 使用模型和 KV 完成本轮计算，再从 detokenizer 与 API 返回客户端。顺着这条路，你可以继续追调度、Radix Cache、采样、流式输出以及结束时的资源清理。
 
-读源码时要始终沿请求生命周期走：入口、request state、scheduler、KV cache、RadixAttention、model runner、sampler、structured output、streaming 和 cleanup。
+阅读时始终把三个问题带在身边：当前对象是什么，它改变了什么状态或资源，下一步由谁接手。对版本相关的功能，先查当前文档和代码；对性能主张，用固定条件的实验验证；对尚未验证的部分，明确说出证据边界。
 
-当你能把每个源码模块映射到 TTFT、TPOT、KV cache、prefix hit、grammar mask 和 streaming 指标时，就说明你不是只看过代码，而是真正理解了 serving runtime。
-
-下一章开始进入第五部分：PD 分离与高级 Serving 架构。我们会先讲 Prefill 和 Decode 的资源画像为什么不同，为后面的 PD 分离、KV cache 迁移、多级缓存和跨节点 serving 做铺垫。
+下一章进入 Prefill 与 Decode 的资源画像。前面已经区分了两段执行路径，接下来会比较它们在计算、访存和延迟上的工作特点，并为后续 serving 架构取舍建立依据。

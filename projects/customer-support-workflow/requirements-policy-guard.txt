@@ -1,0 +1,2 @@
+# Install the target CUDA-specific PyTorch build separately; the project uses V100/FP16.
+transformers==5.27.0

@@ -1,0 +1,11 @@
+{
+  "format": "support-sisa-selection-v0.1",
+  "status": "draft",
+  "source_bundle_manifest_sha256": "",
+  "selected_model_set_sha256": "",
+  "selected_variant": "",
+  "frozen_by": "",
+  "frozen_at": "",
+  "selection_reason": "",
+  "holdout_consumed": false
+}

@@ -24,3 +24,15 @@
 
 ## 来源与未验证边界
 来源为 PyTorch、Kubernetes 和 NVIDIA NCCL 官方文档，截至 2026-12-02 检索。controller/launcher retry 具体语义取决于安装版本和配置。未运行故障注入、OOM 测试、NCCL diagnostics 或 Kubernetes cluster；正文是容错设计与排查流程。
+
+## 补充核验（2026-12-08）
+
+- **worker-group restart 与训练状态恢复是两件事**：PyTorch Elastic 文档说明 worker failure 可导致整组 worker 停止并在 `max_restarts` 范围内重启，`RANK` 不保证稳定；训练程序仍需保存并加载进度。来源：[PyTorch Elastic Launch](https://docs.pytorch.org/docs/stable/elastic/run.html)（stable 文档，2026-12-08 检索）。该文档支持 torchrun worker 组和 rank 语义，不定义 Kubernetes 或平台 attempt 的总预算。
+- **Kubernetes 容器重启和 Job 失败处理属于不同控制层**：Pod 生命周期文档说明 kubelet 的 restart 发生在同一 Pod 内；Job 与 PodFailurePolicy 文档说明失败 Pod 可根据 Job 策略计数、忽略或令 Job 失败。具体行为取决于 Pod `restartPolicy`、Job 配置和集群版本。来源：[Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)、[Job Pod Failure Policy](https://kubernetes.io/docs/tasks/job/pod-failure-policy/)（2026-12-08 检索）。
+- **NCCL diagnostics 只覆盖其执行的路径和初始化时点**：NCCL 2.32.3 diagnostics 文档区分 RAS 被动状态检查与主动通信路径检查；主动诊断在 communicator 初始化时运行，结果不能证明应用后续所有通信正常。文档建议用诊断和系统检查缩小问题范围后再改 tuning 参数。来源：[NCCL Troubleshooting](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html)、[NCCL Diagnostics](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/diagnostics.html)（NCCL 2.32.3 文档，2026-12-08 检索）。
+- **PyTorch 的显存口径不同**：`memory_allocated()` 统计活跃张量占用，`memory_reserved()` 统计 caching allocator 管理的内存，未使用缓存可能仍显示在 `nvidia-smi`；memory snapshot 默认无法观察直接由 CUDA API 或部分第三方绑定分配的所有设备内存。来源：[CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda.html)、[Understanding CUDA Memory Usage](https://docs.pytorch.org/docs/stable/torch_cuda_memory.html)（PyTorch stable 文档，2026-12-08 检索）。
+- **Kubernetes `OOMKilled` 是容器/主机内存事件证据**：内存资源文档展示容器超过 memory limit 后被终止、并可从容器 `lastState` 查看 `reason: OOMKilled`。该状态不等同于 Python 捕获的 CUDA 显存异常。来源：[Assign Memory Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/)（2026-12-08 检索）。
+
+以上资料为官方实现与配置语义，不构成对本地集群的验证。未运行 NCCL diagnostics、故障注入、OOM 测试、Kubernetes Job 或 checkpoint 恢复演练；未验证任何特定平台的多层重试预算。
+
+- **受控故障注入可观察到跨层恢复级联**：AWS/NVIDIA EKS 技术演示在 LLaMA 3.1 8B FSDP、2 台 p5.48xlarge（16 H100）上，以固定 seed 和相同故障安排比较恢复机制；其 Kubernetes 基线报告了 rank 退出、其他 rank NCCL timeout、Pod 重启不同步、CrashLoopBackOff 的级联。其性能数字只适用于该实验拓扑、配置和工作负载，不应外推为普遍恢复时间。来源：[Fault tolerant distributed training on Amazon EKS using NVRx](https://aws.amazon.com/blogs/machine-learning/fault-tolerant-distributed-training-on-amazon-eks-using-nvrx/)（2026-12-08 检索）。

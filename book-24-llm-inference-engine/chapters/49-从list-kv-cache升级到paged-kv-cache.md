@@ -1,1212 +1,484 @@
 # 第 49 章 从 list KV cache 升级到 paged KV cache
 
-上一章我们把 naive scheduler 升级成了 continuous batching。
+想象推理服务同时处理三个请求：一个很长，一个很短，还有一个刚刚完成。每个请求都在显存里保存模型已经处理过的上下文状态，也就是 KV Cache。
 
-但只改 scheduler 还不够。
+如果每个请求都单独拥有一段不断增长的 KV 空间，服务很难把不同长度和不同生命周期的请求放在一起管理。短请求完成后，它的空间要怎样快速还给其他请求？长请求增长时，后面还放不下怎么办？
 
-如果底层 KV cache 仍然是教学版 list 或连续张量，continuous batching 很快会撞到三个问题：
+Paged KV Cache 的做法是把可用 KV 空间切成大小固定的 block。每个请求保留一张表，说明自己的 token 顺序对应哪些物理 block。请求看到的 token 仍然是按顺序排列的，实际存放位置可以分散在显存里。
 
-1. 长短请求混合时显存浪费严重。
-2. 请求动态加入和退出时，KV 空间难以复用。
-3. scheduler 很难在调度前准确判断还能接纳多少请求。
-
-本章继续沿着 mini engine 的升级路线，把 KV cache 从最简单的 list 结构升级成 paged KV cache。
-
-这一章不是重复 PagedAttention 原理。
-
-前面的第 17、18、21 章已经讲过 block table、block manager 和 vLLM memory management。
-
-本章关注一个更工程化的问题：
-
-```text
-如果你已经有一个能跑的教学版推理框架，应该怎样一步步把 KV cache 改成 paged 版本？
-```
+本章要把这个想法转成可实现的工程流程：申请空间、记录映射、构造模型输入、处理 block 边界、释放空间并检查错误。
 
 ## 49.0 本讲范围与资料
 
-本章聚焦把教学版 `list KV cache` 升级成单机、单模型、单进程内的 paged KV cache。
+本章讨论单机、单模型教学项目中的 paged KV 管理：全局 block pool、每个请求的 block table、按需分配、BatchBuilder 元数据，以及完成和异常时的释放。
 
-公开资料校准主要参考三类口径：
+PagedAttention 论文说明了固定大小 KV block、逻辑 block 到物理 block 的映射和非连续存储的设计。vLLM 当前文档展示了 block pool、KV cache manager 和不同 cache group 等实现例子。它们帮助理解机制，不代表所有 serving engine 都使用相同的类名、block size 或内存布局。
 
-1. vLLM / PagedAttention 论文对固定大小 KV blocks、logical block 到 physical block 映射、非连续 KV 存储和高吞吐 serving 的公开定义。
-2. vLLM 文档对 KV cache blocks、KV cache usage、preemption、chunked prefill 和 scheduler admission 的公开口径。
-3. 本书第 17、18、21、48 章已经建立的 PagedAttention、KV block manager、vLLM memory management 和 continuous batching 边界。
-
-本章不实现真实 attention kernel、GPU KV tensor layout、prefix cache、block hash、ref count sharing、LRU eviction、CPU swap、preemption recompute、多 worker KV 分片或多租户隔离。我们只验证一个 mini engine 改造中最小但关键的工程闭环：
-
-```text
-global block pool -> request block table -> allocate_until -> slot_mapping -> model input metadata -> free / reuse / metrics
-```
-
-```text
-list KV 私有缓存是否被全局 block pool 替代；
-request block table 是否随 prefill / decode 增长；
-decode 跨 block 边界是否追加 block；
-BatchBuilder 是否生成 slot mapping；
-finished / aborted / failed 是否幂等释放；
-释放后的 block 是否能被新请求复用；
-scheduler 是否能在 admission 阶段拦住 KV block 不足。
-```
+本章先不实现 prefix cache、block sharing、LRU eviction、CPU offload、preemption 和多 GPU KV 管理。实际修改时要先固定代码版本。本章的例子用于解释数据流，没有在本机运行。
 
 ## 49.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章，你应该能：
 
-1. 教学版 list KV cache 的结构为什么不适合 online serving。
-2. paged KV cache 要新增哪些核心数据结构。
-3. request 的 block table 如何维护。
-4. prefill 和 decode 阶段分别如何分配 KV blocks。
-5. BatchBuilder 为什么需要生成 slot mapping 和 block table。
-6. scheduler 如何基于 free blocks 做 admission control。
-7. finished、abort、failed 请求如何释放 KV blocks。
-8. 如何用日志和压测证明 paged KV cache 生效。
-
-面试时，很多人能背 PagedAttention 的定义，但讲不清“如果让我改一个 mini engine，我具体改哪里”。本章就是为了补上这块。
+1. 说明每个请求各自保存一份增长中 KV 的教学实现有什么管理困难。
+2. 区分逻辑 token 顺序和物理 KV block 位置。
+3. 解释全局 block pool 和每请求 block table 的用途。
+4. 说明 Prefill 和 Decode 什么时候需要新 block。
+5. 说清 block table 与 slot mapping 分别服务于什么。
+6. 设计 BlockManager 的申请、检查和释放边界。
+7. 让 Scheduler 在接纳前检查 KV 空间，并考虑请求继续生成时的容量。
+8. 设计日志和场景来发现泄漏、重复释放及 block 边界错误。
 
 ## 49.2 教学版 list KV cache 长什么样
 
-在最小教学项目里，KV cache 往往写得很直接。
+最直观的教学实现会让请求对象保存自己的 KV 序列。每处理一个 token，就把对应的 Key 和 Value 放到这个请求的缓存后面。
 
-例如每个 request 保存一个 list：
+这样很好理解：请求处理了多少 token，就能沿着自己的缓存顺序访问这些状态。对于单请求的 generate 示例，这种表示能让代码更容易读。
 
-```python
-class RequestState:
-    def __init__(self, request_id):
-        self.request_id = request_id
-        self.k_cache = []
-        self.v_cache = []
-```
-
-每生成一个 token，就把新 KV append 进去：
-
-```python
-request.k_cache.append(new_k)
-request.v_cache.append(new_v)
-```
-
-这种写法适合教学。
-
-因为它很容易理解：
-
-```text
-一个请求 -> 一个不断增长的 KV list
-```
-
-但它不适合真正 serving。
-
-原因不是 Python list 本身，而是它背后的抽象不对。
-
-它把 KV cache 看成了 request 私有的、线性增长的对象，而不是全局可调度的显存资源。
+问题在于，online serving 里同时有很多请求。它们输入长度不同、输出长度不同，完成时间也不同。此时系统需要回答的不只是“这个请求的 KV 在哪”，还要回答“全局显存还剩多少可用位置、哪些空间能马上交给下一个请求”。
 
 ## 49.3 list KV cache 的核心问题
 
-第一个问题：没有统一资源池。
+真正的问题不是 Python list 这个容器，而是缺少统一资源管理。
 
-每个请求自己持有 KV，scheduler 很难快速回答：
+请求各自增长自己的 KV 时，Scheduler 不容易判断还能接纳几个请求；请求完成后，谁负责归还显存也不清楚；新请求想复用已释放空间时，系统还需要处理不同长度造成的空洞。
 
-```text
-现在还能接多少 token 的 KV？
-```
+可以把它比作给每个住户单独留一块越来越长的停车位。有人开走后，空出来的一截不一定适合新车；有人需要扩展时，也未必旁边刚好有连续空间。
 
-它可能只能看到有多少请求在跑，却看不到每个请求未来还要扩多少 cache。
-
-第二个问题：释放和复用不清晰。
-
-请求完成后，Python 对象可能被释放，但 GPU 上的 KV buffer 是否立即复用、如何复用、是否产生碎片，都没有明确抽象。
-
-第三个问题：batch metadata 不稳定。
-
-如果每个请求的 KV 是独立 list，BatchBuilder 在拼 batch 时要处理很多不规则对象，很难生成高效 attention kernel 需要的统一 metadata。
-
-第四个问题：无法自然支持 continuous batching。
-
-continuous batching 的特点是每一轮都有请求加入、退出、继续 decode。
-
-KV cache 必须支持：
-
-1. 请求进入 running 时分配。
-2. decode 增长时追加。
-3. 请求完成时释放。
-4. 新请求复用旧请求释放的空间。
-
-list KV cache 没有把这些操作变成一套显式协议。
+Paged KV 的思路是维护一个公共停车场，把空间切成固定大小的小车位。每个请求只记录自己占用了哪些车位。
 
 ## 49.4 paged KV cache 的升级目标
 
-升级后的目标是：把 KV cache 从 request 私有 list 改成全局 block pool。
+把请求私有的线性存储改成：
 
-也就是从：
+- 一个由 BlockManager 管理的全局 block pool。
+- 每个请求一张 block table，记录逻辑 block 到物理 block 的对应关系。
+- BatchBuilder 根据映射生成模型需要的输入位置。
+- 请求完成、取消或失败时，把它持有的 blocks 归还到 pool。
 
-```text
-request A -> [token0 kv, token1 kv, token2 kv, ...]
-request B -> [token0 kv, token1 kv, ...]
-```
-
-改成：
-
-```text
-global KV blocks:
-  block 0
-  block 1
-  block 2
-  ...
-
-request A block table: [7, 3, 12]
-request B block table: [1, 9]
-```
-
-对 request 来说，token 位置仍然是连续的。
-
-但物理 KV block 可以不连续。
-
-这带来两个直接收益：
-
-1. 释放后的 block 可以被任何新请求复用。
-2. scheduler 可以用 free block 数做 admission control。
+例如，请求 A 的逻辑 block 0、1、2 可以分别映射到物理 block 7、2、11。对模型来说，token 的先后顺序没有变；对显存管理来说，这些空间不需要连续摆放。
 
 ## 49.5 最小数据结构
 
-先不要一上来实现 prefix cache、LRU eviction、swap、preemption。
+第一版先实现四样东西：
 
-第一版 paged KV cache 只需要四个结构。
+| 数据 | 保存什么 | 谁负责 |
+|---|---|---|
+| KV block pool | 预先切出的可用 KV 存储单元 | BlockManager |
+| free block 集合 | 当前可以分配的物理 block ID | BlockManager |
+| request block table | 某请求的逻辑 block 对应哪些物理 block | BlockManager 维护，请求通过 ID 查询 |
+| 本轮模型输入 metadata | 本轮 token 的位置、写入映射和读取映射 | BatchBuilder |
 
-第一，KV block pool。
+此时还不需要 prefix cache 的 block hash、共享引用计数或淘汰队列。先把“分配给一个请求、增长、释放、再分配给另一个请求”这条闭环做好。
 
-```python
-class KVBlockPool:
-    def __init__(self, num_blocks: int, block_size: int):
-        self.num_blocks = num_blocks
-        self.block_size = block_size
-        self.free_blocks = list(range(num_blocks))
-```
-
-第二，request 的 block table。
-
-```python
-class RequestState:
-    def __init__(self, request_id: str, prompt_token_ids: list[int]):
-        self.request_id = request_id
-        self.prompt_token_ids = prompt_token_ids
-        self.output_token_ids = []
-        self.block_table = []
-        self.num_computed_tokens = 0
-```
-
-第三，block manager。
-
-```python
-class BlockManager:
-    def __init__(self, num_blocks: int, block_size: int):
-        self.block_size = block_size
-        self.free_blocks = list(range(num_blocks))
-```
-
-第四，batch metadata。
-
-```python
-class ModelInput:
-    def __init__(self):
-        self.input_ids = []
-        self.positions = []
-        self.block_tables = []
-        self.slot_mapping = []
-        self.seq_lens = []
-```
-
-这四个结构分别对应：
-
-```text
-物理资源池 -> 请求逻辑映射 -> 分配释放策略 -> kernel 输入 metadata
-```
+实际系统里，KV tensor 和管理这些 tensor 的 metadata 也可能分开放在不同对象中。这里用 block pool 表示整套资源，不要求 Python 里真的为每个 block 创建一个独立 tensor。
 
 ## 49.6 block size 怎么选
 
-教学项目里可以先固定：
+每个 block 能保存固定数量 token 的 KV。教学例子常用 16 个 token 一个 block，便于手算；这个数字只为举例，不是所有模型和 serving runtime 的通用默认值。
 
-```python
-block_size = 16
-```
+假设一个 block 装 16 个 token：
 
-这和很多系统默认值接近，也便于手算。
+| token 数 | 需要的 block 数 | 最后一个 block 的情况 |
+|---:|---:|---|
+| 1 | 1 | 只用一格 |
+| 16 | 1 | 刚好装满 |
+| 17 | 2 | 第二个 block 用一格 |
+| 33 | 3 | 第三个 block 用一格 |
 
-例如 prompt 长度 33，需要：
-
-```text
-ceil(33 / 16) = 3 blocks
-```
-
-最后一个 block 只用了 1 个 token，剩余 15 个 token 位置属于 block 内部碎片。
-
-block size 的 trade-off 是：
-
-| block size | 优点 | 缺点 |
-|---|---|---|
-| 小 | 内部碎片少，释放粒度细 | block table 长，metadata 多 |
-| 大 | block table 短，管理开销低 | 内部碎片多，短请求浪费明显 |
-
-第一版不要把 block size 做成复杂自适应参数。
-
-先固定一个值，把路径跑通，再通过压测观察浪费和吞吐。
+block 越大，映射表和管理操作通常更少，但短请求最后一个 block 留下的空位可能更多。block 越小，末尾空位通常较少，但映射和调度 metadata 会更多。具体取值要结合 attention backend 和硬件配置。
 
 ## 49.7 计算需要多少 blocks
 
-Block manager 最常用的函数是计算 token 数需要多少 blocks。
+如果每个 block 能保存 16 个 token，33 个 token 需要 3 个 blocks：前两个装满，第三个装剩下的 token。
 
-```python
-def required_blocks(num_tokens: int, block_size: int) -> int:
-    return (num_tokens + block_size - 1) // block_size
-```
+程序中通常会根据 token 数向上取整。要把这个计算放在 BlockManager 的公共接口里，避免 Scheduler、BatchBuilder 和 KV 释放逻辑各自实现一套。
 
-例如：
+这项检查常用于：
 
-```text
-num_tokens = 0   -> 0 blocks
-num_tokens = 1   -> 1 block
-num_tokens = 16  -> 1 block
-num_tokens = 17  -> 2 blocks
-num_tokens = 32  -> 2 blocks
-```
-
-这个函数会在三个地方用到：
-
-1. waiting request admission control。
-2. prefill chunk 调度前的 block 预留。
-3. decode 追加 token 前判断是否需要新 block。
+- 判断一个请求当前能否继续处理。
+- 计算某个 Prefill 片段开始前还缺多少 block。
+- 生成下一个 token 前确认它的 KV 有空间可写。
 
 ## 49.8 can_allocate 不是简单看 prompt length
 
-一个常见错误是：新请求来时直接按完整 prompt 长度分配 blocks。
+请求到达时，只检查完整 prompt 长度可能不够。第 48 章已经引入 Prefill 分段：一个请求本轮可能只处理输入的一小段，之后还要继续。
 
-如果不做 chunked prefill，这可以工作。
+因此要区分两个数字：
 
-但上一章我们已经引入了 bounded prefill 和 chunked prefill。
+- **已分配到的位置**：当前 block table 能容纳到哪个 token。
+- **已计算完成的位置**：模型已经真正写入 KV 的 token 数。
 
-这时一个请求可能本轮只 prefill prompt 的一部分。
+有空间可写不代表 KV 已经算好；反过来，已经计算好的 token 也必须对应仍然有效的物理 block。
 
-所以要区分两个问题：
-
-```text
-最终这个请求最多需要多少 blocks？
-本轮执行这些 token 前，需要保证多少 blocks 已经存在？
-```
-
-教学版可以先采用保守策略：admission 时为完整 prompt 分配 blocks。
-
-```python
-def can_allocate_prompt(self, request: RequestState) -> bool:
-    needed = required_blocks(len(request.prompt_token_ids), self.block_size)
-    missing = needed - len(request.block_table)
-    return len(self.free_blocks) >= missing
-```
-
-这样简单安全，但长 prompt 会更容易阻塞 waiting queue。
-
-更进一步的策略是按 prefill chunk 分配。
-
-例如本轮只算前 256 个 prompt tokens，就只保证 256 个 token 对应的 blocks 存在。
-
-```python
-def can_allocate_until(self, request: RequestState, target_tokens: int) -> bool:
-    needed = required_blocks(target_tokens, self.block_size)
-    missing = needed - len(request.block_table)
-    return len(self.free_blocks) >= missing
-```
-
-第一版建议实现 `can_allocate_until`。
-
-因为它和 continuous batching 的 token budget 更匹配。
+教学版可以先按本轮要处理到的位置做容量检查。是否一次为整条请求保留空间，还是每轮逐步增长，要和 admission、Decode 容量不足时的处理一起设计。
 
 ## 49.9 分配 blocks
 
-分配函数要保证 request 的 block table 至少覆盖目标 token 数。
+BlockManager 提供一个“确保 block table 足以容纳到目标 token 位置”的操作。例如，当前表能覆盖 16 个 token，本轮要处理到 20 个，系统只需要再分配一个 block。
 
-```python
-def allocate_until(self, request: RequestState, target_tokens: int) -> bool:
-    needed = required_blocks(target_tokens, self.block_size)
-    missing = needed - len(request.block_table)
+接口可以表达为：
 
-    if missing <= 0:
-        return True
+    ensure_capacity(request_id, target_token_count)
 
-    if len(self.free_blocks) < missing:
-        return False
+它应该做到：
 
-    for _ in range(missing):
-        block_id = self.free_blocks.pop()
-        request.block_table.append(block_id)
+1. 根据目标 token 数计算需要多少逻辑 block。
+2. 对照该请求已有的 block table，算出缺少多少物理 block。
+3. 检查全局 pool 是否够用。
+4. 够用时完成分配并更新映射；不够用时保持请求和 pool 状态不变。
 
-    return True
-```
+最后一点很重要。容量不足不能出现“free list 已经少了两个 block，但请求的 block table 没更新”这种半完成状态。多 block 分配要么全部成功，要么回滚。
 
-注意这个函数的语义是：
-
-```text
-保证 request 的 KV block table 可以容纳 [0, target_tokens) 这些 token。
-```
-
-它不表示这些 token 已经计算完成。
-
-是否计算完成由 `num_computed_tokens` 表示。
-
-这是一个很重要的区分。
-
-```text
-allocated tokens >= computed tokens
-```
-
-allocated 表示有位置可以写。
-
-computed 表示 KV 已经真的写入。
+还要区分 **allocated** 和 **computed**。分配只表示有位置可写；模型 forward 成功后，进度才可以标记为已计算。
 
 ## 49.10 prefill 阶段如何使用 paged KV
 
-假设一个请求 prompt 长度为 40，block size 为 16。
+假设 prompt 有 40 个 token，每个 block 可放 16 个 token。为了让例子清楚，先把这个 prompt 分成两段，每段 20 个 token。
 
-block table 为空。
+第一段开始前，block table 要能容纳前 20 个 token，因此需要两个 block。模型成功处理这段输入后，computed 进度更新到 20。
 
-第一轮 prefill chunk 处理 20 个 tokens。
+第二段开始前，block table 要能容纳到 40 个 token，因此再需要一个 block。模型成功处理后，输入 KV 才算全部准备完成。
 
-调度前调用：
+这两步有两个不同的状态：
 
-```python
-block_manager.allocate_until(request, target_tokens=20)
-```
+- BlockManager 记录空间够不够、逻辑 block 对应哪个物理 block。
+- Request 记录模型已经算完 prompt 的哪个位置。
 
-此时需要 2 个 blocks：
-
-```text
-tokens 0-15 -> block table[0]
-tokens 16-19 -> block table[1]
-```
-
-模型 forward 后：
-
-```python
-request.num_computed_tokens = 20
-```
-
-第二轮继续 prefill 20 个 tokens。
-
-调度前调用：
-
-```python
-block_manager.allocate_until(request, target_tokens=40)
-```
-
-此时需要 3 个 blocks。
-
-如果只已有 2 个，就再分配 1 个。
-
-模型 forward 后：
-
-```python
-request.num_computed_tokens = 40
-```
-
-这个请求完成 prefill，可以进入 decode。
+如果 forward 失败，不能只按计划把 computed 进度推进。进度必须反映实际完成的工作。
 
 ## 49.11 decode 阶段如何追加 token
 
-decode 每轮通常为每个 running request 生成 1 个 token。
+Decode 会不断增长请求的上下文。多数普通自回归路径中，每轮会为请求继续生成一个 token；这个新 token 也需要对应的 KV 空间。
 
-假设 request 当前总 token 数是：
+如果下一个位置仍在当前最后一个 block 中，不需要增加新 block。若它跨过 block 边界，BlockManager 就要从全局 pool 取一个新 block，并把它追加到该请求的映射里。
 
-```python
-total_tokens = len(request.prompt_token_ids) + len(request.output_token_ids)
-```
-
-本轮要生成下一个 token，它的 KV 会写到 position：
-
-```python
-next_pos = total_tokens
-```
-
-写入之前，要确保 `[0, next_pos + 1)` 有 block 覆盖。
-
-```python
-block_manager.allocate_until(request, target_tokens=next_pos + 1)
-```
-
-如果 `next_pos` 正好落入一个新 logical block，就会分配新 physical block。
-
-例如 block size 为 16：
-
-```text
-position 15 -> 仍在第 0 个 logical block
-position 16 -> 需要第 1 个 logical block
-```
-
-这就是 paged KV cache 支持动态增长的关键。
+例如 block size 为 16 时，位置 15 还在第一个 block；位置 16 已经进入下一个 block。边界检查若漏掉，可能越界写入或覆盖其他请求的 KV。
 
 ## 49.12 token position 到 physical slot
 
-Paged KV cache 的核心地址翻译是：
+一个请求用 token position 表示逻辑顺序。要找到具体 KV 存储位置，系统通常要完成这几步：
 
-```text
-token position -> logical block id -> physical block id -> offset in block
-```
+    token position
+      -> request 的逻辑 block 编号
+      -> block table 查到物理 block
+      -> 找到这个 block 内的 offset
 
-对应代码：
+这个映射关系是教学模型。真实 GPU 地址还会受 layer、head、dtype、tensor layout、并行 rank 和 backend 影响。不要把“物理 block 编号乘 block size”写成所有 runtime 的完整寻址公式。
 
-```python
-def physical_slot(request: RequestState, token_pos: int, block_size: int) -> int:
-    logical_block_id = token_pos // block_size
-    offset = token_pos % block_size
-    physical_block_id = request.block_table[logical_block_id]
-    return physical_block_id * block_size + offset
-```
-
-如果底层 KV buffer 是按 `[num_blocks, block_size, ...]` 存储，也可以保留二维坐标：
-
-```python
-def physical_block_and_offset(request, token_pos, block_size):
-    logical_block_id = token_pos // block_size
-    offset = token_pos % block_size
-    return request.block_table[logical_block_id], offset
-```
-
-真实 kernel 需要更复杂的 stride、layer、head、head_dim 信息。
-
-但对 scheduler 和 BatchBuilder 来说，理解到 block 和 offset 已经足够。
+对初学者先记住：**请求按逻辑顺序访问；BlockManager 负责查它对应的物理存储。**
 
 ## 49.13 slot mapping 是什么
 
-在教学版连续 KV cache 中，模型可能默认第 $i$ 个 input token 的 KV 写到第 $i$ 个位置。
+不少 serving 实现会把本轮输入 token 对应的 KV 写入位置整理成 slot mapping 一类的 metadata。它告诉模型执行路径：本轮计算出的 KV 应该写到哪些物理位置。
 
-Paged KV cache 下，这不成立。
+例如，A 和 B 的 token 逻辑位置都可能是 0，但 A 的第一个物理 block 是 7，B 的第一个物理 block 是 3。它们不能因为逻辑位置相同就写到同一块显存。
 
-因为不同请求的物理 block 可以分散在全局 block pool 中。
-
-所以 BatchBuilder 需要给本轮每个 input token 生成一个 `slot_mapping`。
-
-例如 batch 中有两个请求：
-
-```text
-request A 本轮 prefill positions: 0, 1, 2
-request B 本轮 decode position: 17
-```
-
-它们对应物理 slot 可能是：
-
-```text
-A pos 0  -> block 8 offset 0 -> slot 128
-A pos 1  -> block 8 offset 1 -> slot 129
-A pos 2  -> block 8 offset 2 -> slot 130
-B pos 17 -> block 3 offset 1 -> slot 49
-```
-
-于是：
-
-```python
-slot_mapping = [128, 129, 130, 49]
-```
-
-模型 forward 写 KV 时，不再写到连续位置，而是按 `slot_mapping` 写到全局 KV buffer。
-
-这是从 list KV cache 升级到 paged KV cache 时最容易漏掉的一步。
+教学版可以用一维 slot 编号帮助理解；实际后端可能使用不同结构或直接使用 block 和 offset。关键是 BatchBuilder 生成的写入映射必须和 block table、请求顺序、attention backend 一致。
 
 ## 49.14 block table 传给谁
 
-slot mapping 用于写当前 token 的 KV。
+block table 主要帮助 attention 路径找到请求已经积累的历史 KV。Slot mapping 一类的 metadata 主要说明本轮输入的 KV 要写到哪里。
 
-block table 用于 attention 读取历史 KV。
+可以这样记：
 
-两者作用不同。
+| 信息 | 主要用途 |
+|---|---|
+| block table | 读取这个请求之前已经准备好的 KV |
+| slot mapping / 写入映射 | 保存本轮新计算的 KV |
+| positions | 告诉模型这些 token 在逻辑序列中的位置 |
+| sequence length | 告诉 attention 当前可见的上下文范围 |
 
-```text
-slot mapping: 当前输入 token 的 KV 写到哪里
-block table: 这个请求历史 token 的 KV 从哪里读
-```
-
-对于 prefill：
-
-```text
-当前 chunk 的 token 要写 KV，也要读同一个请求前面已经 computed 的 KV。
-```
-
-对于 decode：
-
-```text
-当前 token 要写 KV，也要 attend 到 prompt + previous output 的所有历史 KV。
-```
-
-因此 ModelInput 至少要包含：
-
-```python
-model_input.input_ids
-model_input.positions
-model_input.slot_mapping
-model_input.block_tables
-model_input.seq_lens
-```
-
-其中：
-
-1. `input_ids`：本轮实际输入 token。
-2. `positions`：这些 token 的逻辑 position。
-3. `slot_mapping`：这些 token 写 KV 的物理位置。
-4. `block_tables`：每个 request 的 logical block 到 physical block 映射。
-5. `seq_lens`：每个 request 当前可见的上下文长度。
+不同 runtime 的字段名和组织方式可能不同。阅读源码时，沿着 BatchBuilder 的输出继续追到 ModelRunner 和 attention backend，确认 metadata 的生产者和消费者是一致的。
 
 ## 49.15 BatchBuilder 的改造
 
-上一章的 scheduler 输出 `BatchPlan`。
+第 48 章的 Scheduler 输出的是逻辑执行计划，例如“请求 A 处理 prompt 的下一段”“请求 B Decode 一个 token”。切成分页 KV 后，BatchBuilder 还要把计划转换为模型执行所需的 token、位置和 KV 映射。
 
-现在 BatchBuilder 要根据 `BatchPlan` 构造 paged KV metadata。
+重点是把三种信息对应起来：
 
-简化代码：
+1. 这轮处理的是哪个请求。
+2. 处理的是请求中的哪些 token 位置。
+3. 这些位置对应哪些 KV block 和写入槽位。
 
-```python
-def build_model_input(batch_plan, block_size):
-    model_input = ModelInput()
-
-    for item in batch_plan.items:
-        request = item.request
-        start = item.start_pos
-        end = item.start_pos + item.num_tokens
-
-        for pos in range(start, end):
-            token_id = request.all_token_ids[pos]
-            model_input.input_ids.append(token_id)
-            model_input.positions.append(pos)
-            model_input.slot_mapping.append(
-                physical_slot(request, pos, block_size)
-            )
-
-        model_input.block_tables.append(request.block_table)
-        model_input.seq_lens.append(end)
-
-    return model_input
-```
-
-这里的 `seq_lens.append(end)` 是简化写法。
-
-真实系统里 prefill chunk、decode、prefix cache、causal mask、attention backend 对 seq len 的定义可能不同。
-
-但教学版先抓住主线：
-
-```text
-本轮输入 token 写哪里，用 slot mapping。
-历史 KV 读哪里，用 block table。
-```
+如果这三种信息顺序错位，可能出现 A 的 token 写进 B 的 block，或者 attention 读取了错误请求的历史 KV。真实 backend 可能还有额外 metadata；教学版要把本轮计划和执行输入打印出来做一致性检查。
 
 ## 49.16 Scheduler 和 BlockManager 的边界
 
-不要让 scheduler 直接操作 `free_blocks`。
+Scheduler 决定本轮想处理哪些请求、每个请求推进多少 token。BlockManager 负责 block pool 的查询、分配、映射和释放。
 
-更好的边界是：
+Scheduler 可以向 BlockManager 询问：
 
-```text
-Scheduler 负责决定本轮想调度哪些 request 和多少 token。
-BlockManager 负责判断 KV block 是否够，并完成分配释放。
-```
+- 目标位置需要多少 block？
+- 现在是否有足够空间？
+- 分配后请求的映射是什么？
+- 完成时如何归还？
 
-Scheduler 可以调用：
-
-```python
-block_manager.can_allocate_until(request, target_tokens)
-block_manager.allocate_until(request, target_tokens)
-block_manager.free(request)
-block_manager.num_free_blocks()
-```
-
-但不要写：
-
-```python
-block_manager.free_blocks.pop()
-```
-
-原因是后续你可能要加入：
-
-1. prefix sharing。
-2. ref count。
-3. LRU eviction。
-4. CPU offload。
-5. preemption。
-
-如果 scheduler 到处直接改 free list，后面很难演进。
+Scheduler 不应直接从 free block 列表里取 ID，再自己更新 request block table。否则资源管理规则会散落在多个模块，下一章加入前缀共享和引用计数时更容易出错。
 
 ## 49.17 admission control 的变化
 
-list KV cache 时代，admission control 可能只看请求数：
+有了全局 pool，Scheduler 不再只看“最多同时运行多少请求”。它还要检查：
 
-```python
-if len(running) < max_running_requests:
-    admit(request)
-```
+- 当前 token budget 是否允许本轮工作。
+- block pool 是否能容纳本轮所需 KV。
+- 这个请求继续生成时是否可能遇到空间不足。
+- 失败时能否让请求留在 waiting，而不是半进入 running。
 
-paged KV cache 后，至少要同时看：
+安全的顺序是：
 
-1. running request 数。
-2. token budget。
-3. free blocks。
-4. 本轮 prefill chunk 需要的目标 token 数。
+    检查资源
+      -> 成功分配
+      -> 更新请求状态
+      -> 加入本轮计划
 
-简化策略：
-
-```python
-if len(running) >= max_running_requests:
-    keep_waiting(request)
-elif not block_manager.can_allocate_until(request, target_tokens):
-    keep_waiting(request)
-elif remaining_token_budget < chunk_tokens:
-    keep_waiting(request)
-else:
-    block_manager.allocate_until(request, target_tokens)
-    schedule_prefill(request, chunk_tokens)
-```
-
-这个顺序可以调整。
-
-但一定要避免：
-
-```text
-先把 request 状态改成 running，再发现 KV block 不够。
-```
-
-正确顺序应该是：
-
-```text
-先检查资源 -> 分配资源 -> 修改状态 -> 加入 batch plan
-```
-
-失败时 request 仍然留在 waiting queue。
+若分配失败，请求保持在等待状态，block pool 也不能出现部分更新。若采取逐块增长策略，还要定义 Decode 中途无可用 block 时的处理办法。
 
 ## 49.18 decode 前也要检查 block
 
-很多人会只在 prefill admission 时检查 KV block。
+只在 Prefill admission 时检查一次是不够的。输出继续增长，到达 block 边界时还需要新空间。
 
-这是不够的。
+第一版有两种清楚的设计选择：
 
-decode 会不断生成新 token，也会继续消耗 KV blocks。
+| 选择 | 行为 | 取舍 |
+|---|---|---|
+| 接纳时保守预留上限 | 按 prompt 加最大输出长度预留足够空间 | 逻辑简单、容易避免中途无空间，但可能压低并发 |
+| 按需增长 | Prefill 和 Decode 逐步申请新 block | 更灵活，但必须处理申请失败、等待、抢占或终止 |
 
-当一个请求生成到 block 边界时，需要新 block。
+不能只说“没 block 时跳过这一轮”，然后不定义何时恢复。若运行请求因为空间不足而暂停，而其他请求又不会释放空间，系统可能一直卡住。
 
-如果此时 free blocks 不够，会出现两种选择：
-
-1. 暂停这个请求，等待其他请求释放 block。
-2. 触发 preemption、swap 或 recompute。
-
-教学版先采用第一种。
-
-```python
-def can_schedule_decode(request):
-    next_pos = request.total_tokens()
-    return block_manager.can_allocate_until(request, next_pos + 1)
-```
-
-如果不能 allocate，本轮不要调度这个 request。
-
-但要打日志。
-
-```text
-skip decode request=req-7 reason=no_free_block next_pos=1024 free_blocks=0
-```
-
-否则你会看到 TPOT 突然变大，却不知道原因是 KV block 不够。
+本章的教学版先选较简单的容量策略，并把申请失败作为显式状态处理；后续第 51 章再学习 preemption 和恢复。
 
 ## 49.19 free request 的时机
 
-请求释放 KV blocks 的时机包括：
+请求结束时，BlockManager 应归还它持有的 blocks。结束原因不止正常生成完成，还包括：
 
-1. 正常生成到 stop token。
-2. 达到 max output tokens。
-3. 客户端主动 abort。
-4. 请求超时。
-5. 模型执行失败。
-6. sampling 或 detokenize 失败。
+- 达到最大输出长度或停止条件。
+- 客户端取消。
+- 请求超时。
+- ModelRunner 报错。
+- 输出处理失败。
 
-不要只处理第一种。
-
-最小实现：
-
-```python
-def finish_request(request, reason):
-    request.status = "FINISHED"
-    request.finish_reason = reason
-    block_manager.free(request)
-```
-
-abort 也必须释放：
-
-```python
-def abort_request(request):
-    request.status = "ABORTED"
-    block_manager.free(request)
-```
-
-失败也必须释放：
-
-```python
-def fail_request(request, error):
-    request.status = "FAILED"
-    request.error = error
-    block_manager.free(request)
-```
-
-线上 KV 泄漏的高频来源就是某条异常路径忘记 free。
+清理逻辑应从这些终止路径统一调用。否则正常请求都能释放，但取消请求悄悄占用显存，运行一段时间后新请求会因为 block 不足而排队。
 
 ## 49.20 free 函数要幂等
 
-真实系统里，一个请求可能在多个路径触发 cleanup。
+请求可能通过多个异常路径到达清理流程。例如客户端断开时请求已取消，稍后执行结果返回，又触发一次完成处理。
 
-例如客户端断开时触发 abort，同时 worker 返回时又发现请求已结束。
+第一版同步实现可以让 free 操作在 block table 已清空时直接返回。关键是归还 blocks 后立刻清空该请求的映射，避免重复把同一个 block 放回 free pool。
 
-所以 `free` 最好设计成幂等。
-
-```python
-def free(self, request: RequestState):
-    if not request.block_table:
-        return
-
-    for block_id in request.block_table:
-        self.free_blocks.append(block_id)
-
-    request.block_table = []
-```
-
-如果未来加入 ref count，则变成：
-
-```python
-for block_id in request.block_table:
-    self.ref_count[block_id] -= 1
-    if self.ref_count[block_id] == 0:
-        self.free_blocks.append(block_id)
-```
-
-幂等 cleanup 可以减少很多线上状态机 bug。
+如果系统改成异步多线程，单靠“空表就返回”还不够；要由一个明确的 owner 串行化释放，或通过锁、消息队列等机制保证状态安全。本章先限定在单进程同步 loop。
 
 ## 49.21 防止 double free
 
-幂等不等于可以随便重复释放。
+如果同一个物理 block 被重复放回 free pool，它可能被两个请求同时分配。模型随后写入其中一个请求的 KV，就可能覆盖另一个请求的数据，表现为难以复现的输出异常。
 
-如果 request 的 block table 没有清空，重复 free 会把同一个 block 放回 free list 两次。
+开发阶段可以维护一份已分配 block ID 集合：
 
-这会导致两个请求拿到同一个 physical block，KV 相互覆盖。
+- 分配时确认这个 ID 不在集合中。
+- 释放时确认它确实由当前请求持有。
+- 释放后从集合删除，并清空请求映射。
 
-因此 free 后必须清空：
-
-```python
-request.block_table = []
-```
-
-调试期还可以维护一个 allocated set：
-
-```python
-self.allocated_blocks = set()
-```
-
-分配时：
-
-```python
-assert block_id not in self.allocated_blocks
-self.allocated_blocks.add(block_id)
-```
-
-释放时：
-
-```python
-assert block_id in self.allocated_blocks
-self.allocated_blocks.remove(block_id)
-```
-
-这个 debug set 在高性能路径可以关掉，但教学项目非常建议保留。
-
-它能快速抓住 double free 和 block 重复分配。
+这些检查不一定要留在高性能路径，但对学习和调试很有价值。prefix cache 加入后，block 还可能被缓存引用，释放语义会改变；那时不能简单把所有 request block table 里的 ID 都直接归还到 free pool。
 
 ## 49.22 block table 的生命周期
 
-一个请求的 block table 生命周期是：
+一个普通请求的 block table 会随着输入和输出增长：
 
-```text
-WAITING: []
-PREFILLING: 随 prompt chunk 增长
-DECODING: 随 output token 增长
-FINISHED / ABORTED / FAILED: free 后清空
-```
+| 阶段 | block table |
+|---|---|
+| waiting | 通常还没有已分配 block |
+| prefill | 随已分配的输入空间逐步扩展 |
+| decode | 跨过 block 边界时继续扩展 |
+| finished / aborted / failed | 由 BlockManager 释放，映射清空 |
 
-示例：
-
-```text
-request A, block_size=4
-
-初始:
-  block_table = []
-  computed = 0
-
-prefill 6 tokens:
-  block_table = [10, 3]
-  computed = 6
-
-decode 到 position 8:
-  block_table = [10, 3, 7]
-  computed = 9
-
-finish:
-  free blocks 10, 3, 7
-  block_table = []
-```
-
-面试里如果能把这个生命周期讲清楚，说明你理解的不是概念，而是工程状态流。
+注意 block table 覆盖范围和模型实际算完的范围不是一回事。前者说明可写到哪里，后者说明 KV 已经准备到哪里。BatchBuilder 和 attention backend 应使用与当前阶段一致的进度。
 
 ## 49.23 和 continuous batching 的结合
 
-现在把第 48 章和本章合起来。
+每轮 continuous batching 可以按以下顺序处理 KV：
 
-每个 iteration 的顺序可以是：
+1. 先收尾上一轮已完成、取消或失败的请求。
+2. 把它们持有且无其他引用的 blocks 归还。
+3. 检查 running 请求本轮是否需要新空间。
+4. 为能够执行的 Prefill/Decode 生成计划。
+5. 在资源和预算允许时接纳 waiting 请求。
+6. BatchBuilder 生成本轮模型输入及 KV 映射。
+7. 模型执行后推进实际计算进度。
 
-```text
-1. 清理 finished / aborted / failed 请求，释放 blocks。
-2. 为 running decode 请求检查下一 token 是否需要新 block。
-3. 在 token budget 内选择可 decode 的请求。
-4. 为 running prefill 请求分配 chunk 所需 blocks。
-5. 从 waiting queue 中接纳新请求，分配首个 prefill chunk 的 blocks。
-6. BatchBuilder 生成 input ids、positions、slot mapping、block tables。
-7. Worker 执行 model forward。
-8. OutputProcessor 更新 token、状态和 metrics。
-```
-
-注意第一步放在前面。
-
-如果先调度新请求，再释放上一轮已经完成的请求，就会低估 free blocks，导致不必要的排队。
+若先判断新请求能否进入、之后才清理已完成请求，就可能把已可释放的 block 当成不可用，造成不必要等待。资源状态的更新时间要和 engine loop 的轮次边界一致。
 
 ## 49.24 OOM 应该在哪里被拦住
 
-理想情况下，OOM 不应该发生在 model forward 中。
+KV block 不足可以在调度阶段检查，所以应尽量在把请求送进 ModelRunner 前发现。但这只能防止可预见的 KV 容量不足，不能保证整个 GPU 一定不会 OOM。
 
-它应该在 scheduler 阶段被拦住。
+GPU 还要容纳模型权重、activation、临时 workspace、通信 buffer、CUDA Graph 等资源。不同运行时也会用不同方式估算可用 KV 容量。
 
-也就是说：
-
-```text
-如果本轮 KV blocks 不够，就不要把这个 request 放进 batch。
-```
-
-这要求 scheduler 在构建 batch plan 前就问 block manager。
-
-错误路径：
-
-```text
-schedule request -> build tensor -> model forward -> CUDA OOM
-```
-
-正确路径：
-
-```text
-check blocks -> allocate blocks -> schedule request -> model forward
-```
-
-当然真实系统还可能因为 activation、workspace、fragmentation、CUDA graph 等原因 OOM。
-
-但 KV cache 这一部分应该尽量通过 block budget 提前控制。
+因此本章的准确表述是：**BlockManager 可以拦住已知的 KV block 分配失败；其他 GPU 内存错误仍需单独监控和处理。**
 
 ## 49.25 debug log 设计
 
-升级 paged KV cache 后，必须增加 block 维度的日志。
+调试时至少记录 pool 变化和请求变化。
 
-每轮 scheduler log 可以包含：
+每轮日志可以包括：
 
-```text
-step=128
-free_blocks_before=1024
-free_blocks_after=1008
-allocated_blocks=16
-freed_blocks=4
-waiting=37
-running=64
-prefill_reqs=3
-prefill_tokens=512
-decode_reqs=61
-decode_tokens=61
-skip_no_block=2
-```
+    step=128
+    free_blocks_before=1024
+    allocated_blocks=16
+    freed_blocks=4
+    free_blocks_after=1012
+    waiting=37
+    running=64
+    allocation_failed=2
 
-单个 request 的状态变化可以记录：
+请求日志可以记录：
 
-```text
-request=req-12 event=allocate target_tokens=256 new_blocks=16 block_table_len=16
-request=req-12 event=free blocks=21 reason=finished
-request=req-8 event=skip_decode reason=no_free_block next_pos=2048
-```
+    request=req-12 event=allocate target_tokens=256 blocks_added=16
+    request=req-12 event=free reason=finished blocks_returned=21
+    request=req-8 event=allocation_wait reason=no_free_block
 
-这些日志可以回答：
-
-1. 请求为什么排队？
-2. decode 为什么断流？
-3. free blocks 是否长期下降？
-4. 是否存在 KV 泄漏？
-5. block size 是否导致浪费过大？
-
-没有这些日志，paged KV cache 的 bug 很难定位。
+日志不需要写 prompt 内容。request ID、事件、block 数和原因通常足以帮助定位资源问题，也能减少把用户输入写进普通日志的风险。
 
 ## 49.26 需要观测哪些指标
 
-除了 TTFT、TPOT 和 throughput，还要新增 memory 指标。
+除 TTFT、TPOT 和吞吐外，还应观察 KV pool：
 
-| 指标 | 含义 |
+| 指标 | 用途 |
 |---|---|
-| free blocks | 当前空闲 block 数 |
-| used blocks | 当前被请求占用的 block 数 |
-| block utilization | 已用 token 数 / 已分配 block 容量 |
-| internal fragmentation | block 内未使用 token slot 占比 |
-| allocation failure count | 因 block 不足导致无法调度的次数 |
-| skip decode no block | decode 因无 block 被跳过次数 |
-| leaked blocks | 理论 used 与实际 allocated 不一致 |
+| free / allocated blocks | 观察资源是否持续被占用 |
+| 分配失败次数 | 判断 KV 是否限制接纳 |
+| 取消或失败后的归还量 | 检查异常路径是否释放 |
+| 每请求已分配容量 | 识别长请求占用和过度预留 |
+| block 内空闲位置 | 估计末尾未填满造成的浪费 |
+| 使用量随时间变化 | 发现请求完成后资源没有恢复 |
 
-block utilization 可以粗略计算：
-
-```text
-used_token_slots / (allocated_blocks * block_size)
-```
-
-短请求很多时，这个值可能偏低。
-
-长请求很多时，这个值通常更高。
+block 使用率只说明空间使用情况，不单独代表性能。要判断分页 KV 是否改善了服务能力，还需要结合吞吐、TTFT、TPOT 和排队时间看。
 
 ## 49.27 压测场景一：短请求高并发
 
-workload：
+准备很多短输入、短输出请求，让它们持续进入并完成。重点观察：
 
-```text
-prompt length: 32-64
-output length: 16-64
-并发: 高
-```
+- 请求结束后 free block 数是否回升。
+- 新请求是否能复用刚释放的 block。
+- 短请求高周转时是否出现重复分配或 double free。
+- 资源使用量是否随时间稳定，而不是不断上涨。
 
-观察：
-
-1. free blocks 是否快速回收。
-2. finished 请求是否及时释放。
-3. block 内部碎片是否明显。
-4. output TPS 是否比 list KV cache 更稳定。
-
-这个场景主要验证 block 复用。
-
-如果请求完成后 free blocks 不回升，说明释放路径有问题。
+这个场景主要检查释放与复用，不足以单独证明长上下文的容量表现。
 
 ## 49.28 压测场景二：长 prompt 短输出
 
-workload：
+准备长输入、短输出的请求，观察输入处理阶段的 block 需求和排队：
 
-```text
-prompt length: 4K-16K
-output length: 8-32
-并发: 中等
-```
+- Prefill 的每一段是否都有足够空间。
+- block 分配是否与实际处理进度一致。
+- 新请求在容量不足时是否仍留在 waiting。
+- KV 占用是否达到上限后保持稳定。
 
-观察：
-
-1. admission control 是否能拦住 block 不足。
-2. chunked prefill 是否按目标 token 分配 blocks。
-3. long prompt 是否把 free blocks 快速耗尽。
-4. waiting queue 是否因为 KV 不足持续增长。
-
-这个场景主要验证 prefill block 分配和 token budget 的配合。
+如果启用了 chunked prefill，要把 chunk 大小和 request 长度记录下来；不同设置下的结果不能直接混在一起比较。
 
 ## 49.29 压测场景三：长输出 decode
 
-workload：
+准备较短输入、较长输出，让请求多次跨过 block 边界。观察：
 
-```text
-prompt length: 128-512
-output length: 2K-8K
-并发: 中等到高
-```
+- 是否在进入新逻辑 block 前分配了物理 block。
+- block table 是否按请求增长。
+- 空间不足时请求是否有明确状态，而不是永久挂起。
+- 请求完成或取消后，所有持有的 block 是否归还。
 
-观察：
-
-1. decode 到 block 边界时是否正确追加 block。
-2. free blocks 是否随 output 增长持续下降。
-3. no block 时是否跳过 decode 或触发后续策略。
-4. TPOT p99 是否因 block 不足出现尖刺。
-
-这个场景主要验证 decode 动态扩展。
-
-如果只测短输出，很容易漏掉 decode append block 的 bug。
+这个场景能发现只测短输出时容易遗漏的 Decode 扩展问题。
 
 ## 49.30 和 prefix caching 的关系
 
-本章第一版 paged KV cache 不实现 prefix caching。
+本章的 block pool 只管理每个请求自己的 KV，不做跨请求共享。下一章才加入 prefix cache。
 
-但数据结构要为它留出空间。
+加入共享后，block 不一定能在一个请求结束时马上归还，因为别的请求可能仍在使用它，或者缓存希望暂时保留它。因此需要引用计数、缓存身份和淘汰规则。
 
-prefix caching 需要：
-
-1. block hash。
-2. ref count。
-3. cached block map。
-4. copy-on-write 或 append-only 语义。
-
-所以 `BlockManager` 最好不要只是一组裸 list 操作。
-
-可以预留 block 对象：
-
-```python
-class KVCacheBlock:
-    def __init__(self, block_id: int):
-        self.block_id = block_id
-        self.ref_count = 0
-        self.block_hash = None
-```
-
-第一版即使不用 `block_hash`，也可以把 `ref_count` 先设为 0 或 1。
-
-这样下一章或后续章节加入 prefix caching 时，不需要推翻 block manager。
+现在先把边界做清楚：本章只验证独占 block 的申请、映射和释放。不要提前把一个“free block”概念写成能同时处理共享缓存和活跃请求的完整机制。
 
 ## 49.31 和 preemption 的关系
 
-Paged KV cache 也为 preemption 做准备。
+全局 block pool 让系统能够看见每个请求占用了哪些 KV block。第 51 章会利用这些信息，讨论空间不足时暂停某个请求、重新计算它的上下文，或把 KV 状态搬到其他存储。
 
-当 free blocks 不够时，系统可以选择：
-
-1. 不接纳新请求。
-2. 暂停某些 running 请求。
-3. 释放低优先级请求的 blocks，后续 recompute。
-4. 把部分 KV blocks swap 到 CPU。
-
-第一版只做第一种。
-
-但如果 block manager 已经统一管理 request 到 blocks 的映射，后续实现 preemption 会清晰很多。
-
-因为你可以明确知道：
-
-```text
-抢占 request A 能释放多少 blocks？
-恢复 request A 需要重新计算多少 tokens？
-```
-
-如果 KV cache 仍然散落在各个 request 私有 list 中，就很难做这些策略。
+本章不实现这些策略。它只需提供清楚的 request-to-block 映射和可验证的释放流程。要支持抢占，还要额外记录请求从哪里恢复、哪些 KV 已失效，以及恢复期间如何避免请求被错误地再次调度。
 
 ## 49.32 常见 bug
 
-bug 一：分配了 block，但 request 状态更新失败。
+1. **Block 已从 pool 取出，请求映射却没更新。**
+   分配失败时需要保持状态不变，或完整回滚。
 
-```text
-结果：block 被占用但请求没有进入 running，形成 KV 泄漏。
-```
+2. **释放后没有清空 request block table。**
+   重复清理时可能 double free。
 
-解决：资源分配和状态修改要么放在同一个受控流程里，要么失败时回滚。
+3. **Decode 跨 block 边界时没有申请新 block。**
+   可能越界写入或破坏其他请求的 KV。
 
-bug 二：free 后没有清空 block table。
+4. **逻辑位置被当成物理位置。**
+   不同请求可能写到相同位置，输出会出现难以解释的污染。
 
-```text
-结果：重复 free 时同一个 block 被放回 free list 多次。
-```
+5. **BatchBuilder 的请求顺序和 block table 顺序不同。**
+   attention 可能读取错请求的历史 KV。
 
-bug 三：decode 到 block 边界时没有分配新 block。
+6. **把分配成功误当成计算完成。**
+   forward 失败后仍推进 computed 进度，会让后续 attention 读取未写入的 KV。
 
-```text
-结果：写 KV 越界，或覆盖上一个 block 的内容。
-```
+7. **只清理正常完成请求。**
+   取消、超时和异常也要归还资源。
 
-bug 四：slot mapping 用了逻辑 position，而不是物理 slot。
-
-```text
-结果：不同请求写入同一段 KV，生成内容互相污染。
-```
-
-bug 五：block table 传给 kernel 的顺序和 batch request 顺序不一致。
-
-```text
-结果：attention 读错请求的历史 KV。
-```
-
-bug 六：prefill chunk 的 seq len 设置错误。
-
-```text
-结果：attention mask 错误，要么看不到历史 token，要么看到了未来 token。
-```
-
-bug 七：abort 请求没有释放 blocks。
-
-```text
-结果：free blocks 持续下降，最终所有请求都进不来。
-```
-
-bug 八：can_allocate 和 allocate 使用的 target_tokens 不一致。
-
-```text
-结果：检查时够，真正分配时不够，或者过度保守导致吞吐下降。
-```
+8. **KV 不足时只跳过 Decode，不定义恢复办法。**
+   运行请求可能占着现有 blocks，却永远等不到新空间。
 
 ## 49.33 面试高频问题
 
-问题一：为什么要把 KV cache 从连续存储改成 paged 存储？
+**为什么要把 KV cache 改成 paged 管理？**
+请求长度和生命周期不同，逐请求连续预留会造成空间利用和扩展困难。分页管理通过全局 block pool 分配固定大小的空间，让每个请求的逻辑 token 顺序映射到可能不连续的物理 block。
 
-回答要点：因为 online serving 中请求长度和生命周期高度动态，连续预留会浪费显存，动态连续分配会产生碎片。paged KV cache 把逻辑 token 序列映射到固定大小的物理 blocks，使请求逻辑连续但物理不连续，从而提升显存复用和并发能力。
+**block table 做什么？**
+记录请求的逻辑 block 到物理 block 的映射。模型读取某段历史时，后端沿着映射找到对应 KV。
 
-问题二：block table 的作用是什么？
+**slot mapping 和 block table 有什么差别？**
+block table 表示一个请求现有 KV 的整体映射；slot mapping 一类 metadata 通常用于说明本轮新 KV 写到哪里。具体字段依赖 runtime 和 backend。
 
-回答要点：block table 记录一个请求的 logical block 到 physical block 的映射。attention 读取历史 KV 时，通过 token position 计算 logical block 和 offset，再查 block table 找到 physical block。
+**什么时候需要新 block？**
+Prefill 需要容纳新的输入 token 时，或 Decode 生成的位置跨过当前 block 边界时。分配应在模型写入前完成。
 
-问题三：slot mapping 和 block table 有什么区别？
+**分页 KV 能防止所有 OOM 吗？**
+不能。它能帮助管理 KV block 容量，但 activation、workspace、权重和其他 GPU buffer 也会占内存，需要独立监控和处理。
 
-回答要点：slot mapping 描述本轮输入 token 的 KV 要写到哪个物理 slot；block table 描述这个请求历史 KV 分布在哪些 physical blocks。前者偏写入，后者偏读取。
-
-问题四：paged KV cache 如何影响 scheduler？
-
-回答要点：scheduler 不能只看请求数，还要看 free blocks 和 token budget。prefill admission、prefill chunk、decode append token 前都要判断 KV block 是否足够，避免调度后才 OOM。
-
-问题五：为什么 decode 阶段也可能分配新 block？
-
-回答要点：decode 每生成一个 token 都要追加 KV。当 token position 跨过 block 边界时，需要新的 logical block，因此要从 block pool 分配新的 physical block。
-
-问题六：paged KV cache 还有什么浪费？
-
-回答要点：它减少连续预留和外部碎片，但仍然有 block 内部碎片。最后一个 block 可能没有填满，block size 越大内部浪费越明显。
+**完成请求时为什么不能直接把 block ID 丢回 free list？**
+独占缓存阶段可以在 request 结束时归还；加入 prefix sharing 后，别的请求或缓存可能仍然引用它，必须按引用和缓存状态处理。
 
 ## 49.34 标准回答模板
 
-如果面试官问“你如何把一个教学版 KV cache 升级成 paged KV cache”，可以这样回答：
+如果面试官问“你会如何把简单 KV cache 升级为 paged KV cache”，可以这样回答：
 
-```text
-我会先把每个 request 私有的 list KV cache 改成全局 block pool。GPU 上预先切出固定大小的 KV blocks，每个 request 只维护一张 block table，记录它的 logical blocks 映射到哪些 physical blocks。这样 request 逻辑 token 序列仍然连续，但物理 KV 不要求连续。
-
-数据结构上，我会新增 BlockManager，维护 free blocks、block size、request block table，第一版可以先不做 prefix cache 和 preemption。BlockManager 提供 can_allocate_until、allocate_until、free 这些接口，scheduler 不直接操作 free list。
-
-调度流程上，prefill chunk 执行前根据 target token 数分配足够 blocks；decode 每生成下一个 token 前，也检查 next_pos + 1 是否需要新 block。只有 KV block 足够时，request 才能进入 batch plan，避免 model forward 时才发生 KV OOM。
-
-BatchBuilder 需要同步改造。除了 input ids 和 positions，还要生成 slot mapping 和 block tables。slot mapping 用来告诉模型本轮输入 token 的 KV 写到哪个物理 slot，block table 用来让 attention 读取历史 KV。
-
-最后，我会把所有终止路径都接到 block_manager.free，包括 finished、abort、timeout 和 failed，并增加 free_blocks、used_blocks、allocation failure、skip decode no block、block utilization 等指标，用短请求高并发、长 prompt 短输出、长输出 decode 三类 workload 验证 block 分配、复用和释放是否正确。
-```
+> 我会把每个请求私有的增长列表改成一个全局 block pool，并由 BlockManager 维护每个请求的 block table。请求仍按 token 顺序工作，但逻辑 block 可以映射到不连续的物理 block。
+>
+> Scheduler 在接纳或推进请求前查询所需容量，BatchBuilder 根据 block table 准备当前 token 的写入位置和历史 KV 映射。这里要区分已分配空间和模型已经计算完成的位置。请求完成、取消或失败时统一释放，清理后清空映射，并检查是否重复归还。
+>
+> 第一版我会把 prefix sharing 和 preemption 留到后续实现，同时明确 Decode 无空间时的处理规则，不能让请求无限期挂起。验证时检查长短请求、block 边界、取消和失败路径，记录分配失败、free block、KV 使用量、TTFT 和 TPOT。KV 容量检查能拦住一部分 OOM，但不能替代其他 GPU 内存监控。
 
 ## 49.35 小练习
 
-1. 给 `RequestState` 增加 `block_table` 和 `num_computed_tokens` 字段。
-2. 实现 `required_blocks(num_tokens, block_size)`。
-3. 实现 `BlockManager.can_allocate_until`。
-4. 实现 `BlockManager.allocate_until`。
-5. 实现幂等的 `BlockManager.free`。
-6. 写一个单测：block size 为 4，分配 0、1、4、5、8、9 个 tokens 分别需要多少 blocks。
-7. 写一个单测：request free 后 free block 数恢复。
-8. 写一个单测：重复 free 不会 double free。
-9. 实现 `physical_slot(request, token_pos, block_size)`。
-10. 改造 BatchBuilder，生成 `slot_mapping`。
-11. 构造两个 request 的 block table，验证 batch 中 slot mapping 不冲突。
-12. 在 scheduler log 中加入 `free_blocks_before` 和 `free_blocks_after`。
-13. 构造长输出 workload，验证 decode 跨 block 边界时会分配新 block。
-14. 构造 abort 请求，验证 KV blocks 被释放。
-15. 写一段面试回答：为什么 slot mapping 和 block table 都需要？
+1. 画出全局 block pool 和两个请求各自 block table 的关系。
+2. 用 block size 为 16 的例子，说明 17 个 token 为什么需要两个 block。
+3. 为 BlockManager 写出检查、分配、查询映射和释放四个操作的接口说明。
+4. 区分 request 已分配位置和模型已计算位置。
+5. 画出 Prefill chunk 扩展 block table 的过程。
+6. 画出 Decode 跨过 block 边界前后的映射变化。
+7. 解释 block table 与 slot mapping 的职责差别。
+8. 设计一个重复释放检查，确保同一物理 block 不会被分配给两个请求。
+9. 设计一个 KV 空间不足时的行为，说明请求是等待、失败还是被抢占。
+10. 设计长输入、长输出和取消请求三类检查场景。
+11. 写一段面试回答，说明分页管理能解决什么、不能解决什么。
 
 ## 49.36 本章总结
 
-从 list KV cache 升级到 paged KV cache，是 mini engine 从教学玩具走向 serving engine 的关键一步。
+Paged KV Cache 把 KV 空间切成固定大小的 blocks，由全局 pool 管理。每个请求通过 block table 记录逻辑 token 顺序对应哪些物理 block。
 
-list KV cache 的问题不只是性能差，而是缺少全局资源池抽象。它让 scheduler 难以做准确 admission control，也让请求加入、退出和 cache 复用变得混乱。
+BlockManager 负责检查、分配、映射和释放；Scheduler 决定请求何时进入执行；BatchBuilder 准备模型需要的 KV 访问 metadata。要区分“空间已经分配”和“模型已经算完”，并让正常结束、取消和异常路径都清理一致。
 
-paged KV cache 的核心是 block pool、block table、slot mapping 和 BlockManager。
+分页管理能改善动态请求下 KV 空间的使用方式，但不能自动防止所有 GPU OOM，也不能自动解决 Prefix Cache 和抢占。先把分配、跨 block 边界和释放做对，再继续下一章的前缀缓存。
 
-block table 让请求逻辑连续、物理不连续。
+## 研究证据记录
 
-slot mapping 告诉模型当前 token 的 KV 写到哪里。
-
-BlockManager 把 KV cache 变成可分配、可释放、可观测的资源。
-
-和 continuous batching 结合后，scheduler 每轮都要基于 free blocks、token budget 和 request 状态做调度，尽量在 batch plan 阶段拦住 KV OOM。
-
-第一版不需要急着做 prefix caching、preemption 或 CPU offload。
-
-先把最小 block pool、block table、allocate、free、slot mapping 和日志指标做对，后续高级能力才有稳定基础。
-
-下一章会继续沿着 mini engine 升级路线，进入第 50 章：实现 prefix cache 和 prompt cache。
+本章使用的论文和 vLLM 文档、版本边界及未验证项见[paged KV cache 研究记录](../../research/book24-paged-kv-cache-evidence-2026-12-09.md)。正文中的 block 和地址例子用于解释机制，没有运行真实 kernel 或 benchmark。

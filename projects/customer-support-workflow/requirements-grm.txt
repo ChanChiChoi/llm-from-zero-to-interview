@@ -1,0 +1,4 @@
+# Install PyTorch separately from the CUDA-specific index for the target machine.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0

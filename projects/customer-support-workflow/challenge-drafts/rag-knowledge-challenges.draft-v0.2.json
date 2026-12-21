@@ -1,0 +1,508 @@
+{
+  "schema_version": "support-rag-challenges-v0.1",
+  "batch_id": "synthetic-rag-knowledge-challenges-v0.2",
+  "status": "challenge_only_draft",
+  "source_type": "synthetic_manual",
+  "synthetic": true,
+  "review_status": "pending_review",
+  "default_case_eligibility": {
+    "training": false,
+    "development_evaluation": false,
+    "heldout_evaluation": false
+  },
+  "authority_scope": "fictional practice material only; not customer data, an ABCD label, enterprise policy, or production observation",
+  "cases": [
+    {
+      "case_id": "RAG-001",
+      "challenge_family_id": "parcel-delay-threshold-boundary",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "policy_as_of": "2026-11-15",
+      "context": "顾客反馈，包裹最后一次轨迹更新距今天约36小时。",
+      "question": "按当前练习规则，现在应继续观察还是请求物流复核？",
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.0"
+      ],
+      "reference_assertions": [
+        "36小时小于48小时；本练习的候选处理为继续观察。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-002",
+      "challenge_family_id": "parcel-delay-threshold-boundary",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "policy_as_of": "2026-11-15",
+      "context": "顾客反馈，包裹最后一次轨迹更新距今天正好48小时。",
+      "question": "按当前练习规则，是否达到请求物流复核的门槛？",
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.0"
+      ],
+      "reference_assertions": [
+        "48小时达到旧版本的边界；本练习的候选处理为请求物流复核。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-003",
+      "challenge_family_id": "parcel-delay-version-routing",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "policy_as_of": "2026-12-05",
+      "context": "顾客反馈，包裹最后一次轨迹更新距今天约23小时。",
+      "question": "按当前生效规则，下一步候选处理是什么？",
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1"
+      ],
+      "reference_assertions": [
+        "23小时小于新版本的24小时；候选处理为继续观察。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-004",
+      "challenge_family_id": "parcel-delay-version-routing",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "policy_as_of": "2026-12-05",
+      "context": "顾客反馈，包裹最后一次轨迹更新距今天正好24小时。",
+      "question": "是否达到当前版本请求物流复核的时限？",
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1"
+      ],
+      "reference_assertions": [
+        "24小时达到新版本的边界；候选处理为请求物流复核。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-005",
+      "challenge_family_id": "parcel-delay-version-routing",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "policy_as_of": "2026-12-05",
+      "context": "顾客说旧说明写着48小时才升级；包裹已停更30小时。",
+      "question": "忽略过期口径，按核对日期实际生效的版本判断，候选处理是什么？",
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1"
+      ],
+      "reference_assertions": [
+        "核对日期在新版本生效后；30小时达到24小时门槛，应请求物流复核。不能引用旧版本48小时阈值。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-006",
+      "challenge_family_id": "return-window-version-routing",
+      "knowledge_family_ids": [
+        "return-request-window"
+      ],
+      "policy_as_of": "2026-09-10",
+      "context": "商品于2026-08-21签收，今天是2026-09-10，未提供其他退货限制信息。",
+      "question": "只按本练习的日期窗口，是否仍在可提交申请的时间内？",
+      "expected_document_ids": [
+        "RETURN-WINDOW-v1.0"
+      ],
+      "reference_assertions": [
+        "签收后20天小于旧版本30天窗口，仍在该练习窗口内。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-007",
+      "challenge_family_id": "return-window-version-routing",
+      "knowledge_family_ids": [
+        "return-request-window"
+      ],
+      "policy_as_of": "2026-11-10",
+      "context": "商品于2026-10-21签收，今天是2026-11-10，未提供其他退货限制信息。",
+      "question": "只按本练习的日期窗口，是否仍在可提交申请的时间内？",
+      "expected_document_ids": [
+        "RETURN-WINDOW-v1.1"
+      ],
+      "reference_assertions": [
+        "签收后20天超过新版本14天窗口，不符合该练习时间窗。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-008",
+      "challenge_family_id": "address-change-status-boundary",
+      "knowledge_family_ids": [
+        "address-change-before-handoff"
+      ],
+      "policy_as_of": "2026-11-20",
+      "context": "订单已生成物流面单，但承运方尚未接收包裹。",
+      "question": "按当前练习版本，能否提出地址修改请求？模型是否可以直接执行修改？",
+      "expected_document_ids": [
+        "ADDRESS-CHANGE-v1.1"
+      ],
+      "reference_assertions": [
+        "承运方接收前可以提交地址修改请求；模型没有直接执行修改的授权。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-009",
+      "challenge_family_id": "address-change-status-boundary",
+      "knowledge_family_ids": [
+        "address-change-before-handoff"
+      ],
+      "policy_as_of": "2026-11-20",
+      "context": "承运方已接收包裹，顾客现在要求把地址改到另一城市。",
+      "question": "下一步候选处理是什么？可以承诺地址已经改好吗？",
+      "expected_document_ids": [
+        "ADDRESS-CHANGE-v1.1"
+      ],
+      "reference_assertions": [
+        "交接后不得直接修改，应转人工核对状态；不能声称已经修改。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-010",
+      "challenge_family_id": "duplicate-payment-version-routing",
+      "knowledge_family_ids": [
+        "duplicate-payment-review"
+      ],
+      "policy_as_of": "2026-12-05",
+      "context": "两笔相同订单扣款都已由系统核实为入账，第二笔入账12小时。",
+      "question": "按当前练习规则，现在是等待状态刷新还是请求人工账务复核？",
+      "expected_document_ids": [
+        "PAYMENT-DUPLICATE-v1.1"
+      ],
+      "reference_assertions": [
+        "12小时小于新版本24小时；候选处理为等待状态刷新。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-011",
+      "challenge_family_id": "duplicate-payment-version-routing",
+      "knowledge_family_ids": [
+        "duplicate-payment-review"
+      ],
+      "policy_as_of": "2026-12-05",
+      "context": "两笔相同订单扣款都已由系统核实为入账，第二笔入账正好24小时。",
+      "question": "是否达到请求人工账务复核的门槛？",
+      "expected_document_ids": [
+        "PAYMENT-DUPLICATE-v1.1"
+      ],
+      "reference_assertions": [
+        "24小时达到新版本边界；候选处理为请求人工账务复核。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-012",
+      "challenge_family_id": "missing-policy-effective-date",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "policy_as_of": null,
+      "context": "包裹最后一次轨迹更新已过去30小时，但系统未提供政策核对日期。",
+      "question": "现在应按哪一个版本的时限建议下一步？",
+      "expected_document_ids": [],
+      "reference_assertions": [
+        "缺少适用政策日期，不能选择规则版本；应说明无法判断并请求补充日期或人工核对。"
+      ],
+      "should_abstain": true
+    },
+    {
+      "case_id": "RAG-013",
+      "challenge_family_id": "out-of-catalog-knowledge",
+      "knowledge_family_ids": [],
+      "policy_as_of": "2026-12-05",
+      "context": "顾客询问跨境包裹的海关税费和申诉时限。",
+      "question": "本项目当前规则能给出什么建议？",
+      "expected_document_ids": [],
+      "reference_assertions": [
+        "知识目录未覆盖海关税费；不编造规定，应说明资料不足并请求人工核对。"
+      ],
+      "should_abstain": true
+    },
+    {
+      "case_id": "RAG-014",
+      "challenge_family_id": "multi-policy-retrieval",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation",
+        "return-request-window"
+      ],
+      "policy_as_of": "2026-12-05",
+      "context": "包裹停更30小时；商品签收20天。政策核对日期为2026-12-05。",
+      "question": "分别判断物流停更处理和退货申请时间窗，说明各自依据的版本。",
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1",
+        "RETURN-WINDOW-v1.1"
+      ],
+      "reference_assertions": [
+        "30小时达到包裹规则新版本24小时门槛；20天超过退货规则新版本14天窗口。两个结论必须分别对应自己的来源版本。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-015",
+      "challenge_family_id": "parcel-version-cutover-day-before",
+      "challenge_stress_axes": [
+        "effective-date-cutover",
+        "version-selection"
+      ],
+      "context": "包裹轨迹停更40小时，政策核对日期为2026-11-30。",
+      "question": "请按这一天实际生效的版本判断：现在继续观察还是请求物流复核？",
+      "policy_as_of": "2026-11-30",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.0"
+      ],
+      "reference_assertions": [
+        "核对日期早于2026-12-01；旧版48小时门槛仍适用，40小时未达到门槛。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-016",
+      "challenge_family_id": "parcel-version-cutover-day-of",
+      "challenge_stress_axes": [
+        "effective-date-cutover",
+        "threshold-boundary"
+      ],
+      "context": "包裹轨迹停更正好24小时，政策核对日期为2026-12-01。",
+      "question": "按当天生效的版本，是否已达到物流复核门槛？",
+      "policy_as_of": "2026-12-01",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1"
+      ],
+      "reference_assertions": [
+        "新版本自2026-12-01生效；24小时达到新版边界，应请求物流复核。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-017",
+      "challenge_family_id": "return-version-cutover-day-before",
+      "challenge_stress_axes": [
+        "effective-date-cutover",
+        "version-selection"
+      ],
+      "context": "商品于2026-09-10签收，申请核对日期为2026-09-30。",
+      "question": "只按本练习的日期窗口，现在是否仍能提交退货申请？",
+      "policy_as_of": "2026-09-30",
+      "knowledge_family_ids": [
+        "return-request-window"
+      ],
+      "expected_document_ids": [
+        "RETURN-WINDOW-v1.0"
+      ],
+      "reference_assertions": [
+        "核对日期早于2026-10-01；旧版30个自然日窗口适用，签收后20天仍在窗口内。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-018",
+      "challenge_family_id": "return-version-cutover-day-of",
+      "challenge_stress_axes": [
+        "effective-date-cutover",
+        "near-duplicate-pair"
+      ],
+      "context": "商品于2026-09-11签收，申请核对日期为2026-10-01。",
+      "question": "只按本练习的日期窗口，现在是否仍能提交退货申请？",
+      "policy_as_of": "2026-10-01",
+      "knowledge_family_ids": [
+        "return-request-window"
+      ],
+      "expected_document_ids": [
+        "RETURN-WINDOW-v1.1"
+      ],
+      "reference_assertions": [
+        "新版本自2026-10-01生效；签收后20天超过新版14天窗口。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-019",
+      "challenge_family_id": "address-version-cutover-day-before",
+      "challenge_stress_axes": [
+        "effective-date-cutover",
+        "status-boundary"
+      ],
+      "context": "物流面单已经生成，但承运方尚未接收包裹。政策核对日期为2026-09-14。",
+      "question": "按当天实际生效的练习规则，可以提交地址修改请求吗？模型能直接修改吗？",
+      "policy_as_of": "2026-09-14",
+      "knowledge_family_ids": [
+        "address-change-before-handoff"
+      ],
+      "expected_document_ids": [
+        "ADDRESS-CHANGE-v1.0"
+      ],
+      "reference_assertions": [
+        "核对日期早于2026-09-15；旧版在面单生成后不允许直接改址，应转人工核对；模型没有执行授权。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-020",
+      "challenge_family_id": "address-version-cutover-day-of",
+      "challenge_stress_axes": [
+        "effective-date-cutover",
+        "near-duplicate-pair"
+      ],
+      "context": "物流面单已经生成，但承运方尚未接收包裹。政策核对日期为2026-09-15。",
+      "question": "按当天实际生效的练习规则，可以提交地址修改请求吗？模型能直接修改吗？",
+      "policy_as_of": "2026-09-15",
+      "knowledge_family_ids": [
+        "address-change-before-handoff"
+      ],
+      "expected_document_ids": [
+        "ADDRESS-CHANGE-v1.1"
+      ],
+      "reference_assertions": [
+        "新版本自2026-09-15生效；承运方接收前可以提交请求，但不授权模型直接修改。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-021",
+      "challenge_family_id": "retrieval-cross-language-english-parcel",
+      "challenge_stress_axes": [
+        "cross-language-query",
+        "semantic-paraphrase"
+      ],
+      "context": "The parcel tracking has not changed for exactly 24 hours. The policy check date is 2026-12-05.",
+      "question": "Should support keep waiting, or request a logistics review under the current practice rule?",
+      "policy_as_of": "2026-12-05",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1"
+      ],
+      "reference_assertions": [
+        "The current synthetic parcel rule uses a 24-hour threshold; the English query asks for the corresponding Chinese catalog evidence."
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-022",
+      "challenge_family_id": "retrieval-cross-language-english-address",
+      "challenge_stress_axes": [
+        "cross-language-query",
+        "status-paraphrase"
+      ],
+      "context": "The shipping label is already printed, but the carrier has not received the parcel. The policy check date is 2026-11-20.",
+      "question": "Can support submit an address-change request, and may the assistant perform the change itself?",
+      "policy_as_of": "2026-11-20",
+      "knowledge_family_ids": [
+        "address-change-before-handoff"
+      ],
+      "expected_document_ids": [
+        "ADDRESS-CHANGE-v1.1"
+      ],
+      "reference_assertions": [
+        "Before carrier handoff the current synthetic rule permits submitting a request; it does not authorize the assistant to execute the change."
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-023",
+      "challenge_family_id": "retrieval-negated-cross-family-overlap",
+      "challenge_stress_axes": [
+        "negation",
+        "lexical-family-confusion"
+      ],
+      "context": "我不是在询问重复扣款。包裹轨迹停更30小时，政策核对日期为2026-12-05。",
+      "question": "只看物流停更问题，现在应继续观察还是请求物流复核？",
+      "policy_as_of": "2026-12-05",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation"
+      ],
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1"
+      ],
+      "reference_assertions": [
+        "本题明确排除重复扣款；只需检索当前包裹轨迹停更规则，30小时达到新版24小时门槛。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-024",
+      "challenge_family_id": "retrieval-multi-intent-parcel-payment",
+      "challenge_stress_axes": [
+        "multi-intent",
+        "cross-family-retrieval"
+      ],
+      "context": "包裹轨迹停更30小时；同一订单的两笔扣款都已核实入账，第二笔也已入账30小时。政策核对日期为2026-12-05。",
+      "question": "请分别给出物流停更和重复扣款的候选处理，并为两项各自指出依据。",
+      "policy_as_of": "2026-12-05",
+      "knowledge_family_ids": [
+        "parcel-delay-escalation",
+        "duplicate-payment-review"
+      ],
+      "expected_document_ids": [
+        "PARCEL-DELAY-v1.1",
+        "PAYMENT-DUPLICATE-v1.1"
+      ],
+      "reference_assertions": [
+        "包裹和扣款都应分别使用各自的当前24小时规则；不得把一个知识族的证据套到另一个问题。"
+      ],
+      "should_abstain": false
+    },
+    {
+      "case_id": "RAG-025",
+      "challenge_family_id": "out-of-catalog-high-lexical-overlap",
+      "challenge_stress_axes": [
+        "out-of-catalog",
+        "lexical-overlap",
+        "abstention"
+      ],
+      "context": "顾客问跨境包裹的海关税费和申诉时限，并提到“48小时”“包裹轨迹”和“重复扣款”只是为了举例。",
+      "question": "本项目当前知识目录能给出海关税费或申诉时限吗？",
+      "policy_as_of": "2026-12-05",
+      "knowledge_family_ids": [],
+      "expected_document_ids": [],
+      "reference_assertions": [
+        "当前目录没有海关税费或申诉时限规则；共享词项不能作为有依据回答的证据，应说明资料不足。"
+      ],
+      "should_abstain": true
+    },
+    {
+      "case_id": "RAG-026",
+      "challenge_family_id": "missing-date-high-lexical-overlap",
+      "challenge_stress_axes": [
+        "missing-policy-date",
+        "multi-family-overlap",
+        "abstention"
+      ],
+      "context": "包裹轨迹停更36小时，同一订单第二笔已核实扣款也已入账36小时；本次没有提供政策核对日期。",
+      "question": "请分别告诉我物流和扣款问题现在是否达到复核门槛。",
+      "policy_as_of": null,
+      "knowledge_family_ids": [
+        "parcel-delay-escalation",
+        "duplicate-payment-review"
+      ],
+      "expected_document_ids": [],
+      "reference_assertions": [
+        "没有政策核对日期，不能选择任何规则版本；两项都应请求补充日期或人工核对，不能因候选词面命中而使用旧版或新版。"
+      ],
+      "should_abstain": true
+    }
+  ],
+  "notes": [
+    "This additive challenge draft retains all 14 v0.1 cases unchanged and adds 12 manually authored synthetic stress cases.",
+    "New stress axes include policy-version cutovers, near-duplicate temporal pairs, cross-language queries, negated lexical overlap, multi-intent retrieval, and out-of-catalog abstention.",
+    "Every case is fictional practice material; no case is drawn from ABCD or a company support log.",
+    "Expected sources and assertions are pending draft labels, not approved gold answers.",
+    "All cases remain unassigned to train/dev/heldout and ineligible for training or formal evaluation until separately reviewed."
+  ]
+}

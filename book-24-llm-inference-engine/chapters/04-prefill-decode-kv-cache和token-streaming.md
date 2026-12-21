@@ -1,396 +1,303 @@
 # 第 4 章 Prefill、Decode、KV Cache 和 Token Streaming
 
-上一章我们从请求生命周期出发，走完了接入、排队、调度、执行、输出和资源释放。本章把生命周期中最关键的四个概念单独拎出来：Prefill、Decode、KV Cache 和 Token Streaming。
+一条回答不是一次完整的模型计算。用户发来一份长报告后，服务先处理整份输入，模型才开始给出第一个 token；随后模型逐步生成，输出层把可显示的内容送给客户端。服务还要保存已经处理过的上下文，等请求完成或取消时再处理相关资源。
 
-这四个概念决定了 LLM serving 的基本性能边界。后面无论讲 vLLM 的 PagedAttention、SGLang 的 RadixAttention，还是 PD 分离、chunked prefill、多级 KV Cache，本质上都是围绕它们做优化。
-
-一句话概括：
-
-> Prefill 决定首 token 等多久，Decode 决定后续 token 多快，KV Cache 决定显存和并发，Token Streaming 决定用户如何感知生成过程。
+把这条路径看清，四个概念就有了位置：Prefill 处理输入，Decode 继续生成，KV cache 保存可复用的上下文中间状态，Token Streaming 把输出逐步交给用户。本章沿这条路径说明它们怎样互相影响，并用一个带明确假设的容量估算帮助工程讨论。
 
 ## 4.0 本讲范围与资料
 
-本章讲的是 Prefill、Decode、KV Cache 和 Token Streaming 的稳定机制，不是 SGLang 源码导读。本章按下面口径处理：
+本章解释 Prefill、Decode、KV cache 和 streaming 的基本机制，以及它们和等待时间、显存和请求调度的关系。公式是从 KV 张量形状推出来的教学估算；真实占用会受模型结构、并行方式、cache 格式、分页和运行时工作区影响。
 
-1. KV Cache 的基础定义参考 Hugging Face Transformers cache 文档：cache 用来复用自回归生成中的历史 key / value，避免每轮重复计算历史 token。
-2. request lifecycle、scheduler、KV cache manager 和 worker 的模块边界参考 vLLM、TGI 和 Triton 等公开 serving 抽象，但本章不绑定具体 runtime 的内部字段名。
-3. PagedAttention、RadixAttention、prefix cache、chunked prefill、PD 分离和多级 KV cache 只在本章点到为止，后续章节会单独展开。
-4. 本章公式用 toy step 和 MiB 估算解释资源趋势，不把数值当作真实 benchmark。
+Prefill 与 Decode 是理解计算过程的两个名字，不要求框架一定分成两个独立的调度器。当前 vLLM V1 文档就描述统一的 token-budget 调度循环，可以在其中处理等待请求、已运行请求和分块 Prefill；这里以它作为实现例子，不把做法推广为行业标准。[vLLM V1 Scheduler 说明](https://docs.vllm.ai/en/stable/design/arch_overview/)
 
-所以，本章的目标是让你能用公式和最小代码解释：为什么长 prompt 拉高 TTFT，为什么 decode 影响 TPOT，为什么 KV cache 会卡住并发，以及为什么 streaming 必须和资源清理绑定。
+KV cache 的估算参考 [vLLM KV cache 接口中记录的 attention 维度与数据大小](https://docs.vllm.ai/en/stable/api/vllm/v1/kv_cache_interface/)；Prefill 和 Decode 的常见资源倾向参考 [TNG 的并发推理工程记录](https://huggingface.co/blog/tngtech/llm-performance-prefill-decode-concurrent-requests)。该记录中的性能观测来自特定模型、硬件和负载，本章只采用其机制解释，不挪用其性能数字作为通用结论。
 
-本章中的公式、示意状态与代码片段用于说明“第 4 章 Prefill、Decode、KV Cache 和 Token Streaming”的机制边界；简化示例不代表目标框架或硬件上的性能结论。
 ## 4.1 为什么这四个概念最重要
 
-大模型推理看起来像一次 `generate()` 调用，但内部不是一次性计算完整答案。
+继续跟踪一条请求：用户发来报告，服务完成输入准备后，模型处理 prompt；模型一旦选出第一个输出 token，响应可以开始发送；之后每一轮继续生成，并更新请求的 KV cache。请求结束时，服务结束输出，并归还这条请求不再需要的资源。
 
-它更像下面这条流水线：
+~~~text
+整理输入
+  -> 处理 prompt（Prefill）
+  -> 保存上下文中间状态（KV cache）
+  -> 产生第一个 token
+  -> 继续生成（Decode）
+  -> 将可显示片段发给客户端（Token Streaming）
+  -> 完成、取消或失败
+  -> 清理请求资源
+~~~
 
-```text
-prompt tokens
-  -> prefill
-  -> KV Cache
-  -> first token
-  -> decode one token
-  -> stream one chunk
-  -> decode next token
-  -> stream next chunk
-  -> ...
-  -> finish
-```
+顺着这条线看，几个常见现象就不再神秘：
 
-如果你只知道“模型输入 prompt，输出答案”，就很难理解推理性能为什么复杂。
+- 报告越长，第一个输出可能越晚，因为模型要先处理输入。
+- 输出持续变慢时，要看每轮生成、历史 cache 读取、调度和网络发送。
+- 并发增加后显存可能不够，因为每条活跃请求都可能持有自己的上下文状态。
+- 用户断开连接后，服务要停止后续生成，并在安全时机归还资源。
 
-如果你知道 prefill、decode、KV cache 和 streaming，就能解释很多线上现象：
-
-1. 为什么长 prompt 首 token 慢。
-2. 为什么输出过程中有时一卡一卡的。
-3. 为什么显存够放模型权重，却撑不住高并发。
-4. 为什么 batch 越大不一定体验越好。
-5. 为什么 PD 分离要把 prefill 和 decode 放到不同资源池。
+因此，这四个概念不是四个孤立的术语，而是同一条请求路径中的输入处理、状态保存、后续计算和输出交付。
 
 ## 4.2 Prefill 是什么
 
-Prefill 是处理输入 prompt 的阶段。
+Prefill 是模型第一次处理本次请求输入的阶段。比如报告已经被整理成一串 prompt token，模型需要用这些已知 token 计算各层的中间状态，并产生用于选择第一个输出 token 的分数。
 
-如果用户输入了 2000 个 token，模型需要先对这 2000 个 token 做一次前向计算，得到每一层的 KV Cache，并产生下一个 token 的 logits。
+~~~text
+prompt token
+  -> 模型按层处理输入
+  -> 保存各层 KV 状态
+  -> 根据 prompt 末尾的结果选出第一个输出 token
+~~~
 
-简化流程：
+和后续生成不同，Prefill 开始时，整段 prompt 已经在手里。模型可以并行处理其中多个 token 的计算，因此一次前向工作通常比单个 Decode 轮次大得多。输入长度、模型和实现方式都会影响这部分工作量。
 
-```text
-input_ids[0:prompt_len]
-  -> embedding
-  -> transformer layers
-  -> logits at last position
-  -> sample first output token
-```
-
-Prefill 的输入长度通常等于 prompt 长度，计算量和 prompt token 数强相关。
-
-对用户来说，prefill 最直接影响的是 TTFT，也就是 time to first token。
-
-如果 TTFT 很高，用户会觉得服务“半天没反应”。即使后面 decode 很快，体验也已经被首 token 等待拖差了。
+Prefill 可能影响用户等到首段回答的时间，但它不是唯一原因：请求也可能花时间在网关、输入处理、排队、模型路由和网络传输上。排查“首 token 慢”时，不能只看模型 Prefill。
 
 ## 4.3 Prefill 的计算特点
 
-Prefill 阶段通常有这些特点：
+Prefill 可以把整段已知输入交给模型处理。对许多常见 Transformer 模型和负载，这会形成较大的矩阵计算，通常能较好利用 GPU 的计算能力；长上下文也会带来注意力计算和 KV 写入压力，所以不能把 Prefill 永久归类成“只受算力限制”。
 
-1. 一次处理多个 prompt token。
-2. 矩阵乘法规模较大。
-3. 更容易利用 GPU 算力。
-4. 计算量随 prompt 长度上升。
-5. 会产生大量 KV Cache 写入。
+工程上要观察的是具体工作负载：prompt 长度、模型结构、batch 组成、缓存命中、GPU 类型和当前请求压力。TNG 的工程分析在其 Llama 3.1 8B、H100 和特定输入输出长度测试中观察到 Prefill 对计算资源的使用特点；这些结果可作为理解例子，不能直接外推到另一模型或硬件。[TNG 并发请求分析](https://huggingface.co/blog/tngtech/llm-performance-prefill-decode-concurrent-requests)
 
-从资源角度看，prefill 更偏 compute-bound，也就是更依赖 GPU 计算能力。当然这不是绝对的，长上下文、注意力实现和 cache 写入也会带来内存压力。
-
-Prefill 的主要优化方向包括：
-
-1. 提升 batched prefill 的吞吐。
-2. 控制单个长 prompt 对系统的冲击。
-3. 使用 chunked prefill 把长 prompt 拆成多段。
-4. 复用 prefix cache，避免重复 prefill。
-5. 在 PD 分离架构中把 prefill 放到更适合大计算的资源池。
+如果一个长 prompt 一次占用过多的调度预算，正在输出的请求可能要等待下一轮执行。服务可以采用分块 Prefill，让长输入分几次处理，给其他请求留出执行机会；是否有收益，以及 chunk 大小怎样选，要结合服务目标、请求到达模式和目标版本测量。当前 vLLM 文档把 chunked prefill 放在其统一调度实现中讲解，不能据此说所有引擎都以相同方式运行。[vLLM 架构与调度说明](https://docs.vllm.ai/en/stable/design/arch_overview/)
 
 ## 4.4 Decode 是什么
 
-Decode 是逐 token 生成阶段。
+Prefill 产生第一个输出 token 后，请求进入通常所说的 Decode 阶段。模型拿刚生成的 token 和已经保存的 KV 状态继续计算，选出下一个 token。
 
-prefill 之后，模型已经有了 prompt 的 KV Cache。此后每一轮只输入上一个 token，并读取历史 KV Cache，生成下一个 token。
+~~~text
+新 token + 已有 KV 状态
+  -> 模型计算下一 token 的分数
+  -> 采样器选择 token
+  -> 更新请求的生成进度和 KV 状态
+~~~
 
-简化流程：
+在普通的逐 token 生成路径中，单条请求的后一个 token 要以此前已生成的内容为条件，所以不能像一段已知 prompt 那样把所有未来 token 一次算出来。模型为一条请求生成得越长，通常就要执行越多轮 Decode。
 
-```text
-last_token + past KV Cache
-  -> transformer layers
-  -> logits
-  -> sample next token
-  -> append token
-  -> update KV Cache
-```
-
-Decode 会重复很多轮。用户看到的答案就是 decode 一轮一轮积累出来的。
-
-如果生成 500 个 token，decode 至少要进行 500 轮模型前向。每轮可能很小，但重复次数很多。
-
-因此 decode 对 TPOT 影响很大，也就是 time per output token。
+这里的“一轮一个 token”是最小讲解模型。推测解码或多 token 预测等方法可能在一轮里提出或接受多个 token，后续章节会单独讨论。无论采用哪种实现，服务仍要跟踪请求进度、停止条件和需要保存的上下文状态。
 
 ## 4.5 Decode 的资源特点
 
-Decode 阶段通常有这些特点：
+单条请求的 Decode 每轮只新增少量 token，但每一轮仍要读取模型权重，并结合这条请求的历史 KV 状态计算。若同时调度多条请求，同一轮模型计算可以服务多个序列；这会改变设备的计算和内存访问效率。
 
-1. 每个请求每轮只处理一个新 token。
-2. 单轮计算量比 prefill 小。
-3. 需要频繁读取 KV Cache。
-4. 对内存带宽和调度开销敏感。
-5. batch 中请求数量会动态变化。
+因此，Decode 的瓶颈要按实际并发判断。低并发下可能主要受模型权重和 KV 读取速度影响；并发升高后，计算利用、KV 读取、缓存容量、调度开销和请求长度会一起影响表现。更长上下文通常意味着每轮要访问更多历史状态，但也不能据此断言任何系统都会以相同比例变慢。
 
-Decode 常被认为更偏 memory-bound，因为模型需要不断读取历史 KV Cache。上下文越长，KV Cache 越大，读取压力越明显。
-
-Decode 的主要优化方向包括：
-
-1. continuous batching，提高每轮执行的有效请求数。
-2. 高效 KV Cache 布局，减少碎片和无效读取。
-3. kernel 优化，降低小 batch decode 的开销。
-4. speculative decoding，减少主模型 decode 轮数。
-5. 在 PD 分离架构中使用适合 decode 的资源池。
+诊断 Decode 时，除了“GPU 利用率”还要看请求级输出间隔、在运行请求数、KV cache 使用量、抢占或重算情况，以及发送队列是否阻塞。观察到首 token 正常而后续输出不稳时，应沿着模型执行和输出链路逐段排查。
 
 ## 4.6 Prefill 和 Decode 的差异
 
-可以用一张表总结：
+可以把两者的工作差异放在同一张表里看：
 
-| 维度 | Prefill | Decode |
+| 比较点 | Prefill | Decode |
 | --- | --- | --- |
-| 输入 | prompt 中的多个 token | 上一轮生成的 token |
-| 输出 | 第一个输出 token 和 KV Cache | 下一个输出 token 和更新后的 KV Cache |
-| 频率 | 每个请求通常一次 | 每个输出 token 一次 |
-| 主要影响 | TTFT | TPOT、持续吞吐 |
-| 资源倾向 | 更偏大计算 | 更偏 cache 读取和调度 |
-| 优化重点 | 长 prompt、prefix 复用、chunking | continuous batching、cache 管理、decode kernel |
+| 这时已知什么 | 整段输入 prompt | prompt 和之前已经生成的内容 |
+| 本轮要做什么 | 处理尚未计算的输入 token，建立或补充 KV 状态 | 结合新 token 和已有 KV 状态继续生成 |
+| 对单条请求的节奏 | 一次或分块完成输入处理 | 按生成进度重复执行 |
+| 可能明显影响什么 | 输入处理和首个模型输出等待 | 后续输出节奏和持续生成能力 |
+| 常见资源关注点 | 大段输入计算、KV 写入、长 prompt 对其他请求的影响 | 多请求并行、权重与 KV 访问、cache 容量和调度 |
 
-这个差异非常重要。很多系统设计问题都来自 prefill 和 decode 混在一起带来的冲突。
+这不是说 Prefill 永远只发生一次，或 Decode 永远只能每轮产生一个 token。前缀复用可能减少需重新处理的输入；分块 Prefill 会分几轮推进；推测方法会改变生成节奏。表格描述的是基础路径，遇到优化实现时要回到“这轮处理了哪些 token、更新了什么状态”来判断。
 
-例如，一个长 prompt prefill 可能占用大量计算资源，导致正在 decode 的请求输出卡顿。反过来，如果系统一直优先 decode，新请求的 TTFT 又会变差。
-
-Scheduler 要做的，就是在 prefill 和 decode 之间不断做权衡。
+两类工作混在同一设备上会带来资源竞争：长 prompt 的 Prefill 可能影响正在生成的请求，新请求一直等也会拉长首输出等待。Scheduler 因而要在新请求、已有请求和本轮预算之间安排工作。本册后面的章节会分别讲连续批处理、chunked prefill 和 Prefill/Decode 分离。
 
 ## 4.7 KV Cache 是什么
 
-Transformer 自注意力中，每个 token 会产生 key 和 value。生成下一个 token 时，模型需要关注历史 token。如果每轮都重新计算历史 token 的 key/value，成本会非常高。
+Transformer 的注意力计算会为处理过的 token 产生 Key 和 Value（常写成 K 和 V）状态。继续生成时，模型需要让新 token 关注上下文。KV cache 保存已经计算出的这些状态，让后续轮次可以复用它们。
 
-KV Cache 的作用就是保存历史 token 的 key/value，让 decode 阶段只计算新 token。
+没有复用时，简单实现可能在每轮重新处理完整历史；有 cache 时，模型可以从已有状态继续，重点计算新到来的 token，并把新状态追加到 cache。需要注意，模型在 Decode 时仍要读取相关历史 KV；cache 避免的是重复生成历史 token 的 K/V 状态，并不意味着后续注意力完全不再访问历史。
 
-没有 KV Cache：
+~~~text
+第一轮：处理 prompt，保存其 KV 状态，选出第一个输出 token
+下一轮：读取已有状态，处理新 token，保存新增状态
+再下一轮：重复读取与追加，直到请求结束
+~~~
 
-```text
-第 1 轮：计算 prompt + token1
-第 2 轮：重新计算 prompt + token1 + token2
-第 3 轮：重新计算 prompt + token1 + token2 + token3
-```
-
-有 KV Cache：
-
-```text
-prefill：计算 prompt，保存 KV
-decode 1：只计算 token1，读取历史 KV
-decode 2：只计算 token2，读取历史 KV
-decode 3：只计算 token3，读取历史 KV
-```
-
-KV Cache 是自回归推理能高效运行的关键。
+单请求 demo 通常把 cache 交给模型库管理。在线 serving 还要为很多请求分别记录 cache 占用、允许共享或复用的范围，以及结束时怎样归还引用。
 
 ## 4.8 KV Cache 为什么占显存
 
-KV Cache 保存的是每层、每个历史 token、每个 attention head 的 key/value。
+可以先从一个常见注意力层的张量形状推算单个 token 的 cache 大小。假设每层为每个 KV head 保存一份 Key 和一份 Value，则一条请求的估算为：
 
-粗略看，它和这些因素正相关：
+~~~text
+每 token 的 KV 字节数
+  ≈ 层数 × KV head 数 ×（Key 每头维度 + Value 每头维度）× 每个元素字节数
 
-1. 层数。
-2. hidden size 或 head dimension。
-3. attention head 数量。
-4. batch 中请求数。
-5. 每个请求的上下文长度。
-6. cache 的数据类型，比如 FP16、BF16、FP8。
+若 Key 和 Value 的每头维度相同：
+  ≈ 2 × 层数 × KV head 数 × head dimension × 每个元素字节数
 
-可以记一个直觉：模型权重是相对固定的，KV Cache 会随着并发和上下文长度动态增长。
+单条请求的 KV 字节数
+  ≈ 每 token 的 KV 字节数 × 当前保存在 cache 中的 token 数
+~~~
 
-这解释了一个常见现象：模型权重明明能放进 GPU，为什么一上并发就 OOM？原因往往不是权重变大了，而是 KV Cache 占满了剩余显存。
+这里使用 KV head 数，不一定是 Query head 数：采用分组查询注意力（GQA）或多查询注意力（MQA）的模型，KV head 数可以少于 Query head 数。vLLM 当前 KV cache 接口也分别记录 KV head 数、Key/Value 每头维度和数据类型等存储参数。[vLLM KV cache 接口](https://docs.vllm.ai/en/stable/api/vllm/v1/kv_cache_interface/)
+
+用一组明确标记为教学假设的数字走一遍：32 层、8 个 KV head、Key 和 Value 的 head dimension 都为 128、每个元素占 2 字节（例如 BF16 数值格式），一条请求的上下文在 cache 中共占 4096 个 token。
+
+~~~text
+每 token：2 × 32 × 8 × 128 × 2 字节 = 131072 字节 = 128 KiB
+4096 token：128 KiB × 4096 = 512 MiB
+~~~
+
+这个 512 MiB 是按上述形状直接计算的理论估算，不是框架 benchmark，也不是某张 GPU 的实测并发容量。它假设每层结构一致、K/V 使用同一精度、完整保留所有 token，没有考虑分页对齐、量化元数据、临时工作区、并行切分、混合注意力结构或缓存共享。生产容量要以目标 runtime 给出的 cache 预算和目标模型、GPU、配置为准。
+
+这个估算仍能帮工程师做早期判断：请求上下文翻倍时，基础 attention KV 需求通常也会随缓存 token 数增加；活跃请求变多时，cache 总需求会上升。实际并发上限还要给模型权重、临时张量和运行时工作区预留空间，不能只用总显存除以单请求估算值。
 
 ## 4.9 KV Cache 管理的难点
 
-单请求时，KV Cache 可以简单地随请求增长。多请求 serving 中，它变成了内存管理问题。
+有 cache 之后，服务要管理“谁在用、用了多少、何时归还”，这不只是一个张量变量。
 
-难点包括：
+| 生命周期动作 | 工程问题 |
+| --- | --- |
+| 新请求获准执行 | 还有足够 cache 空间吗？不足时要拒绝、排队还是延后？ |
+| 请求继续 Decode | 新状态怎样追加？长度变化后是否需要更多 cache？ |
+| 请求正常结束 | 如何移除它对请求状态和 cache 空间的占用？ |
+| 请求取消或失败 | 是否有未完成的设备工作，能否安全归还？ |
+| 多请求使用相同前缀 | 哪些状态可以共享？请求离开后是否把共享块留给缓存？ |
+| cache 预算不足 | 等待、抢占、重算或搬运状态，各自要付出什么代价？ |
 
-1. 分配：新请求进入时，如何分配 cache 空间。
-2. 扩容：decode 每生成一个 token，都要追加 cache。
-3. 释放：请求结束后必须归还 cache。
-4. 碎片：不同请求长度不同，连续分配容易浪费。
-5. 抢占：资源不足时是否暂停或重算部分请求。
-6. 复用：相同 prefix 能否共享 cache。
-7. 迁移：PD 分离或多级缓存中，cache 是否要跨设备移动。
+最简单的实现可以按请求维护一段连续 cache；请求长度不同、结束时间不同，会增加空间管理难度。像 vLLM 的分页 KV 方案会把 cache 切成块，并用映射记录逻辑 token 和物理块之间的关系。它解决的是一种管理问题，不代表显存压力消失，也不意味着所有模型和 serving 场景都采用相同布局。
 
-vLLM 的 PagedAttention 就是为了解决 KV Cache 连续分配和碎片问题。它把 KV Cache 分成块，类似操作系统里的分页内存，让请求的逻辑 token 序列可以映射到非连续物理块。
+其他机制会进一步复用相同前缀、按策略抢占，或把状态移动到别的设备。本章先把这些名称放回资源生命周期中；具体设计和性能边界由后续专题展开。
 
 ## 4.10 Token Streaming 是什么
 
-Token Streaming 是边生成边返回。
+Streaming 是把生成结果分段送给客户端，而不是等整段回答完成后再一次性返回。它改变结果何时可见，不会凭空减少模型需要完成的计算。
 
-非流式输出是：
+对用户来说，较早看到第一段内容通常能让系统更快“有回应”；后续片段如果间隔过长或忽快忽慢，体验仍然不好。效果还取决于客户端渲染、网络和每个输出事件的组织方式。
 
-```text
-生成完整答案 -> 一次性返回
-```
-
-流式输出是：
-
-```text
-生成 token1 -> 返回片段1
-生成 token2 -> 返回片段2
-生成 token3 -> 返回片段3
-```
-
-对用户体验来说，streaming 非常重要。哪怕总耗时一样，如果用户能很快看到第一个 token，并持续看到内容增长，就会感觉系统更快。
-
-Streaming 和 TTFT、TPOT 都有关：
-
-1. TTFT 决定多久看到第一段输出。
-2. TPOT 决定后续输出是否顺滑。
-3. 抖动决定输出是否一卡一卡。
+~~~text
+完整返回：生成完整答案 -> 返回一次
+流式返回：有可发送内容 -> 返回一段 -> 后续内容就绪后再继续
+~~~
 
 ## 4.11 Streaming 的工程细节
 
-Token Streaming 不是简单 `print(token)`。
+模型内部按 token ID 处理内容，客户端看到的却是文本或结构化事件。两边不一定一一对应：一个 token 不一定是完整汉字或单词，一个网络事件也可以包含多个 token。文本解码器有时需要暂存部分 token，等字符边界或停止条件明确后再发送。
 
-工程上要处理：
+服务至少要处理以下事情：
 
-1. token 到文本的增量解码。
-2. Unicode 字符边界。
-3. stop sequence 跨 token 匹配。
-4. SSE、WebSocket 或 gRPC stream。
-5. 客户端断开检测。
-6. backpressure，也就是客户端读得慢。
-7. 错误和结束事件。
-8. usage 统计和 finish reason。
+- **增量解码：** 把 token ID 转成可以安全显示的文本片段。
+- **停止序列：** 序列可能跨多个 token，输出层要避免把停止标记本身发给客户端。
+- **传输协议：** SSE、WebSocket 或其他协议有各自的事件格式和结束方式。
+- **客户端变慢：** 设置有界缓冲和背压策略，避免输出无限堆积或阻塞模型主循环。
+- **客户端断开：** 把取消传回 engine，阻止后续生成，并按安全时机归还请求占用的资源。
+- **结束或失败：** 发送符合协议的终止事件；流已经开始后，故障处理通常不能再改回普通 HTTP 错误响应。
 
-一个典型流式事件可能包括：
-
-```json
-{
-  "id": "request-123",
-  "delta": "Cache",
-  "finish_reason": null
-}
-```
-
-结束时再返回：
-
-```json
-{
-  "id": "request-123",
-  "delta": "",
-  "finish_reason": "stop"
-}
-```
-
-如果客户端中途断开，engine 必须把请求标记为 aborted，并释放 KV Cache。否则看起来用户已经走了，GPU 还在继续为这个请求生成。
+因此，streaming 应与请求状态、engine 调度和资源清理一起设计。只在模型循环里调用 print(token)，还没有解决客户端断开、缓冲上限、错误结束和 cache 回收。
 
 ## 4.12 四者如何串起来
 
-把四个概念放到同一条链路中：
+把报告请求按时间顺序走一次：
 
-```text
-1. Prompt tokenization
-2. Prefill prompt tokens
-3. 建立 KV Cache
-4. 采样第一个 token
-5. Streaming 返回第一个文本片段
-6. Decode 下一 token
-7. 更新 KV Cache
-8. Streaming 返回下一文本片段
-9. 重复 6-8
-10. 请求结束，释放 KV Cache
-```
+| 请求时刻 | 模型和 cache 发生什么 | 输出层做什么 |
+| --- | --- | --- |
+| 输入准备完毕 | 拿到最终 prompt token | 尚无生成内容 |
+| Prefill 开始 | 处理输入并建立 KV 状态 | 客户端继续等待 |
+| 第一个输出 token 选出 | prompt 的处理结果已可用于生成 | 解码成可显示内容后发送首事件 |
+| Decode 继续 | 使用历史 KV 状态处理新 token，并更新 cache | 将有内容的输出事件逐步发送 |
+| 命中结束条件 | 不再安排新的生成工作 | 发终止事件并结束连接 |
+| 请求被清理 | 归还请求持有的资源；共享 cache 由管理策略处理 | 释放 stream 与相关引用 |
 
-可以看到，KV Cache 贯穿 prefill 和 decode，streaming 则把 decode 结果及时暴露给客户端。
+可以用一小段伪代码表示普通逐 token 路径：
 
-Prefill、decode、cache、streaming 不是四个孤立模块，而是一条请求执行链路中的不同职责。
+~~~python
+state = model.process(prompt_tokens, cache=None)
+cache = state.kv_cache
+token = sample(state.logits[-1])
+
+while not request_should_stop(token):
+    stream.send_if_ready(token)
+
+    state = model.process(tokens=[token], cache=cache)
+    cache = state.kv_cache
+    token = sample(state.logits[-1])
+
+stream.finish()
+cache_manager.release_request_reference(request_id)
+~~~
+
+这段代码只表达先处理 prompt、再用 cache 逐步 Decode、再输出并收尾的顺序，不是可运行接口。真实实现要考虑模型 API、位置与 mask、采样、停止字符串、异步设备执行、取消竞态和共享缓存引用；最后一行也不代表所有物理 cache 块都要立刻清空。
 
 ## 4.13 对 Scheduler 的影响
 
-Scheduler 必须理解这些阶段，否则无法做出合理决策。
+Scheduler 每轮要安排的不是抽象的“一个请求”，而是不同进度的工作：有的新请求还没处理 prompt，有的请求已经开始 Decode，有的已经达到结束条件。它需要结合模型执行预算、cache 预算和请求策略，确定下一轮做什么。
 
-它要知道：
+| 当前情况 | Scheduler 需要考虑的选择 | 会影响什么 |
+| --- | --- | --- |
+| 新请求带来长 prompt | 一次处理或分成若干段处理 | 首 token 等待与其他请求的 Decode 间隔 |
+| 已有请求正在 Decode | 继续安排它们，或给新请求留出预算 | 后续输出节奏与新请求等待时间 |
+| KV 空间接近上限 | 接纳、延后、拒绝或按框架策略抢占 | 并发、重算代价和尾延迟 |
+| 请求已经结束或取消 | 从后续工作中移除它 | 无用计算、cache 和队列占用 |
 
-1. 新请求 prefill 会消耗多少 token budget。
-2. running 请求 decode 需要多少 cache。
-3. 当前 KV Cache 是否足够容纳新请求。
-4. 哪些请求已经接近结束。
-5. 哪些请求启用了 streaming，需要输出平滑。
-6. 长 prefill 是否应该拆成 chunk。
+这些选择没有一个与负载无关的固定最优答案。业务如果要求低首 token 等待，可能更愿意给新请求及时调度；如果当前用户更在意输出连续性，可能更愿意减少 Decode 被长 Prefill 打断。队列公平性、吞吐和内存上限也要同时纳入评估。
 
-一个简单但实用的调度目标是：
-
-1. 不让新请求饿死，控制 TTFT。
-2. 不让老请求卡住，控制 TPOT。
-3. 不超出 KV Cache 显存预算。
-4. 尽量让 GPU 每轮都有足够有效工作。
-
-这也是为什么推理框架的 scheduler 比普通任务队列复杂得多。
+现有引擎对这些任务的安排方式不同。例如，vLLM V1 的公开文档将 Prefill 与 Decode 放在同一 token-budget 调度体系里；一些其他架构会把它们分配到不同资源池。本章不预设哪种方式更好，后续章节会分别解释这些设计。
 
 ## 4.14 常见性能现象解释
 
-现象一：prompt 变长后，首 token 明显变慢。
+| 看到的现象 | 先检查什么 | 不要直接下什么结论 |
+| --- | --- | --- |
+| 输入变长后首段回答变晚 | 排队、tokenized prompt 长度、Prefill 分块与缓存命中 | 不要只凭 TTFT 认定模型算力不足 |
+| 首段及时、后续片段间隔拉长 | Decode 执行、上下文长度、并发组成、cache 压力和输出背压 | 不要默认一定是 GPU 算力不够 |
+| 并发增加后新请求被拒绝或 OOM | KV 预算、上下文长度、请求数上限、其他设备内存占用 | 不要只看模型权重是否能加载 |
+| GPU 利用率高但用户感觉输出不稳 | 分阶段时延、每轮执行、流式发送和客户端接收 | 不要把 GPU 利用率当成体验指标 |
+| 总生成时间相近但用户更早看到内容 | 首事件时间与事件间隔 | 不要说 streaming 减少了模型总计算 |
 
-原因通常是 prefill token 数增加，prefill 延迟上升。
-
-现象二：输出前面快，后面越来越慢。
-
-原因可能是上下文越来越长，KV Cache 读取压力增大，也可能是 batch 内其他请求影响。
-
-现象三：并发上来后显存爆掉。
-
-原因通常是 KV Cache 随并发和上下文长度增长。
-
-现象四：总耗时没变，但用户觉得更快了。
-
-原因可能是 TTFT 降低或 streaming 更平滑。
-
-现象五：GPU 利用率不低，但用户输出一卡一卡。
-
-原因可能是 decode scheduling 不稳定，或者流式输出通道阻塞。
+这些是排查入口，不是根因结论。先固定模型、硬件、输入输出长度、并发与缓存条件，再比较相关阶段的观测，才能知道某次配置变更真正影响了什么。
 
 ## 4.15 常见误区
 
-误区一：Prefill 和 Decode 只是代码里的两个阶段，不影响架构。
+**误区一：Prefill 永远是计算瓶颈，Decode 永远是显存带宽瓶颈。**
 
-实际上它们资源画像不同，直接影响 scheduler、PD 分离、扩缩容和性能调优。
+这两种资源倾向常见，但会随模型、并发、上下文和硬件变化。要用目标负载测量，不要把经验分类当作定律。
 
-误区二：KV Cache 只是优化项，不是必须关注的核心。
+**误区二：prefill 时间就是 TTFT。**
 
-没有 KV Cache，自回归推理成本会非常高；KV Cache 管理不好，高并发 serving 会很快遇到显存瓶颈。
+用户看到首段内容之前，可能还经历请求接入、输入处理、排队、解码和网络发送。Prefill 是重要一段，不等于所有等待时间。
 
-误区三：Streaming 只影响前端体验。
+**误区三：有了 KV cache，Decode 就不再读取历史。**
 
-Streaming 还影响连接管理、取消、backpressure、finish reason 和资源释放。
+cache 避免重复计算历史 token 的 K/V 状态；注意力仍需访问相关历史状态来处理新 token。
 
-误区四：TTFT 只和模型大小有关。
+**误区四：一个 token 就对应一次模型前向、一个网络事件。**
 
-TTFT 还和排队、prompt 长度、prefill batch、prefix cache、调度策略和系统负载有关。
+普通生成循环常按 token 继续计算，但推测解码等方法可能一次检查多个 token；输出层也可能将多个 token 合成一个事件，或暂时不发出尚未构成完整文本的片段。
 
-误区五：TPOT 只和 GPU 算力有关。
+**误区五：用户断开后直接清空 cache 就行。**
 
-TPOT 还受 KV Cache 读取、batch 动态变化、kernel、调度开销和输出通道影响。
+设备可能还有在途工作，cache 也可能被前缀缓存或其他请求共享。要先阻止后续生成，再按引用关系和安全边界回收。
+
+**误区六：估算出单请求 KV 大小就能算出线上并发。**
+
+总并发还受每卡模型权重、其他运行时内存、调度预算、块对齐、并行切分和工作负载影响。公式适合做容量直觉和初步核对，不是生产容量承诺。
 
 ## 4.16 面试追问
 
-1. Prefill 和 Decode 的区别是什么？
-2. 为什么 Prefill 主要影响 TTFT，Decode 主要影响 TPOT？
-3. KV Cache 为什么能加速自回归生成？
-4. KV Cache 为什么会成为高并发 serving 的显存瓶颈？
-5. Streaming 输出有哪些工程难点？
-6. 为什么长 prompt 会拖慢首 token？
-7. 为什么输出过程中可能一卡一卡？
-8. 如果显存充足但 TPOT 很差，你会从哪些方向排查？
+面试解释时，可以先跟着一条请求讲过程，再用估算和取舍回答追问：
 
-参考回答思路：
+1. **说过程：** prompt 如何处理，首 token 怎样产生，后续 token 怎样使用 cache。
+2. **说资源：** 哪些状态随请求上下文和并发增长，怎样做一阶 KV 估算。
+3. **说观测：** 怎样把输入处理、排队、首 token、Decode 和网络发送区分开。
+4. **说取舍：** 长 Prefill 和现有 Decode 如何竞争；分块、批处理和分池各会改变什么。
+5. **说边界：** 模型结构、GQA、并行切分、cache 格式和运行时会让估算偏离多少。
 
-1. 先定义 prefill、decode、KV cache 和 streaming。
-2. 再说明资源画像：prefill 偏大计算，decode 更受 KV Cache 和调度影响。
-3. 然后关联指标：prefill 对 TTFT 关键，decode 对 TPOT 关键，KV Cache 对并发关键，streaming 对感知体验关键。
-4. 最后补工程 trade-off：scheduler 要在 TTFT、TPOT、吞吐、显存和公平性之间平衡。
+可能的追问：
+
+- 一个单请求上下文中，KV 大小受哪些模型参数影响？先说明层数、KV head 数、K/V 维度、cache dtype 和 token 数，再说明公式省略了哪些结构。
+- 为什么只用 Query head 数估 KV 可能算错？因为分组查询或多查询结构可以有更少的 KV heads。
+- 长 Prefill 导致其他请求输出停顿，你会检查或调整什么？检查调度预算和请求组成，评估是否支持分块处理，并比较新请求首 token 与运行请求输出间隔。
+- cache 快满了，你会怎样处理？先看拒绝、排队、抢占或重算的实现选项，再比较容量、延迟和资源代价。
+- streaming 能否让模型更快生成？它可以让部分结果更早对用户可见，但不会消除模型计算；还要观察首事件、后续事件和网络发送。
+- 数学估算说一条请求约占 512 MiB，服务能否接 100 条？不能直接据此承诺；还要核对模型结构、实际 cache 类型、设备切分、内存预留和压测结果。
 
 ## 4.17 小练习
 
-1. 画出一个请求从 prefill 到 decode 再到 streaming 的流程图。
-2. 假设 prompt 长度从 1k 增加到 8k，TTFT 可能发生什么变化？为什么？
-3. 假设并发从 10 增加到 100，KV Cache 会带来什么压力？
-4. 写一段伪代码，表示 decode 一轮后把 token 推送到 stream。
-5. 解释为什么客户端断开后必须释放 KV Cache。
+1. 把一个长报告请求分成输入处理、Prefill、首 token、Decode、stream 和清理几个阶段，画出每阶段各自持有的数据。
+2. 用第 4.8 节给出的假设重新计算 KV cache，并尝试把 KV head 数减半；解释改变的是哪一个模型结构条件。
+3. 给公式补一列“真实系统中可能改变该项的因素”，至少包括混合注意力、KV 量化、并行切分和块对齐。
+4. 假设长 Prefill 与多个活跃 Decode 请求同时发生，画出一次分块调度，并说明它可能改善什么、不能保证什么。
+5. 设计一次 streaming 取消流程：用户在首片段发出后断开，列出停止生成、处理在途工作、释放 cache 和记录终止原因的顺序。
 
 ## 4.18 本章小结
 
-本章讲清了 LLM serving 中最重要的四个执行概念。
+Prefill 处理模型输入并帮助选出第一个输出 token；Decode 利用已有 KV cache 继续生成；cache 随保存的上下文和模型结构占用显存；streaming 则把可显示的结果逐步送到客户端。它们沿着同一条请求路径发生，彼此影响。
 
-Prefill 处理输入 prompt，决定首 token 等待；Decode 逐 token 生成，决定持续输出速度；KV Cache 复用历史 key/value，决定显存和并发边界；Token Streaming 把生成结果增量返回给用户，决定感知体验和连接生命周期。
-
-下一章我们会把这些概念转成可量化指标，系统讲 TTFT、TPOT、吞吐、并发、显存和成本之间的关系。
+工程上要把计算机制、请求状态、cache 预算和输出边界放在一起判断。带条件的 KV 估算可以帮助初步规划，阶段时间线可以帮助定位等待；最终容量和性能取舍仍要用目标模型、目标硬件和真实负载验证。下一章会把这些现象转成 TTFT、TPOT、吞吐、并发、显存与成本等可比较指标。

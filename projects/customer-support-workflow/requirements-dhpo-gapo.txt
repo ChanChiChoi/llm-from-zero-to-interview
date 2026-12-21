@@ -1,0 +1,8 @@
+# Python 3.12+; install a PyTorch wheel compatible with the target CUDA separately.
+# Shared data, lineage, and verification helpers are pinned through the GRPO-compatible stack.
+numpy==2.5.5
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+trl==1.19.0
+datasets==4.7.0

@@ -39,7 +39,7 @@
 - API 不提供完整 FQDN/L7 策略或连接日志等能力；协议覆盖及既有连接处理存在实现边界。
 - 正文把默认拒绝描述为明确选择且需要验证的策略方案，不宣称任意 NetworkPolicy 自动封锁整个任务或集群。
 
-### Kubernetes Audit
+### Kubernetes Audi
 
 来源：[Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)，于 2026-12-02 核对。
 
@@ -72,3 +72,51 @@
 - 未对某一行业合规要求或保留期作规范性判断。
 - SLSA provenance 的可验证程度依赖 builder 与消费者信任配置；本章不为具体实现做安全认证结论。
 - 镜像漏洞风险需要按可利用性和运行环境评估；正文不设置固定 CVE 数量门槛。
+
+## 2026-12-08 补充核对
+
+### Kubernetes 工作负载创建与 ServiceAccount 间接权限
+
+来源：[Role Based Access Control Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)、[Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)，于 2026-12-08 核对。
+
+- Kubernetes RBAC 最佳实践指出，能创建 Pod 或管理 Pod 的工作负载资源，可能间接获得同一 namespace 内 Secret、ConfigMap、PersistentVolume 的挂载能力，以及任意 ServiceAccount 在 API 中的权限。
+- ServiceAccount 是供工作负载和自动化使用的身份；没有在 Pod 上指定时，Pod 使用所在 namespace 的 default ServiceAccount。Kubernetes ServiceAccount 与云端身份不是自动等价关系，外部服务访问还需要相应信任集成。
+- 正文用 TrainingJob 控制器约束最终 Pod 作为一种平台设计示例；该做法不是 Kubernetes 对所有自定义 TrainingJob API 的自动保证，实际实现需检查控制器和 admission 行为。
+
+### NetworkPolicy 的实现与能力边界
+
+来源：[Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)，于 2026-12-08 核对。
+
+- NetworkPolicy 规则面向网络连接；Kubernetes 文档说明其定义在 L4（TCP、UDP，以及受插件支持时的 SCTP），并要求集群网络实现支持相应 NetworkPolicy 行为。
+- Kubernetes 1.37 网络策略 API 没有按 Kubernetes Service 名称选择目的地的标准规则，也没有标准化记录允许/拒绝连接事件的能力；文档将域名/TLS/应用层控制等列为需要其他网络或 L7 组件支持的场景。
+- 策略对已有连接发生变化时的影响由网络插件实现决定。正文因此要求验证实际 CNI/代理行为，不把 YAML 文件存在等同于流量已受控。
+
+### Kubernetes 审计覆盖面与记录详细级别
+
+来源：[Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)，于 2026-12-08 核对。
+
+- Kubernetes 审计事件起始于 kube-apiserver，可记录用户、使用 Kubernetes API 的应用和控制平面的活动；审计策略决定记录哪些事件以及元数据、请求体或响应体，后端保存事件。
+- 详细审计会增加 API Server 内存和事件处理开销；Request/RequestResponse 级别可能包含请求或响应内容。正文强调在 Secret、ConfigMap 等对象上避免意外记录敏感载荷。
+- 审计源于 Kubernetes API 请求。正文将“对象存储读取、容器内部行为、其他模型仓库调用需要由对应服务补充记录”作为基于服务观测边界的设计结论；未审计任何特定平台的审计完整度。
+
+### 镜像 digest、Cosign 身份验证与 SLSA provenance
+
+来源：[Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/)、[Sigstore Cosign Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/)、[SLSA Build Provenance 1.2](https://slsa.dev/spec/v1.2/build-provenance)，于 2026-12-08 核对。
+
+- Kubernetes 文档说明 tag 可以移动，而 digest 是镜像内容哈希并固定特定内容。digest 解决内容识别问题，不证明构建来源或漏洞状态。
+- Cosign 文档展示可按证书身份和 OIDC issuer 验证签名，并核验签名 payload 中的镜像 digest；企业仍需配置自己的信任身份和接受规则。
+- SLSA Build Provenance 描述 builder、构建定义、输入依赖和产物 subject，支持消费者核对来源是否符合预期；它不是漏洞扫描或无恶意行为证明。
+- 正文把 digest、签名、provenance 和漏洞扫描分开展示，避免把任何一类证据误作通用安全结论。
+
+### Pod Security 与 Secret 静态加密
+
+来源：[Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)、[Encrypting Confidential Data at Rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)、[Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)，于 2026-12-08 核对。
+
+- Pod Security Standards 约束 Pod 安全上下文和相关配置；Kubernetes 文档指出沙箱保护依赖运行时方法，Pod profile 不等同于通用沙箱定义。
+- Kubernetes API 持久化资源默认可能以明文表示存入 etcd；启用 API 静态加密由集群 encryption provider 配置决定。挂载到容器的文件系统/卷加密是另一层机制。
+- 正文把 API 数据、Secret 的授权与挂载、容器卷加密分开讲解；未检查任何具体集群的 etcd 或 KMS 配置。
+
+## 未验证边界补充
+
+- 未检查本仓库所对应的训练平台、Kubernetes 集群、CNI、容器运行时、云身份联邦、密钥系统或对象存储审计配置。
+- Kubernetes 官方文档描述标准 API 和当前文档边界，具体网络行为、厂商扩展和工作负载集成需结合部署版本验证。

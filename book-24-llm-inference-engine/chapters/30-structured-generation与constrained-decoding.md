@@ -1,909 +1,355 @@
 # 第 30 章 Structured Generation 与 Constrained Decoding
 
-上一章讲了 SGLang scheduler：它在每个 engine step 里平衡 prefill、decode、RadixAttention 命中、KV cache、token budget、structured output 开销和公平性。
+设想退换货助手要把用户的话交给后续工单系统。工单系统需要明确字段：订单号、问题类型、是否需要人工处理。模型回答“这看起来像商品破损……”对人有帮助，但程序不知道该怎样可靠地拆字段。
 
-本章进入 SGLang 另一个非常重要的能力：Structured Generation，也就是结构化生成。
-
-很多生产应用不希望模型自由写一段自然语言，而是希望模型输出严格满足格式：JSON、正则表达式、EBNF grammar、固定 choices、工具调用标签、函数参数 schema 等。
-
-如果只靠 prompt 里写“请输出 JSON”，模型仍然可能输出解释文字、多余 markdown、缺字段、错引号、尾逗号、类型不对。生产系统通常不得不 parse、修复、重试，延迟和失败率都会上升。
-
-Constrained decoding 的思路是：不要等生成完再检查格式，而是在每一步选 token 之前，根据 grammar state 计算哪些 token 合法，把非法 token 的 logits mask 掉，让模型只能在合法 token 集合中采样。
-
-一句话概括：
-
-> Structured generation 把输出格式约束变成 runtime decoding 的一部分；constrained decoding 在每个 decode step 根据 JSON schema、regex、EBNF 或 structural tag 维护 grammar state，并用 token mask 限制 sampler 只能选择合法 token。
+本章讲两件事：怎样规定模型输出的结构，以及 Runtime 怎样在生成过程中执行这些规定。先从接口会遇到的问题开始，再看 grammar state 和 token 选择；重点始终是“格式可靠了之后，还要检查什么”。
 
 ## 30.0 本讲范围与资料
 
-本章参考五类公开资料：
+本章说明 JSON Schema、regex、EBNF、structural tag 和有限候选输出的适用场景，以及 SGLang 当前相关入口和 grammar backend 的边界。不展开形式语言理论，也不把某个 backend 的实现顺序写成所有版本通用规则。
 
-1. SGLang 论文《SGLang: Efficient Execution of Structured Language Model Programs》对 structured language model programs、frontend / runtime 协同、RadixAttention 和 structured output decoding 的系统说明。
-2. SGLang Structured Outputs 文档对 JSON schema、regular expression、EBNF、structural tag、OpenAI-compatible API、native API、offline engine，以及 XGrammar、Outlines、llguidance 三类 grammar backend 的说明。
-3. SGLang Sampling Parameters 文档对 `json_schema`、`regex`、`ebnf`、`structural_tag`、`choices`、`temperature`、`top_p`、`top_k`、`max_new_tokens` 和 streaming 参数的公开口径。
-4. SGLang Server Arguments 文档对 `--grammar-backend`、metrics / logging 和 structured output 相关 server 侧配置的说明。
-5. SGLang Observability / Production Metrics 文档对 prompt tokens、generation tokens、TTFT、TPOT、E2E latency、running / queue requests 和 metrics endpoint 的说明，用来校准 structured output 对 scheduler 与性能观测的影响。
+- [SGLang Structured Outputs 文档](https://docs.sglang.io/docs/advanced_features/structured_outputs.md)
+- [SGLang Sampling Parameters](https://docs.sglang.io/docs/basic_usage/sampling_params.md)
+- [SGLang Frontend Language 教程](https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md)
+- [XGrammar Constrained Decoding 说明](https://github.com/mlc-ai/xgrammar/blob/main/docs/start/constrained_decoding.md)
+- [XGrammar 论文](https://arxiv.org/abs/2411.15100)
+- [本章研究证据和版本边界](../../research/book24-structured-generation-evidence-2026-12-09.md)
 
-参考资料：
-
-6. SGLang 论文：<https://arxiv.org/abs/2312.07104>
-7. SGLang Structured Outputs：<https://docs.sglang.io/docs/advanced_features/structured_outputs.md>
-8. SGLang Sampling Parameters：<https://docs.sglang.io/docs/references/sampling_params.md>
-9. SGLang Server Arguments：<https://docs.sglang.io/docs/advanced_features/server_arguments.md>
-10. SGLang Observability：<https://docs.sglang.io/docs/advanced_features/observability.md>
-11. SGLang Production Metrics：<https://docs.sglang.io/docs/references/production_metrics.md>
+在线文档于 2026-12-09 核对。接口字段、grammar backend 支持范围和实现细节要按实际部署版本确认。
 
 ## 30.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能：
 
-1. 为什么“prompt 里要求输出 JSON”不等于可靠结构化输出。
-2. Structured generation 和后处理 parse/retry 的区别。
-3. Constrained decoding 在 logits 到 token 的哪个阶段生效。
-4. JSON schema、regex、EBNF、structural tag 分别适合什么场景。
-5. Grammar state、valid token mask、sampler 的关系。
-6. Structured output 为什么会影响 scheduler 和性能。
-7. 面试中如何解释 SGLang 的 structured outputs。
+1. 解释为什么“请输出 JSON”不等于接口一定能可靠消费。
+2. 说清 constrained decoding 如何在生成时使用格式约束。
+3. 区分 JSON Schema、regex、EBNF、structural tag 和有限候选任务。
+4. 根据不同调用入口找到参数位置，并核对当前 backend 支持什么。
+5. 区分结构合法、事实正确、业务合规和工具有权限。
+6. 排查结构化输出的格式错误、延迟变化和流式解析问题。
 
 ## 30.2 为什么结构化输出重要
 
-LLM 在应用里经常不是最终用户直接阅读的聊天机器人，而是系统链路中的一个组件。
-
-它的输出可能要被程序继续消费。
-
-典型场景：
-
-1. 信息抽取：输出 JSON。
-2. 工具调用：输出函数名和参数。
-3. 分类：输出固定 label。
-4. 路由：输出某个 agent 或 workflow 名称。
-5. SQL 生成：输出语法受限的查询片段。
-6. 配置生成：输出 YAML 或 JSON。
-7. 表单填写：输出字段值。
-8. 评测打分：输出固定 schema。
-
-如果输出格式不稳定，后续系统会出问题。
-
-例如你希望模型输出：
+模型输出有时要直接进入程序。例如退换货助手可能要输出：
 
 ```json
 {
-  "city": "Paris",
-  "country": "France",
-  "population": 2148000
+  "order_id": "A1024",
+  "issue_type": "damaged_item",
+  "needs_human_review": true
 }
 ```
 
-但模型可能输出：
+下游工单系统想要的是稳定字段和数据类型。如果模型多写一句说明、漏掉字段、把布尔值写成字符串，程序就可能解析失败或走错分支。
 
-```text
-Sure, here is the JSON: {"city": "Paris", "country": "France", "population": "about 2.1 million"}
-```
-
-这个结果对人类可读，但对程序不可靠。
-
-问题包括：
-
-1. 多了自然语言前缀。
-2. 字段类型不符合 schema。
-3. 可能缺字段。
-4. 可能多字段。
-5. 可能 JSON 语法不合法。
-6. 可能把枚举值写成近义词。
-
-结构化生成就是为了解决这类问题。
+结构化输出把结果格式写成可检查的接口约定。它很适合信息抽取、分类、表单填充、工具参数和工作流路由；内容是否真实、字段含义是否符合业务，还要单独判断。
 
 ## 30.3 后处理和重试的问题
 
-最朴素的方案是生成后 parse：
+一种做法是先让模型自由回答，再尝试解析 JSON；失败就修复或重试。这对 demo 有时够用，服务量增加后问题会变明显：
 
-```text
-model output -> parse -> validate -> fail -> retry
-```
+- 错误要等完整回答生成后才能发现，白白消耗了生成时间。
+- 重试会增加延迟和模型调用量，也可能再次失败。
+- 自动修复可能悄悄改变内容。例如把“不确定的日期”强转成一个整数或日期值，反而制造错误。
+- 如果模型总加解释文字，后处理代码就会越来越复杂。
 
-这在小规模 demo 中常见，但生产问题很多。
-
-第一，重试增加延迟。
-
-一次失败可能让请求多跑一遍，TTFT 和 E2E latency 都变差。
-
-第二，重试增加成本。
-
-每次 retry 都要重新执行模型生成，除非 runtime 能很好地复用 cache。
-
-第三，失败不是确定可修复。
-
-模型可能连续输出不合法内容，尤其是 schema 复杂、字段多、上下文长时。
-
-第四，后处理修复可能改错语义。
-
-例如模型输出了字符串类型的 `population`，后处理强行转整数，可能把不确定表达错误地变成确定值。
-
-第五，错误发生太晚。
-
-生成完整答案后才发现不合法，已经浪费了全部 decode 成本。
-
-Constrained decoding 的目标就是把格式约束提前到每一步 token 选择阶段。
+Constrained decoding 把一部分格式检查提前到生成过程。它能减少结构错误，但不会替代业务校验，也不保证失败重试一定消失。
 
 ## 30.4 Constrained decoding 的核心流程
 
-普通 sampling 流程是：
+普通生成每一步都会从模型给出的候选 token 中选下一个。启用约束后，Runtime 还会检查当前输出走到哪一步、哪些 token 能继续形成合法结构。
 
 ```text
-logits
-  -> penalty
-  -> temperature
-  -> top-k / top-p
-  -> sample
-  -> token
+已生成的内容
+    ↓
+约束状态判断：哪些 token 可以接着出现？
+    ↓
+屏蔽会破坏结构的候选 token
+    ↓
+Sampler 从剩余候选中选下一个 token
+    ↓
+更新约束状态，再处理下一步
 ```
 
-Constrained decoding 会插入 grammar mask：
-
-```text
-logits
-  -> penalty
-  -> grammar mask
-  -> temperature
-  -> top-k / top-p
-  -> sample
-  -> token
-  -> update grammar state
-```
-
-Grammar mask 的作用是：
-
-```text
-合法 token: 保留 logits
-非法 token: logits = -inf
-```
-
-这样 softmax 后，非法 token 的概率就是 0。
-
-伪代码：
-
-```python
-def constrained_sample(logits, grammar_state, sampling_params):
-    valid_token_ids = grammar_state.valid_next_tokens()
-    mask = build_vocab_mask(valid_token_ids, vocab_size=logits.shape[-1])
-    logits = logits.masked_fill(~mask, float("-inf"))
-    token = sample_with_temperature_topk_topp(logits, sampling_params)
-    grammar_state.accept(token)
-    return token
-```
-
-这就是 structured output 属于 runtime 的原因：它直接参与 token selection。
+如果输出正在 JSON 的字符串字段里，当前允许的内容和输出到对象结束位置时不同。每生成一个 token，约束状态都要跟着更新。
 
 ## 30.5 Grammar state 是什么
 
-Grammar state 表示当前已经生成的 token prefix 在约束规则中的位置。
+Grammar state 可以理解成“填写表单填写到哪一步了”。退换货助手可能正在生成订单号，接下来允许继续订单号字符串，也可能已经结束了订单号、应该输出下一个字段。
 
-例如约束输出 JSON object：
+它需要回答一个实用问题：**按当前已经生成的内容，哪些 token 还能让输出满足约束？** Runtime 或 grammar backend 为每条受约束的请求维护相应状态；不同请求可以处在不同字段和阶段。
 
-```json
-{"name":"Paris","population":2148000}
-```
-
-生成过程中的状态可能是：
-
-```text
-step 0: 还没开始，只允许 "{" 或空白
-step 1: 已生成 "{"，接下来允许字段名字符串
-step 2: 已生成字段名，接下来允许 ":"
-step 3: 已生成冒号，接下来允许字段值
-step 4: 已生成字段值，接下来允许 "," 或 "}"
-```
-
-Grammar state 每接收一个 token，就向前推进。
-
-它要回答的问题是：
-
-```text
-在当前状态下，下一个 token 哪些是合法的？
-```
-
-这个问题看起来简单，但实际很复杂，因为 tokenizer 的 token 不一定和字符边界对齐。
-
-例如一个 token 可能是：
-
-```text
-"Paris"
-"\"name"
-"ation"
-"}"
-```
-
-Grammar backend 必须在 tokenizer token 和语法状态之间建立映射。
+这里的“grammar”是输出规则。它可以描述 JSON 对象，也可以描述一个简单的标签列表或自定义语法。
 
 ## 30.6 Token-level 约束比字符级约束更难
 
-很多 grammar 本来定义在字符层面。
+Schema 和 regex 通常按字符或结构表达，模型生成的单位却是 token。一个 token 可能刚好等于一个完整单词，也可能只覆盖一部分字符，甚至一次跨过标点和字段边界。实际切法取决于模型 tokenizer。
 
-例如 regex：
+因此，后端不能只说“下一个字符应该是引号”，它要能判断词表中的哪些 token 接在当前状态后仍合法。XGrammar 等后端会把约束与 tokenizer 结合，逐步提供合法 token mask。
 
-```text
-(Paris|London)
-```
-
-字符级别看，只允许输出 `Paris` 或 `London`。
-
-但模型采样的是 token id，不是字符。
-
-Tokenizer 可能把 `Paris` 切成一个 token，也可能切成多个 token；不同模型 tokenizer 不一样。
-
-所以 constrained decoding 需要做的是：
-
-```text
-字符级 grammar
-  -> 和 tokenizer vocabulary 对齐
-  -> 每个 grammar state 下计算合法 token ids
-```
-
-这就是 grammar backend 的价值。
-
-它不只是 parse schema，而是要高效回答每一步合法 token 集合。
+工程上先确认 tokenizer 和模型是一套，再看 backend 对该约束语法的支持。换模型但沿用旧 grammar 配置，不能假定边界行为不变。
 
 ## 30.7 SGLang 支持哪些结构化约束
 
-SGLang structured outputs 常见约束包括：
+当前 SGLang 文档列出的约束与 backend 支持大致如下；这是在线文档的当前口径，不是永久兼容承诺。
 
-1. JSON schema。
-2. Regular expression。
-3. EBNF grammar。
-4. Structural tag。
-5. Choices 或固定候选。
-6. Tool call schema。
+| 约束 | 常见用途 | 当前文档列出的 backend 支持 |
+|---|---|---|
+| JSON Schema | 标准对象、字段、类型和枚举值 | XGrammar、Outlines、llguidance |
+| Regex | 短字符串、简单模式或固定格式 | XGrammar、Outlines、llguidance |
+| EBNF | 自定义语法、命令或小型 DSL | XGrammar、llguidance；XGrammar 也支持其文档列出的 Lark 语法方言 |
+| Structural tag | 普通文本中触发受约束的函数/工具片段 | 文档提供相应示例，具体格式与入口需核对 backend 版本 |
 
-SGLang 文档中提到的 grammar backend 包括：
-
-1. XGrammar。
-2. Outlines。
-3. llguidance。
-
-不同 backend 支持的约束类型和性能特点可能不同。
-
-学习时先抓住抽象：
-
-```text
-constraint spec -> grammar backend -> grammar state -> valid token mask
-```
+同一个约束名在 OpenAI 兼容 API、native `/generate` 和 Offline Engine 中的传法不一定相同。选 backend 时看支持范围、模型/tokenizer 兼容性和实测表现。
 
 ## 30.8 JSON schema
 
-JSON schema 适合定义结构化对象。
+退换货工单是 JSON Schema 的典型场景：`order_id` 必须是字符串，`issue_type` 只能从预先定义的分类里选，`needs_human_review` 必须是布尔值，必要字段不能缺失。
 
-例如：
+Schema 适合告诉程序：哪些字段存在、各字段是什么类型、哪些值允许出现。它特别适合信息抽取、表单、函数参数和评测结果。
 
-```json
-{
-  "type": "object",
-  "properties": {
-    "name": {"type": "string"},
-    "population": {"type": "integer"}
-  },
-  "required": ["name", "population"]
-}
-```
-
-它适合：
-
-1. 信息抽取。
-2. 表单填充。
-3. 函数参数。
-4. 评测结果。
-5. Agent 中间状态。
-
-JSON schema 的优点：
-
-1. 和工程系统兼容好。
-2. 可以表达字段类型。
-3. 可以表达 required 字段。
-4. 可以表达 enum、array、object。
-5. 可以用 Pydantic 等工具生成。
-
-局限：
-
-1. 复杂 schema 可能增加 decoding 开销。
-2. 只能保证语法和部分类型约束，不保证事实正确。
-3. 约束越死，模型表达空间越小。
-4. 对长文本字段，schema 只能约束外形，很难约束语义质量。
+上线前要让 schema 尽量贴合真实业务：字段是否必填；空值如何表示；枚举新增后怎样兼容旧服务；长备注的最大长度是否合理。越复杂的 schema 越需要单独验证，不能只检查它能否通过 JSON 语法解析。
 
 ## 30.9 Regex
 
-Regex 适合比较短、形式明确的输出。
+Regex 适合短而明确的文本形式。例如只允许一个工单优先级标签：`low`、`normal` 或 `urgent`；也可以校验受限的编号格式。
 
-例如：
+它的优点是简单。若要用 regex 表达很多层嵌套对象、可选字段和复杂业务规则，规则会很难读和维护。这时优先考虑 JSON Schema 或 EBNF。
 
-```text
-(positive|negative|neutral)
-```
-
-或者：
-
-```text
-[A-D]
-```
-
-适合场景：
-
-1. 分类标签。
-2. 多选题答案。
-3. 简单 ID 格式。
-4. 固定前缀后缀。
-5. 小范围枚举。
-
-Regex 的优点是简单直接。
-
-缺点是：
-
-1. 表达嵌套结构不方便。
-2. 可读性容易变差。
-3. 复杂 regex 可能难以维护。
-4. 不适合复杂 JSON object。
-
-如果只是要模型输出 A/B/C/D，regex 或 choices 比 JSON schema 更轻。
+先把业务输出缩小到真正需要的形式，再选择 regex；不要因为字符串很短就用一个包含大量例外分支的超长表达式。
 
 ## 30.10 EBNF grammar
 
-EBNF 适合自定义语法。
+EBNF 适合输出有明确层次、但又不只是标准 JSON 对象的任务。比如一条工单分类命令必须由“类别、优先级、是否升级”几个有顺序的部分组成。
 
-例如：
+可以把 EBNF 理解成一份简短的语言说明：先有哪些规则，每条规则可以由哪些固定文本或子规则组成。它比一个短 regex 更适合表达层次结构，但写错规则时也更需要仔细排查。
 
-```text
-root ::= city | description
-city ::= "London" | "Paris" | "Berlin"
-description ::= city " is capital of " country
-country ::= "England" | "France" | "Germany"
-```
-
-EBNF 适合：
-
-1. DSL 生成。
-2. 简化 SQL 片段。
-3. 命令语言。
-4. 固定格式推理步骤。
-5. 比 regex 更结构化、比 JSON schema 更自由的语法。
-
-优点：
-
-1. 表达力强。
-2. 能定义递归或层级结构。
-3. 适合领域特定语言。
-
-缺点：
-
-1. 编写门槛高。
-2. 语法错误调试成本高。
-3. 复杂 grammar 可能影响性能。
-4. 不同 backend 支持的 grammar 格式可能有差异。
+不同 backend 对语法方言的支持可能不同。SGLang 当前文档特别说明，XGrammar 的 EBNF/Lark 支持有自己的格式和版本条件；不能假定任意通用 parser 的语法都能直接照搬。
 
 ## 30.11 Structural tag
 
-Structural tag 常用于工具调用或函数调用格式。
-
-它的直觉是：当模型触发某个 begin tag 时，中间内容必须满足某个 schema，然后以 end tag 结束。
-
-例如：
+有些场景需要模型先写普通说明，之后才可能发起工具调用。Structural tag 可以用触发标记来说明：一旦输出开始进入某个工具标签，里面的参数部分必须符合指定结构。
 
 ```text
-<function=get_weather>{"city":"Paris","unit":"celsius"}</function>
+普通说明……
+<function=lookup_order>{符合 schema 的参数}</function>
 ```
 
-这种方式适合：
+这样，普通回答和结构化工具参数可以按不同规则处理。要在真实项目中明确允许哪些触发标签、每个标签的参数 schema、调用是否可以重复，并确认选择的 API 和 backend 支持对应格式。
 
-1. Tool calling。
-2. 多工具选择。
-3. XML-like 标记输出。
-4. Agent 动作格式。
-5. 需要触发式结构化片段的场景。
-
-它比单纯 JSON schema 更适合混合输出：模型可能先自然语言解释，然后在特定触发标签后输出结构化工具调用。
-
-但工程上要明确：
-
-1. 哪些 tag 可以触发。
-2. 每个 tag 对应什么 schema。
-3. 是否允许多个 tool call。
-4. 触发后是否必须停止。
-5. 标签之间是否允许普通文本。
+标签和参数格式合法，只说明输出容易被解析。工具是否真实存在、当前用户是否有权限、参数值是否安全，仍由应用的 allow-list 和权限逻辑决定。
 
 ## 30.12 Choices
 
-Choices 是最简单的 constrained generation。
+如果任务只允许有限几个结果，例如“退款”“补发”“转人工”，业务上这是一个 choices 任务。先确认它需要的是“生成受限字符串”，还是“从现成候选答案中选一个”，两者可能适合不同接口。
 
-例如：
+| 需求 | 可考虑的方式 |
+|---|---|
+| native `/generate` 生成一个有限标签 | 用适合当前 backend 的 regex 或 EBNF 描述允许值 |
+| frontend 程序从候选项里做选择 | 评估 SGLang frontend 的 `select` 接口 |
+| 未来分类项会增长，且还要返回多个字段 | 把分类和其他字段放进 JSON Schema |
 
-```text
-choices = ["yes", "no"]
-```
-
-或者：
-
-```text
-choices = ["A", "B", "C", "D"]
-```
-
-它本质上也是约束输出只能落在候选集合内。
-
-Choices 适合：
-
-1. 分类。
-2. 多选题。
-3. 路由选择。
-4. 小范围枚举。
-5. 判断题。
-
-如果任务可以表达成 choices，不要上来就用复杂 JSON schema。越简单的约束通常越稳定、越快、越容易调试。
+当前 low-level Sampling Parameters 文档列出 JSON Schema、regex、EBNF 和 structural tag 等字段，但没有把 `choices` 列成同一组 `/generate` grammar 参数。frontend 的 `select` 是另一个 API 概念。接入时按自己使用的入口核对字段，不要把名字相近的能力当成同一个接口。
 
 ## 30.13 Structured output 在请求里怎么传
 
-SGLang 支持 OpenAI-compatible API 和 native API 两类常见方式。
+先确定调用入口，再找参数：
 
-OpenAI-compatible API 中，JSON schema 常通过 `response_format` 表达：
+| 调用入口 | 当前文档中的示例形式 | 需要核对 |
+|---|---|---|
+| OpenAI 兼容 API | JSON Schema 或 structural tag 放在相应的 `response_format` | 当前接口支持的 `response_format` 类型与具体对象结构 |
+| native `/generate` | 约束放在请求的 `sampling_params`，如 `json_schema`、`regex` 或 `ebnf` | 该版本的字段名、格式、backend 支持和参数校验 |
+| Offline Engine | 把受支持的 sampling 参数交给 `generate` 调用 | Python API 与服务 API 的字段是否一致 |
+| Frontend program | 使用 frontend 的生成或选择接口 | 任务是生成受限格式还是从候选中选择 |
 
-```python
-response = client.chat.completions.create(
-    model="model-name",
-    messages=[{"role": "user", "content": "Extract city info."}],
-    response_format={
-        "type": "json_schema",
-        "json_schema": {
-            "name": "city_info",
-            "schema": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "population": {"type": "integer"}
-                },
-                "required": ["name", "population"]
-            }
-        }
-    },
-)
-```
-
-Native `/generate` API 中，约束通常放在 `sampling_params`：
-
-```python
-payload = {
-    "text": "Give city information in JSON.",
-    "sampling_params": {
-        "temperature": 0,
-        "max_new_tokens": 128,
-        "json_schema": json_schema,
-    },
-}
-```
-
-Regex 和 EBNF 也类似：
-
-```python
-sampling_params = {
-    "temperature": 0,
-    "max_new_tokens": 32,
-    "regex": "(Paris|London)",
-}
-```
-
-```python
-sampling_params = {
-    "temperature": 0,
-    "max_new_tokens": 32,
-    "ebnf": 'root ::= "Hello" | "Hi"',
-}
-```
-
-关键是：这些参数最终都会进入 runtime 的 grammar backend，而不是只作为 prompt 文本。
+示例代码常常随接口版本更新。开始开发时先复制当前官方文档里与自己入口相同的示例，再改成业务 schema；不要把 OpenAI `response_format`、`/generate` `sampling_params` 和 frontend `select` 混成一套写法。
 
 ## 30.14 Runtime 内部执行链路
 
-一个 structured output 请求进入 SGLang Runtime 后，可以这样理解：
+可以按这几步理解一条受约束请求：
 
-```text
-request
-  -> parse sampling params
-  -> detect json_schema / regex / ebnf / structural_tag
-  -> compile or initialize grammar object
-  -> create grammar state for request
-  -> scheduler schedules prefill/decode
-  -> model runner returns logits
-  -> grammar backend computes valid token mask
-  -> sampler masks logits and samples token
-  -> grammar state accepts token
-  -> output layer detokenizes and checks finish
-```
+1. Runtime 检查请求并识别约束类型。
+2. 选择的 grammar backend 解析或编译规则；能否复用既有编译结果取决于实现。
+3. 为请求准备约束状态。
+4. 模型给出下一步候选后，backend 根据当前状态提供合法 token 集合。
+5. Sampler 在受约束的候选范围内选择 token，Runtime 推进约束状态。
+6. 请求结束或取消后，清理该请求的生成和约束状态。
 
-这里有两类状态：
-
-1. 模型生成状态：input ids、KV cache、output tokens。
-2. 语法约束状态：当前 grammar position、合法 token 集合、是否完成。
-
-这两类状态必须同步推进。
-
-如果 token 生成了，但 grammar state 没更新，下一步 mask 就会错。
-
-如果请求 abort 或 finish，grammar state 也要清理。
+模型状态和 grammar 状态是两份相关但不同的状态：一个跟踪 token/KV 生成进度，另一个跟踪结构规则走到哪里。每个选出的 token 都要让两边保持同步。
 
 ## 30.15 Grammar mask 和 sampler 的顺序
 
-一个实际 sampler 可能包含很多处理：
+Grammar mask 的目的不是改变业务分类，而是防止最终选出的 token 违反输出约束。直觉上，后端为不允许的 token 提供屏蔽信息；sampler 只能从剩余的合法候选中作出选择。
 
-1. repetition penalty。
-2. frequency penalty。
-3. presence penalty。
-4. custom logit processor。
-5. grammar mask。
-6. temperature。
-7. top-k。
-8. top-p。
-9. min-p。
-10. random sampling 或 greedy。
+Sampling 过程中还可能有 repetition penalty、temperature、top-k、top-p 和自定义 logit processor。不同 backend 和执行路径的操作顺序可能不同，所以不要把某张教学流程图当成 SGLang 所有版本的固定 sampler 顺序。
 
-常见直觉是：grammar mask 应该在最终采样前生效，保证非法 token 不会被采到。
-
-例如：
-
-```text
-raw logits
-  -> penalties
-  -> custom logit processors
-  -> grammar mask invalid tokens to -inf
-  -> sampling filters
-  -> sample next token
-```
-
-顺序细节不同框架可能不同，但必须满足一个原则：
-
-```text
-最终候选集合不能包含 grammar state 下非法的 token。
-```
+工程上的验收点是：在当前 backend 和采样配置下，最终选出的 token 仍符合规则。若同时配置自定义处理器，要特别检查它是否会把允许的候选全部压掉。
 
 ## 30.16 如果合法 token 集合为空怎么办
 
-理论上，grammar backend 应该避免进入无合法 token 状态。
+没有可选 token 时，请求就无法按当前约束正常继续。不要默默关闭约束或把这次结果当成成功 JSON；调用方需要知道结构化输出没有完成。
 
-但工程上仍可能出现：
+排查顺序可以从简单处开始：
 
-1. schema 不合法。
-2. grammar 写错。
-3. tokenizer 和 grammar 编译不兼容。
-4. prompt 强烈诱导模型进入冲突状态。
-5. backend bug。
-6. custom logit processor 把合法 token 又全部屏蔽了。
+1. schema、regex 或 grammar 是否本身写错。
+2. 当前输出前缀是否已经进入无法完成的状态。
+3. backend 是否支持用到的语法特性，版本是否匹配。
+4. tokenizer、stop 条件、min/max token 设置是否与输出规则冲突。
+5. 自定义 logit processor 是否把本来合法的 token 都屏蔽了。
 
-如果合法集合为空，runtime 不能继续正常采样。
-
-常见处理方式：
-
-1. 返回错误。
-2. 终止请求。
-3. fallback 到 unconstrained decoding。
-4. 放宽约束。
-5. 记录指标和日志。
-
-生产系统中一般不建议静默 fallback，因为用户以为拿到的是严格结构化输出，实际上不是。
+具体版本如何返回这类错误，以服务日志和 API 响应为准。调试时不要为了“让请求成功”就直接退回无约束生成，否则下游可能误把无保证的结果当作合格数据。
 
 ## 30.17 Constrained decoding 不保证事实正确
 
-Constrained decoding 只能保证形式合法，不保证内容正确。
+Schema 可以要求工单包含字符串类型的订单号和布尔类型的人工审核标记，但不能单靠格式规则确认订单号真实存在，也不能判断商品到底有没有损坏。
 
-例如 JSON schema 要求：
+所以至少要分成三层检查：
 
-```json
-{"city": "string", "population": "integer"}
-```
+| 层次 | 要回答的问题 | 例子 |
+|---|---|---|
+| 结构 | 输出能不能按约定解析？ | 必填字段存在、类型正确 |
+| 事实 | 内容是否有依据？ | 订单号能否在订单系统中查到 |
+| 业务与权限 | 操作是否被允许？ | 是否达到退款条件，用户是否有权发起 |
 
-模型输出：
-
-```json
-{"city": "Paris", "population": 999999999}
-```
-
-这在语法和类型上可能合法，但事实错误。
-
-所以 structured output 解决的是：
-
-```text
-格式可解析、字段可验证、工具调用可执行
-```
-
-它不自动解决：
-
-```text
-事实正确、推理正确、业务规则正确
-```
-
-业务侧仍然需要 validation、retrieval grounding、规则校验或人工审核。
+Constrained decoding 主要帮助第一层；事实和业务规则需要检索、后端验证或人工审核。对工具调用还必须在执行前做权限校验。
 
 ## 30.18 Prompt 仍然重要
 
-即使用了 constrained decoding，也应该在 prompt 中明确说明输出格式。
+格式约束告诉模型“允许输出什么形状”，prompt 仍要告诉模型“这次任务要提取什么、依据什么信息、遇到缺失时怎样表示”。SGLang 当前文档也建议在 prompt 中说明目标格式，以改善输出质量。
 
-原因是 grammar mask 只限制合法 token，不负责告诉模型“应该填什么内容”。
+例如，Schema 只要求 `issue_type` 是三个标签之一；如果 prompt 没解释分类标准，格式仍然会合法，但模型可能选错标签。
 
-如果 prompt 不清楚，模型可能生成形式合法但语义差的结果。
-
-例如 schema 允许：
-
-```json
-{"name": "string", "population": "integer"}
-```
-
-但 prompt 没说要抽取哪个城市，模型可能随便填。
-
-正确做法是：
-
-1. Prompt 说明任务语义。
-2. Schema 约束输出形式。
-3. 后置 validator 检查业务规则。
-
-三者配合，才是生产可用的结构化输出。
+实践中把职责拆开：prompt 写任务、依据和缺失值规则；schema 写字段和类型；应用代码检查真实性与业务条件。
 
 ## 30.19 Structured output 对性能的影响
 
-Structured output 不是免费功能。
+结构化输出可能需要解析/编译约束，并在生成时维护状态、产生 token mask。后端会用不同方式优化这些步骤，开销取决于约束复杂度、缓存命中、backend、模型和硬件。
 
-它可能带来这些开销：
+因此两个极端说法都不可靠：“一定很慢”或“完全没有开销”。XGrammar 论文在特定实验中报告了显著优化，但不能把单项结果当成所有业务 schema 的保证。
 
-1. 请求开始时编译 schema 或 grammar。
-2. 每个请求维护 grammar state。
-3. 每个 decode step 计算 valid token mask。
-4. mask logits 需要额外操作。
-5. 复杂约束可能减少可选 token，影响模型自然生成路径。
-6. batch 中不同请求 grammar 不同，增加调度和采样复杂度。
-
-性能表现可能是：
-
-1. TTFT 轻微上升，因为要初始化 grammar。
-2. TPOT 上升，因为每步 decode 多了 mask 计算。
-3. CPU 利用率上升，如果 grammar backend 主要在 CPU 侧工作。
-4. p99 上升，如果复杂 schema 集中出现。
-
-因此线上要监控 structured output 请求占比、grammar compile latency、mask latency 和失败率。
+线上先按普通请求和受约束请求分组，对比端到端延迟、TTFT、后续 token 延迟、吞吐和错误率。若 backend 没有暴露 grammar compile/mask 的独立指标，就不要凭空创建指标名；可以在应用侧记录约束类型和请求阶段耗时。
 
 ## 30.20 对 scheduler 的影响
 
-第 29 章讲过，structured output 会影响 scheduler。
+受约束请求也会占用 prefill、decode 和 KV cache。它们还可能有不同的单步处理成本，所以在同样 token 数下，业务体验不一定完全相同。
 
-原因是每个 structured request 可能有额外 per-step 成本。
+但不能由此推断 Scheduler 一定直接读取 schema 大小或 grammar 复杂度。更实用的做法是先按请求类型看队列、TTFT、后续 token 延迟和错误率；若大流量受约束请求确实造成长尾，再考虑分开限流、隔离队列或在成本估算里增加观测到的差异。
 
-Scheduler 如果完全把它当普通 decode 请求，可能低估 decode step latency。
-
-例如：
-
-```text
-batch A: 64 个普通 decode 请求
-batch B: 64 个复杂 JSON schema decode 请求
-```
-
-二者 decode token 数一样，但 batch B 的采样和 mask 可能更贵。
-
-Scheduler 可以考虑：
-
-1. 限制单 batch 中复杂 grammar 请求数量。
-2. 统计 grammar mask latency。
-3. 对超复杂 schema 做 admission control。
-4. 把 structured workload 和普通 chat workload 分队列。
-5. 在成本模型中加入 grammar complexity。
-
-是否需要这些策略取决于业务规模和 p99 要求。
+这属于服务容量管理决策，要用生产工作负载验证，不是打开 JSON Schema 后必须采取的固定调度动作。
 
 ## 30.21 Streaming 下的结构化输出
 
-Structured output 和 streaming 可以一起使用，但要注意用户看到的是逐步形成的结构。
+模型可以边生成边返回 JSON 片段，但中途片段通常还不是完整对象：可能刚输出开括号，字段只写了一半，或者还没到必填字段。
 
-例如 JSON streaming：
+前端可以把片段逐步展示；程序要等到本次生成完成并确认正常结束后，再把完整内容当 JSON 解析和校验。如果业务需要边收边处理，就要专门定义增量协议，不能把任意 JSON chunk 当成完整数据。
 
-```text
-{
-{"name"
-{"name":"Paris"
-{"name":"Paris","population"
-...
-```
-
-中间片段可能不是完整 JSON。
-
-这对前端和调用方有影响：
-
-1. 不能每个 chunk 都当完整 JSON parse。
-2. 需要等 finish 后再做完整 validation。
-3. 如果要增量解析，需要 streaming parser。
-4. stop condition 要和 grammar completion 协同。
-
-因此结构化 streaming 的最佳实践通常是：
-
-```text
-流式展示可以逐 chunk 显示
-程序消费最好等完整对象结束后再 parse
-```
-
-除非你专门设计了增量协议。
+还要处理流中断、取消和格式未完成的情况。用户已经看到部分输出，不代表后端对象已经通过完整校验。
 
 ## 30.22 Tool call 和 agent 的关系
 
-Agent 场景中，structured output 很关键。
+Agent 需要把模型输出转成下一步动作。Structural tag 或受约束 JSON 可以让工具名和参数更容易解析，例如 `lookup_order` 工具要求字符串订单号。
 
-模型需要输出：
+成功解析参数后，应用仍要检查：工具是否在允许列表；字段是否符合接口范围；当前用户是否有权限；这次调用是否需要人工确认。**格式允许调用，不等于权限允许调用。**
 
-1. 调用哪个工具。
-2. 工具参数是什么。
-3. 是否继续思考。
-4. 是否返回最终答案。
-
-如果工具调用格式不稳定，agent runtime 就无法可靠执行。
-
-Structural tag 或 JSON schema 可以让工具调用更可控：
-
-```text
-<function=get_weather>{"city":"Paris","unit":"celsius"}</function>
-```
-
-这类输出被 constrained decoding 约束后，parser 更容易稳定识别工具名和参数。
-
-但仍要校验：
-
-1. 工具是否存在。
-2. 参数是否在允许范围内。
-3. 权限是否允许调用。
-4. 参数值是否安全。
-5. 是否需要用户确认。
-
-Constrained decoding 保证格式，不替代工具安全策略。
+对业务动作保留服务端验证和审计。不要把 prompt 中“只能查自己的订单”当成真正的访问控制。
 
 ## 30.23 和 RadixAttention 的关系
 
-Structured output 和 RadixAttention 是不同层面的优化。
+二者解决的问题不同：
 
-RadixAttention 解决：
+| 能力 | 解决的问题 |
+|---|---|
+| RadixAttention / prefix cache | 重复请求能否复用相同输入前缀对应的 KV 状态 |
+| Structured generation | 输出能否遵守指定字段或语法 |
 
-```text
-如何复用共享 prefix 的 KV cache，减少重复 prefill？
-```
+如果很多抽取请求共享同一段指令和说明文字，这段**实际进入模型输入 token 序列**的前缀可能适合复用。通过 request metadata 传入的 Schema 不一定等于 prompt 里的文本，不能假定 schema 参数本身会成为 Radix cache 的前缀。
 
-Structured output 解决：
-
-```text
-如何让 decode 输出满足格式约束？
-```
-
-它们可以同时工作。
-
-例如一个固定 schema 的信息抽取任务：
-
-```text
-shared prompt: instruction + schema explanation + document template
-request-specific: document content
-output: JSON schema constrained
-```
-
-RadixAttention 可以复用固定 instruction 和 schema 说明的 prefix。
-
-Constrained decoding 可以保证输出 JSON 格式。
-
-Scheduler 则要同时考虑 cache hit 和 grammar mask 成本。
+同一请求可以同时使用两种能力：Runtime 复用输入上下文，grammar backend 约束生成结构；应用继续做事实校验。
 
 ## 30.24 常见错误
 
-错误一：只在 prompt 里说“输出 JSON”，没有 constrained decoding。
-
-结果是 demo 可能成功，线上各种边界情况失败。
-
-错误二：schema 过度复杂。
-
-过度嵌套、字段太多、枚举太长，会增加生成难度和 runtime 开销。
-
-错误三：以为 constrained decoding 保证事实正确。
-
-它只保证格式，不保证内容真实。
-
-错误四：streaming 时每个 chunk 都 parse JSON。
-
-中间 chunk 往往不是完整对象。
-
-错误五：custom logit processor 和 grammar mask 冲突。
-
-如果自定义处理器把所有合法 token 屏蔽掉，请求会失败。
-
-错误六：忽略 tokenizer 差异。
-
-Grammar backend 必须和当前模型 tokenizer 对齐，否则 valid token mask 可能不正确。
+| 错误 | 常见结果 | 更好的处理 |
+|---|---|---|
+| 只在 prompt 里写“输出 JSON” | 偶尔有解释文字或字段类型错误 | 使用当前入口支持的 schema/grammar，并验证最终对象 |
+| 把不同 API 的字段混用 | 请求被拒绝或约束根本没生效 | 对照 OpenAI、native 和 frontend 各自文档 |
+| 用 regex 描述太复杂的嵌套对象 | 规则难维护、调试困难 | 选择 JSON Schema 或 EBNF |
+| 假定结构合法就代表事实正确 | 错误数据进入工单系统 | 做订单查询、业务校验和异常转人工 |
+| 每个 streaming chunk 都解析成完整 JSON | 中间片段不断报错 | 等生成完成后解析，或定义增量协议 |
+| 不确认 backend/tokenizer 就升级模型 | 约束行为变化或失败 | 用目标版本和模型做回归样例验证 |
+| 工具参数格式正确就直接执行 | 越权或危险操作 | 在服务端做工具 allow-list、权限和参数检查 |
 
 ## 30.25 如何选择约束方式
 
-可以按复杂度从低到高选择：
+从任务需求选最直接的表达方式：
 
-1. 固定分类：choices。
-2. 简单格式：regex。
-3. 标准对象：JSON schema。
-4. 自定义语法：EBNF。
-5. 工具调用混合文本：structural tag。
+| 任务 | 优先评估 | 例子 |
+|---|---|---|
+| 从有限标签里分类 | Choices、regex 或小型 EBNF，按调用入口选 | `refund`、`replace`、`human_review` |
+| 返回标准字段对象 | JSON Schema | 订单号、问题类型、审核标志 |
+| 输出简单编号或短格式 | Regex | 固定前缀的工单编码 |
+| 输出自定义分层命令 | EBNF | 由多个有限动作构成的流程语言 |
+| 普通文本中触发工具片段 | Structural tag | 触发后生成受 schema 约束的参数 |
 
-选择原则：
-
-```text
-能用 choices 就不用 regex
-能用 regex 就不用复杂 grammar
-标准结构优先用 JSON schema
-自定义语言再考虑 EBNF
-工具调用考虑 structural tag 或 JSON schema
-```
-
-越简单的约束越容易调试，性能也通常更好。
+不要为了追求“能力最强”就选最复杂的 grammar。需求简单、规则短、调用入口明确，通常会更容易维护和定位。
 
 ## 30.26 调试 structured output
 
-排查结构化输出问题，可以按下面顺序：
+按“是否生效 → 是否兼容 → 是否完整 → 内容是否正确”的顺序查：
 
-1. 确认请求是否真的传入 `json_schema`、`regex`、`ebnf` 或 `structural_tag`。
-2. 确认 grammar backend 是否支持该约束类型。
-3. 确认 schema 或 grammar 本身合法。
-4. 确认 tokenizer 与模型一致。
-5. 降低 temperature，先用 deterministic decoding 测试。
-6. 简化 schema，逐步增加字段。
-7. 查看 grammar compile latency 和 mask latency。
-8. 检查是否 custom logit processor 冲突。
-9. 检查 finish reason 和 max_new_tokens 是否过小。
-10. 最后再考虑模型能力问题。
+1. 确认请求确实走了结构化输出入口，参数传到了正确位置。
+2. 检查本次只启用预期的约束字段，backend 支持该类型。
+3. 用最小 schema 或最简单 regex 先跑通，再逐步加字段和规则。
+4. 核对 tokenizer、模型、grammar backend 与版本。
+5. 检查 stop 条件、最大输出长度和业务缺失值规则。
+6. 确认 streaming 客户端等到完整对象后再解析。
+7. 将格式错误、事实校验失败、权限拒绝分别计数，不要合并成一个“模型失败”。
+8. 受约束请求变慢时，按 schema 类型/backend 分组比较 TTFT、后续 token 延迟和端到端时间。
 
-常见现象：
-
-1. 一直不结束：可能 schema 允许很长输出，或 max_new_tokens 太大。
-2. 过早截断：可能 max_new_tokens 太小。
-3. 内容合法但语义差：prompt 不清楚或模型能力不足。
-4. 延迟上升：grammar mask 或 compile 开销高。
-5. 请求失败：schema/grammar/tokenizer/backend 不兼容。
+同一条错误样例要能在离线或测试环境重放。保存请求参数、模型版本和脱敏后的必要输入，避免只记录最后一段错误 JSON 而丢掉复现条件。
 
 ## 30.27 面试官会怎么问
 
-问题一：Constrained decoding 是什么？
+**问题一：Constrained decoding 做了什么？**
 
-回答要点：它是在每一步 decode 时根据 grammar state 计算合法 token 集合，把非法 token logits mask 成负无穷，让 sampler 只能选择满足 JSON schema、regex、EBNF 等约束的 token。
+说明后端根据当前约束状态给出合法 token 范围，生成每一步都不能选出会破坏目标结构的 token。
 
-问题二：为什么不直接生成后 parse JSON？
+**问题二：JSON Schema 能保证模型答案正确吗？**
 
-回答要点：后处理失败发生太晚，会增加重试、延迟和成本；constrained decoding 把格式约束前移到 token selection 阶段，减少非法输出。
+不能。它约束字段、类型和可选结构；订单是否存在、分类是否符合政策，要由检索和业务校验决定。
 
-问题三：Structured output 能保证答案正确吗？
+**问题三：JSON Schema、regex、EBNF 怎样选？**
 
-回答要点：不能。它主要保证格式和部分类型约束，不能保证事实正确、业务规则正确或工具调用安全。
+短枚举或格式可用 regex/候选选择；标准对象用 JSON Schema；自定义分层语法再考虑 EBNF。还要核对部署 backend 支持。
 
-问题四：JSON schema、regex、EBNF 怎么选？
+**问题四：为什么 tokenization 会影响 constrained decoding？**
 
-回答要点：分类和枚举用 choices 或 regex；标准对象用 JSON schema；自定义 DSL 或复杂语法用 EBNF；工具调用可用 structural tag 或 JSON schema。
+语法按字符串表达，模型按 token 生成，一个 token 可能覆盖部分字符或跨过结构边界；后端必须按具体 tokenizer 计算合法 token。
 
-问题五：Structured output 为什么会影响 scheduler？
+**问题五：怎么让工具调用更可靠？**
 
-回答要点：因为每个请求需要 grammar state，每步 decode 要计算 valid token mask，复杂 schema 会增加 per-step 开销，影响 batch latency 和 p99。
+格式约束只帮助解析；执行之前还要做工具 allow-list、权限、参数和风险校验，并保留拒绝或人工确认路径。
 
 ## 30.28 标准回答模板
 
-如果面试官问“SGLang structured generation 怎么实现”，可以这样回答：
+面试时可以这样回答：
 
-```text
-SGLang 的 structured generation 不是简单靠 prompt 要求模型输出 JSON，而是把结构化约束放进 runtime 的 constrained decoding 过程。用户可以通过 JSON schema、regex、EBNF 或 structural tag 指定输出格式，runtime 会把这些约束交给 grammar backend，比如 XGrammar、Outlines 或 llguidance，生成每个请求的 grammar state。
+> Constrained decoding 是在生成过程中执行结构约束。应用通过当前 API 支持的 JSON Schema、regex、EBNF 或 structural tag 描述输出形式；grammar backend 根据已经生成的内容维护约束状态，并在每一步给出可继续的 token 范围，Sampler 只能从满足约束的候选中选 token。这样能降低结构解析失败，但不能保证订单信息、事实或业务判断正确。工程上我会先确认 API 字段和 backend 兼容，再按请求类型比较 TTFT、后续 token 延迟和错误率，最后在应用层验证数据与工具权限。
 
-在每一步 decode 时，model runner 先输出 logits。Sampler 在采样前会查询当前 grammar state 下哪些 token 合法，然后构造 valid token mask，把非法 token 的 logits 置为负无穷。经过 temperature、top-p、top-k 等采样处理后，只会从合法 token 中选择下一个 token。选出 token 后，grammar state 会接受这个 token 并推进到下一个状态。
-
-这样做可以减少 JSON parse 失败、格式错误和重试，把输出合法性从生成后检查前移到生成过程中。但它只保证格式和部分类型约束，不保证事实正确。它还会带来 grammar compile、valid token mask、per-request grammar state 等开销，所以 scheduler 和性能监控也要把 structured output 请求单独看。
-```
+这段回答讲清机制、收益、边界和上线验证；如果对方追问具体参数，再补目标版本的调用示例。
 
 ## 30.29 小练习
 
-1. 写一个 JSON schema，要求输出 `name`、`age`、`is_student` 三个字段。
-2. 用 regex 约束模型只能输出 `positive`、`negative`、`neutral`。
-3. 写一个简单 EBNF，让模型只能输出 `Hello` 或 `Hi`。
-4. 画出 constrained decoding 从 logits 到 token 的流程图。
-5. 解释为什么 grammar state 要随每个请求单独维护。
-6. 举例说明 constrained decoding 不能保证事实正确。
-7. 设计一个 structured output dashboard，包含 compile latency、mask latency、失败率、schema 类型分布和 p99。
+1. 为退换货工单定义字段：`order_id`、`issue_type`、`needs_human_review`。说明每个字段的类型和允许值。
+2. 把“只输出一个优先级标签”分别写成业务 choices 和一个可由当前 backend 实现的约束方式，并说明入口差异。
+3. 设计一个工具调用结构，再列出执行前必须做的四项权限或参数检查。
+4. 解释为什么 `issue_type` 符合枚举，也不能证明分类正确。
+5. 设计一次 A/B 对比，比较普通输出和结构化输出的端到端延迟、格式失败率、事实错误率与人工审核率。
+6. 设计流式 JSON 的客户端处理步骤，区分临时展示内容和可提交给工单系统的完整对象。
 
 ## 30.30 本章总结
 
-Structured generation 是复杂 LLM 应用走向生产的关键能力。它解决的不是“模型会不会说人话”，而是“模型输出能不能被程序可靠消费”。
+Structured generation 把输出格式变成 Runtime 可以执行的约束；constrained decoding 在生成过程中根据当前状态限制下一步 token，让结构更可靠地被程序消费。
 
-Constrained decoding 的核心是在每一步采样前，根据 JSON schema、regex、EBNF 或 structural tag 维护的 grammar state 计算合法 token mask，屏蔽非法 token，让输出天然满足格式约束。
+真正上线时还要分清四件事：**API 参数是否传对、backend 是否支持、结构是否完整、事实与动作是否通过业务校验。** 约束减少格式错误，但不替代 prompt、数据验证、权限控制和真实负载下的性能测量。
 
-它比生成后 parse/retry 更靠前、更稳定，但也不是万能：它不能保证事实正确，复杂约束会带来性能开销，streaming 下也要注意中间 chunk 不一定是完整对象。
-
-下一章会进入 Speculative Decoding 在 SGLang 中的角色，讨论如何用草稿模型、并行验证或其他机制减少主模型 decode 步数，从而进一步优化 TPOT 和吞吐。
+下一章进入 Speculative Decoding，看看系统如何尝试减少主模型逐 token 生成的等待。

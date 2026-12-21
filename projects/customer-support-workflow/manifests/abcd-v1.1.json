@@ -1,0 +1,115 @@
+{
+  "manifest_id": "abcd-v1.1-project-snapshot-2026-12-08",
+  "manifest_schema_version": "1.0.0",
+  "recorded_at": "2026-12-08",
+  "project": "customer-support-workflow",
+  "purpose": "Personal learning and local engineering reproduction for Book 25",
+  "source_repository": {
+    "url": "https://github.com/asappresearch/abcd",
+    "revision": "6b8700ce67c6b37b062dd7a60abc76d7ef832a97",
+    "paper": "https://aclanthology.org/2021.naacl-main.239/"
+  },
+  "usage_and_license": {
+    "project_use_decision": "Personal, local, non-commercial learning; no publication, redistribution, or use for profit",
+    "repository_license_file": {
+      "path": "LICENSE",
+      "declared_identifier": "MIT",
+      "revision_url": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/LICENSE",
+      "sha256": null,
+      "asset_scope_status": "The pinned README does not specify whether the repository license covers each dataset and companion asset; scope remains unconfirmed"
+    },
+    "storage_rule": "Raw dataset and dialogue-bearing derivatives remain local or under /tmp; do not commit them to Git or include copies in book files",
+    "legal_review_status": "Not a legal determination; verify asset-specific terms with the source owner before any broader reuse"
+  },
+  "source_assets": [
+    {
+      "path": "data/abcd_v1.1.json.gz",
+      "role": "Primary source dataset",
+      "revision_url": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/abcd_v1.1.json.gz",
+      "bytes": 36985084,
+      "sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15",
+      "verification": "Local sha256sum confirmed on 2026-12-08"
+    },
+    {
+      "path": "data/guidelines.json",
+      "role": "Agent workflow guidelines",
+      "revision_url": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json",
+      "bytes": null,
+      "sha256": "9264557941df24fe075138a632a2345172971573124a354ccb2ceee2a12e4c2a",
+      "verification": "Hash recorded by fixed-revision project audit reports"
+    },
+    {
+      "path": "data/kb.json",
+      "role": "Intent-to-action/value catalog used by the source project",
+      "revision_url": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/kb.json",
+      "bytes": null,
+      "sha256": "7b1cdb1002e3353451f9a3c3f389f1eabd8ae5d46c1d76f567c71819711f3857",
+      "verification": "Hash recorded by fixed-revision project audit reports"
+    },
+    {
+      "path": "data/ontology.json",
+      "role": "Intent, action, and value ontology",
+      "revision_url": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/ontology.json",
+      "bytes": null,
+      "sha256": "2e1c1d763518ba084ada7f7bc8b54f0b489c81da3b170875cf9340891e06524c",
+      "verification": "Hash recorded by fixed-revision project audit reports"
+    },
+    {
+      "path": "data/utterances.json",
+      "role": "Candidate response text for utterance ranking",
+      "revision_url": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/utterances.json",
+      "bytes": null,
+      "sha256": null,
+      "status": "Not consumed by current project experiments; record and verify before adding utterance-ranking experiments"
+    },
+    {
+      "path": "README.md",
+      "role": "Source dataset and schema documentation",
+      "revision_url": "https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md",
+      "sha256": null,
+      "status": "Pinned by repository revision; no local file hash recorded"
+    }
+  ],
+  "dataset_snapshot": {
+    "decompressed_json_bytes": 121548569,
+    "splits": {
+      "train": {"conversations": 8034, "turns": 176434, "mean_turns": 21.96, "max_turns": 75},
+      "dev": {"conversations": 1004, "turns": 22380, "mean_turns": 22.29, "max_turns": 65},
+      "test": {"conversations": 1004, "turns": 22169, "mean_turns": 22.08, "max_turns": 56}
+    },
+    "conversation_id_overlap_between_splits": 0,
+    "test_usage": {
+      "status": "Previously read for exploratory structural and fixed-heuristic diagnostics",
+      "used_for_model_or_threshold_selection": false,
+      "blind_for_future_selection": false,
+      "future_policy": "Use train/dev for iteration and an independently versioned, family-disjoint challenge holdout for final exploratory evaluation"
+    },
+    "schema_fields": ["convo_id", "scenario", "original", "delexed"],
+    "scenario_flow_and_subflow": "Gold/ground-truth metadata; excluded from end-to-end model inputs",
+    "official_target_families": ["intent/subflow", "next_step", "action", "value filling", "utterance ranking"]
+  },
+  "derived_and_synthetic_assets": {
+    "dataset_audit_report": "reports/dataset-audit.json",
+    "decision_sample_builder": "scripts/build_decision_samples.py",
+    "dialogue_bearing_derived_samples": "Keep outside the repository; runtime manifest records source hash, split, task, and input boundary",
+    "challenge_batches": [
+      {"path": "challenge-drafts/challenge-samples.draft.json", "sample_count": 4, "status": "pending_review", "train_eligible": false, "development_eval_eligible": false, "heldout_eval_eligible": false},
+      {"path": "challenge-drafts/challenge-samples.draft-v0.2.json", "sample_count": 5, "status": "pending_review", "train_eligible": false, "development_eval_eligible": false, "heldout_eval_eligible": false}
+    ],
+    "policy_reference_candidate_count": 17,
+    "policy_reference_status": "All candidates pending review; all train/dev/heldout eligibility gates are false",
+    "parent_lineage": "Near-neighbor IDs may be design inspiration only; no ABCD parent relationship has been confirmed"
+  },
+  "analysis_environment": {
+    "python": ">=3.12",
+    "numpy": "2.5.5",
+    "scikit_learn": "1.9.1",
+    "lock_file": "uv.lock"
+  },
+  "provenance_limits": [
+    "This manifest records project evidence and choices; it is not an upstream dataset card or license grant",
+    "Fixed source hashes establish byte identity, not label correctness, policy approval, or representativeness",
+    "ABCD is a public benchmark, not enterprise production data",
+    "Synthetic challenge assumptions must remain separate from source observations and enterprise claims"
+  ]
+}

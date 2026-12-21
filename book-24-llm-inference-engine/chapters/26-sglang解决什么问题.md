@@ -1,593 +1,332 @@
 # 第 26 章 SGLang 解决什么问题
 
-前面十章集中讲了 vLLM：PagedAttention、KV Cache Block Manager、continuous batching、scheduler、worker/executor、prefix cache、并行和调优。vLLM 的核心问题意识是：如何把大量独立 LLM 请求高效地调度到 GPU 上，解决 KV Cache 显存浪费、batch 动态变化和吞吐问题。
+前面几章讲了 vLLM 如何管理 KV cache、调度请求和扩展 serving。现在转到 SGLang。
 
-从本章开始进入 SGLang。
+先看一个常见业务：用户上传合同后，系统要识别合同类型，检查几个风险点，必要时查内部规则，最后返回一份 JSON 报告。模型会被调用多次，部分步骤可以并行，很多请求还会重复使用同一段系统指令和流程规则。
 
-SGLang 也做高性能 serving，但它的出发点不完全一样。它不仅关注“单次请求如何高效生成”，还关注“复杂 LLM 程序如何高效执行”。这些程序可能包含多次 generation、分支、并行、工具调用、结构化输出、multi-turn、RAG、agent 和 self-consistency。
-
-一句话概括：
-
-> SGLang 解决的是复杂 LLM 程序的表达和执行效率问题：前端让开发者更容易描述多步 LLM 控制流，后端 runtime 用 RadixAttention、prefix sharing、batching 和 constrained decoding 等机制减少重复计算并提高吞吐。
+这类问题不只是“怎样把一次 generate 跑快”，还包括“怎样描述这些模型调用之间的关系，并让服务系统有机会复用共同的上下文”。SGLang 的原始研究就从这里切入。今天的 SGLang 也已经是一个通用生产 serving framework，因此不能把它简单概括成“只服务 agent 的框架”。
 
 ## 26.0 本讲范围与资料
 
-本章参考四类公开资料：
+本章把三个层次分开讲：
 
-1. SGLang 论文《SGLang: Efficient Execution of Structured Language Model Programs》对 complex language model programs、frontend language、runtime、RadixAttention、KV cache reuse 和 compressed finite state machines for structured output decoding 的定义。
-2. SGLang 官方文档首页对 SGLang 作为 high-performance serving framework、RadixAttention、prefix caching、multi-GPU parallelism、OpenAI API 兼容和生产 serving 定位的说明。
-3. SGLang Frontend Language 文档对 `gen`、multi-turn、Python control flow、`fork` 并行、choices / regex constrained decoding、batching、streaming 和 multi-modal prompt 的示例口径。
-4. SGLang Structured Outputs / OpenAI-Compatible API 文档对 JSON schema、regex、EBNF、structural tag、XGrammar 默认后端、OpenAI-compatible API、native API 和 offline engine 的说明。
+1. **研究动机**：SGLang 的论文为什么关注多步、带分支和有结构约束的 LLM 程序。
+2. **框架实现**：前端如何表达生成、分支和控制流；runtime 如何处理 KV cache 复用和结构化输出。
+3. **性能证据**：论文和文档说明能力，不等于你自己的模型与流量一定会更快；真实效果要按目标 workload 测量。
 
-参考资料：
+主要资料：
 
-5. SGLang 论文：<https://arxiv.org/abs/2312.07104>
-6. SGLang 官方文档首页：<https://docs.sglang.io/index.md>
-7. SGLang Frontend Language：<https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md>
-8. SGLang Structured Outputs：<https://docs.sglang.io/docs/advanced_features/structured_outputs.md>
-9. SGLang OpenAI-Compatible APIs：<https://docs.sglang.io/docs/basic_usage/openai_api.md>
+- [SGLang 论文，NeurIPS 2024](https://proceedings.neurips.cc/paper_files/paper/2024/hash/724be4472168f31ba1c9ac630f15dec8-Abstract-Conference.html)：原始研究问题、frontend/runtime 分工、RadixAttention 和研究评估。
+- [SGLang 官方文档](https://docs.sglang.io/)：当前项目的 serving 定位。
+- [SGLang Frontend Language](https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md)：Python 风格的生成、分支与并行表达。
+- [SGLang Structured Outputs](https://docs.sglang.io/docs/advanced_features/structured_outputs.md)：JSON schema、regex、EBNF 等结构约束。
+- [SGLang OpenAI-Compatible APIs](https://docs.sglang.io/docs/basic_usage/openai_api.md)：面向普通客户端的服务接口。
+- [Radix Cache 与淘汰策略](https://docs.sglang.io/docs/advanced_features/radix_eviction_policy.md)：缓存空间不足时如何回收前缀。
+
+官方文档会持续更新。这里引用的当前接口按 2026-12-09 可见文档核对；具体部署要查使用版本对应的文档。本章不把研究论文中的加速结果写成通用性能承诺。[本章研究证据记录](../../research/book24-sglang-problem-framing-evidence-2026-12-09.md)
 
 ## 26.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能用一个业务流程讲清楚：
 
-1. SGLang 和 vLLM 的问题出发点有什么不同。
-2. 为什么复杂 LLM 应用不是一次简单 `generate()`。
-3. SGLang 为什么强调 frontend language 和 backend runtime 协同设计。
-4. RadixAttention 要解决什么类型的 KV cache 复用问题。
-5. structured generation 为什么是 serving runtime 的一等能力。
-6. SGLang 适合哪些工作负载，不适合被误解成什么。
-7. 面试中如何回答“SGLang 解决什么问题”。
+1. SGLang 最初为什么关注多次模型调用、分支和结构化输出。
+2. 普通 HTTP API 与能表达多步流程的前端接口有什么区别。
+3. RadixAttention 为什么适合有共享前缀的调用。
+4. 结构化生成能保证什么，不能保证什么。
+5. 哪些 workload 值得评估 SGLang，哪些场景可能看不到明显收益。
+6. 为什么“论文里快”不能直接变成“我的线上服务一定快”。
 
 ## 26.2 从 vLLM 的问题意识说起
 
-vLLM 解决的核心问题可以概括为：
+可以先用问题来理解，不用背框架名称：
 
-```text
-大量请求来了，如何高吞吐、低浪费、稳定地执行 prefill 和 decode？
-```
+- vLLM 的经典切入点是：许多请求同时到来时，怎样更有效地管理 KV cache、组成动态 batch、持续使用 GPU。
+- SGLang 原始论文的切入点是：一个业务流程包含多次模型调用时，怎样把共享前缀、分支和输出约束交给系统处理。
 
-因此 vLLM 的代表性能力包括：
+这是研究侧重点的区别，不是严格的能力分界。vLLM 后续也支持 prefix caching 等能力；当前 SGLang 官方文档也把它定位为从单卡到分布式部署的通用 serving framework，并提供 OpenAI-compatible API。[vLLM Prefix Caching](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)；[SGLang 官方文档](https://docs.sglang.io/)
 
-1. PagedAttention。
-2. KV Cache Block Manager。
-3. Continuous batching。
-4. iteration-level scheduling。
-5. prefix caching。
-6. 多 GPU serving。
-7. OpenAI-compatible API。
+| 比较角度 | vLLM 的典型讲解入口 | SGLang 原始论文的典型讲解入口 |
+|---|---|---|
+| 从哪里看问题 | 多个请求怎样高效共享 GPU 和 KV cache | 多次模型调用怎样组成一个可执行的程序 |
+| 会遇到什么结构 | 请求排队、动态 batch、prefill/decode、KV block | 多步生成、分支、共享上下文、结构约束 |
+| 代表性机制 | PagedAttention、continuous batching、prefix cache | 前端语言、RadixAttention、structured decoding |
+| 生产使用方式 | 可通过兼容 API 部署服务 | 既可作为通用 serving，也可用前端接口组织多步流程 |
 
-这些能力非常适合处理大规模在线请求：聊天、补全、RAG、批量生成、多租户 serving。
-
-但当应用从“一次生成”变成“复杂程序”时，会出现新的问题。
-
-例如：
-
-1. 一个任务要调用模型多次。
-2. 多个分支共享同一个 prompt 前缀。
-3. 需要 self-consistency 采样多个答案再投票。
-4. 需要 Tree-of-Thought 搜索。
-5. 需要 ReAct agent 多轮思考、调用工具、观察结果。
-6. 需要严格输出 JSON、regex 或 grammar。
-7. 多轮对话和多个候选路径共享大量历史上下文。
-
-这些场景里，瓶颈不只是单次请求的 batching，而是多次 LLM 调用之间存在大量可复用状态和控制流。
-
-这就是 SGLang 的切入点。
+面试时可以说“问题重心不同”，不要说“一个只能做聊天、另一个只能做 agent”。具体能力要比较指定版本、配置和 workload。
 
 ## 26.3 复杂 LLM 程序是什么
 
-简单 LLM 请求：
+合同审核这个例子里，业务步骤可能是：
 
-```text
-prompt -> generate answer
-```
+| 步骤 | 系统做什么 | 会不会再次调用模型 |
+|---|---|---|
+| 识别合同类型 | 根据合同文本判断类型 | 会 |
+| 检查风险点 | 并行检查金额、期限、责任条款 | 会，多个分支 |
+| 查内部规则 | 把前面得到的条款交给搜索系统 | 由业务代码调用工具 |
+| 汇总报告 | 把检查结果组织成固定 JSON | 会 |
 
-复杂 LLM 程序：
+这就不是“一个 prompt 进来、一次回答出去”。它是一个带状态的流程：前一步输出会影响后一步；有些分支可以同时跑；某些步骤还要调用搜索或数据库。
 
-```text
-prompt A -> generate intermediate result
-         -> branch into multiple candidates
-         -> call tool
-         -> append observation
-         -> generate next step
-         -> enforce JSON schema
-         -> merge results
-```
-
-它不再是一次模型调用，而是一段带状态的程序。
-
-典型例子一：self-consistency。
-
-```text
-same question + same examples
-  -> sample answer 1
-  -> sample answer 2
-  -> sample answer 3
-  -> vote / verify
-```
-
-多个分支共享同一个题目和 few-shot examples。
-
-典型例子二：Tree-of-Thought。
-
-```text
-root prompt
-  -> thought A
-     -> branch A1 / A2
-  -> thought B
-     -> branch B1 / B2
-  -> evaluate branches
-```
-
-树上大量节点共享从 root 到某个中间节点的前缀。
-
-典型例子三：Agent。
-
-```text
-system prompt
-  -> user task
-  -> thought
-  -> action: search
-  -> observation
-  -> thought
-  -> action: calculator
-  -> observation
-  -> final answer
-```
-
-每一步都可能复用前面历史，并追加少量新内容。
-
-如果 runtime 每次都从头 prefill，就会浪费大量计算。
+SGLang 论文把这种多次调用、控制流和结构化输入输出的应用称为 language model programs。这个词听起来像学术术语，放到工程里就是“用程序安排模型何时调用、拿什么上下文调用、结果交给谁”。[SGLang 论文](https://arxiv.org/abs/2312.07104)
 
 ## 26.4 为什么普通 serving API 不够表达这些程序
 
-OpenAI-compatible API 很适合单次请求：
+普通 OpenAI-compatible 请求很适合让应用提交一次对话并拿回结果。复杂流程当然也可以由业务服务循环调用这个 API 来实现。
 
-```python
-client.chat.completions.create(messages=[...])
-```
+区别在于：如果业务服务把每一步都拆成彼此独立的 HTTP 请求，模型 serving runtime 通常只看到一条条请求。它未必知道这些请求来自同一份合同、共享同一段上下文，或者属于一组可以并行的分支。
 
-但复杂程序需要表达：
+这会让业务侧自己承担更多工作：
 
-1. generation 结果存入变量。
-2. 多个 generation 并行执行。
-3. 分支和 fork。
-4. 条件控制流。
-5. 外部工具调用。
-6. 结构化输出约束。
-7. 多轮状态复用。
-8. 后端自动发现 prefix sharing。
+- 保存每一步的中间结果和上下文。
+- 决定哪些模型调用可以并行。
+- 处理失败重试和超时。
+- 让共享前缀尽量一致。
+- 处理 JSON 不合法后的解析与重试。
 
-如果开发者只用普通 API 手写这些逻辑，常见问题是：
-
-1. 每次调用都重新发送完整 prompt。
-2. runtime 难以知道不同调用之间的共享结构。
-3. prefix cache 复用需要开发者自己设计 key。
-4. 并行分支不好和 batching 结合。
-5. 结构化输出约束在客户端拼凑，效率低且容易错。
-6. 工具调用、多轮状态和 cache 生命周期难统一管理。
-
-SGLang 的思路是：不要只把 LLM 当成黑盒 API，而是把 LLM 调用组织成可执行的程序，并让 runtime 看到这些结构。
+这不表示普通 API 做不到这些应用，而是编排结构由调用方管理。SGLang 的前端接口提供一种方式，把模型生成和部分控制流表达给 runtime；在能力匹配的本地 runtime 上，系统就有机会利用这些结构。外部 API 的行为和可优化能力仍由对应服务决定。
 
 ## 26.5 SGLang 的核心思想：前后端协同设计
 
-SGLang 论文和博客强调两个组成部分：
+可以把 SGLang 分成两个部分：
 
-1. frontend language。
-2. backend runtime。
+| 部分 | 初学者可以怎样理解 | 在合同流程中的例子 |
+|---|---|---|
+| Frontend language | 写清模型何时生成、结果存在哪里、哪些步骤并行或分支 | 把三项风险检查写成三个可并行的生成任务 |
+| Backend runtime | 接收生成任务，安排执行，并管理它支持的缓存和解码能力 | 复用共同前缀，调度生成，处理结构约束 |
 
-Frontend language 解决表达问题。
+当前 Frontend Language 文档展示了 Python 风格的 function、gen、fork 和普通 Python 控制流；其中 gen 可以非阻塞地发起生成，fork 可启动并行 prompt。[Frontend Language](https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md)
 
-它让开发者用更自然的方式表达：
-
-1. `gen`：生成一段内容并保存。
-2. `fork`：创建多个并行分支。
-3. `choices`：从固定候选中选择。
-4. 约束输出格式。
-5. 多步 prompting。
-6. 工具和外部环境交互。
-
-Backend runtime 解决执行效率问题。
-
-它负责：
-
-1. 自动发现共享前缀。
-2. 复用 KV cache。
-3. 调度多个 generation。
-4. batching。
-5. structured decoding。
-6. 多 GPU 并行。
-
-关键是二者协同。
-
-如果只有前端语言，没有高效 runtime，表达很优雅但执行慢。
-
-如果只有 runtime，没有程序结构，后端很难知道哪些 LLM 调用可以共享 cache、哪些分支可以并行、哪些输出需要约束。
+这里的关键不是“所有 Python 代码都被 runtime 神奇优化”。业务代码仍需要正确处理数据库、搜索、权限和工具返回；runtime 能优化哪些模型调用，要看调用方式、后端类型和实际配置。前端把关系表达出来，是系统获得优化机会的第一步，不是性能保证。
 
 ## 26.6 RadixAttention 解决什么问题
 
-SGLang 最有代表性的后端优化是 RadixAttention。
+合同审核会重复使用一段共同上下文：系统指令、风险检查标准和合同正文。不同风险检查只在后面追加各自的问题。
 
-它解决的问题是：
+可以把它想成一棵分叉的路径：
 
-```text
-复杂 LLM 程序中，不同 generation call 之间存在多种共享前缀，如何自动复用 KV cache？
-```
+| 路径部分 | 例子 |
+|---|---|
+| 大家共用的起点 | 系统指令 + 合同正文 |
+| 分支 A | 检查付款金额 |
+| 分支 B | 检查违约责任 |
+| 分支 C | 检查终止条件 |
 
-vLLM 的 prefix cache 常常可以理解为基于 block hash 的前缀复用。
+模型处理 prompt 时会为前面的 token 计算 KV 状态。相同前缀再次出现时，如果这些 KV 仍在缓存里且请求条件兼容，就可以复用已经算过的部分，少做一遍相同的 prefill。
 
-SGLang 的 RadixAttention 更强调用 radix tree 表达和管理复杂前缀共享结构。
+RadixAttention 的直觉是用 radix tree 组织这些前缀，支持查找最长的共享部分，并在需要时插入或淘汰缓存。它不是另一种 attention 数学公式，而是围绕 KV cache 复用设计的 runtime 机制。[SGLang 论文](https://arxiv.org/abs/2312.07104)
 
-Radix tree，也叫压缩前缀树，适合存储大量共享前缀的 token 序列。
+工程上要记住两个条件：
 
-普通 trie 可能每条边只表示一个 token。
-
-Radix tree 的一条边可以表示一段 token 序列，因此更紧凑。
-
-SGLang runtime 会把已经计算过的 prompt 和生成结果对应的 KV cache 保留在 radix tree 中。后续请求或后续 generation call 到来时，runtime 自动做 prefix matching，找到最长可复用前缀，避免重复 prefill。
+1. 缓存匹配看的是实际 token 前缀是否相同，不是两段文字“意思差不多”。
+2. 缓存需要占用有限的 KV 空间；缓存池有压力时，前缀可能被淘汰，之后就要重新计算。[Radix Cache 淘汰策略](https://docs.sglang.io/docs/advanced_features/radix_eviction_policy.md)
 
 ## 26.7 为什么 radix tree 比单个 cache key 更适合复杂程序
 
-如果只是固定 system prompt，普通 prefix cache 已经有用。
+假设三项风险检查都用同一份合同正文，但后续问题不同。如果只按“完整 prompt 的整体 key”查缓存，三个完整请求彼此不同，系统不容易直接利用它们共同的开头。
 
-但复杂程序中，共享结构可能是树状的。
+树结构可以把共用的部分放在前面，分歧后再分叉：
 
-例如：
+- 根部保存系统指令和合同正文。
+- 分支 A 接付款问题。
+- 分支 B 接违约问题。
+- 分支 C 接终止条款问题。
 
-```text
-root: system prompt + task
-  branch A: reasoning path A
-    branch A1
-    branch A2
-  branch B: reasoning path B
-    branch B1
-    branch B2
-```
+同一业务还可能再增加一层，例如每个检查任务并行生成两个候选答案。共享关系变成“公共根节点下面有多个分支”。Radix tree 能按前缀组织这类结构；完整 key 的命中通常只能回答“这一整条序列是否相同”。
 
-每个分支都共享 root。
-
-A1 和 A2 还共享 branch A。
-
-B1 和 B2 共享 branch B。
-
-如果只用“完整 prompt -> KV”作为 cache key，就很难高效表示这些中间共享。
-
-Radix tree 可以自然表示：
-
-```text
-root prefix
-  -> A prefix
-     -> A1 suffix
-     -> A2 suffix
-  -> B prefix
-     -> B1 suffix
-     -> B2 suffix
-```
-
-这正适合 Tree-of-Thought、self-consistency、multi-turn chat、agent search 等工作负载。
+这不是说哈希表不能做缓存。哈希表很适合完整 key 查找；radix tree 的优势在于按前缀查找、渐进插入以及共享分支的管理。具体实现仍要看所用 SGLang 版本。
 
 ## 26.8 SGLang 为什么强调 structured generation
 
-很多生产应用不是让模型自由写一段话，而是要求输出满足结构。
+风险检查结果如果要交给后端系统，往往需要固定字段，例如“风险类型、条款位置、说明、建议动作”。如果模型输出多了一段解释文字，或者 JSON 字段结构不符合要求，后续程序就可能解析失败。
 
-例如：
+传统方式是让模型自由输出，再 parse；不合法就重试或让另一个模型修复。Structured generation 则是在生成过程中限制允许的格式，例如用 JSON schema、regex 或 grammar 约束输出。
 
-1. JSON。
-2. 正则表达式。
-3. EBNF grammar。
-4. 固定 choices。
-5. 函数调用参数。
-6. SQL 片段。
-7. 工具调用 schema。
+它能解决的是“输出结构是否符合指定约束”，不能保证字段内容是真实、完整或判断正确。比如输出是合法 JSON，也可能把合同金额识别错。当前 SGLang 文档列出了 JSON schema、regex 和 EBNF 等约束，并说明有多个 grammar backend；不同版本与 backend 支持范围可能变化。[Structured Outputs](https://docs.sglang.io/docs/advanced_features/structured_outputs.md)
 
-如果模型输出不合法，后端还要重试、修复或人工处理。
+工程验收要分两层：
 
-这会增加延迟、成本和失败率。
-
-Structured generation 的目标是：在 decoding 过程中约束 token 选择，让模型只能生成合法格式。
-
-这不是简单的后处理。
-
-后处理是：
-
-```text
-模型先乱生成 -> 解析失败 -> 重试或修复
-```
-
-Constrained decoding 是：
-
-```text
-每一步根据状态机或 grammar mask logits -> 只允许合法 token -> 输出天然合法
-```
-
-SGLang 论文中提到 compressed finite state machines 用于加速 structured output decoding。第 30 章会详细讲 constrained decoding，本章只要先理解：结构化输出是 SGLang 的重要问题意识之一。
+- 格式校验：能否按 schema 解析，必填字段和类型是否符合约束。
+- 业务校验：合同条款、金额和建议是否正确，是否需要人工复核。
 
 ## 26.9 SGLang 面向哪些 workload
 
-SGLang 特别适合：
+先看工作负载是否真的有 SGLang 原始设计关注的结构：
 
-1. Agent。
-2. ReAct。
-3. Tree-of-Thought。
-4. self-consistency。
-5. few-shot learning。
-6. multi-turn chat。
-7. RAG pipeline。
-8. structured extraction。
-9. JSON decoding。
-10. 多模态 LLM 程序。
+| 业务特点 | 为什么值得评估 |
+|---|---|
+| 多次模型调用 | 前一步结果会进入后续调用 |
+| 多个分支共用长 prompt | 有机会复用共同前缀的 KV |
+| 同一流程有并行检查 | 前端可表达并行生成 |
+| 输出要符合固定格式 | 可以评估 constrained/structured generation |
+| 多轮对话反复使用历史 | 有机会复用会话上下文 |
 
-这些 workload 的共同特点是：
-
-1. 多次 LLM 调用。
-2. 多个调用之间共享大量前缀。
-3. 有控制流或并行分支。
-4. 需要输出约束或工具交互。
-5. 单次请求 API 难以表达执行结构。
-
-所以 SGLang 不是只为了“把一个 chat endpoint 跑快一点”。它更关注复杂 LLM 应用的程序化表达和 runtime 优化。
+Agent、self-consistency、Tree-of-Thought、few-shot、RAG、多轮对话和结构化抽取都可能具有其中一些特征。但名称不决定收益：一个叫 agent 的服务，如果每次调用的 prompt 完全不同、输出又很长，缓存收益也可能很有限。
 
 ## 26.10 SGLang 和 vLLM 的区别：先给直觉
 
-可以粗略这样区分：
+先用一句容易记的话概括：
 
-```text
-vLLM: 高效服务大量 LLM 请求。
-SGLang: 高效执行复杂 LLM 程序。
-```
+> vLLM 和 SGLang 都是生产推理 serving 系统；SGLang 原始论文特别强调把多步模型程序和 runtime 优化放在一起设计。
 
-当然二者有重叠：都需要高性能 runtime、KV cache 管理、batching、多 GPU、OpenAI-compatible API。
+不要把它背成“vLLM 只处理单请求，SGLang 才能做多步程序”。vLLM 也有 prefix caching 等能力；SGLang 当前也可以作为兼容 API 的普通模型服务。[vLLM Prefix Caching](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)；[SGLang OpenAI-Compatible APIs](https://docs.sglang.io/docs/basic_usage/openai_api.md)
 
-但重点不同。
+实际比较时可以按这个表来问：
 
-vLLM 的典型关键词：
+| 你要解决的问题 | 要比较什么 |
+|---|---|
+| 普通单轮在线服务 | 模型支持、部署成熟度、吞吐、TTFT/TPOT、运维能力 |
+| 多步调用和共享前缀 | 编排方式、缓存命中、跨调用的状态复用 |
+| 结构化输出 | 支持的 schema/grammar、输出质量和延迟 |
+| 多 GPU 或新硬件 | 当前版本支持、拓扑、稳定性和资源效率 |
+| 迁移已有客户端 | API 兼容、客户端改造量、故障处理方式 |
 
-1. PagedAttention。
-2. continuous batching。
-3. scheduler。
-4. KV block manager。
-5. serving throughput。
-
-SGLang 的典型关键词：
-
-1. frontend language。
-2. RadixAttention。
-3. automatic KV cache reuse。
-4. structured generation。
-5. complex LLM programs。
-6. agent/reasoning/RAG。
-
-面试中不要把 SGLang 只说成“另一个 vLLM”。更好的表达是：它是面向复杂 LLM 程序的 serving/runtime 系统，前端和后端一起设计。
+框架名称只能缩小候选范围。最终要用同一模型、硬件、请求分布和 SLO 对照验证。
 
 ## 26.11 为什么自动 KV cache 复用很重要
 
-复杂程序里，prefix reuse 很难靠人工维护。
+以 self-consistency 为例：同一道题要生成多个候选答案。每次候选都需要相同的系统说明、题目和 few-shot 示例，只在采样路径上不同。
 
-例如 self-consistency：
+如果每次都重新处理公共前缀，服务会重复做同一段 prefill。能复用时，系统可以从已有前缀状态继续处理后面的分支。多轮对话、长文档问答和多项并行检查也有类似机会。
 
-```text
-same prompt -> sample 10 answers
-```
+收益取决于共享前缀占多少、缓存是否还在、生成输出有多长。原始论文的实验也显示，减少重复 prefill 更容易帮助短输出；如果长输出的 decode 占主要时间，复用前缀带来的整体变化可能小得多。[SGLang 论文](https://arxiv.org/abs/2312.07104)
 
-如果每个 sample 都从头 prefill，重复计算 10 次。
+所以评估缓存时至少要回答：
 
-如果复用 prefix KV，只需要一次 prefill，然后分支 decode。
-
-再比如 multi-turn chat：
-
-```text
-system prompt + history turn 1 + history turn 2 + new user message
-```
-
-不同会话、不同分支可能共享 system prompt，部分共享历史。
-
-再比如 few-shot learning：
-
-```text
-same examples + different questions
-```
-
-few-shot examples 可能很长，但每个问题不同。
-
-如果 runtime 自动维护 radix tree，就能捕捉这些复用机会。
-
-这会减少：
-
-1. prefill compute。
-2. TTFT。
-3. GPU cost。
-4. redundant KV allocation。
+1. 真实流量里有多少请求共享了多少 token？
+2. 这些前缀在后续请求到达时是否仍留在缓存？
+3. 命中后 prefill 时间是否缩短？
+4. 缓存占用是否挤压了其他活跃请求？
+5. 调度是否为了缓存命中而影响公平性或尾延迟？
 
 ## 26.12 SGLang 的前端语言解决什么痛点
 
-很多 LLM 应用代码长这样：
+业务代码里常见的模型流程，是先调用一次模型、保存结果，再拼上下文调用第二次。如果这些调用都被包装成独立 HTTP 请求，runtime 看到的关系就少一些。
 
-```python
-prompt = build_prompt(x)
-answer1 = call_llm(prompt)
-prompt2 = prompt + answer1 + tool_result
-answer2 = call_llm(prompt2)
-```
+SGLang Frontend Language 提供了几类简单表达：
 
-问题是：
+| 前端表达 | 对工程师意味着什么 |
+|---|---|
+| gen | 在指定上下文里请求模型生成，并把结果放进程序状态 |
+| fork | 从已有状态分出多个候选或检查分支 |
+| Python 条件判断 | 根据模型输出或工具结果决定下一步 |
+| 并行发起生成 | 不必等待前一个分支全部结束后才启动下一个 |
 
-1. 程序结构在 Python 客户端里。
-2. runtime 只看到一堆独立请求。
-3. 共享前缀和并行分支不明显。
-4. 输出约束分散在客户端逻辑里。
-
-SGLang frontend 的目标是让这些结构变成 runtime 可以理解的 program。
-
-例如：
-
-1. generation 是一个操作。
-2. fork 是一个操作。
-3. choices 是一个约束。
-4. 变量引用是 prompt 依赖。
-5. 并行 generation 可以被 runtime 调度。
-
-这样 runtime 就有机会做更全局的优化。
+工具调用仍由应用代码或相应组件执行。例如模型选了“查询订单”，业务服务要真正访问订单系统，再把结果交给后续生成。前端语言帮助描述模型流程，不会替代业务权限、数据访问和工具故障处理。[Frontend Language](https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md)
 
 ## 26.13 OpenAI-compatible API 和 SGLang language 的关系
 
-SGLang 也支持 OpenAI-compatible API。
+它们解决的不是同一层问题：
 
-这很重要，因为生产系统往往需要兼容已有客户端和生态。
+| 接口 | 适合谁 | 常见用途 |
+|---|---|---|
+| OpenAI-compatible API | 已有应用、SDK 或服务调用方 | 提交一条 chat/completions 请求，获取模型响应 |
+| SGLang Frontend Language | 负责组织多步模型程序的 Python 开发者 | 表达多次生成、并行分支、状态和控制流 |
 
-OpenAI API 适合：
+普通 API 并不等于只能做简单应用。业务服务可以用 API 自己实现 agent 循环；此时循环和中间状态由业务服务管理。Frontend Language 提供另一种表达方式，可以把部分生成结构交给 SGLang 前端与支持它的 runtime。
 
-1. 普通 chat/completions。
-2. 迁移已有服务。
-3. 和 LangChain、LlamaIndex、OpenAI SDK 兼容。
-4. 简单在线 serving。
-
-SGLang language 更适合：
-
-1. 多步 generation。
-2. 分支和并行。
-3. agent 控制流。
-4. structured generation。
-5. 复杂 prompt program。
-
-所以不要认为二者冲突。
-
-可以这样理解：
-
-```text
-OpenAI API 是服务接口。
-SGLang language 是复杂 LLM 程序表达接口。
-SGLang runtime 是执行这些请求和程序的后端。
-```
+官方 Frontend Language 文档也说明，默认后端可以连接本地服务或 OpenAI 等 API endpoint。连接外部 API 时，仍需按该后端能力判断有哪些 runtime 优化能用；不能因为程序写在 SGLang 前端里，就默认外部模型的 KV cache 也由本地 SGLang 管理。[Frontend Language](https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md)；[OpenAI-Compatible APIs](https://docs.sglang.io/docs/basic_usage/openai_api.md)
 
 ## 26.14 SGLang 不是解决所有问题的银弹
 
-SGLang 很强，但不能误解。
+用 SGLang 之前，先看它要优化的部分在业务总耗时里占多大：
 
-误区一：SGLang 只要打开就一定比所有框架快。
+- 如果服务主要是短 prompt、单次调用，前端语言和跨调用缓存可能不是主要收益来源。
+- 如果 prompt 重复很多、模型调用多次，复用前缀可能有价值，但要看缓存命中和 KV 空间。
+- 如果输出很长，decode 可能占主要耗时，单靠减少 prefill 不一定能明显改善总耗时。
+- 如果系统瓶颈在数据库、检索、网络或客户端渲染，换推理框架不能直接解决。
+- 如果缓存池有压力，前缀可能被淘汰；引用会话的缓存也不是永久锁定的。[Radix Cache 淘汰策略](https://docs.sglang.io/docs/advanced_features/radix_eviction_policy.md)；[Session-Aware Radix Cache](https://docs.sglang.io/docs/advanced_features/session_radix_cache.md)
 
-不一定。它在共享前缀、多次 generation、结构化输出、复杂程序中优势明显；如果只是短 prompt 单次生成，收益可能没那么大。
+另外要区分三类证据：
 
-误区二：RadixAttention 等于普通 prefix cache。
-
-不完全等价。RadixAttention 更强调 radix tree 管理复杂共享前缀结构，而不仅是单条 prompt prefix 的 hash 命中。
-
-误区三：structured generation 只是解析 JSON。
-
-不是。真正的 structured generation 是 decoding 时约束 token，而不是输出后再 parse。
-
-误区四：前端语言只是语法糖。
-
-如果 runtime 能利用程序结构做 cache reuse、并行和 batching，它就不只是语法糖。
-
-误区五：SGLang 和 vLLM 是完全替代关系。
-
-更准确地说，它们都属于 LLM serving/runtime 系统，但问题侧重点不同，工程实现和适用 workload 也不同。
+| 证据 | 能证明什么 | 不能直接证明什么 |
+|---|---|---|
+| 原始论文 | 研究者提出的设计和特定实验结果 | 当前版本在你的模型、硬件和流量上必然更快 |
+| 官方文档 | 当前公开支持的接口和配置方向 | 所有 workload 都能获得性能提升 |
+| 你的对照实验 | 目标部署下的实际收益和代价 | 其他硬件、版本或流量也会得到相同结果 |
 
 ## 26.15 用一个例子理解 SGLang 的价值
 
-假设你要做一个法律文档分析 agent。
+回到合同审核服务。一次业务请求需要并行检查三类风险，再生成报告：
 
-流程：
+| 操作 | 公共上下文 | 分支差异 | 系统要验证什么 |
+|---|---|---|---|
+| 付款风险检查 | 同一系统指令和合同正文 | 检查付款比例与时间 | 是否能复用公共前缀 |
+| 违约风险检查 | 同一系统指令和合同正文 | 检查违约责任条款 | 分支是否能并行执行 |
+| 终止条款检查 | 同一系统指令和合同正文 | 检查解除条件 | 并行后 p95 是否可接受 |
+| 汇总报告 | 合同与各分支结果 | 生成固定字段 JSON | 格式约束和业务校验是否通过 |
 
-```text
-1. 读取长文档和 system prompt。
-2. 从合同中抽取主体、金额、日期。
-3. 对每个条款并行判断风险。
-4. 对高风险条款调用外部法规检索。
-5. 把检索结果追加进上下文。
-6. 输出严格 JSON 报告。
-```
+如果用普通 API，应用服务仍然可以完成这些步骤，但需要自己维护中间状态、发起并行请求、管理重试和解析输出。
 
-这里有多个特点：
+如果用 SGLang 的前端来表达生成与分支，runtime 有机会识别共享前缀；结构化输出接口也可以限制报告格式。上线前仍需要用真实合同长度、实际并发和目标模型对照测试，并确认：
 
-1. 长文档前缀被多步共享。
-2. 多个条款分支可以并行。
-3. 工具结果会追加上下文。
-4. 输出必须是合法 JSON。
-5. 某些中间结果需要被后续步骤引用。
+- 命中前缀是否真的减少了 prefill 时间。
+- 并行检查是否缩短端到端耗时，还是只增加了并发压力。
+- JSON 格式是否稳定，业务字段是否仍需校验。
+- KV cache 增加的驻留是否影响其他在线请求。
+- p95/p99、错误率和 GPU 成本是否符合目标。
 
-如果用普通 API 手写，容易重复 prefill 长文档、多次传输完整 prompt、结构化输出失败后重试。
-
-如果用 SGLang-like runtime，理想情况是：
-
-1. 长文档 KV 被 RadixAttention 复用。
-2. 条款分支被并行调度。
-3. JSON decoding 被约束。
-4. runtime 自动 batching 多个 generation。
-5. 整体 TTFT、吞吐和失败率更好。
-
-这就是 SGLang 解决的问题类型。
+这才是把框架能力连到工程决策上的方法。
 
 ## 26.16 和本书后续章节的关系
 
-本章只是回答“SGLang 为什么存在”。
+本章回答“SGLang 为什么存在”，后续章节再深入具体组件：
 
-后面几章会具体展开：
-
-第 27 章：SGLang Runtime 总览，讲 runtime 的整体模块。
-
-第 28 章：RadixAttention 与 prefix sharing，讲 radix tree 如何维护 KV cache。
-
-第 29 章：SGLang scheduler 设计，讲多请求、多分支如何调度。
-
-第 30 章：Structured Generation 与 constrained decoding，讲 JSON/regex/grammar 约束。
-
-第 31 章：Speculative Decoding 在 SGLang 中的角色。
-
-第 32 章：Multi-turn、tool use 和 agent serving 支持。
-
-第 33 章：SGLang 和 vLLM 的架构对比。
-
-第 34 章：mini-sglang 源码学习路径。
+- 第 27 章：SGLang Runtime 总览，沿一次请求看 server、scheduler、memory pool 和 worker 如何协作。
+- 第 28 章：RadixAttention 与 prefix sharing，细看前缀如何查找、插入、保护和淘汰。
+- 第 29 章：SGLang scheduler 设计，分析多请求和多分支如何排队。
+- 第 30 章：Structured Generation 与 constrained decoding，理解格式约束如何进入生成过程。
+- 第 31 章：Speculative Decoding 在 SGLang 中的角色。
+- 第 32 章：Multi-turn、tool use 和 agent serving。
+- 第 33 章：SGLang 与 vLLM 的架构对比。
+- 第 34 章：mini-SGLang 源码学习路径。
 
 ## 26.17 面试官会怎么问
 
-问题一：SGLang 解决什么问题？
+**问：SGLang 解决什么问题？**
 
-回答要点：它解决复杂 LLM 程序的表达和高效执行问题，通过 frontend language 表达 generation、fork、choices、控制流和结构化输出，通过 runtime 的 RadixAttention、cache reuse、batching 等机制提高执行效率。
+从业务程序答起：多步生成、分支、共享上下文和结构化输出让一次请求变成了一个模型调用流程。SGLang 的原始设计把前端表达和后端执行放在一起考虑。
 
-问题二：SGLang 和 vLLM 有什么区别？
+**问：普通 API 不能实现 agent 吗？**
 
-回答要点：vLLM 更强调高效 serving 大量请求，核心是 PagedAttention、continuous batching 和 KV block 管理；SGLang 更强调复杂 LLM programs，包括多次 generation、分支、agent、structured output 和自动 KV cache reuse。
+可以。业务服务完全可以循环调用普通 API。区别在于调用关系和状态由谁管理，以及 serving runtime 能否看到并利用这些结构。
 
-问题三：RadixAttention 为什么重要？
+**问：RadixAttention 的价值是什么？**
 
-回答要点：复杂程序中共享前缀呈树状结构，RadixAttention 用 radix tree 自动匹配、插入和淘汰 KV cache，避免多次 LLM 调用重复 prefill。
+有兼容的共享 token 前缀时，runtime 可以从 Radix Cache 找到最长可复用部分，减少重复 prefill。它依赖真实命中和缓存空间，不是所有请求都能受益。
 
-问题四：structured generation 为什么是 runtime 能力？
+**问：为什么要做 structured generation？**
 
-回答要点：因为只靠后处理会出现解析失败和重试；runtime 在 decoding 时用状态机或 grammar mask logits，可以让输出天然满足 JSON/regex/grammar 等约束。
+如果后续系统要求固定格式，可以在生成阶段约束输出结构，减少格式不符造成的解析失败。但格式合法不代表内容正确，还要做业务校验。
 
-问题五：什么时候 SGLang 优势明显？
+**问：SGLang 一定比 vLLM 快吗？**
 
-回答要点：多步 generation、agent、RAG、多轮对话、self-consistency、Tree-of-Thought、few-shot、结构化抽取、多模态程序等共享前缀和控制流明显的 workload。
+不能这样回答。两者都有生产 serving 能力，功能也在持续演进。要说明具体 workload、模型、硬件、版本、指标和对照实验结果。
 
 ## 26.18 标准回答模板
 
-如果面试官问“SGLang 解决什么问题”，可以这样回答：
+面试官问“SGLang 解决什么问题”时，可以这样回答：
 
-```text
-SGLang 主要解决复杂 LLM 程序的表达和执行效率问题。很多 LLM 应用不是一次简单的 chat completion，而是包含多次 generation、分支、并行、工具调用、多轮状态、结构化输出和外部环境交互。普通 OpenAI API 可以表达单次请求，但 runtime 很难看到这些调用之间的共享前缀和控制流，因此容易重复 prefill，结构化输出也常靠后处理和重试。
-
-SGLang 的思路是前后端协同设计。前端提供嵌入 Python 的结构化生成语言，用 gen、fork、choices 等原语表达 LLM 程序；后端 runtime 则用 RadixAttention、automatic KV cache reuse、batching 和 constrained decoding 等机制高效执行。
-
-其中 RadixAttention 用 radix tree 管理 token prefix 到 KV cache 的映射，适合 self-consistency、Tree-of-Thought、multi-turn chat、agent 和 few-shot learning 这类树状共享前缀场景。相比只把 SGLang 看成另一个 serving server，更准确地说，它是面向复杂 LLM programs 的高性能 runtime。
-```
+> SGLang 最初重点解决的是复杂 LLM 程序怎样更容易表达、怎样更有效地执行。比如一个 agent 需要多次生成、分支并行、调用工具、复用同一段长上下文，并按固定 schema 输出结果。普通 API 也能实现这些流程，但业务服务要自己维护调用状态和控制流，serving runtime 未必知道哪些调用共享前缀。
+>
+> SGLang 提供 Python 风格的前端来表达生成、分支和控制流，后端 runtime 可以用 RadixAttention 管理和复用 KV 前缀，也可以支持结构化输出约束。前端负责表达程序，runtime 负责它实际支持的执行和缓存优化。
+>
+> 我不会据此断言 SGLang 在所有场景都比 vLLM 快。对于多次调用、共享长前缀或严格输出格式的 workload，我会把它列为候选，再用相同模型、硬件、请求长度和到达率比较 TTFT、端到端延迟、吞吐、缓存命中、错误率和资源成本。单次短请求或 decode 占主导时，收益可能有限。
 
 ## 26.19 小练习
 
-1. 举一个普通 chat completion 以外的复杂 LLM 程序，并画出它的多次 generation 调用关系。
-2. 解释 self-consistency 为什么适合 KV cache prefix reuse。
-3. 画一个 Tree-of-Thought 的 prefix sharing 树。
-4. 对比 vLLM prefix cache 和 SGLang RadixAttention 的直觉差异。
-5. 解释为什么 JSON 输出失败后重试不如 constrained decoding。
-6. 设计一个适合 SGLang 的 agent serving 场景，并说明哪些部分可以复用 KV cache。
+1. 画出合同审核的调用流程，标明哪些步骤串行、哪些步骤可以并行。
+2. 在流程图上圈出共享的 token 前缀，并写出什么变化会让它无法命中。
+3. 对比“业务服务调用普通 API”和“SGLang 前端表达生成流程”时，状态分别由谁管理。
+4. 解释 RadixAttention 减少的是哪类重复工作，并列出它的两个收益边界。
+5. 设计一组测试，比较单次短请求和多步共享长上下文两种 workload；写出要固定的变量和需要观察的指标。
+6. 说明 JSON schema 可以保证什么、不能保证什么，以及业务系统还要做哪类校验。
+
+自查时不要只写“前端语言 + RadixAttention + JSON”。要能把每个词连到一个业务问题、一项运行机制和一个验证办法。
 
 ## 26.20 本章总结
 
-SGLang 的核心问题意识是：复杂 LLM 应用正在从单次 prompt-response 变成多步、有状态、有控制流、有结构化约束的 LLM programs。
+SGLang 的原始研究关注多次模型调用、控制流、共享前缀和结构化输入输出。它通过前端表达模型程序，再由 runtime 尝试利用这些结构做 KV cache 复用、调度和约束解码。
 
-如果 runtime 只看到一堆独立请求，就很难自动复用这些程序中的共享前缀，也很难高效处理分支、并行、工具调用和结构化输出。SGLang 通过 frontend language 表达程序结构，通过 backend runtime 做 RadixAttention、KV cache reuse、batching 和 constrained decoding，从而提升复杂 workload 的执行效率和可控性。
+今天的 SGLang 也提供通用 serving 和兼容 API；vLLM 同样持续增加缓存等能力。比较框架时，应说清研究侧重点与具体版本能力，不要把它们划成互不重叠的两类。
 
-下一章会进入 SGLang Runtime 总览，具体拆解 SGLang server、runtime、scheduler、memory pool、RadixAttention、sampling 和 structured output 之间如何协作。
+对工程师来说，最实用的判断是：先画出真实请求流程，确认共享前缀、并行分支和格式约束是否构成主要成本，再用真实流量验证延迟、吞吐、质量和资源代价。

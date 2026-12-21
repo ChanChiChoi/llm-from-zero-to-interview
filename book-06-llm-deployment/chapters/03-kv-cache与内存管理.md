@@ -574,7 +574,7 @@ copy-on-write 的关键不是“复制整条 cache”，而是只隔离将被改
 
 如果前面三条请求的 BF16 cache 载荷约 0.667 GiB，而 GPU 留给 KV pool 的预算只有 0.4 GiB，单纯改变分配方式仍然放不下这些数值本身。降低 cache 数据位宽是另一种办法：理想情况下，BF16 每个数用 2 bytes，INT8 用 1 byte，数值载荷会接近减半；代价是要保存 scale 等信息，并确认注意力 kernel 能正确读取低精度状态。
 
-现在把“理想情况下减半”写成比例。若 cache 的数据部分从 $b_{\mathrm{old}}$ 字节变成 $b_{\mathrm{new}}$ 字节，在相同 token 数、shape 和无额外元数据的条件下：
+现在把“理想情况下减半”写成比例。若 cache 的数据部分从 $b_{\mathrm{old}}$ 字节变成 $b_{\mathrm{new}}$ 字节，在 token 数和张量形状不变时：
 
 ~~~math
 \frac{M_{\mathrm{new}}}{M_{\mathrm{old}}}
@@ -582,11 +582,11 @@ copy-on-write 的关键不是“复制整条 cache”，而是只隔离将被改
 \frac{b_{\mathrm{new}}}{b_{\mathrm{old}}}.
 ~~~
 
-这里要求 $M_{\mathrm{old}}\gt 0$、$b_{\mathrm{old}}\gt 0$ 和 $b_{\mathrm{new}}\gt 0$，且两边的 token 数、shape 和状态范围确实相同。例如 FP16/BF16 到 INT8，数据部分理论上约减半；到 FP8 也常是 1 byte 数据部分。但 scale、zero point、对齐和 kernel workspace 会让实际比例偏离，某些 runtime 还会在计算前把 cache 转回更高精度。
+例如 FP16/BF16 到 INT8，数据部分理论上约减半；到 FP8 也常是每个数 1 byte。但 scale、对齐和 kernel 临时空间会让整池节省幅度变小，某些实现还会在计算前转换 cache。
 
-用一组明确的假设把“数据减半”换成池占用：若 BF16 payload 是 1 GiB，候选 INT8 payload 是 512 MiB，scale 需要 40 MiB、残留区和对齐合计再占 24 MiB，则新路径共需 576 MiB，即 0.5625 GiB；相对 1 GiB payload 少 448 MiB，节省约 43.75%，不是 50%。这些 scale 和残留数字只是教学输入，且为简化比较暂不计 BF16 基线的 metadata；真实对照要使用目标 runtime 对整池的实际分配口径。
+用一组明确的假设把“数据减半”换成池占用：若 BF16 payload 是 1 GiB，候选 INT8 payload 是 512 MiB，scale、残留区和对齐合计再占 64 MiB，则新路径共需 576 MiB，节省约 43.75%，而不是 50%。这些数字只是教学输入；上线前要核对目标 runtime 的 scale 分组方式和整池实际读数。
 
-scale 粒度本身也有可见的计数差异。仍假设 32 层、每层 8 个 KV heads，若一个 K 或 V head 各用一个 scale group，每层有 $2\times 8=16$ 个组；若每个 head-channel 独立成组，且 $D_{h}=128$，则每层变为 $2\times 8\times 128=2048$ 个组，数量扩大 128 倍。scale 是否按 token、block 或整个运行期复用会进一步改变元数据总字节和更新成本；这个计数只比较组数，不代表某个框架确实采用该 layout。核对配置时要读明白 scale 的轴、每组覆盖多少 cache 元素，以及新 token 到来后何时重定标。
+实际比较时要把数据、scale、残留区和对齐放在同一本账里。scale 的分组轴和覆盖范围会改变额外字节，也会改变 decode 时读取 scale 的成本；具体配置要以目标 runtime 为准。
 
 ### 3.9.2 量化和反量化
 
@@ -609,8 +609,6 @@ $x$ 是原始 K/V 值，$q$ 是低精度整数，$s>0$ 是 scale，$z$ 是 zero 
 
 这只是说明 scale 的合成算例，不是某个 runtime 的具体 kernel 或精度测量。实际 cache 选择量化轴时，必须考虑一个 scale 覆盖多少层、head、channel、token 或 block，以及这些 scale 在 decode 时是否能直接被 attention kernel 消费。分组缩小了异常值对其他值的影响，却会增加 scale 元数据和读取次数；把 scale 做得很细也可能让解量化访存、对齐或融合方式成为新瓶颈。因此应把“量化后的有效载荷字节”“scale/残留/对齐总字节”和“读取路径的实际耗时”分开记账。
 
-再用一组值对照整组定标与分组定标。设合成向量为 `[0.01, 0.02, 0.03, 1.0]`，整组共享 $s=1/127$ 时，整数约为 `[1,3,4,127]`，反量化前三个值约为 `[0.00787,0.02362,0.03150]`；其中 0.01 的绝对误差约 0.00213。若把前三个小值作为一组、1.0 单独一组，前组 $s=0.03/127$，量化为 `[42,85,127]`，反量化约为 `[0.00992,0.02008,0.03]`，这三个值的误差都约为 0.00008。分组改善了小值精度，但多保存了一份 scale；真实实现还要算 scale 的精度、存储粒度和对齐，且不能假设所有 group 都能独立地按当前样本最大值定标。
-
 量化误差如何传到输出，也可用一轮两值 attention 看清。假设 attention 权重为 `[0.75,0.25]`，V 为 `[0.2,1.0]`，加权结果是 $0.75\times 0.2+0.25\times 1.0=0.4$。若反量化后 V 变成 `[0.3,0.9]`，结果为 `0.45`，本轮输出偏差是 `0.05`。这只隔离了 V 的误差传播；K 的误差会先改变 QK 分数和 softmax 权重，所以不能用这一个例子替代对完整注意力路径的质量评估。
 
 ### 3.9.3 KIVI：K 与 V 为什么沿不同维度量化
@@ -624,11 +622,9 @@ KV 是逐 token 到达的流式状态，按 channel 量化 K 还带来实现问�
 | 6 个 token 后，教学 $G=2,R=4$ | token 1–2，按 channel 分组 | token 3–6 | token 1–2，按 token 量化 | token 3–6 |
 | 再到来 token 7 | token 1–6，按 channel 分组 | token 7 | token 1–3 | token 4–7 |
 
-这条路径要实现分组元数据管理、非对齐边界处理，以及和矩阵乘法融合的反量化 kernel；压缩比例不只是 $2/16$。还要加 scale/zero point、残留区、对齐、临时 workspace，并确认读取时的 kernel 是否直接消费低比特数据。KIVI 的系统实验以 Llama-2-7B、单张 A100 80GB 和 ShareGPT 合成 workload 为例，输入/输出平均长度约 161/338 token，并逐渐增大 batch 到 OOM；[论文报告](https://arxiv.org/abs/2402.02750)在相近峰值显存下 batch size 最多增至 4 倍、吞吐提高 2.35–3.47 倍。这里的吞吐收益包含低比特 cache 腾出容量后扩大 batch 的系统效应，不能当成单请求 kernel 提速，更不能把 2-bit 数据宽度直接解释为所有目标模型 cache 可缩小到八分之一或性能必然更快。
+这条路径还要管理 scale、残留区和非对齐边界，并确认 attention kernel 能否直接消费低比特数据，所以实际压缩比例不只是 $2/16$。KIVI 论文在 Llama-2-7B、单张 A100 80GB 和 ShareGPT workload 上报告了更大的 batch 与更高吞吐；吞吐增益包含“cache 变小后能装下更多请求”的系统效应，不等于单请求 kernel 提速，更不能据此推断目标模型一定能省到八分之一显存。[论文实验](https://arxiv.org/abs/2402.02750)
 
-当前 runtime 的量化合同还可能与 KIVI 算法不同。vLLM v0.32.0 的 [Quantized KV Cache 文档](https://docs.vllm.ai/en/v0.32.0/features/quantization/quantized_kvcache/)列出 per-tensor 和 per-attention-head FP8 scale；该版本页面说明 per-head 路径只适用于 Flash Attention backend，并需要 llm-compressor 校准。没有校准时页面列出的 scale 默认值为 1.0。它描述的是该版本公开的 FP8 路径，不等于实现了 KIVI 的 2-bit、K per-channel/V per-token 方案；具体可用配置仍需按目标版本、模型和 backend 核对。
-
-更低位宽也不自动等于更高 serving 性能。UltraQuant v3 研究 context-heavy Agent 的 4-bit KV，并把分组尺度与 AMD CDNA4 的 scaled-MFMA 执行路径结合；作者在 MiniMax M2.5、Qwen3-235B、2×MI355X、$\mathrm{TP}=2$ 和并发 6–48 的 SLO 评估中报告，相对 BF16 的 TTFT-qualified goodput 分别为 2.71× 与 4.38×。这些是特定模型、硬件、SLO 与 trace 下的论文结果，不能外推到其他 GPU 或短上下文低压力服务；论文也指出容量未被压满时，相对 FP8 的优势未必出现。[UltraQuant v3](https://arxiv.org/abs/2606.20474v3)
+runtime 提供的量化格式不一定等于论文算法。vLLM 当前稳定版文档说明，FP8 cache 可按 tensor 或 attention head 设置 scale；per-head 路径有 backend 和校准要求，也可以把敏感层排除在量化之外。这仍是 FP8 实现，不等于支持 KIVI 的 2-bit、K per-channel/V per-token 方案。部署前要按实际版本、模型和 attention backend 核对支持项，再测长上下文质量和整池占用。[vLLM Quantized KV Cache 文档](https://docs.vllm.ai/en/stable/features/quantization/quantized_kvcache/)
 
 ### 3.9.4 量化评估不能只看显存
 
@@ -677,7 +673,7 @@ R_{\mathrm{prefix}}
 
 这里要区分“业务上完整的复用命名空间”和“某个 runtime 实际参与哈希的字段”。vLLM v0.32.0 的 [v1 Prefix Caching 设计文档](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)说明，block hash 由前序 block hash、当前 block token 和 extra hash 组成；extra hash 可包含 LoRA ID、多模态输入 hash 和 cache salt，且该版本只缓存完整 block。每请求的 cache_salt 被加入首个 block 的 hash，使只有 salt 相同的请求才能沿该 hash 链复用；文档把它作为降低时序推断风险的隔离措施。[NDSS 2025 的 prompt leakage 研究](https://www.ndss-symposium.org/ndss-paper/i-know-what-you-asked-prompt-leakage-via-kv-cache-sharing-in-multi-tenant-llm-serving/)在其多租户框架和攻击假设下展示了基于 cache sharing 的 prompt 侧信道。salt 不是数据加密、删除证明或所有侧信道的完整安全边界；部署还需让盐值由受信任的租户/会话策略产生，并检查请求鉴权、日志和缓存生命周期。
 
-普通 prefix cache 需要从开头连续匹配相同 token 与位置状态；RAG 文档块即使在不同请求中重复，只要前面的 prompt 不同，通常也不能命中同一前缀。Tessera v1 探索另一种实验性路径：按检索到的 context unit 寻找可复用 KV，将请求路由到持有该状态的节点，对本地、远端和缺失状态分别处理，并在缺失时重算。它处理的是非前缀上下文复用，不是给普通 prefix cache 换一个哈希键；论文范围限于其 RoPE 全注意力、逐 token KV 和 RAG/Agent trace，hybrid attention、MLA 与在线撤销语义没有在该评估中覆盖。[Tessera 原论文 v1](https://arxiv.org/abs/2609.32999v1)
+普通 prefix cache 只复用从开头连续相同的 token。比如两名员工问同一份 PDF，但各自的对话历史不同，PDF 内容在 prompt 中出现的位置也不同，普通前缀缓存通常无法直接复用这段状态。Tessera v1 探索按检索内容单元复用 KV，并协调本地、远端和缺失状态；这是研究系统，论文结果绑定其 RAG/Agent trace 与模型结构，不能当作普通 prefix cache 的现成功能。[Tessera 原论文 v1](https://arxiv.org/abs/2609.32999v1)
 
 ### 3.10.3 从首个请求到缓存淘汰的状态轨迹
 
@@ -742,7 +738,7 @@ M_{\mathrm{KV,pool,allocated}}
 
 这里按物理 block 只计一次：正在被请求引用的共享 block 归入 active；不再被活动请求引用、但仍能命中的 block 归入 reusable；已映射进预分配池、尚未使用的 block 归入 free。一个已分配 block 的尾部空槽进入 tail,unused，scale、block table 和 allocator 结构进入 metadata。若 runtime 按需向 CUDA 申请内存、没有预分配空闲 block，则 free,allocated 可为零；若它预先保留整池显存，空闲 block 仍占用 GPU，不能从“当前 token 载荷”里消失。监控若把活跃 token、可重用 block、空闲 block 和池外 allocator 读数混作一个百分比，就无法决定应淘汰前缀还是减少活跃请求。
 
-跨请求 reusable cache 的容量不能用当前 active token 总数替代。前者取决于请求 trace、前缀重合、时间间隔、淘汰策略和希望保留的命中覆盖率。KVSET 论文把页级 LRU 前缀访问 trace 转为 stack distance，用 Mattson stack 算法和 Fenwick tree 一次估算多个容量点；它问的是“为让多少比例的请求保留其理论可命中前缀，需要多少存储”，而不是“此刻并发请求的 KV payload 有多少”。论文的一个内部 coding-agent trace 包含 24,000 个请求，作者报告约 1 TiB 可满足 95% request coverage、约 5 TiB 可满足 99%，而 99.9% 在已观察 trace 中没有显示收敛；这里的 coverage 指请求保留其无限 cache 下理论 hit rate 的比例，不是普通请求命中率。这组容量只说明该 trace 的尾部成本，绑定其模型、SGLang/Mooncake、H20、FP8 KV 和 LRU 设置，不能作为其他服务的容量建议；KVSET 当前也只分析 full-attention 状态和 LRU 策略。[KVSET 原论文 v1](https://arxiv.org/abs/2609.27746v1)。
+跨请求 reusable cache 的容量不能用当前 active token 总数替代。它取决于请求 trace、前缀重合、请求间隔和淘汰策略。KVSET 用已观察到的 LRU 前缀访问 trace 估算不同容量下能保留多少可复用工作集；论文给出的 TiB 级数字只对应其内部 coding-agent trace、runtime 和 cache 配置，不能拿来当其他服务的容量建议。该分析也限于论文覆盖的 full-attention 与 LRU 场景。[KVSET 原论文 v1](https://arxiv.org/abs/2609.27746v1)
 
 ### 3.11.3 H₂O 与 StreamingLLM：有限预算保留哪些 token
 
@@ -815,221 +811,60 @@ cache 排查中常见三种分母：
 
 ## 3.13 一个零依赖的 KV Cache 内存审计 demo
 
-下面的 demo 用三条不同长度请求比较 MHA、GQA 和 MQA 的理论 cache，模拟静态最大长度预留与分页 block 分配的差异，并估算 INT8 数据部分的理想空间变化。它不实现真实 attention，也不模拟 GPU allocator；输出中的 diagnostics 是对教学假设的解释，不是线上发布结论。
+下面用一小段核心代码回答容量评审里的三个问题：活跃请求的理论 cache 有多大？按 block 分配会留下多少尾槽？把 GQA 换成 MHA、MQA 或 INT8 后，账面数怎样变化？它只估算 K/V 数据载荷，不模拟 GPU、attention kernel 或真实 allocator。
 
-第一次读时可以跳过输入校验细节，先跟住四处：`requests` 里的三条长度；`kv_bytes` 如何把 token 数换成理论字节；`page_rows` 如何按 block 向上取整；`diagnostics` 如何比较两种方案是否超出示例预算。最后再看 `expect_contract_error`，它演示输入不合法时程序怎样拒绝给出容量结论。
+先跟住请求长度和每 token 成本，再看 block 向上取整。修改请求长度后，其他结果会由同一组公式重新计算。
 
-代码状态：静态审阅，未运行（2026-11-26）。
+代码状态：静态审阅，未运行（2026-12-09）。
 
 ~~~python
 import math
-from copy import deepcopy
 
-
-requests = [
-    {"id": "chat", "prompt_tokens": 680, "generated_tokens": 0, "reserved_tokens": 1024},
-    {"id": "rag_long", "prompt_tokens": 3360, "generated_tokens": 0, "reserved_tokens": 4096},
-    {"id": "agent", "prompt_tokens": 1420, "generated_tokens": 0, "reserved_tokens": 2048},
-]
-
+requests = [680, 3360, 1420]  # 每条活跃请求当前的总上下文 token
+reserved = [1024, 4096, 2048]  # 静态方案预留的 token 槽位
 layers = 32
-query_heads = 32
 head_dim = 128
-bytes_bf16 = 2
-bytes_int8 = 1
 block_size = 128
-gpu_budget_gib = 9.3
-weight_gib = 7.5
-workspace_gib = 1.0
-kv_head_options = {"MHA": 32, "GQA": 8, "MQA": 1}
+kv_heads = {"MHA": 32, "GQA": 8, "MQA": 1}
 
 
-class CacheContractError(ValueError):
-    """A cache sizing input is outside its defined domain."""
+def cache_gib(tokens, heads, bytes_per_value=2):
+    # K 和 V 各保存一份；这里只算数值载荷。
+    total_bytes = 2 * layers * tokens * heads * head_dim * bytes_per_value
+    return total_bytes / 1024**3
 
 
-def positive_int(value, name):
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise CacheContractError(f"{name} must be a positive integer")
-    return value
-
-
-def nonnegative_int(value, name):
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise CacheContractError(f"{name} must be a non-negative integer")
-    return value
-
-
-def finite_nonnegative(value, name):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise CacheContractError(f"{name} must be finite and non-negative")
-    value = float(value)
-    if not math.isfinite(value) or value < 0:
-        raise CacheContractError(f"{name} must be finite and non-negative")
-    return value
-
-
-def validate_request(request):
-    if not isinstance(request, dict):
-        raise CacheContractError("request must be a mapping")
-    if not isinstance(request.get("id"), str) or not request["id"].strip():
-        raise CacheContractError("request id must be non-empty text")
-    prompt = nonnegative_int(request.get("prompt_tokens"), "prompt_tokens")
-    generated = nonnegative_int(request.get("generated_tokens"), "generated_tokens")
-    reserved = nonnegative_int(request.get("reserved_tokens"), "reserved_tokens")
-    if prompt + generated <= 0:
-        raise CacheContractError("active token count must be positive")
-    if reserved < prompt + generated:
-        raise CacheContractError("reserved tokens cannot be below active tokens")
-    return prompt + generated
-
-
-def validate_batch(items, block_size_value):
-    positive_int(block_size_value, "block_size")
-    if not isinstance(items, list) or not items:
-        raise CacheContractError("requests must be a non-empty list")
-    for request in items:
-        validate_request(request)
-    ids = [request.get("id") for request in items]
-    if len(ids) != len(set(ids)):
-        raise CacheContractError("request ids must be unique")
-
-
-def validate_configuration():
-    for name, value in (("layers", layers), ("query_heads", query_heads), ("head_dim", head_dim), ("bytes_bf16", bytes_bf16), ("bytes_int8", bytes_int8)):
-        positive_int(value, name)
-    finite_nonnegative(gpu_budget_gib, "gpu_budget_gib")
-    finite_nonnegative(weight_gib, "weight_gib")
-    finite_nonnegative(workspace_gib, "workspace_gib")
-    if not kv_head_options:
-        raise CacheContractError("kv head options must be positive integers")
-    for value in kv_head_options.values():
-        positive_int(value, "kv heads")
-    if any(query_heads % value != 0 for value in kv_head_options.values()):
-        raise CacheContractError("each kv head count must divide query heads")
-
-
-validate_configuration()
-validate_batch(requests, block_size)
-
-
-def kv_bytes(tokens, kv_heads, dtype_bytes=bytes_bf16):
-    nonnegative_int(tokens, "cache tokens")
-    positive_int(kv_heads, "kv heads")
-    positive_int(dtype_bytes, "dtype bytes")
-    return 2 * layers * tokens * kv_heads * head_dim * dtype_bytes
-
-
-def gib(num_bytes):
-    finite_nonnegative(num_bytes, "bytes")
-    return num_bytes / 1024**3
-
-
-active_tokens = sum(
-    request["prompt_tokens"] + request["generated_tokens"]
-    for request in requests
+active_tokens = sum(requests)
+paged_slots = sum(
+    math.ceil(length / block_size) * block_size for length in requests
 )
-reserved_tokens = sum(request["reserved_tokens"] for request in requests)
-
-memory = {
-    name: round(gib(kv_bytes(active_tokens, kv_heads)), 3)
-    for name, kv_heads in kv_head_options.items()
-}
-reserved_memory_gqa = round(
-    gib(kv_bytes(reserved_tokens, kv_head_options["GQA"])), 3
-)
-active_memory_gqa = memory["GQA"]
-
-page_rows = []
-for request in requests:
-    active = request["prompt_tokens"] + request["generated_tokens"]
-    blocks = math.ceil(active / block_size)
-    allocated = blocks * block_size
-    page_rows.append(
-        {
-            "id": request["id"],
-            "active": active,
-            "blocks": blocks,
-            "waste": allocated - active,
-        }
-    )
-
-paged_tokens = sum(row["blocks"] * block_size for row in page_rows)
-paged_memory_gqa = round(
-    gib(kv_bytes(paged_tokens, kv_head_options["GQA"])), 3
-)
-last_block_waste_tokens = sum(row["waste"] for row in page_rows)
-reserved_waste_tokens = reserved_tokens - active_tokens
-fixed_memory_gib = weight_gib + workspace_gib
-diagnostics = {
-    "gqa_reduces_mha": memory["GQA"] < memory["MHA"],
-    "mqa_reduces_gqa": memory["MQA"] < memory["GQA"],
-    "paged_rounding_overhead_positive": paged_memory_gqa > active_memory_gqa,
-    "paged_plan_fits_budget": fixed_memory_gib + paged_memory_gqa <= gpu_budget_gib,
-    "static_reserve_exceeds_budget": fixed_memory_gib + reserved_memory_gqa > gpu_budget_gib,
-}
+reserved_slots = sum(reserved)
 
 print("active_tokens={}".format(active_tokens))
-print("kv_memory_gib={}".format(memory))
-print("gqa_vs_mha_ratio={:.2f}".format(memory["GQA"] / memory["MHA"]))
-print("mqa_vs_mha_ratio={:.3f}".format(memory["MQA"] / memory["MHA"]))
-print("page_rows={}".format(page_rows))
-print("paged_tokens={}".format(paged_tokens))
-print("last_block_waste_tokens={}".format(last_block_waste_tokens))
-print("reserved_waste_tokens={}".format(reserved_waste_tokens))
-print("reserved_memory_gqa_gib={}".format(reserved_memory_gqa))
-print("paged_memory_gqa_gib={}".format(paged_memory_gqa))
-print("int8_gqa_gib={}".format(round(gib(kv_bytes(active_tokens, kv_head_options["GQA"], dtype_bytes=bytes_int8)), 3)))
-print("fixed_memory_gib={}".format(fixed_memory_gib))
-print("diagnostics={}".format(diagnostics))
-
-
-def expect_contract_error(label, edit, block_size_value=block_size):
-    broken = deepcopy(requests)
-    edit(broken)
-    try:
-        validate_batch(broken, block_size_value)
-    except CacheContractError as error:
-        print(f"{label}: {error}")
-    else:
-        raise AssertionError(f"{label} should have failed")
-
-
-expect_contract_error("zero block size", lambda items: None, block_size_value=0)
-expect_contract_error("reservation below active", lambda items: items[0].update(reserved_tokens=1))
-expect_contract_error("boolean token count", lambda items: items[0].update(prompt_tokens=True))
-expect_contract_error("non-mapping request", lambda items: items.__setitem__(0, "invalid request"))
-expect_contract_error("duplicate request id", lambda items: items[1].update(id=items[0]["id"]))
-expect_contract_error("empty batch", lambda items: items.clear())
+print("paged_slots={}".format(paged_slots))
+print("paged_tail_waste={}".format(paged_slots - active_tokens))
+for name, heads in kv_heads.items():
+    print("{}_active_gib={:.3f}".format(name, cache_gib(active_tokens, heads)))
+print("GQA_paged_gib={:.3f}".format(cache_gib(paged_slots, kv_heads["GQA"])))
+print("GQA_reserved_gib={:.3f}".format(cache_gib(reserved_slots, kv_heads["GQA"])))
+print("GQA_INT8_active_gib={:.3f}".format(cache_gib(active_tokens, kv_heads["GQA"], 1)))
 ~~~
 
-代码没有运行。以下数值按参数、公式和控制流静态推导，作为预期输出：
+按公式静态核算，预期输出为：
 
 ~~~text
 active_tokens=5460
-kv_memory_gib={'MHA': 2.666, 'GQA': 0.667, 'MQA': 0.083}
-gqa_vs_mha_ratio=0.25
-mqa_vs_mha_ratio=0.031
-page_rows=[{'id': 'chat', 'active': 680, 'blocks': 6, 'waste': 88}, {'id': 'rag_long', 'active': 3360, 'blocks': 27, 'waste': 96}, {'id': 'agent', 'active': 1420, 'blocks': 12, 'waste': 116}]
-paged_tokens=5760
-last_block_waste_tokens=300
-reserved_waste_tokens=1708
-reserved_memory_gqa_gib=0.875
-paged_memory_gqa_gib=0.703
-int8_gqa_gib=0.333
-fixed_memory_gib=8.5
-diagnostics={'gqa_reduces_mha': True, 'mqa_reduces_gqa': True, 'paged_rounding_overhead_positive': True, 'paged_plan_fits_budget': True, 'static_reserve_exceeds_budget': True}
-zero block size: block_size must be a positive integer
-reservation below active: reserved tokens cannot be below active tokens
-boolean token count: prompt_tokens must be a non-negative integer
-non-mapping request: request must be a mapping
-duplicate request id: request ids must be unique
-empty batch: requests must be a non-empty list
+paged_slots=5760
+paged_tail_waste=300
+MHA_active_gib=2.666
+GQA_active_gib=0.667
+MQA_active_gib=0.083
+GQA_paged_gib=0.703
+GQA_reserved_gib=0.875
+GQA_INT8_active_gib=0.333
 ~~~
 
-这里有三个值得注意的细节：分页仍然产生 300 个 token 槽位的尾部浪费，但比静态最大长度预留少；GQA 把理论 cache 从 MHA 的 2.666 GiB 降到 0.667 GiB；按未舍入载荷直接以 1 byte/value 计算，INT8 结果为 0.333 GiB。若先把 BF16 结果 0.667 舍入到三位再除以 2，就会错误地得到 0.334。示例里分页方案落在教学预算内，而静态预留超出预算；但其 `fixed_memory_gib` 只含权重和一个假设 workspace，未模拟 activation、通信、运行时元数据、分配池和 headroom。真实 allocator 还需要加 table、对齐、scale、通信和 headroom，所以不能把 `paged_plan_fits_budget=True` 直接当成真实 GPU 一定不 OOM。
-
-这些布尔量回答的是“按脚本中的简化账本，哪条方案超过给定预算”，不是 runtime 的内存查询结果；若把 activation、通信或 pool headroom 加入账本，判断可能变化。列出的异常输入输出也是静态推演的预期文本，没有执行来确认 Python 解释器结果。读者可沿公式手算三条请求的 token 和 block 数，检查 `diagnostics` 各布尔条件，再把真实 workload 的长度分布替换进模型；不要把演示输出复制成硬件容量结论。
+可以先把 `requests` 改成线上一段 trace 的长度，再按模型配置修改层数、K/V heads、head dimension 和 cache 位宽。输出仍只是理论 payload；真实池还要包括 scale、对齐、未使用的 block 槽、激活、workspace、通信和安全余量。代码没有运行，输出由公式静态推算；不要把它当作目标 GPU 的显存读数或容量验收。
 
 ## 3.14 常见误解与边界
 
@@ -1134,6 +969,7 @@ prefix_token_hash
 17. [Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State Space Duality](https://arxiv.org/abs/2405.21060)：Mamba-2 及 SSM/attention 关系的研究资料，用于理解非 full-KV 状态的边界。
 18. [Hugging Face Chat Templates v5.17.0](https://huggingface.co/docs/transformers/v5.17.0/en/chat_templating)：核对模板和特殊 token 对最终前缀 token 序列的影响。
 19. [vLLM Current Engine Arguments: `prefix_match_unit`](https://docs.vllm.ai/en/latest/configuration/engine_args/)：访问日期 2026-11-25；当前文档说明在 cache group 允许时，前缀匹配边界可以细于物理 KV block；匹配粒度不等于状态存储粒度，也不代表每种模型布局都支持相同边界。
+20. [Tessera: Demand-Driven KV Cache Management for Retrieval-Augmented LLM Serving](https://arxiv.org/abs/2609.32999)：研究在不同 prompt 位置复现的检索单元如何越过普通 prefix cache 的连续前缀命中边界；论文中的质量、延迟和吞吐结果绑定其模型、检索 trace、缓存管理与集群设置。
 
 对于新发布模型，资料可信度应按顺序判断：官方技术报告或模型卡是否明确写出 attention/state layout；公开代码是否与报告一致；目标 runtime 是否真正支持该 layout；最后才是当前硬件上的 cache bytes、TPOT 和质量实测。社区帖子或模型名称中的“超长上下文”“线性 attention”不能单独证明部署内存恒定。
 

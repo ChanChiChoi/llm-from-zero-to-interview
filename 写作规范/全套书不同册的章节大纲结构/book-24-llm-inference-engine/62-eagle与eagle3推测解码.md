@@ -16,7 +16,7 @@
 
 ### 62.2 EAGLE 路线关注的对象
 
-[EAGLE 论文](https://arxiv.org/abs/2306.08007)讨论利用 target 的 feature 信息生成 draft，并关注 feature uncertainty 与候选质量。相较独立 draft model，这类方法改变了候选的来源和需要绑定的内部接口：base model hidden、位置、候选头 artifact 与 runtime 必须对应。
+[EAGLE 论文](https://arxiv.org/abs/2401.15077)讨论利用 target 的 feature 信息生成 draft，并关注 feature uncertainty 与候选质量。相较独立 draft model，这类方法改变了候选的来源和需要绑定的内部接口：base model hidden、位置、候选头 artifact 与 runtime 必须对应。
 
 ### 62.3 EAGLE 与 EAGLE-3 的比较方法
 

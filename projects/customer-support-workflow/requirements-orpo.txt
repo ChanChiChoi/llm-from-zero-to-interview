@@ -1,0 +1,7 @@
+# Install PyTorch separately using the CUDA wheel selected for the target machine.
+# ORPOTrainer lives in TRL's experimental namespace; keep this environment pinned separately.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+trl==1.19.0
+datasets==4.7.0

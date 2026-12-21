@@ -1,0 +1,61 @@
+{
+  "artifact_version": "synthetic-support-knowledge-0.1",
+  "status": "challenge_only_draft",
+  "source_type": "synthetic_manual",
+  "synthetic": true,
+  "authority_scope": "fictional challenge track only; not an ABCD rule, enterprise policy, or production fact",
+  "knowledge_id": "synthetic-parcel-delay-escalation",
+  "description": "A deliberately fictional, versioned shipment-delay rule used to test effective-time selection, threshold boundaries, and missing-data handling.",
+  "versions": [
+    {
+      "version": "1.0",
+      "valid_from": "2026-01-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "applies_to": "synthetic parcel tracking records in this challenge only",
+      "rule": {
+        "elapsed_since_last_update_hours": {
+          "operator": "<",
+          "threshold": 48,
+          "candidate_handling": "continue_monitoring"
+        },
+        "elapsed_since_last_update_hours_at_or_above": {
+          "operator": ">=",
+          "threshold": 48,
+          "candidate_handling": "request_logistics_review"
+        }
+      },
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review"
+    },
+    {
+      "version": "1.1",
+      "valid_from": "2026-12-01T00:00:00Z",
+      "valid_until": null,
+      "applies_to": "synthetic parcel tracking records in this challenge only",
+      "rule": {
+        "elapsed_since_last_update_hours": {
+          "operator": "<",
+          "threshold": 24,
+          "candidate_handling": "continue_monitoring"
+        },
+        "elapsed_since_last_update_hours_at_or_above": {
+          "operator": ">=",
+          "threshold": 24,
+          "candidate_handling": "request_logistics_review"
+        }
+      },
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review"
+    }
+  ],
+  "unknown_handling": {
+    "missing_or_invalid_as_of_or_last_update": "mark_elapsed_time_unknown; request authoritative timestamp or human review",
+    "source_status": "synthetic_policy_assumption",
+    "review_status": "pending_review"
+  },
+  "notes": [
+    "The 48-hour and 24-hour thresholds are invented exercise values, not industry standards.",
+    "The candidate handling labels are review prompts, not approved business actions.",
+    "All timestamps must be timezone-aware UTC values for this draft."
+  ]
+}

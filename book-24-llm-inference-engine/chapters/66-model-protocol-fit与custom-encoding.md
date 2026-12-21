@@ -2,88 +2,153 @@
 
 ## 66.0 本章范围与证据
 
-Model protocol fit 关注模型 artifact、输入编码、运行时状态和外部 API 是否共同保留预期语义。本章讨论 tokenizer/chat template、custom encoding、stream protocol、tool call、usage、cache schema 和发布回滚，不把“HTTP 200”当成兼容证明。
+一个新模型在服务端启动成功，curl 也收到 HTTP 200，这能证明它接对了吗？不能。服务可能把用户消息套成了错误模板、漏掉生成起始标记、把工具调用当普通文本，或者在流式响应里漏发 usage。
 
-[Transformers chat template 文档](https://huggingface.co/docs/transformers/main/chat_templating)、[tokenizer 文档](https://huggingface.co/docs/transformers/main_classes/tokenizer)和 [vLLM OpenAI-compatible server 文档](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/)分别说明当前 API/实现实例；每个模型与 server release 仍需单独核对。
+Model protocol fit 可以先理解为“整条请求链路是否说同一种协议语言”：模型、tokenizer/processor、runtime 和 API 都要对输入、状态和输出有一致解释。本章按真实请求经过的顺序检查这些边界，不把“兼容”当成只看一个开关的结论。来源与版本边界见[研究记录](../../research/book24-model-protocol-fit-evidence-2026-12-09.md)。
 
 ## 66.1 Model protocol fit 的问题
 
-模型服务可能加载权重并返回文本，却在 role marker、停止 token、工具调用、reasoning event、usage 或多模态输入上偏离预期。Model protocol fit 是逐层验证这些契约，而不是一个官方通用兼容等级。
+想象客户端发送了一条 user message，服务返回了一段流畅文本，但回答把用户消息继续补完了，没有真正开始 assistant response。HTTP 层没有报错，模型也正常生成；问题出在输入模板与模型训练时看到的格式不一致。
 
-将模型标为 native、adapted 或 unsupported 是本书的工程分类：native 表示使用 runtime 原生路径；adapted 表示存在显式转换并通过相应回归；unsupported 表示拒绝或路由到其他后端。分类要写明版本与支持范围。
+Model protocol fit 就是按层找这类问题：消息如何变成模型输入、运行时如何管理状态、生成结果如何变成 API 事件、工具动作如何由宿主执行。它是工程上的检查方法，不是一个官方通用兼容等级。
 
 ## 66.2 五类契约对象
 
-| 对象 | 需要核对 | 失败例子 |
-| --- | --- | --- |
-| Artifact | 权重/config/tokenizer revision/量化 | 权重可读但 tokenizer 不匹配 |
-| Encoding | chat template/special tokens/media markers | role 或 stop token 错位 |
-| Runtime state | position/mask/KV/cache schema | 长上下文或 cache 恢复错误 |
-| Protocol | response fields/stream/usage/tool id/errors | 客户端丢事件或重复动作 |
-| Harness/policy | capability/权限/幂等/回放 | 不支持能力被静默转成文本 |
+可以把一次请求拆成五个需要逐项核对的契约：
 
-一层通过不能推出后续层通过。权重加载只覆盖 artifact 的一部分检查。
+| 契约层 | 要核对什么 | 一个常见故障 |
+| --- | --- | --- |
+| Artifact | 权重、配置、tokenizer/processor 是否来自兼容版本 | 权重能读，但 tokenizer 版本不匹配 |
+| Encoding | role、special token、媒体内容和生成起点怎样编码 | assistant 起始标记或 stop token 错位 |
+| Runtime state | position、mask、KV/cache、grammar state 如何保存 | cache 恢复后从错误位置继续生成 |
+| API protocol | 请求字段、响应字段、SSE 顺序、usage 和错误语义 | 客户端收不到结束事件或 usage |
+| Host policy | tool 权限、幂等、回放和回滚规则 | 模型提议未经授权就触发外部动作 |
+
+一层通过不代表下一层也通过。模型文件能加载，只覆盖了 artifact 检查的一部分。
 
 ## 66.3 Tokenizer 与 chat template 是逐 token 契约
 
-相同的消息对象经过不同模板，可能生成不同 role token、assistant prefix、tool marker、BOS/EOS 和 stop 条件。tokenizer revision、normalization 和 special token 也会改变 token id 与输入长度。Transformers 文档说明模板与 tokenizer 的当前接口；具体模型模板要固定到对应 revision。
+客户端通常传的是结构化消息；模型实际读取的是按模型约定拼成的 token 序列。role 标记、消息结束符、assistant 起始位置和 stop token 都会影响模型接下来做什么。
 
-Golden case 应保存输入 messages、渲染文本、token ids、特殊 token、生成起点、stop ids 和输出 event。比较解码字符串不足以发现内部序列错位。
+用 Transformers 时，可以让 tokenizer 按 checkpoint 模板把消息直接转成输入 token：
+
+~~~python
+messages = [{"role": "user", "content": "你好，请介绍一下服务的健康检查。"}]
+model_input = tokenizer.apply_chat_template(
+    messages,
+    tokenize=True,
+    add_generation_prompt=True,
+    return_tensors="pt",
+)
+~~~
+
+`add_generation_prompt=True` 会在模板支持时补上“接下来由 assistant 说话”的起始部分。更稳妥的做法是让模板直接 tokenize；若先渲染成字符串再单独 tokenize，要确认不会重复添加模板已经放进去的 BOS/EOS 等 special token。[Transformers chat template 使用说明](https://huggingface.co/docs/transformers/en/chat_templating)。
+
+做回归时保存三样东西：原始 messages、模板渲染结果、最终 token ids。只比较解码后的文字，发现不了 token 边界和生成起点已经变化。
 
 ## 66.4 Custom encoding 的影响
 
-Custom encoding 可能加入自定义 token、媒体占位、reasoning channel、工具边界或压缩表示，因此可能改变词表映射、position、mask、长度统计、grammar、cache key 和 decode round-trip。
+有些模型不直接使用通用 chat template，而是要求调用专用编码器和解析器。DeepSeek-V4-Flash-DSpark 的模型卡说明该发布不附 Jinja 格式的 chat template，而是提供 `encoding` 目录中的 Python 编码和解析示例。这说明有些模型的输入和输出边界是发布 artifact 的一部分，不是服务层可随便替换的格式。[模型卡中的编码说明](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-DSpark)。
 
-在支持域内，编码与解码至少要满足所声明的 round-trip 行为；未知 special token 或不支持的输入应返回明确错误或显式降级。表面上还能输出自然语言，不能证明训练和服务序列一致。
+把 custom encoding 看成一条明确的转换链：
+
+~~~text
+API messages
+  -> 模型专用 encoder
+  -> token ids / media markers
+  -> model generation
+  -> 模型专用 parser
+  -> API content / reasoning / tool event
+~~~
+
+编码器可能改变 special token、媒体占位、reasoning channel、工具边界和长度统计。检查时覆盖 encode/decode round-trip、未知 token、stop 条件、grammar、cache key 和错误输入；不支持的输入应明确报错或走已声明的降级路径，不能静默地变成普通文本。
 
 ## 66.5 多模态与上下文计量
 
-文本 token 数不足以描述所有多模态输入成本。图像、音频或视频可能经过 processor 转成 patch、chunk 或隐藏表示；具体长度、resize 和占用受模型与 processor 版本影响。
+文字消息的字符数或文本 token 数，不一定等于模型实际处理的全部输入。多模态消息中的 `content` 可能是文本、图片、音频或视频片段的列表；processor 负责媒体预处理、模板和 tokenization。图片分辨率、视频抽帧或音频切分都可能改变实际序列和计算量。[Transformers 多模态模板说明](https://huggingface.co/docs/transformers/main/chat_templating_multimodal)。
 
-上下文预算应区分模型 native limit、服务 endpoint limit、客户端/harness 窗口、输入预留和最大输出。不能把一个客户端示例配置当作模型固有上限，也不能忽略多模态 processor 产生的额外序列。
+上线前要用实际 processor 检查一次请求：媒体读取是否成功、尺寸/帧数是否符合模型支持范围、最终 input 长度和显存估算是否包含媒体路径。不要只按“用户发了 200 个文本 token”来判断多模态请求是否能装进上下文。
 
 ## 66.6 API 兼容与事件语义
 
-OpenAI-compatible server 只在其明确支持的 endpoint、字段和行为范围内兼容。核对非流式响应、SSE event 顺序、finish reason、错误码、usage、取消和 tool call id；不同 server 即使接受相同 JSON，也可能不支持相同字段或状态。
+“OpenAI-compatible”表示某服务实现了 API 的一部分约定，不自动表示所有 endpoint、字段和行为都一致。以 vLLM 当前文档为例，Chat Completions 需要 text-generation 模型具有 chat template；文档还说明 `user` 参数会被忽略，parallel tool call 的实际返回依赖模型能力。[vLLM OpenAI-compatible server 支持范围](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/)。
 
-兼容矩阵要分别标记原生支持、adapter 转换、降级和不支持。转换规则、丢失的信息以及对客户端的可见变化必须明确。
+| 请求场景 | 需要核对的外部行为 |
+| --- | --- |
+| 非流式文本 | content、finish reason、错误响应、usage |
+| SSE 流式 | event 顺序、chunk 内容、结束事件、usage 所在位置 |
+| Tool call | call id、参数格式、是否允许并行调用 |
+| 取消与超时 | 客户端断开后服务是否停止计算并回收状态 |
+| 多模态字段 | endpoint 是否支持、字段格式是否与 processor 一致 |
+
+为兼容范围做一张表：原生支持、经 adapter 转换、降级、不支持。adapter 要记录字段转换和信息损失，并用客户端实际消费事件的方式回归。
 
 ## 66.7 工具调用需要独立状态
 
-模型生成的 tool call 是一个结构化提议，不是执行授权。解析器应验证字段和 call id；宿主 policy 再检查权限、资源和幂等键；executor 执行后记录回执，最后把结果按模板回灌。
+模型发出 tool call，表示“我建议调用这个工具”，不是“宿主已授权执行”。把流程拆开：
 
-协议回归需要覆盖部分输出、工具拒绝、超时、重复响应与客户端断开。不能把权限拒绝和 schema 格式错误混成同一个“模型失败”。
+~~~text
+模型生成 tool call
+  -> parser 校验 call id / tool name / arguments
+  -> host policy 检查权限、参数范围和幂等键
+  -> executor 执行并记录回执
+  -> 将 tool result 按模型模板回灌
+~~~
+
+回放要覆盖 JSON 不完整、参数越权、工具超时、重复 call id、客户端取消和重复响应。权限拒绝、格式错误和执行失败要返回不同错误状态；不能把 parser 识别到 tool name 当成执行授权。
 
 ## 66.8 Cache 与跨版本状态
 
-KV/prefix cache、latent state 和候选模块状态应绑定相容的模型 revision、tokenizer/template、position、dtype、adapter、grammar 与租户边界。相同文本前缀不保证不同模型版本产生相同 hidden 或 cache layout。
+prefix cache、KV cache、latent state 和候选模块状态，只有在相关输入与内部表示兼容时才能复用。缓存键和恢复记录要绑定模型 revision、tokenizer/template、position、dtype、adapter、grammar 及租户隔离信息。
 
-版本不兼容时可以排空、重算或禁用共享。cache miss 是性能损失；错误复用则可能导致错误输出或隔离问题。
+同一段可见文本换了模型版本，可能映射到不同 token id、position 或 cache layout。宁可失去一次 cache hit 并重算，也不要把不兼容状态继续交给新版本解释。发布过程中无法迁移的进行中请求应排空或从最后提交状态重算。
 
 ## 66.9 Golden request 与 conformance 回放
 
-为每个模型准备普通文本、多轮、工具调用、结构化输出、流式、取消、Unicode、长上下文和多模态 placeholder 请求。记录 request hash、渲染模板、token ids、响应/event sequence、usage、finish reason、错误与最终状态。
+为模型准备一组固定请求，发布前后按同样方式重放：
 
-每次改变模型、tokenizer、template、adapter、runtime 或 cache schema，都重跑受影响的回放。Golden replay 证明给定样例的一致性，不证明模型回答质量相同或覆盖全部请求空间。
+| 请求类型 | 要发现的问题 |
+| --- | --- |
+| 普通文本、多轮对话、Unicode | role、模板、换行和归一化变化 |
+| assistant prefix / JSON 结构化输出 | 生成起点、字段边界和 stop token |
+| 工具调用 | call id、arguments、权限拒绝和回灌格式 |
+| 流式、取消、超时 | event 顺序、重复 chunk、取消后的资源回收 |
+| 图片/音频/视频 | processor 输入、媒体长度和模型限制 |
+| 长上下文与 cache 命中 | 截断、position、prefix cache 和恢复状态 |
+
+记录 request hash、模型与 runtime revision、编码后的 token ids、媒体摘要、响应/event 序列、usage、finish reason、错误和最后状态。Golden replay 证明这些样例符合预期，不代表模型回答质量在所有输入上相同。
 
 ## 66.10 Preflight、发布和灰度
 
-在昂贵模型执行前检查 model id/revision、encoding/template、参数、上下文预算、能力矩阵和 cache schema。失败时返回可定位的错误，不静默丢字段或把特殊 token 变成普通文本。
+在启动大模型计算前，先做便宜的 preflight：model id/revision 是否匹配、encoder/template 是否存在、请求字段是否被支持、参数和上下文预算是否合法、cache schema 是否兼容。发现不支持就返回可定位的错误，或按公开规则路由/降级；不要静默删字段或把特殊 token 当普通文字处理。
 
-发布顺序可先做离线回放，再做单请求/结构化回归、shadow、低比例 canary 和逐步放量。Shadow 不执行工具副作用，也不把比较结果发给用户。协议错误应先于性能评测处理。
+发布可以按下面的次序推进：离线 golden replay、单请求和结构化回归、shadow、低比例 canary、逐步扩大。Shadow 用来比较输出和事件，但不发给真实用户，也不执行工具副作用。协议错误先修好，再判断性能。
 
 ## 66.11 回滚与版本状态
 
-回滚同时恢复匹配的权重、tokenizer、template、encoding、adapter、runtime、cache schema 和路由配置。无法安全迁移的进行中请求应在旧版本完成或从已提交状态重算；不能只切换模型 URL 后继续解释旧 cache。
+回滚不是只把 model URL 切回旧值。要恢复一组匹配的权重、tokenizer/processor、template 或 custom encoding、adapter、runtime、cache schema 和路由配置。
 
-记录每次发布的变更对象、回放结果和回退原因。能力降级要在 API 响应或运维 trace 中可见。
+| 请求状态 | 回滚处理 |
+| --- | --- |
+| 尚未开始生成 | 路由到旧版本重新处理 |
+| 已生成但未提交的临时候选 | 丢弃临时状态，再走兼容路径 |
+| 已提交部分输出 | 在旧版本排空，或从可安全恢复的 committed prefix 重算 |
+| 工具正在执行 | 查询幂等回执，确认真实外部状态后再恢复对话 |
+
+版本切换记录要包含旧/新配置、回放结果、受影响请求和回滚原因。能力降级也要能在响应或运维 trace 中看见。
 
 ## 66.12 面试回答与练习
 
-回答“为什么模型能加载却不能正确服务”时，按 artifact、tokenizer/template、runtime state、protocol event、tool/policy 和 harness 逐层排查。
+回答“为什么模型权重能加载，却不能正确服务”时，可以这样组织：
 
-练习：为一个新增模型建立 native/adapted/unsupported 矩阵；设计能检测 template 漂移的 token-level golden case；说明 tool call 被 policy 拒绝后哪些状态保留、哪些副作用不得发生。
+> 我会按输入、运行时和输出逐层查。先固定模型与 tokenizer/processor revision，再核对 chat template、special token 和 assistant 生成起点；然后检查 position、KV/cache 和 grammar state；最后看 endpoint 字段、SSE event、usage、finish reason 和 tool call 是否符合客户端契约。新增模型要跑 token-level golden request、结构化输出、工具权限、取消和多模态回放；发布时先 shadow/canary，回滚时一起恢复编码、runtime 与 cache schema。
+
+练习：
+
+1. 为一个新模型写一条 user message，保存模板渲染结果和 token ids，说明 generation prompt 加在哪里。
+2. 设计一个工具参数不完整且客户端中途取消的回放，标出 parser、policy、executor 和 cache 的预期状态。
+3. 选一个 OpenAI-compatible endpoint，逐字段写出原生支持、adapter 转换、降级和不支持的项目。
 
 ## 66.13 本章小结
 
-Model protocol fit 需要证明服务输入、运行状态和输出事件符合声明的协议范围。Custom encoding、cache schema、tool call 和多模态 processor 都会跨越模型与运行时边界；兼容状态必须版本化、可回放并可回滚。
+正确服务一个模型，需要让消息编码、模型输入、运行时状态、API 事件和宿主策略共同保持预期语义。chat template/custom encoding、多模态 processor、cache 和 tool call 都跨越组件边界。用版本化的 golden request 验证行为，用 preflight 和灰度拦截问题，并在回滚时恢复整套兼容状态。

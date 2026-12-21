@@ -74,3 +74,14 @@
 | 固定 revision 的 `utils/process.py` 与 `utils/arguments.py` | 版本化官方源码 | 样本何时生成、上下文截断位置、多值动作展开、oracle-intent 开关与 KB 掩码路径 | 本地复现实验、所有版本行为或线上系统表现 |
 | 固定 revision 的 `utils/load.py`、`main.py` 与 `utils/evaluate.py` | 版本化官方源码 | tokenizer 占位 token、不可映射值标签的 ignore-index 行为、dev checkpoint 选择与指标分母 | 本书项目上的效果、未经实际运行的 token 对齐结果 |
 | ASAPP, “Task-oriented dialogue systems could be better” | 发布方技术博客 | ASAPP 对 AST/CDS 的任务定义、其语料设计说明 | 独立审稿验证、该项目的效果或生产代表性 |
+
+## 2026-12-08 复核：固定 revision 的许可文本与可追溯数据清单
+
+- **检索问题：** 固定 ABCD revision 的 README 和 LICENSE 分别对项目文件、数据资产和场景字段说了什么；本项目怎样把原始快照与派生材料分开追溯？
+- **检索日期/词：** 2026-12-08；查询 `ASAPP ABCD pinned README data license`、直接打开固定 revision 的 `README.md` 和 `LICENSE`；并检索 DVC 官方 `.dvc` 文件说明、Harvard Kempner Institute 可复现计算手册的数据管理章节。
+- 固定版 README 写明仓库同时放代码与数据，主 JSON 含 `train/dev/test`、`scenario`、`original`、`delexed`；还分别说明 `guidelines.json`、`kb.json`、`ontology.json` 和 `utterances.json` 的用途。README 把场景里的个人信息描述为 fictional customer data，但没有出现独立的 data license 章节。[固定版 README](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)
+- 固定版 LICENSE 文本为 MIT，定义对象为 “Software” 并提及 software 与 associated documentation files；它没有逐项点名 `abcd_v1.1.json.gz`、`guidelines.json`、`kb.json`、`ontology.json`、`utterances.json` 或原始指引。[固定版 LICENSE](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/LICENSE)
+- **证据边界：** README 无独立数据许可说明、LICENSE 未列数据清单，只能证明我们在该 revision 看到了上述文本。不能据此作出“数据必然不受 MIT 覆盖”或“数据肯定可自由再发布”的法律判断。本项目采用保守工程安排：记录核验边界、个人本地使用、原始数据和派生含对话材料不提交/分发；更广泛复用须向发布方核实资产适用条款。
+- DVC 官方文档说明 `.dvc` 指针可在 Git 中记录 tracked artifact 的路径、哈希/大小；导入外部仓库时可记录来源 repo 和 `rev_lock`。这支持用轻量清单关联固定 commit 与文件字节，而不是将大型原始数据放进 Git。[DVC `.dvc` 文件](https://doc.dvc.org/user-guide/project-structure/dvc-files)
+- Harvard Kempner Institute 手册建议把 raw data 保持不可变，与 derived data 分开，记录数据来源、版本、许可和处理步骤，并以 checksum 核验数据完整性。[可复现研究手册：数据版本与管理](https://handbook.eng.kempnerinstitute.harvard.edu/s2_swe_for_research/reproducible_research.html)
+- **项目落地：** 主文件的 SHA-256 与字节数由本地数据审计报告保存；guidelines、KB、ontology 的固定文件哈希见已有 audit 报告。新增 `projects/customer-support-workflow/manifests/abcd-v1.1.json` 汇总主数据与辅助源资产、split 计数、test 已使用状态、文件许可边界和合成挑战数据的独立 lineage。它是本项目清单格式，不是 DVC pointer，也不自动校验本地文件；生成样本的 runtime manifest 和审计报告继续记录每次输入 hash。

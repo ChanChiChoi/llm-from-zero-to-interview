@@ -1,0 +1,10 @@
+# Install PyTorch separately for the target container's CUDA version.
+# TRL's trainer-side weight-transfer client also requires the vLLM Python package.
+# The vLLM server runs as a separate process and should use a separate GPU.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+trl[vllm,kernels]==1.20.0
+vllm==0.35.0
+aiohttp==3.13.3
+datasets==4.7.0

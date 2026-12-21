@@ -1,971 +1,316 @@
 # 第 27 章 SGLang Runtime 总览
 
-上一章讲了 SGLang 解决什么问题：它不是只把一次 `generate()` 跑快，而是让复杂 LLM programs 的表达和执行更高效。
+上一章说明了 SGLang 要解决的工程问题。本章沿着一个真实请求往下走：应用把一段对话交给 SGLang 后，系统怎样整理请求、安排 GPU 计算、复用 KV cache，最后把生成结果交回应用。
 
-从本章开始，我们进入 SGLang runtime 的内部结构。
-
-如果只从外部使用 SGLang，你看到的可能是：
-
-```bash
-python -m sglang.launch_server --model-path <MODEL>
-```
-
-或者：
-
-```python
-import sglang as sgl
-
-llm = sgl.Engine(model_path="<MODEL>")
-outputs = llm.generate(prompts, sampling_params)
-```
-
-但从内部看，SGLang runtime 要完成一整条复杂链路：接收请求、解析参数、tokenize、匹配 prefix cache、分配 KV cache、调度 prefill/decode、执行模型、采样、结构化约束、streaming、释放或保留 cache。
-
-一句话概括：
-
-> SGLang Runtime 是把 OpenAI-compatible API、native `/generate`、offline engine 和 SGLang frontend 程序统一执行到高性能模型引擎上的系统层；它的核心模块包括入口服务、请求状态、scheduler、RadixAttention、memory pool、model runner、sampler、grammar backend 和 streaming 输出。
+先记住这条路径：**入口接收请求 → 整理对话和参数 → 排队与调度 → 执行模型 → 选择下一个 token → 返回结果并记录运行状态。** 这些步骤有时会交错运行；下文讲的是排查问题时有用的逻辑分层，不承诺每个版本都采用相同的进程数量或代码组织。
 
 ## 27.0 本讲范围与资料
 
-本章参考七类公开资料：
+本章讲 SGLang Runtime 的职责边界和请求路径，重点是读者遇到“首 token 慢、并发上来后排队、输出格式不合要求”时，知道该沿着哪些环节排查。不会逐行解释源码，也不把某一版内部类名当成永久接口。
 
-1. SGLang 论文《SGLang: Efficient Execution of Structured Language Model Programs》对 frontend language、runtime、RadixAttention、KV cache reuse 和 compressed finite state machines for structured output decoding 的系统分层。
-2. SGLang 官方文档首页对 SGLang 作为高性能 serving framework、RadixAttention、prefix caching、multi-GPU parallelism、OpenAI API 兼容和生产级 serving 的定位说明。
-3. SGLang Server Arguments 文档对 `launch_server`、model / tokenizer、HTTP server、TP / DP、`mem-fraction-static`、chunked prefill、chat template、attention backend 和 metrics / logging 等启动配置的说明。
-4. SGLang Sampling Parameters 文档对 `/generate` endpoint、`text`、`input_ids`、`sampling_params`、`stream`、`max_new_tokens`、temperature、top-p、top-k、stop、penalty、JSON schema、regex、EBNF 和 structural tag 的说明。
-5. SGLang Offline Engine API 文档对不经过 HTTP server 的 batch inference、sync / async、streaming / non-streaming 和 custom server 用法的说明。
-6. SGLang Structured Outputs 文档对 JSON schema、regex、EBNF、structural tag、XGrammar / Outlines / llguidance grammar backend 和 OpenAI-compatible / native / offline engine 三类使用方式的说明。
-7. SGLang Attention Backend 文档对 attention backend 选择、prefill / decode forward、page size、KV cache dtype、CUDA graph 和平台差异的公开口径。
+资料按用途使用：SGLang 官方文档用于核对 API、离线引擎、结构化输出、attention backend 和监控能力；SGLang 论文用于理解最初的系统设计动机；当前 GitHub 源码只用于观察一种当前实现。官方在线文档和主分支会变化，涉及命令参数、指标名和进程布局时都要按部署版本复核。
 
-参考资料：
+- [SGLang 官方文档](https://docs.sglang.io/)
+- [OpenAI 兼容 API](https://docs.sglang.io/docs/basic_usage/openai_api.md)、[native API](https://docs.sglang.io/docs/basic_usage/native_api.md)、[Offline Engine API](https://docs.sglang.io/docs/basic_usage/offline_engine_api.md)
+- [结构化输出](https://docs.sglang.io/docs/advanced_features/structured_outputs.md)、[Attention Backend](https://docs.sglang.io/docs/advanced_features/attention_backend.md)
+- [生产指标](https://docs.sglang.io/docs/references/production_metrics.md)、[可观测性](https://docs.sglang.io/docs/advanced_features/observability.md)
+- [SGLang 论文](https://arxiv.org/abs/2312.07104)
+- [本章研究证据与版本边界](../../research/book24-sglang-runtime-overview-evidence-2026-12-09.md)
 
-8. SGLang 论文：<https://arxiv.org/abs/2312.07104>
-9. SGLang 官方文档首页：<https://docs.sglang.io/index.md>
-10. SGLang Server Arguments：<https://docs.sglang.io/docs/advanced_features/server_arguments.md>
-11. SGLang Sampling Parameters：<https://docs.sglang.io/docs/basic_usage/sampling_params.md>
-12. SGLang Offline Engine API：<https://docs.sglang.io/docs/basic_usage/offline_engine_api.md>
-13. SGLang Structured Outputs：<https://docs.sglang.io/docs/advanced_features/structured_outputs.md>
-14. SGLang Attention Backend：<https://docs.sglang.io/docs/advanced_features/attention_backend.md>
+本文核对在线文档的日期为 2026-12-09。它们是滚动更新的文档，不代表所有旧版 SGLang 都具有相同参数或行为。
 
 ## 27.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能够：
 
-1. SGLang Runtime 在整个 SGLang 系统中的位置。
-2. OpenAI-compatible API、native API、offline engine 和 frontend language 的关系。
-3. 一个请求在 SGLang Runtime 内部会经过哪些模块。
-4. Scheduler 为什么要同时理解 prefill、decode、cache 和 grammar。
-5. RadixAttention、memory pool、model runner、sampler 分别负责什么。
-6. Structured output 在 runtime 中插入在哪里。
-7. 面试中如何画出 SGLang Runtime 总体架构图。
+1. 说明 Runtime 在应用、API 服务和 GPU 模型执行之间负责什么。
+2. 分清 OpenAI 兼容 API、native API、offline engine 和 frontend language 四种入口。
+3. 按顺序讲清一条请求怎样变成 token、进入调度、执行生成，再返回客户端。
+4. 用自己的话说清 scheduler、KV memory pool、RadixAttention、model runner、attention backend 和 sampler 的分工。
+5. 遇到延迟或排队问题时，先找证据，再判断可能出问题的环节。
 
 ## 27.2 先给一张总览图
 
-SGLang Runtime 可以先按下面这张图理解：
+把一次请求当成餐厅的一张订单：前台确认订单格式，后厨安排工作台，厨师按步骤制作，出餐口把结果交给顾客。这个比喻只帮助理解职责，不表示 Runtime 内部真按单线程顺序处理。
 
 ```text
-Client / Application
-  |
-  |-- OpenAI-compatible API
-  |-- Native /generate API
-  |-- Offline Engine API
-  |-- SGLang frontend program
-  v
-API Server / Engine Frontend
-  |
-  |-- request parsing
-  |-- chat template / tokenize
-  |-- sampling params
-  |-- structured output constraints
-  v
-Runtime Scheduler
-  |
-  |-- waiting queue
-  |-- running batch
-  |-- prefill/decode scheduling
-  |-- cache-aware scheduling
-  v
-Memory and Cache Layer
-  |
-  |-- KV cache memory pool
-  |-- request-to-token mapping
-  |-- RadixAttention prefix tree
-  |-- eviction / reuse
-  v
-Model Execution Layer
-  |
-  |-- model runner
-  |-- attention backend
-  |-- tensor parallel / data parallel
-  |-- CUDA graph / kernels
-  v
-Sampling and Output Layer
-  |
-  |-- logits processing
-  |-- temperature / top-p / top-k
-  |-- grammar mask / constrained decoding
-  |-- detokenization
-  |-- streaming response
+应用 / 客户端
+    ↓  OpenAI 兼容 API、native API、Python 调用
+接收请求、检查参数、准备对话输入
+    ↓
+Scheduler 安排等待和运行中的请求
+    ↓
+KV cache / Radix cache 管理已处理上下文
+    ↓
+Model runner 调用模型与 attention backend
+    ↓
+Sampler 选择 token，结构化约束可在此限制输出
+    ↓
+Tokenizer / streaming / API 把结果交回应用
 ```
 
-这张图有两个重点。
-
-第一，SGLang Runtime 不只是 HTTP server。HTTP server 只是入口，真正复杂的是后面的调度、cache、模型执行和采样。
-
-第二，SGLang Runtime 也不只是 RadixAttention。RadixAttention 是非常关键的 cache reuse 机制，但它必须和 scheduler、memory pool、model runner、sampler 配合，才能真正提升端到端吞吐和延迟。
+**监控和日志贯穿各环节。** 当用户报告“回答慢”，不能只盯着 GPU 利用率：请求可能还没离开等待队列，也可能已经生成了很多 token，或被客户端网络缓冲。
 
 ## 27.3 Runtime 在 SGLang 系统中的位置
 
-SGLang 可以分成两层来看：
+一个上线的 LLM 应用通常有三层：业务应用决定问什么、怎样检索和校验；Runtime 接收并执行生成请求；模型和 GPU 提供实际计算。SGLang Runtime 位于业务代码与模型执行之间，负责把多个调用变成可管理的推理工作。
 
-```text
-Frontend language / API layer
-  -> 负责表达任务
+例如，合同助手先从文档库取出相关段落，再请模型抽取续约日期。检索和权限检查属于业务应用；接收 prompt、调度推理、维护生成中的 KV 状态属于 Runtime；模型权重上的矩阵计算由 GPU 执行。把这几层混在一起，会导致排错方向错误：检索结果错了，不是调 sampler 能修复的。
 
-Backend runtime / SRT
-  -> 负责高效执行任务
-```
-
-前端层关注：
-
-1. 用户如何写 prompt。
-2. 如何表达多次 `gen`。
-3. 如何表达 `fork`、`choices`、并行和控制流。
-4. 如何表达 JSON、regex、EBNF、tool call 等结构化约束。
-5. 如何接入 OpenAI-compatible client。
-
-后端 runtime 关注：
-
-1. 怎么把请求合并成 batch。
-2. 怎么减少重复 prefill。
-3. 怎么管理 KV cache 显存。
-4. 怎么调度 prefill 和 decode。
-5. 怎么调用模型 forward。
-6. 怎么采样下一个 token。
-7. 怎么保证 structured output 约束。
-8. 怎么把 token 流式返回给用户。
-
-因此，SGLang 的关键设计不是“前端语法好用”或“后端 serving 快”二选一，而是前后端协同。
-
-如果前端能表达复杂程序，但后端看不到共享前缀和并行关系，性能很难好。
-
-如果后端很快，但前端只能提交一堆互相独立的字符串请求，runtime 也很难知道这些请求之间有哪些可以复用。
+SGLang 还提供编程接口，方便开发者编排多步生成。这个接口属于应用编排能力；Runtime 则负责让生成请求进入后端并执行。两者可以配合，但不是同一层。
 
 ## 27.4 SRT 是什么
 
-SGLang Runtime 常被简称为 SRT，可以理解为 SGLang 的 serving runtime。
+SRT 是 **SGLang Runtime** 的简称。日常讨论里，人们有时用 SRT 指服务运行时整体，有时指某个具体运行模式或代码模块。交流时要问清楚上下文。
 
-它承担的职责包括：
+工程上可以先把它理解为“接收生成任务，并把任务安排到模型执行过程中的服务运行时”。HTTP 服务只是可能的入口之一。离线调用、不同 API 入口和不同前端模式也可能进入相近的后端推理能力。
 
-1. 启动模型服务。
-2. 加载模型权重和 tokenizer。
-3. 暴露 OpenAI-compatible API 和 native API。
-4. 支持 offline engine 直接调用。
-5. 接收文本、token ids、多模态输入等请求。
-6. 维护请求状态。
-7. 做 continuous batching。
-8. 管理 KV cache 和 prefix cache。
-9. 执行模型 forward。
-10. 采样 token。
-11. 支持 structured output。
-12. 支持 streaming。
-13. 输出指标和日志。
-
-注意这里的 runtime 和“Python 解释器运行一段 SGLang frontend 函数”不是同一个层级。
-
-Frontend language 可以生成很多后端请求，SRT 负责把这些请求高效跑在 GPU 上。
+有些版本或启动模式会把 HTTP、tokenizer、scheduler 等职责拆成多个组件或进程；另一些实现会调整边界。**不要只凭一个进程图来判断 SRT 的职责，也不要假定部署永远是固定的几个进程。**
 
 ## 27.5 四种入口：OpenAI API、native API、offline engine、frontend language
 
-SGLang Runtime 常见有四类入口。
+它们都能和 SGLang 生态中的生成能力打交道，但解决的问题不同。
 
-第一类是 OpenAI-compatible API。
+| 入口 | 调用者通常是谁 | 适合场景 | 实际要确认什么 |
+|---|---|---|---|
+| OpenAI 兼容 API | 已有 OpenAI SDK 或 HTTP 客户端的应用 | 希望复用现有客户端接入服务 | 兼容哪些接口、模板怎样应用、流式响应格式是什么 |
+| native API | 需要 SGLang 特定控制能力的客户端 | 直接调用 `/generate`、查询模型或服务状态、传入 token ID 等 | 当前版本支持的字段、参数校验和错误返回 |
+| Offline Engine | Python 程序或批处理任务 | 不需要先启动 HTTP 服务，直接在程序中提交推理任务 | 显存生命周期、并发方式、同步/异步及流式调用方式 |
+| frontend language | 需要编排多步、分支或并行生成的程序 | 把生成调用写进 Python 工作流 | 使用的后端在哪里；编排语法本身不等于模型服务 |
 
-这类入口适合把 SGLang 当成替代 OpenAI API 的本地服务：
+OpenAI 兼容 API 让接入方更容易复用已有调用方式，但“兼容”不等于所有 API 和边缘行为完全一致。native API 更接近 Runtime 自己提供的控制入口；官方文档把 `/generate` 描述为较底层的生成接口。Offline Engine 直接从 Python 调用引擎，适合离线批处理或自定义服务。Frontend language 提供程序表达方式，可以连接本地服务或其他后端；它不意味着任意 Python 程序都会自动获得 SGLang 的缓存和调度能力。
 
-```text
-client.chat.completions.create(...)
-  -> /v1/chat/completions
-  -> SGLang server
-```
-
-它的优点是生态兼容好，应用层迁移成本低。
-
-第二类是 native `/generate` API。
-
-它更接近 runtime 的底层能力，常见请求形态是：
-
-```json
-{
-  "text": "The capital of France is",
-  "sampling_params": {
-    "temperature": 0,
-    "max_new_tokens": 32
-  },
-  "stream": true
-}
-```
-
-native API 可以直接传 `text`、`input_ids`、`sampling_params`、`stream`、structured output 参数等。
-
-第三类是 offline engine。
-
-它不需要 HTTP server，直接在 Python 进程中调用：
-
-```python
-llm = sgl.Engine(model_path="qwen/qwen2.5-0.5b-instruct")
-outputs = llm.generate(prompts, sampling_params)
-```
-
-offline engine 适合：
-
-1. 离线批处理。
-2. 数据生成。
-3. evaluation。
-4. 自定义 server。
-5. 不想引入 HTTP 开销的场景。
-
-第四类是 SGLang frontend language。
-
-它面向复杂 LLM programs，比如 `gen`、`fork`、`choices`、多轮状态和工具交互。前端程序会把多步生成任务提交给 runtime 执行，runtime 负责复用 cache 和调度。
-
-这四类入口看起来不同，但最后都会落到 runtime 的核心执行链路。
+选入口时先看现有系统：如果已有 HTTP 服务和 OpenAI SDK，优先评估兼容 API；如果需要批量跑数据且不需要 HTTP，评估 Offline Engine；如果一个任务要生成多个候选、做分支再汇总，评估 frontend 的编排能力。最后再用你部署的具体版本验证接口字段和行为。
 
 ## 27.6 请求进入 runtime 后发生什么
 
-一个文本生成请求进入 SGLang Runtime 后，大致会经历这些步骤：
+先看逻辑步骤。实际实现可能把其中几步并行化，也可能由不同进程负责。
 
-```text
-1. API 接收请求
-2. 解析 prompt、messages、sampling 参数
-3. 应用 chat template
-4. tokenize 或接收 input_ids
-5. 构造 request state
-6. 进入 waiting queue
-7. scheduler 选择请求
-8. RadixAttention 查找可复用 prefix
-9. memory pool 分配 KV cache 空间
-10. model runner 执行 prefill
-11. sampler 采样第一个 token
-12. 请求进入 decode 阶段
-13. scheduler 每轮组织 running batch
-14. model runner 执行 decode forward
-15. sampler 采样下一个 token
-16. detokenizer / streamer 返回增量文本
-17. 命中 stop 条件后结束
-18. 释放或保留 KV cache
-```
+1. **接收和校验。** 检查请求格式、模型、输入长度、采样参数及服务状态。明显无效的参数可能在进入 GPU 调度前就返回错误。
+2. **准备输入。** 对话接口通常要应用 chat template，再由 tokenizer 转成 token ID。较底层的调用也可能直接提供文本或 token ID。
+3. **登记请求状态。** Runtime 记录请求标识、输入、输出限制、停止条件、是否流式等信息。
+4. **排队和安排计算。** Scheduler 决定哪些请求进入下一轮计算，考虑运行中请求、待处理 prompt、可用的 KV 容量和服务限制。
+5. **执行生成。** Model runner 调用模型；请求先处理输入 prompt，再逐步生成后续 token。Cache 命中时，匹配的历史前缀可能不必重新做完整 prefill。
+6. **返回和收尾。** Tokenizer 把 token 转成文本或增量文本，API 返回流式片段或最终结果；请求结束后，运行状态和缓存按当前策略处理。
 
-这条链路和 vLLM-like runtime 很像，但 SGLang 有几个额外重点：
-
-1. 更强调跨请求、跨 generation 调用的 prefix cache reuse。
-2. 更强调复杂程序产生的并行和分支。
-3. 更强调 structured output 是 runtime decoding 的一部分。
-4. 更强调 native API、offline engine、frontend language 共享同一套执行后端。
+这条路径可以作为排查地图。例如，“服务收到请求但迟迟没有首 token”，就沿接收、排队、prefill 和首 token 返回的路径查，而不是一上来就换 attention kernel。
 
 ## 27.7 Request state：请求不是一段字符串
 
-在 runtime 内部，请求不是简单的字符串，而是一份动态状态。
+一个正在运行的请求需要保留很多信息。除了输入文本，还包括 token ID、采样设置、已生成的 token、停止条件、流式状态、错误状态，以及当前生成所需的 KV cache 位置等。
 
-它至少包含：
+可以把请求状态想成一个配送单：它会记录要送什么、送到哪一步、剩下哪些操作。生成一旦拆成多轮执行，Scheduler 每轮都要能找到它，并判断是继续生成、暂时等待、已完成还是失败。
 
-1. request id。
-2. 原始文本或 messages。
-3. token ids。
-4. prompt 长度。
-5. 已生成 token 列表。
-6. sampling parameters。
-7. stop 条件。
-8. 是否 stream。
-9. structured output 约束。
-10. 当前阶段：waiting、prefill、decode、finished。
-11. 已分配的 KV cache 位置。
-12. prefix cache 命中信息。
-13. 输出缓冲区。
-14. 错误或取消状态。
+两个工程后果很直接：
 
-为什么要维护这么多状态？
-
-因为 decode 是逐 token 进行的。一个请求不会一次 forward 完就结束，而是在很多 scheduler iteration 中不断被调度、生成、暂停、继续和最终释放。
-
-可以把请求理解成一个小型状态机：
-
-```text
-WAITING
-  -> PREFILLING
-  -> DECODING
-  -> FINISHED
-
-也可能：
-
-WAITING
-  -> PREFILLING
-  -> PREEMPTED / WAITING
-  -> DECODING
-  -> CANCELLED
-```
-
-SGLang 的复杂之处在于：这个状态机还要和 prefix cache、grammar state、frontend program state 结合。
+- 请求数不是唯一的容量指标。输入很长、输出上限很大或对话历史很长的请求，可能比短请求占用更多运行资源。
+- 取消、超时和客户端断连需要传回 Runtime。若请求虽然对用户已经无效、却仍在后端继续计算，资源就被浪费了；具体取消传播行为要按使用的 API 和版本验证。
 
 ## 27.8 Tokenization 和 chat template
 
-OpenAI-compatible API 通常接收的是 `messages`：
+模型不能直接读取“用户消息”这种抽象对象。Chat template 会把 system、user、assistant 等角色整理成模型训练时认识的输入格式，tokenizer 再把文本切成 token ID。
 
-```json
-[
-  {"role": "system", "content": "You are helpful."},
-  {"role": "user", "content": "Explain KV cache."}
-]
-```
+这一步会影响正确性和缓存命中。例如，两个请求看起来有同样的系统提示，但一个模板多了特殊 token、换行或不同的工具描述，最终 token 前缀就可能不同。Radix cache 比较的是模型输入中的 token 前缀，不是人眼觉得“意思相同”的文字。
 
-但模型真正执行的是 token ids。
-
-中间通常要经过：
-
-```text
-messages
-  -> chat template
-  -> prompt text
-  -> tokenizer
-  -> input_ids
-```
-
-这个阶段看似普通，但对 cache reuse 很重要。
-
-如果同一个对话历史，因为 chat template、空格、特殊 token、system prompt 拼接方式不同，生成出的 token 序列不同，那么 prefix cache 就无法命中。
-
-所以线上使用 SGLang 或任何 prefix-cache runtime 时，要注意：
-
-1. 同一模型使用稳定的 chat template。
-2. system prompt 不要频繁注入随机字段。
-3. RAG prompt 的固定部分尽量固定。
-4. few-shot examples 的顺序和格式保持一致。
-5. 如果直接传 `input_ids`，要确保上层 tokenizer 和 runtime tokenizer 语义一致。
-
-Prefix cache 的单位不是字符串相似，而是 token prefix 完全匹配。
+接入时要做三项检查：模型与 tokenizer 是否匹配；chat template 是否符合模型预期；业务侧和服务侧是否重复套用了模板。重复套用可能让模型看到多余的角色标记，造成回答格式异常或缓存命中下降。
 
 ## 27.9 Sampling params：生成行为如何进入 runtime
 
-SGLang 的 sampling 参数会影响每一步 decode 的 token 选择。
+Sampling parameters 是一次请求的生成设置，例如最大输出 token 数、temperature、top-p、top-k、stop 条件，以及需要时的结构化输出约束。它们告诉 Runtime“怎样选择和何时停止”，并不等于“给 Scheduler 下达了某种固定排队策略”。
 
-常见参数包括：
+参数会间接影响服务负载。输出上限很大，意味着请求可能运行更久；随机采样会影响生成内容；stop 条件可能让输出提前结束。它们都不能单独保证质量、延迟或吞吐。参数名称、默认值、合法组合也可能随 API 和版本变化。
 
-1. `max_new_tokens`。
-2. `temperature`。
-3. `top_p`。
-4. `top_k`。
-5. `min_p`。
-6. `stop`。
-7. `stop_token_ids`。
-8. `frequency_penalty`。
-9. `presence_penalty`。
-10. `repetition_penalty`。
-11. `json_schema`。
-12. `regex`。
-13. `ebnf`。
-14. `structural_tag`。
-
-这些参数不是只在最后处理文本时用，而是会影响 runtime 内部执行。
-
-例如：
-
-1. `max_new_tokens` 决定请求最多占用多少 decode 轮次和 KV cache。
-2. `temperature/top_p/top_k` 决定 sampler 如何从 logits 采样。
-3. `stop` 和 `stop_token_ids` 决定何时终止请求。
-4. `json_schema/regex/ebnf` 会引入 grammar state 和 logits mask。
-5. `stream` 决定每轮生成后是否要把增量输出推给客户端。
-
-所以 scheduler 做决策时，不能只看 prompt 长度，也要考虑输出长度预算、结构化约束和请求是否接近完成。
+实战中先区分两类问题：请求被拒绝，检查接口是否支持该字段、类型和取值；请求成功但输出行为不对，检查模板、采样设置、停止条件和模型本身。不要把所有异常都归结成 scheduler。
 
 ## 27.10 Scheduler 的核心职责
 
-Scheduler 是 runtime 的中枢。
+Scheduler 是 Runtime 中安排推理工作的关键组件。它持续回答几个实际问题：哪些请求还在等？哪些正在生成？下一轮要让哪些请求参与计算？输入 prompt 和已开始生成的请求怎样共同使用有限的计算和 KV 容量？
 
-它要回答的问题是：
+在线服务的请求长度不同、到达时间不同。Scheduler 需要在利用 GPU、控制排队和保护单个请求进展之间做取舍。具体策略、队列上限和批处理细节是版本与配置的一部分，不应只凭一个概念名称推断。
 
-```text
-下一次模型 forward，应该跑哪些请求、跑哪些 token、用多少 cache、是否允许新请求进入？
-```
-
-在 SGLang Runtime 中，scheduler 通常要处理：
-
-1. 等待队列中的新请求。
-2. 已经完成 prefill、正在 decode 的请求。
-3. 长 prompt prefill 对 decode 的影响。
-4. KV cache 剩余空间。
-5. prefix cache 命中和复用。
-6. batch token budget。
-7. batch sequence budget。
-8. structured output 的额外开销。
-9. streaming 的输出节奏。
-10. 请求取消和异常。
-
-可以把 scheduler 想成一个资源分配器：
-
-```text
-GPU 计算预算
-KV cache 显存预算
-每轮 batch 大小预算
-请求延迟预算
-cache reuse 机会
-```
-
-它要在这些预算之间做折中。
+新人可以用这句判断职责：**Scheduler 负责“轮到谁、这轮做什么”，Model runner 负责“把这轮计算真正交给模型”。** Scheduler 排队很长时，优化 kernel 未必能降低用户看到的等待时间。
 
 ## 27.11 Prefill 调度
 
-Prefill 调度处理新请求的输入 prompt。
+Prefill 是模型读取输入 prompt、建立后续生成所需状态的阶段。输入越长，通常要处理的 token 越多；系统还可能从 cache 中复用相同前缀的一部分工作。
 
-如果没有 prefix cache，prompt 有多少 token，prefill 就要计算多少 token。
+假设客服助手每次都收到同一份较长的系统规则，后面的问题各不相同。若相同前缀以完全相同的 token 序列进入服务，prefix cache 有机会复用这部分已计算状态；如果模板或前缀内容变化，命中就会下降。
 
-如果命中 RadixAttention，则只需要计算未命中的 suffix。
-
-例如：
-
-```text
-cached prefix:  [A B C D]
-new prompt:     [A B C D E F]
-
-需要 prefill:           [E F]
-```
-
-这对 TTFT 非常关键。
-
-一个长 prompt 如果能命中大段前缀，首 token 延迟会明显下降，GPU 计算也减少。
-
-Prefill 调度要注意几个问题：
-
-1. 长 prompt 不能无限占用一次 iteration。
-2. cache 命中请求和 cache 未命中请求的成本不同。
-3. 多个新请求可以组成 batched prefill。
-4. 长 prefill 可能影响正在 decode 的请求 TPOT。
-5. chunked prefill 或类似机制可以缓解长 prompt 阻塞。
-
-SGLang 的 cache-aware scheduling 会尽量利用 RadixAttention 带来的命中机会，但仍然要受显存和 token budget 限制。
+Prefill 的实战关注点包括：prompt 是否比预期长、并发长输入是否挤压其他请求、缓存命中是否符合预期、分块处理配置是否适合当前模型和硬件。Chunked prefill 可以改变长输入进入计算的方式，帮助控制资源竞争或显存压力，但也有调度取舍；具体参数与效果要按版本和负载实测。
 
 ## 27.12 Decode 调度
 
-Decode 调度处理已经进入生成阶段的请求。
+Decode 是模型逐步产生输出 token 的阶段。模型每生成一个新 token，后续步骤都要基于已保留的上下文继续运行。在线服务会把多个请求交替安排，所以一个请求不必独占 GPU 直到完整回答结束。
 
-每轮 decode 通常每个请求只新增一个 token：
+这解释了为什么短回答和长回答对服务的影响不同：长回答通常需要更多 decode 轮次，也会让请求状态维持更久。服务端既要尽量提高设备利用率，也要避免短请求被大量长请求拖得无法及时得到服务。
 
-```text
-running requests: R1, R2, R3, R4
-this step input:  last token of each request
-output:           next token for each request
-```
-
-Decode 阶段的挑战是动态性很强：
-
-1. 有的请求很快遇到 stop。
-2. 有的请求要生成很长。
-3. 有的请求需要 grammar mask。
-4. 有的请求客户端断开。
-5. 有的新请求正在等待 prefill。
-6. 每个请求的上下文长度不断增长。
-
-Continuous batching 的核心就是：每一轮都重新组织 batch，让完成的请求退出，让新的请求进入，尽量保持 GPU 忙碌。
-
-SGLang Runtime 也需要类似的 iteration-level scheduling，只是它还要额外考虑 prefix cache、structured output、frontend program 产生的多分支请求。
+排查慢输出时，先看用户在等什么：首 token 一直没到，重点查队列和 prefill；首 token 很快、后续 token 很慢，重点查 decode 吞吐、并发竞争、输出长度和设备运行状态。不要用一个平均耗时掩盖这两种不同现象。
 
 ## 27.13 Memory pool：KV cache 从哪里来
 
-LLM serving 中，KV cache 是最重要的动态显存资源。
+模型生成时要保留已经处理过的上下文状态，避免每生成一个 token 都从头重算。KV cache 保存这些中间状态，是运行中的请求能够继续 decode 的重要资源。SGLang 的 memory pool 管理这些缓存所需的显存空间。
 
-SGLang Runtime 需要为请求分配 KV cache 空间，用来保存每层 attention 的 key/value。
+工程上，显存不是“只要模型权重能放下就够了”。权重、运行中请求的 KV 状态、临时计算空间和其他组件都会占用显存。并发、输入长度和输出长度变化时，可容纳的请求数也会变化。
 
-从概念上看，memory pool 要做这些事：
-
-1. 初始化时预留一批 KV cache 显存。
-2. 为新 token 分配 cache slot。
-3. 建立 request token 到 cache slot 的映射。
-4. 在 decode 时追加新 token 的 KV。
-5. 请求结束后释放不需要保留的 cache。
-6. 对可复用 prefix，保留 cache 并挂到 prefix tree。
-7. 显存不足时触发 eviction 或调度限制。
-
-普通请求结束后，KV cache 可以释放。
-
-但 SGLang 的 RadixAttention 会尽量保留有价值的 prefix cache。这意味着“请求结束”不等于“所有 KV 立刻释放”。
-
-这也是 SGLang 和简单 KV cache 管理不同的地方：
-
-```text
-普通 serving：
-请求结束 -> KV cache 释放
-
-SGLang with RadixAttention：
-请求结束 -> 有价值的 prefix 可能保留 -> 后续请求复用 -> 显存不足时再淘汰
-```
-
-因此 memory pool 必须和 RadixAttention 的 eviction 策略协同。
+当服务报显存不足或排队增加时，检查实际运行请求、上下文长度、模型与并行配置、显存分配策略和 cache 使用情况。不要只看启动时权重是否成功加载，也不要把某个固定的显存比例当成所有设备的最佳值。
 
 ## 27.14 RadixAttention 在 runtime 中的位置
 
-RadixAttention 不是 attention kernel 本身，而是一套自动 KV cache reuse 机制。
+RadixAttention 是 SGLang 用于组织和复用 KV 前缀缓存的一项重要设计。可以把它理解成一张按 token 前缀组织的缓存索引：新请求进来时，Runtime 找出与已有前缀相同的部分，复用可复用的 KV 状态，再为新内容继续计算。
 
-它在 runtime 中大致位于：
+比如很多合同抽取请求共用相同的任务说明和输出字段要求，只在合同正文上不同。任务说明若形成相同 token 前缀，缓存可能减少重复 prefill。缓存命中取决于模型、token 序列和缓存仍在可用状态等条件；语义相近但 token 不同，并不等于命中。
 
-```text
-tokenized prompt
-  -> prefix tree lookup
-  -> find longest cached prefix
-  -> reuse matched KV cache
-  -> prefill only unmatched suffix
-  -> insert new prompt/output into tree
-  -> evict when memory pressure exists
-```
-
-RadixAttention 管理的是：
-
-```text
-token prefix -> KV cache tensors / cache slots
-```
-
-为什么用 radix tree？
-
-因为复杂 LLM programs 的共享关系经常是树状的：
-
-```text
-system prompt
-  -> few-shot examples
-      -> question 1
-      -> question 2
-      -> question 3
-
-chat history
-  -> branch answer A
-  -> branch answer B
-  -> branch answer C
-
-tree-of-thought root
-  -> thought path 1
-  -> thought path 2
-      -> subpath 2.1
-      -> subpath 2.2
-```
-
-如果只做简单 exact prompt cache，很难覆盖这些部分共享。
-
-Radix tree 可以高效做 longest prefix match，并在新请求插入时拆分节点，让多个请求共享公共前缀。
+名字里有 Attention，容易让人误以为它就是执行 attention 矩阵计算的 GPU kernel。两者要分开：Radix cache 关注前缀查找和 KV 状态复用；attention backend 关注模型计算时采用哪类 attention 实现。缓存也不是无限且永久保留，容量压力下需要回收，命中率必须结合显存与负载观察。
 
 ## 27.15 Model runner 负责什么
 
-Model runner 是真正执行模型 forward 的模块。
+Model runner 接收 Runtime 已经安排好的计算工作，准备模型所需的数据并执行 forward。它与模型实现、设备和并行配置协作，最终在 GPU 上完成一次或一批模型计算。
 
-它负责把 scheduler 选出的 batch 转成模型可执行的张量，然后调用 attention、MLP、norm、logits head 等计算。
+用餐厅比喻，Scheduler 像排单，Model runner 像按排好的单子安排厨师开工。若数据搬运、并行通信或模型执行出问题，Scheduler 本身不一定是根因。定位时要把“请求没排上”和“已经排上但模型计算慢”分开。
 
-概念上包括：
-
-1. 准备 input ids 或 input embeddings。
-2. 准备 position ids。
-3. 准备 attention metadata。
-4. 准备 KV cache 读写位置。
-5. 调用 transformer forward。
-6. 取出最后位置 logits。
-7. 处理多 GPU 通信。
-8. 返回 logits 给 sampler。
-
-Prefill 和 decode 对 model runner 的要求不同。
-
-Prefill 输入是多个 prompt token，计算更大：
-
-```text
-[prompt token 1, prompt token 2, ..., prompt token N]
-```
-
-Decode 输入通常是每个请求一个新 token：
-
-```text
-[last_token_of_R1, last_token_of_R2, ..., last_token_of_Rk]
-```
-
-所以 model runner 需要支持两类 metadata：
-
-1. prefill metadata。
-2. decode metadata。
-
-并且它要和 attention backend 约定好 KV cache 的布局和索引方式。
+代码中的类名、进程归属和调用接口可能改变；稳定的理解是它承担从调度结果到模型执行之间的职责。
 
 ## 27.16 Attention backend 和 kernel
 
-Runtime 的性能很大程度取决于 attention backend。
+Attention backend 决定模型计算中的 attention 部分由哪种实现执行。不同实现对 GPU 架构、模型形状、输入长度、KV cache 格式和并行方式可能有不同要求。
 
-Attention backend 要解决：
+因此，“换一个 backend 就一定更快”不是可靠的工程结论。某个 backend 在一类模型和硬件上表现好，换了 GPU、精度、上下文长度或服务负载后，结果可能不同。SGLang 官方文档也列出多个 backend，并说明可用性和选择会受平台与配置限制。
 
-1. prefill attention 怎么算。
-2. decode attention 怎么读 KV cache。
-3. 不同请求长度如何组织。
-4. KV cache layout 如何寻址。
-5. 多模态 token 是否有特殊处理。
-6. 是否支持 flash attention、paged attention、flashinfer 等实现。
-7. 是否支持 CUDA graph 或其他图捕获优化。
-
-对学习者来说，不需要一开始就记住所有 backend 名称和实现细节。
-
-更重要的是理解分层：
-
-```text
-Scheduler 决定跑哪些请求
-Memory layer 决定 KV 在哪里
-Model runner 准备计算 metadata
-Attention backend 按 metadata 高效执行 attention
-```
-
-如果这几层边界混在一起，阅读源码会很痛苦。
+如果要调整 backend，先确认目标版本支持当前模型、硬件和配置，再用贴近线上请求分布的负载对比延迟、吞吐、显存和错误率。先做小流量验证，遇到数值或稳定性问题时能够回滚。
 
 ## 27.17 Sampler：logits 到 token
 
-模型 forward 输出 logits 后，还没有生成 token。
+模型 forward 产生的是对词表中候选 token 的分数。Sampler 根据请求的采样设置和当前生成状态，选出下一个 token。这个 token 随后会成为下一轮生成的上下文，直到遇到停止条件或达到输出上限。
 
-Sampler 负责把 logits 变成下一个 token。
+因此，Sampler 的工作不等于“模型写完一整段话后再挑一个答案”。它参与逐 token 的生成过程。temperature、top-p、stop 等设置会影响选择或停止行为；具体定义以正在使用的 API 文档为准。
 
-典型流程是：
-
-```text
-logits
-  -> repetition / frequency / presence penalty
-  -> grammar mask or custom logit processor
-  -> temperature scaling
-  -> top-k / top-p / min-p filtering
-  -> sample or greedy choose
-  -> next token id
-```
-
-如果 `temperature = 0`，通常接近 greedy decoding。
-
-如果设置 `top_p`、`top_k`，sampler 会限制候选 token 集合。
-
-如果设置 structured output，sampler 还必须考虑当前 grammar state 下哪些 token 合法。
-
-这说明 structured output 不是“生成完再检查”，而是会进入 token selection 本身。
+如果模型输出多了结束标记、提前停止或文本重复，先核对采样参数和模型模板，再排查是否有业务层截断。只调 scheduler 通常不能解决输出策略问题。
 
 ## 27.18 Structured output 在 runtime 里的位置
 
-SGLang 支持用 JSON schema、regex、EBNF、structural tag 等方式约束输出。
+结构化输出要求模型遵守一种格式，例如符合 JSON Schema、正则表达式或语法规则。SGLang 可以通过 grammar backend 等机制，在生成过程中限制下一步可选 token，使输出更容易符合指定语法。
 
-runtime 视角下，它大致是这样工作的：
+这能解决“字段括号不闭合、JSON 结构不符合 schema”一类问题，但**格式正确不代表事实正确**。模型仍可能把合同日期抽错，或者在允许的字段里填入没有根据的值。应用需要继续做业务校验，例如日期解析、字段取值范围检查和来源段落核对。
 
-```text
-request sampling params
-  -> parse json_schema / regex / ebnf
-  -> build grammar state
-  -> each decode step:
-       logits
-       -> compute valid token mask
-       -> mask invalid tokens
-       -> sample valid next token
-       -> update grammar state
-```
-
-这样做的好处是：
-
-1. 输出天然满足约束的概率更高。
-2. 减少生成后 JSON parse 失败。
-3. 减少后处理和重试。
-4. 工具调用格式更可控。
-5. 可以和 OpenAI-compatible API 的 `response_format` 对齐。
-
-但它也有成本：
-
-1. 每个请求可能有自己的 grammar state。
-2. 每轮 decode 需要计算合法 token mask。
-3. 复杂 schema 可能增加 CPU 或 GPU 侧开销。
-4. 约束过强可能影响模型输出质量。
-
-所以 structured output 是 correctness 和 performance 的折中，不是免费功能。
+项目还要确认当前版本支持的约束类型、grammar backend 和 API 参数。不要把结构化解码当成通用事实校验，也不要假设不同 backend 的实现和性能完全相同。
 
 ## 27.19 Streaming 输出
 
-Streaming 是 runtime 输出层的重要能力。
+Streaming 会把生成中的文本分片发回客户端。用户因此能较早看到回答开始，而不是等模型生成完全部内容后才收到一次完整响应。
 
-生成 token 后，runtime 需要把 token 转成文本增量，并通过 SSE、HTTP chunk 或其他协议返回。
+流式体验由多段链路共同决定：Runtime 何时产出 token、tokenizer 何时形成可显示文本、服务端何时发送分片、代理和网络是否及时转发、客户端是否及时刷新界面。服务端生成很快，如果中间代理缓冲了响应，用户仍可能觉得没有流式效果。
 
-需要处理的问题包括：
-
-1. token 到文本的增量 detokenization。
-2. Unicode 边界。
-3. stop string 跨 token 匹配。
-4. special token 是否跳过。
-5. 客户端断开。
-6. backpressure。
-7. finish reason。
-8. usage 统计。
-
-Streaming 和 scheduler 也有关。
-
-如果 decode step 抖动很大，用户看到的 streaming 就会一卡一卡。
-
-如果 prefill 长请求长时间占用 GPU，正在 streaming 的请求也可能出现输出间隔变长。
-
-所以优化 streaming 体验，不只是改 HTTP flush，而是要看 scheduler、decode step time 和 batch 组成。
+排查时对齐服务端首 token 时间、首个响应分片到达时间和客户端显示时间。还要覆盖客户端取消、连接中断和流式错误场景，确认请求是否能及时结束以及错误怎样传回调用方。非流式调用通常只有最终响应，对用户隐藏了中间进度。
 
 ## 27.20 Offline engine 为什么重要
 
-很多人只关注在线 server，但 SGLang 的 offline engine 也很重要。
+Offline Engine 让 Python 程序可以直接调用推理引擎，不必先把服务包装成 HTTP 接口。它适合离线数据处理、批量生成、评估流程或自定义服务内部的推理调用；官方接口支持的同步、异步、流式方式应按当前版本文档核对。
 
-Offline engine 直接调用 runtime，不经过 HTTP server：
+例如，团队每天夜间要对一批文档抽取字段，可以把数据处理程序和 Offline Engine 放在同一工作流里，减少自己维护 HTTP 客户端和服务地址的工作。但这不会自动解决显存隔离、并发控制、重试、资源清理和任务恢复问题，这些仍是工程设计的一部分。
 
-```text
-Python process
-  -> sgl.Engine
-  -> runtime scheduler
-  -> model runner
-  -> outputs
-```
-
-它适合：
-
-1. 离线数据合成。
-2. 批量评测。
-3. RL rollout。
-4. 自定义服务框架。
-5. notebook 或实验脚本。
-6. 避免 HTTP 序列化和网络开销。
-
-从架构上看，offline engine 的价值是把 runtime 能力从“必须通过 HTTP server 使用”中解耦出来。
-
-这对工程团队很重要。你可以用同一套底层 runtime 同时服务在线和离线场景，而不是维护两套推理逻辑。
+在线多团队共享模型、需要负载均衡和访问控制时，HTTP 服务往往更方便接入和运维；单机批处理或自定义集成则可以评估 Offline Engine。选择依据是系统边界和运维需要，不是“离线一定更快”。
 
 ## 27.21 SGLang Runtime 和 vLLM Runtime 的相似点
 
-SGLang Runtime 和 vLLM Runtime 有很多相似点。
+两者都要解决同一类服务问题：接收请求、处理模型输入、调度并发推理、管理 KV cache、执行模型、生成 token、返回流式或完整结果，并暴露运行指标。
 
-共同点包括：
+因此，很多工程经验可以迁移：先把首 token 与后续 token 延迟分开；按队列、prompt 长度、输出长度和显存使用定位瓶颈；用相同模型、相同请求分布和相同硬件做对照；上线前检查错误率和资源边界。
 
-1. 都面向高性能 LLM serving。
-2. 都要做 prefill 和 decode。
-3. 都要做 continuous batching。
-4. 都要管理 KV cache。
-5. 都要支持 streaming。
-6. 都要处理 sampling 参数。
-7. 都要支持 OpenAI-compatible API。
-8. 都要面对显存、吞吐、延迟和调度折中。
-
-所以不要把两者理解成完全不同的系统。
-
-它们共享同一个底层问题：
-
-```text
-如何在 GPU 上高效执行大量自回归生成请求？
-```
+相似不代表接口、默认配置或指标名称一致。迁移时要逐项核对模板、采样参数、缓存语义、并行配置、限制条件和错误行为。
 
 ## 27.22 SGLang Runtime 和 vLLM Runtime 的差异点
 
-差异主要在问题重心。
+SGLang 的系统设计突出 RadixAttention/prefix cache 复用，也提供用于表达多步生成程序的 frontend。vLLM 的设计和工具链有自己的重点。两者都持续演进，并在 API、缓存、调度和结构化输出能力上不断扩展，不能把它们描述成“一个只能处理简单请求、另一个只能处理复杂程序”。
 
-vLLM 更突出：
+选型时用你的工作负载做对照：请求是否共享长前缀；是否要编排分支或多步生成；使用哪些模型和硬件；需要哪些兼容 API；团队熟悉哪套部署与监控工具；真实负载下的延迟、吞吐、成本和稳定性如何。
 
-1. PagedAttention。
-2. KV block 管理。
-3. high-throughput serving。
-4. OpenAI-compatible API。
-5. 大量独立请求的调度效率。
-
-SGLang 更突出：
-
-1. complex LLM programs。
-2. frontend language 和 runtime 协同。
-3. RadixAttention 自动 prefix reuse。
-4. multi-call、branch、parallel、agent workload。
-5. structured output 和 constrained decoding。
-6. offline engine 和 native API 对复杂任务的支持。
-
-可以这样记：
-
-```text
-vLLM: 高效执行大量生成请求
-SGLang: 高效执行复杂 LLM programs，同时也支持高性能 serving
-```
-
-这不是绝对边界。两个项目都在演进，也会互相吸收能力。面试中不要把它们说成“谁完全替代谁”，而要说清楚设计重心和适用 workload。
+可靠的比较实验要固定模型版本、输入和输出分布、并发、硬件、精度、缓存预热方式和服务配置。报告测试环境与指标定义。单次跑分或论文中的某个结果不能直接证明某个 Runtime 在你的线上流量下必然胜出。
 
 ## 27.23 一个请求的端到端例子
 
-假设用户发送一个结构化抽取请求：
+以合同助手为例：应用已经检索到一段合同正文，请 Runtime 抽取供应商、开始日期和自动续约条款，并返回结构化结果。应用共用一段较长的任务说明，客户端希望逐步收到输出。
 
-```json
-{
-  "text": "Extract the city and population from the following paragraph...",
-  "sampling_params": {
-    "temperature": 0,
-    "max_new_tokens": 128,
-    "json_schema": "{...}"
-  },
-  "stream": false
-}
-```
+| 阶段 | Runtime 或应用在做什么 | 出问题时先看什么 |
+|---|---|---|
+| 应用准备 | 拼接任务说明、合同正文和字段要求 | 检索内容是否相关；正文是否过长或被截断 |
+| API 入口 | 客户端通过兼容 API 或 native API 提交请求 | 请求字段、模型名称、鉴权、错误码 |
+| 模板与 tokenizer | 对话消息转成模型输入 token | chat template 是否重复或与模型不匹配 |
+| 排队与 prefill | Scheduler 安排请求读取 prompt；相同 token 前缀可能命中 cache | 队列深度、输入长度、cache 命中与显存压力 |
+| Decode 与约束 | Model runner 继续生成；Sampler 按设置选择 token，grammar 可限制格式 | 首 token 与后续 token 延迟、输出上限、约束是否被支持 |
+| 输出与验证 | Runtime 分片返回 JSON；应用解析、检查日期和来源 | 服务端是否发出分片；客户端是否缓冲；业务校验是否通过 |
 
-runtime 内部可以这样理解：
-
-```text
-API server
-  -> parse request
-  -> tokenize text
-  -> parse json_schema
-  -> create request state
-
-Scheduler
-  -> put request into waiting queue
-  -> check token budget and KV budget
-  -> select request for prefill
-
-RadixAttention
-  -> search token prefix
-  -> reuse matched KV if any
-  -> decide suffix to prefill
-
-Memory pool
-  -> allocate KV slots for uncached tokens
-
-Model runner
-  -> run prefill
-  -> produce logits for first output token
-
-Sampler + grammar backend
-  -> apply JSON grammar mask
-  -> choose first token
-  -> update grammar state
-
-Decode loop
-  -> scheduler selects request each iteration
-  -> model runner runs one-token decode
-  -> grammar mask filters invalid tokens
-  -> sampler chooses next token
-  -> stop when JSON complete or max_new_tokens reached
-
-Output layer
-  -> detokenize
-  -> return JSON text and usage
-
-Cache layer
-  -> keep useful prefix if policy allows
-  -> release non-reusable temporary cache
-```
-
-这个例子说明：一个看似简单的 JSON 输出请求，会经过 scheduler、cache、model runner、sampler 和 grammar backend 多个模块。
+这个例子划清了 Runtime 和业务应用的边界：Runtime 可以帮你生成符合格式的 JSON，但业务代码仍要判断合同内容是否支持该日期。也可以看到，重复任务说明可能有缓存收益，但是否命中必须从实际 token 前缀和运行指标确认。
 
 ## 27.24 SGLang Runtime 的关键指标
 
-理解 runtime 架构后，指标也更容易拆。
+先关注四类信号，不要一次塞进几十个 dashboard 面板：
 
-入口层指标：
+| 信号 | 它回答的问题 | 读数偏高或异常时的第一步 |
+|---|---|---|
+| 队列深度、等待请求数 | 请求有没有排队，入口是否过载 | 对照到达流量、并发上限、阶段队列和错误码 |
+| TTFT（首 token 延迟） | Runtime 从接到请求到首个 token 输出用了多久 | 分开看排队、输入处理、prefill；再单独核对代理和客户端展示时间 |
+| TPOT/ITL（后续 token 间隔） | 首 token 后，模型持续输出是否顺畅 | 检查 decode、输出长度、并发竞争和客户端接收 |
+| Cache 命中、token 用量、GPU/显存 | 计算与 KV 资源是否符合预期 | 检查前缀是否完全相同、请求长度、显存压力和设备状态 |
 
-1. request QPS。
-2. request parse latency。
-3. tokenize latency。
-4. HTTP queue time。
-5. error rate。
+当前官方生产指标文档列出 Prometheus 指标，例如 TTFT、端到端延迟、运行请求数、排队请求数、prompt/generation token 数和 prefix cache 命中率；文档要求启动时启用 `--enable-metrics`，然后从配置好的服务地址读取 `/metrics`。指标名、标签和定义会随版本变化，应以部署版本的输出为准。当前文档对流式 TTFT 的描述是从 API server 创建请求到首个经过 detokenization 的输出；它不等于代理、网络和浏览器都完成展示的应用端端到端时间。排查体验问题时，应把这些时间点分别记录。
 
-调度层指标：
+可以用下面的排查顺序：
 
-1. waiting queue length。
-2. running request count。
-3. scheduled prefill tokens。
-4. scheduled decode tokens。
-5. batch size。
-6. preemption 或 reject 次数。
+1. **TTFT 高，队列也高：** 先看入口流量、并发限制和调度压力。
+2. **TTFT 高，队列不高：** 检查输入长度、模板/tokenizer、prefill、cache 命中和模型计算。
+3. **首 token 正常，后续间隔变大：** 检查 decode 负载、输出长度、设备利用与资源竞争。
+4. **Runtime 指标正常，用户仍觉得卡：** 对齐网关、网络和客户端展示时间，确认代理没有缓冲流式响应。
 
-cache 层指标：
-
-1. KV cache usage。
-2. prefix cache hit rate。
-3. matched prefix length。
-4. eviction count。
-5. memory pool free slots。
-
-模型执行层指标：
-
-1. prefill latency。
-2. decode step latency。
-3. input tokens/s。
-4. output tokens/s。
-5. GPU utilization。
-6. memory bandwidth pressure。
-
-输出层指标：
-
-1. TTFT。
-2. TPOT。
-3. E2E latency。
-4. streaming interval。
-5. finish reason 分布。
-6. structured output failure 或 retry 次数。
-
-如果线上服务慢，不要只看 QPS。要按这几层拆，才能知道慢在 tokenize、queue、prefill、decode、grammar mask、streaming 还是网络。
+官方可观测性文档说明，默认不记录请求正文；若为了排障启用请求日志或 dump/replay，应控制数据权限、留存时间和访问范围，因为请求可能含有用户或业务敏感内容。不要为了“看得更多”就在生产环境长期记录全部 prompt。
 
 ## 27.25 常见误解
 
-误解一：SGLang Runtime 就是一个 OpenAI API server。
-
-不对。OpenAI-compatible API 只是入口之一，runtime 的核心是调度、cache、模型执行和采样。
-
-误解二：SGLang 的核心只有 RadixAttention。
-
-不对。RadixAttention 很重要，但没有 scheduler、memory pool、model runner 和 sampler 配合，无法单独构成 serving runtime。
-
-误解三：structured output 是后处理。
-
-不准确。在 SGLang Runtime 中，JSON schema、regex、EBNF 等约束可以进入 constrained decoding，在每一步采样前限制合法 token。
-
-误解四：prefix cache 命中看字符串相似度。
-
-不对。真正匹配的是 token prefix。字符串看起来相似，如果模板、空格或 special token 不同，也可能无法复用。
-
-误解五：offline engine 只是 demo。
-
-不对。offline engine 对批处理、评测、RL rollout 和自定义 server 很有价值。
+| 误解 | 更准确的理解 |
+|---|---|
+| Runtime 就是 HTTP Server | HTTP 是一种入口；后面还有状态、队列、调度、缓存、执行和输出职责。 |
+| 每个版本都是同一张进程图 | 进程边界会随版本和运行模式变化；应先看概念职责，再核对当前实现。 |
+| RadixAttention 就是 attention kernel | 它强调按前缀组织和复用 KV cache；attention backend 才是模型计算实现的一部分。 |
+| 命中 prefix cache 就没有计算成本 | 复用能减少部分重复 prefill，但仍要处理未命中的 token、decode 和缓存管理。 |
+| JSON Schema 能保证答案正确 | 它约束格式；事实和业务含义仍要由应用校验。 |
+| Streaming 会减少模型总计算量 | 它改变结果送达方式和用户等待体验，不等于少生成 token。 |
+| 换 backend 一定能提速 | 效果取决于模型、硬件、配置和请求分布，必须验证稳定性与性能。 |
 
 ## 27.26 面试官会怎么问
 
-问题一：请画一下 SGLang Runtime 的整体架构。
+**问题一：一条 SGLang 请求从客户端到 GPU，经过哪些关键环节？**
 
-回答要点：入口包括 OpenAI-compatible API、native `/generate`、offline engine 和 frontend language；进入 runtime 后经过 request parsing、tokenization、scheduler、RadixAttention、memory pool、model runner、sampler、grammar backend 和 streaming output。
+回答时按职责顺序讲：入口解析 → 模板与 tokenization → 请求状态和排队 → Scheduler 安排 prefill/decode → KV cache 与模型执行 → sampler/结构化约束 → streaming 或最终响应。补充说明实际实现可以并行或拆成不同进程。
 
-问题二：SGLang Runtime 和普通 HTTP 模型服务有什么区别？
+**问题二：RadixAttention 是什么？它和 attention backend 有什么区别？**
 
-回答要点：普通 HTTP 服务只负责接请求和返回结果，SGLang Runtime 是 GPU 执行引擎，需要处理 continuous batching、KV cache、prefix reuse、structured decoding、streaming 和多请求调度。
+解释它如何按 token 前缀查找并复用 KV 状态；再说明 attention backend 负责模型 forward 中的 attention 计算实现。用“重复系统提示可能复用 prefill”举例，并指出缓存受到前缀一致性和容量回收影响。
 
-问题三：RadixAttention 在 runtime 哪个阶段生效？
+**问题三：TTFT 很高，你会怎样定位？**
 
-回答要点：在请求 tokenized 后、prefill 前，runtime 用 radix tree 查找最长可复用 prefix，只对未命中 suffix 做 prefill；请求结束或生成过程中，新的 token 序列和 KV cache 会插入 prefix tree，显存不足时按策略淘汰。
+先看队列和入口错误，再比较服务端 TTFT 与应用端端到端时间；然后检查输入长度、模板、prefill、cache 命中和 GPU 状态。若首 token 正常、后续 token 慢，则把重点转到 decode 和请求长度。
 
-问题四：structured output 为什么属于 runtime？
+**问题四：结构化输出能不能保证业务结果正确？**
 
-回答要点：因为它不是生成完再 parse，而是在每一步 decode 时根据 JSON schema、regex 或 EBNF 生成合法 token mask，作用在 logits/sampling 之前。
-
-问题五：SGLang 的 offline engine 有什么意义？
-
-回答要点：它绕过 HTTP server，直接使用 runtime scheduler 和 model runner，适合离线批处理、评测、RL rollout、自定义 server 和实验脚本。
+不能。它能限制生成格式或语法；日期是否在合同中出现、字段是否符合业务规则，需要应用代码或人工校验。
 
 ## 27.27 标准回答模板
 
-如果面试官问“SGLang Runtime 是怎么工作的”，可以这样回答：
+面试中可以这样回答，再结合面试官追问补充实现细节：
 
-```text
-SGLang Runtime 可以理解为 SGLang 的高性能执行后端。它对外支持 OpenAI-compatible API、native /generate API、offline engine，也可以承接 SGLang frontend language 产生的复杂 LLM program 请求。
+> 我会把 SGLang Runtime 看成生成请求的执行和资源管理层。请求可以通过 OpenAI 兼容 API、native API 或 Offline Engine 等入口进入；系统会准备模型输入，维护请求状态，由 Scheduler 协调 prefill 和逐 token decode，并管理 KV cache。Model runner 把调度好的工作交给模型和 attention backend 执行，sampler 按请求设置选出 token，最后通过 streaming 或完整响应返回。Radix cache 可以在相同 token 前缀仍可复用时减少重复 prefill，但受缓存容量和回收影响。排查慢请求时，我会分开看队列、TTFT、后续 token 间隔、输入/输出长度、cache 命中和 GPU/显存，再判断瓶颈是在入口、排队、prefill、decode 还是客户端链路。具体进程布局、API 字段和指标定义，我会按部署版本核对。
 
-一个请求进入后，server 会先解析 messages、prompt、sampling 参数和 structured output 约束，然后应用 chat template 和 tokenizer 得到 token ids，并构造 request state。请求进入 scheduler 后，scheduler 会根据 waiting queue、running batch、prefill/decode token budget 和 KV cache 空间决定下一轮执行哪些请求。
-
-在 prefill 前，RadixAttention 会用 radix tree 查找最长 token prefix，复用已有 KV cache，只计算未命中的 suffix。Memory pool 负责分配和回收 KV cache slot。Model runner 根据 scheduler 给出的 batch 和 KV metadata 执行 prefill 或 decode forward，拿到 logits 后交给 sampler。Sampler 会应用 temperature、top-p、top-k、penalty 等参数；如果有 JSON schema、regex 或 EBNF，还会通过 grammar backend 做 constrained decoding，mask 掉非法 token。
-
-生成 token 后，runtime 更新请求状态、KV cache、grammar state，并按需要 stream 给客户端。请求结束后，普通临时 cache 会释放，有复用价值的 prefix cache 可能保留在 RadixAttention 的树结构里，后续请求可以继续命中。
-```
+这段回答的重点是讲清职责和排查顺序。若面试官要求性能结论，再补充具体模型、GPU、负载、配置和对照实验，避免空口说“某框架一定更快”。
 
 ## 27.28 小练习
 
-1. 画出一个 SGLang Runtime 请求从 API server 到 streaming output 的完整链路。
-2. 解释为什么 tokenizer 和 chat template 会影响 prefix cache 命中率。
-3. 对比 prefill 调度和 decode 调度分别关注什么。
-4. 说明 RadixAttention 为什么需要和 memory pool 协同。
-5. 写一个 JSON schema constrained decoding 请求，并标出 grammar backend 在 runtime 中的位置。
-6. 解释 offline engine 和 HTTP server 入口有什么不同、底层又有什么相同。
-7. 假设 TTFT 高但 TPOT 正常，按 SGLang Runtime 模块列出排查路径。
+1. 画出你熟悉的一种 API 请求路径，在入口、排队、prefill、decode、输出五处各写一个可能的故障。
+2. 设计一张最小监控面板：至少包含队列深度、TTFT、后续 token 间隔、输入/输出 token 数、cache 命中和 GPU/显存状态。解释每项指标能帮你回答什么问题。
+3. 用一段长 system prompt 和两条内容不同的用户请求，说明什么条件下前缀可能复用，哪些变化会让 token 前缀不同。
+4. 给合同抽取 API 增加 JSON Schema 后，再列出三条应用层校验规则，证明“格式正确”和“答案可信”不是一回事。
+5. 比较在线 API 与 Offline Engine：按团队共享、鉴权、批处理、资源隔离和任务恢复列出选择理由。
 
 ## 27.29 本章总结
 
-SGLang Runtime 是 SGLang 的执行核心。它不是简单的 HTTP wrapper，也不是单独一个 RadixAttention 数据结构，而是一套完整的 LLM serving engine。
+SGLang Runtime 把应用提交的生成任务变成可调度、可执行、可观测的推理工作。理解它时，沿着请求路径看入口、输入整理、请求状态、Scheduler、KV cache、模型执行、采样和输出；排障时用队列、TTFT、后续 token 间隔、缓存和设备状态找到问题所在。
 
-它把不同入口的请求统一落到一条执行链路：解析请求、tokenize、构造 request state、进入 scheduler、查找 prefix cache、分配 KV cache、执行 prefill/decode、采样 token、应用 structured output 约束、streaming 输出、释放或保留 cache。
-
-理解这条链路后，后面的章节就更容易展开：第 28 章会专门深入 RadixAttention 与 prefix sharing，第 29 章会拆 SGLang scheduler 设计，第 30 章会深入 structured generation 与 constrained decoding。
+要带走的三个判断是：**SRT 不只是 HTTP Server；Radix cache 管理前缀 KV 复用，不等于 attention kernel；格式约束可以保证结构，不能代替业务事实校验。** 参数、指标和进程实现都要对照实际部署版本确认。

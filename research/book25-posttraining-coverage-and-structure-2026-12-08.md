@@ -26,11 +26,17 @@
 - XSafety 研究专门提出多语言安全评测，说明面向全球用户时，不应只用英文安全样本代表多语言行为。研究报告只支持其论文数据集和实验条件下的发现；本册应按资源与覆盖条件构造、复核自己的多语言测试切片。[ACL 2024 论文](https://aclanthology.org/2024.findings-acl.349/)
 - Constitutional AI 作者页展示一种由原则驱动的自我批评/修订和 AI 偏好监督流程，说明安全策略文档、合成样本和 RLAIF 之间需要可追溯关联，而不是仅靠几条固定拒答模板。
 
+### 多模态微调、知识编辑与遗忘需要独立的实践分支
+
+- 当前 TRL SFT 文档提供文本/图像对话数据的 VLM 训练入口，单图与多图示例都包含数据准备、`SFTTrainer`、PEFT 配置和结果检查；文档当前位于 `main` / source-install 路径。它支持在同一客服项目构造一条图片附件扩展支线，但不证明文本客服必须采用多模态模型或该接口适合本册实际容器。[TRL VLM SFT 指南](https://huggingface.co/docs/trl/main/training_vlm_sft)；[TRL SFT Trainer](https://huggingface.co/docs/trl/sft_trainer)
+- EasyEdit 官方仓库把知识编辑框架拆为编辑场景、方法和评估，并列出 reliability、generalization、locality、portability 等评估方向；仓库还维护 representation steering 与多种编辑算法。它可作为实践项目中 model editing/steering 候选的入口，但 README 持续变化、模型兼容面有限，需固定 commit 和选择实际支持的兼容小模型后再动手。[EasyEdit 官方仓库](https://github.com/zjunlp/EasyEdit)
+- ICLR 2025 的机器遗忘研究梳理 LLM unlearning 的目标类别与评测局限，并报告了模型效用、事实正确和遗忘目标之间的评价问题。这支持把 unlearning 作为独立方法分支，训练/评估其目标与保留能力，不能把“目标问题答不出来”单一指标写成已经可靠删除。[ICLR 2025 论文](https://proceedings.iclr.cc/paper_files/paper/2025/hash/7b7db41ea66d624587f211aa15c07e45-Abstract-Conference.html)
+
 ## 书册结构推论
 
 1. 课程主线按项目流程组织，覆盖问题合同、公开/人工/合成数据与血缘、基线、训练阶段、独立评估和交付；不是把热门算法并列成学术综述。
-2. SFT 与 LoRA 为必须实际运行的实验。主要后训练家族也应有运行/比较闭环：CPT/DAPT（与 RAG、SFT 对照）、偏好数据、Reward Model + PPO-RLHF、DPO 与至少一种其他偏好方法、RLAIF/Constitutional AI、可验证奖励 + RLVR/GRPO、拒绝采样和蒸馏。方法变体按工程价值作受控比较，不能暗示所有变体均在同一硬件/预算上完整复现。
-3. 同一个客服流程项目承载基准任务、垂域知识/人设样本、安全/对抗样本；原始 benchmark、合成训练集、挑战评估集和安全留出集要按来源与 lineage 分轨。遇到公开数据缺少目标行为时，先生成并审核样本以暴露可测缺口，再训练。
+2. 技术文档支持把 SFT、偏好、奖励模型、PPO/RL、蒸馏、环境交互等组织为不同监督来源和运行阶段。现行接口有稳定版与实验 API、硬件和教师访问差异；这些是设计可迁移小规模运行与记录版本时要处理的约束，不是本项目省略用户要求实操覆盖项的依据。用户后续明确要求前24册术语盘点中纳入范围的每项都应实际走过相应流程；该覆盖范围决定见 progress 主记录和实操台账。
+3. 同一个客服流程项目承载基准任务、垂域知识/人设样本、安全/对抗样本和独立多模态附件支线；原始 benchmark、合成训练集、挑战评估集和安全留出集要按来源与 lineage 分轨。遇到公开数据缺少目标行为时，先生成并审核样本以暴露可测缺口，再训练。
 4. 安全策略、人设和多语言风险应从项目合同及基线开始，后续由 SFT、偏好/RLAIF 等训练迭代，并在发布前后持续做红队/过度拒答/能力回归检查。
 5. 对当前 TRL API、模型/数据格式和硬件兼容性做版本冻结。为用户在容器或异机运行，需交付依赖锁、配置、代码、数据/输出路径、启动命令与明确的日志/报告产物；仅仓库静态代码不算实验结果。
 

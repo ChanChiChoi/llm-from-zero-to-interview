@@ -1,0 +1,7 @@
+# Install PyTorch separately using the CUDA wheel selected for the target machine.
+# PPO is isolated from requirements-reward.txt because the selected TRL PPO API is version-specific.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+trl==1.9.0
+datasets==4.7.0

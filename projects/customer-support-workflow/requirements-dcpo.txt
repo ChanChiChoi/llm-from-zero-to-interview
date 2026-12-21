@@ -1,0 +1,8 @@
+# Python 3.12+; install PyTorch separately with a wheel compatible with target CUDA.
+# The runner reuses the project's validated prompt/data helpers from the pinned GRPO environment.
+numpy==2.5.5
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0
+trl==1.19.0
+datasets==4.7.0

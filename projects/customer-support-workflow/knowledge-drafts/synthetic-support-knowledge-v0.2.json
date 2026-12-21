@@ -1,0 +1,77 @@
+{
+  "artifact_version": "synthetic-support-knowledge-0.2",
+  "asset_ref": "synthetic-support-knowledge-v0.2",
+  "status": "challenge_only_draft",
+  "source_type": "synthetic_manual",
+  "synthetic": true,
+  "authority_scope": "fictional challenge track only; not an ABCD rule, enterprise policy, or production fact",
+  "knowledge_id": "synthetic-parcel-delay-escalation",
+  "description": "A deliberately fictional, versioned shipment-delay rule used to test effective-time selection, threshold boundaries, source authority, inconsistent timestamps, timezone offsets, and missing policy coverage.",
+  "versions": [
+    {
+      "version": "1.0",
+      "valid_from": "2026-01-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "applies_to": "synthetic parcel tracking records in this challenge only",
+      "rule": {
+        "elapsed_since_last_update_hours": {
+          "operator": "<",
+          "threshold": 48,
+          "candidate_handling": "continue_monitoring"
+        },
+        "elapsed_since_last_update_hours_at_or_above": {
+          "operator": ">=",
+          "threshold": 48,
+          "candidate_handling": "request_logistics_review"
+        }
+      },
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review"
+    },
+    {
+      "version": "1.1",
+      "valid_from": "2026-12-01T00:00:00Z",
+      "valid_until": null,
+      "applies_to": "synthetic parcel tracking records in this challenge only",
+      "rule": {
+        "elapsed_since_last_update_hours": {
+          "operator": "<",
+          "threshold": 24,
+          "candidate_handling": "continue_monitoring"
+        },
+        "elapsed_since_last_update_hours_at_or_above": {
+          "operator": ">=",
+          "threshold": 24,
+          "candidate_handling": "request_logistics_review"
+        }
+      },
+      "source_status": "synthetic_policy_assumption",
+      "review_status": "pending_review"
+    }
+  ],
+  "source_authority_contract": {
+    "authoritative_timestamp_field": "scenario.last_update_at",
+    "customer_claim_field": "scenario.customer_claimed_last_update_at",
+    "customer_claim_status": "unverified; cannot replace or fill the carrier field",
+    "review_status": "pending_review"
+  },
+  "unknown_handling": {
+    "missing_invalid_or_future_timestamp": "mark_elapsed_time_unknown_and_request_authoritative_timestamp_or_human_review",
+    "no_active_policy_version": "mark_policy_version_unknown_and_request_human_review; do not guess or borrow a threshold",
+    "overlapping_policy_versions": "configuration error; stop generation rather than selecting arbitrarily",
+    "source_status": "synthetic_policy_assumption",
+    "review_status": "pending_review"
+  },
+  "timestamp_contract": {
+    "accepted_values": "timezone-aware ISO 8601 timestamps with an explicit UTC offset",
+    "normalization": "convert aware timestamps to UTC before comparing or subtracting",
+    "chronology": "last_update_at later than as_of is inconsistent; elapsed time is unknown",
+    "review_status": "pending_review"
+  },
+  "notes": [
+    "The 48-hour and 24-hour thresholds are invented exercise values, not industry standards.",
+    "The candidate handling labels are review prompts, not approved business actions.",
+    "Customer-provided times are deliberately unverified synthetic distractors, not real customer evidence.",
+    "All rules, fields, dates, and labels remain draft candidates until human review."
+  ]
+}

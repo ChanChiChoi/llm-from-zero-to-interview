@@ -1,0 +1,4 @@
+# Install PyTorch separately with a build that matches the target container CUDA runtime.
+transformers==5.27.0
+accelerate==1.16.0
+peft==0.22.0

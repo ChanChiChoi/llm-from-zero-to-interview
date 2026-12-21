@@ -1,684 +1,208 @@
 # 第 19 章 Continuous Batching 与 iteration-level scheduling
 
-上一章讲了 KV Cache Block Manager：请求进入系统后，KV Cache 不再是一整块连续张量，而是由 block manager 分配、追踪和释放的一组 physical blocks。
-
-有了 block manager，下一步才是调度问题：既然每个请求的 cache 可以动态增长和释放，那 serving engine 能不能不要等一个 batch 全部结束，而是在每一轮生成时动态加入新请求、移除完成请求？这就是 continuous batching，也常被称为 iteration-level scheduling。
-
-一句话概括：
-
-> Continuous batching 把调度粒度从“整批请求”下沉到“每一轮模型迭代”，让系统可以在每个 decode step 重新选择 running batch，从而提升吞吐、降低排队等待，并更充分利用 KV Cache block。
-
 ## 19.0 本讲范围与资料
 
-本章参考三类公开资料：
+本章沿着一个实际问题展开：A、B 正在生成时，A 先结束，C 又来了。推理服务能不能把 A 的位置交给 C？如果能，C 会不会立刻进入模型？这一轮又要检查哪些预算？
 
-1. Orca OSDI 2022 论文对 Transformer 生成 workload 的 multi-iteration 特征、request-level scheduling 的局限，以及 iteration-level scheduling 的定义。
-2. vLLM optimization / tuning 文档对 KV cache 不足、preemption、`max_num_seqs`、`max_num_batched_tokens`、chunked prefill、decode 优先和 TTFT / ITL 取舍的公开口径。
-3. vLLM metrics 文档对 running / waiting 请求数、KV cache usage、TTFT、inter-token latency、queue time、prefill time 和 decode time 的观测口径。
+我们讨论的是教学版的 continuous batching 和 iteration-level scheduling：请求如何进入、继续运行、结束和释放资源；prefill 与 decode 怎样竞争本轮 token 预算；KV block 不够时为什么即使算力预算有余也不能接收请求。本章不拆 vLLM 的生产调度器源码，也不展开 CUDA Graph、worker、multi-step scheduling、prefix cache 策略、抢占、换入换出、多卡流水线或服务端参数全表。
 
-本章讨论教学版 continuous batching 和 iteration-level scheduling，不展开 vLLM 真实 scheduler 源码、CUDA graph、worker / executor、multi-step scheduling、prefix cache policy、preemption / swap / recompute 实现、多卡流水、生产级优先级队列或 OpenAI-compatible server 参数全集。
-
-参考资料：
-
-4. Orca OSDI 2022：<https://www.usenix.org/conference/osdi22/presentation/yu>
-5. vLLM optimization and tuning：<https://docs.vllm.ai/en/latest/configuration/optimization.html>
-6. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics.html>
+本章使用两类资料：Orca 的 OSDI 2022 论文用于理解“每轮迭代重新调度”的问题和出发点；vLLM v0.32.0 的[调度参数文档](https://docs.vllm.ai/en/v0.32.0/cli/preload/)用于核对 token 上限、活动序列上限和分块 prefill 的配置含义。论文中的实验结果属于当时的模型、系统和硬件条件，不能直接当作今天某个服务的性能承诺。
 
 ## 19.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能拿一组正在生成的请求，说明哪些请求会继续 decode、哪些请求可以退出、等待中的请求何时有机会进入；能分清“本轮还能处理多少 token”和“KV Cache 还有多少可分配空间”；也能解释一次调度决定为什么可能改善吞吐，却让某个请求的首 token 等得更久。
 
-1. 为什么传统 static batching 不适合自回归 LLM serving。
-2. iteration-level scheduling 为什么出现，它和 request-level scheduling 的区别是什么。
-3. continuous batching 每一轮到底调度什么。
-4. prefill、decode、token budget 和 KV block budget 如何共同约束调度。
-5. 为什么 continuous batching 需要 KV Cache block manager 配合。
-6. 面试中如何用时间线解释 vLLM-like scheduler 的核心思想。
+这几件事是相连的。调度器每轮都要回答三个工程问题：本轮安排谁、每个请求做哪段工作、所需的 KV 空间是否拿得到。只说“continuous batching 能动态加请求”，还不足以说明一个服务如何运行。
 
 ## 19.2 先看传统 batch 的问题
 
-传统深度学习推理里，batch 通常是一次性组织好的。
+先用一个简化的固定 batch 模型看问题。A 和 B 一起开始生成，A 只需几步就输出结束标记，B 还要继续生成很多步。C 在它们运行期间到达。
 
-例如图像分类：
+在这种教学模型里，执行引擎按一次较长的批任务处理 A 和 B。A 结束后，它在这批里的位置可能不再做有效工作；C 也要等这次批任务收尾后，才能进入下一批。于是 B 还在生成时，GPU 上会出现可利用的空位，排队中的 C 却不能补上。
 
-```text
-收集 32 张图片 -> 拼成 batch -> forward 一次 -> 返回 32 个结果
-```
+这是一种用于理解的“固定批”模型。具体推理框架可能用不同方式处理已结束的序列或重组 batch，不能据此断言所有传统框架都以完全相同的方式等待。要抓住的问题是：如果系统只能在整批任务边界重新安排请求，批内请求生成长度不一时，短请求退出和新请求加入都会受长请求拖累。
 
-这种任务的特点是：一个请求通常只需要一次模型执行。
-
-LLM 自回归生成不一样。一个请求要生成 100 个 token，就要经历多轮模型执行：
-
-```text
-prefill prompt -> decode token 1 -> decode token 2 -> ... -> decode token 100
-```
-
-如果把多个请求固定成一个 batch，然后等整个 batch 全部完成，就会遇到几个问题。
-
-第一，短请求被长请求拖住。
-
-```text
-request A: 生成 10 个 token
-request B: 生成 200 个 token
-request C: 生成 20 个 token
-```
-
-如果 A、B、C 被固定在同一个 batch 里，A 和 C 很快结束，但 batch 还要陪 B 跑很久。A、C 的计算位置空出来后，如果系统不能动态补入新请求，GPU 利用率会下降。
-
-第二，新请求 TTFT 变差。
-
-假设 batch B 正在生成，新的 request D 到达。如果调度粒度是整批请求，D 必须等当前 batch 全部结束才能 prefill。只要 batch 里有一个长输出请求，D 的排队等待就会变长。
-
-第三，batch size 会越来越小。
-
-固定 batch 开始时可能有 32 个请求，但随着短请求结束，后面可能只剩几个长请求在跑。decode 阶段每轮只生成一个 token，batch 越小，GPU 越难吃满。
-
-这就是为什么 LLM serving 不能只套用普通推理服务的 static batching。
+生成模型尤其容易遇到这个问题。图像分类一类任务通常一次前向计算就能返回结果；自回归生成则要反复运行模型，每轮通常为每个活跃请求生成一个新 token，再把它接回上下文继续计算。不同请求要跑的轮数往往不同。
 
 ## 19.3 Orca 提出的 iteration-level scheduling
 
-Orca 论文指出，Transformer 生成模型的 serving workload 具有 multi-iteration 特征：一个请求不是执行一次模型就结束，而是需要多次迭代，每次迭代通常生成一个 token。
+Orca 论文把调度交互的粒度从“一个请求或一整批请求完成后”缩小到“模型完成一轮迭代后”。调度器让引擎先运行当前 batch 的一轮；这一轮结束后，检查请求状态，再决定下一轮执行哪些请求。论文将这个机制称为 iteration-level scheduling，并指出它让新请求不必等当前整批全部完成才有机会被考虑。[Orca，OSDI 2022](https://www.usenix.org/system/files/osdi22-yu.pdf)
 
-传统 request-level scheduling 的粒度是：
+用 A、B、C 来理解：A 在这一轮结束时已经生成完成，可以在安全边界退出；B 还没结束，保留已有生成状态并继续；C 已经到达，调度器可以在下一轮检查是否接纳它。关键变化是“下一轮可以重新做决定”，而不是“每轮一定接纳所有新请求”。
 
-```text
-选择一批请求 -> 运行到这些请求完成 -> 再选择下一批请求
-```
-
-Iteration-level scheduling 的粒度是：
-
-```text
-选择一批请求 -> 只执行一轮模型迭代 -> 回到 scheduler -> 重新选择下一轮请求
-```
-
-也就是说，scheduler 不再把 batch 当成一个长期固定对象，而是每轮都可以重新组织 batch。
-
-一个简单时间线：
-
-```text
-t0: batch = [A, B]
-t1: A 生成 1 token, B 生成 1 token
-t2: A 完成，C 到达，batch = [B, C]
-t3: B 生成 1 token, C prefill 或 decode
-t4: D 到达，batch = [B, C, D]
-```
-
-这里的关键不是“batch 很大”，而是“batch 可以持续变化”。
-
-所以 continuous batching 可以理解为 iteration-level scheduling 在 LLM serving engine 中的工程化形态。
+Orca 还讨论了 selective batching：请求在不同生成位置上时，模型中的操作不一定都适合用同一种方式批处理。对本章而言，记住一个实现边界就够了：调度器改变 batch 成员后，引擎仍须能正确处理不同请求各自的上下文和 KV 状态。如何实现这部分不是本章重点。
 
 ## 19.4 Continuous Batching 的核心直觉
 
-Continuous batching 的直觉是：
+把模型运行看成一轮一轮的小任务，而不是一次启动后固定一批请求直到全部完成。每一轮结束时，服务都有机会做三类调整：移出已完成或已取消的请求，让未完成请求带着原有状态继续运行，并从等待队列里挑选符合条件的新请求。
 
-> 不要把请求固定成一批跑到结束，而是在每个 engine step 重新决定哪些请求执行。
+因此，请求的生命周期和 batch 的生命周期不是一回事。B 可以在服务里存活很多轮，而每一轮执行时，batch 都可能由不同请求组成。等待中的 C 即使这一轮没被选中，也继续留在队列里，下一轮再根据资源和策略判断。
 
-一个 engine step 通常会做这些事：
-
-1. 接收新到达请求，放入 waiting queue。
-2. 清理已经完成、取消或失败的请求。
-3. 释放 finished 请求占用的 KV blocks。
-4. 从 running 请求中选择本轮继续 decode 的序列。
-5. 从 waiting queue 中选择部分请求做 prefill。
-6. 检查 token budget、sequence budget 和 KV block budget。
-7. 执行本轮模型 forward。
-8. 采样新 token，更新请求状态。
-9. 把 token 通过 streaming 返回给客户端。
-
-如果画成循环：
-
-```text
-while engine is running:
-    schedule one step
-    run model forward
-    sample tokens
-    update states
-    stream outputs
-    free finished resources
-```
-
-这就是 serving engine 的心跳。
+Continuous batching 常用来描述这种在生成过程中持续调整 batch 成员的服务行为；iteration-level scheduling 强调调度器与引擎以什么粒度交互。两者关系很近，但在不同论文、框架和产品中，术语边界不一定完全一致。阅读一个具体系统时，要核对它实际在哪些边界重排请求，以及它保存哪些请求状态。
 
 ## 19.5 prefill 和 decode 为什么要一起调度
 
-在 LLM serving 中，waiting 请求通常需要先做 prefill，running 请求通常需要继续 decode。
+等待中的新请求 C 通常先做 prefill：模型读取它的输入提示词，为后续生成建立上下文。已经开始生成的 B 则通常做 decode：把刚生成的 token 接回上下文，再计算下一个 token。
 
-prefill 的特点：
+这两类工作对本轮的要求不同。一个 decode 请求在常见的逐 token 生成路径中通常贡献一个待处理 token；一个新请求的提示词可能有几百或几千个 token。如果调度器只数“有几个请求”，就看不出这两种 batch 的工作量差异。若每轮允许混合处理，prefill 还可能占掉 decode 本来可用的本轮预算；若完全不混合，等待中的新请求又可能积压。
 
-1. 一次处理 prompt 中的多个 token。
-2. 计算量大，容易占用较长 GPU 时间。
-3. 目标是尽快产出 first token，影响 TTFT。
-4. 会一次性写入较多 KV Cache。
+实际系统可以采用不同策略：有的优先让正在生成的请求继续 decode，再把剩余额度给 prefill；有的可能先处理新请求，尽快让它们看到首 token；有的把长 prefill 切成小段，分散到多轮中。这里说的是策略空间，不表示所有引擎都会混合 prefill 和 decode，也不表示同一个框架所有版本都使用同一默认策略。
 
-decode 的特点：
-
-1. 每个 running 请求通常每轮只生成一个 token。
-2. 单轮 token 数少，但需要频繁执行。
-3. 直接影响 TPOT 和流式输出稳定性。
-4. KV Cache 会逐 token 增长。
-
-如果只偏向 prefill，新请求 TTFT 会变好，但已有请求的流式输出会卡顿。
-
-如果只偏向 decode，已有请求输出平稳，但 waiting queue 中的新请求可能长时间拿不到 first token。
-
-所以 scheduler 的核心难点是：在同一个 engine step 里，如何平衡 prefill 和 decode。
-
-最小策略可以是：
-
-```text
-先保证 running decode 有基本进度，再用剩余 token budget 接纳部分 waiting prefill。
-```
-
-更激进的策略可能会在负载高时限制长 prompt prefill，或者把长 prompt 切成多个 chunk，这会在后续 chunked prefill 章节展开。
+调度时的实用问题是：如果本轮把 C 的长输入一次处理完，B 的下一个 token 会等多久？如果只给 C 一小段，C 的首 token 会不会排得太久？这个权衡要通过请求级延迟和吞吐数据观察，不能只看 batch 是否填满。
 
 ## 19.6 token budget：调度不是只数请求数
 
-最小教学版 scheduler 可能只限制 `max_running_requests`。
+token budget 是调度器对“一轮最多安排多少 token 工作”的限制。vLLM v0.32.0 的 `max_num_batched_tokens` 文档把它描述为单次迭代可处理 token 数的上限；如果启用了相应能力，等待中的 prefill 可以根据剩余预算分块安排。[vLLM v0.32.0 调度参数](https://docs.vllm.ai/en/v0.32.0/cli/preload/)
 
-但真实 serving engine 不能只看请求数，因为不同请求的 token 开销差异很大。
+举个数量级例子：一个 batch 里有 8 个请求，如果它们都在 decode，本轮可能只各处理一个新 token；另一个 batch 也有 8 个请求，却可能包含多个长提示词。请求数相同，不代表本轮要做的工作相同。token budget 让调度器能限制单轮安排的总量，而不是只用“当前有几个请求”作判断。
 
-两个请求数相同的 batch，代价可能完全不同：
-
-```text
-batch A: 8 个请求，每个 prompt 64 tokens
-batch B: 8 个请求，每个 prompt 8192 tokens
-```
-
-它们都是 8 个请求，但 batch B 的 prefill 计算和 KV Cache 需求远大于 batch A。
-
-因此 continuous batching 通常需要 token budget。
-
-简化定义：
-
-```python
-max_num_batched_tokens = 4096
-```
-
-每轮调度时，scheduler 统计本轮要处理的 token 数：
-
-```text
-本轮 token 数 = prefill token 数 + decode token 数
-```
-
-decode token 数通常近似等于 running sequence 数，因为每个 sequence 生成一个 token。
-
-prefill token 数则取决于新请求 prompt 长度，或者 chunked prefill 中本轮处理的 prompt chunk 长度。
-
-一个简化调度例子：
-
-```python
-def schedule_with_token_budget(waiting_queue, running_requests, max_tokens):
-    scheduled_decode = []
-    scheduled_prefill = []
-    used_tokens = 0
-
-    for req in running_requests:
-        if used_tokens + 1 > max_tokens:
-            break
-        scheduled_decode.append(req)
-        used_tokens += 1
-
-    while waiting_queue:
-        req = waiting_queue.peek()
-        prompt_len = len(req.input_ids)
-        if used_tokens + prompt_len > max_tokens:
-            break
-        scheduled_prefill.append(waiting_queue.pop())
-        used_tokens += prompt_len
-
-    return scheduled_prefill, scheduled_decode
-```
-
-这个代码还很粗糙，但它说明了关键点：scheduler 真正在调度的是 token workload，而不是单纯的 request count。
-
-把它写成公式，本轮 iteration 记为 `\tau`，本轮 decode 集合记为 $D_{\tau}$，本轮 prefill 集合记为 $P_{\tau}$。
-
-本轮 decode token 数可以近似为：
-
-```math
-N_{\mathrm{dec},\tau}=|D_{\tau}|
-```
-
-如果请求 $i$ 在本轮 prefill 了 $p_{i,\tau}$ 个 prompt tokens，则本轮 prefill token 数是：
-
-```math
-N_{\mathrm{pre},\tau}=\sum_{i\in P_{\tau}}p_{i,\tau}
-```
-
-本轮 token budget 是一个计算规模约束：
-
-```math
-N_{\mathrm{dec},\tau}+N_{\mathrm{pre},\tau}\le C_{\mathrm{tok}}
-```
-
-这里的 $C_{\mathrm{tok}}$ 可以理解成教学版 `max_num_batched_tokens`。它不是总吞吐目标，而是控制单轮 workload 和延迟尖刺的上限。
+分块 prefill 是把一个较长提示词拆成多轮处理，使一轮不必独占全部预算。它给调度器提供了更细的安排空间，但也增加了记录处理进度和处理请求状态的工作。是否启用、怎样分块、如何设预算，都要结合具体引擎版本和工作负载查看。vLLM 的 v0.32.0 文档说明，启用 chunked prefill 后可以依据剩余 `max_num_batched_tokens` 对 prefill 分块；这只证明该版本提供这样的配置能力，不意味着所有系统都采用相同做法。
 
 ## 19.7 KV block budget：能算不代表能放下
 
-token budget 控制计算量，但还不够。
+token budget 回答的是“本轮打算安排多少 token 工作”；KV block budget 回答的是“这些请求所需的 KV Cache 空间能不能分配”。这两道门要分别检查。
 
-LLM serving 的另一个硬约束是 KV Cache 显存。
+假设 C 的 prompt 还没处理，当前只剩一个可用 KV block。调度器看见本轮 token budget 还够，便把 C 的 prompt 分块安排进来；但如果对应的 KV block 申请失败，引擎就没有地方保存这一段计算需要的键和值。反过来，即使 KV 空间充足，本轮 token budget 已用完，调度器也可能让 C 继续等待。
 
-一个请求能不能进入 prefill，不仅取决于本轮 token budget，还取决于 block manager 是否能给它分配足够的 KV blocks。
+KV block manager 负责跟踪 block 的分配与释放；本章只把它当作调度器需要查询的资源账本。实际系统对 KV 的预留时机、保留范围和失败处理各有设计，不能把下方的教学例子当成某个框架的完整分配策略。进入本轮前，至少要能回答：新请求需要额外 block 吗？当前有多少可用？分配失败时请求状态有没有保持一致？
 
-例如：
-
-```text
-block_size = 16
-prompt_len = 4096
-需要 blocks = ceil(4096 / 16) = 256
-```
-
-如果当前 free blocks 只有 200 个，即使 token budget 允许，也不能调度这个请求，否则 prefill 写 KV Cache 时会 OOM。
-
-decode 阶段也一样。每个 running 请求生成新 token 时，如果当前 logical block 满了，需要再分配一个 physical block。
-
-所以每轮 scheduler 至少要问 block manager 两类问题：
-
-1. waiting 请求做 prefill 是否能分配足够 blocks。
-2. running 请求继续 decode 是否可能需要追加新 block。
-
-简化伪代码：
-
-```python
-def can_schedule_prefill(req, block_manager):
-    return block_manager.can_allocate(req.prompt_len)
-
-def can_schedule_decode(req, block_manager):
-    if req.current_block_has_slot():
-        return True
-    return block_manager.has_free_block()
-```
-
-这就是上一章为什么说 scheduler 和 block manager 强耦合。
-
-没有 block budget 的 continuous batching，只是“看起来动态”，实际上很容易把系统推向 OOM。
-
-把 block 约束写成公式，block size 记为 $S$，请求 $i$ 当前需要缓存的 token 数记为 $T_i$，则请求所需 block 数是：
-
-```math
-B_i=\left\lceil\frac{T_i}{S}\right\rceil
-```
-
-如果请求 $i$ 当前已经持有 $H_i$ 个 block，那么本轮新增 block 需求是：
-
-```math
-\Delta B_{i,\tau}=\max(0,B_i-H_i)
-```
-
-本轮所有被调度请求的新增 block 数不能超过当前 free blocks：
-
-```math
-\sum_{i\in D_{\tau}\cup P_{\tau}}\Delta B_{i,\tau}\le F_{\tau}
-```
-
-调度一轮时要分别满足 token budget 和 KV block budget。前者限制本轮工作量，后者限制新增 KV 状态能否放入显存；任一约束不足时，scheduler 可按其策略延后请求、切分 prefill、拒绝或触发抢占。保留分开的原因码和观测，能区分计算预算不足与缓存容量不足，不需要构造乘法准入分数。
+这就是“能算不代表能放下”的工程含义。只按 token budget 接请求，可能在执行前才发现 KV 空间不足；只看 KV 空间，不限制本轮 token 工作量，也可能让一轮执行太长、拖慢其他请求。调度器需要同时看这两类约束。
 
 ## 19.8 一轮 continuous batching 的完整流程
 
-现在把 token budget 和 KV block budget 合起来看。
+下面先看一轮调度在概念上要完成的工作。顺序是教学模型；具体框架可能把步骤合并、异步执行，或在请求进入队列时提前做部分检查。
 
-一个简化 engine step 可以写成：
+1. **读取上一轮结果。** 确认哪些请求产生了新 token，哪些已到停止条件，哪些被取消或失败。不要仅凭“任务看起来结束了”就复用还可能被设备写入的 KV block。
+2. **更新请求状态。** 让未完成请求保留上下文和 KV 映射；把完成、取消或失败的请求移出运行集合，并按安全时序清理资源。
+3. **查看等待队列。** 按当前调度策略挑选候选请求。队列里有请求只表示它有机会被检查，不表示它必须获准进入。
+4. **核对本轮 token 预算。** 估算已有 decode 请求和候选 prefill 各要占用多少额度。长 prompt 若允许分块，可以只安排它的一段。
+5. **核对 KV 空间。** 估算或申请本轮所需的 KV block。只有 token 预算与 KV 条件都满足，候选请求才可进入本轮执行。
+6. **提交这一轮工作并运行。** 执行后再根据结果提交已完成的 token 和状态变化。若资源申请失败，应撤销本轮尚未提交的变更，避免请求长度、block 表和实际写入位置彼此不一致。
 
-> 代码状态：教学示例，未运行；依赖本章定义的教学接口与运行条件。
+用同一组请求走一个小账本。为方便数数，假设 block size 是 4、每轮 token budget 是 5；B 当前 KV 长度为 7，C 刚到达，prompt 长度为 6。假设这个教学版调度器允许 decode 与分块 prefill 同轮安排，按本轮 KV 长度增量申请 block，并且有足够的 block。A 刚在上一轮结束，已确认可以安全释放它占用的 block。真实系统可能采用不同的预留时机。
 
-```python
-def engine_step(waiting_queue, running, block_manager, max_tokens):
-    scheduled_decode = []
-    scheduled_prefill = []
-    used_tokens = 0
+| 轮次 | 本轮安排 | token 预算占用 | KV block 变化 | 轮后状态 |
+| --- | --- | ---: | --- | --- |
+| 1 | B decode 1 token；C prefill 前 4 个 prompt token | 1 + 4 = 5 | B 从 7 增到 8，仍在已有 block；C 需要 1 个 block | B 继续生成；C 已处理 4/6 个 prompt token |
+| 2 | B decode 1 token；C prefill 剩余 2 个 prompt token | 1 + 2 = 3 | B 从 8 增到 9，需要新 block；C 从 4 增到 6，也需要新 block | B 继续生成；C 的 prompt 处理完成，后续按引擎的采样与 decode 路径继续 |
 
-    # 1. 清理完成请求，释放 KV blocks。
-    still_running = []
-    for req in running:
-        if req.finished or req.aborted:
-            block_manager.free(req)
-        else:
-            still_running.append(req)
-    running = still_running
+表里的 `1 + 4` 只是在这个例子里计算本轮安排的 token 工作量，不是对所有引擎内部张量形状或算子调用的描述。第二轮虽然只用了 3 个 token 额度，仍要有两个可分配的 KV block；这说明 token 预算有余，不代表 KV 一定够。
 
-    # 2. 优先给已有 running 请求安排 decode，保证流式输出。
-    for req in running:
-        if used_tokens + 1 > max_tokens:
-            break
-        if not block_manager.can_append_slot(req):
-            continue
-        scheduled_decode.append(req)
-        used_tokens += 1
-
-    # 3. 用剩余 budget 接纳 waiting 请求做 prefill。
-    while waiting_queue:
-        req = waiting_queue.peek()
-        prompt_len = len(req.input_ids)
-        if used_tokens + prompt_len > max_tokens:
-            break
-        if not block_manager.can_allocate(req, prompt_len):
-            break
-
-        req = waiting_queue.pop()
-        block_manager.allocate(req, prompt_len)
-        scheduled_prefill.append(req)
-        used_tokens += prompt_len
-
-    # 4. 执行模型。
-    outputs = run_model_forward(scheduled_prefill, scheduled_decode)
-
-    # 5. 更新状态、采样 token、加入 running。
-    update_requests(outputs)
-    running.extend(req for req in scheduled_prefill if not req.finished)
-
-    return running
-```
-
-真实系统会复杂得多，例如支持多 beam、LoRA、多模态、prefix cache、chunked prefill、speculative decoding、优先级和抢占，但主干逻辑就是这几步。
+若这个调度器不支持同轮混合 prefill 和 decode，第一轮可能只安排 B，也可能优先处理 C；若策略要求给其他等待请求留机会，C 也可能继续排队。真正需要实现的是可观察、可回滚的调度状态流转，而不是照抄这张表里的策略。
 
 ## 19.9 为什么 continuous batching 能提高吞吐
 
-Continuous batching 提高吞吐的原因不是魔法，而是减少了几个浪费。
+在固定 batch 模型里，A 完成后留下的执行位置可能闲置，C 也可能还在队列里。允许在轮次边界移出 A、重新考虑 C，就有机会把本来空下来的执行能力交给仍有工作的新请求。
 
-第一，减少 batch 空洞。
+这带来的潜在收益是：单位时间里处理更多请求或生成更多 token，特别是在请求长度差别较大、到达持续发生、并且 GPU 仍有可用执行能力时。Orca 的论文在其 GPT-3 实验环境中报告了吞吐和延迟方面的提升，但那是论文对特定实现与硬件的实验结果，不能直接推成任意服务都会获得同样倍数的改善。[Orca 论文与实验范围](https://www.usenix.org/system/files/osdi22-yu.pdf)
 
-短请求完成后，可以在后续 iteration 中移出，新的 waiting 请求可以补入，不必让已完成请求占着 batch 位置。
-
-第二，减少排队等待。
-
-新请求不必等当前整批请求全部结束，只要下一轮调度有 token budget 和 KV block budget，就可以进入 prefill。
-
-第三，提高 GPU 利用率。
-
-decode 单步计算粒度小，如果 batch 太小，GPU 利用率低。continuous batching 尽量让每轮都有足够请求参与。
-
-第四，配合 PagedAttention 提高可调度并发。
-
-PagedAttention 降低 KV Cache 碎片和浪费，block manager 让 cache 动态分配释放，scheduler 才能安全地把更多请求放进 running set。
-
-也就是说：
-
-```text
-PagedAttention 解决 cache 怎么放
-Block Manager 解决 cache 怎么分配和释放
-Continuous Batching 解决每一轮谁来跑
-```
-
-三者合起来，才构成 vLLM-like serving engine 的核心。
-
-可以用一个很小的式子量化 fixed batch 的空洞。假设固定 batch 中请求集合为 $S$，请求 $i$ 实际输出 $y_i$ 个 token，则静态 batch decode 行数近似是：
-
-```math
-W_{\mathrm{static}}=|S|\max_{i\in S}y_i
-```
-
-真正有效输出行数是：
-
-```math
-W_{\mathrm{valid}}=\sum_{i\in S}y_i
-```
-
-静态 batch 的空洞行数是：
-
-```math
-W_{\mathrm{hole}}=W_{\mathrm{static}}-W_{\mathrm{valid}}
-```
-
-continuous batching 的目标不是让 $W_{\mathrm{valid}}$ 消失，而是让已经完成的请求尽快退出 execution batch，让后续 iteration 的有效行比例更高。
+Continuous batching 不会凭空增加显存，也不保证单个请求更快。若服务已经被 KV 容量、模型计算或输入队列卡住，增加调度频率的收益可能很小；如果新请求不断挤占正在生成的请求，单请求体验也可能变差。上线评估应同时观察吞吐、队列长度、TTFT、TPOT 和 KV 使用情况，而不是只报一个总吞吐数。
 
 ## 19.10 它的代价和副作用
 
-Continuous batching 不是只有好处。
+每轮都能重新考虑 batch 成员，意味着服务必须长期维护请求状态：哪些在等、哪些在 prefill、哪些在 decode、哪些已结束或取消。每次成员变化还涉及 KV block 的分配、引用、释放以及异常清理。
 
-代价一：scheduler 更复杂。
+调度也会引入新的等待问题。若策略总优先服务已有 decode，请求 C 可能等很久才开始 prefill；若总优先处理新 prompt，B 的流式 token 间隔可能拉长。长 prompt 若不分块，容易长时间占用本轮；若分块过小，调度和状态维护的开销会增加。
 
-系统需要维护 waiting、running、finished、aborted 等状态，还要在每轮处理资源分配、释放和异常清理。
-
-代价二：延迟和吞吐有 trade-off。
-
-如果每轮都尽量塞满 token budget，吞吐可能更高，但单个请求的 TTFT 或 TPOT 可能变差。
-
-代价三：长 prompt 可能影响 decode 稳定性。
-
-一个很长的 prefill 加入本轮，会占用大量计算时间，导致已有 streaming 请求下一 token 返回变慢。
-
-代价四：调度策略会影响公平性。
-
-如果总是优先短请求，长请求可能饥饿。如果总是 FIFO，短请求可能被长 prompt 阻塞。
-
-代价五：实现难度高。
-
-要正确处理请求取消、客户端断连、OOM、超时、prefix sharing、block ref count 和 streaming 顺序。
-
-所以线上系统通常要通过参数和策略调优，而不是简单地“开大 batch”。
+最常见的误解是只看“batch 更满了”。batch 填满不等于端到端性能一定更好：一轮处理更多工作可能提升吞吐，却扩大正在运行请求的等待间隔；接纳更多请求可能提高并发数，却让 KV block 更早用尽。需要用真实请求分布和目标延迟来判断取舍。
 
 ## 19.11 常见调度策略
 
-Continuous batching 只是机制，具体策略可以有很多种。
+策略的名字在不同系统里可能不同。下面按服务要解决的问题来区分，而不是假定某个框架使用这些名字或一定采用其中一种。
 
-策略一：FIFO。
+| 策略倾向 | 做法 | 常见好处 | 主要风险 |
+| --- | --- | --- | --- |
+| 先来先服务 | 大体按到达顺序考虑请求 | 易解释，基本公平性直观 | 一个很长的 prefill 可能挡住后面的短请求 |
+| decode 优先 | 先保障已有生成请求，再把剩余预算给新 prompt | 有助于控制正在生成请求的 token 间隔 | 新请求的 TTFT 可能变长，长队列可能持续积压 |
+| prefill 优先 | 先处理新 prompt，让请求尽早开始生成 | 有助于降低一部分新请求的首 token 等待 | 已在生成的请求可能出现更大的 token 间隔 |
+| 分块 prefill | 将较长 prompt 拆到多个轮次，给其他工作留空间 | 可限制单个长 prompt 一次占用的额度 | 需要维护进度；分块和调度粒度本身也有成本 |
 
-先来的 waiting 请求先 prefill，简单公平，但可能被长 prompt 阻塞。
-
-策略二：decode-first。
-
-优先保证 running 请求每轮 decode，减少流式输出卡顿，再用剩余 budget 做 prefill。
-
-策略三：prefill-first。
-
-优先降低新请求 TTFT，但高负载下可能让已有请求 TPOT 抖动。
-
-策略四：token-budget based。
-
-每轮严格控制总 token 数，避免某一轮过大导致延迟尖刺。
-
-策略五：length-aware。
-
-根据 prompt 长度、已生成长度或预估输出长度做分桶，减少长短请求互相影响。
-
-策略六：priority-aware。
-
-按租户等级、业务优先级、deadline 或 SLA 调度，但要防止低优先级请求长期饥饿。
-
-真实 vLLM-like 系统一般不是单一策略，而是多种约束叠加：
-
-```text
-FIFO fairness + token budget + KV block budget + max running seqs + prefill/decode policy
-```
+策略可以组合，例如先按到达顺序选候选，再限制每轮 prefill 的额度。某些系统还会采用优先级或其他策略，但这超出本章范围。面试时不要只背策略名称；要说出它保护了哪类请求的延迟、把等待转移给了谁，以及需要监控什么。
 
 ## 19.12 TTFT、TPOT 和吞吐如何被影响
 
-Continuous batching 会同时影响三个指标。
+TTFT 关心请求提交后多久看到第一个输出 token；TPOT 关心生成过程中相邻输出 token 的时间间隔；吞吐关心一段时间里系统处理的请求或 token 数。指标定义和统计方法应与[第 15 章的压测口径](15-压测ttft-tpot-吞吐和显存.md)保持一致。
 
-TTFT 取决于：
+看 C 的经历：它刚到达时，前面可能已有等待请求；进入运行集合后还要消耗 prefill 工作；之后才能持续 decode。C 等在队列里的时间和它的 prefill 调度机会会影响首 token 等待。看 B 的经历：若每轮大量预算被 C 的 prefill 占用，B 下一 token 可能要等更久，TPOT 会变差。
 
-1. 请求在 waiting queue 中等多久。
-2. scheduler 多快给它安排 prefill。
-3. prefill 是否被长队列或 token budget 阻塞。
-4. prefill 执行时间和 first token sampling 时间。
+把长 prefill 拆小，可能让 B 更早获得下一轮 decode，也让 C 的 prefill 分散到多轮；代价是 C 可能更晚完成输入处理，首 token 也可能继续等。提高单轮 token 上限可能减少某些工作被拆开的轮数、改善处理效率，但也可能让单轮执行更长。具体方向要结合模型、硬件、输入长度分布和调度策略测量，不能由参数值单独推断。
 
-TPOT 取决于：
+| 观察到的变化 | 先检查什么 | 不能直接下的结论 |
+| --- | --- | --- |
+| 吞吐上升、TPOT 变差 | 每轮工作量、decode 等待、请求长度和并发变化 | “吞吐上升，所以用户体验整体更好” |
+| TTFT 变差、TPOT 稳定 | 等待队列、prefill 预算、长 prompt 分块和接纳速度 | “模型推理变慢了”，瓶颈也可能在排队 |
+| KV 使用率高、吞吐不升 | block 分配失败、活跃请求数、请求长度和结束回收 | “再加大 token budget 就能解决” |
 
-1. running 请求是否每轮都能 decode。
-2. 每轮 batch 中是否混入过大的 prefill。
-3. decode batch size 是否稳定。
-4. GPU kernel、KV Cache 读取和采样开销。
-
-吞吐取决于：
-
-1. 每轮有效 token 数。
-2. GPU 利用率。
-3. KV Cache 显存是否限制并发。
-4. scheduler 是否能持续填充 batch。
-
-这三个指标经常互相拉扯。
-
-例如，提高 `max_num_batched_tokens` 可能提升吞吐，但也可能让单轮执行时间变长，导致 TPOT 抖动。
-
-降低 `max_num_batched_tokens` 可能让流式输出更平滑，但 GPU 利用率下降，总吞吐降低。
-
-面试里不要只说“continuous batching 提升吞吐”，更好的回答是：它通过动态填充 batch 提升吞吐，但需要用 token budget 和 cache budget 控制 TTFT、TPOT 和显存风险。
-
-如果请求 $i$ 的到达时间是 $a_i$，客户端看到 first token 的时间是 $f_i$，第 $j$ 个输出 token 可见时间是 $s_{i,j}$，输出 token 数是 $y_i$，则：
-
-```math
-T_{\mathrm{ttft},i}=f_i-a_i
-```
-
-当 $y_i>1$ 时，平均 TPOT 可以写成：
-
-```math
-T_{\mathrm{tpot},i}=\frac{s_{i,y_i}-s_{i,1}}{y_i-1}
-```
-
-单轮 iteration 的吞吐可以看成：
-
-```math
-Q_{\mathrm{tok},\tau}=\frac{N_{\mathrm{dec},\tau}+N_{\mathrm{pre},\tau}}{\Delta t_{\tau}}
-```
-
-但线上调优不能只最大化 $Q_{\mathrm{tok},\tau}$。如果 $N_{\mathrm{pre},\tau}$ 太大，单轮 $\Delta t_{\tau}$ 会变长，已有 streaming 请求的 TPOT 可能变差。
+诊断时先按请求阶段切分等待：请求是在队列里等，还是已开始 prefill，还是在 decode 间隙里受其他工作影响？阶段定位比笼统地说“调度慢”更容易形成可验证的排查计划。
 
 ## 19.13 和 dynamic batching 的区别
 
-很多人会把 dynamic batching 和 continuous batching 混在一起。
+常见的 dynamic batching 会在一个短时间窗口里收集到达的独立请求，组成 batch 后执行。这个方式适合一次前向就能完成的任务；在生成服务里，如果每个请求还要反复生成很多轮，而 batch 只在整段请求完成后重组，新请求仍可能等很久。
 
-普通 dynamic batching 常见于传统在线推理：
+LLM 场景里的 continuous batching 把重组机会放到生成过程中的轮次边界：已有请求带着自己的生成状态继续运行，完成的请求退出，等待请求可以被重新考虑。二者都能动态组成 batch，但关注点不同：前者通常关注一次模型调用前怎样收集请求，后者还要持续管理生成中请求的状态和 KV Cache。
 
-```text
-在短时间窗口内收集请求 -> 拼成 batch -> forward 一次 -> 返回
-```
-
-它解决的是“如何把同时到达或近似同时到达的请求拼起来”。
-
-Continuous batching 面向自回归生成：
-
-```text
-每一轮生成都重新组织 batch，请求可以在 decode 过程中加入或退出
-```
-
-关键差异：
-
-| 对比点 | Dynamic Batching | Continuous Batching |
-| --- | --- | --- |
-| 典型任务 | 单次 forward 推理 | 多轮自回归生成 |
-| 调度粒度 | 请求到达窗口 | 模型迭代 step |
-| batch 是否长期变化 | 一般 forward 前确定 | 每轮都可能变化 |
-| 是否处理 KV Cache 增长 | 通常不需要 | 必须处理 |
-| 核心指标 | 单次延迟和吞吐 | TTFT、TPOT、吞吐、显存 |
-
-所以 continuous batching 可以看作是为 LLM 自回归 workload 定制的动态调度机制。
+这是一种便于理解的区分。不同系统对“dynamic batching”与“continuous batching”的用词可能交叉，实际判断应看：请求是在一次调用前收集，还是生成的每轮都可能改变执行集合；生成状态和 KV Cache 如何跨轮保存。
 
 ## 19.14 机制与边界：iteration-level scheduling 的本质
 
-从系统角度看，iteration-level scheduling 做了一个重要拆分：
+请求生命周期可能持续几秒甚至几十秒；execution batch 则是某一轮实际交给模型处理的请求集合。轮次结束后，执行集合可以变化，但未完成请求的上下文、生成进度和 KV 映射必须继续保留。
 
-```text
-request lifetime != execution batch lifetime
-```
+所以 iteration-level scheduling 描述的是调度粒度：执行一轮，观察结果，再决定下一轮。它本身没有指定必须先选 decode 还是 prefill，也没有保证新请求一定被接纳；这些由预算、KV 空间、队列策略和运行时能力共同决定。
 
-请求的生命周期可能持续几秒甚至几十秒，但 execution batch 只存在一个 engine iteration。
-
-这带来一个好处：scheduler 每轮都有机会重新优化资源使用。
-
-但也带来一个约束：请求状态必须跨 iteration 持久保存。
-
-需要持久保存的状态包括：
-
-1. 已输入 token 和已生成 token。
-2. sampling 参数。
-3. block table。
-4. 当前长度和已生成长度。
-5. 是否遇到 EOS 或 stop string。
-6. streaming offset。
-7. 请求优先级和超时信息。
-
-因此，continuous batching 的本质不是“把 requests 拼 batch”这么简单，而是：
-
-```text
-用持久化 request state + 短生命周期 execution batch，解耦请求生命周期和 GPU 执行批次。
-```
-
-这个视角非常适合系统设计面试。
+它也不等于完整的生产调度系统。线上还要处理取消、超时、失败重试、队列上限、流式回传、资源隔离和多种请求类型。本章只建立判断这些机制时所需的核心模型，不把它扩展成一个生产服务的实现说明。
 
 ## 19.15 最小实现时容易踩的坑
 
-坑一：finished 请求没有及时释放 KV blocks。
+- **把“每轮可重排”误写成“每轮必须接纳新请求”。** 新请求仍要通过 token、KV、并发上限和策略检查。
+- **只设置 token 上限，不检查 KV block。** 本轮有计算额度不代表上下文缓存能放得下。
+- **先改请求长度，再申请 block。** 分配失败后，内存账本和请求状态会不一致；先确认资源，再提交状态变更。
+- **请求完成后马上复用仍在设备写入的 block。** 必须等到实际执行边界允许释放，具体顺序取决于运行时同步机制。
+- **取消和正常完成走不同且不完整的清理路径。** 取消请求也可能仍有异步执行或资源引用，需要幂等清理和明确的完成确认。
+- **长期只服务已有 decode。** 新请求可能排队过久；应观察等待时间并定义公平策略。
+- **分块 prefill 却不保存进度。** 下一轮可能重复处理输入，或跳过尚未处理的部分。
+- **把 batch 成员变化当成请求状态已经持久化。** batch 是一轮的执行集合；请求状态需在轮次之间单独维护。
 
-表现是请求数不高，但 free blocks 越来越少，最后 OOM。
-
-坑二：只处理正常结束，忘了取消和异常路径。
-
-客户端断开、超时、采样异常、模型执行异常，都要进入 cleanup。
-
-坑三：prefill 长请求把 decode 卡住。
-
-表现是 tokens/s 看起来不低，但用户看到流式输出一顿一顿。
-
-坑四：只限制请求数，不限制 token 数。
-
-表现是同样并发数下，短 prompt 正常，长 prompt 直接延迟尖刺或 OOM。
-
-坑五：decode 追加 block 失败后状态不一致。
-
-如果 append slot 失败，不能半更新 request length 或 block table，否则后续 attention 会读错位置。
-
-坑六：streaming 顺序和调度顺序混乱。
-
-调度可以乱序，但每个请求内部输出 token 必须按生成顺序返回。
+这些问题适合先通过状态表、分配失败路径和取消路径做代码审查。做性能调参之前，先确认状态转移正确，否则吞吐数字可能来自漏处理请求或错误复用资源。
 
 ## 19.16 面试官会怎么问
 
-问题一：什么是 continuous batching？
+**问：Continuous batching 是什么？**
 
-回答要点：它是在每个模型迭代 step 重新组织 batch 的调度机制，允许请求动态加入和退出，适合 LLM 多轮自回归生成。
+回答应从轮次边界讲起：每轮执行结束后重新检查请求，完成请求可以退出，未完成请求保留状态，新请求在预算和策略允许时可以加入。随后补充它处理的是生成中的 batch 成员变化。
 
-问题二：continuous batching 和普通 dynamic batching 有什么区别？
+**问：为什么只看并发请求数不够？**
 
-回答要点：dynamic batching 多数是在 forward 前收集请求；continuous batching 是每个 decode iteration 都调度，必须维护跨 iteration 的 KV Cache 和 request state。
+因为一个 decode 请求和一个长 prompt 在本轮需要处理的 token 工作不同；即使 token 预算有余，还要有足够的 KV block。因此请求数、token 工作量和 KV 空间是不同维度。
 
-问题三：为什么它能提升吞吐？
+**问：如何在 TTFT 和 TPOT 之间取舍？**
 
-回答要点：它减少固定 batch 中 finished 请求造成的空洞，让新请求可以补入 running workload，提升 GPU 利用率；配合 PagedAttention 可以承载更多并发。
+先说明 prefill 让新请求更接近首 token，decode 让正在生成的请求继续输出。再说明策略或预算会改变两类请求的等待分布，最后提出按请求阶段采集 TTFT、TPOT、队列等待和 KV 使用率，用目标负载验证。
 
-问题四：为什么需要 token budget？
+**问：为什么吞吐提高，TPOT 可能变差？**
 
-回答要点：请求数不能反映实际计算量，长 prompt prefill 可能远大于短请求 decode，所以要按本轮 token 数控制调度规模。
-
-问题五：为什么需要 KV block budget？
-
-回答要点：能调度 token 不代表 KV Cache 放得下。prefill 需要分配 prompt blocks，decode 可能追加新 block，必须在执行前判断 free blocks。
-
-问题六：如何平衡 TTFT 和 TPOT？
-
-回答要点：prefill 影响新请求 TTFT，decode 影响已有请求 TPOT。常见策略是 decode-first 加受限 prefill，或通过 chunked prefill 控制长 prompt 对 decode 的阻塞。
+因为系统可能在每轮塞入更多工作，或增加并发来提高总产出；正在生成的请求也可能因此等待更久。吞吐和单请求延迟衡量不同目标，需要一起观察。
 
 ## 19.17 标准回答模板
 
-如果面试官问“vLLM 的 continuous batching 是什么”，可以这样回答：
+> Continuous batching 是一种面向自回归生成的调度方式。模型每完成一轮，服务就重新检查请求状态：已结束的请求可以退出，未结束的请求保留生成进度和 KV Cache，等待请求则根据调度策略、单轮 token 预算和可用 KV block 决定是否进入下一轮。它把 batch 重组机会从整批请求完成提前到生成迭代之间，因此请求长度不同或到达时间不同的时候，有机会减少空等和空闲执行位置。
+>
+> 它不意味着新请求每轮都能加入，也不保证每个请求的延迟都会下降。新 prompt 的 prefill 会和已有请求的 decode 竞争预算；优先 decode 可能保护 TPOT，却拉长新请求 TTFT，优先 prefill 则可能反过来。实际系统需要分别跟踪请求队列、prefill 进度、KV block、TTFT、TPOT 和吞吐，再按目标负载选择策略。
 
-```text
-Continuous batching 是面向自回归 LLM serving 的动态调度机制。
-
-传统 batching 往往把一组请求固定在一起，等整批请求完成后再处理下一批。但 LLM 生成是多轮迭代过程，不同请求输出长度不同，短请求会先结束，新请求也会不断到达。如果 batch 固定不变，就会出现 batch 空洞、GPU 利用率下降和新请求 TTFT 变差。
-
-Continuous batching 把调度粒度降低到每个模型 iteration。每一轮 scheduler 都可以移除 finished 请求，接纳 waiting 请求，选择 running 请求继续 decode，并根据 token budget 和 KV cache block budget 控制本轮 workload。它通常需要和 PagedAttention、KV Cache Block Manager 配合，因为请求的 KV Cache 要能动态增长、释放和映射。
-
-它的收益是提高吞吐和显存利用率，代价是 scheduler 更复杂，并且需要在 TTFT、TPOT、吞吐、公平性和 OOM 风险之间做 trade-off。
-```
+说完后可用 A/B/C 的一轮账本验证自己是否讲清机制：A 为什么退出、B 为什么保留、C 为什么只是“可以被考虑”、以及这一轮为什么既要看 token budget 又要看 KV 空间。
 
 ## 19.18 小练习
 
-1. 画一个时间线，包含 4 个请求 A、B、C、D，其中 A 短输出，B 长输出，C 和 D 中途到达，分别画出 static batching 和 continuous batching 的执行方式。
-2. 写一个简化 scheduler，输入 waiting queue、running requests、`max_num_batched_tokens` 和 free block 数，输出本轮 prefill 和 decode 请求。
-3. 解释为什么只设置 `max_running_requests=32` 仍然可能 OOM。
-4. 设计一个实验，观察 `max_num_batched_tokens` 增大后 TTFT、TPOT 和 tokens/s 的变化。
-5. 思考长 prompt prefill 为什么会让 streaming decode 卡顿，并提出一个缓解方案。
+1. **画状态流转。** 画出 waiting、prefill、decode、finished、cancelled 之间的转移；在每个退出路径旁标出 KV block 何时可以安全释放。
+2. **分析一次调度。** B 正在 decode，C 带着一个较长 prompt 到达；token budget 还有余量，但只剩一个 KV block。说明有哪些可能决策，以及每种决策对 C 的 TTFT 和 B 的 TPOT 有什么影响。
+3. **找不一致。** 某实现先把 C 的 prefill 进度加 4，再尝试申请 KV block；申请失败后只把 C 放回队列，没有回滚进度。指出可能导致的错误，并提出更安全的提交顺序。
+4. **设计观测项。** 吞吐上升但 p95 TPOT 恶化时，列出三项你会先查的运行指标，并说明每项能排除或支持什么假设。
+
+练习重点不是找唯一策略，而是把请求状态、资源约束、指标变化和工程取舍连起来。
 
 ## 19.19 本章总结
 
-Continuous batching 是 vLLM-like serving engine 的核心能力之一。
+Continuous batching 的直觉是：生成过程每轮结束后，重新检查当前请求集合。完成请求可以退出，未完成请求继续带着已有状态运行，等待请求在条件允许时可以被接纳。
 
-它解决的问题是：自回归 LLM 请求长度不同、到达时间不同、结束时间不同，如果 batch 固定不变，会浪费 GPU、拉高 TTFT，并降低系统吞吐。
+Iteration-level scheduling 说的是调度的时间粒度，不是某一种固定的选请求策略。每轮安排要同时考虑 token 工作量和 KV block 空间；prefill 与 decode 的排序会把延迟影响分配给不同请求。
 
-它的关键思想是：把调度粒度从 request-level 降到 iteration-level，每一轮模型执行前都重新选择要 prefill 和 decode 的请求。
-
-真正可用的 continuous batching 不能只看请求数，还必须结合 token budget 和 KV block budget。token budget 控制本轮计算量，KV block budget 控制显存安全。PagedAttention、Block Manager 和 Continuous Batching 共同构成 vLLM 高吞吐 serving 的主干。
-
-下一章会继续进入 vLLM 请求调度流程，具体拆解一个请求从进入 vLLM engine 到完成输出，中间会经历哪些状态迁移、调度决策和执行步骤。
+判断机制是否适合一个服务，要看目标请求分布和运行数据：吞吐、队列等待、TTFT、TPOT 和 KV 使用率都要一起观察。掌握这套账本后，下一步可以继续追踪调度器如何维护请求状态、分配资源和处理取消等边界。

@@ -1,662 +1,300 @@
 # 第 23 章 Prefix Caching 与 Prompt Cache
 
-上一章讲了 vLLM worker、executor 和 engine 架构：engine core 负责调度和状态，executor 负责执行派发，worker 和 model runner 负责把调度结果落到 GPU forward。
+上一章讲了 engine、worker 和 model runner 怎样配合完成一次推理。本章看一个更具体的问题：如果很多请求都带着同一段很长的背景材料，推理引擎能不能不把这段材料反复计算？
 
-本章继续讲一个对 TTFT、显存和成本都非常重要的能力：Prefix Caching 与 Prompt Cache。
+设想一个客服助手。每个请求开头都有相同的系统说明和一份退货政策，后面才是用户自己的问题。甲问“耳机怎样退货”，乙问“退款多久到账”。如果服务端发现两条输入的前缀确实相同，就可能复用已经算好的状态，让乙少做一部分输入处理。
 
-一句话概括：
-
-> Prompt cache 是更宽泛的平台层缓存概念，关注复用 prompt 前缀处理结果；vLLM 的 prefix caching 是 runtime 内部基于 KV cache blocks 的前缀复用机制，核心是用 hash 找到已经计算过的 full blocks，并在保证隔离和正确性的前提下复用它们。
+下面会一直沿用这组请求，追踪前缀如何被识别、复用、保护和回收。这里的 token 序列和 block size 都是教学设定，用来观察机制，不代表某个模型的实际分词结果或默认参数。
 
 ## 23.0 本讲范围与资料
 
-本章参考三类公开资料：
+本章要分清两层意思：
 
-1. vLLM Automatic Prefix Caching 设计文档对 hash-based KV cache block reuse、parent hash、block tokens、extra hashes、full block caching、`KVCacheBlock`、free queue、touch、free、LRU eviction 和示例流程的说明。
-2. vLLM prefix caching feature 文档对 cache salt、多租户隔离、LoRA、多模态输入 hash 和 hash algorithm 配置的说明。
-3. vLLM metrics 文档对 prefix cache queries / hits、prefix cache hit rate 计算、KV cache usage、running / waiting requests 和 Prometheus / logging 观测口径的说明。
+- Prompt Cache 是较宽泛的产品或平台说法，通常指复用重复 prompt 带来的工作；不同服务对这个名字的定义可能不同。
+- Prefix Caching 是推理引擎的一类具体机制。本章重点看 vLLM 如何复用前缀对应的 KV cache blocks。
 
-参考资料：
-
-4. vLLM Automatic Prefix Caching design：<https://docs.vllm.ai/en/latest/design/prefix_caching/>
-5. vLLM Automatic Prefix Caching feature：<https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/>
-6. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics/>
+vLLM 的具体实现会随版本变化。为了让实现细节可核对，本章以 vLLM v0.32.0 的 V1 设计文档为例，介绍 full block、block hash、引用计数、free queue 和 eviction；命中对 prefill 的影响可对照 vLLM 团队的[推理系统结构讲解](https://vllm-project.github.io/2025/09/05/anatomy-of-vllm.html)。指标部分以[同版本的 metrics 文档](https://docs.vllm.ai/en/v0.32.0/design/metrics/)为准，混合注意力的限制以[Hybrid KV Cache Manager 文档](https://docs.vllm.ai/en/v0.32.0/design/hybrid_kv_cache_manager/)为准。新版本部署时要重新核对对应 release 的文档。
 
 ## 23.1 本章目标
 
-读完本章，你应该能讲清：
+读完本章，你应该能做到：
 
-1. Prompt cache、prefix cache、KV cache、result cache、semantic cache 的区别。
-2. Prefix caching 为什么主要优化 TTFT，而不是 TPOT。
-3. vLLM 为什么只缓存 full blocks。
-4. block hash 为什么要包含 parent hash、block tokens 和 extra hashes。
-5. 新请求命中 prefix cache 后，scheduler 和 KV cache manager 如何处理。
-6. cache salt、LoRA、多模态输入、模型版本、tokenizer 对隔离和正确性的影响。
-7. prefix cache 命中率低、显存占用高、误复用风险分别怎么排查。
+1. 分清请求运行时的 KV cache、前缀缓存、结果缓存和语义缓存。
+2. 说明前缀缓存为什么主要减少重复 prefill，以及它为什么不直接加快每个 decode token。
+3. 用一小段 token 序列走查 full block 命中、未命中后缀和缓存回收。
+4. 解释 block hash 为什么要结合前面的前缀、当前 block 和必要的附加信息。
+5. 说明请求命中后，scheduler 和 KV cache manager 分别要处理什么。
+6. 排查命中率低、TTFT 没改善、显存分配紧张和多租户隔离问题。
 
 ## 23.2 先区分几类缓存
 
-大模型推理里经常同时出现这些词：
+“缓存”只表示把某种已有结果留起来，方便以后复用。关键要问清楚：缓存的是什么、按什么条件命中、命中后省掉了哪一步？
 
-1. prompt cache。
-2. prefix cache。
-3. KV cache。
-4. result cache。
-5. semantic cache。
+| 名称 | 留下的东西 | 命中后通常省掉什么 | 需要特别检查什么 |
+| --- | --- | --- | --- |
+| KV cache | 某个活跃请求已有 token 的 Key 和 Value 状态 | 自回归生成时重复计算历史 token 的 K/V | 请求状态、上下文长度和显存容量 |
+| Prefix cache | 已算过的共享 prompt 前缀对应的 KV blocks | 新请求对相同前缀重复做 prefill | token 前缀是否相同、block 是否仍在缓存中 |
+| Result cache | 某个完整请求对应的最终结果 | 再调用模型生成答案 | 输入、用户权限、结果时效和个性化条件 |
+| Semantic cache | 与新问题相似的问题及其结果 | 对近似问题重新检索或生成 | 相似度阈值、误命中和答案适用范围 |
+| Prompt Cache | 各平台含义不同，常指可复用的 prompt 处理结果 | 取决于具体产品实现 | 具体缓存对象、生命周期、计费和隔离规则 |
 
-它们不是一回事。
-
-| 缓存类型 | 缓存内容 | 主要位置 | 主要收益 | 主要风险 |
-| --- | --- | --- | --- | --- |
-| Prompt cache | prompt 前缀处理结果 | 平台层或 runtime 层 | 降低 prefill 成本 | 前缀匹配和权限隔离 |
-| Prefix cache | 共享前缀对应的 KV blocks | runtime 内部 | 降低 TTFT 和 prefill 计算 | 显存占用、错误复用 |
-| KV cache | attention 的历史 Key/Value | runtime 内部 | 加速 decode | 显存增长和生命周期管理 |
-| Result cache | 完整请求到完整答案 | 平台层 | 最快返回 | 个性化、过期、权限问题 |
-| Semantic cache | 相似问题到答案或中间结果 | 平台层 | 减少近似重复计算 | 误命中导致答非所问 |
-
-本章重点是 prompt cache 和 prefix cache。
-
-可以先记住：
-
-```text
-Prompt cache 是目标和概念层。
-Prefix caching 是 runtime 内部的一种具体实现方式。
-```
+KV cache 通常跟着请求的生成过程增长；Prefix cache 则让后来的请求有机会复用先前已经计算好的部分。二者可能共用推理引擎的 KV block pool，但承担的任务不同。
 
 ## 23.3 Prompt Cache 是什么
 
-Prompt cache 缓存的是 prompt 中可复用的前缀处理结果。
+Prompt Cache 不是一个所有框架都采用相同定义的底层数据结构。它更像一类产品能力：一段 prompt 被重复使用时，系统尽量避免重复做相同工作。
 
-典型场景：
+具体系统可能复用已处理的 prompt、模型内部状态，或通过 runtime 的 KV blocks 实现。也有系统把“prompt 缓存”用于描述特定 API 的缓存计费或产品接口。因此看到这个词，先查四件事：缓存对象是什么、要满足什么命中条件、缓存保留多久、不同用户是否共享。
 
-1. 固定 system prompt。
-2. 固定工具说明。
-3. 固定 RAG 文档。
-4. 固定代码上下文。
-5. 多轮对话复用历史上下文。
-6. 多 Agent 共用同一背景材料。
-
-例如：
-
-```text
-prefix: 你是企业客服助手。以下是产品手册全文：...
-query A: 如何退款？
-query B: 是否支持海外配送？
-```
-
-如果 prefix 很长，两个请求都从头 prefill 会浪费大量计算。
-
-Prompt cache 的目标是：让第二个请求不要重复计算相同 prefix。
-
-它可以有不同实现：
-
-1. 直接缓存 tokenized prompt。
-2. 缓存 prompt 到某种中间表示。
-3. 缓存 runtime 内部 KV blocks。
-4. 在平台层识别共享前缀，再让 runtime 复用。
-
-vLLM 的 prefix caching 属于第三类：缓存并复用已经计算好的 KV cache blocks。
+vLLM 本章讨论的是其中一种明确的 runtime 机制：Automatic Prefix Caching 复用与相同前缀对应的 KV cache blocks。它不会因为两段话意思相近就复用，也不是把一个用户的最终答案直接返给另一个用户。
 
 ## 23.4 Prefix Caching 优化什么指标
 
-Prefix caching 主要优化 TTFT。
+Prefill 是模型读取 prompt 并为其建立 KV 状态的过程。Decode 则是在已有上下文上逐步生成输出。若客服请求乙命中了甲请求中已算过的长前缀，乙就能少做一部分 prefill，通常有机会更早得到第一个输出 token，也就是改善 TTFT。
 
-TTFT 可以粗略拆成：
+沿用前面的教学设定：甲、乙的 prompt 都有 10 个 token，前 8 个相同。若这 8 个 token 对应的缓存块仍可用，乙只需要为自己的后 2 个输入 token 做 prefill。若服务端主要耗时来自长 prompt 的 prefill，这种复用可能对 TTFT 有明显帮助。
 
-```text
-TTFT = 排队时间 + 输入处理时间 + prefill 时间 + first token 采样时间 + 输出传输时间
-```
-
-Prefix cache 主要减少的是 prefill 时间。
-
-如果一个请求有 8000 tokens prompt，其中前 7000 tokens 命中 prefix cache，那么本次真正需要 prefill 的可能只剩后 1000 tokens。
-
-这会显著降低 first token 前的 GPU 计算量。
-
-但它不一定明显改善 TPOT。
-
-TPOT 主要发生在 decode 阶段：每轮根据已存在 KV cache 生成下一个 token。Prefix cache 让请求更快进入 decode，但 decode 每 token 的成本仍然取决于当前上下文长度、batch size、attention backend、KV 读取和采样开销。
-
-所以面试中不要说“prefix cache 加速所有生成阶段”。更准确的说法是：
-
-```text
-Prefix cache 主要降低重复前缀的 prefill 计算，因此改善 TTFT 和吞吐；对 TPOT 的影响是间接的。
-```
+但 Prefix Caching 不会让乙生成的每个后续 token 自动变快。decode 时模型仍须根据当前上下文运行每一步。命中可能间接腾出执行时间、改善并发，也可能让排队成为新的主要耗时，所以 TPOT 或整体吞吐的变化要在目标负载下测量。不要把“缓存命中”直接说成“所有生成指标都会提升”。
 
 ## 23.5 为什么不能只按字符串缓存
 
-最朴素的想法是：把 prompt 字符串作为 key。
+服务端看到的是聊天文本，模型执行时使用的却是经过模板处理和 tokenizer 转换后的输入。复用 KV 状态需要确认实际模型输入及相关条件兼容，不能只比较两段可见文本。
 
-```python
-cache[prompt_text] = computed_prefix
-```
+常见断点有：
 
-这在平台层做粗粒度缓存时有用，但对 runtime 内部 KV block 复用还不够。
+1. **分词不同。** tokenizer 或版本不同，同一段文字可能得到不同 token ID。
+2. **前缀内容不同。** 模板添加的角色标记、换行、工具定义、时间戳或 request ID 都可能改变 token 序列。
+3. **前文不同。** 即使一个 block 内 token 完全相同，它前面的上下文不同，缓存的状态也不一定可复用。
+4. **模型路径不同。** 不同模型权重或 LoRA adapter 可能产生不同的 KV 状态。
+5. **多模态内容不同。** 两个请求都显示同一个图片占位符，实际图像却可能不同。
+6. **隔离策略不同。** 同一 token 前缀也不代表不同租户可以共享缓存。
 
-原因一：模型看的是 tokens，不是字符串。
-
-同一个字符串在不同 tokenizer、不同 chat template、不同 special token 配置下，可能得到不同 token ids。
-
-原因二：KV 结果依赖模型版本和权重。
-
-同样 token ids，在不同模型、不同 checkpoint、不同 LoRA adapter 下，KV cache 不能共享。
-
-原因三：KV 结果依赖上下文位置。
-
-即使某个 block 内 tokens 一样，它前面的 prefix 不同，attention 看到的历史不同，KV 对后续计算的含义也不同。
-
-原因四：多模态输入不能只看占位 token。
-
-图像、音频、视频可能在 token 序列里表现为 placeholder，但真正输入 embedding 取决于具体媒体内容。
-
-原因五：多租户要隔离。
-
-不同租户即使 prompt 一样，也不一定允许通过 cache 共享产生时延侧信道。
-
-因此 vLLM 的 prefix caching 采用 hash-based KV block 复用，而不是简单字符串缓存。
+vLLM v0.32.0 的 block hash 会包含父 block 的 hash、当前 block 的 token，以及特定路径所需的 extra hashes，例如 LoRA ID、多模态输入 hash 和 cache salt。不要据此推断每个版本都会自动把模型版本、tokenizer 版本或任意配置都放入 extra hashes。部署方仍要确保不同模型和不兼容配置不会共用同一缓存空间。
 
 ## 23.6 vLLM 的核心做法：缓存 full KV blocks
 
-vLLM prefix caching 的核心思想是：
+把 block 想成一格固定大小的 KV 存储。vLLM v0.32.0 的设计文档说明，Prefix Caching 只把已经填满的 blocks 作为缓存项。这样一个缓存项有稳定的边界和完整的 token 内容，查找与复用更容易对齐。
 
-```text
-把已经计算过的 KV cache full blocks 缓存起来；新请求到来时，如果前缀 tokens 对应的 block hash 命中，就直接复用这些 physical blocks。
-```
+用一组人为 token ID 走一遍。假设 block size 是 4：
 
-为什么只缓存 full blocks？
+| 请求 | 输入 token | 已有缓存可能覆盖的部分 |
+| --- | --- | --- |
+| 甲 | P1 P2 P3 P4 ｜ P5 P6 P7 P8 ｜ A9 A10 | 第一个和第二个 block 填满后可缓存 |
+| 乙 | P1 P2 P3 P4 ｜ P5 P6 P7 P8 ｜ B9 B10 | 若前两块仍在缓存中，乙可命中前 8 个 token |
 
-因为 full block 边界稳定，hash 和复用更简单。
+竖线表示 block 边界。甲先完成前缀计算后，乙的前两块可以命中；乙的问题不同，A9 和 B9 之后的内容不能跟着复用。乙仍要为自己的后缀做 prefill。
 
-假设 block size 为 4：
-
-```text
-tokens: A B C D E F G
-blocks: [A B C D] [E F G _]
-```
-
-第一个 block 是 full block，可以缓存。
-
-第二个 block 还没满，通常不作为 prefix cache entry。
-
-这样做的好处：
-
-1. hash key 和 block 内容一一对应。
-2. block table 更容易复用。
-3. cache hit 只发生在稳定边界。
-4. 避免 partial block 频繁变化带来的复杂性。
-
-代价是：如果共享前缀长度不是 block size 的整数倍，最后不足一个 block 的部分不能直接命中，需要重新计算。
-
-例如 block size 为 16，两个请求共享前 1000 tokens，那么最多只能命中前 992 tokens，剩下 8 tokens 要重新 prefill。
+若两条请求只共享 P1 到 P6，v0.32.0 的 full-block 规则下，完整的第一块可以命中；P5、P6 所在的第二块还不完整，因此也要重新处理。真实版本可能提供不同的匹配粒度选项，不能把这一教学例子当成所有版本的统一边界。
 
 ## 23.7 block hash 为什么需要 parent hash
 
-vLLM 文档中，block hash 的核心组成包括：
+只看当前 block 的 token 不够。考虑两段输入：
 
-1. parent hash。
-2. block tokens。
-3. extra hashes。
+| 请求 | 更早的前缀 | 当前这一块 |
+| --- | --- | --- |
+| 甲 | P1 到 P8，之后是 X1 到 X4 | Z1 Z2 Z3 Z4 |
+| 乙 | P1 到 P8，之后是 Y1 到 Y4 | Z1 Z2 Z3 Z4 |
 
-简化公式：
+最后一块里的 Z1 到 Z4 虽然完全一样，但它们之前分别出现过 X 和 Y。因果注意力会让当前位置的计算受到前文影响，所以这两块不能仅凭局部 token 一样就视为同一份 KV 状态。
 
-```text
-block_hash_i = hash(parent_hash_i, block_tokens_i, extra_hashes_i)
-```
-
-parent hash 是前一个 block 的 hash。
-
-这样 block hash 就包含了从开头到当前 block 的整条 prefix 信息。
-
-为什么不能只 hash 当前 block tokens？
-
-看这个例子：
-
-```text
-request A: X Y Z + [hello world]
-request B: P Q R + [hello world]
-```
-
-当前 block `[hello world]` 一样，但前文不同。
-
-在 causal attention 中，后面 token 可以 attend 到前面 token。即使当前 block tokens 一样，它们处在不同上下文之后，后续计算不能把两者简单当成同一个前缀结果。
-
-parent hash 的作用就是把“当前 block 属于哪条 prefix 链”编码进去。
-
-这很像链式哈希：
-
-```text
-block 0 hash = hash(None, block 0 tokens, extra)
-block 1 hash = hash(block 0 hash, block 1 tokens, extra)
-block 2 hash = hash(block 1 hash, block 2 tokens, extra)
-```
-
-所以新请求要命中 block 2，必须 block 0、block 1、block 2 组成的整条前缀链都一致。
+vLLM 使用 parent hash 把前一块的身份连到当前 block。沿着 block 链往后，每一块的身份都能反映它前面的上下文。只有整条前缀链匹配，后面的 block 才有机会匹配。可以把它看成“块内内容 + 它接在哪条上下文后面”的组合键；这是帮助理解的说法，具体哈希实现以对应版本文档为准。
 
 ## 23.8 extra hashes 包含什么
 
-`extra_hashes` 用来编码 tokens 之外、但会影响 KV 正确性的因素。
+有些影响计算或缓存隔离的信息不在文本 token 里，需要通过额外信息区分。vLLM v0.32.0 文档列出的例子包括：
 
-常见包括：
+- **LoRA ID**：不同 LoRA adapter 会改变模型计算条件。
+- **多模态输入 hash**：图片等输入可能在文本中只占一个或多个 placeholder，hash 还要能区分实际媒体内容。
+- **cache salt**：用来限制哪些请求可以共享缓存。
 
-1. 模型版本或模型标识。
-2. tokenizer 或 chat template 版本。
-3. LoRA adapter id。
-4. 多模态输入 hash。
-5. cache salt。
-6. 特殊 prompt adapter 或任务配置。
-7. 其他会改变 forward 结果的条件。
-
-LoRA 为什么要进入 hash？
-
-因为 LoRA 会改变模型权重。同样 token 在不同 LoRA adapter 下计算出的 K/V 不同。
-
-多模态输入为什么要进入 hash？
-
-因为 placeholder tokens 可能一样，但图片内容不同。只有把 image hash 加进去，才能避免不同图片复用同一段视觉相关 KV。
-
-cache salt 为什么要进入 hash？
-
-因为多租户场景下，即使内容相同，也可能不希望跨租户共享 cache。salt 能把 cache reuse 限制在同一个信任域里。
+这些是文档明确给出的例子，不是所有系统唯一的 extra hash 清单。实际排查时把问题分成两类：这个运行实例是否正确识别了影响 KV 的条件；部署是否把模型权重、模板、处理器和其他配置边界管理好。不要把“有 parent hash”误当成“所有部署配置都自动隔离”。
 
 ## 23.9 新请求命中 prefix cache 的流程
 
-一个新请求进入 scheduler 后，KV cache manager 可以先尝试找已经计算过的 blocks。
+vLLM v0.32.0 的设计文档把 scheduler 和 KV cache manager 放在同一条分配路径中。用客服助手乙请求来走完整个过程：
 
-简化流程：
+1. **生成实际输入。** API 层按模板整理消息，处理 tokenizer 或多模态输入，得到模型实际使用的 token 及必要的媒体信息。
+2. **查找已计算 blocks。** scheduler 请 KV cache manager 按 block 顺序检查 prompt 前缀。对普通 full attention 路径，遇到第一个未命中的 block 就不能继续沿用后面的前缀。
+3. **接管命中的 blocks。** manager 把命中块登记到乙的 request block table，增加引用计数；若该块原本在 free queue 中，就先将它移出，避免被分配器覆盖。
+4. **计算本次需要的新空间。** manager 为未命中的 prompt 后缀及后续运行分配 blocks。可用空间不足时，按引擎的资源规则继续处理。
+5. **执行未命中部分的 prefill。** 模型为乙自己的新 token 建立 KV 状态。已经命中的前缀不需要重新执行相同的 prefill。
+6. **把可复用结果登记起来。** 新计算完成的完整 block 可以关联到自己的 hash，供之后请求查询。
+7. **继续正常生成。** 请求进入后续调度和 decode 流程，prefix hit 本身不替代采样、流式返回或取消清理。
 
-```python
-def find_cached_prefix(input_ids, extra_hashes, block_size, cached_blocks):
-    parent_hash = None
-    hit_blocks = []
-
-    for block_tokens in split_full_blocks(input_ids, block_size):
-        block_hash = hash_block(parent_hash, block_tokens, extra_hashes)
-        block = cached_blocks.get(block_hash)
-        if block is None:
-            break
-        hit_blocks.append(block)
-        parent_hash = block_hash
-
-    return hit_blocks
-```
-
-命中后，系统需要做几件事：
-
-1. 把命中的 physical blocks 加入请求的 block table。
-2. 增加这些 blocks 的 ref count。
-3. 如果命中 block 当前在 free queue 中，需要 touch 它，避免被淘汰。
-4. 对未命中的剩余 tokens 分配新 blocks。
-5. 只对未命中部分执行 prefill。
-
-简化状态变化：
-
-```text
-input tokens: [cached prefix][uncached suffix]
-KV blocks:    [reuse blocks ][new blocks     ]
-compute:       skip prefill   run prefill
-```
-
-这就是为什么 prefix caching 能降低 TTFT。
+vLLM 团队的[结构讲解](https://vllm-project.github.io/2025/09/05/anatomy-of-vllm.html)也用两条共享长前缀的请求展示了查找、分配和复用过程。文中的函数名和调用顺序属于该版本实现，不是所有推理引擎的固定接口。
 
 ## 23.10 touch：命中后不能马上被淘汰
 
-vLLM prefix caching 文档里有一个重要操作：touch。
+当请求甲结束时，它用过的 block 可能已经没有活跃请求引用，但缓存映射仍然存在，因此这块空间可以留在 free queue 中，等待之后复用。乙查到它后必须先“touch”：
 
-当一个请求命中了 cached block，而这个 block 当前没有 active request 使用时，它可能在 free queue 中。
+| 时刻 | block B0 的引用计数 | free queue 状态 | 含义 |
+| --- | ---: | --- | --- |
+| 甲正在使用 | 1 | 不在队列 | 活跃请求正在读它，不能覆盖 |
+| 甲结束，乙还未到 | 0 | 在队列，hash 仍保留 | 没人使用，但还可被命中 |
+| 乙命中并接管 | 1 | 从队列移出 | 乙正在复用，不能被分配器覆盖 |
+| 乙结束 | 0 | 可重新进入队列 | 可继续缓存，也可在空间紧张时回收 |
 
-如果不 touch，后续分配新 block 时可能把它从 free queue head 弹出并 evict，导致当前请求刚命中就失效。
-
-touch 要做的事情是：
-
-1. 增加 ref count。
-2. 如果 block 在 free queue 中，把它移出 free queue。
-3. 标记它正在被 active request 使用。
-
-伪代码：
-
-```python
-def touch_cached_block(block):
-    if block.ref_cnt == 0:
-        free_queue.remove(block)
-    block.ref_cnt += 1
-```
-
-这说明 prefix cache 不只是 hash map 查找，还必须和 block 生命周期、free queue 和 ref count 一起工作。
+touch 的目的不是延长一个请求的计算，而是更新引用和可回收队列状态。正在被请求使用的 block 不能因为“很久没碰到”就被 eviction。
 
 ## 23.11 请求结束后为什么 cache 还在
 
-普通 KV cache 生命周期是：
+请求结束时，manager 会减少该请求对 block 的引用。引用归零后，完整的缓存 block 可以回到 free queue，同时保留 hash 映射和现有内容。这样新请求仍能找到它；若引擎需要分配空间，也能回收它。
 
-```text
-请求开始 -> 分配 KV -> 请求结束 -> 释放 KV
-```
+因此，“请求结束”不等于“缓存立刻清空”，也不等于“这段 KV 永久占着不能动”。更准确地说，它是 KV block pool 里一个暂时无人使用、但仍可能带来复用价值的块。它不会成为持久化存储；实例重启、缓存重置或后续分配都可能让它消失。
 
-启用 prefix cache 后，生命周期变成：
-
-```text
-请求开始 -> 分配 KV -> full blocks 加入 cache -> 请求结束 -> ref count 归零 -> 进入 free queue 但保留 hash 和内容 -> 后续可能被复用或淘汰
-```
-
-所以请求结束后，某些 blocks 可能处于：
-
-```text
-cached but free
-```
-
-它们没有 active request 引用，可以被分配器拿去复用显存；但在被真正 evict 之前，hash map 仍能找到它们，后续请求可以复用。
-
-这就是 prefix cache 的显存 trade-off：
-
-1. 保留更多 cached blocks，命中率可能更高。
-2. 但可用 free blocks 看起来更少，或者更容易触发 eviction/preemption。
-3. 命中率低时，prefix cache 可能变成显存负担。
+KV block 的所有权和可回收状态在[第二十一章](21-vllm-memory-management.md)有更完整的说明。
 
 ## 23.12 Eviction：缓存不是永久的
 
-当 free blocks 不够时，系统需要淘汰 cached blocks。
+Eviction 是从缓存索引中移除一条可复用记录，并把对应物理 block 交给新的使用者。它只应发生在没有活跃请求引用的缓存块上。
 
-常见策略是 LRU。
+vLLM v0.32.0 的设计使用 free queue 管理可用块；需要新 block 时，分配器从队列头部取块。若该块还挂着缓存 hash，就会先删除这条映射。旧内容此后不能再凭该缓存项复用，物理空间则可写入新内容。文档描述的顺序可以概括为：
 
-LRU 的直觉：越久没用的 cache，越可能未来也用不到。
+| 分配动作 | block 有缓存映射吗 | 结果 |
+| --- | --- | --- |
+| 从 free queue 取出未缓存 block | 没有 | 直接用于新请求 |
+| 从 free queue 取出仍缓存的 block | 有 | 删除旧 hash 映射，再用于新请求 |
+| 请求仍在使用 block | 不适用 | 不能作为 free block 淘汰 |
 
-简化流程：
-
-```python
-def evict_one_block():
-    block = free_queue.pop_head()
-    if block.block_hash is not None:
-        cached_blocks.pop(block.block_hash, None)
-        block.block_hash = None
-    return block
-```
-
-注意：eviction 不应该发生在 ref count 大于 0 的 block 上。
-
-如果一个 block 仍被 active request 引用，evict 会导致正在运行的请求读错 KV。
-
-所以 cached block 可以分成三类：
-
-1. active cached block：正在被请求使用，不能淘汰。
-2. free cached block：没有请求使用，可以在需要时淘汰。
-3. evicted block：hash 被移除，内容可被覆盖，不能再命中。
+这个版本中采用的回收顺序与 LRU 思路有关，但实现术语和队列策略可能随版本改变。Eviction 和抢占不是一回事：eviction 回收的是可复用的空闲缓存块；抢占会影响一个仍在运行的请求，可能需要重算。更多区别见[第二十一章](21-vllm-memory-management.md)。
 
 ## 23.13 Prefix cache 和 continuous batching 的关系
 
-Prefix cache 不是单独存在的优化，它会影响 scheduler。
+Prefix cache 改变了 scheduler 需要安排的输入工作量。乙总 prompt 有 10 个 token，若 8 个已命中，那么本轮待 prefill 的后缀是 2 个 token。对 scheduler 来说，不能仍把乙当成需要重做全部 10 个输入 token 的普通冷请求。
 
-如果一个 waiting 请求命中了大段 prefix，它的实际 prefill token 数变小。
+这会影响本轮 token budget、KV block 分配和请求能否进入运行队列。缓存命中并不意味着请求不再占资源：乙仍要分配未命中后缀和生成所需的状态，仍可能排队，也仍要走 decode。chunked prefill 或并发条件也会影响它何时执行。
 
-例如：
-
-```text
-prompt length = 8192
-cached prefix = 7168
-uncached suffix = 1024
-```
-
-对 scheduler 来说，这个请求本轮 prefill 成本更接近 1024 tokens，而不是 8192 tokens。
-
-因此 prefix cache 会影响：
-
-1. token budget 估算。
-2. KV block allocation。
-3. waiting queue admission。
-4. TTFT 预测。
-5. chunked prefill 是否需要切分。
-
-如果 scheduler 不知道 cache hit length，就会错误估计本轮工作量。
-
-这也是为什么 prefix cache 通常内嵌在 KV cache manager 和 scheduler 交互中，而不是一个外部字典就能解决。
+因此 prefix hit 应放进[第十九章的 iteration-level scheduling](19-continuous-batching与iteration-level-scheduling.md)和[第二十章的请求调度流程](20-vllm请求调度流程.md)一起理解：scheduler 需要基于实际未计算部分安排本轮工作，KV cache manager 负责找块、加引用并分配空间。缓存对 TTFT 的收益若被排队、网络或其他前处理耗时盖住，就不会按命中 token 数等比例体现在端到端延迟上。
 
 ## 23.14 Prefix cache 和 Prompt Cache 的区别
 
-现在可以正式对比。
+下面的对比使用本章的术语约定。Prompt Cache 是宽泛说法，各家 API 和平台可能用它描述不同的实现或计费能力；Prefix Caching 则指这里讨论的 runtime 前缀 KV 复用。
 
-| 对比点 | Prompt Cache | Prefix Caching |
+| 对比点 | 本章所说的 Prompt Cache | vLLM Prefix Caching |
 | --- | --- | --- |
-| 层次 | 平台层概念，可由多种方式实现 | runtime 内部机制 |
-| 缓存对象 | prompt 前缀处理结果 | KV cache full blocks |
-| 命中依据 | 文本、token 或业务 key | block hash 链 |
-| 主要收益 | 减少重复 prefill | 减少重复 prefill |
-| 管理资源 | 可能是内存、磁盘、远端缓存 | GPU/CPU KV blocks |
-| 正确性要求 | 模型、tokenizer、权限一致 | block tokens、parent hash、extra hashes 一致 |
-| 风险 | 业务隔离、过期、误匹配 | 显存占用、hash 冲突、跨租户泄露 |
+| 术语范围 | 产品或平台层的宽泛能力名，具体定义随服务而异 | 推理引擎中一类具体的前缀复用机制 |
+| 缓存对象 | 由具体平台决定，可能是 prompt 处理结果或内部状态 | 匹配前缀对应的 KV blocks |
+| 命中条件 | 按具体接口、模型和服务定义核对 | 按目标版本实现的 token、block hash 和附加条件匹配 |
+| 命中后的工作 | 由平台决定 | 对已命中的前缀不重复做相应 prefill |
+| 需要核对的边界 | 计费、保留时间、失效、权限和跨用户共享 | KV block 生命周期、缓存命中范围、配置与租户隔离 |
 
-可以这样理解：
-
-```text
-Prompt cache 是“我要复用 prompt 前缀”的产品/平台抽象。
-Prefix caching 是“我用 KV blocks 复用前缀”的 runtime 实现。
-```
+不能仅凭“Prompt Cache”这个名字判断某个平台一定缓存文本、一定缓存 KV，或一定采用某种命中粒度。看平台文档时，把缓存对象、命中规则、保留期、收费方式和跨租户行为分别核实。
 
 ## 23.15 多模态 prefix cache 的特殊问题
 
-多模态请求通常会把图片、音频或视频变成 placeholder tokens 或 embedding。
+图片请求常会把可读文本与图片占位符组合后交给模型，但占位符本身不能说明具体是哪张图片。若只看同一段文字和 placeholder token，两张不同图片可能看起来一样，实际送入模型的视觉表示却不同。
 
-例如：
-
-```text
-tokenized prompt: [text tokens, <image_placeholder>, <image_placeholder>, ...]
-```
-
-如果只 hash token ids，不同图片可能得到一样的 placeholder token 序列。
-
-这会导致严重错误：请求 A 的图片 KV 被请求 B 的图片复用。
-
-因此多模态 prefix cache 必须把媒体内容或处理结果的 hash 加入 extra hashes。
-
-例如：
-
-```text
-extra_hashes = [image_hash, lora_id, cache_salt]
-```
-
-同时还要保证：
-
-1. 图像预处理版本一致。
-2. vision encoder 版本一致。
-3. placeholder 数量和位置一致。
-4. 多模态 embedding 注入位置一致。
-
-否则即使文本 tokens 一致，也不能安全复用。
+vLLM v0.32.0 的设计示例把前端图像处理器产生的 image hash 加入相关 block 的 extra hash。工程上还要确认媒体处理流程与模型路径兼容；图片预处理、裁剪或视觉编码方式发生变化时，旧缓存是否仍可复用也要按目标实现核查。音频、视频及其他多模态输入遵循同一排查思路，但各自的处理和哈希实现不能从图片例子直接推断。
 
 ## 23.16 cache salt 与多租户安全
 
-Prefix cache 的一个隐蔽风险是时延侧信道。
+如果两个租户能共享相同的缓存块，租户乙可能通过响应延迟变化推测某段前缀是否已被租户甲使用。这是缓存命中行为可能暴露的信息，不是模型回答内容本身泄露。
 
-假设跨租户共享 cache，攻击者可以构造某个 prompt，然后观察 TTFT 是否显著变低，从而推测其他租户是否请求过相同内容。
+vLLM v0.32.0 支持请求携带 cache_salt，并把它混入第一块的 hash；只有带相同 salt 的请求才能共享同一条前缀链。这能把共享范围限定在同一信任组。工程上应由服务端依据租户边界设置 salt，并避免让不可信客户端自行选择跨租户共用的值。
 
-cache salt 的作用是把 cache reuse 限制在同一个 trust domain。
-
-例如：
-
-```text
-tenant A salt = salt_A
-tenant B salt = salt_B
-```
-
-即使两个租户的 prompt tokens 完全一样，因为 salt 不同，block hash 也不同，不能互相命中。
-
-这会降低跨租户 cache 命中率，但提升隐私和隔离。
-
-多租户场景下，正确策略通常是：
-
-1. 同一租户内部可以共享。
-2. 同一企业 workspace 内可配置共享。
-3. 不同租户默认隔离。
-4. 高敏业务禁用跨用户 prefix cache。
-5. cache hit 相关指标不要暴露给不可信用户。
+salt 只影响 Prefix cache 的共享范围，不等于认证、授权、速率限制或整个推理服务的完整隔离方案。是否按租户、工作区或用户隔离，要结合数据敏感度和业务允许的复用边界决定；隔离越细，跨主体可复用的前缀通常越少。
 
 ## 23.17 Hash 算法和碰撞风险
 
-vLLM 文档提到，新版本默认使用更安全的 hash 算法来降低碰撞风险，并允许配置不同 prefix caching hash algorithm。
+哈希把较长的块内容和上下文关系压成查找键。若两个不同输入意外得到同一键，可能导致错误地复用 KV。因此选择算法时要考虑碰撞风险、序列化稳定性、运行成本和部署方式，不能把“速度更快”当作唯一标准。
 
-从工程角度，hash 选择有 trade-off：
+vLLM v0.32.0 文档说明，prefix-caching hash 算法的可选项包括 sha256、sha256_cbor、xxhash 和 xxhash_cbor：sha256 使用 Pickle 序列化；sha256_cbor 使用 canonical CBOR，以支持跨语言可复现序列化；xxhash 系列更快但不是加密哈希，并需要可选依赖。不同算法是否可用、默认值以及序列化行为要按 release 核对；v0.32.0 文档把 sha256 列为默认选项。
 
-1. 加密强度更高的 hash 更安全，但可能更慢。
-2. 非加密 hash 更快，但理论碰撞风险更高。
-3. 跨语言、跨版本可复现序列化有利于分布式 cache。
-4. Python pickle 类序列化可能不保证跨版本完全稳定。
-
-如果 hash 碰撞导致错误命中，后果不是普通缓存返回旧值，而是模型可能基于错误 KV 继续生成，问题很难定位。
-
-所以在多租户或安全敏感场景中，不能只追求 hash 速度。
+哈希算法降低的是键碰撞风险，不负责确认模型版本、权限或租户身份。跨实例共享缓存时，还要核对实例间的模型、序列化、配置和缓存协议是否兼容；本地 runtime 的配置不能自动推出远端缓存可以安全复用。
 
 ## 23.18 Hybrid attention 下的 prefix cache
 
-普通 full attention 模型中，prefix cache 检查比较直观：从左到右扫描 full blocks，遇到第一个 miss 就停止。
+普通 full attention 路径中，系统从前往后寻找最长的连续命中前缀，遇到 miss 就停止。但混合 attention 模型可能包含不同类型的 KV cache group，各组保留状态和查找前缀的规则并不相同。
 
-但混合 attention 模型更复杂。
-
-例如 sliding window attention 只关注最近窗口内 tokens，不一定需要保留所有历史 KV。
-
-Hybrid KV Cache Manager 文档中提到，不同 attention 类型有不同 prefix cache 规则：
-
-1. full attention：cache hit prefix 要求所有历史 tokens 的相关 blocks 都存在。
-2. sliding window：可能只要求窗口内最近 tokens 的 blocks 存在。
-3. full + sliding window：需要对不同 group 的 cache hit 做交集。
-
-简化理解：
-
-```text
-Full attention group hit length = A
-Sliding window group hit length = B
-Final reusable prefix length = intersection(A, B)
-```
-
-这说明 prefix caching 不是只和 tokens 有关，还和模型 attention 模式有关。
-
-未来模型结构越复杂，KV cache group 和 prefix cache rule 也会越复杂。
+vLLM v0.32.0 的 Hybrid KV Cache Manager 文档说明，找到不同 group 的命中范围后，需要取出兼容的共同前缀。该文档描述的 coordinator 支持边界有限：设计覆盖一个 full-attention group 加一个其他高效 attention group 的组合，并明确指出其他组合并未全部实现。遇到 sliding-window、Mamba 或新模型时，不要直接拿普通 full-attention 的命中流程推断实际支持情况；先查目标 release 与模型路径的文档。
 
 ## 23.19 命中率为什么低
 
-线上 prefix cache 命中率低，常见原因包括：
+“system prompt 一样”只是业务描述，不足以证明服务实际拿到相同前缀。排查时沿着请求构造到缓存查找逐步确认：
 
-1. prompt 实际不共享。
-2. chat template 每次插入不同时间戳、request id 或随机字段。
-3. RAG 文档排序不稳定。
-4. tokenizer 或 special token 配置不一致。
-5. block size 导致共享前缀没有落在 full block 边界。
-6. LoRA adapter 不同。
-7. cache salt 过细，隔离粒度太小。
-8. 多模态 hash 不一致。
-9. cache 容量太小，刚缓存就被 evict。
-10. 流量分散在多个 replica，单实例看不到足够重复。
+| 观察到的现象 | 优先检查什么 |
+| --- | --- |
+| 业务上认为前缀相同，但没有命中 | 对比模板处理后的 token ID，而不是只对比原始字符串 |
+| 只有很短的一段命中 | 看共享部分是否跨过目标版本要求的 block 边界 |
+| 重启或路由后命中下降 | 检查缓存是否为实例本地、请求是否分散到多个 replica、是否刚做过重启或重置 |
+| 不同用户间命中差异大 | 核对 cache_salt 是否按预期隔离了用户或租户 |
+| 多模态请求不命中 | 核对媒体处理器产生的内容 hash 和模型处理路径 |
+| 命中一度升高后又下降 | 查看 free block 回收、缓存容量压力、请求是否重复集中到相同实例 |
 
-排查时不要只看业务说“我们的 system prompt 一样”。要看 tokenized prompt 的前缀是否真的一致。
+vLLM v0.32.0 的 metrics 文档提供 prefix cache queries 和 hits 相关计数；同一文档还讨论按查询和命中 token 观察命中情况，并列出 TTFT、prefill、decode、KV cache usage 等指标。实际使用时先确认该版本指标的统计单位，再结合请求级 TTFT 与 queue time 看效果。只看“有多少请求至少命中过一次”会掩盖一次请求命中 1 个 token 和命中几千个 token 的差异。
 
-建议指标：
-
-1. prefix cache hit rate。
-2. hit prefix length 分布。
-3. saved prefill tokens。
-4. evicted cached blocks。
-5. cached-but-free blocks。
-6. full block cache entries。
-7. cache hit by tenant/model/route。
-8. TTFT by hit length bucket。
+排查顺序可以从输入开始：记录去敏后的模板版本、token 长度与命中 token 数；再检查实际路由、cache_salt、LoRA 和媒体处理路径；最后查看 KV block 的驱逐情况。不要为追命中率而记录或暴露完整的敏感 prompt。
 
 ## 23.20 Prefix cache 的副作用
 
-Prefix cache 不是免费午餐。
+Prefix Caching 不是免费的性能开关：
 
-副作用一：占用 KV memory。
+1. **KV pool 有限。** 可复用的缓存块保存在引擎管理的 KV block pool 中。空间紧张时，空闲缓存块可以被回收；缓存容量不足会让未来请求重新 prefill。
+2. **多了管理工作。** 系统要计算和查询 hash，维护 cache 映射、引用计数和 free queue。具体开销取决于实现和负载，应在目标部署中测量。
+3. **收益依赖请求形状。** 如果前缀短、内容经常变、请求分散在许多实例，缓存可能很少命中。
+4. **命中会形成信息边界。** 多租户部署要避免把可观察的时延差异变成跨租户探测渠道。
+5. **诊断不能只看命中数。** 命中可能减少 prefill，但端到端延迟仍可能被排队、网络、输入处理或输出长度主导。
 
-请求结束后保留 blocks 可以提高命中率，但也会占用 cache pool，导致新请求更容易触发 eviction 或 preemption。
-
-副作用二：增加管理复杂度。
-
-需要维护 hash、ref count、free queue、LRU、touch、evict 和 request block table。
-
-副作用三：隔离风险。
-
-如果没有 cache salt 或租户隔离，可能产生跨租户侧信道。
-
-副作用四：调试困难。
-
-错误复用 KV 后，模型输出可能只是“变奇怪”，不一定立刻报错。
-
-副作用五：命中率依赖流量模式。
-
-如果请求前缀高度随机，prefix cache 带来的收益很小，却仍有管理开销。
-
-因此 prefix cache 最适合共享前缀明显、长 prompt 较多、TTFT 敏感的业务。
+引用计数和可回收块的关系见[第二十一章](21-vllm-memory-management.md)。特别要区分“空闲缓存块被 eviction”与“活跃请求被抢占”：前者删除一个可复用映射，后者影响正在运行的请求。
 
 ## 23.21 什么时候应该启用或重视 Prefix cache
 
-适合场景：
+当很多请求反复带着长而稳定的共享前缀，并且 prefill 是主要耗时之一时，Prefix Caching 值得重点评估。常见候选包括固定的 system prompt、工具说明、稳定版本的长文档、代码库上下文，以及确实会重复提交相同上下文的工作流。
 
-1. 长 system prompt。
-2. 长工具说明。
-3. RAG 中固定文档或固定知识库版本。
-4. 代码助手中的固定仓库上下文。
-5. 多轮对话中历史上下文重复出现。
-6. Agent 系统中多个子任务共享背景。
-7. 多用户访问同一公开文档。
+如果 prompt 很短、前缀经常在开头变化、请求分散在无法共享缓存的实例，或主要时间花在排队与上游处理，收益可能有限。严格的租户隔离也会减少可共享范围。
 
-不太适合场景：
-
-1. prompt 很短。
-2. 每个请求前缀都高度个性化。
-3. 租户隔离要求极强，不能共享。
-4. 显存非常紧张，cached blocks 挤占 active requests。
-5. TTFT 主要瓶颈在排队、tokenizer、网络或上游 RAG，而不是 prefill。
+上线前按相同模型、硬件、prompt 长度、并发和路由条件做冷缓存与热缓存对照。至少同时看命中 token 数、TTFT 分布、queue time、prefill/decode 指标、KV cache usage 和输出正确性。先确认稳定 workload 是否真的复用到足够长的前缀，再判断延迟或吞吐变化是否值得这份资源与运维成本。
 
 ## 23.22 面试官会怎么问
 
-问题一：Prompt cache 和 prefix cache 有什么区别？
+**问：Prompt Cache 和 Prefix Caching 有什么区别？**
 
-回答要点：prompt cache 是更宽泛的平台层概念，缓存 prompt 前缀处理结果；prefix cache 是 runtime 内部常见实现，复用前缀对应的 KV cache blocks。
+回答时先说明 Prompt Cache 在不同产品中的定义可能不同，再说明本章的 Prefix Caching 指 runtime 复用相同前缀的 KV blocks。不要把某一家产品接口的实现直接推广成行业定义。
 
-问题二：vLLM prefix caching 为什么只缓存 full blocks？
+**问：为什么相同的一段文本不一定命中？**
 
-回答要点：full block 边界稳定，hash 和复用简单，block table 易管理；partial block 频繁变化，复用和正确性处理更复杂。
+从实际 token ID 和模板开始检查，再看模型或 LoRA、媒体输入 hash、salt、full block 边界、实例路由和缓存是否仍驻留。
 
-问题三：block hash 为什么要包含 parent hash？
+**问：命中前缀能不能降低 TPOT？**
 
-回答要点：同一个 block tokens 出现在不同前文后，attention 上下文不同，不能共享。parent hash 把整条 prefix 链编码进当前 block hash。
+它主要减少重复 prefill；decode 每个输出 token 仍要执行。并发和排队可能间接受影响，但需要按目标 workload 分开测 TTFT、TPOT 和 queue time。
 
-问题四：extra hashes 要包含什么？
+**问：请求结束后缓存块还在不在？**
 
-回答要点：包含 LoRA id、多模态输入 hash、cache salt、模型/tokenizer/特殊配置等会影响 forward 结果或隔离边界的因素。
+引用归零的块可以进入 free queue，缓存映射仍保留一段时间；新分配需要空间时可淘汰这条映射并复用物理块。活跃引用中的块不能按 LRU 覆盖。
 
-问题五：prefix cache 如何影响 scheduler？
+**问：多租户场景怎样避免通过命中时延互相探测？**
 
-回答要点：命中后实际 prefill token 数减少，scheduler 的 token budget、KV block allocation、admission control 和 TTFT 估算都要基于 uncached suffix，而不是完整 prompt。
+说明 cache_salt 能限制哪些请求共享前缀，再补充服务端必须可靠地按信任边界设置 salt；它不能替代身份认证、授权和整体隔离。
 
-问题六：多租户 prefix cache 有什么风险？
+**问：如何证明缓存真的改善了服务？**
 
-回答要点：可能通过 TTFT 差异形成侧信道，推测其他租户是否请求过相同内容；需要 cache salt、租户隔离和指标访问控制。
+用相同负载做冷、热对照，结合命中 token 数、TTFT、排队、prefill、decode 和 KV 占用；不能只展示一个聚合命中率。
 
 ## 23.23 标准回答模板
 
-如果面试官问“vLLM 的 prefix caching 是什么”，可以这样回答：
+如果面试官问“vLLM 的 Prefix Caching 是什么”，可以这样回答：
 
-```text
-Prefix caching 是 vLLM 用来复用相同 prompt 前缀 KV cache 的机制，主要目标是减少重复 prefill 计算，从而降低 TTFT 和提高吞吐。
+> Prefix Caching 会保留已经计算过的 prompt 前缀 KV blocks。后续请求只有在实际输入的前缀和目标版本要求的条件匹配、对应 blocks 仍可用时，才能复用它们。vLLM v0.32.0 的文档说明它只缓存 full blocks，hash 会结合父 block、当前 token 和必要的 extra hashes，例如 LoRA、多模态输入或 cache_salt。
+>
+> 新请求命中后，KV manager 会把这些 blocks 加到请求的 block table 并增加引用，scheduler 只需安排未命中的 prompt 部分及后续生成。请求结束后，引用归零的缓存块可以留在 free queue 等待复用；资源紧张时，分配器可以删除旧 hash 并回收物理块。
+>
+> 它主要减少重复 prefill，所以通常先关注 TTFT 和命中 token 数。它不直接加快每个 decode token。线上是否有价值，还要同时看 prompt 是否稳定、命中是否覆盖足够工作、请求路由和缓存容量，以及多租户隔离要求。
 
-它和更宽泛的 prompt cache 相关，但更偏 runtime 内部实现。vLLM 会把 KV cache 切成固定大小 blocks，只缓存已经填满的 full blocks。每个 cached block 会有一个 hash，这个 hash 通常由 parent hash、当前 block tokens 和 extra hashes 构成。parent hash 保证当前 block 属于同一条前缀链，extra hashes 用来编码 LoRA、多模态输入、cache salt 等会影响正确性和隔离的因素。
-
-新请求进入时，KV cache manager 会从左到右计算 prompt blocks 的 hash，查找已经计算过的 blocks。命中的 blocks 会被加入请求 block table，ref count 增加，并从 free queue 中 touch 出来，避免被淘汰。未命中的后缀才需要执行 prefill。
-
-它的收益是减少重复长前缀的 prefill，改善 TTFT；代价是占用 KV memory，并引入 hash、ref count、LRU eviction、多租户隔离和错误复用风险。
-```
+这段回答的重点不是记住几个类名，而是说清输入怎样命中、谁接管状态、命中节省哪段计算、缓存何时可回收，以及上线怎么验证收益。
 
 ## 23.24 小练习
 
-1. 假设 block size 为 16，两个请求共享前 1000 tokens，最多能直接命中多少 tokens？为什么？
-2. 设计一个 block hash，要求支持 LoRA、多模态图片和多租户隔离。
-3. 画出一个 cached block 从 active 到 free queue，再到被新请求 touch 的状态变化。
-4. 解释为什么只按 prompt 文本字符串做 cache key 不足以保证 KV cache 复用正确。
-5. 列出 prefix cache 命中率低的 8 个可能原因。
-6. 设计一个 dashboard，用来观察 prefix cache 对 TTFT 的影响。
+1. **计算可命中前缀。** 教学设定中 block size 为 4，两请求共享前 10 个 token。按 vLLM v0.32.0 的 full-block 规则，有多少 token 属于完整共享块？其余部分为什么需要重新处理？
+2. **定位 TTFT 没变化。** 某仪表盘显示命中 token 增加，但 p95 TTFT 几乎不变。列出三个检查点，并说明每个检查点需要看什么指标。
+3. **检查多模态复用。** 两条请求的文本和图片 placeholder 一样，但图片不同。若只按 token 序列找缓存，可能发生什么？应核对哪类附加信息？
+4. **走一遍 block 生命周期。** 甲使用 B0，甲完成后乙查到 B0，随后乙也完成。写出引用计数和 free queue 状态怎样变化，并指出 B0 何时能被淘汰。
+5. **准备一个上线对照。** 选定固定 workload，写出冷缓存与热缓存测试时必须保持一致的条件，以及用来判断收益和副作用的指标。
 
 ## 23.25 本章总结
 
-Prompt cache 是大模型推理平台中复用 prompt 前缀处理结果的宽泛概念；prefix caching 是 vLLM-like runtime 中基于 KV cache blocks 的具体实现。
+回到客服助手的两条请求：两者共享固定背景资料，区别只在后面的具体问题。Prefix Caching 的工作是确认实际前缀、复用仍然可用的 KV blocks，并让乙只为自己的未命中部分继续 prefill。完整的机制还包括 parent hash 和必要的 extra hashes、请求命中后的引用管理、free queue、淘汰与 scheduler 的工作量估计。
 
-vLLM prefix caching 的关键设计是：只缓存 full blocks，用 parent hash、block tokens 和 extra hashes 构造 block hash；新请求命中后复用 physical KV blocks，只对未命中 suffix 执行 prefill。为了保证生命周期正确，还必须维护 ref count、free queue、touch、eviction 和 cached-but-free 状态。
+Prompt Cache 是需要按具体平台文档理解的宽泛名字；Prefix Caching 是本章介绍的 runtime 前缀复用机制。它最直接的作用是减少重复 prefill，不保证 TPOT 或端到端延迟按命中比例下降。工程判断要把请求构造、缓存生命周期、实例路由、资源回收、指标口径和租户隔离放在一起看。
 
-Prefix cache 能显著改善共享长前缀场景下的 TTFT 和 prefill 吞吐，但它也带来显存占用、隔离、安全、hash 碰撞、命中率波动和调试复杂度。真正线上调优时，要结合业务 prompt 结构、租户边界、block size、cache 容量和 TTFT 分桶指标一起看。
-
-下一章会继续讲 Tensor Parallel、Pipeline Parallel 与 serving 并行，重点解释 TP/PP/DP/EP 如何影响 worker 数量、显存分布、通信开销、吞吐和延迟。
+下一章转向 Tensor Parallel、Pipeline Parallel 与 serving 并行，继续追踪多个 worker 和 GPU 怎样共同完成请求，以及通信和资源分布会带来什么取舍。

@@ -132,6 +132,7 @@ def write_split(rows: list[dict], split: str, destination: Path) -> dict:
         },
         "file": destination.name,
         "file_bytes": destination.stat().st_size,
+        "file_sha256": sha256_file(destination),
     }
 
 

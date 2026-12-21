@@ -1,778 +1,432 @@
 # 第 25 章 vLLM 性能瓶颈、参数调优和工程坑
 
-上一章讲了 Tensor Parallel、Pipeline Parallel 与 serving 并行：TP、PP、DP、EP 如何影响 worker 数量、显存分布、通信开销、吞吐和延迟。
+线上服务慢下来时，最容易做错的一步是先把 batch 调大、再加 GPU，最后换量化。这样做可能把一个问题换成另一个问题：第一个 token 来得更快了，后续输出却更卡；平均吞吐变高了，排在队尾的请求却更慢。
 
-本章做 vLLM 部分的阶段性收尾：当线上 vLLM-like 服务 TTFT 高、TPOT 抖动、吞吐低、显存爆、prefix cache 没效果、preemption 频繁、GPU 利用率低时，应该怎么拆指标、怎么判断瓶颈、怎么调参数？
-
-一句话概括：
-
-> vLLM 调优不是盲目把 batch、并发和 GPU 数开大，而是把请求生命周期拆成 queue、tokenize、prefill、decode、KV cache、scheduler、worker、streaming 和 network，再针对瓶颈调整 token budget、KV budget、并行度、缓存和限流策略。
+本章沿着一次线上排障来讲。我们会先把“慢”拆成用户等待、服务排队、prefill、decode 和结果传输，再根据证据挑一个变量做实验。出现的数字都标为教学示例，不代表任何硬件或模型的实测性能。
 
 ## 25.0 本讲范围与资料
 
-本章参考五类公开资料：
+本章以 vLLM v0.32.0 的 V1 serving 文档为参数和指标的参考版本。不同版本、模型、硬件和部署方式的默认值可能变化；其他推理框架也可能使用不同名称或统计口径。
 
-1. vLLM Optimization and Tuning 文档对 KV cache 空间不足、preemption、`gpu_memory_utilization`、`max_num_batched_tokens`、`max_num_seqs`、chunked prefill、decode / prefill 平衡和 attention backend 的说明。
-2. vLLM metrics 文档对 TTFT、TPOT / inter-token latency、E2E latency、queue / prefill / decode 时间、running / waiting / swapped requests、KV cache usage、prefix cache hit rate 和 Prometheus / logging 指标的说明。
-3. vLLM Automatic Prefix Caching 文档对 prefix cache hit、saved prefill、cached-free blocks、cache salt、LoRA、多模态 hash 和 eviction 的说明。
-4. vLLM Parallelism and Scaling / Data Parallel / Expert Parallel 文档对 TP / PP / DP / EP 拓扑、跨节点通信、每个 DP rank 独立 KV cache 和 MoE expert parallel 的说明。
-5. vLLM multimodal / production 相关文档对多模态输入 profile、processor cache、API server、streaming、部署与指标观测的公开口径。
+主要依据包括：
 
-参考资料：
-
-6. vLLM Optimization and Tuning：<https://docs.vllm.ai/en/latest/configuration/optimization/>
-7. vLLM metrics：<https://docs.vllm.ai/en/latest/design/metrics/>
-8. vLLM Automatic Prefix Caching：<https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/>
-9. vLLM Parallelism and Scaling：<https://docs.vllm.ai/en/latest/serving/parallelism_scaling/>
-10. vLLM Data Parallel Deployment：<https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/>
-11. vLLM Expert Parallel Deployment：<https://docs.vllm.ai/en/latest/serving/expert_parallel_deployment/>
+1. vLLM 的 [Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)：抢占、chunked prefill、并发和 CPU 资源。
+2. vLLM 的 [Production Metrics](https://docs.vllm.ai/en/v0.32.0/usage/metrics/) 与 [Per-Request Metrics](https://docs.vllm.ai/en/v0.32.0/features/per_request_metrics/)：队列、prefill、decode、TTFT、ITL、TPOT 和 KV cache 指标。
+3. vLLM 的 [Engine Arguments](https://docs.vllm.ai/en/v0.32.0/configuration/engine_args/)：max_num_batched_tokens、max_num_seqs、gpu_memory_utilization、max_model_len 等参数的 v0.32 口径。
+4. vLLM 的 [Automatic Prefix Caching](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)：前缀缓存如何判断可复用的 KV block。
+5. vLLM 的 [Parallelism and Scaling](https://docs.vllm.ai/en/v0.32.0/serving/parallelism_scaling/)、[Conserving Memory](https://docs.vllm.ai/en/v0.32.0/configuration/conserving_memory/) 和 [Quantization](https://docs.vllm.ai/en/v0.32.0/features/quantization/)：并行、显存和量化的适用条件。
+6. vLLM 的 [bench serve](https://docs.vllm.ai/en/v0.32.0/cli/bench/serve/)：如何控制请求到达速率、输入输出长度并保存逐请求结果。
 
 ## 25.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能拿到一张服务监控图，按证据回答四个问题：
 
-1. vLLM-like 服务性能问题应该按哪些指标拆解。
-2. TTFT 高、TPOT 高、吞吐低、显存 OOM 分别怎么排查。
-3. `max_num_batched_tokens`、`max_num_seqs`、`gpu_memory_utilization`、`max_model_len` 分别影响什么。
-4. chunked prefill、prefix cache、preemption、TP/PP/DP 分别如何参与调优。
-5. 为什么 GPU 利用率低不一定是模型 kernel 慢。
-6. 线上常见工程坑和回滚策略。
-7. 面试中如何给出系统化的 vLLM 调优方案。
+1. 用户是在等服务接单、等第一个 token，还是等后续 token？
+2. 慢请求主要耗在请求队列、输入处理、模型计算，还是返回客户端的链路？
+3. 哪个参数值得先改，它可能改善什么，又可能让什么变差？
+4. 如何用一组可复现的流量验证改动，再安全地放到线上？
+
+面试时不需要背一串参数默认值。面试官更关心你是否会先问清用户体验、统计口径和流量组成，再提出可以被证伪的判断。
 
 ## 25.2 调优前先拒绝一个误区
 
-常见错误是：
+假设你负责一个企业知识库问答服务。它跑在四张 GPU 上，流量里既有短问题，也有带长文档的 RAG 请求。某天业务同学反馈“模型变慢了”。
 
-```text
-服务慢 -> 调大 batch -> 加 GPU -> 换量化 -> 换框架
-```
+此时，“慢”还不是故障定位。你至少要追问：
 
-这不是工程调优，而是碰运气。
+- 用户等首字更久，还是看到首字后输出更慢？
+- 是所有请求都慢，还是长文档、某个租户或某个实例慢？
+- 变化发生在模型服务内部，还是网关、检索、工具调用之后？
+- 请求的 prompt 和输出长度分布有没有变化？
+- 流量是平稳增加，还是突然成批涌入？
 
-正确顺序是：
-
-```text
-定义指标 -> 拆请求生命周期 -> 定位瓶颈 -> 改一个参数 -> 压测对比 -> 灰度上线 -> 继续观测
-```
-
-调优要回答的不是“哪个参数更快”，而是：
-
-1. 当前瓶颈在哪里？
-2. 调这个参数会改善哪个指标？
-3. 会牺牲哪个指标？
-4. 对 p95/p99 是否有副作用？
-5. 是否对不同请求长度分布都有效？
+调优顺序可以记成五步：先固定口径，再拆阶段；先找证据，再改变量；最后用相同流量验证并灰度。每个改动都要写下预期，例如“我预计 queue time 降低，但 decode ITL 可能升高”。如果实际观测不符合预期，就撤回假设，不要继续叠加参数。
 
 ## 25.3 指标总览：不要只看 QPS
 
-vLLM-like 服务至少要看这些指标。
+先把指标按它能回答的问题分组。下面这些 vLLM 指标名是 v0.32 文档中的名称；具体部署应以当前运行版本暴露的 /metrics 为准。[Production Metrics](https://docs.vllm.ai/en/v0.32.0/usage/metrics/)
 
-延迟类：
+| 想回答的问题 | 先看什么 | 它能说明什么 |
+|---|---|---|
+| 用户等了多久 | 客户端首 token 时间、客户端总耗时、流式 token 间隔 | 用户实际感受到的延迟，包含服务边界外的时间 |
+| 请求是不是排队 | request_queue_time_seconds、num_requests_waiting、waiting by reason | 请求在 scheduler 中等待的时间和等待原因 |
+| 输入处理是不是变慢 | request_prefill_time_seconds、request_prompt_tokens、prefill KV computed tokens | 新输入 token 的数量和 prefill 阶段耗时 |
+| 输出阶段是不是变慢 | request_decode_time_seconds、inter_token_latency_seconds、request_time_per_output_token_seconds | decode 阶段和输出间隔的变化 |
+| KV 空间是否紧张 | kv_cache_usage_perc、num_preemptions、running/waiting 数量 | KV cache 水位、请求抢占和调度压力 |
+| 前缀缓存有没有实际价值 | prefix_cache_hits、prefix_cache_queries、prompt_tokens_cached | 命中 token 数，不是简单的命中请求数 |
+| 服务是否接近容量上限 | 成功请求率、拒绝率、错误率、输入输出 tokens/s | 服务接了多少工作，以及是否开始丢请求或失败 |
 
-1. TTFT。
-2. TPOT 或 ITL。
-3. E2E latency。
-4. queue time。
-5. prefill time。
-6. decode step time。
-7. streaming flush time。
+有三件事特别容易混淆：
 
-吞吐类：
+1. QPS 只数请求，不数每个请求的工作量。一个 50 token 的问题和一个 20,000 token 的长文档请求，不能按同样的计算负载看待。
+2. vLLM 的 Prometheus 指标是服务端聚合统计。要解释某个具体慢请求，需要逐请求时间、请求长度和 trace；聚合直方图不能告诉你每个请求走过了哪些路径。
+3. ITL 是连续输出事件之间的间隔，request-level TPOT 是按一次请求汇总的输出速度。一个流式事件可能携带多个 token，二者不一定相等。vLLM 的逐请求指标还把 queue_time_ms 和 time_to_first_token_ms 分开；其中逐请求 TTFT 从请求被 scheduler 调度后开始计时。用户侧从发出请求到收到首 token 通常还包含网关和排队时间，口径必须写清。[Per-Request Metrics](https://docs.vllm.ai/en/v0.32.0/features/per_request_metrics/)
 
-1. input tokens/s。
-2. output tokens/s。
-3. total tokens/s。
-4. requests/s。
-5. successful requests/s。
-
-调度类：
-
-1. waiting queue length。
-2. running requests。
-3. scheduled prefill tokens。
-4. scheduled decode tokens。
-5. running batch size。
-6. preempted requests。
-
-显存类：
-
-1. total KV blocks。
-2. free KV blocks。
-3. used KV blocks。
-4. cached-but-free blocks。
-5. allocation failures。
-6. GPU memory reserved/used。
-
-缓存类：
-
-1. prefix cache hit rate。
-2. hit prefix length。
-3. saved prefill tokens。
-4. eviction count。
-5. cache hit by tenant/model/route。
-
-系统类：
-
-1. GPU utilization。
-2. GPU memory bandwidth。
-3. CPU utilization。
-4. tokenizer latency。
-5. network send latency。
-6. NCCL communication time。
-7. error/timeout/abort rate。
-
-如果只有平均 QPS 和平均 latency，你几乎无法判断真正瓶颈。
+如果业务的首 token SLO 低于监控直方图默认的最小 bucket，要检查当前版本的直方图边界；v0.32 支持为相关指标设置自定义 bucket，但 bucket 越多，Prometheus 时间序列也越多。[Production Metrics](https://docs.vllm.ai/en/v0.32.0/usage/metrics/)
 
 ## 25.4 把请求生命周期拆开
 
-一次请求可以拆成：
+把一次请求想成在服务站里经过几道窗口。每个窗口都要记录进入和离开的时间，才知道它在哪一站停久了。
 
-```text
-client send
-  -> gateway / API server
-  -> auth / rate limit / validation
-  -> tokenizer / chat template / multimodal processing
-  -> waiting queue
-  -> scheduler admission
-  -> prefill
-  -> first token sampling
-  -> decode loop
-  -> detokenization
-  -> streaming flush
-  -> finish / cleanup
-```
+| 阶段 | 典型工作 | 排查时要问 |
+|---|---|---|
+| 客户端与网关 | 建连、鉴权、限流、请求转发 | 请求是否已经到达模型 API？代理是否缓冲？ |
+| 输入准备 | chat template、tokenizer、媒体处理 | CPU 是否忙？prompt 是否变长？媒体是不是重复解码？ |
+| 等待调度 | 等待 GPU 执行资源或 KV 空间 | waiting 是否升高？等待原因是什么？ |
+| Prefill | 读取并处理 prompt，建立上下文 | 新计算 token 是否变多？长请求是否与短请求混跑？ |
+| Decode | 每轮生成后续 token | 每次输出之间是否变慢？是否有通信或 KV 压力？ |
+| 结果返回 | detokenize、API 输出、网关转发、客户端渲染 | 服务已经生成 token，但客户端是否及时收到？ |
 
-对应延迟：
+排障时同时保留两种时间：
 
-```text
-total_latency = frontend_time
-              + tokenize_time
-              + queue_time
-              + prefill_time
-              + decode_time
-              + output_processing_time
-              + network_time
-```
+- 服务内部时间：vLLM 的 queue、prefill、decode 等阶段指标。
+- 用户侧时间：客户端从发送到收到首 token、以及收到完整响应的时间。
 
-TTFT 主要由这些部分组成：
-
-```text
-TTFT = frontend_time + tokenize_time + queue_time + prefill_time + first_token_output_time
-```
-
-TPOT 主要由这些部分组成：
-
-```text
-TPOT = decode_step_time + sampling_time + detokenize_time + streaming_flush_time
-```
-
-排查时要先判断慢在哪里，而不是直接看 GPU。
+这两个视角对不上时，先检查计时边界、代理、客户端和网络，不要立刻归因到 GPU。vLLM v0.32 的逐请求 metrics 可作为单请求分析的补充，但官方提醒高并发下计算它们可能增加 CPU 开销，启用前要在目标负载上测量。[Per-Request Metrics](https://docs.vllm.ai/en/v0.32.0/features/per_request_metrics/)
 
 ## 25.5 TTFT 高怎么排查
 
-TTFT 高表示用户等第一个 token 很久。
+继续用知识库问答服务。以下仅是教学示例：某次发布后，客户端 p95 首 token 从约 0.8 秒升到约 1.7 秒；首 token 之后的输出速度基本没变。
 
-常见原因：
+先别调参数，先把几段时间放在一起看：
 
-1. waiting queue 堆积。
-2. prompt 太长，prefill 重。
-3. tokenizer 或 chat template 慢。
-4. 多模态预处理慢。
-5. scheduler 过度优先 decode，prefill 饥饿。
-6. prefix cache 命中率低。
-7. `max_num_batched_tokens` 太小，长 prompt 被切太碎。
-8. KV blocks 不足，新请求进不来。
-9. RAG、工具、安全审核等前置链路慢。
+| 观察项 | 发布前 | 发布后 | 初步判断 |
+|---|---:|---:|---|
+| 客户端首 token p95 | 约 0.8 秒 | 约 1.7 秒 | 用户确实等得更久 |
+| vLLM scheduler queue p95 | 约 0.1 秒 | 约 0.9 秒 | 增加的时间主要在排队 |
+| vLLM 调度后 TTFT | 约 0.5 秒 | 约 0.5 秒 | 调度后的首 token 过程没明显变慢 |
+| TPOT | 基本不变 | 基本不变 | 当前证据不支持 decode 是主因 |
+| 输入长度 | 基本不变 | 基本不变 | 暂无证据说明 prompt 变长 |
 
-排查顺序：
+在这组示例里，第一条应查 admission 和排队原因，而不是换 attention kernel。真实排查按这个顺序进行：
 
-1. 看 queue time 是否升高。
-2. 看 input token 分布是否变长。
-3. 看 prefill tokens/s 是否下降。
-4. 看 prefix cache hit length 是否下降。
-5. 看 waiting 请求是否因为 free blocks 不足无法调度。
-6. 看 tokenizer CPU 和 API server CPU 是否满。
-7. 看长 prompt 是否被 chunked prefill 多轮处理。
+1. 先按实例和时间段切分队列指标，确认是不是某几台机器排队。
+2. 查看 waiting by reason、running 数量、KV cache 水位和抢占数，区分调度容量不够与 KV 空间卡住。
+3. 按 prompt 长度、业务路由和租户分组，排除长文档流量比例突然上升。
+4. 看 API server、tokenizer、chat template 和 RAG 前置链路；它们可能在 vLLM scheduler 之前花时间。
+5. 如果队列不高，而客户端首 token 仍慢，再看实际输入 token、新计算 prefill token、前缀缓存的节省量和多模态预处理。
 
-对应调优：
+初始处理方向要对应证据：
 
-1. 提高 `max_num_batched_tokens`，让更多 prefill tokens 能进入一轮。
-2. 启用或调优 prefix cache，减少重复 prefill。
-3. 对长 prompt 使用 chunked prefill，避免大尖刺。
-4. 增加 API server 或 tokenizer 处理能力。
-5. 长短请求分队列或分实例。
-6. 对 RAG 输入做 rerank、压缩和上下文预算控制。
+- 等待队列高且 GPU 有可用执行能力：检查请求是否卡在 admission、API server 或 CPU 调度环节。
+- waiting 因容量上升，decode 批次已经很大：先减少超长请求混跑或做业务隔离，评估降低活跃并发。
+- 长 prompt 的 prefill 占比上升：检查 chunked prefill、prompt 预算和前缀复用，不要只调大 token 预算。
+- 检索或工具调用耗时上升：模型服务参数解决不了前置链路问题。
 
-注意：提高 `max_num_batched_tokens` 可能改善 TTFT，但也可能让 decode TPOT 抖动，所以必须同时看 streaming 体验。
+提醒：vLLM 的逐请求 TTFT 与客户端从发请求到首 token 的计时起点不同。排查时若只比较其中一个，很容易把排队时间漏掉。[Per-Request Metrics](https://docs.vllm.ai/en/v0.32.0/features/per_request_metrics/)
 
 ## 25.6 TPOT 高怎么排查
 
-TPOT 高表示后续 token 输出慢，用户看到“打字很慢”。
+TPOT 高时，用户通常已经看到首 token，但后续输出像慢速打字。先确定慢的是模型内部 decode，还是 token 已生成但没有顺利送到用户手上。
 
-常见原因：
+| 同时看到的现象 | 更值得检查 |
+|---|---|
+| vLLM decode 时间和输出间隔都变差 | batch 组成、上下文长度、KV 访问、GPU kernel、TP 通信 |
+| decode 指标正常，客户端 token 间隔变差 | detokenize、API server、代理缓冲、网络 backpressure、客户端渲染 |
+| 只有混入长输入时变差 | prefill 是否占用本轮预算，chunked prefill 的调度效果 |
+| 只有某个并行拓扑变差 | TP 跨卡/跨节点通信和实际网络路径 |
+| 只有特别长的对话变差 | decode 时不断读取更长上下文的成本，以及服务是否需要分流 |
 
-1. decode batch 太大。
-2. 每轮混入太多长 prefill，阻塞 decode。
-3. KV Cache 读取效率差。
-4. 上下文过长，attention 读 KV 成本高。
-5. TP 通信开销过大。
-6. CPU scheduler loop 或 sampling 慢。
-7. detokenization 或 streaming flush 慢。
-8. speculative decoding 接受率低，额外开销抵消收益。
-9. 量化 kernel 不适合当前 batch 或硬件。
+一个能落地的排查做法，是在同一请求上记录 token 产生时间、服务端发送时间和客户端接收时间。若记录不到模型内部 token 时间，至少从 vLLM 的 request decode、ITL 指标和客户端 trace 交叉判断，并明确这些指标并不完全等价。
 
-排查顺序：
+先改的项目也要针对证据：长 prefill 干扰 decode 时，测 chunked prefill 的 token budget；通信时间上升时，先审查 TP group 是否跨越慢速互联；客户端接收抖动时，先检查代理是否缓冲 SSE。不要把“减小 max_num_seqs”当成所有 TPOT 问题的通用解，因为它可能减轻资源压力，也可能把请求留在队列里。
 
-1. 区分 engine TPOT 和 client-observed TPOT。
-2. 看 decode step time 是否增加。
-3. 看每轮是否混入大 prefill。
-4. 看 running batch size 和上下文长度分布。
-5. 看 GPU memory bandwidth 和 KV cache block metrics。
-6. 看 NCCL 通信时间，尤其 TP 跨节点或 TP 太大时。
-7. 看 detokenizer、HTTP SSE、网关和客户端接收时间。
-
-对应调优：
-
-1. 降低 `max_num_batched_tokens`，减少 prefill 对 decode 的阻塞。
-2. 使用 decode-first 或更严格的 chunked prefill 策略。
-3. 降低 `max_num_seqs`，减少每轮 decode 压力。
-4. 优化 TP 拓扑，把 TP group 放在 NVLink/NVSwitch 内。
-5. 检查量化 kernel 和 attention backend 是否合适。
-6. 对超长上下文请求限流或单独实例。
+Attention backend 也属于可测变量，但先确认当前模型、GPU 和功能组合支持哪些 backend，再看启动日志实际选了哪一个。vLLM v0.32 会依据硬件、模型和配置自动选择；只有 profile 或对照实验指出它是瓶颈时，才值得手动指定并验证整条请求路径。[Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)
 
 ## 25.7 吞吐低怎么排查
 
-吞吐低不一定等于延迟高。
+吞吐低有两种完全不同的情况：
 
-常见现象：
+- 到达的工作量本来就不足，GPU 没有持续收到请求。
+- 请求已经排队，但系统每秒完成的 token 或请求仍然上不去。
 
-1. GPU utilization 低。
-2. output tokens/s 低。
-3. QPS 上不去。
-4. waiting queue 很短但 GPU 不满。
-5. batch size 总是很小。
+先同时画出请求到达率、成功完成率、输入输出 token 速率、队列长度和延迟分位数。若请求不够多，GPU 利用率不高并不代表服务有瓶颈；若队列持续增长，服务能力才可能跟不上需求。
 
-可能原因：
+| 观察组合 | 下一步判断 |
+|---|---|
+| 队列短、GPU 空、到达率低 | 负载不足，不能据此推断模型慢 |
+| 队列长、GPU 忙、完成率稳定 | 可能已经接近计算或显存容量，检查 SLA 与扩容 |
+| 队列长、GPU 不忙 | 看 CPU、API server、engine core、KV admission 和 worker 是否等待 |
+| QPS 低但输出 token/s 正常 | 单请求输出可能很长；按 token 工作量看服务能力 |
+| 请求完成很多但 output token/s 低 | 输出短、到达模式或 decode batch 组成可能限制吞吐 |
 
-1. 流量不足，batch 填不满。
-2. scheduler 没有有效 continuous batching。
-3. `max_num_seqs` 太小。
-4. `max_num_batched_tokens` 太小。
-5. CPU 或 tokenizer 跟不上。
-6. API server 成为瓶颈。
-7. worker kernel launch 或 model runner 准备 metadata 慢。
-8. TP/PP 通信让 GPU 等待。
-9. 请求输出太短，decode batch 难以维持。
-
-对应调优：
-
-1. 提高 `max_num_seqs`，让更多 running 请求同时 decode。
-2. 提高 `max_num_batched_tokens`，增加每轮 token 工作量。
-3. 增加 API server count 或输入处理并行度。
-4. 使用 DP 扩展副本吞吐。
-5. 合理开启 CUDA graph/compile 优化。
-6. 对流量做聚合、批处理或离线 batch serving。
-
-但要注意：吞吐提升可能以 p99 延迟恶化为代价。
+不要仅凭 GPU utilization 就调高并发。若主机 CPU 不足、tokenizer 慢、请求到达有大空档，增大 max_num_seqs 可能没有收益。若确认 GPU 空闲、请求正在等待且每轮 batch 太小，再按一次只改一个变量的方式验证。
 
 ## 25.8 显存 OOM 怎么排查
 
-vLLM-like 服务的显存通常包括：
+先辨别是启动时 OOM，还是服务运行一段时间后 OOM。两类问题的证据不同。
 
-```text
-模型权重 + KV Cache + activation/workspace + CUDA graph + communication buffers + runtime overhead
-```
+| 时机 | 优先检查 |
+|---|---|
+| 加载模型或启动 profile 时 | 权重是否能放下、并行配置、CUDA graph 和 workspace 预留、多模态 profile、其他 GPU 进程 |
+| 高并发或长上下文时 | 同时运行请求数、输入和输出 token、KV cache 水位、请求是否频繁被抢占 |
+| 取消请求后仍持续异常 | 请求清理、引擎日志、是否有真实未释放分配；不能只根据 nvidia-smi 显存数字判断 |
+| 只有多模态请求触发 | 图片/视频/音频数量和尺寸、profile hint、处理器与 encoder 缓存 |
 
-常见 OOM 原因：
+vLLM 会使用 GPU cache pool；预分配的显存不一定会随每个请求结束而返回给系统。因此要结合 KV cache 使用率、free blocks、allocation failure、running/waiting 和 preemption 来判断。缓存中可回收的空闲前缀块也不等于显存泄漏。
 
-1. 模型权重本身太大。
-2. `max_model_len` 太大，KV cache profile 预算过高。
-3. `max_num_seqs` 太大，同时活跃请求过多。
-4. 长 prompt 或长输出太多。
-5. prefix cache 保留过多但命中低。
-6. preemption/recompute 频繁。
-7. CUDA graph capture sizes 占用额外显存。
-8. 多模态输入 profile 预留过大。
-9. 取消、超时、失败路径没有释放 KV blocks。
-
-对应调优：
-
-1. 降低 `max_model_len`。
-2. 降低 `max_num_seqs`。
-3. 降低 `max_num_batched_tokens`。
-4. 限制 max output tokens。
-5. 提高 `gpu_memory_utilization`，但要保留安全余量。
-6. 使用 TP/PP 分摊权重显存。
-7. 使用量化降低权重显存。
-8. 调整 CUDA graph capture sizes 或启用 eager 模式换显存。
-9. 限制多模态输入数量和尺寸。
-10. 检查 free KV blocks 是否在请求结束后恢复。
-
-不要只看 `nvidia-smi`。vLLM 可能预分配 KV cache pool，显存不回落不一定是泄漏；要看 free blocks、used blocks、allocation failures 和 active requests。
+v0.32 的内存文档把权重、上下文长度、并发数、CUDA graph 和多模态输入都列为需要管理的资源。实务上可以按顺序检查：模型权重是否能装载；最大上下文和最大输出是否符合业务；并发是否超出 KV 容量；再评估减少 CUDA graph capture 或限制多模态输入。关闭图捕获可能降低稳态性能，不能只以启动时是否成功作为结论。[Conserving Memory](https://docs.vllm.ai/en/v0.32.0/configuration/conserving_memory/)
 
 ## 25.9 preemption 频繁意味着什么
 
-vLLM 优化文档中提到，当 KV cache 空间不足以处理所有 batched requests 时，系统可能 preempt 某些请求，后续 recompute。
+可以把 KV cache 想成一组正在被请求占用的工作台。新请求需要空间时，服务可能先让某些请求暂停，释放部分工作台；等空间合适后再重新计算。vLLM V1 文档说明其默认抢占模式是 RECOMPUTE，重新计算会增加端到端耗时。[Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)
 
-preemption 的意义是保护系统不直接 OOM。
+看到抢占数上升时，逐项核对：
 
-但频繁 preemption 是坏信号。
+1. 同一时段 running 请求数和 prompt/output 长度是否上升。
+2. KV cache 使用率、抢占次数和排队是否同步变化。
+3. 是否把长上下文请求和实时短请求放在同一实例。
+4. 当前模型权重是否占用过多空间，是否有合理的并行或量化选择。
+5. gpu_memory_utilization 或显式 KV cache 配置是否留了太少预算。
 
-它通常说明：
-
-1. KV cache budget 不够。
-2. 并发设置过高。
-3. 请求上下文过长。
-4. `max_num_batched_tokens` 或 `max_num_seqs` 太激进。
-5. prefix cache 占用过多。
-6. TP/PP 设置导致每卡可用 KV 空间不足。
-
-优化方向：
-
-1. 提高 `gpu_memory_utilization`。
-2. 降低 `max_num_seqs`。
-3. 降低 `max_num_batched_tokens`。
-4. 缩短 `max_model_len`。
-5. 增加 TP 或 PP，让权重占用下降。
-6. 对长上下文请求限流。
-7. 排查 prefix cache 命中率和 eviction。
-
-面试里要说清楚：preemption 是鲁棒性机制，不是性能优化。频繁 preemption 会伤害 E2E latency。
+第一轮可以尝试降低活跃请求数或每轮 token 预算、控制长请求、为长上下文业务分配独立容量。提高 gpu_memory_utilization、增加 TP 或 PP 也可能给 KV 留出空间，但前者减少同卡安全余量，后两者可能增加通信或延迟。改完要看抢占是否下降、排队是否因此变长、总吞吐和 p99 是否可接受；不要以“抢占归零”作为唯一目标。
 
 ## 25.10 `max_num_batched_tokens` 怎么调
 
-`max_num_batched_tokens` 控制每个 engine step 最多处理多少 tokens。
+把这个参数理解为 scheduler 一轮最多安排多少 token 工作。它不是并发请求数，也不等于一个请求的最大长度。一个 iteration 可能混合多个请求的 decode token 和 prompt prefill token。
 
-它同时影响 prefill 和 decode。
+vLLM v0.32 的 V1 chunked prefill 会先安排待 decode 的请求，再用剩余 token budget 安排 prefill；长 prompt 放不下一轮时可以拆成多个 chunk。官方文档描述了这种取舍：预算小一些通常有利于 inter-token latency；预算大一些可以让更多 prefill 一次进入执行，倾向改善 TTFT。文档还给出特定 GPU/小模型场景下的大预算吞吐建议，但这不是通用最优值。[Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)
 
-调大：
+调整时先问当前在保护什么：
 
-1. 更容易接纳长 prefill。
-2. TTFT 可能变好。
-3. input tokens/s 可能提升。
-4. GPU 利用率可能提升。
-5. 但单轮执行时间变长，decode TPOT 可能抖动。
+- 实时对话更怕后续 token 卡顿：优先测较小预算，同时观察长 prompt 的 TTFT。
+- RAG 的首 token 高且证据指向 prefill：测较大预算，同时盯住 decode ITL。
+- 离线批处理主要看总 token 吞吐：可以容忍更高单请求延迟，再测试较大预算。
 
-调小：
-
-1. 单轮延迟更稳定。
-2. decode 更平滑。
-3. 长 prompt 可能被 chunk 成更多轮。
-4. TTFT 可能变差。
-5. 吞吐可能下降。
-
-经验判断：
-
-1. 低延迟聊天：偏小，优先稳定 TPOT。
-2. 长文档 RAG：适中，配合 prefix cache 和 chunked prefill。
-3. 离线 batch 生成：偏大，优先吞吐。
-
-vLLM 文档中也提到，chunked prefill 场景下调小 `max_num_batched_tokens` 可以改善 inter-token latency，调大则可能改善 TTFT 和吞吐。
+在 v0.32 Engine Arguments 中，该参数定义为单个 iteration 可处理的 token 上限；文档提示 CLI 展示的默认值主要方便测试，实际配置应按 EngineArgs 的生产配置确定。因此上线前先记录实际启动参数，不要照抄别的版本或博客里的默认值。[Engine Arguments](https://docs.vllm.ai/en/v0.32.0/configuration/engine_args/)
 
 ## 25.11 `max_num_seqs` 怎么调
 
-`max_num_seqs` 控制同时参与调度的最大 sequence 数。
+把 max_num_seqs 理解成一次 iteration 最多处理多少条 sequence。它不是 QPS 上限，也不直接表示 GPU 上当前一定同时跑满这么多请求。请求长度不同，每条 sequence 占用的 KV 空间也不同。
 
-调大：
+增大它可能让 decode batch 变大，但也可能提高 KV 压力和每轮处理成本；减小它可能缓解显存与尾延迟压力，也可能让等待队列增长。先观察 running、waiting、KV 水位、抢占和 token 速率，再决定它是不是主因。
 
-1. 并发能力更高。
-2. decode batch 更大。
-3. GPU 利用率可能提升。
-4. KV Cache 压力更大。
-5. scheduler/sampling/output processing 开销更大。
-
-调小：
-
-1. KV Cache 压力下降。
-2. p99 可能更稳定。
-3. 但吞吐上限下降。
-4. 高峰时 queue time 可能升高。
-
-如果 OOM 或 preemption 频繁，`max_num_seqs` 是最直接的保护阀之一。
-
-如果 GPU 很空、queue 很短但 batch 很小，适当提高它可能有效。
+v0.32 Engine Arguments 还区分 max_num_active_seqs：max_num_seqs 会影响 model runner 的容量，而 max_num_active_seqs 可限制 scheduler 实际允许进入 RUNNING 的请求数。版本允许时，这给了工程师一个更细的控制点；具体可用性和默认行为仍要查正在部署的版本。[Engine Arguments](https://docs.vllm.ai/en/v0.32.0/configuration/engine_args/)
 
 ## 25.12 `gpu_memory_utilization` 怎么调
 
-`gpu_memory_utilization` 控制 vLLM 可使用 GPU 显存的比例，通常影响 KV cache 预留空间。
+这个参数是 vLLM 实例可使用设备显存的比例限制，不等于“全部分给 KV cache 的比例”。引擎还要为权重、图捕获、工作区和运行时资源留空间。
 
-调大：
+vLLM v0.32 Engine Arguments 文档写明默认值为 0.92，并强调这是每个 vLLM 实例自己的限制，不会自动协调同一张 GPU 上的其他实例。若人为把多个实例的比例相加超过可用显存，启动时可能没事，后续分配仍可能冲突。若显式设置 kv_cache_memory_bytes，vLLM 会忽略 gpu_memory_utilization 对 KV cache 大小的推断。[Engine Arguments](https://docs.vllm.ai/en/v0.32.0/configuration/engine_args/)
 
-1. KV Cache 空间增加。
-2. 可支持更多并发或更长上下文。
-3. preemption 可能减少。
-4. 但留给 CUDA graph、临时 buffer、通信和系统波动的余量减少。
+适合这样调：
 
-调小：
+1. 先从启动日志确认实际 KV cache 大小、共享 GPU 进程和启动时可用显存。
+2. 抢占多且显存确有余量时，小步提高限制，观察 KV 容量和峰值余量。
+3. OOM 后先确认是不是其他进程、图捕获、多模态输入或最大上下文导致，再决定调低限制或调整资源。
+4. 若有独立 KV cache memory 配置，先确认哪个配置项在当前版本里真正生效。
 
-1. 安全余量增加。
-2. OOM 风险可能下降。
-3. 但可用 KV blocks 减少，并发能力下降。
-
-不要盲目设成接近 1。生产中要考虑：
-
-1. 模型加载波动。
-2. CUDA graph 额外内存。
-3. NCCL buffer。
-4. 多模态临时 tensor。
-5. 其他进程占用。
+不要用一个接近 1 的“万能值”覆盖所有机器；共享 GPU、容器限额和在线负载变化都会改变安全边界。
 
 ## 25.13 `max_model_len` 和上下文预算
 
-`max_model_len` 决定模型允许的最大上下文长度，也会影响 memory profiling 和容量估算。
+max_model_len 是允许的 prompt 与输出上下文总长度上限。它不是一个承诺：任何请求都能在最大并发下以同样速度跑满这个长度。v0.32 文档允许从模型配置推导长度，也允许设置 auto 让服务选择显存能容纳的最大长度；自动选择结果依赖当前硬件与配置。[Engine Arguments](https://docs.vllm.ai/en/v0.32.0/configuration/engine_args/)
 
-设置过大：
+更实用的做法是按业务给预算：
 
-1. KV Cache 预算压力增加。
-2. 最大并发估算下降。
-3. 长请求可能拖慢调度。
-4. 用户可能无意中提交超长 prompt。
+| 请求类型 | 设计时要做的事 |
+|---|---|
+| 短对话 | 限制历史轮数和输出长度，避免无界增长 |
+| RAG | 设检索片段数量、去重和压缩策略，再给输入留上限 |
+| 长文档分析 | 单独设队列、并发和超时，明确可接受的 TTFT |
+| 多模态 | 限制媒体数量和尺寸，核对模型实际支持的上下文 |
+| 离线任务 | 用独立批处理能力，不要抢实时请求的 SLA |
 
-设置过小：
-
-1. 长文档任务无法完成。
-2. RAG 召回内容被截断。
-3. 多轮对话上下文不足。
-
-正确做法是按业务分层：
-
-1. 普通聊天实例：较短上下文。
-2. 长文档 RAG 实例：长上下文，单独限流。
-3. 离线分析实例：更长上下文，弱化实时 SLA。
-
-不要让所有业务共用一个最大上下文实例。
+还要检查接口侧的 max_tokens、历史裁剪和异常大请求拒绝。只修改模型服务的 max_model_len，不能代替业务侧上下文预算。
 
 ## 25.14 Chunked prefill 怎么看
 
-Chunked prefill 把长 prompt prefill 拆成多个小块，和 decode 混合调度。
+长 prompt 的 prefill 一次占用很多计算；decode 请求则需要频繁回来生成下一个 token。Chunked prefill 就像把一大批输入拆成几段，给长输入和正在生成的请求轮流安排执行机会。
 
-收益：
+在 vLLM V1 v0.32 中，只要配置和模型支持，chunked prefill 会默认启用；调度时优先处理已有 decode 请求，再用本轮剩余 token budget 放入 prefill。实际效果要看输入分布和 GPU，不能只凭开启状态判断好坏。[Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)
 
-1. 长 prompt 不会一次性霸占 GPU。
-2. decode 请求 TPOT 更稳定。
-3. 更容易填充 token budget。
-4. 适合长短请求混合负载。
+上线前比较同一组短请求与长请求混合流量，观察：
 
-代价：
+- 长请求的首 token 时间是否可接受。
+- 短请求的 ITL/TPOT 是否更稳定。
+- prefill 的完成时间是否被拉得过长。
+- 每轮实际处理的 token 数和总 token 吞吐有没有变化。
+- 是否出现新的排队或 KV 容量问题。
 
-1. 某些请求完成 prefill 需要多轮。
-2. TTFT 可能受 chunk 策略影响。
-3. scheduler 状态更复杂。
-
-观察指标：
-
-1. chunked prefill 次数。
-2. 每个请求 prefill chunks 数。
-3. decode step time 是否更稳定。
-4. TTFT 是否恶化。
-5. input tokens/s 是否提升。
-
-调优核心是平衡 TTFT 和 TPOT。
+如果短请求变顺、长请求却超过业务首 token SLO，就要考虑分流或调整预算，而不是继续增大 token budget。
 
 ## 25.15 Prefix cache 怎么调
 
-Prefix cache 的目标是减少重复前缀 prefill。
+前缀缓存适合重复使用相同开头的请求，例如固定的 system prompt 或大量相同的工具说明。vLLM 的缓存按 KV block 中的 token 以及该 block 之前的 prefix token 形成 hash；真正复用的前提是 token 前缀匹配，不是文字大意相似。[Automatic Prefix Caching](https://docs.vllm.ai/en/v0.32.0/design/prefix_caching/)
 
-要看这些指标：
+调试时按下面顺序看：
 
-1. hit rate。
-2. hit prefix length。
-3. saved prefill tokens。
-4. eviction count。
-5. cached-but-free blocks。
-6. cache hit by tenant/model/route。
-7. TTFT by hit length bucket。
+1. prefix_cache_queries 和 prefix_cache_hits 的单位是 token，不是请求。请求数相同，输入长度不同，计数比例也会受影响。
+2. 比较命中 token 和总 prompt token，再看 prompt_tokens_cached、prefill 时间和 TTFT 是否真的改善。
+3. 检查 system prompt、模板、工具说明、检索排序和动态时间戳是否改变了前缀 token。
+4. 检查请求是否分散到多个 DP rank 或副本，导致需要的缓存不在当前实例。
+5. 如果命中不低但 TTFT 没改善，查队列和前置链路；缓存只减少重复 prefill，不会自动减少 decode 或网络时间。
 
-命中率低的常见原因：
-
-1. prompt 前缀实际不一致。
-2. chat template 插入动态字段。
-3. RAG chunk 顺序不稳定。
-4. cache salt 粒度过细。
-5. 请求被 DP 路由打散。
-6. cache 容量太小，频繁 eviction。
-7. LoRA 或多模态 hash 不一致。
-
-调优方式：
-
-1. 稳定 system prompt 和工具说明。
-2. 固定 RAG 文档排序和版本。
-3. 对相同会话或租户做 cache-aware routing。
-4. 避免不必要动态字段进入 prefix。
-5. 监控 prefix cache 占用和收益，命中低时考虑关闭或隔离。
+稳定公共前缀有帮助，但不要为了提高命中率把用户数据混入不合适的缓存域。缓存设计还要考虑租户隔离和实际路由策略。
 
 ## 25.16 并行策略怎么参与调优
 
-TP：
+用同一模型和请求流量来比较并行方式，先回答“单个模型副本能否装下”，再回答“需要更多副本提高总吞吐吗”。
 
-1. 解决单卡放不下和权重显存压力。
-2. 可给 KV cache 腾空间。
-3. 但增加通信，可能伤害 TPOT。
-4. 优先放在同机高速互联内。
+| 现象或目标 | 可以评估的方向 | 要一起测的代价 |
+|---|---|---|
+| 模型能放在单卡 | 先测单卡单副本 | 可能没有足够总吞吐，需评估副本数 |
+| 单卡放不下，单节点多卡可装下 | 同节点 TP | 通信开销、互联带宽和 decode 延迟 |
+| 单节点放不下，需要跨节点 | 结合 TP 与 PP | 网络路径、stage 空转和端到端延迟 |
+| 单副本能跑，但总请求吞吐不够 | 增加 DP 副本 | 每个副本有独立运行状态与 KV cache，路由会影响局部性 |
+| MoE 专家计算或通信成为瓶颈 | 测 EP 及其与其他策略的组合 | expert 热点、token dispatch 和网络开销 |
 
-PP：
-
-1. 解决单节点放不下或 TP 跨节点太贵。
-2. 但可能增加单请求延迟和 pipeline bubble。
-
-DP：
-
-1. 解决总吞吐不足。
-2. 每个 rank KV cache 独立。
-3. 路由会影响 prefix cache locality 和 p99。
-
-EP：
-
-1. 解决 MoE expert 权重和计算分布。
-2. 但要关注 expert 负载不均和 routing 通信。
-
-调优原则：
-
-```text
-单副本放不下 -> TP/PP
-单副本能跑但 QPS 不够 -> DP
-MoE experts 成为瓶颈 -> EP
-TPOT 被通信拖慢 -> 降低跨节点 TP 或调整拓扑
-```
+vLLM 的 v0.32 scaling 文档建议：模型能装入单卡时优先评估单卡；单节点多卡场景可使用 TP；跨节点时可组合 TP 与 PP。文档给出的配置只是放置模型的起点，不是速度保证。最终用实际拓扑测 TTFT、TPOT、吞吐和通信指标。[Parallelism and Scaling](https://docs.vllm.ai/en/v0.32.0/serving/parallelism_scaling/)
 
 ## 25.17 CPU 瓶颈和 NUMA 问题
 
-vLLM V1 多进程架构下，至少有 API server、engine core 和每个 GPU worker 需要 CPU。
+GPU 利用率低但队列在增加时，要看 GPU 外面的工作有没有把任务送到 GPU。vLLM V1 的 API server 要处理 HTTP、tokenization 和输入处理；engine core 负责 scheduler；GPU worker 负责模型计算。CPU 被挤占会影响输入处理、调度和流式输出。官方文档给出的只是最低物理核心估算，生产还要给操作系统、框架线程和其他服务留余量。[Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)
 
-CPU 不足会导致：
+实际排查可以按进程看：
 
-1. tokenizer 慢。
-2. chat template 慢。
-3. 多模态加载慢。
-4. scheduler loop 慢。
-5. kernel launch 间隔变大。
-6. detokenization 慢。
-7. streaming flush 慢。
+- API server：CPU 是否打满，模板和 tokenizer 是否耗时上升。
+- engine core：是否有调度延迟，是否被虚拟化或 CPU 争用影响。
+- GPU worker：CPU 线程是否不足，kernel launch 是否间断。
+- 系统拓扑：worker 绑定的 CPU 与 GPU 是否跨 NUMA 节点，内存访问是否跨 socket。
 
-典型现象：
-
-```text
-GPU utilization 不高，但 queue time 和 TPOT 都在抖。
-```
-
-排查：
-
-1. 看 API server CPU。
-2. 看 engine core CPU。
-3. 看 worker CPU。
-4. 看 tokenization latency。
-5. 看 scheduler step interval。
-6. 看 NUMA 绑定是否合理。
-
-vLLM 文档中提到，多 socket GPU 机器上 worker 如果跑在离 GPU 远的 NUMA node 上，性能会下降。可以通过 NUMA binding 让 worker CPU 和内存靠近对应 GPU。
+NUMA 绑定不是“开了就快”。v0.32 的相关说明里，GPU 执行进程的绑定与 API server 进程不同；某个绑定参数不会自动覆盖所有进程。先确认机器拓扑和进程亲和性，再比较绑定前后的真实请求流量。[Optimization and Tuning](https://docs.vllm.ai/en/v0.32.0/configuration/optimization/)
 
 ## 25.18 Streaming 和输出链路坑
 
-模型生成 token 不代表用户收到 token。
+模型已经生成 token，不等于用户已经收到 token。排查流式体验时要把三处时间分开记录：
 
-Streaming 链路包括：
+| 时间点 | 建议记录位置 |
+|---|---|
+| 模型/引擎生成输出事件 | 引擎或服务端生成路径 |
+| API server 发出 SSE/响应 chunk | API 层发送日志 |
+| 网关或客户端实际收到 chunk | 网关和客户端 trace |
 
-```text
-sample token -> detokenize -> output processor -> API server -> gateway/proxy -> client
-```
+如果前两处正常、客户端收到时间变差，检查代理是否缓存或合并 SSE chunk、压缩是否影响 flush、网络是否有 backpressure、客户端是否把接收后的渲染做得太重。若 token 还没从引擎出来，再回到 decode、CPU 和调度指标。
 
-常见坑：
-
-1. 网关缓冲 SSE。
-2. gzip 或代理合并 chunk。
-3. 客户端渲染太频繁。
-4. detokenizer 慢。
-5. logprobs 或结构化输出处理慢。
-6. 网络 backpressure。
-7. 客户端断开没有及时 abort。
-
-排查方式：
-
-1. 记录 model token time。
-2. 记录 server send time。
-3. 记录 client receive time。
-4. 三段时间对齐。
-
-如果 model token time 正常但 client receive time 抖动，继续优化 model runner 没意义。
+vLLM 的服务端指标适合观察引擎阶段；跨网关和客户端的时间需要由业务链路自己埋点。不要把一个服务端 histogram 直接称为“用户看到的首字时间”。
 
 ## 25.19 多模态 serving 的特殊调优
 
-多模态模型多了几类资源：
+图像、视频和音频请求比纯文本多了媒体读取、processor、encoder 和中间张量。先记录每种模态的数量、尺寸或时长，再看 CPU 处理时间、processor cache 命中、encoder 用时、显存和实际 prompt token。
 
-1. media loading CPU。
-2. processor cache。
-3. encoder cache。
-4. vision/audio encoder activation。
-5. placeholder tokens。
-6. 多模态 embedding 注入。
+vLLM v0.32 的 mm_processor_cache_gb 是处理器缓存预算，用来避免重复处理多模态输入；文档说明它会按 API server 与 data-parallel engine core 进程布局复制。它不是 KV cache 配额，也不是“设大就一定快”。超出预算的单个处理结果可以不缓存而继续服务。[Multi-Modal Configuration](https://docs.vllm.ai/en/v0.32.0/api/vllm/config/multimodal/)
 
-常见问题：
+可按请求类型采取措施：
 
-1. 图片或视频过多导致预处理慢。
-2. dummy profile 预留过大导致显存浪费。
-3. processor cache 占用 CPU memory。
-4. 多 API server 下 IPC cache 效果变化。
-5. 多模态 hash 不一致导致 prefix cache 失效。
-
-调优方式：
-
-1. 限制每个 prompt 的图片、视频、音频数量。
-2. 配置合理的多模态尺寸 hint。
-3. 调整 processor cache 大小。
-4. 对文本-only 请求使用文本-only 实例。
-5. 分开部署多模态和纯文本流量。
+1. 业务不接受的视频尺寸或帧数，在入口限流或拒绝。
+2. 高频重复媒体请求，测处理器缓存是否真正减少处理时间。
+3. 多 API server 下，重新评估缓存占用和进程之间的数据共享方式。
+4. 纯文本请求长期被多模态流量影响时，测独立实例或路由隔离。
+5. 调整媒体数量和尺寸时，同时验证输出质量和业务效果。
 
 ## 25.20 量化不是只看显存
 
-量化可以降低权重显存，但不一定提升速度。
+权重量化可能减少模型权重的显存占用，但不能据此直接推导出吞吐或延迟一定改善。实际表现取决于硬件是否支持相应实现、运行时选中的 kernel、batch 形状和工作负载。量化格式的硬件兼容性也会随 vLLM 版本改变。[Quantization](https://docs.vllm.ai/en/v0.32.0/features/quantization/)
 
-原因：
+验收时把三个问题分开：
 
-1. kernel 不一定更快。
-2. dequant 开销可能抵消收益。
-3. 小 batch 下通信或调度仍是瓶颈。
-4. KV Cache 没有同步变小。
-5. 质量退化可能带来重试和人工修正成本。
+- 能不能部署：模型格式、GPU 架构和当前 vLLM 版本是否兼容？
+- 性能有没有改善：同一流量下 TTFT、TPOT、吞吐、显存和错误率如何变化？
+- 质量能不能接受：真实任务中的事实性、工具调用、结构化输出和长上下文是否退化？
 
-上线量化前要测：
-
-1. 业务真实 prompt。
-2. 长上下文。
-3. JSON/工具调用/结构化输出。
-4. 代码和数学。
-5. 安全边界。
-6. TTFT、TPOT、tokens/s、显存和 p99。
-
-量化目标是单位质量成本更低，而不是单看显存数字更小。
+权重量化与 KV cache 精度是不同配置方向。若目标是提升长上下文容量，要确认压缩的是哪部分内存；不要看到权重显存下降，就以为 KV cache 自动等比例变小。
 
 ## 25.21 调优实验应该怎么做
 
-每次只改一个主要变量。
+实验的关键是可复现，而不是参数组合得多。先固定模型、tokenizer、vLLM 版本、GPU 型号和拓扑、模板、采样参数，以及代表性的输入输出长度。
 
-推荐实验矩阵：
+一组简单实验可以这样走：
 
-1. baseline。
-2. 改 `max_num_batched_tokens`。
-3. 改 `max_num_seqs`。
-4. 改 `gpu_memory_utilization`。
-5. 开关 prefix cache。
-6. 开关或调整 chunked prefill。
-7. 改 TP/DP 配置。
-8. 改 quantization 或 attention backend。
+1. 记录当前配置作为 baseline。
+2. 用短对话、长 prompt、长输出、RAG 和业务峰值请求分别构造流量。
+3. 按目标到达率逐步加压，覆盖正常负载和接近 SLO 的负载。
+4. 每轮只改变一个主要变量，例如 token budget、活跃请求上限或经证据确认的 attention backend。
+5. 同时记录 p50/p95/p99、成功率、输入输出 tokens/s、queue、prefill/decode、KV 水位、抢占、缓存收益和资源使用。
+6. 固定种子或保存请求集，并记录每次运行的版本和参数。
+7. 结果不理想时保留原始数据，回到基线，不在多个变量同时变化的结果上归因。
 
-每组都记录：
-
-1. TTFT p50/p95/p99。
-2. TPOT p50/p95/p99。
-3. input/output tokens/s。
-4. queue time。
-5. GPU utilization。
-6. free KV blocks。
-7. preemption count。
-8. prefix cache hit saved tokens。
-9. error/timeout rate。
-
-压测流量必须覆盖真实长度分布：短 prompt、长 prompt、短输出、长输出、RAG、多轮对话、峰值并发。
+vLLM v0.32 的 bench serve 可以设置 request rate、burstiness、输入输出长度、warmup 和详细请求结果。request rate 为无穷时会同时发出所有请求，可用于突发压力场景，但不能替代按生产到达速率回放。压测最好包含真实的到达节奏与长短请求比例。[bench serve](https://docs.vllm.ai/en/v0.32.0/cli/bench/serve/)
 
 ## 25.22 常见线上事故和处理
 
-事故一：突然 TTFT 飙升。
+| 事故现象 | 第一组证据 | 先做什么 |
+|---|---|---|
+| TTFT 上升，TPOT 稳定 | 客户端首 token、服务端 queue、prompt 长度、API 与 RAG 耗时 | 找出增加的时间属于哪一段；不要先换 kernel |
+| TPOT 抖动，queue 正常 | decode、ITL、长 prefill 混入、通信和客户端收到时间 | 区分引擎输出和网络交付，再针对性调整 |
+| OOM 或 KV 分配失败 | 启动/运行阶段、KV 水位、并发、上下文、其他 GPU 进程 | 按故障时机缩小范围，临时限制超长请求 |
+| preemption 突然增加 | KV 使用率、running 数、上下文长度和请求峰值 | 降低活跃压力或隔离长请求，并验证队列代价 |
+| prefix cache 命中下降 | 模板版本、动态前缀、DP 路由、prompt token 变化 | 比较变化前后实际 token 前缀与命中 token 数 |
+| GPU 利用率低但 waiting 高 | waiting reason、CPU、engine core、API server、KV admission | 找到任务没送到 GPU 的位置，避免盲目加卡 |
 
-处理：先看 queue、route、API server CPU、input length、prefix cache hit、RAG 前置耗时。不要先换 kernel。
-
-事故二：TPOT 抖动，用户看到输出卡顿。
-
-处理：看 decode step time、chunked prefill、running batch size、NCCL、streaming send/receive。必要时降低 `max_num_batched_tokens`。
-
-事故三：频繁 OOM 或 allocation failure。
-
-处理：限流长请求，降低 `max_num_seqs`/`max_model_len`，检查 KV free blocks，确认 abort cleanup，临时降级 max output tokens。
-
-事故四：preemption 日志大量出现。
-
-处理：降低并发和 token budget，提高 KV cache 空间，隔离长上下文流量，评估 TP/PP。
-
-事故五：prefix cache 命中突然下降。
-
-处理：检查 chat template、system prompt 版本、RAG 排序、cache salt、DP 路由和 LoRA/multimodal hash。
-
-事故六：GPU 利用率低但排队严重。
-
-处理：检查 CPU、tokenizer、engine core loop、API server、worker hang、调度是否被 KV blocks 卡住。
+事故处理中先保存一小段时间窗口的请求 ID、配置、版本、核心指标和相关日志。只看整个集群的平均值，常会把单实例、单业务或单长度分布的异常藏起来。
 
 ## 25.23 上线调优的安全策略
 
-不要直接全量调参。
+让改动先经过一条可撤回的路径：
 
-建议：
+1. 保存当前配置和当前镜像版本，确认能够快速切回。
+2. 用代表性流量离线比较，并确认不是靠减少请求或改变输出长度换来的表面提升。
+3. 选一台实例或一小部分流量灰度，按业务类型和输入长度观察。
+4. 事先定义继续条件和回滚条件，例如 p99、错误率、OOM、拒绝率和质量指标。
+5. 逐步放大流量；每次放大后留出观察窗口，不把多个未验证配置一起发布。
+6. 灰度后继续看缓存和资源趋势，确认收益不是由短时暖机或特殊流量造成。
 
-1. 先离线 replay 真实流量。
-2. 再小流量灰度。
-3. 分业务线、分 prompt 长度观察。
-4. 设置 p99、OOM、error rate 自动回滚阈值。
-5. 保留旧配置和旧模型副本。
-6. 监控质量指标，不只监控性能。
-7. 对长上下文和高价值租户单独保护。
-
-调优可能改善平均吞吐，但伤害尾延迟或质量。生产系统要以 SLA 和成本综合判断。
+性能指标、SLA 和质量要一起看。吞吐提升但错误率升高，或延迟降低但答案质量退化，都不能算成功调优。
 
 ## 25.24 面试官会怎么问
 
-问题一：vLLM TTFT 高怎么排查？
+**问：vLLM 首 token 时间升高，你会先调哪个参数？**
 
-回答要点：拆 queue、tokenizer、prefill、prefix cache、KV block admission、前置 RAG/tool 链路。看 input length、prefill tokens/s、waiting queue 和 cache hit length。
+答题思路：先说客户端计时和服务端 TTFT 的口径，再看 queue、输入长度、prefill、CPU 和前置 RAG。只有证据指向 prefill token 预算时，才提出测 max_num_batched_tokens；若队列由 KV 空间限制，就优先处理上下文和活跃压力。
 
-问题二：TPOT 高怎么排查？
+**问：TPOT 和 ITL 有什么区别？**
 
-回答要点：看 decode step time、running batch、长 prefill 是否阻塞 decode、KV cache 读取、TP 通信、detokenization 和 streaming 链路。
+答题思路：TPOT 是按请求汇总输出速度的指标，ITL 看相邻流式输出事件之间的间隔。输出事件不一定每次只带一个 token，因此要确认服务端指标、客户端观测和请求级指标的定义。
 
-问题三：`max_num_batched_tokens` 调大有什么风险？
+**问：GPU 利用率低，是否应该提高并发？**
 
-回答要点：可能提升 prefill 吞吐和 TTFT，但单轮执行时间变长，decode ITL/TPOT 和 p99 可能变差。
+答题思路：先检查是否有足够到达流量、请求是否在等待、CPU/tokenizer 和 engine core 是否被卡住、KV admission 是否限制调度。只有证据表明 GPU 有余量且批次太小时，才试着提高并发并观察 p99 和 KV 压力。
 
-问题四：preemption 频繁说明什么？
+**问：增加 max_num_batched_tokens 有什么风险？**
 
-回答要点：通常说明 KV cache 空间不足或并发/token budget 太激进。可以调高 `gpu_memory_utilization`，降低 `max_num_seqs`/`max_num_batched_tokens`，缩短上下文或增加 TP/PP。
+答题思路：它限制单个 iteration 的 token 工作量。较大预算可能让更多 prefill 一次进入调度，但会影响 decode 输出间隔；要用长短请求混合流量验证 TTFT 和 ITL 的取舍。
 
-问题五：GPU 利用率低一定是模型太小吗？
+**问：preemption 频繁说明什么？**
 
-回答要点：不一定。可能是 CPU/tokenizer/API server/scheduler 慢，waiting queue 被 KV block 卡住，流量不足，batch 组不起来，或者 streaming/network 阻塞。
+答题思路：说明请求需要的 KV 空间与当前容量或并发安排发生冲突。先看上下文、活跃请求和 KV 水位，再评估降低压力、隔离长请求或增加资源。增加 TP/PP 也可能带来通信和延迟代价。
 
-问题六：怎么做 vLLM 调优实验？
+**问：你如何证明一次调参真的有效？**
 
-回答要点：固定真实流量分布，每次只改一个关键参数，同时记录 TTFT/TPOT/tokens/s/queue/free blocks/preemption/cache hit/error rate，并看 p95/p99，不只看平均吞吐。
+答题思路：固定版本、硬件、流量到达方式和输入输出长度；一次改一个主要变量；看分位延迟、成功率、吞吐、错误、KV 与质量；最后灰度验证并保留回滚点。
 
 ## 25.25 标准回答模板
 
-如果面试官问“你会如何调优 vLLM serving”，可以这样回答：
+如果面试官问“你会如何调优 vLLM serving”，可以用自己的经历替换下面的场景，但保留先观测、再改动、后验证的顺序：
 
-```text
-我不会先盲目调大 batch 或加 GPU，而是先把请求生命周期拆开观测。核心指标包括 TTFT、TPOT、E2E latency、queue time、prefill tokens/s、decode tokens/s、running batch size、KV block 使用、preemption、prefix cache hit、GPU/CPU 利用率和错误率。
+我会先确认问题是用户侧首 token、后续输出、整段响应，还是系统吞吐下降，并把客户端时间与服务端 queue、prefill、decode 指标分开看。然后按请求长度、业务路由和实例切分，确认是不是长 prompt、RAG 前置链路或某个副本引起。
 
-如果 TTFT 高，我会先看 queue time、input token 分布、prefill 性能、prefix cache 命中、tokenizer 和 RAG/tool 前置链路。调优可能包括提高 max_num_batched_tokens、优化 prefix cache、启用 chunked prefill、增加 API server 或隔离长 prompt。
+如果首 token 慢，我先检查队列等待、输入长度、prefill 新计算 token、tokenizer 和前置链路；如果后续 token 慢，我会对比 decode/ITL 与客户端接收时间，并检查长 prefill 干扰、KV 压力和 TP 通信。若 GPU 利用率低但仍有排队，我会检查 CPU、engine core 和 admission 原因，不会直接假设 kernel 有问题。
 
-如果 TPOT 高，我会看 decode step time、running batch size、长 prefill 是否阻塞 decode、KV cache 读取、TP 通信和 streaming 链路。调优可能是降低 max_num_batched_tokens、降低 max_num_seqs、优化 TP 拓扑、调整 attention backend 或减少超长上下文混跑。
+定位到具体瓶颈后，我只改一个主要变量，并事先写明预期和代价。例如，我可能测试较小 token budget 是否改善短请求的输出间隔，同时确认长请求 TTFT 是否恶化。实验使用代表性的请求长度和到达节奏，比较 p50/p95/p99、成功率、tokens/s、队列、KV、抢占和质量。
 
-如果 OOM 或 preemption 频繁，我会看 free KV blocks、allocation failures、max_model_len、max_num_seqs、prefix cache 占用和请求长度分布。处理方式包括降低并发和上下文预算、提高 gpu_memory_utilization、使用 TP/PP 分摊权重、限制长请求和检查 abort cleanup。
-
-最后所有调参都要基于真实流量 replay 和灰度，比较 p50/p95/p99、tokens/s、错误率和成本，而不是只看平均 QPS。
-```
+最后我会先小流量灰度，设定回滚条件，确认收益在真实流量中仍成立，再逐步扩大。这样能说明我不仅知道参数名称，还知道如何验证参数对业务目标的影响。
 
 ## 25.26 小练习
 
-1. 设计一个 vLLM dashboard，包含 TTFT、TPOT、queue、KV blocks、prefix cache、preemption、GPU/CPU 指标。
-2. 给定现象“TTFT p99 飙升但 TPOT 正常”，列出 8 个排查方向。
-3. 给定现象“TPOT 抖动但 TTFT 正常”，列出 8 个排查方向。
-4. 设计一组实验比较 `max_num_batched_tokens=2048/4096/8192/16384` 的效果。
-5. 解释为什么 prefix cache 命中率高但吞吐不一定提升。
-6. 设计一个长上下文流量的限流和降级策略。
+1. 给一个线上服务设计 dashboard：至少分开显示客户端首 token、vLLM queue、prefill、decode/ITL、成功率和 KV 水位。说明每个指标回答什么问题。
+2. 假设 p95 首 token 上升、服务端 decode 正常。写出至少五条排查路径，并注明哪条证据会让你排除它。
+3. 假设只有客户端 ITL 变差，而 vLLM decode 指标稳定。画出你会检查的服务端发送、网关和客户端三个时间点。
+4. 为一组短对话加 RAG 长 prompt 的流量设计一个 token budget 实验。写明 baseline、每次改动、观察指标和回滚条件。
+5. prefix_cache_hits 上升，但 TTFT 没改善。列出三种可能解释，并说明还需要看哪些指标。
+6. 为超长上下文请求设计限流和降级方案，说明对短请求 SLA、错误率和成本的影响。
+7. 用两分钟口头回答：模型首 token 变慢时，你如何区分排队、prefill、tokenizer 和网关问题？
+
+自查标准：每个答案都能说清“观察什么、如何判断、先改什么、可能牺牲什么、怎样验证”。如果只列参数名，没有诊断证据，就还没有完成练习。
 
 ## 25.27 本章总结
 
-vLLM 性能调优的核心是指标拆解和 trade-off。
+性能调优从一条用户请求开始。先用客户端与服务端的时间戳区分等待、prefill、decode 和返回链路，再结合请求长度、队列、KV、CPU/GPU 与缓存数据找瓶颈。
 
-TTFT 主要受 queue、tokenizer、prefill、prefix cache 和前置链路影响；TPOT 主要受 decode step、KV cache 读取、通信、调度和 streaming 链路影响；吞吐受 batch 填充、token budget、GPU/CPU 协同和并行策略影响；显存则由权重、KV cache、CUDA graph、workspace、prefix cache 和多模态缓存共同决定。
+max_num_batched_tokens 控制每轮 token 工作量，max_num_seqs 控制 sequence 处理容量，gpu_memory_utilization 影响当前实例的设备显存预算，max_model_len 限制允许的上下文长度。它们不是越大越好，也不能相互替代。chunked prefill、prefix cache、TP/PP/DP、量化和多模态缓存各自解决不同问题，都要在明确版本与负载后验证。
 
-`max_num_batched_tokens`、`max_num_seqs`、`gpu_memory_utilization`、`max_model_len`、chunked prefill、prefix cache、preemption、TP/PP/DP 都不是孤立参数。它们共同决定吞吐、TTFT、TPOT、显存和 p99。真正的工程能力，是能根据现象定位瓶颈，根据瓶颈选择参数，并用真实流量压测和灰度验证结果。
-
-下一章开始进入 SGLang 架构详解，我们会对比 vLLM 的 scheduler/block manager 思路，理解 SGLang 为什么强调 RadixAttention、structured generation、runtime 和前端语言表达。
+真正的工程调优能力，是把“服务慢”改写成一个有证据、能验证、可回滚的问题。下一章进入 SGLang 架构，继续沿着一次请求在 runtime 中如何调度、复用缓存和生成结构化输出来比较不同 serving 系统。

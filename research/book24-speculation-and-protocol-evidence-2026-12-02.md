@@ -24,7 +24,7 @@
 | [vLLM MTP guide](https://docs.vllm.ai/en/latest/features/speculative_decoding/mtp/) | vLLM latest | native MTP 路径的使用示例 | 支持模型受具体 release 限制 |
 | [SGLang speculative decoding docs](https://github.com/sgl-project/sglang/tree/main/docs/docs/advanced_features) | SGLang official main | 当前 speculative/adaptive docs 入口 | 主分支文档非固定 release |
 | [SGLang adaptive speculative decoding](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/adaptive_speculative_decoding.mdx) | SGLang main | 当前适配算法、top-k 和回退条件 | 只描述当前文档支持范围 |
-| [EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty](https://arxiv.org/abs/2306.08007) | Li et al., 2023 paper | EAGLE 方法动机与论文实验 | 实验限论文中的模型和 workload |
+| [EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty](https://arxiv.org/abs/2401.15077) | Li et al., ICML 2024 | EAGLE 方法动机与论文实验 | 实验限论文中的模型和 workload |
 | [EAGLE-3 paper](https://arxiv.org/abs/2503.01840) | Li et al., 2025 preprint | EAGLE-3 方法与论文实验 | 指标只限论文 workload/configuration |
 | [DeepSpec official repository](https://github.com/deepseek-ai/DeepSpec) | DeepSeek official repo | 训练/评测代码与公开 checkpoint 的证据入口 | 不证明目标 runtime/硬件已通过 |
 | [DeepInfer repository](https://github.com/deepseek-ai/DeepInfer) | DeepSeek official repo main | DeepSeek serving implementation 与环境变量 | 产品/仓库专用，不是通用 NEXTN 标准 |

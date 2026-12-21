@@ -1,950 +1,324 @@
-# 第 54 章 把同步 engine loop 升级成异步 serving 架构
+# 第五十四章 把同步 engine loop 升级成异步 serving 架构
 
-第 53 章我们给 mini engine 建立了 benchmark、指标和 trace。
+上一章讲了怎样用 benchmark 找瓶颈。假设压测时发现 GPU forward 本身并不长，但 GPU 两轮执行之间总有空档；同时，HTTP 接收、prompt tokenization、detokenization 和慢客户端发送都挤在一条主循环里。这个时候，才有理由考虑异步拆分。
 
-有了这些工具之后，你很快会发现一个问题：
+“异步”容易被说得很玄。先记住两个区别：
 
-```text
-GPU forward 不一定是唯一瓶颈。
-```
+- 把 API、tokenizer、engine 和输出工作交给不同组件处理，是**职责拆分**。
+- 让 CPU 在 GPU 执行上一轮时准备下一轮工作，是**异步调度**。
 
-在教学版 engine 里，我们经常写一个同步主循环：
-
-```python
-while engine_has_work():
-    new_requests = api_server.pop_new_requests()
-    scheduler.add_requests(new_requests)
-
-    schedule = scheduler.schedule()
-    batch = batch_builder.build(schedule)
-    outputs = model_runner.forward(batch)
-    tokens = sampler.sample(outputs)
-    output_processor.process(tokens)
-```
-
-这个结构适合学习。
-
-它把请求进入、调度、GPU 执行、采样、状态更新、输出返回都放在一条路径里。
-
-但真实 serving 系统不能长期停留在这个结构。
-
-当并发上来后，同步 loop 会暴露很多问题：
-
-1. HTTP 接收请求会阻塞 engine step。
-2. tokenization 会抢 CPU。
-3. detokenization 会拖慢 streaming 输出。
-4. 输出队列慢会反压 scheduler。
-5. metrics 和日志写入会干扰主循环。
-6. client 断开连接后 request 状态很难及时清理。
-7. 多个 worker 或多张卡之间缺少清晰的异步边界。
-
-本章就把 mini engine 从一个同步 loop 升级成异步 serving 架构。
+它们可以一起出现，也可以只做其中一项。给函数加上 async 关键字，不会自动完成这两种架构变化。本章沿着一个请求从接收到取消的过程讲清队列、状态所有权、背压和测量方法。
 
 ## 54.0 本讲范围与资料
 
-本章聚焦教学版单机 serving engine 如何从同步 loop 升级成有异步边界的 runtime。
+本章用单机 serving engine 说明怎样从同步教学循环逐步拆出 API 接入、tokenizer、engine core 和流式输出等职责。队列、请求状态和消息是教学模型，不规定必须使用 asyncio、线程、进程或某种 RPC。
 
-公开资料校准主要参考四类口径：
+当前 vLLM V1 文档将 API server、Engine Core 和 GPU workers 分开描述：API 层处理 HTTP 和输入输出；Engine Core 运行 scheduler 并管理 KV；GPU workers 执行模型计算。它还单独定义 async scheduling：GPU 执行 step N 时，CPU 可以准备 step N+1，并对尚未返回的输出使用占位状态。[vLLM Architecture Overview](https://docs.vllm.ai/en/latest/design/arch_overview/)
 
-1. vLLM serving / engine / optimization 文档对异步请求处理、scheduler、streaming、KV cache、preemption 和指标的公开描述。
-2. SGLang server / runtime 文档对在线 serving、tokenizer / scheduler / detokenizer、streaming、abort 和 benchmark 的公开口径。
-3. FastAPI / ASGI streaming response 的通用工程口径，用来说明 HTTP handler、连接生命周期和后台任务不要直接占住 GPU loop。
-4. 本书第 13、14、52、53 章对 token streaming、最小 HTTP API、统一调度循环和 benchmark framework 的教学抽象。
-
-本章不实现真实生产 HTTP server、真实多进程 tokenizer pool、epoll / ASGI runtime、跨 GPU worker、Ray / RPC 控制面、OpenAI-compatible 完整协议、真实 tokenizer 增量解码优化或生产级观测系统。我们只验证一个最小闭环：
-
-```text
-API admission -> tokenizer queue -> engine input queue -> engine core loop -> output queue -> per-client stream queue -> cancel / backpressure cleanup
-```
+这个例子说明，组件拆分和执行重叠是不同问题。实际进程拓扑会因并行方式、框架版本和部署而变；本章先用职责边界帮助你分析，再查目标 runtime 的公开文档和源码。[vLLM Engine Arguments](https://docs.vllm.ai/en/latest/configuration/engine_args/)
 
 ## 54.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能：
 
-1. 同步 engine loop 为什么适合教学但不适合高并发 serving。
-2. serving engine 里哪些工作应该异步化。
-3. API server、tokenizer、engine、output worker 之间如何通过队列连接。
-4. request 生命周期如何跨异步组件流转。
-5. streaming 输出如何避免阻塞 GPU 调度。
-6. backpressure、timeout、cancel 如何设计。
-7. async 架构下如何保证状态一致性。
-8. 哪些指标可以判断异步拆分是否真的有效。
-9. 面试里如何描述一个生产级 LLM serving runtime。
-
-本章重点不是某个 Python async 语法。
-
-重点是 serving 系统的异步边界设计。
+- 解释同步 loop 为什么适合学习请求路径，但可能把 CPU、GPU 和网络等待串成一条慢路径。
+- 判断哪些阶段有证据需要拆分，哪些仍需与 engine 的状态更新保持顺序。
+- 沿着 request ID 追踪请求从 API、tokenizer、engine 到输出通道的过程。
+- 说明每类状态由哪个组件负责修改，以及跨组件通过什么事件沟通。
+- 为队列设置容量和满载策略，避免无限排队或让慢客户端阻塞模型调度。
+- 设计超时、取消、异常和迟到输出的幂等处理。
+- 用队列等待、阶段耗时、GPU 调度和取消清理指标验证拆分结果。
 
 ## 54.2 同步 loop 的隐藏问题
 
-同步 loop 最大优点是简单。
+教学版 engine 常把所有事情放在一条循环里：
 
-每轮发生什么都在一段代码里。
+~~~text
+收到请求 → tokenize → scheduler → build batch → GPU forward
+→ sample → detokenize → 写给客户端 → 记录日志
+~~~
 
-但它的问题也来自这里：
+小负载下，这种写法清楚、容易调试。但假设一个很长的 prompt 正在 tokenization，另一个请求的模型输出已经准备好，却要等同一段 CPU 代码返回；或者一次网络写入等待慢客户端，下一轮调度也跟着停。此时 GPU 是否繁忙，取决于 GPU 之外的代码有没有及时交还控制权。
 
-```text
-任何一个慢步骤都会拖慢整个 engine。
-```
+真正的问题不是“同步”这个词本身，而是**本来可以独立推进的工作，被代码结构不必要地串行化**。反过来，如果瓶颈就在模型 forward，拆出更多 worker 只会增加队列和上下文切换，未必能缩短请求时间。
 
-比如一次 engine step 里：
-
-```text
-pop request:        0.2 ms
-tokenization:       5.0 ms
-schedule:           0.5 ms
-build batch:        0.7 ms
-GPU forward:       12.0 ms
-sample:             0.4 ms
-detokenization:     3.0 ms
-send response:     10.0 ms
-metrics/logging:    1.0 ms
-```
-
-如果这些都串行执行，本轮总耗时就是：
-
-```text
-32.8 ms
-```
-
-但真正需要卡住 GPU 调度的，也许只有 schedule、build batch、GPU forward、sample 和核心状态更新。
-
-tokenization、detokenization、网络发送、日志写入都可以放到旁路。
-
-同步 loop 会把所有延迟加在一起。
-
-异步架构的目标是：
-
-```text
-让 GPU 主循环只等待必须等待的事情。
-```
+先用上一章的 trace 看空档发生在哪里，再决定要不要拆分。不要只因为生产项目常见多个进程，就照着堆组件。
 
 ## 54.3 哪些工作应该从主循环拆出去
 
-一个 LLM serving 请求大致经历这些阶段：
+沿一条请求看职责：
 
-1. HTTP/gRPC 接入。
-2. 鉴权、参数校验、限流。
-3. prompt tokenization。
-4. admission control。
-5. scheduler 排队。
-6. prefill/decode GPU 执行。
-7. sampling。
-8. detokenization。
-9. streaming response。
-10. metrics、trace、日志。
-11. finish、cancel、timeout 清理。
+| 工作 | 常见执行内容 | 是否需要读取/修改 engine 核心状态 |
+| --- | --- | --- |
+| API 接入 | 解析协议、鉴权、参数检查、限流、连接管理 | 通常不直接修改 KV 或 scheduler 状态 |
+| Tokenization | 套用模板、文本转 token IDs、输入预处理 | 产生输入数据，交给 engine admission |
+| Engine core | admission、排队、调度、batch、模型执行、KV 与请求进度 | 是，管理生成过程的权威状态 |
+| 输出处理 | token IDs 转文本、组装流式消息、写网络 | 维护输出侧状态，不应直接改 KV table |
+| 日志与指标 | 阶段时间、错误和计数 | 观察状态，避免同步慢写占住关键路径 |
 
-其中真正必须和 GPU engine loop 强绑定的是：
+能拆的依据是它是否可以通过消息传递独立推进，以及实测是否有并行收益。Scheduler、batch 与模型执行之间存在强状态和顺序依赖；tokenization、日志和网络传输更容易独立，但也要处理队列和失败。
 
-1. scheduler 排队。
-2. batch 构造。
-3. model forward。
-4. sampling。
-5. request 核心状态更新。
-6. KV cache 分配和释放。
-
-其他部分都应该尽量异步化。
-
-可以拆成下面几个组件：
-
-```text
-Client
-  |
-  v
-API Server
-  |
-  v
-Tokenizer Worker
-  |
-  v
-Engine Input Queue
-  |
-  v
-Engine Core Loop
-  |
-  v
-Output Queue
-  |
-  v
-Detokenizer / Stream Worker
-  |
-  v
-Client
-```
-
-这样做的核心收益是：
-
-1. API server 不直接阻塞 GPU loop。
-2. tokenization 可以并行。
-3. detokenization 和网络发送可以并行。
-4. engine loop 可以稳定按 iteration step 推进。
-5. slow client 不会直接拖慢所有请求。
+不是所有 tokenization 都适合扔进线程，也不是所有网络服务都要拆成独立进程。拆分前先测出当前 CPU/GPU、网络和队列分别花了多少时间。
 
 ## 54.4 最小异步架构
 
-先定义几个队列：
+先建立四个边界：入口、输入准备、模型执行、输出传输。组件之间只传递完成各自职责所需的消息。
 
-```python
-from dataclasses import dataclass
-from queue import Queue
+~~~text
+Client
+  ↓ 请求 / disconnect
+API Server ── admission result
+  ↓ RawRequest
+Tokenizer Worker
+  ↓ TokenizedRequest
+Engine Input Queue
+  ↓
+Engine Core ── cancel / completion event
+  ↓ TokenEvent
+Output Worker ── per-request bounded stream queue
+  ↓
+Client
+~~~
 
-engine_input_queue: Queue["TokenizedRequest"] = Queue(maxsize=1024)
-engine_output_queue: Queue["EngineOutput"] = Queue(maxsize=4096)
-cancel_queue: Queue[str] = Queue(maxsize=1024)
-```
+一条请求消息至少能识别 request ID、请求代次、输入或输出内容、采样配置、截止时间和 trace 关联信息。请求代次用于防止取消后复用了同一个 ID，迟到的旧输出又误写进新请求。
 
-再定义请求对象：
-
-```python
-@dataclass
-class RawRequest:
-    request_id: str
-    prompt: str
-    max_tokens: int
-    temperature: float
-    arrival_time: float
-
-@dataclass
-class TokenizedRequest:
-    request_id: str
-    prompt_token_ids: list[int]
-    max_tokens: int
-    temperature: float
-    arrival_time: float
-
-@dataclass
-class EngineOutput:
-    request_id: str
-    token_id: int | None
-    finished: bool
-    error: str | None = None
-```
-
-异步组件之间只传必要信息。
-
-不要把复杂的 engine 内部对象直接暴露给 API server。
-
-这能减少跨线程状态污染。
+队列不是越多越好。每多一个边界，就多了等待、序列化、超时和错误传播的可能。先从最明显的阻塞点拆起，并用消息说明“谁发给谁、成功代表什么、失败由谁处理”。
 
 ## 54.5 API server 的职责
 
-API server 不应该直接做 GPU 调度。
+API server 面向网络和调用方，通常负责：
 
-它的职责是：
+- 校验请求结构、采样参数、超时和身份权限。
+- 执行 admission 检查，再把原始请求交给输入准备组件。
+- 持有当前 HTTP/SSE 连接，把输出侧事件转换成协议消息。
+- 检测客户端断开、取消和服务关闭，并把事件通知请求 owner。
 
-1. 接收请求。
-2. 生成 request_id。
-3. 校验参数。
-4. 做基础限流。
-5. 把 RawRequest 交给 tokenizer。
-6. 维护 client connection 和输出通道。
-7. 处理 client disconnect。
-
-伪代码：
-
-```python
-async def handle_generate(http_request):
-    raw = RawRequest(
-        request_id=new_request_id(),
-        prompt=http_request.prompt,
-        max_tokens=http_request.max_tokens,
-        temperature=http_request.temperature,
-        arrival_time=time.time(),
-    )
-
-    output_stream = output_registry.register(raw.request_id)
-
-    try:
-        await tokenizer_queue.put(raw)
-        async for text in output_stream:
-            yield text
-    finally:
-        output_registry.unregister(raw.request_id)
-        cancel_queue.put(raw.request_id)
-```
-
-这里有一个关键点：
-
-```text
-client 断开连接时，要把 cancel 信号传给 engine。
-```
-
-否则 engine 会继续为已经没人接收的请求生成 token。
-
-这会浪费 GPU 和 KV cache。
+它可以维护连接映射和已经发送到客户端的输出位置，但不应直接分配 KV blocks 或修改 scheduler 队列。客户端断开时，关掉 HTTP 响应只结束了连接；engine 是否已经停止生成、KV 是否已经安全释放，还需要异步确认。
 
 ## 54.6 Tokenizer worker
 
-tokenization 通常在 CPU 上完成。
+Tokenization 可以包括 chat template、文本编码、输入校验和多模态预处理。若长 prompt 或高 QPS 让这些 CPU 工作挤压 API event loop 或 engine host 调度，可以把它们交给 worker pool。
 
-它可能比你想象中更容易成为瓶颈。
+选择线程还是进程，要先测 tokenizer 的实现特性和 CPU 使用。若 tokenizer 大部分工作在释放 GIL 的原生代码中，线程可能够用；若是纯 Python CPU 重活，线程未必带来并行；进程能隔离工作，但会增加启动、内存、序列化和 IPC 成本。
 
-尤其是：
-
-1. prompt 很长。
-2. QPS 很高。
-3. chat template 很复杂。
-4. tokenizer 是 Python 实现或锁竞争严重。
-5. API server 和 tokenizer 在同一个 event loop 里互相影响。
-
-tokenizer worker 可以这样写：
-
-```python
-def tokenizer_worker(tokenizer, tokenizer_queue, engine_input_queue):
-    while True:
-        raw: RawRequest = tokenizer_queue.get()
-        try:
-            token_ids = tokenizer.encode(raw.prompt)
-            tokenized = TokenizedRequest(
-                request_id=raw.request_id,
-                prompt_token_ids=token_ids,
-                max_tokens=raw.max_tokens,
-                temperature=raw.temperature,
-                arrival_time=raw.arrival_time,
-            )
-            engine_input_queue.put(tokenized)
-        except Exception as exc:
-            engine_output_queue.put(EngineOutput(
-                request_id=raw.request_id,
-                token_id=None,
-                finished=True,
-                error=str(exc),
-            ))
-```
-
-真实系统里 tokenizer worker 可以是线程池，也可以是独立进程。
-
-选择取决于 tokenizer 实现是否释放 GIL、CPU 核数、内存开销和部署复杂度。
+Tokenizer worker 只负责产出 token IDs 和输入元信息。它不能因为“请求已 tokenize”就把请求标记成 engine running；要等 admission 消息被 engine 接受。
 
 ## 54.7 Engine core loop
 
-engine core loop 仍然保持 iteration-level scheduling。
+Engine core 仍要保证 scheduler、KV、模型执行和请求进度的一致性。基础模式可以按顺序完成一轮，再处理下一轮；API、tokenizer 和输出传输在旁路运行，不直接阻塞这一轮。
 
-区别是它不再直接处理 HTTP 请求和字符串输出。
+这仍然不等于当前一步只能等当前请求全部结束。Continuous batching 的 engine 每轮可改变 batch 成员；异步调度还可以进一步让 CPU 准备下一轮时，GPU 执行当前轮。
 
-它只从 input queue 拉取已经 tokenized 的请求。
+例如当前 vLLM V1 文档描述 async scheduling 在 GPU 执行 step N 时让 CPU 调度 step N+1，并用 placeholder 表示尚未返回的 token。这种重叠可以减少 host 等待造成的 GPU 空档，但会带来在途结果：下一轮计划不能把尚未确认的 token 当成普通已完成状态；发生取消、抢占或异常时，需要按目标版本的规则处理迟到输出和状态代次。[vLLM async scheduling](https://docs.vllm.ai/en/latest/design/arch_overview/)
 
-```python
-def engine_loop(engine):
-    while True:
-        drain_cancel_queue(engine)
-        drain_new_requests(engine)
-
-        schedule = engine.scheduler.schedule()
-        if schedule.is_empty():
-            wait_for_work_briefly()
-            continue
-
-        batch = engine.batch_builder.build(schedule)
-        outputs = engine.model_runner.forward(batch)
-        sampled = engine.sampler.sample(outputs, batch)
-        engine.output_processor.process(schedule, sampled)
-```
-
-`drain_new_requests` 不应该无限拉取。
-
-否则可能导致本轮一直处理新请求，不进入 GPU forward。
-
-应该设置上限：
-
-```python
-def drain_new_requests(engine, max_drain: int = 128) -> None:
-    for _ in range(max_drain):
-        try:
-            req = engine_input_queue.get_nowait()
-        except Empty:
-            break
-        engine.add_request(req)
-```
-
-这个小细节很重要。
-
-异步系统里，任何 drain loop 都要避免饿死主循环。
+因此，拆分职责是第一步；确认要不要让执行 step 本身重叠，是另一项需要 trace 和压测支持的设计决定。
 
 ## 54.8 OutputProcessor 不应该直接写网络
 
-教学版里可能会在 output_processor 里直接：
+OutputProcessor 需要处理模型结果、请求进度、采样输出和结束条件。若它直接等待 HTTP socket，把网络慢写带入 scheduler/engine 主路径，就会让一个客户端的网络状况影响其他请求。
 
-```python
-send_token_to_client(request_id, token)
-```
+更稳妥的边界是输出处理先产生带有 request ID、代次、序号和完成标记的 TokenEvent，交给输出侧。输出侧再负责 detokenization、协议封装、客户端发送和发送确认。
 
-这在高并发下很危险。
-
-网络发送可能变慢。
-
-client 可能断开。
-
-HTTP stream 可能被 backpressure 卡住。
-
-如果 OutputProcessor 直接写网络，就会把这些慢操作带进 engine loop。
-
-更好的做法是：
-
-```python
-class OutputProcessor:
-    def process(self, schedule, sampled_tokens):
-        for req, token_id in sampled_tokens:
-            req.output_token_ids.append(token_id)
-            finished = self.check_finished(req)
-
-            engine_output_queue.put(EngineOutput(
-                request_id=req.request_id,
-                token_id=token_id,
-                finished=finished,
-            ))
-
-            if finished:
-                self.finish_request(req)
-```
-
-OutputProcessor 只负责把 token id 放进 output queue。
-
-真正的 detokenization 和网络发送交给 stream worker。
+即使中间有 queue，也要看清 queue 满时 put 会怎样：如果 engine core 在关键路径等待队列空位，背压仍然传回了模型执行。不能只把直接网络调用换成一个无限队列，就宣称慢客户端已经隔离。
 
 ## 54.9 Detokenizer 和 stream worker
 
-detokenizer worker 从 output queue 读取 token id，转成 text，再写给对应 client。
+流式输出不应假设“每个 token ID 独立 decode 后拼接”一定得到正确文本。一个字符可能跨多个 token，工具调用标记或停止字符串也可能需要结合前后文判断。
 
-```python
-def detokenizer_worker(tokenizer, engine_output_queue, output_registry):
-    while True:
-        out: EngineOutput = engine_output_queue.get()
+输出 worker 可以为每个 request 维护增量 detokenization 状态、已生成 token 序号和已确认发送位置。新 token 到来时，计算本次可安全发出的文本增量，再生成 SSE 或目标协议的消息。
 
-        if out.error is not None:
-            output_registry.send_error(out.request_id, out.error)
-            output_registry.close(out.request_id)
-            continue
-
-        if out.token_id is not None:
-            text = tokenizer.decode([out.token_id])
-            output_registry.send(out.request_id, text)
-
-        if out.finished:
-            output_registry.close(out.request_id)
-```
-
-这里也有坑。
-
-很多 tokenizer 的 decode 不是简单地逐 token decode 再拼接。
-
-有些 BPE token 需要和上下文一起 decode 才能得到正确字符串边界。
-
-更稳妥的方式是为每个请求维护增量 detokenization 状态：
-
-```python
-class DetokenizationState:
-    def __init__(self):
-        self.token_ids: list[int] = []
-        self.emitted_text = ""
-
-    def append(self, tokenizer, token_id: int) -> str:
-        self.token_ids.append(token_id)
-        full_text = tokenizer.decode(self.token_ids)
-        delta = full_text[len(self.emitted_text):]
-        self.emitted_text = full_text
-        return delta
-```
-
-这不是最高效实现。
-
-但它能解释核心问题：
-
-```text
-streaming detokenization 需要维护请求级状态。
-```
-
-真实系统会用更高效的增量 detokenizer。
+发送频率也是取舍。逐 token 发通常更及时，但会增加主机调度和网络消息开销；把多个 token 合并发送可以减少开销，却增加用户等待下一段内容的时间。当前 vLLM 文档用 stream interval 暴露了这类缓冲选择，但具体值要根据业务和负载测量。[vLLM Engine Arguments](https://docs.vllm.ai/en/latest/configuration/engine_args/)
 
 ## 54.10 backpressure
 
-异步架构不是把所有东西丢进无限队列。
+有界队列能限制内存和未完成工作的数量，但“队列满了”必须有明确处理动作。Python asyncio Queue 在 maxsize 大于零时，put 会等到有空位；maxsize 为零或更小则代表无限队列，而且 asyncio Queue 不能直接作为线程安全队列使用。[Python asyncio Queue](https://docs.python.org/3/library/asyncio-queue.html)
 
-无限队列只会把延迟和内存问题藏起来。
-
-每个队列都应该有容量上限。
-
-当队列满了，要明确处理策略。
-
-常见队列包括：
-
-1. tokenizer_queue。
-2. engine_input_queue。
-3. engine_output_queue。
-4. 每个 client 的 stream queue。
-
-不同队列满了，策略不同。
+所以为每个边界定义满载策略：谁等待、等多久、什么时候拒绝、什么时候取消，以及丢弃哪些非关键消息。模型输出 token 不能静默丢弃；日志采样和低优先级遥测则可以采取有损策略。
 
 ### 54.10.1 tokenizer_queue 满
 
-说明入口请求超过 CPU tokenization 能力。
+这说明入口送来的文本比 tokenizer worker 当前能处理的更多。API server 可以短暂等待，等待超时后执行 admission rejection，也可以根据部署情况增加 tokenizer workers。
 
-可以：
-
-1. 返回 429。
-2. 排队但设置最大等待时间。
-3. 扩容 tokenizer worker。
-4. 降低上游 QPS。
+盲目加 worker 之前要测 CPU 核、内存、模板开销及共享 tokenizer 的同步成本。队列长度还要结合每条请求的 prompt 长度看；十条短请求和十条超长请求占用的工作并不一样。
 
 ### 54.10.2 engine_input_queue 满
 
-说明 tokenizer 已经生成了很多请求，但 engine 接不动。
+这说明 tokenization 已经完成，但 engine 没有足够能力接收或处理更多工作。此时应该让 admission control 提前拒绝或延后请求，而不是继续把请求塞到无上限 waiting queue。
 
-可以：
-
-1. 暂停 tokenizer 输出。
-2. 对 API server 反压。
-3. 触发 admission control。
-4. 返回 overload 错误。
+如果队列满了就让 tokenizer worker 永久等待，还要观察它是否因此不再处理其他高优先级或小请求。队列策略应结合公平性和最大排队时间制定。
 
 ### 54.10.3 engine_output_queue 满
 
-这是非常危险的信号。
+输出侧跟不上 engine 产生事件的速度时，首先要保证 GPU 调度不会意外卡在慢网络上。可以用有界的逐请求输出缓冲、批量合并、超时和慢消费者取消来隔离。
 
-说明 engine 生成 token 的速度超过输出侧消费能力。
-
-如果 engine loop 阻塞在 `put` 上，GPU 调度会被拖慢。
-
-可以选择：
-
-1. 给 output queue 足够容量。
-2. 使用非阻塞 put，失败时 cancel 慢请求。
-3. 按 request 维护小队列，慢 client 只影响自己。
-4. 对 streaming 输出做合并，减少发送次数。
+同时定义满载后的正确性：token event 不能悄悄丢失，也不能在队列满时被覆盖成“完成”。若系统无法安全保留输出，应对该请求报告明确失败并清理；完成事件、错误事件和取消确认要保证可观察。
 
 ### 54.10.4 client stream queue 满
 
-说明某个 client 消费太慢。
+某个客户端读得慢时，它的积压应有单独上限，不能占满所有请求的共享输出缓冲。可以先合并连续文本块；如果字节数或等待时间超过服务上限，就结束或取消这条请求，并把原因记入 trace。
 
-不要让它拖累全局 output queue。
-
-常见策略是：
-
-1. 超过阈值后取消该请求。
-2. 合并多个 token 后再发送。
-3. 设置最大 buffered bytes。
-4. 关闭慢连接。
-
-backpressure 的原则是：
-
-```text
-慢组件必须被隔离，不能拖垮 GPU 主循环。
-```
+不要丢弃中间文本后继续发送后续 token；调用方会得到一个看似成功但内容不完整的回答。客户端断开后也要把取消信号传回 engine。
 
 ## 54.11 timeout 和 cancel
 
-异步系统必须认真处理 cancel。
+取消是跨组件的生命周期事件，不是删掉某个字典条目就结束。它可能发生在 tokenization、等待 admission、engine running、GPU step 在途、detokenization 或网络发送期间。
 
-取消可能来自：
+先区分截止时间：
 
-1. client 断开连接。
-2. 请求超过最大排队时间。
-3. 请求超过最大执行时间。
-4. 上游主动取消。
-5. output queue 反压。
-6. engine 内部错误。
+- **入队等待超时**：请求还没有被 engine 接受或执行。
+- **整体请求超时**：调用方不再等待整个生成。
+- **客户端断开**：输出已经无法继续送达，但 engine 可能仍在执行。
 
-cancel 不是简单地从某个 dict 里删掉 request。
+所有取消都带 request ID 和代次，发给相应状态的 owner。Owner 幂等处理：已完成或已取消的请求收到重复取消时，不重复释放资源、不重复发送终态；仍有 GPU 工作在途时，等设备访问安全后再回收 KV；之后忽略与旧代次不匹配的迟到输出。
 
-如果请求已经进入 engine，它可能占有：
-
-1. waiting queue 位置。
-2. running queue 位置。
-3. KV blocks。
-4. prefix cache active refs。
-5. output registry 状态。
-6. trace 和 metrics 状态。
-
-所以 cancel 应该统一由 engine core 处理。
-
-API server 只发送 cancel signal。
-
-```python
-def drain_cancel_queue(engine, max_drain: int = 1024) -> None:
-    for _ in range(max_drain):
-        try:
-            request_id = cancel_queue.get_nowait()
-        except Empty:
-            break
-        engine.cancel_request(request_id)
-```
-
-`cancel_request` 要保证幂等：
-
-```python
-def cancel_request(self, request_id: str) -> None:
-    req = self.requests.get(request_id)
-    if req is None:
-        return
-    if req.status in (RequestStatus.FINISHED, RequestStatus.CANCELLED):
-        return
-
-    self.scheduler.remove(req)
-    self.block_manager.release_request_blocks(req)
-    self.prefix_cache.release_active_refs(req)
-    req.status = RequestStatus.CANCELLED
-    self.metrics.inc("request_cancel_total")
-    self.requests.pop(request_id, None)
-```
-
-幂等很重要。
-
-同一个请求可能同时因为 client disconnect 和 timeout 被取消。
+当前 vLLM AsyncLLM 的 abort 接口同时处理 OutputProcessor 和 EngineCore，这说明取消需要覆盖前端输出与 engine 请求状态，而不是只断开一个网络连接。具体清理顺序必须按目标 runtime 版本确认。[vLLM AsyncLLM API](https://docs.vllm.ai/en/latest/api/vllm/v1/engine/async_llm/)
 
 ## 54.12 admission control
 
-异步架构需要 admission control。
+Admission control 要在工作进入昂贵阶段前回答：系统能否在服务目标内接下这条请求？检查内容可以包括：
 
-否则入口队列会把系统压垮。
+- 未完成请求数和 waiting queue 等待时间。
+- tokenizer 与 engine input 队列长度。
+- prompt 长度、请求上限和当前 prefill 压力。
+- KV 可用容量、当前活动请求和抢占情况。
+- 目标服务的延迟要求及近期拒绝/超时情况。
 
-admission control 要回答：
+队列长度不是唯一的工作量估计。对 engine 来说，多个超长 prompt 会比同数量短请求消耗更多 prefill 和 KV 资源。当前 vLLM AsyncLLM 提供未完成请求数和 prefill prompt token 数的 admission 上限，超过时拒绝请求；这说明入口保护可以同时考虑请求数与 token 工作量，但不是所有服务必须照搬相同字段或拒绝码。[vLLM admission control](https://docs.vllm.ai/en/latest/api/vllm/v1/engine/async_llm/)
 
-```text
-这个请求现在能不能进入 engine？
-```
-
-它可以检查：
-
-1. tokenizer_queue 长度。
-2. engine_input_queue 长度。
-3. waiting queue 长度。
-4. running queue 长度。
-5. KV free blocks。
-6. 估算 prompt blocks。
-7. max_model_len。
-8. 当前 preemption rate。
-9. 当前 p99 TTFT。
-
-最小策略可以很简单：
-
-```python
-def should_admit(req, metrics, config) -> bool:
-    if metrics.gauges["waiting_queue_size"] > config.max_waiting_requests:
-        return False
-    if len(req.prompt_token_ids) > config.max_model_len:
-        return False
-    if metrics.gauges["kv_free_blocks"] < config.min_free_blocks_to_admit:
-        return False
-    return True
-```
-
-这比把请求全部塞进 waiting queue 更好。
-
-拒绝请求虽然不好，但比让所有请求一起超时更可控。
+及早拒绝会把压力显式交回调用方或负载均衡器；无限排队则可能把拒绝变成更晚的超时。要根据服务契约说明客户端是否会重试，避免多个层都重试造成流量放大。
 
 ## 54.13 状态所有权
 
-异步架构最容易出 bug 的地方是状态所有权不清晰。
+不要把“只有 engine core 能改状态”推广到整个系统。每个组件应拥有自己的状态域，并通过事件和消息交接。
 
-一个重要原则是：
+| 状态域 | 负责组件 | 其他组件怎样影响它 |
+| --- | --- | --- |
+| HTTP 连接、协议和客户端写入 | API server / stream worker | 发送 disconnect、写入失败和终态事件 |
+| tokenizer 任务及输入临时结果 | tokenizer worker | 通过成功/失败消息交接 token IDs |
+| scheduler 队列、KV table、生成进度 | engine core | 接收 admit、cancel、输出消费状态等命令 |
+| 增量 detokenization 与发送序号 | output worker | 消费 token event，回报发送成功或失败 |
 
-```text
-engine 内部状态只允许 engine core 修改。
-```
-
-engine 内部状态包括：
-
-1. RequestState。
-2. waiting/running/swapped 队列。
-3. KV block table。
-4. prefix cache active refs。
-5. scheduler metadata。
-6. request status。
-
-API server 不应该直接改 request status。
-
-detokenizer 不应该释放 KV blocks。
-
-tokenizer 不应该把请求插入 running queue。
-
-它们只能通过消息告诉 engine：
-
-1. 新请求来了。
-2. 某个请求取消了。
-3. 输出侧失败了。
-
-engine core 决定如何更新内部状态。
-
-这样可以避免大量锁和竞态。
+核心原则是：一个状态域只有一个权威 owner。其他组件不要越过消息边界直接修改它的内部对象。消息也要有 request ID、代次和序号，避免多个事件乱序到达后覆盖新状态。
 
 ## 54.14 线程、进程还是 asyncio
 
-异步 serving 可以用不同实现方式。
+选择并发工具时，先定位工作属于网络等待、CPU 计算还是 GPU 调度，再选隔离方式。
 
 ### 54.14.1 asyncio
 
-适合：
+Asyncio 适合大量网络连接、超时管理和流式写入。它不会把同步 CPU 函数自动变成非阻塞工作：若 event loop 里直接执行很长的 Python tokenization，其他协程仍要等它结束。
 
-1. HTTP/gRPC 网络层。
-2. streaming response。
-3. 大量连接管理。
-4. 非阻塞 IO。
-
-不适合直接跑重 CPU tokenization。
-
-CPU 重任务会阻塞 event loop。
+Asyncio Queue 适合在协程之间传递消息，但官方文档明确它不是线程安全的。若队列生产者或消费者来自普通线程，需使用合适的线程安全桥接，而不是直接跨线程调用 asyncio Queue。[Python asyncio Queue](https://docs.python.org/3/library/asyncio-queue.html)
 
 ### 54.14.2 线程
 
-适合：
-
-1. tokenizer 释放 GIL 的场景。
-2. detokenization 和轻量 CPU 工作。
-3. 简单共享内存队列。
-
-缺点是要注意线程安全。
+线程适合共享内存、阻塞 I/O 或会释放 GIL 的原生扩展工作。线程池接入简单，但共享状态需要同步；若 Python CPU 任务受 GIL 限制，增加线程不一定提高吞吐。
 
 ### 54.14.3 进程
 
-适合：
-
-1. CPU-heavy tokenization。
-2. 隔离不同 worker。
-3. 避免 GIL。
-4. 多卡多 engine 部署。
-
-缺点是序列化和跨进程通信成本更高。
+进程可隔离 worker，也能让纯 Python CPU 工作并行执行；代价包括启动、内存复制或共享、序列化、IPC 和故障恢复。若消息很大或跨进程频率很高，这些代价可能抵消计算收益。
 
 ### 54.14.4 实用组合
 
-常见组合是：
+常见教学起点是：async API 处理连接；tokenizer worker pool 处理输入；engine core 独占调度和 KV 状态；output worker 负责解码与流式传输。每部分可以是协程、线程或进程，取决于实际负载。
 
-```text
-asyncio API server
-+ tokenizer thread/process pool
-+ dedicated engine thread/process
-+ output async tasks
-```
-
-不要为了“全 async”把 GPU engine loop 写得过于复杂。
-
-很多生产系统会让 engine core 独占一个线程或进程，保持调度状态简单。
+不要为了“全 async”而让 engine core 的状态模型复杂化。若 benchmark 显示 CPU scheduling 确实造成 GPU 空档，再评估 async scheduling 和在途 step；若主要问题是慢客户端，就先隔离 output buffer。
 
 ## 54.15 异步架构下的指标
 
-第 53 章的指标仍然需要保留。
-
-但异步架构还要增加队列和组件指标。
+拆分后，指标应回答积压发生在哪里、请求在哪里花时间、取消之后多久释放资源。用单调时钟记录阶段时长，并通过 request ID 和 trace ID 关联。
 
 ### 54.15.1 队列指标
 
-```text
-tokenizer_queue_size
-engine_input_queue_size
-engine_output_queue_size
-client_stream_queue_size
-queue_put_blocked_total
-queue_put_timeout_total
-queue_drop_total
-```
+对每个队列记录当前长度、高水位、排队时长、生产者等待、超时、拒绝和丢弃计数。队列长度是某个时刻的数量，队列等待是请求经历的时间，两者应一起看。
 
-这些指标用来判断 backpressure 是否发生。
+跨请求的聚合指标不要给每个 request ID 建一个 time-series label；request ID 放在采样 trace，聚合指标用低基数标签表示组件、结果和工作类型。
 
 ### 54.15.2 组件耗时
 
-```text
-api_request_validation_ms
-tokenization_ms
-engine_waiting_ms
-scheduler_step_ms
-gpu_forward_ms
-detokenization_ms
-stream_send_ms
-```
+至少区分参数校验、tokenization、engine admission 等待、scheduler、GPU forward、detokenization 和 stream send。计时点需要写在报告中：例如 GPU forward 用设备事件还是主机发起/等待的时间，二者不能混叫一个数字。
 
-这些指标用来定位瓶颈到底在 CPU、GPU 还是网络。
+组件计时用于定位下一步查哪里，不一定可以简单相加成用户延迟。某些阶段可能并行执行，只有请求级的端到端 trace 才能显示重叠关系。
 
 ### 54.15.3 cancel 和 timeout
 
-```text
-request_cancel_total
-client_disconnect_total
-request_timeout_total
-admission_reject_total
-slow_client_cancel_total
-```
+按原因统计客户端断开、入队超时、整体超时、慢消费者取消和 admission reject。还要观察从取消信号发出到 engine 停止推进、资源安全释放及输出通道关闭分别花了多久。
 
-这些指标用来判断系统是否在过载状态下健康降级。
-
-如果 admission_reject_total 上升，但 p99 延迟稳定，说明限流可能在保护系统。
-
-如果没有 reject，但 timeout 大量增加，说明系统在假装接收请求，实际无法完成。
+如果 rejection 增加而符合目标的请求仍能及时完成，可能是 admission control 在保护服务；若拒绝、超时和重试一起上升，需检查上游是否在放大负载。单看 reject 数或 p99 都不足以下结论。
 
 ## 54.16 异步拆分后的 benchmark 对比
 
-异步化不是天然优化。
+异步化可能减少某些等待，也可能加入队列、IPC 和调度开销。对比前先提出一个能验证的假设，例如：“detokenization 和 stream send 占用了 engine 主线程；将它们移出之后，GPU step 空档会减少，而且慢客户端不会拖累其他请求。”
 
-它也可能引入额外队列延迟和上下文切换。
+基线和候选版本使用相同模型、硬件、请求序列、到达计划、缓存状态和测量窗口。除 TTFT、TPOT/ITL、E2E、request/output throughput 外，同时比较各队列等待、GPU step 空档、组件耗时、取消清理延迟和失败请求数。
 
-所以需要 benchmark 验证。
-
-对比同步版和异步版时，至少看：
-
-1. TTFT p50/p90/p99。
-2. TPOT p50/p90/p99。
-3. output tokens/s。
-4. GPU busy time。
-5. tokenization queue wait。
-6. output queue wait。
-7. client disconnect 后释放 KV 的延迟。
-8. engine step duration 抖动。
-
-一个理想结果可能是：
-
-```text
-同步版：GPU forward 12ms，但 engine step 平均 31ms。
-异步版：GPU forward 12ms，engine step 平均 15ms。
-```
-
-这说明 CPU 和网络工作被移出了主循环。
-
-但如果结果是：
-
-```text
-异步版 TTFT p99 更高，engine_input_queue 长期积压。
-```
-
-说明异步队列或 tokenizer worker 成了新瓶颈。
+如果异步版吞吐提高但 input queue 持续增长，或 TTFT 尾部恶化，说明系统可能只是把积压搬到了别处。如果模型执行间隔改善而用户延迟没有改善，继续查 stream、客户端和网络阶段。性能变化要由 trace 支持，不能用“拆成进程了”作为原因证明。
 
 ## 54.17 常见 bug
 
-bug 一：output queue 满导致 engine loop 阻塞。
-
-```text
-结果：GPU 空转，所有请求 TPOT 抖动。
-```
-
-bug 二：client 断开后没有 cancel engine request。
-
-```text
-结果：僵尸请求继续占用 KV cache 和 decode slots。
-```
-
-bug 三：cancel 直接由 API server 修改 engine 状态。
-
-```text
-结果：线程竞态，block table 或 queue 状态不一致。
-```
-
-bug 四：drain input queue 没有上限。
-
-```text
-结果：高 QPS 下 engine 一直接新请求，GPU forward 被饿死。
-```
-
-bug 五：tokenizer 在 asyncio event loop 里同步执行。
-
-```text
-结果：网络连接处理和 streaming 输出都被 CPU tokenization 阻塞。
-```
-
-bug 六：逐 token decode 不维护 detokenization 状态。
-
-```text
-结果：streaming 文本出现乱码、重复或空字符串。
-```
-
-bug 七：队列无限大。
-
-```text
-结果：系统不拒绝请求，但延迟无限增长，最终内存爆掉。
-```
-
-bug 八：timeout 后没有释放 prefix cache active refs。
-
-```text
-结果：cached blocks ref count 泄漏，后续 eviction 失效。
-```
-
-bug 九：metrics/logging 同步写磁盘。
-
-```text
-结果：磁盘抖动影响 engine step latency。
-```
-
-bug 十：没有请求状态机。
-
-```text
-结果：同一个请求可能同时 finished、cancelled、streaming，清理逻辑混乱。
-```
+| Bug | 用户或系统表现 | 检查方向 |
+| --- | --- | --- |
+| engine 在慢网络写入时等待 | 多个请求 token 间隔一起变长 | 找 engine loop 中的阻塞写和队列 put |
+| 使用无限队列掩盖过载 | 请求都接收了，但排队和超时持续变高 | 看队列高水位、等待时间和 admission |
+| output queue 满后静默丢 token | 回答缺字但请求看似成功 | 检查 event 序号、终态及队列满处理 |
+| API 断开只关连接、不 cancel engine | 请求仍占 KV 并继续 decode | 关联 disconnect、cancel 和资源释放时间 |
+| 多组件直接改同一个 RequestState | 偶发状态回退或重复 finish | 明确每个状态域的唯一 owner |
+| engine cancel 后接收迟到输出 | 已结束请求又变成 running 或继续写流 | 检查 request ID、代次和 token 序号 |
+| asyncio event loop 执行长 CPU 任务 | 网络处理和所有流式响应一起停顿 | 用阶段 trace 和 event-loop lag 定位 |
+| 跨线程直接共享 asyncio Queue | 丢唤醒、竞争或非预期错误 | 查队列生产者线程，改用线程安全桥接 |
+| drain input queue 没有上限 | 新请求不断进入，当前执行步骤被饿死 | 限制每轮 drain 工作量并测公平性 |
+| cancel/timeout 同时触发重复清理 | block/ref 被重复释放或泄漏 | 保证终态转换和清理操作幂等 |
 
 ## 54.18 面试高频问题
 
-问题一：为什么 LLM serving engine 不能只写一个同步 loop？
+**问：为什么 serving engine 要从同步 loop 拆成异步架构？**
 
-回答要点：同步 loop 适合教学，但高并发下 tokenization、detokenization、网络发送、日志和 metrics 都可能阻塞 GPU 主循环。生产系统需要把 API server、tokenizer、engine core、output worker 拆开，让 GPU loop 只等待必须等待的调度、batch 构造、forward、sampling 和状态更新。
+沿着阻塞点回答：HTTP、tokenization、输出解码或网络写入若和 engine 主路径串行，会让慢 CPU/客户端工作拖住模型循环。先用 trace 找出具体空档，再拆边界。
 
-问题二：异步架构里 request 状态应该由谁修改？
+**问：异步架构里的状态由谁修改？**
 
-回答要点：engine 内部状态应该只由 engine core 修改，包括 request status、waiting/running 队列、KV block table、prefix cache refs。API server、tokenizer、detokenizer 只能通过消息传递新请求、cancel 或输出失败，避免跨线程竞态。
+不是所有状态都由一个全局组件修改，而是每个状态域有一个权威 owner：engine core 管调度、KV 和生成进度；API 管连接；输出 worker 管 detokenization 和发送序号。跨域发消息，不直接改对方内部对象。
 
-问题三：如何处理 client disconnect？
+**问：async 函数会让 tokenization 并行吗？**
 
-回答要点：API server 检测到连接断开后发送 cancel signal，engine core 在自己的循环里消费 cancel queue，幂等地从 scheduler 移除请求，释放 KV blocks 和 prefix cache active refs，更新状态和指标。不能只关闭 HTTP 连接而不通知 engine。
+不会。同步 CPU 函数在 event loop 中执行时仍会占住它；需要按 tokenizer 实现和 profiling 结果考虑线程、进程或专用 worker。
 
-问题四：backpressure 怎么做？
+**问：怎样防止慢客户端拖累 engine？**
 
-回答要点：所有关键队列都要有上限，包括 tokenizer queue、engine input queue、engine output queue 和 client stream queue。队列满时要选择拒绝、限流、cancel 慢请求或 admission control，不能用无限队列隐藏过载。慢 client 也要隔离，不能阻塞全局 output queue。
+网络写放在输出侧，用有界的逐请求缓冲，并定义超时、合并和取消策略；检查 engine 是否会等待共享 output queue。文本 token 不能静默丢弃。
 
-问题五：asyncio、线程和进程怎么选？
+**问：怎样处理客户端断开和 engine 正在运行的竞态？**
 
-回答要点：asyncio 适合网络 IO 和 streaming 连接管理；线程适合轻量 CPU 工作或释放 GIL 的 tokenizer；进程适合 CPU-heavy tokenization、多卡隔离和避免 GIL。常见架构是 async API server 加 tokenizer worker pool，加独立 engine thread/process，加异步 output tasks。
+断开时发带 request ID 和代次的 cancel 消息，由状态 owner 幂等处理；如果有 GPU 工作在途，等安全边界后释放资源；忽略旧代次的迟到输出，并在 trace 中记录清理过程。
 
 ## 54.19 标准回答模板
 
-如果面试官问“生产级 LLM serving runtime 为什么要异步化”，可以这样回答：
+面试官问“生产级 LLM serving runtime 为什么要异步化”时，可以这样回答：
 
-```text
-教学版 engine 可以写成同步 loop：接请求、tokenize、schedule、build batch、GPU forward、sample、detokenize、send response 全部串起来。但生产高并发下这样会把 CPU、网络和日志开销都加到 engine step 上，导致 GPU 主循环被 tokenization、detokenization、慢 client 或 metrics 阻塞。
-
-我会把系统拆成几个异步组件：API server 负责接入、参数校验、限流和连接管理；tokenizer worker 负责 prompt tokenization；engine input queue 把 tokenized request 交给 engine core；engine core 独占调度状态，做 iteration-level scheduling、batch 构造、GPU forward、sampling、KV cache 和 request 状态更新；output queue 把 token id 交给 detokenizer 和 stream worker，后者负责增量 detokenization 和网络发送。
-
-这里最重要的是状态所有权和 backpressure。engine 内部状态只能由 engine core 修改，其他组件通过消息传递新请求和 cancel 信号。所有队列都要有容量上限，队列满时要做 admission control、限流、超时或取消慢请求，不能用无限队列把问题藏起来。client disconnect 也必须传给 engine，幂等释放 KV blocks 和 prefix cache refs。
-
-验证异步化是否有效不能只看吞吐，要看 TTFT、TPOT、E2E、engine step duration、GPU busy time、tokenizer queue wait、output queue wait、cancel cleanup latency 等指标。如果异步化后 GPU loop 更稳定、慢 client 不影响整体 TPOT、队列不长期积压，才说明架构拆分有效。
-```
+> 我不会先把所有函数改成 async，而是先用请求 trace 找出阻塞点。通常会把 API 接入、tokenization、engine 状态管理和流式输出分成职责边界，用消息传递请求、token 和取消事件。engine core 仍然是 scheduler、KV 和生成进度的权威 owner；API 负责连接，输出 worker 负责增量 detokenization 和发送位置。每个队列都有容量和满载策略，慢客户端不能让 GPU 执行路径无限等待，取消也要幂等并处理迟到输出。若 trace 进一步显示 CPU 准备导致 GPU step 空档，再考虑异步调度，让下一轮准备与当前 GPU 执行重叠；这会引入在途状态，需要额外验证。最后用相同 workload 对比延迟分布、吞吐、队列等待、失败数和清理时间，确认拆分解决了原问题，也没有把积压转移到另一条队列。
 
 ## 54.20 小练习
 
-1. 给 mini engine 增加 `engine_input_queue` 和 `engine_output_queue`。
-2. 把 API request 转成 `RawRequest`，不要直接进入 scheduler。
-3. 实现一个 tokenizer worker，把 `RawRequest` 转成 `TokenizedRequest`。
-4. 修改 engine loop，只从 input queue 拉取 tokenized requests。
-5. 给 `drain_new_requests` 增加每轮最大拉取数量。
-6. 修改 OutputProcessor，让它只写 `EngineOutput`，不直接写网络。
-7. 实现 detokenizer worker，把 token id 转成 streaming text。
-8. 给每个 request 增加 detokenization state。
-9. 实现 client disconnect 到 cancel queue 的路径。
-10. 实现幂等的 `cancel_request`。
-11. 给所有队列设置 maxsize。
-12. 增加 queue size、queue wait、cancel total 指标。
-13. 构造慢 client 压测，验证不会阻塞 engine loop。
-14. 构造 tokenizer CPU 瓶颈压测，观察 tokenizer queue。
-15. 对比同步版和异步版的 TTFT、TPOT、engine step duration。
+1. **画消息流**：从 HTTP 请求到首个流式输出画出组件、队列、消息字段及每步失败后的责任方。
+2. **找到阻塞点**：为同步 loop 的 tokenization、forward、detokenization 和网络写入加阶段时间，判断哪段工作实际造成空档。
+3. **设置队列策略**：为 tokenizer、engine input、engine output 和每客户端 stream 队列分别写容量、等待上限、超时、拒绝或取消策略。
+4. **实现取消追踪**：给请求增加 request ID、代次和输出序号，模拟重复 cancel 与迟到 token，保证终态只提交一次。
+5. **模拟慢客户端**：让一个客户端停止读取流，观察它的队列是否有界、其他请求是否继续输出，并检查取消后的 KV 安全释放。
+6. **对比两种异步改动**：分别测“输出工作移出 engine”与“CPU/GPU step 重叠”，记录它们解决的问题及新增的队列或状态成本。
 
 ## 54.21 本章总结
 
-同步 engine loop 适合教学，但不适合长期支撑高并发 serving。
+异步 serving 的重点是**让可独立推进的工作不互相阻塞，同时为共享状态和失败事件设清楚边界**。
 
-真实系统里，GPU forward 不是唯一瓶颈。
+- API、tokenizer、engine 和输出组件按职责拆分，是组件架构。
+- CPU 预备下一轮、GPU 执行当前轮，是异步调度；它会引入在途结果和状态提交问题。
+- 每类状态有唯一 owner，跨组件通过带 ID、代次和序号的消息交接。
+- 有界队列需要明确满载策略；慢客户端不能让 engine 无限等待，输出也不能静默丢失。
+- 取消和超时由状态 owner 幂等处理，并等资源到达安全释放边界。
+- 用请求 trace、队列等待、组件耗时和负载对照，判断异步化是否解决了真实瓶颈。
 
-tokenization、detokenization、网络 streaming、日志、metrics、慢 client、cancel 和 timeout 都会影响整体性能和稳定性。
+拆出更多进程或协程本身不是优化结果。只有原先的阻塞确实消失，用户体验和系统稳定性符合目标，新增队列也没有形成更严重的积压，异步改造才算解决了问题。
 
-异步 serving 架构的核心是把 API server、tokenizer、engine core、output worker 拆开，用有界队列连接。
+## 研究证据记录
 
-engine core 应该独占 request 状态、scheduler 队列、KV block table 和 prefix cache refs。
-
-其他组件通过消息和队列与 engine 通信，不直接修改 engine 内部状态。
-
-backpressure 是异步架构的关键。
-
-无限队列不是解决方案，只是把过载变成更大的延迟和内存风险。
-
-client disconnect、timeout 和 cancel 必须最终回到 engine core，由 engine 幂等清理 request、KV blocks 和 refs。
-
-异步化之后仍然要通过 benchmark 验证效果。
-
-如果 engine step 更稳定、GPU idle 更少、慢 client 不拖累全局 TPOT、队列不长期积压，说明架构拆分是有效的。
-
-下一章可以继续讨论：当单个 engine worker 不够时，如何扩展到多 worker、多 GPU 和 request router。
+- 本章来源版本、适用范围与未验证事项见[研究记录](../../research/book24-async-serving-architecture-evidence-2026-12-09.md)。

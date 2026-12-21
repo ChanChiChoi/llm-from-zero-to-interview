@@ -1,0 +1,8 @@
+# Install PyTorch separately. The candidate V100 environment is torch==2.10.0
+# with the CUDA 12.8 wheel; user must verify driver, free VRAM and wheel support.
+transformers==5.27.0
+trl==1.19.0
+peft==0.22.0
+accelerate==1.16.0
+datasets==4.6.0
+Pillow==12.1.0

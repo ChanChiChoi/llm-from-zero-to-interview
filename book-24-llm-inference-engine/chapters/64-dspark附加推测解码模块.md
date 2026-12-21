@@ -2,87 +2,140 @@
 
 ## 64.0 本章范围与证据
 
-本章把基础 target、候选模块和 serving engine 分开讨论，重点是 artifact 身份、验证路径、状态安全、性能分母和可回退部署。DeepSeek 的 [DSpark 论文](https://arxiv.org/abs/2607.05147)、[DeepSpec 仓库](https://github.com/deepseek-ai/DeepSpec) 与 [DeepSeek-V4-Flash-DSpark 模型卡](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-DSpark) 支持不同层面的判断，不能互相替代。
+设想你拿到一个 DSpark checkpoint，准备接到现有推理服务。第一步不是把模型名贴进启动命令，而是回答三个问题：哪个模型负责最终决定输出？DSpark artifact 和它如何配对？当前 engine 是否支持这组模型、硬件和采样模式？
+
+本章按接入顺序讲 artifact 身份、target 核验、状态管理、启动检查、性能评估和回退。DSpark 论文、训练仓库和模型卡分别回答方法、训练/评估入口和特定 artifact 使用方式，不能互相替代。[来源与适用边界见研究记录](../../research/book24-dspark-serving-evidence-2026-12-09.md)。
 
 ## 64.1 区分 base model、DSpark 与 engine
 
-DSpark 在相关资料中作为推测解码附加路径出现。Base target 决定最终验证分布；DSpark 模块产生或组织候选；engine 管理调度、KV/cache、stream、usage 和 fallback。DSpark 不能被默认当作可独立替换 target 的基础模型。
+把一次推理看成三方协作：
 
-具体模块接口、训练方式、checkpoint 组成和支持模型应以当前论文、官方代码与模型卡公开内容为准。名称本身不足以补齐未披露的内部实现。
+| 部件 | 在请求中负责什么 | 常见误解 |
+| --- | --- | --- |
+| base target | 按请求采样规则核验候选，并决定正式输出 token | 以为装上 DSpark 后就不需要 target |
+| DSpark 附加模块 | 提出候选，并提供置信度等调度信息 | 以为它是能独立回答用户的新基础模型 |
+| serving engine | 执行 draft/verify，调度批次，管理 KV、stream、usage 和回退 | 以为模型文件能加载就代表整条服务路径可用 |
+
+DeepSeek-V4-Flash-DSpark 模型卡说明，该发布物是在相同 target checkpoint 上附加 speculative decoding 模块；正式回复仍须经过推理引擎的验证与状态提交路径。[模型卡说明](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-DSpark)。
 
 ## 64.2 已公开证据能说明什么
 
-[DSpark 论文](https://arxiv.org/abs/2607.05147)介绍带 confidence scheduling 的 speculative generation 路线及论文评测；[DeepSpec](https://github.com/deepseek-ai/DeepSpec)公开训练/评估相关代码；[模型卡](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-DSpark)提供特定模型与附加模块的使用说明。
+DSpark 的核心可以先用一句话理解：draft 尽量并行提出一批候选，再用轻量的顺序模块补充 token 之间的依赖；confidence head 估计候选位置被接受的可能性，调度器按当前负载和目标验证能力裁剪低收益后缀。[DSpark 原论文](https://arxiv.org/abs/2607.05147)。
 
-这三类来源分别支持方法描述、代码入口和具体模型使用信息。模型卡中的速度数据属于发布方测试环境；仓库有代码也不证明目标 GPU、目标引擎或完整生产请求已通过验证。
+上线前把证据分层，避免拿一个来源替另一个来源背书：
+
+| 资料 | 可以用来回答 | 不能单独证明 |
+| --- | --- | --- |
+| DSpark 论文 | 方法如何设计；作者在哪些任务和服务条件下评测 | 你的 GPU、engine、prompt 和并发也会有相同收益 |
+| DeepSpec 仓库 | draft 的数据准备、训练和 benchmark 入口 | 某个训练 checkpoint 已在你的 serving runtime 正确运行 |
+| 模型卡 | 某个已发布 artifact 的身份和推荐启动方式 | 任意 target、任意采样方式都兼容 |
+
+论文报告：在 DeepSeek-V4 serving 的线上流量、与旧 MTP-1 baseline 的匹配吞吐比较中，用户生成速度提高 60%–85%。这个数字绑定作者的模型、engine、流量和 SLA；它是“该系统测得了什么”，不是新服务的容量承诺。DeepSpec 也注明其公开 checkpoint 按对应 target 的 non-thinking 数据配置训练，面向 thinking 或特定业务域时需要重新评估 draft 质量。[DeepSpec 训练与 checkpoint 说明](https://github.com/deepseek-ai/DeepSpec)。
 
 ## 64.3 请求处理路径
 
+一次请求可以按下面这条线排查。关键是候选在 target 确认前仍是临时结果：
+
 ~~~text
-target checkpoint + DSpark artifact
-  -> candidate generation
-  -> target verification
-  -> accepted-prefix commit
-  -> rejected-state cleanup
-  -> stream committed output
+target + DSpark artifact
+  -> DSpark 提出候选和置信度
+  -> engine 选择本轮要核验的候选前缀
+  -> target 按请求采样规则验证
+  -> 提交确认的连续前缀
+  -> 丢弃拒绝后缀并回收临时状态
+  -> 将已提交 token 发送给客户端
 ~~~
 
-模块异常时，尚未验证的候选可丢弃；已经提交的 token 要保留。普通 target-only decode 是可能的回退路径，但能否热切换取决于 runtime 的状态接口。
+如果模块异常，未验证候选可以丢弃，已提交 token 仍需保留。普通 target-only decode 是一种回退模式，但能否在请求中途无损切换取决于 engine 是否能保存并恢复 committed prefix；不能只改一个开关就假设状态自然兼容。
 
 ## 64.4 Artifact 与兼容清单
 
-发布记录至少绑定 base model revision、DSpark/module revision、tokenizer/template、dtype/quantization、position/cache schema、engine release、目标硬件和模型卡中的启动方式。checksum 和模型文件存在只能证明 artifact identity，不证明语义兼容。
+部署单里要把“两个文件能一起加载”升级成“整个请求路径经过验证”。至少固定这些信息：
 
-预检查可比较固定 prefix 的候选、target 输出与拒绝位置，再验证 grammar、stream、usage 和临时状态回收。支持组合必须对应部署所用的精确 release 与 commit。
+| 记录项 | 为什么需要 |
+| --- | --- |
+| target 模型名与 revision/commit | 确认 verifier 的权重身份 |
+| DSpark 模块 revision、checksum 和配置 | 确认 draft 与 confidence 部件的身份 |
+| tokenizer、消息编码或 template revision | 确认模型输入和 token id 解释一致 |
+| dtype、量化配置、position/cache schema | 确认中间状态形状和语义可对接 |
+| engine release/commit、启动参数 | 确认该 release 实现了目标 worker 和验证方式 |
+| GPU 型号、并行布局与 attention/KV backend | 对照实际后端支持矩阵和内存预算 |
+
+Checksum 只能证明文件没被换掉，不能证明模块适配了这个 target。DeepSeek-V4-Flash-DSpark 模型卡给出 vLLM 的一个 DSpark 配置示例；复制时要一并固定模型卡 revision 和 vLLM release，不把这组参数外推到其他 target。[模型卡的 vLLM 启动示例](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-DSpark)。
 
 ## 64.5 状态事务与外部副作用
 
-候选、target logits、临时 KV 与 committed state 应由清楚的模块负责。target 接受前，候选不属于正式输出；被拒绝的 token 不能进入 KV、usage 或 stream。工具调用还要经过 parser、权限策略和幂等处理，不能由未验证候选触发。
+把 speculative round 当作一笔可提交或可撤销的事务：target 确认前，候选只写在临时状态里；target 确认后，engine 才推进正式序列。
 
-关闭模块时先在一次 speculative round 的提交/回滚边界完成切换，再释放临时状态。若 target 已确认但工具响应丢失，应按幂等键查询外部动作状态，不能盲目重放。
+| 对象 | target 接受前 | target 接受后 | 拒绝或取消时 |
+| --- | --- | --- | --- |
+| 候选 token 与临时 KV | 暂存 | 对应确认前缀转为正式状态 | 删除未确认后缀并释放临时块 |
+| grammar/parser 位置 | 可在分支副本上试算 | 推进到确认前缀末端 | 恢复到最近的正式位置 |
+| stream 和 usage | 不发送、不计为正式输出 | 与确认 token 一起更新 | 不得留下已拒绝 token 或重复 delta |
+| 工具调用与外部动作 | 不执行 | 完整结果通过解析和授权后执行 | 不允许候选触发外部副作用 |
+
+若工具动作已执行但响应丢失，应该按幂等键查明动作状态；不要把整段未确认候选重新执行。临时 KV、parser state、stream 和工具状态分别由谁创建、提交和释放，都要在故障回放里核对。
 
 ## 64.6 健康检查与启动条件
 
-启动阶段核对 artifact checksum、模型/模块 revision、dtype、shape、tokenizer/template、position 与 engine ABI。之后运行普通文本与结构化请求的短回放，检查 accepted prefix、stop reason、stream event 和资源清理。
+启动检查分两层。第一层确认配置确实被 runtime 识别：模型与模块 revision、dtype/shape、tokenizer/编码、position/cache schema、engine ABI 和硬件组合。第二层发一组短请求，检查普通文本、结构化 JSON、停止条件、拒绝回滚、客户端取消和资源回收。
 
-加载成功是文件/接口层信号；端到端质量、性能和工具安全还需要独立验证。健康检查中未覆盖的模型、硬件或 grammar 组合不能显示为普遍支持。
+例如，模型卡的 vLLM 配置使用 `method=dspark`，并给出候选数量和 draft 采样方式：
+
+~~~bash
+vllm serve deepseek-ai/DeepSeek-V4-Flash-DSpark \
+  --speculative-config '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"greedy"}'
+~~~
+
+这只是模型卡中当前示例的配置片段；完整部署还需按模型卡的硬件 recipe 配好并行、KV 和 attention 参数，并确认所用 vLLM release 支持该 artifact。[具体 recipe](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-DSpark)。其他 runtime 的参数名和限制不同。比如 TensorRT-LLM 当前 DeepSeek-V4 示例对 confidence scheduling 列出 target、PP/CP 和不兼容功能等前置条件；启动时应按自己选用的后端核对支持矩阵。[TensorRT-LLM 限制说明](https://github.com/NVIDIA/TensorRT-LLM/blob/main/examples/models/core/deepseek_v4/README.md)。
+
+文件加载成功只说明模型入口通过了部分检查，不代表生成正确、工具安全或并发性能合格。健康检查还要确认实际 worker 已启用，而不是配置被忽略后静默退回其他路径。
 
 ## 64.7 成本模型与正确分母
 
-一次请求总时间可粗略分解为：
+用一个 100-token 回答想象成本：普通 decode 大致要逐 token 往前走；启用 DSpark 后，每轮先花 draft 时间，再花 target 验证时间，最后提交确认前缀。轮数可能减少，但队列等待、prefill、网络、临时 KV 和回退成本仍然存在。若候选质量低，或高并发下验证抢占了 target 计算，用户仍可能等得更久。
 
-```math
-T_{\mathrm{request}}=T_{\mathrm{queue}}+T_{\mathrm{prefill}}
-+R(T_{\mathrm{candidate}}+T_{\mathrm{verify}}+T_{\mathrm{commit}})
-+T_{\mathrm{network}}+T_{\mathrm{fallback}}.
-```
-
-$R$ 为实际候选轮数。减少验证轮数不保证降低总请求时延；候选开销、临时显存引发的抢占或回退都可能抵消收益。公式用于定位成本项，不是 DSpark 的 speedup 预测。
+文中的 `R` 指实际候选轮数。测量时要把它拆开记录：draft 时间、每轮核验候选数、已接受 token 数、target verify 时间、commit/清理时间和 fallback 次数。只报“少调用了几次 target”，会漏掉 draft、验证和资源竞争；只报平均 TPOT，也会漏掉长尾延迟。
 
 ## 64.8 评测与性能报告
 
-与 target-only 路径在相同模型、硬件、batch、采样、输入/输出长度和任务集下对照。报告候选/接受分布、target calls、draft 与 verify 时间、TTFT、TPOT、p99、峰值显存、错误率、fallback 和任务成功成本。
+对照 target-only 时，固定 target revision、输入模板、采样参数、硬件、并行配置、请求混合、并发和输出长度。按请求类型分别报告，否则代码、聊天、JSON 和工具请求的候选质量差异会被平均数掩盖。
 
-将普通文本、代码、JSON、工具调用和长上下文分开。论文结果与模型卡结果要标注为发布方/论文报告，并保留环境、统计口径和质量条件。
+| 观察层 | 需要记录的指标 |
+| --- | --- |
+| 正确性 | token/结构化输出差异、拒绝位置、stop reason、工具结果、取消后的状态 |
+| 候选路径 | 候选长度与接受长度分布、target calls、draft/verify 时间、每轮资源 |
+| 用户体验 | TTFT、TPOT/ITL、端到端时延及 p50/p95/p99 |
+| 容量与稳定性 | 输出 tokens/s、并发、峰值显存、错误率、fallback 和任务成功成本 |
+
+离线结果先验证语义，单请求 profile 用来定位成本，混合负载压测用来判断调度影响。论文与模型卡数据要写明发布方测试条件；性能报告还要写清统计分母，以及是否在匹配吞吐或匹配延迟条件下比较。
 
 ## 64.9 灰度、关闭与回滚
 
-先离线 replay，再 shadow，然后低比例 canary。Shadow 只做计算与比较，不发送正式 stream、不执行工具副作用。错误的 cache state、拒绝 token 泄漏、协议错误或工具状态未知都应触发关闭。
+建议顺序是离线 replay、shadow、低比例 canary、逐步扩大。Shadow 只计算并比较，不发送正式 stream，也不执行工具副作用。Canary 同时保留 target-only 实例和已知可用的 target/module 配对。
 
-回滚要恢复匹配的 target、模块、tokenizer/template、engine 和 cache schema。正在执行的请求应排空或从 committed prefix 恢复；切换 endpoint 不能替代状态清理。
+出现候选 token 泄漏、cache 状态错乱、协议输出错误、工具状态未知或显存持续越界时，先关掉 DSpark 路径。回滚前确认运行中请求如何排空，或如何从最后一个 committed prefix 恢复；切换到另一个 endpoint 不能替代临时状态清理。
 
 ## 64.10 常见误区
 
-- 把 DSpark 当作新基础模型或只改一个通用配置开关。
-- 将论文/模型卡报告的 speedup 当作任意环境的保证。
-- 以文件可加载替代候选正确性和 target 验证。
-- 让未验证的工具候选产生外部副作用。
-- 只看 target calls 或平均 TPOT，不看 p99、峰值显存、回退和任务成功成本。
+- 把 DSpark 当成新 base model，或者只把模块文件加载成功当作完成接入。
+- 把论文/模型卡的速度提升直接当成自有环境的容量承诺。
+- 用 target calls 或平均 TPOT 单独下结论，漏掉 draft/verify、p99、峰值显存和回退。
+- 在 target 确认前发送候选 token，或让候选里的工具 JSON 触发外部动作。
+- 在不同模型、runtime、硬件或并发条件下直接比较性能数字。
 
 ## 64.11 面试回答与练习
 
-回答“如何接入附加推测模块”时，依次说明 artifact 配对、target verification、状态提交与清理、同条件测量和可回退灰度。练习：做一张 DSpark evidence matrix；设计中途拒绝、OOM 与取消回放；解释模型卡可支持与不能支持的结论。
+回答“如何把一个附加推测模块接入生产 serving”时，可以这样组织：
+
+> 我先锁定 target、draft artifact 和 engine release，再确认 tokenizer、cache/position schema、硬件和采样模式兼容。接入后检查候选由 target 按正式采样规则核验，只有确认前缀能推进 KV、grammar、usage 和 stream，未确认工具候选不能产生副作用。评测分离正确性、单请求 draft/verify profile 和混合并发压测，再用 target-only 作对照，报告 p95/p99、吞吐、显存和 fallback。最后通过 replay、shadow 和 canary 灰度，明确从 committed prefix 回退的方式。
+
+练习：
+
+1. 用论文、DeepSpec 仓库和模型卡各写一条“能证明/不能证明”的证据，说明它们为何不能互相代替。
+2. 设计候选在第三个 token 被拒绝、请求同时取消时的回放，核对 KV、stream、usage、grammar 和工具状态。
+3. 做 target-only 与 DSpark 的相同负载报告模板，列出输入长度、请求类型、并发、R、接受长度、draft/verify 时间、p99 和峰值显存。
 
 ## 64.12 本章小结
 
-附加推测模块的工程重点是身份、兼容、验证、状态事务和回退。DSpark 的公开论文、代码和模型卡给出不同层次的证据；能否获益仍要在目标 runtime、硬件与 workload 上独立验证。
+接入 DSpark 要分别确认 base target、附加候选模块和 serving engine 的身份与兼容性。候选必须经过 target 核验，状态只按确认前缀提交，外部动作要等待完整解析和授权。论文、代码仓库、模型卡和 runtime 配置各自提供不同证据；最终性能只能在固定硬件、版本与真实请求分布下，用同条件对照和可回退灰度确认。

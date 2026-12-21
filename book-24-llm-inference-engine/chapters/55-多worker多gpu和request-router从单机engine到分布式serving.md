@@ -1,995 +1,394 @@
-# 第 55 章 多 worker、多 GPU 和 request router：从单机 engine 到分布式 serving
+# 第五十五章 多 worker、多 GPU 和 request router：从单机 engine 到分布式 serving
 
-第 54 章我们把同步 engine loop 拆成了异步 serving 架构。
+当单 worker 开始排队，最直观的想法是再加几张 GPU。但“加 GPU”有两种完全不同的结果：可以多放几份完整模型，让不同请求并行处理；也可以把一份大模型切到多张卡上，让同一个请求由多卡协作。
 
-现在系统大概长这样：
+第一种需要 router 把请求分给不同的 worker；第二种通常由模型并行运行时在 worker 内部协调。部署图里把它们画成一样多的 GPU，系统行为却不一样。
 
-```text
-API Server
-  -> Tokenizer Worker
-  -> Engine Input Queue
-  -> Engine Core
-  -> Output Queue
-  -> Stream Worker
-```
-
-这个结构可以把 CPU、网络和 GPU 主循环解耦。
-
-但它仍然是单 engine worker。
-
-当流量继续上涨，单个 engine worker 会遇到新瓶颈：
-
-1. 单张 GPU 显存不够。
-2. 单张 GPU 算力不够。
-3. 单个 engine 的 KV cache block pool 不够。
-4. 单个 tokenizer/output worker 不够。
-5. 单个进程故障会影响全部请求。
-6. 多模型、多租户、多 LoRA adapter 需要隔离。
-7. 不同 GPU 的负载不均会导致尾延迟恶化。
-
-所以生产级 serving 不能只考虑一个 engine。
-
-它需要多个 worker、多张 GPU，以及一个负责路由请求的 request router。
-
-本章讨论从单机 engine 走向分布式 serving 的第一步。
+本章先弄清 router 实际要选择什么，再讨论负载、KV cache、故障和重试。核心问题不是“请求平均落在哪台机器”，而是“这个请求适合哪个可用的 serving worker，失败时怎样不把已经发出的回答变成重复或错乱的流”。
 
 ## 55.0 本讲范围与资料
 
-本章聚焦教学版 serving engine 如何从单 worker 扩展到多个 worker、多张 GPU 和 request router。
+本章聚焦把单 worker serving 扩展为多个可路由目标。这里的 worker 是 router 能够选择的 serving 实例或实例组，不一定是一张 GPU，也不一定是一个进程。
 
-公开资料校准主要参考四类口径：
+当前 vLLM 文档区分内部、混合和外部 data-parallel load balancing；外部 router 可以把独立 DP rank 当作不同部署，并使用各服务的实时遥测作路由依据。vLLM 的并行指南则说明，单个模型副本可以由 tensor parallel 或 pipeline parallel 使用多 GPU 执行。[vLLM Data Parallel Deployment](https://docs.vllm.ai/en/stable/serving/data_parallel_deployment/)；[vLLM Parallelism and Scaling](https://docs.vllm.ai/en/v0.34.0/serving/parallelism_scaling/)
 
-1. vLLM parallelism / scaling 文档对单卡、多卡 tensor parallel、pipeline parallel、多节点 serving、Ray / multiprocessing runtime 和网络通信边界的公开说明。
-2. vLLM data parallel deployment 文档对 data parallel rank、internal / hybrid / external load balancing、每个 DP rank 的队列、API server 瓶颈和 KV cache aware routing 方向的公开口径。
-3. SGLang server / runtime 文档对 TP / DP、router、worker、online serving、abort 和 metrics 的公开工程抽象。
-4. 本书第 24、33、41、52、53、54 章对并行方式、vLLM / SGLang 架构对比、跨节点网络、统一调度循环、benchmark framework 和异步 serving 边界的教学抽象。
-
-本章不实现真实分布式 RPC、真实 GPU 通信、Ray actor、Kubernetes service、NCCL collective、跨 worker KV cache 迁移、真实 DP rank 同步、MoE expert routing、生产级一致性协议或完整外部负载均衡器。我们只验证一个最小闭环：
-
-```text
-Router snapshot -> capability filter -> global admission -> sticky candidate -> load-aware fallback -> request-to-worker map -> heartbeat failure -> retry / fail-stream decision
-```
+具体 router 的策略和指标会随框架及版本变化。正文用 SGLang sgl-router 和 NVIDIA Dynamo 当前公开设计作例子，说明 cache locality 和活动负载如何共同影响选择，不把示例默认值说成普遍配置。[SGLang sgl-router](https://github.com/sgl-project/sglang/tree/main/sgl-router)；[NVIDIA Dynamo KV-aware Routing](https://docs.nvidia.com/dynamo/knowledge-base/concepts/system-architecture/kv-aware-routing)
 
 ## 55.1 本章目标
 
-读完本章，你应该能讲清：
+读完后，你应该能：
 
-1. 多 worker serving 和单 worker serving 的核心差异。
-2. request router 应该根据哪些信息分配请求。
-3. 为什么不能只用 round-robin。
-4. worker load metrics 应该包含哪些指标。
-5. KV cache、prefix cache 和 sticky routing 的关系。
-6. 多 GPU 场景下 tensor parallel 和 replica parallel 的区别。
-7. request 失败、worker 崩溃和重试应该怎么处理。
-8. router、worker、API server 的状态边界。
-9. 分布式 serving 的 benchmark 应该额外关注什么。
-
-本章不是讲大规模集群调度系统。
-
-我们先建立一个最小但正确的多 worker serving 心智模型。
+- 说清 router 的目标是选择可服务请求的 worker 或 worker group。
+- 先检查模型、adapter、上下文和健康状态，再比较负载。
+- 解释 round-robin 的边界，以及 cache-aware、session-aware 和负载均衡的取舍。
+- 区分独立模型副本与单个模型内部的多 GPU 并行。
+- 说明 worker 故障时，哪些请求可以重试、哪些应该显式结束 stream。
+- 讲清 API、router 和 worker 分别拥有哪类状态。
+- 设计能看出热点、KV 压力、缓存局部性和故障恢复的多 worker benchmark。
 
 ## 55.2 为什么需要多个 worker
 
-一个 engine worker 通常绑定一个模型实例。
+一个 worker 忙不过来时，先要确定瓶颈是什么：
 
-最简单的情况下，一个 worker 占用一张 GPU。
+| 现象 | 可能的扩展方向 |
+| --- | --- |
+| 模型能放下一张卡，但单卡吞吐或并发不够 | 增加独立模型副本，让多个 worker 分担请求 |
+| 单张卡放不下模型权重或 KV 工作集 | 用多张 GPU 组成一个模型并行 worker |
+| API 接入、tokenizer 或 router 自身先饱和 | 扩展相应入口或控制组件，不一定增加模型 GPU |
+| 某个模型/adapter 的请求集中造成热点 | 增加相应能力的 worker，或调整 placement 和 admission |
 
-```text
-Worker 0 -> GPU 0 -> Model Replica 0
-```
+多个完整副本可以独立维护 scheduler、KV pool 和 prefix cache。请求之间更容易隔离，但每个副本都需要模型权重和自己的缓存空间。
 
-当一张 GPU 不够时，可以增加 replica：
-
-```text
-Worker 0 -> GPU 0 -> Model Replica 0
-Worker 1 -> GPU 1 -> Model Replica 1
-Worker 2 -> GPU 2 -> Model Replica 2
-Worker 3 -> GPU 3 -> Model Replica 3
-```
-
-每个 worker 都有自己的：
-
-1. scheduler。
-2. waiting/running queues。
-3. KV block manager。
-4. prefix cache。
-5. engine loop。
-6. metrics。
-7. output stream 状态。
-
-这叫 replica parallel。
-
-每个 replica 都能独立处理完整请求。
-
-router 的任务是决定：
-
-```text
-这个新请求应该发给哪个 worker？
-```
+若一份模型由多卡协同，router 看到的可以是一个多卡 serving group。请求分到这个 group 后，如何在 GPU 之间切分模型计算，由 worker 内部并行运行时处理。
 
 ## 55.3 最小多 worker 架构
 
-一个最小多 worker serving 架构可以长这样：
+教学版请求路径可以这样画：
 
-```text
-Client
-  |
-  v
-API Server
-  |
-  v
-Request Router
-  |
-  +--> Worker 0 -> GPU 0
-  +--> Worker 1 -> GPU 1
-  +--> Worker 2 -> GPU 2
-  +--> Worker 3 -> GPU 3
-```
+~~~text
+Client → API Server → Request Router
+                           ├─ Worker A → Engine A → GPU group A
+                           ├─ Worker B → Engine B → GPU group B
+                           └─ Worker C → Engine C → GPU group C
+~~~
 
-如果沿用第 54 章的异步拆分，每个 worker 内部仍然有自己的 input/output queue：
+Router 先找出有能力处理请求的 worker，再依据健康、负载、缓存和准入状态选择目标。worker 接收请求后，仍由自己的 engine 处理 scheduler、KV 分配、模型执行和请求进度。
 
-```text
-Request Router
-  |
-  +--> Worker 0 Input Queue -> Engine 0 -> Worker 0 Output Queue
-  +--> Worker 1 Input Queue -> Engine 1 -> Worker 1 Output Queue
-  +--> Worker 2 Input Queue -> Engine 2 -> Worker 2 Output Queue
-  +--> Worker 3 Input Queue -> Engine 3 -> Worker 3 Output Queue
-```
+Router 不应直接修改 worker 的 scheduler queue 或释放它的 KV block。它可以发送 admission、取消或负载查询消息，但 worker 的 engine 状态由 worker 自己负责。
 
-router 不应该直接修改 worker 内部 scheduler。
-
-router 只负责选择 worker，并把 tokenized request 发送给该 worker。
-
-worker 内部怎么排队、怎么分配 KV、怎么 preempt，仍然由 worker 自己决定。
+多副本的输出可以由 worker 直接回到 API server，也可以经过 router 转发。请求控制路径和 token 数据路径可以分开设计，后面 55.18 会比较这两种选择。
 
 ## 55.4 WorkerHandle
 
-router 需要维护 worker 的基本信息。
+Router 需要一份可更新的 worker 信息，但不需要知道 engine 的全部内部对象。可以把它看成一个带时间戳的能力和负载快照：
 
-可以定义一个 `WorkerHandle`：
+| 信息 | 例子 | 用途 |
+| --- | --- | --- |
+| 能力 | model/revision、adapter、最大上下文、支持的模态 | 过滤不能服务该请求的 worker |
+| 健康 | startup、ready、draining、unhealthy、heartbeat 时间 | 决定是否还接新请求 |
+| 活动负载 | router in-flight、worker running/waiting、pending prefill tokens | 判断目前的排队压力 |
+| KV/cache | 本地可用 KV、使用率、可复用 prefix 信息 | 评估容量和重复 prefill 成本 |
+| 近期结果 | TTFT/TPOT 分布、拒绝、抢占、错误 | 发现一个“健康但服务质量已恶化”的 worker |
 
-```python
-from dataclasses import dataclass
+负载快照要带采集时间。服务端排队数可能比 router 自己维护的 dispatch 计数更慢更新；burst 到达时，单看旧快照会把很多新请求一起送进同一个看起来空闲的 worker。当前 SGLang sgl-router 文档就把 worker 报告的等待状态与 router 侧 in-flight cap 分开处理，并说明 load report 有滞后。[SGLang router admission signals](https://github.com/sgl-project/sglang/blob/main/sgl-router/README.md)
 
-@dataclass
-class WorkerLoad:
-    waiting_queue_size: int
-    running_queue_size: int
-    kv_free_blocks: int
-    kv_used_blocks: int
-    engine_input_queue_size: int
-    recent_ttft_p90_ms: float
-    recent_tpot_p90_ms: float
-    preemption_rate: float
-    healthy: bool
-
-@dataclass
-class WorkerHandle:
-    worker_id: str
-    model_name: str
-    gpu_id: int
-    input_queue: "Queue[TokenizedRequest]"
-    load: WorkerLoad
-```
-
-router 不需要知道 worker 的所有内部细节。
-
-但它至少要知道：
-
-1. worker 是否健康。
-2. worker 当前是否过载。
-3. worker 是否有足够 KV 空间接收请求。
-4. worker 最近的延迟是否恶化。
-5. worker 是否匹配请求的模型或 adapter。
+不同 worker 的 block size、KV 容量和模型能力可能不同。不要直接比较不兼容的绝对 block 数；先比较各自的可用比例、预测请求需求或统一定义的剩余容量。
 
 ## 55.5 为什么 round-robin 不够
 
-最简单的路由是 round-robin：
+Round-robin 每次把请求交给列表中的下一个 worker。它适合做简单 baseline，也能在请求成本、worker 能力和负载都接近时分散请求。
 
-```python
-class RoundRobinRouter:
-    def __init__(self, workers):
-        self.workers = workers
-        self.next_idx = 0
+但它数的是“请求个数”，不是“还要做多少工作”。下面两条请求虽然各算一个，负担可能完全不同：
 
-    def route(self, req):
-        worker = self.workers[self.next_idx]
-        self.next_idx = (self.next_idx + 1) % len(self.workers)
-        return worker
-```
+- 短 prompt、短输出，只需要较少 prefill 和 KV。
+- 长 prompt、长输出，会占用更多计算、生成时间和 KV blocks。
 
-它的问题是：
+再加上 GPU 性能、等待队列、KV 空间和缓存命中状态可能不一样，平均发给每台机器相同数量的请求，并不保证每台机器同样忙。
 
-```text
-它假设每个请求成本一样，每个 worker 状态一样。
-```
-
-但 LLM serving 里这个假设通常不成立。
-
-两个请求可能差别很大：
-
-```text
-请求 A: prompt 32 tokens, output 64 tokens
-请求 B: prompt 16000 tokens, output 2048 tokens
-```
-
-如果 round-robin 把多个长请求连续打到同一个 worker，这个 worker 的 KV blocks 和 prefill 时间会被打爆。
-
-另一个 worker 可能还很空。
-
-round-robin 还忽略：
-
-1. worker 当前 waiting queue。
-2. worker 当前 running queue。
-3. KV free blocks。
-4. prefix cache 命中可能性。
-5. 最近 preemption rate。
-6. GPU 异构性能。
-7. worker 是否刚经历 OOM 或重启。
-
-所以 round-robin 只能作为 baseline。
-
-生产系统至少需要 load-aware routing。
+一种常见的 load-aware 思路是从候选 worker 中抽出少数几个，再比较它们的近期负载，例如 power-of-two choices。当前 SGLang router 将这种方式作为负载策略之一。它仍然依赖选什么信号、遥测多久更新一次和候选是否有能力处理请求，不能替代健康和 admission 检查。[SGLang routing policies](https://github.com/sgl-project/sglang/blob/main/sgl-router/README.md)
 
 ## 55.6 load-aware routing
 
-load-aware routing 的目标是把请求发给更可能快速完成的 worker。
+一个清楚、易排障的路由过程可以拆成四步：
 
-最小策略可以是打分：
+1. **能力过滤**：模型版本、adapter、上下文长度、模态和部署配置是否匹配？
+2. **健康过滤**：worker 是否 ready，负载数据是否过期，是否处于 draining 或故障状态？
+3. **负载与 locality 比较**：队列、prompt 工作、decode 活动、KV 压力和 prefix 命中如何影响预计完成时间？
+4. **Admission 确认**：目标 worker 当前是否仍愿意接这个请求？若不接，按策略重选或返回可重试的过载结果。
 
-> 代码状态：教学示例，未运行；依赖本章定义的教学接口与运行条件。
+Router 的估算可能因为并发变化而很快过时，所以它提供的是候选排序，不是对容量的最终承诺。最终是否准入由 worker 检查；若同时出现多请求竞争，应使用可追踪的拒绝和 fallback 流程。
 
-```python
-def estimate_request_blocks(req, block_size: int) -> int:
-    total_tokens = len(req.prompt_token_ids) + req.max_tokens
-    return (total_tokens + block_size - 1) // block_size
-
-def score_worker(worker: WorkerHandle, req, block_size: int) -> float:
-    load = worker.load
-    if not load.healthy:
-        return float("inf")
-
-    needed_blocks = estimate_request_blocks(req, block_size)
-    if load.kv_free_blocks < needed_blocks:
-        return float("inf")
-
-    score = 0.0
-    score += load.waiting_queue_size * 10.0
-    score += load.running_queue_size * 5.0
-    score += load.engine_input_queue_size * 2.0
-    score += load.preemption_rate * 100.0
-    score += load.recent_ttft_p90_ms * 0.01
-    score += load.recent_tpot_p90_ms * 0.05
-    return score
-
-def route(req, workers, block_size: int):
-    candidates = [w for w in workers if w.model_name == req.model_name]
-    scored = [(score_worker(w, req, block_size), w) for w in candidates]
-    score, worker = min(scored, key=lambda x: x[0])
-    if score == float("inf"):
-        raise OverloadedError("no worker can admit request")
-    return worker
-```
-
-这个策略很粗糙。
-
-但它体现了几个关键点：
-
-1. 先过滤健康状态和模型匹配。
-2. 估算请求会消耗多少 KV blocks。
-3. 避免把请求发给明显没有 KV 空间的 worker。
-4. 使用 queue size、延迟和 preemption 作为负载信号。
-5. 过载时明确拒绝，而不是盲目排队。
+不要用一组没有测量依据的加权分数把所有信号混成一个数字。先说明选择规则：哪些是硬过滤条件，哪些是偏好，什么情况触发 fallback。这样面试官和排障人员都能判断这次路由是怎么作出的。
 
 ## 55.7 请求成本估算
 
-LLM request 的成本不是一个数字。
+请求成本至少有四个不同部分：
 
-它至少包括：
+| 成本 | 主要影响因素 | Router 可用的估计 |
+| --- | --- | --- |
+| Prefill 工作 | 还没被 cache 覆盖的输入 token 数 | tokenized prompt 长度减去候选 worker 可复用部分 |
+| Decode 工作 | 实际生成长度和当前 decode 活动 | max output 可作上限，历史长度分布可作估算 |
+| KV 容量 | prompt 与生成历史，以及 cache 引用状态 | 按候选 worker 的 block 规则估算；由 worker 最终准入 |
+| 输出负担 | 生成 token 数、streaming 和客户端消费速度 | 近期输出长度与输出队列状态 |
 
-1. prefill 成本：主要由 prompt tokens 决定。
-2. decode 成本：主要由 output tokens 和并发数决定。
-3. KV cache 成本：由 prompt tokens + generated tokens 决定。
-4. streaming 成本：由输出 token 数和客户端消费速度决定。
+max output tokens 是上限，不是实际生成长度。若 router 为每个请求都按最长可能输出占满预算，会低估可用容量并造成拒绝；若只按平均输出计算，又可能过度准入。工程上可以把“容量硬上限”和“预计平均工作”分别记录。
 
-可以用简单结构记录估算：
-
-```python
-@dataclass
-class RequestCost:
-    prompt_tokens: int
-    max_output_tokens: int
-    estimated_total_tokens: int
-    estimated_kv_blocks: int
-```
-
-构造方式：
-
-```python
-def estimate_cost(req, block_size: int) -> RequestCost:
-    prompt_tokens = len(req.prompt_token_ids)
-    max_output_tokens = req.max_tokens
-    total = prompt_tokens + max_output_tokens
-    blocks = (total + block_size - 1) // block_size
-    return RequestCost(
-        prompt_tokens=prompt_tokens,
-        max_output_tokens=max_output_tokens,
-        estimated_total_tokens=total,
-        estimated_kv_blocks=blocks,
-    )
-```
-
-这个估算偏保守，因为请求可能提前遇到 EOS。
-
-但对于 admission control 和 routing，保守估算通常比乐观估算更安全。
+Prefix cache 会改变各候选 worker 的 prefill 估计，但不会让命中的 KV blocks 不占空间。Router 应比较请求在不同 worker 上的预计工作，同时将共享缓存的容量和活动负载一起纳入准入判断。
 
 ## 55.8 least-loaded 也不总是最优
 
-直觉上，把请求发给当前最空的 worker 很合理。
+假设请求共享一个很长的 system prompt：
 
-但在 LLM serving 里，least-loaded 也可能犯错。
+| Worker | 缓存情况 | 当前负载 |
+| --- | --- | --- |
+| A | 已缓存大部分 prompt 前缀 | decode 队列较长 |
+| B | 没有这段前缀 | 当前比较空闲 |
 
-原因是 prefix cache。
+只看队列，B 看起来更适合；只看缓存，A 看起来更适合。要比较的是候选 worker 处理“未命中 prompt + 当前排队工作 + decode 负载”之后的预期代价。
 
-假设很多请求共享相同 system prompt：
+当前 NVIDIA Dynamo KV-aware routing 将 cache overlap 与活动 prefill/decode load 合并；cache 更热不保证该 worker 一定中选，若活动负载过高，较冷但更空的 worker 可能更合适。[Dynamo KV-aware Routing](https://docs.nvidia.com/dynamo/knowledge-base/concepts/system-architecture/kv-aware-routing)
 
-```text
-你是一个专业代码助手。请遵循以下规则：...
-```
-
-如果前面请求都打到 Worker 0，Worker 0 的 prefix cache 里已经有这段 prompt 的 KV blocks。
-
-新请求继续发给 Worker 0，可能直接复用 prefix。
-
-如果发给最空的 Worker 2，就要重新 prefill。
-
-所以 router 有一个 trade-off：
-
-```text
-负载均衡 vs prefix cache locality
-```
-
-完全按负载路由，可能损失 prefix cache 命中。
-
-完全按 prefix 路由，可能让某个 worker 过热。
+这就是 locality 和 load balance 的实际取舍，不存在单看一个 queue size 或 cache hit 就总能选对 worker 的规则。
 
 ## 55.9 sticky routing
 
-sticky routing 指的是相似请求尽量打到同一个 worker。
+Sticky routing 是让一类相关请求尽量回到同一个 worker。常见 key 包括 session ID、对话 ID、经过模板和 tokenizer 后的 prefix key，或模型 adapter。
 
-常见 sticky key 包括：
+先确认 key 与缓存语义真的对应：
 
-1. tenant_id。
-2. user_id。
-3. conversation_id。
-4. system_prompt_hash。
-5. prefix_hash。
-6. lora_adapter_id。
+- 只按 user ID 粘住，不代表不同用户的请求有相同 prompt。
+- 原始文本相同，也要确认模板、tokenizer 和模型版本相同。
+- 对话追加新轮次后，仍需确认共享前缀是否符合当前 cache 的 key 规则。
 
-例如按 prefix hash 选择 worker：
-
-```python
-def choose_by_prefix_hash(req, workers):
-    idx = stable_hash(req.prefix_hash) % len(workers)
-    return workers[idx]
-```
-
-这样做有利于 prefix cache。
-
-但它也可能造成热点。
-
-比如某个热门 tenant 或热门 prompt 占大部分流量。
-
-所以实际 router 通常会把 sticky 和 load-aware 结合起来。
+Sticky 可以提高命中机会，但会产生热点。热门 session、tenant 或 system prompt 可能把 owner worker 推到 admission 上限。
 
 ## 55.10 sticky + load-aware
 
-一种实用策略是：
+一个实际策略通常是“优先找 cache owner，但不强行把所有请求留在 owner”：
 
-1. 先根据 sticky key 得到首选 worker。
-2. 如果首选 worker 健康且不过载，就发给它。
-3. 如果首选 worker 过载，就在候选 worker 里选负载最低的。
+1. 找出持有最长兼容前缀的候选 worker。
+2. 检查它的负载快照、健康状态和 admission 上限。
+3. 若 owner 仍有容量，就使用它。
+4. 若 owner 过载或不健康，使用 load-aware 备用 worker；没有候选时再拒绝请求。
 
-伪代码：
+当前 SGLang sgl-router 文档把 prefer 和 balanced affinity 作为不同选择：prefer 尽可能使用 cache owner；balanced 在 owner 明显更忙时比较备用 worker。Dynamo 的 KV-aware 路由也会把 cache 与活动工作合并评分。这些是各自版本的策略，不代表存在统一阈值。[SGLang cache-aware routing](https://github.com/sgl-project/sglang/blob/main/sgl-router/EXAMPLES.md)
 
-```python
-def route_with_sticky(req, workers, block_size: int):
-    candidates = [w for w in workers if w.model_name == req.model_name]
-    preferred = candidates[stable_hash(req.prefix_hash) % len(candidates)]
-
-    preferred_score = score_worker(preferred, req, block_size)
-    if preferred_score < 100.0:
-        return preferred
-
-    return route(req, candidates, block_size)
-```
-
-这里的 `100.0` 只是示意。
-
-真实系统会基于 queue size、KV 空间、TTFT、preemption 和错误率做阈值。
-
-sticky routing 的目标不是绝对粘住。
-
-而是在不伤害尾延迟的前提下提高 cache locality。
+负载阈值要通过目标 workload 测出来。过于粘性会造成热点；过于平衡会失去 prefix reuse。比较时既看 TTFT 和实际少算的 prefill，也看 KV 占用、排队、preemption 和每个 worker 的尾延迟。
 
 ## 55.11 多模型和多 adapter 路由
 
-真实 serving 往往不止一个模型。
+Router 先确认 worker 能不能服务，再比较它忙不忙。能力过滤可能包括：
 
-可能有：
+- base model 与版本是否匹配。
+- 是否支持请求的 adapter/LoRA。
+- 最大上下文和输入模态是否匹配。
+- 该 worker 当前是否已加载所需权重或 adapter。
+- 请求是否符合租户、区域或数据隔离规则。
 
-1. base model A。
-2. base model B。
-3. chat model。
-4. code model。
-5. embedding model。
-6. 多个 LoRA adapter。
+动态加载 adapter 会带来加载耗时、显存和并发切换成本。已加载的 adapter worker 可以作为偏好，但如果它过载，也要决定是否等待、加载到其他 worker，或拒绝。
 
-router 必须先做能力匹配：
-
-```python
-def can_serve(worker, req) -> bool:
-    if worker.model_name != req.model_name:
-        return False
-    if req.adapter_id is not None and req.adapter_id not in worker.loaded_adapters:
-        return False
-    return True
-```
-
-如果 adapter 可以动态加载，还要考虑加载成本。
-
-这时 router 可能优先选择已经加载 adapter 的 worker。
-
-```text
-已加载 adapter 的 worker：低延迟，高 locality。
-未加载 adapter 的 worker：需要加载，可能阻塞或排队。
-```
-
-这和 prefix cache 是类似问题。
-
-都是 locality 与 load balance 的权衡。
+Router 应记录能力匹配失败和 admission 拒绝的不同原因。把“不支持该模型”和“worker 当前太忙”都记成通用 overload，会让扩容和排障方向错乱。
 
 ## 55.12 Replica parallel 和 tensor parallel
 
-多 GPU serving 有两类常见扩展方式。
+多 GPU 部署中，“多个副本处理不同请求”和“一个请求跨卡协作”是两种不同扩展方式。Router 应选择 serving 实例或组；实例内部怎样用 GPU，由模型执行运行时安排。
 
 ### 55.12.1 Replica parallel
 
-每张 GPU 或每组 GPU 放一份完整模型副本。
+这里的 replica parallel 指教学上的请求级独立模型副本：每个 worker group 都能处理完整请求，各自维护 engine 和 KV 状态，router 把不同请求发往不同副本。
 
-```text
-Worker 0 -> GPU 0 -> Full Model
-Worker 1 -> GPU 1 -> Full Model
-Worker 2 -> GPU 2 -> Full Model
-Worker 3 -> GPU 3 -> Full Model
-```
+适用于模型能放进每个 worker group、目标是提高并发处理能力的情况。优点是请求之间相对独立，故障和队列更容易隔离；代价是权重和缓存需要在多个副本重复驻留。
 
-优点：
-
-1. 架构简单。
-2. worker 之间请求独立。
-3. 容错容易。
-4. router 只需要做请求级负载均衡。
-
-缺点：
-
-1. 单个请求只能用一张 GPU 的显存和算力。
-2. 模型太大时放不下一张 GPU。
-3. 每张 GPU 都要加载完整权重，显存重复。
+在生产框架里可能使用 data-parallel group、多个独立服务，或其他拓扑实现。DP、EP、TP 与副本的具体关系因模型和 runtime 变化，不应仅凭“有几个 GPU”猜路由单位。
 
 ### 55.12.2 Tensor parallel
 
-一个模型被切到多张 GPU 上，一个请求需要多张 GPU 协同完成。
+Tensor parallel 把模型计算切到多张 GPU，一个请求需要一组 GPU 合作完成。Router 通常把这个 GPU group 当作一个 serving endpoint，不能把组里的每张卡当作可独立接收完整请求的 worker。
 
-```text
-Worker 0 -> GPU 0 + GPU 1 + GPU 2 + GPU 3 -> Sharded Model
-```
-
-优点：
-
-1. 可以服务单卡放不下的大模型。
-2. 单请求可以使用多卡算力。
-3. 对超大模型是必要手段。
-
-缺点：
-
-1. GPU 之间通信开销高。
-2. 一个 worker 故障可能影响整组 GPU。
-3. 调度和部署更复杂。
-4. router 看到的是一个多 GPU worker，而不是多个独立 GPU。
-
-从 router 视角看，tensor parallel worker 仍然是一个可路由目标：
-
-```text
-Request Router -> TP Worker 0(GPU 0,1,2,3)
-Request Router -> TP Worker 1(GPU 4,5,6,7)
-```
-
-也就是说：
-
-```text
-router 做 worker 级路由，worker 内部处理模型并行。
-```
+它适用于单卡放不下模型，或目标运行时选择用多卡协作的情况；同时会增加 GPU 间通信和部署协调。具体使用多少卡，要结合模型、节点互联和框架配置评估。[vLLM multi-GPU serving](https://docs.vllm.ai/en/v0.34.0/serving/parallelism_scaling/)
 
 ## 55.13 Pipeline parallel 和 expert parallel
 
-更复杂的模型并行还有 pipeline parallel 和 expert parallel。
+Pipeline parallel 按层把模型分配到不同 GPU；expert parallel 则会把 MoE expert 放在不同 GPU，并在运行时路由 token 到对应 expert。它们描述的是模型执行内部如何分配工作，不等于请求 router 如何选择服务实例。
+
+Router 需要知道一个 endpoint 支持什么模型、并行组和容量；不需要自行决定某个 token 经过哪层或哪个 expert。多 GPU 内部通信、pipeline 调度和 KV 跨节点问题会在后续章节单独展开。
 
 ### 55.13.1 Pipeline parallel
 
-模型层被分到不同 GPU。
+Pipeline parallel 把连续的模型层放在不同设备上。一个请求进入该 worker 后，计算会经过这些设备。对 router 来说，它依然是一个 worker group。
 
-```text
-GPU 0: layers 0-15
-GPU 1: layers 16-31
-GPU 2: layers 32-47
-GPU 3: layers 48-63
-```
-
-它能降低单卡显存压力。
-
-但在线 decode 场景下，pipeline bubble 和小 batch 会影响效率。
+增加 pipeline stage 会增加跨设备协调；能否提高 serving 表现取决于 batch、stage 均衡和请求形态，不能仅凭 GPU 数量推断。
 
 ### 55.13.2 Expert parallel
 
-MoE 模型里，不同 expert 分布在不同 GPU。
+Expert parallel 用于把 MoE 模型中的专家分布到多个 GPU。模型内部根据 token 选择 expert，可能需要跨卡交换 token。
 
-每个 token 会路由到部分 expert。
-
-这会引入 token 级别的跨卡通信和负载均衡问题。
-
-这些并行方式通常由模型执行框架内部处理。
-
-本章重点仍然是 request router。
-
-router 不需要知道每一层或每个 expert 怎么切。
-
-它只需要知道 worker 的能力、健康状态和负载。
+这类 token 级路由由模型运行时负责。Request router 仍然先选择一个具备该模型能力的 serving group。
 
 ## 55.14 worker health check
 
-多 worker 系统必须有健康检查。
+Heartbeat 超时能发现“worker 没有按时响应”，但不能单独证明它能接请求。还要检查：
 
-worker 可能出现：
+- 模型是否加载完成，服务是否 ready。
+- 目标 model/adapter 是否可用。
+- scheduler 和输出通道是否能处理请求。
+- KV、错误率和延迟是否超过当前准入阈值。
+- load snapshot 是否足够新。
 
-1. 进程崩溃。
-2. GPU OOM。
-3. CUDA error。
-4. NCCL hang。
-5. engine loop 卡死。
-6. 延迟异常升高。
-7. KV block 泄漏。
-8. output queue 堵塞。
+可以把 worker 状态分成 STARTING、READY、DRAINING、UNHEALTHY 等阶段。READY 才接新请求；DRAINING 停止新 admission，但允许已接请求完成；UNHEALTHY 立即从路由候选中移除。
 
-router 需要定期获取 worker heartbeat：
-
-```python
-@dataclass
-class WorkerHeartbeat:
-    worker_id: str
-    timestamp: float
-    healthy: bool
-    error: str | None
-    load: WorkerLoad
-```
-
-如果 heartbeat 超时，router 应该把 worker 标记为 unhealthy：
-
-```python
-def update_health(worker, now, heartbeat_timeout_s: float):
-    if now - worker.last_heartbeat_time > heartbeat_timeout_s:
-        worker.load.healthy = False
-```
-
-unhealthy worker 不应该接收新请求。
-
-已经在 unhealthy worker 上执行的请求，要根据语义决定是否重试。
+恢复时不要一收到一次 heartbeat 就瞬间放回全部流量。先确认模型、scheduler 和队列正常，再逐步恢复候选资格。具体探活周期、阈值和冷启动流程要由目标部署的延迟预算决定。
 
 ## 55.15 请求重试
 
-请求重试不是总是安全的。
+Worker 故障后能不能重试，关键看客户端是否已经收到输出，以及原 worker 的请求是否已经停止。先区分本地未派发、已派发未响应、已开始 streaming 三个阶段。
 
-对于 LLM generation，请求可能已经向 client stream 了一部分 token。
-
-如果这时 worker 崩溃，再换 worker 重试，会产生几个问题：
-
-1. 新 worker 生成的文本不一定和前面一致。
-2. sampling 有随机性。
-3. client 已经收到部分输出，不能无缝替换。
-4. prefix cache 和 KV 状态不能跨 worker 自动迁移。
-
-所以重试策略要分阶段。
+重试前要创建 attempt ID，取消或隔离旧 attempt，并确保迟到的旧输出不会混进新 attempt。若请求可能触发外部副作用，调用链还需要幂等键或去重机制；单纯的生成请求通常没有外部副作用，但 worker 仍可能继续消耗资源。
 
 ### 55.15.1 还没开始输出
 
-如果请求还在 router、input queue 或 prefill 前，没有任何 token 发给 client，可以安全重试到其他 worker。
+如果请求尚未发给 worker，可以直接重新选择候选。如果已派发但尚无响应内容，只有在旧 attempt 已确认失败、取消或不可再产生有效输出时，才考虑转发到其他 worker。
 
-```text
-safe to retry
-```
+SGLang sgl-router 当前文档把“任何 response bytes 发出前，在未尝试过的 engine 上重试”作为一项策略示例。实际系统仍要确认旧请求被停止、重试次数有限，并且请求可以安全重复执行。[SGLang retry behavior](https://github.com/sgl-project/sglang/blob/main/sgl-router/EXAMPLES.md)
 
 ### 55.15.2 已经输出 token
 
-如果已经向 client 发送过 token，通常不能透明重试。
+客户端已经收到部分文本时，通常不能无缝重试并把新 worker 的输出接在后面。新采样可能不同，旧 worker 的 KV 和采样状态也不一定能转移。
 
-可以选择：
-
-1. 返回错误并结束 stream。
-2. 告诉上游请求失败。
-3. 如果业务允许，重新开始一次新请求。
-
-但不要假装是同一个连续 stream。
+更清楚的处理方式是发送明确错误并结束当前 stream，让调用方决定是否开始一条新请求。不要把它伪装成同一个回答继续生成。
 
 ### 55.15.3 deterministic decode
 
-如果 temperature=0，并且模型、版本、随机种子、kernel 行为都完全确定，理论上可以更接近可重试。
+温度为零并不自动保证跨 worker 可逐 token 重放。模型权重、tokenizer、软件版本、kernel、batch 顺序、随机状态和运行时细节都可能影响结果。
 
-但生产上仍然要谨慎。
-
-跨 worker 重放通常没有 KV 状态，只能重新 prefill。
+即使可以重放，已经发给客户端的前半段仍不能在没有协议说明的情况下重复发送。Deterministic 设置可以帮助测试和复现，但不能替代流式故障语义。
 
 ## 55.16 worker crash 后如何清理
 
-worker 崩溃时，router 和 API server 要处理三类状态：
+Router 至少要跟踪 request ID 到当前 worker/attempt 的映射，以及是否已有内容发给客户端：
 
-1. 未发送到 worker 的请求。
-2. 已发送但未输出的请求。
-3. 已经 streaming 的请求。
+| 请求阶段 | 故障后的处理方向 |
+| --- | --- |
+| 尚未派发 | 从健康候选重新路由 |
+| 已派发但无输出 | 先隔离或取消旧 attempt，再按重试策略重新派发或报错 |
+| 已经 streaming | 终止当前 stream 并报告失败，不能静默从另一 worker 接续 |
 
-可以维护 request location：
+Worker 负责自己的 KV blocks、scheduler 和生成状态。Router 看到 worker crash 后，不能直接操作已失联 worker 的 KV table；需要由 worker 生命周期管理、进程退出和引擎恢复机制清理资源。
 
-```python
-@dataclass
-class RoutedRequestState:
-    request_id: str
-    worker_id: str | None
-    stream_started: bool
-    status: str
-```
-
-worker crash 后：
-
-```python
-def handle_worker_failure(worker_id):
-    for state in routed_requests_by_worker(worker_id):
-        if not state.stream_started:
-            retry_on_another_worker(state.request_id)
-        else:
-            fail_stream(state.request_id, "worker failed")
-```
-
-这里还是同一个原则：
-
-```text
-没有输出过的请求可以重试，已经输出过的请求应该显式失败。
-```
+API server 负责关闭或结束客户端连接，router 负责路由 attempt，worker 负责 engine 内的取消和资源安全释放。失败记录应包含 worker、attempt、已发送输出数量及最终处理，便于判断是否发生重复生成或孤儿请求。
 
 ## 55.17 分布式状态边界
 
-多 worker 系统更需要明确状态所有权。
-
-可以这样划分：
+多 worker 系统不要把“request state”当成一个所有组件都能随便改的对象。按状态域划分 owner，再通过消息交接。
 
 ### 55.17.1 API server owns connection state
 
-API server 负责：
-
-1. client 连接。
-2. HTTP/gRPC stream。
-3. request_id。
-4. auth 和 quota。
-5. client disconnect。
+API server 管理客户端连接、鉴权配额、stream 写入和 disconnect。客户端断开时，它通知 router 或当前 worker 发起取消；它不直接释放 KV。
 
 ### 55.17.2 Router owns routing state
 
-router 负责：
-
-1. worker 列表。
-2. worker health。
-3. worker load snapshot。
-4. request 到 worker 的映射。
-5. retry 决策。
-6. admission reject。
+Router 管理可用 worker 列表、健康与负载快照、请求到 worker/attempt 的映射、准入判断和重试策略。它可以根据 worker 回报更新路由视图，但不拥有 worker 的活动 KV table。
 
 ### 55.17.3 Worker owns engine state
 
-worker 负责：
+Worker 管理自己的 scheduler、请求进度、KV blocks、prefix cache 和模型执行状态。Router 发来的 admission、cancel 或 query 要由 worker 的接口处理。
 
-1. scheduler queue。
-2. RequestState。
-3. KV block table。
-4. prefix cache。
-5. model runner。
-6. sampling。
-7. worker 内部 cancel 和 cleanup。
-
-router 不应该直接释放 worker 的 KV blocks。
-
-worker 不应该直接决定全局流量分配。
-
-API server 不应该越过 router 随机选择 worker。
-
-状态边界清楚，多 worker 系统才不会变成竞态地狱。
+若 worker 之间需要共享或迁移 KV，要有专门的传输和一致性协议；不能因为 router 知道 request ID，就假设它能把一个 worker 的 KV 直接交给另一个 worker。
 
 ## 55.18 输出路径怎么走
 
-多 worker 的输出路径有两种常见设计。
+请求路由和 token 输出可以走不同网络路径。选择取决于 router 的职责、带宽、鉴权和故障处理方式。
 
 ### 55.18.1 worker 直接回 API server
 
-```text
-API Server -> Router -> Worker
-API Server <- Worker
-```
+API server 选择 worker 后，后续 token stream 由 worker 直接回到 API server，或通过为该请求建立的直连通道返回。
 
-优点：
-
-1. 输出路径短。
-2. router 不需要处理大量 token stream。
-3. router 只做控制面。
-
-缺点：
-
-1. API server 要维护 request 到 worker 的连接。
-2. worker 和 API server 之间需要 stream 通道。
-3. worker failure 处理稍复杂。
+优点是 router 不必转发每个 token；缺点是 API server 要维护 worker/attempt 关联，并能访问 worker 输出通道。客户端取消和 worker 失败仍需传播到正确 worker。
 
 ### 55.18.2 worker 输出经过 router
 
-```text
-API Server -> Router -> Worker
-API Server <- Router <- Worker
-```
+Worker 把 token event 回传给 router，再由 router 写给 API server。这种路径便于集中维护路由和请求 attempt，但 router 会承担大量流式带宽、缓冲和慢客户端背压。
 
-优点：
-
-1. router 可以统一记录输出状态。
-2. failure 和 retry 状态集中。
-3. API server 只和 router 交互。
-
-缺点：
-
-1. router 可能成为 token stream 瓶颈。
-2. router 数据面压力很大。
-3. 大量输出 token 会增加网络和内存压力。
-
-很多系统会让 router 偏控制面，避免所有 token 都经过 router。
-
-但教学实现可以先让输出经过 router，方便理解 request 状态。
+若每个 token 都经过 router，要验证它不会成为数据面瓶颈。无论采用哪条路径，输出缓冲都要有上限；对正在 streaming 的失败也要遵守明确的协议，而不是转到另一个 worker 后拼接内容。
 
 ## 55.19 全局 admission control
 
-第 54 章讨论的是单 worker admission control。
+全局 admission 不是简单把所有 worker 的 free KV blocks 相加。每个 worker 的 blocks 通常是本地资源；某个请求若不适合或无法路由到某些 worker，那些 worker 的空闲块并不能帮它完成请求。
 
-多 worker 系统需要全局 admission control。
+Admission 可以分两层：
 
-它要回答：
+1. **集群/模型池级**：是否有 ready 的模型/adapter 候选，router 总队列和租户配额是否达到上限。
+2. **worker 级**：目标 worker 的 in-flight、排队 token、KV、上下文限制和近期拒绝状态是否允许接入。
 
-```text
-整个 serving 集群现在还能不能接这个请求？
-```
+Router 可以保留有界等待队列和截止时间，也可以在没有候选时立即返回过载。worker 最终 admission 仍然是权威判断，因为它看到的实际 KV 与调度状态可能比路由快照更新。
 
-可以检查：
-
-1. 健康 worker 数量。
-2. 可服务该模型的 worker 数量。
-3. 总 waiting queue size。
-4. 总 KV free blocks。
-5. 最大 worker preemption rate。
-6. 全局 p99 TTFT。
-7. router queue length。
-8. tokenizer pool queue length。
-
-最小策略：
-
-```python
-def global_admit(req, workers, config) -> bool:
-    candidates = [w for w in workers if can_serve(w, req) and w.load.healthy]
-    if not candidates:
-        return False
-
-    if sum(w.load.waiting_queue_size for w in candidates) > config.max_total_waiting:
-        return False
-
-    if max(w.load.preemption_rate for w in candidates) > config.max_preemption_rate:
-        return False
-
-    return True
-```
-
-全局 admission control 和 routing 应该协同。
-
-不要先全局接收请求，再发现没有 worker 能承载。
+过载时不要无限重试或让多个组件各自把请求重新排队。明确返回、重试位置和退避策略，避免调用方、router 与 worker 同时放大流量。
 
 ## 55.20 多 worker benchmark
 
-多 worker benchmark 不能只看总 tokens/s。
+总吞吐不能说明请求是否平均或公平地落在各 worker。报告要能从 router 选择结果追到 worker 的执行状态。
 
-还要看负载是否均衡。
+至少记录：
 
-新增指标包括：
+- 全局请求到达、完成、失败、超时、拒绝和 retry 数。
+- Router 每请求决策耗时、候选过滤原因、目标 worker、fallback 原因。
+- 每个 worker 的 in-flight、waiting、running、KV 使用和 admission 拒绝。
+- 每个 worker 的 TTFT、TPOT/ITL、E2E 分布和 preemption。
+- prefix 命中位置或 token 数、sticky 选择和 fallback 次数。
+- worker health 变化、load snapshot 年龄和异常事件。
 
-```text
-router_qps
-router_route_latency_ms
-router_reject_total
-worker_selected_total{worker_id}
-worker_inflight_requests{worker_id}
-worker_waiting_queue_size{worker_id}
-worker_running_queue_size{worker_id}
-worker_kv_free_blocks{worker_id}
-worker_ttft_p99_ms{worker_id}
-worker_tpot_p99_ms{worker_id}
-worker_preemption_total{worker_id}
-worker_failure_total{worker_id}
-request_retry_total
-sticky_route_hit_total
-sticky_route_fallback_total
-```
+压测应包含短请求、长 prompt、长短混合、共享 prefix、冷/热缓存、单 worker 失效和慢输出客户端。除了不同策略间比较，也要检查每个 worker 的 p95/p99；全局平均值可能把单 worker 热点藏起来。
 
-重点观察：
-
-1. 请求是否集中到少数 worker。
-2. 某些 worker 是否长期 queue 高。
-3. prefix cache 命中是否因为负载均衡下降。
-4. sticky fallback 是否过多。
-5. worker failure 后是否正确停止路由。
-6. retry 是否造成重复输出。
-7. router 本身是否成为瓶颈。
-
-多 worker benchmark 的报告应该按 worker 展示指标。
-
-只给一个全局平均值会掩盖热点。
+这些字段的名称与计数方式依 runtime 而异。与第 53 章一样，要固定请求集、到达率、缓存状态、测量边界、版本和统计窗口，不要只报告一个总 tokens/s。
 
 ## 55.21 常见错误
 
-错误一：只用 round-robin。
-
-```text
-结果：长请求和短请求成本差异被忽略，某些 worker 容易被长 prompt 打爆。
-```
-
-错误二：router 不看 KV free blocks。
-
-```text
-结果：请求被发到没有 KV 空间的 worker，导致 preemption 或 reject 增加。
-```
-
-错误三：为了 prefix cache 完全 sticky。
-
-```text
-结果：热门 tenant 或热门 prompt 把单个 worker 打成热点。
-```
-
-错误四：worker 崩溃后仍然继续路由。
-
-```text
-结果：请求不断失败，排队延迟恶化。
-```
-
-错误五：已输出 token 的请求被透明重试。
-
-```text
-结果：client 收到不连续或重复的文本。
-```
-
-错误六：router 直接修改 worker 内部状态。
-
-```text
-结果：跨进程状态竞态，scheduler 和 KV block table 不一致。
-```
-
-错误七：只看全局平均吞吐。
-
-```text
-结果：少数 worker 的 p99 延迟和热点被掩盖。
-```
-
-错误八：router 同时承担所有 token 数据面。
-
-```text
-结果：router 成为 streaming 瓶颈，扩容 worker 也无效。
-```
-
-错误九：不区分 replica parallel 和 tensor parallel。
-
-```text
-结果：错误地把一个 tensor parallel worker 当成多个独立 worker 路由。
-```
-
-错误十：没有全局 admission control。
-
-```text
-结果：所有 worker 都已经过载，router 仍然继续接收请求，最终全局 timeout。
-```
+| 错误 | 后果 | 修正方向 |
+| --- | --- | --- |
+| 只用 round-robin | 请求数平均但实际工作量不均 | 作为 baseline，再测 load-aware 路由 |
+| 假设所有 worker 能力相同 | 请求送到不支持模型、adapter 或上下文的实例 | 先做 capability filter |
+| 使用过期的 load snapshot | burst 被连续送到一个看起来空闲的 worker | 记录快照年龄，结合 router in-flight cap |
+| 只按 cache affinity | cache owner 变成热点 | owner 也要经过 load 和 admission 检查 |
+| 只按最短队列 | 忽略 prefix reuse、请求长度和 KV 压力 | 按预计工作和可用缓存比较候选 |
+| 把集群 KV 总量当单机可用容量 | 空闲 blocks 在另一台机器，当前请求仍无法接入 | 按可选 worker/资源池做准入 |
+| 将 TP group 当多个独立 worker | 请求落到只有部分模型分片的 GPU | 将一个协作组作为路由目标 |
+| worker 故障后透明重试已输出请求 | 文本重复或前后不连续 | 输出后显式失败并结束 stream |
+| 旧 attempt 未停就重试 | 两个 worker 同时生成同一请求 | 为 attempt 建 ID、取消旧任务并丢弃迟到输出 |
+| 只看全局吞吐 | 单个 worker 的热点和尾延迟被隐藏 | 按 worker 和请求分组看分布 |
+| 所有 token 经 router 但未测数据面 | Router 成为带宽或缓冲瓶颈 | 分离控制路径与输出路径，做压测 |
 
 ## 55.22 面试高频问题
 
-问题一：多 GPU LLM serving 里，router 的职责是什么？
+**问：多 GPU serving 里，router 的职责是什么？**
 
-回答要点：router 负责根据模型能力、worker 健康、负载、KV 空间、延迟、preemption、prefix cache locality 等信息选择 worker。它不应该直接修改 worker 内部 scheduler 或 KV 状态。router 还负责全局 admission、worker failure 处理和必要的 retry 决策。
+它根据模型和 adapter 能力、worker 健康、负载、KV/cache 和准入信息选择一个 serving worker 或 group；它不直接改 worker 的 scheduler 和 KV 状态。
 
-问题二：为什么 round-robin 不适合 LLM serving？
+**问：为什么 round-robin 不一定够？**
 
-回答要点：LLM 请求成本差异很大，短 prompt 和长 prompt 对 prefill、decode 和 KV cache 的压力完全不同。worker 之间的 queue、KV free blocks、preemption rate、prefix cache 状态也不同。round-robin 忽略这些信号，容易造成热点和尾延迟恶化。
+请求长度与 KV/计算成本不同，worker 状态和缓存也不同。按请求个数轮转不能保证负载相同，且会漏掉 cache locality。
 
-问题三：prefix cache 会如何影响路由？
+**问：怎么平衡 prefix cache 和负载？**
 
-回答要点：如果相似请求打到同一个 worker，就可能复用 prefix cache，降低 prefill 成本和 TTFT。但过度 sticky 会造成热点。所以路由需要在 cache locality 和 load balance 之间权衡，常见做法是 sticky 优先，过载时 fallback 到 load-aware routing。
+先检查持有兼容 prefix 的 worker，再看它是否仍健康且有容量；过载时回退到其他 load-aware 候选。比较 cache reuse、排队、KV 使用和尾延迟。
 
-问题四：replica parallel 和 tensor parallel 有什么区别？
+**问：Replica parallel 和 tensor parallel 的区别是什么？**
 
-回答要点：replica parallel 是每个 worker 有完整模型副本，请求级别分配到不同 worker，架构简单但单请求受单卡或单副本限制。tensor parallel 是一个模型切到多张 GPU，一个请求需要多卡协同，能服务更大模型但通信和部署复杂。从 router 视角看，一个 TP group 通常是一个 worker。
+Replica parallel 让多个能独立处理请求的副本分担不同请求；tensor parallel 让一个模型实例跨多卡协作处理请求。Router 通常把 TP group 作为一个目标。
 
-问题五：worker 崩溃后请求能不能重试？
+**问：worker 崩溃后请求能不能重试？**
 
-回答要点：如果请求还没向 client 输出 token，通常可以重试到其他 worker。如果已经 streaming 了一部分 token，透明重试通常不安全，因为 sampling 和 KV 状态无法无缝恢复，可能产生重复或不连续文本。此时应该显式失败 stream，或者由业务层重新发起请求。
+看是否已经给客户端发出内容，以及旧 attempt 是否停止。没输出且原任务已失效时可以按有限策略重试；已 streaming 的请求要显式结束，不能假装另一 worker 能无缝续写。
 
 ## 55.23 标准回答模板
 
 如果面试官问“你会怎么设计多 GPU LLM serving 的 request router”，可以这样回答：
 
-```text
-我会把多 GPU serving 先抽象成多个 worker，每个 worker 可能是一张 GPU 上的完整模型副本，也可能是一个 tensor parallel group。router 的职责是做 worker 级路由，而不是直接干预 worker 内部 scheduler。每个 worker 上报 heartbeat 和 load，包括 waiting/running queue、engine input queue、KV free/used blocks、最近 TTFT/TPOT、preemption rate、错误状态等。
-
-路由策略不会只用 round-robin，因为 LLM 请求成本差异很大。我会先做能力过滤，比如 model_name、adapter_id、worker health，然后估算请求成本，包括 prompt tokens、max output tokens 和预计 KV blocks。接着用 load-aware score 选择 worker，避免把请求发给 KV 空间不足、queue 很长或 preemption 很高的 worker。
-
-同时我会考虑 prefix cache locality。对于共享 system prompt、tenant、conversation 或 adapter 的请求，可以用 sticky routing 提高 cache 命中，但 sticky 不能绝对化。如果首选 worker 过载，就要 fallback 到负载更低的 worker，避免热点。
-
-故障处理上，worker heartbeat 超时或报错后，router 立即停止给它发新请求。对于已经路由过去的请求，如果还没有输出 token，可以重试到其他 worker；如果已经开始 streaming，通常不能透明重试，只能显式失败或让业务层重新发起。最后要有全局 admission control，在所有候选 worker 都过载时及时 reject，而不是让请求无限排队。
-```
+> 我会先定义 router 选的单位：它可能是一份独立模型副本，也可能是一个由 TP/PP 多卡组成的 serving group。随后按模型版本、adapter、上下文和健康状态过滤候选，再结合每个 worker 的 in-flight、队列、KV 和 prefix 命中信息选择。Round-robin 可以做 baseline，但不反映请求成本；cache-aware 也不能无条件粘住热点，我会让缓存 owner 先经过 admission，过载时回退到负载较低的候选。Worker 最终对自身 KV 和请求准入负责，router 维护 worker 快照及 request-to-attempt 映射。故障后，未向客户端输出且旧 attempt 已停止的请求可以有限重试；已经 streaming 的请求应显式结束，不能透明拼接新 worker 输出。最后按 worker 看延迟分位数、队列、KV、cache 命中、拒绝和 retry，而不是只报全局吞吐。
 
 ## 55.24 小练习
 
-1. 实现 `WorkerHandle` 和 `WorkerLoad`。
-2. 给每个 worker 增加 heartbeat。
-3. 实现最简单的 round-robin router。
-4. 给 router 增加 model_name 过滤。
-5. 实现 `estimate_request_blocks`。
-6. 实现基于 queue size 和 KV free blocks 的 load-aware routing。
-7. 增加 preemption_rate 和 recent_ttft_p90_ms 到 worker score。
-8. 实现 prefix_hash sticky routing。
-9. 实现 sticky 过载 fallback。
-10. 增加 worker unhealthy 后停止路由。
-11. 维护 request_id 到 worker_id 的映射。
-12. 模拟 worker crash，测试未输出请求重试。
-13. 模拟 worker crash，测试已输出请求失败 stream。
-14. 给 router 增加 global admission control。
-15. 写一个多 worker benchmark，输出每个 worker 的 TTFT、TPOT、KV free blocks 和 selected_total。
+1. **定义 worker**：分别画一个单 GPU 完整模型副本和一个 TP 多 GPU group，标出 router 实际看到的目标。
+2. **做能力过滤**：给 worker 加模型版本、adapter、上下文和健康字段，列出一个请求为什么不符合候选条件。
+3. **比较路由策略**：用同一批短/长请求比较 round-robin、队列感知和 cache-aware。先记录假设，再确定观察指标，不预设哪种一定更好。
+4. **检查快照滞后**：让请求 burst 到达，记录 worker load snapshot 时间和 router 自己的 in-flight 数，找出重复超额派发的窗口。
+5. **测 sticky trade-off**：构造共享 system prompt 和非共享 prompt 的混合请求，比较缓存命中、每 worker 队列、TTFT 和 fallback。
+6. **模拟故障**：分别在派发前、首 token 前、已输出部分 token 后关闭 worker，定义客户端看到的结果和旧 attempt 清理过程。
+7. **写 benchmark 报告**：按每 worker 展示请求数、TTFT/TPOT 分位数、KV、抢占、拒绝和 retry，并说明总量是否掩盖热点。
 
 ## 55.25 本章总结
 
-从单 worker 到多 worker，核心变化不是多起几个进程这么简单。
+多 worker serving 不只是增加 GPU，还多了 worker 选择、健康视图、准入和请求 attempt 管理。
 
-系统多了一个 request router。
+- 先明确可路由目标是什么；一个 worker 可以是整模型副本，也可以是多 GPU 协作组。
+- Router 先过滤能力和健康状态，再比较负载与 prefix locality。
+- Round-robin 是 baseline；cache-aware 需要 load 和 admission fallback。
+- KV cache 是 worker 本地资源，不能把不同 worker 的空闲容量简单相加。
+- Worker 掌管自己的 engine/KV 状态；router 管路由映射和 attempt；API server 管客户端连接。
+- 已开始 streaming 的请求通常不能透明重试，故障要显式结束并清理旧 attempt。
+- Benchmark 要按 worker 查看队列、延迟、KV、cache 命中和故障恢复，不只看集群总吞吐。
 
-router 要根据 worker 能力、健康状态、负载、KV 空间、延迟、preemption 和 cache locality 做决策。
+真正好的 router 能解释为什么选了这个 worker、当它不能接请求时如何退让，以及故障时客户端会看到什么。能把这三点讲清楚，才算从“会均分请求”走到了工程路由设计。
 
-round-robin 可以作为 baseline，但不能作为生产级策略。
+## 研究证据记录
 
-LLM 请求成本差异很大，长 prompt、长输出和短请求对 worker 的压力完全不同。
-
-prefix cache 又让路由变得更复杂。
-
-为了提高 cache 命中，相似请求应该尽量 sticky 到同一个 worker。
-
-但过度 sticky 会造成热点。
-
-所以实际策略通常是 sticky + load-aware。
-
-多 GPU serving 还要区分 replica parallel 和 tensor parallel。
-
-replica parallel 是多个完整模型副本，router 做请求级负载均衡。
-
-tensor parallel 是一个模型跨多张 GPU，一个 TP group 从 router 视角看通常是一个 worker。
-
-故障处理也必须谨慎。
-
-没有输出过的请求可以重试，已经输出过 token 的请求通常不能透明重试。
-
-最后，多 worker benchmark 必须按 worker 维度展示指标。
-
-只看全局平均吞吐会掩盖热点、尾延迟和负载不均。
-
-下一章可以继续讨论：多副本 serving 之外，如果模型太大或吞吐要求更高，如何理解 tensor parallel、pipeline parallel 和分布式 KV cache 的执行细节。
+- 本章来源版本、适用范围和未验证事项见[研究记录](../../research/book24-multiworker-router-evidence-2026-12-09.md)。
