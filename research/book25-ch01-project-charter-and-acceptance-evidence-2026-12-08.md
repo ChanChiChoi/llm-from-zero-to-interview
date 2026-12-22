@@ -45,3 +45,9 @@
 ## 当前项目证据提示
 
 项目本地 `decision-record-contract-0.2` 明确区分 `raw_action_event`、`script_step_reproduction`、`challenge_policy_decision` 与尚未开放的 `approved_menu_recommendation`；合成挑战审核记录显示 9 条样本的规则仍待审核，相关候选参考资格门均关闭。第一章引用这些状态时必须标明它们是当前工程状态，不可写成已批准的业务真值。
+
+## 2026-12-22 正文修订复核
+
+- 复核 ABCD 原论文摘要与方法描述：公开数据含 10,042 段人机对话、55 种用户意图和受政策约束的多步动作序列；该数据是公开 benchmark，不能外推为企业生产日志或政策。来源：[ABCD 论文](https://aclanthology.org/2021.naacl-main.239/)。
+- 复核 OpenAI Model Spec Evals 官方页面当前版本：评估集含 596 条 prompt，覆盖语气、有害请求拒答、澄清问题、敏感话题等，并公开评估代码；其自我披露的覆盖限制意味着不能直接充当本项目标签或门槛。来源：[Introducing Model Spec Evals](https://alignment.openai.com/model-spec-evals/)。
+- 复核 NIST AI RMF Measure 页面与 1.0 文档：强调按用途选择度量、记录测试程序与指标、记录未测量风险并在系统或上下文变化后重新评估；框架不提供本项目业务阈值或认证结论。来源：[NIST AI RMF Measure](https://airc.nist.gov/airmf-resources/playbook/measure/)、[NIST AI RMF 1.0](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf)。
