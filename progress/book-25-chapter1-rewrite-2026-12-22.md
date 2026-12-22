@@ -51,3 +51,8 @@
 - 将“方法覆盖度”调整为“方法覆盖度与方法剖析”；在 1.2 补充面向全球用户与翻译层边界说明。
 
 - 立书背景与总要求已单独记录于 [第25册立书背景与写作要求](book-25-authoring-direction-2026-12-22.md)。
+
+## 加入 ABCD 真实对话贯穿例子
+
+- 用户指出：第一章仍缺少 ABCD 具体例子，轨道等概念没有落点，读起来仍不完全清楚。
+- 处理：从本地 ABCD v1.1 训练集提取一段真实对话（flow=purchase_dispute, subflow=mistimed_billing_already_returned）作为贯穿例子，意译并隐身虚构姓名/订单号/金额，用表格展示逐轮说话方、动作、targets（subflow、next_step、action、value、retrieve_utterance 候选排序），并据此解释 raw_action_event、script_step_reproduction、challenge_policy_decision、approved_menu_recommendation、public_consumer_response 与 assistant_behavioral_response 的差别，同时说明决策时可见上下文和 gold scenario 字段不可入输入。例子中注明指引步骤与数据记录的动作序列并不完全一致，不能互相当作标签。
