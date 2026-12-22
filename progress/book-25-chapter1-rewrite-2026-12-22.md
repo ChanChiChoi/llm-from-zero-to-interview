@@ -56,3 +56,8 @@
 
 - 用户指出：第一章仍缺少 ABCD 具体例子，轨道等概念没有落点，读起来仍不完全清楚。
 - 处理：从本地 ABCD v1.1 训练集提取一段真实对话（flow=purchase_dispute, subflow=mistimed_billing_already_returned）作为贯穿例子，意译并隐身虚构姓名/订单号/金额，用表格展示逐轮说话方、动作、targets（subflow、next_step、action、value、retrieve_utterance 候选排序），并据此解释 raw_action_event、script_step_reproduction、challenge_policy_decision、approved_menu_recommendation、public_consumer_response 与 assistant_behavioral_response 的差别，同时说明决策时可见上下文和 gold scenario 字段不可入输入。例子中注明指引步骤与数据记录的动作序列并不完全一致，不能互相当作标签。
+
+## 澄清任务轨道的属性
+
+- 用户追问：轨道是 ABCD 数据集的概念还是垂域客服模型固有结构，需说明以免读者误解。
+- 处理：在 1.3 目标轨道表后补充说明：ABCD 原生只有逐轮监督目标；轨道是项目为区分任务来源、输入和评估而定义的任务合同，不是垂域模型必备模块。raw_action_event 与 script_step_reproduction 来自 ABCD 数据/指引；challenge_policy_decision/approved_menu_recommendation 是项目构造或设想任务；自然语言轨道是本书产品任务。真实企业应按自身产品定义任务，无需照搬六条轨道；本书保留它们是为了工程练习与方法覆盖，主产品仍是公开消费者回复。
