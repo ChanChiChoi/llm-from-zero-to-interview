@@ -16,7 +16,7 @@ ABCD 数据集适合作为复杂的启动样本，因为同一数据集包含多
 
 - 官方仓库：<https://github.com/asappresearch/abcd>
 - 固定版本 README：<https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md>
-- 固定版本 ontology：<https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/ontology.json>
+- 固定版本 ontology：<https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/projects-25-vertical-post-training/external/abcd/ontology.json>
 - 论文：<https://aclanthology.org/2021.naacl-main.239/>
 - 固定仓库 commit：**6b8700ce67c6b37b062dd7a60abc76d7ef832a97**
 - 主数据文件：**data/abcd_v1.1.json.gz**
@@ -35,7 +35,7 @@ ABCD 数据集适合作为复杂的启动样本，因为同一数据集包含多
 
 本次还确认 train/dev/test 的 convo_id 两两无交集；每段对话包含 scenario、original 和 delexed。scenario 有 personal、order、product、flow、subflow 字段；其中 flow/subflow 是 gold 信息，不能未经可见性审查就拼入模型输入。delexed 的逐轮 targets 包含多种任务目标，retrieve_utterance 轮次带 100 个候选项。该统计来自固定压缩文件的本地解析，不是论文表格的抄录。
 
-数据结构审计脚本位于 `scripts/audit_dataset.py`，可以用 `python3 projects-25-vertical-post-training/customer-support-workflow/scripts/audit_dataset.py --data data/abcd_v1.1.json.gz --ontology data/ontology.json --output projects-25-vertical-post-training/customer-support-workflow/reports/dataset-audit.json` 重跑。审计报告不保存对话文本、场景值、target 值或文本哈希，摘要保存在 [`dataset-audit.json`](reports/dataset-audit.json)。
+数据结构审计脚本位于 `scripts/audit_dataset.py`，可以用 `python3 projects-25-vertical-post-training/customer-support-workflow/scripts/audit_dataset.py --data data/abcd_v1.1.json.gz --ontology projects-25-vertical-post-training/external/abcd/ontology.json --output projects-25-vertical-post-training/customer-support-workflow/reports/dataset-audit.json` 重跑。审计报告不保存对话文本、场景值、target 值或文本哈希，摘要保存在 [`dataset-audit.json`](reports/dataset-audit.json)。
 
 本地逐轮 target 审计显示，锁定 JSON 的 train/dev/test 中，`targets[1]` 的非空值只观察到 `retrieve_utterance` 与 `take_action`，null 数量与 customer 轮数一致：
 
@@ -45,7 +45,7 @@ ABCD 数据集适合作为复杂的启动样本，因为同一数据集包含多
 | dev | 9,600 | 3,684 | 9,096 |
 | test | 9,544 | 3,608 | 9,017 |
 
-固定版本的[官方 README](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)和[ontology](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/ontology.json)将 next-step 列为三种；固定版本的[官方 `utils/process.py`](https://raw.githubusercontent.com/asappresearch/abcd/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/utils/process.py)解释了两种口径的差别：CDS 预处理在读完每段对话后额外构造一个终止样本，将最后一轮 targets 复制后把 `targets[1]` 改成 `end_conversation`，并将回复排序目标 `targets[4]` 设为 `-1`。因此，原始 JSON 的逐轮统计看不到该类，但官方转换后的 CDS 样本包含它；按当前 10,042 段对话，该转换会新增 10,042 个终止样本。审计报告只统计原始文件，后续若复现 CDS，应另报转换后样本数并核对样本上下文与标签来源。
+固定版本的[官方 README](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)和[ontology](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/projects-25-vertical-post-training/external/abcd/ontology.json)将 next-step 列为三种；固定版本的[官方 `utils/process.py`](https://raw.githubusercontent.com/asappresearch/abcd/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/utils/process.py)解释了两种口径的差别：CDS 预处理在读完每段对话后额外构造一个终止样本，将最后一轮 targets 复制后把 `targets[1]` 改成 `end_conversation`，并将回复排序目标 `targets[4]` 设为 `-1`。因此，原始 JSON 的逐轮统计看不到该类，但官方转换后的 CDS 样本包含它；按当前 10,042 段对话，该转换会新增 10,042 个终止样本。审计报告只统计原始文件，后续若复现 CDS，应另报转换后样本数并核对样本上下文与标签来源。
 
 官方转换器给这个终止样本沿用最后一轮的 `turn_count`。本地审计中，train/dev/test 分别有 6,160/761/753 段对话以 agent 轮结束；这些终止样本会与对应的最后一条 agent 样本共享 `(convo_id, turn_count)`。[官方 `utils/evaluate.py`](https://raw.githubusercontent.com/asappresearch/abcd/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/utils/evaluate.py)按对话分组并依 `turn_count` 排序；我们自己的样本导出若把这两个字段当唯一主键，会发生碰撞。因此派生样本要增加 `sample_kind` 或单独 `sample_id`。这是数据管道键设计注意项，不代表官方评估实现有错。
 
@@ -140,9 +140,9 @@ train/dev/test 完整 delexed 对话没有精确重复，完整对话文本跨 s
 ```bash
 uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_policy_catalog.py \
   --data data/abcd_v1.1.json.gz \
-  --ontology data/ontology.json \
-  --guidelines data/guidelines.json \
-  --kb data/kb.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
+  --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
+  --kb projects-25-vertical-post-training/external/abcd/kb.json \
   --mapping projects-25-vertical-post-training/customer-support-workflow/configs/intent-guideline-map.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/policy-catalog-audit.json
 
@@ -201,7 +201,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
   --train /tmp/book25-decision-samples/train.jsonl.gz \
   --dev /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/action-event-baseline.json \
   --errors-output /tmp/book25-decision-samples/action-event-predictions.jsonl
 ```
@@ -224,7 +224,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
   --manifest /tmp/book25-decision-samples/manifest.json \
   --next-step-predictions /tmp/book25-decision-samples/dev-predictions.jsonl \
   --intent-predictions /tmp/book25-decision-samples/subflow-dev-predictions.jsonl \
-  --kb data/kb.json \
+  --kb projects-25-vertical-post-training/external/abcd/kb.json \
   --mapping projects-25-vertical-post-training/customer-support-workflow/configs/intent-guideline-map.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/kb-action-sequence-baseline.json \
   --errors-output /tmp/book25-decision-samples/kb-action-dev-review.jsonl
@@ -236,8 +236,8 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_order_modes.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --guidelines data/guidelines.json \
-  --kb data/kb.json \
+  --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
+  --kb projects-25-vertical-post-training/external/abcd/kb.json \
   --mapping projects-25-vertical-post-training/customer-support-workflow/configs/intent-guideline-map.json \
   --modes projects-25-vertical-post-training/customer-support-workflow/configs/action-order-modes.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/action-order-mode-audit.json
@@ -251,9 +251,9 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_set_exceptions.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --guidelines data/guidelines.json \
-  --kb data/kb.json \
-  --ontology data/ontology.json \
+  --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
+  --kb projects-25-vertical-post-training/external/abcd/kb.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --mapping projects-25-vertical-post-training/customer-support-workflow/configs/intent-guideline-map.json \
   --modes projects-25-vertical-post-training/customer-support-workflow/configs/action-order-modes.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/action-set-exception-audit.json
@@ -265,9 +265,9 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_intent_action_contracts.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --guidelines data/guidelines.json \
-  --kb data/kb.json \
-  --ontology data/ontology.json \
+  --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
+  --kb projects-25-vertical-post-training/external/abcd/kb.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --mapping projects-25-vertical-post-training/customer-support-workflow/configs/intent-guideline-map.json \
   --modes projects-25-vertical-post-training/customer-support-workflow/configs/action-order-modes.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/intent-action-contract-audit.json \
@@ -282,7 +282,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_values_and_states.py \
   --data data/abcd_v1.1.json.gz \
   --dataset-audit projects-25-vertical-post-training/customer-support-workflow/reports/dataset-audit.json \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --output projects-25-vertical-post-training/customer-support-workflow/reports/action-value-terminal-repeat-audit.json
 ```
 
@@ -297,7 +297,7 @@ uv run --no-project --python 3.12 --with transformers==4.48.3 --with tokenizers=
   python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_values_with_tokenizer.py \
   --data data/abcd_v1.1.json.gz \
   --dataset-audit projects-25-vertical-post-training/customer-support-workflow/reports/dataset-audit.json \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --vocab /tmp/book25-bert-vocab-86b5.txt \
   --output projects-25-vertical-post-training/customer-support-workflow/reports/action-value-tokenizer-audit.json
 ```
@@ -883,7 +883,7 @@ raw-action SFT runner 在 dev 解码时会同时生成 `verifier-predictions.jso
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-sft-assistant-only/verifier-predictions.jsonl \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-sft-assistant-only/dev-verifier-report.json

@@ -4,7 +4,7 @@
 
 我们已经有 ABCD 的多轮客服数据，也有动作名称和相应的客服指引。乍看之下，很容易把指引里的动作当成“正确答案”，给模型输出写一个动作白名单，再把通过白名单当作奖励。但这一步会把三个不同的问题混为一谈：数据里记录了什么事件、固定版指引写了什么步骤、在一个真实业务状态下客服应该建议什么动作。
 
-目前项目中的十条动作状态边仍待业务审核，不能据此实现“菜单建议正确性” verifier。为先把可验证奖励的工程链跑起来，我们选 ABCD 固定版本中的 `raw_action_event`：目标记录已经被数据转换器确定为 action event，模型只需复现源记录里的动作名。它是可自动核对的来源观察，却不等于业务上正确、符合政策或能解决客户问题。固定版数据和转换代码说明了源字段及历史截断方式；项目也把它单独定义为记录复现任务。[ABCD 固定版数据说明](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)、[项目中的任务合同](../../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)
+目前项目中的十条动作状态边仍待业务审核，不能据此实现“菜单建议正确性” verifier。为先把可验证奖励的工程链跑起来，我们选 ABCD 固定版本中的 `raw_action_event`：目标记录已经被数据转换器确定为 action event，模型只需复现源记录里的动作名。它是可自动核对的来源观察，却不等于业务上正确、符合政策或能解决客户问题。固定版数据和转换代码说明了源字段及历史截断方式；项目也把它单独定义为记录复现任务。[ABCD 固定版数据说明](../../projects-25-vertical-post-training/external/abcd/README.md)、[项目中的任务合同](../../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)
 
 Verifier 的职责很窄：把一条完成结果和它有权使用的合同、参考记录进行比较，然后给出可追溯判定。它不是另一个模型，也不能替未审核的标签创造可信度。后续如果人工审批了某条合成政策轨或菜单合同，我们应为那条轨道另建 verifier 与 reward 版本，不把它塞进当前 `raw_action_event` 分数。
 
@@ -79,7 +79,7 @@ raw-action SFT runner 在 dev 解码时会同时生成 `verifier-predictions.jso
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-sft-assistant-only/verifier-predictions.jsonl \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-sft-assistant-only/dev-verifier-report.json

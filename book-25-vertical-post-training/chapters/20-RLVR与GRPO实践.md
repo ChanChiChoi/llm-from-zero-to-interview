@@ -6,7 +6,7 @@
 
 ## 20.1 先挑一个 verifier 真能判定的客服任务
 
-RL with Verifiable Rewards（RLVR）要先有一份足够可信的判定合同。数学答案可由计算器或标准答案核对，代码可以运行测试；在当前客服项目里，动作菜单的状态边、重试和终止语义还没有通过业务审核，不能直接把菜单命中率叫作策略正确率。因此第一条训练支线沿用已经固定的 `raw_action_event`：当任务样本已知对应一个 action event 时，模型根据目标事件前的历史输出源数据记录的动作名。[ABCD 固定版数据说明](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)和[项目任务合同](../../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)限定了这条任务的输入与标签。
+RL with Verifiable Rewards（RLVR）要先有一份足够可信的判定合同。数学答案可由计算器或标准答案核对，代码可以运行测试；在当前客服项目里，动作菜单的状态边、重试和终止语义还没有通过业务审核，不能直接把菜单命中率叫作策略正确率。因此第一条训练支线沿用已经固定的 `raw_action_event`：当任务样本已知对应一个 action event 时，模型根据目标事件前的历史输出源数据记录的动作名。[ABCD 固定版数据说明](../../projects-25-vertical-post-training/external/abcd/README.md)和[项目任务合同](../../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)限定了这条任务的输入与标签。
 
 要把下列三个目标分开：
 
@@ -62,7 +62,7 @@ python3 -m pip install -r projects-25-vertical-post-training/customer-support-wo
 ```bash
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_grpo_raw_action.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --output-dir /tmp/book25-training-signals/raw-action-event-grpo-v0
 ```
 
@@ -79,7 +79,7 @@ TRL v1.19.0 有一个容易让实验名实不符的默认值：`GRPOConfig.loss_
 ```bash
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-grpo-raw-action \
@@ -103,7 +103,7 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/tra
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-grpo-raw-action \
@@ -126,7 +126,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-suppo
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-grpo-raw-action/dev-grpo-verifier-predictions.jsonl \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-grpo-raw-action/dev-verifier-report.json
@@ -155,7 +155,7 @@ GRPO 的标准 token loss 会按每条 completion 的实际长度做平均；长
 ```bash
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dr-grpo-raw-action \
@@ -180,7 +180,7 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/tra
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dr-grpo-raw-action/dev-dr-grpo-verifier-predictions.jsonl \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-dr-grpo-raw-action/dev-verifier-report.json
@@ -231,7 +231,7 @@ CUDA_VISIBLE_DEVICES=1 VLLM_SERVER_DEV_MODE=1 VLLM_V1_OUTPUT_PROC_CHUNK_SIZE=1 \
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dapo_async_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dapo-async-raw-action \
@@ -252,7 +252,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-suppo
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dapo-async-raw-action/dev-dapo-async-verifier-predictions.jsonl \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --split dev --allow-subset \
   --report /tmp/book25-dapo-async-raw-action/dev-verifier-report.json
 ```
@@ -301,7 +301,7 @@ python3 -m pip install -r projects-25-vertical-post-training/customer-support-wo
 ```bash
 COMMON_ARGS=(
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0
-  --ontology data/ontology.json
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json
   --max-train-samples 512 --eval-samples 256
@@ -403,7 +403,7 @@ python3 -m pip install -r projects-25-vertical-post-training/customer-support-wo
 ```bash
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dcpo-raw-action \
@@ -419,7 +419,7 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/tra
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dcpo-raw-action \
@@ -437,7 +437,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-suppo
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dcpo-raw-action \
@@ -455,7 +455,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-suppo
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dcpo-raw-action/dev-dcpo-verifier-predictions.jsonl \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --split dev --allow-subset \
   --report /tmp/book25-dcpo-raw-action/dev-verifier-report.json
 ```
@@ -507,7 +507,7 @@ python3 -m pip install -r projects-25-vertical-post-training/customer-support-wo
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method dhpo_avg \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dhpo-gapo/dhpo-avg \
@@ -531,7 +531,7 @@ DHPO-E 只把固定权重换成由当前策略 token entropy 导出的权重：�
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method dhpo_entropy \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dhpo-gapo/dhpo-entropy \
@@ -605,7 +605,7 @@ python3 -m pip install -r projects-25-vertical-post-training/customer-support-wo
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method distribution_dcpo \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-distribution-dcpo/raw-action-event \
@@ -665,7 +665,7 @@ run_gapo_case() {
   python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
     --method "$method" \
     --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-    --ontology data/ontology.json \
+    --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
     --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
     --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
     --run-dir "/tmp/book25-gapo-robust/$run_name" \
@@ -700,7 +700,7 @@ run_gapo_case gapo_robust 0.25 robust-flip025 train
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-gapo-robust/robust-flip025/dev-gapo_robust-verifier-predictions.jsonl \
-  --ontology data/ontology.json \
+  --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --split dev --allow-subset \
   --report /tmp/book25-gapo-robust/robust-flip025/dev-verifier-report.json
 ```
