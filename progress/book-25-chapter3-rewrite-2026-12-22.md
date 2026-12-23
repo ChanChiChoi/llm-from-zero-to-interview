@@ -26,3 +26,9 @@
 - 用户要求：完整阅读全文，不要只看局部；文中英文尽可能附中文翻译。
 - 处理：重读完整第三章后，为六条轨道的 technical identifier、动作名、字段名和英文术语在正文/表内补充中文释义，包括 pull-up-account（调出账户）、validate-purchase（核验购买）、offer-refund（发起退款）、record-reason（记录原因）、raw_action_event（原始动作事件）、script_step_reproduction（指引步骤复现）、challenge_policy_decision（挑战政策决策）、approved_menu_recommendation（已审批菜单建议）、assistant_behavioral_response（内部助手行为回复）、public_consumer_response（公开消费者回复）、retrieve_utterance（候选回复检索）、revision、action target、split、gold、agent-only、profile、ontology、mock、delexed、original、token、system prompt、schema、benchmark、rubric、SFT、RLAIF、OWASP、NIST、Prompt Injection 等。
 - 标题按 02a 保持原样（3.1、3.2 标题不改）；释义放正文。
+
+## 同步给第一、二章补英文中文释义（2026-12-23）
+
+- 用户要求把前两章的英文也加上中文翻译。
+- 完整重读第一章、第二章，为数据/任务/评估术语和字段名补充中文释义：ABCD 全称、train/dev/test、flow/subflow、take_action、retrieve_utterance、end_conversation、verify-identity、validate-purchase、offer-refund、record-reason、pull-up-account、subscription-status、guide 步骤名、Gold、六条轨道名、benchmark、gold、mock/sandbox/oracle、SFT/LoRA、checkpoint/adapter、TF-IDF/LinearSVC、dev/test、NIST AI RMF/MEASURE、Model Spec Evals、manifest/source/runtime manifest、commit、revision、split、JSON、SHA-256、README/LICENSE/MIT/Software、convo_id/scenario/original/delexed/speaker/text/turn_count/targets/candidates、sample_id、CDS、value mapper/token/tokenizer/ignore_index、lineage、schema、DVC 等。
+- 未改动任何 02a 小节标题；git diff --check 通过。
