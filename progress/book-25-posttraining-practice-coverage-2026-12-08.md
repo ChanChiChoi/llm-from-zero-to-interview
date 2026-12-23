@@ -678,3 +678,14 @@
 - **实现和结构同步：** `probe_model_runtime.py` 的 `KNOWN_REVISIONS` 新增 0.5B-Instruct 固定 revision。第五章模型表、候选角色解释和探针命令现明确：1.5B Base 是 DAPT/raw-action 主链，0.5B-Instruct 是 RAG/自然语言 response-SFT 辅助支线，二者不是同底座训练方法对照；同步第五章章纲及项目 README。第五章结构没有锁定；实际容器运行如暴露新设备或模型问题，再调整候选/章目。
 - **运行时状态：** 2026-12-21 只读检查宿主 `nvidia-smi` 显示四张 Tesla V100；GPU0–2 各显示 1 MiB，GPU3 显示 12,606 MiB 使用并列出 Python 进程。`docker ps` 没有名为 Book25 的容器；没有进入现有业务容器。响应型 SFT review return `/tmp/book25-response-sft-private/review-decisions.jsonl` 不存在；RAG v0.2 reviewer 目录只有 packet、说明、manifest 和空模板，没有已填写回执；Base DAPT eval report 也不存在。因此本轮未安装训练依赖、加载模型、占用 GPU、训练或生成/评分，也没有接收模型结果。
 - **验证边界与下一步：** 代码 revision 白名单、候选表、章节命令和现有训练/RAG 固定 revision 已逐项对照；`probe_model_runtime.py` 通过 AST 解析，5 份受影响 Markdown 的本地链接、围栏、尾随空白检查通过，章纲与正文的 5.1–5.5 标题一致。没有运行模型探针 CLI、测试套件或 GPU 训练。用户目标容器回传后，先对主链 Base 和辅助 Instruct 分别运行固定模型 probe，再按批准样本进入 Base/SFT/LoRA；在此之前两条链的可加载性与训练表现仍未知。
+
+## 2026-12-23：简介后训练方法查漏补入（均待安排实操）
+
+- **查漏来源与边界：** 完整阅读第25册简介并联网核对 TRL 训练器文档、后训练/RL 综述和偏好优化方法线索；新增名称是术语发现与分类补全，不代表已实现、已运行或已证明有效。证据与链接见 research/book25-posttraining-method-landscape-2026-12-23.md。
+- **偏好优化补入：** cDPO、CPO、TDPO、Online/Iterative DPO、SPIN、Self-Rewarding；与此前 IPO、KTO、ORPO、SimPO、SLiC-HF 并列待评估。
+- **在线强化学习补入：** RLOO、REINFORCE++、ReMax、TRPO、GMPO、AsyncGRPO；并明确 ORM（结果奖励模型）与 PRM（过程奖励模型）区分。
+- **合成/筛选/蒸馏补入：** Best-of-N（推理时选择）与 RFT（拒绝采样微调）区分；STaR、ReST/ReST-EM、RAFT 等自改进路线；TRL 当前列出的 GOLD、IW-OPD、SDFT、SDPO、AsyncDistillation 等列为待核候选。
+- **PEFT 与合并/控制补入：** AdaLoRA、LoRA+、rsLoRA、PiSSA、VeRA 等 LoRA 变体候选；linear/SLERP 权重插值、ROME、MEMIT、CAA 等具体名称。
+- **安全与评估补入：** PAIR、TAP、AutoDAN、GCG 等红队/越狱方法；guard 模型与阈值校准；LLM-as-a-judge 与判官校准。
+- **非后训练边界：** Best-of-N、自一致性、思维树/搜索、Self-Refine、RAG、提示模板、长期记忆属于推理时或系统侧控制，不计入权重更新方法覆盖。
+- **当前状态：** 以上新增项均未准备对应数据、未纳入现有 34 章章纲、未实跑评估；台账统一维持待实操，后续按实际结果再更新状态。
