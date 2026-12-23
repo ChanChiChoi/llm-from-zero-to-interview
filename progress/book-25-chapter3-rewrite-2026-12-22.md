@@ -20,3 +20,9 @@
 
 - 本地链接 5 处均存在；无代码围栏和公式；标题与有效 02a 一致；git diff --check 通过。
 - 未改其他章节；下一章待用户确认后继续。
+
+## 英文术语补中文释义（2026-12-23）
+
+- 用户要求：完整阅读全文，不要只看局部；文中英文尽可能附中文翻译。
+- 处理：重读完整第三章后，为六条轨道的 technical identifier、动作名、字段名和英文术语在正文/表内补充中文释义，包括 pull-up-account（调出账户）、validate-purchase（核验购买）、offer-refund（发起退款）、record-reason（记录原因）、raw_action_event（原始动作事件）、script_step_reproduction（指引步骤复现）、challenge_policy_decision（挑战政策决策）、approved_menu_recommendation（已审批菜单建议）、assistant_behavioral_response（内部助手行为回复）、public_consumer_response（公开消费者回复）、retrieve_utterance（候选回复检索）、revision、action target、split、gold、agent-only、profile、ontology、mock、delexed、original、token、system prompt、schema、benchmark、rubric、SFT、RLAIF、OWASP、NIST、Prompt Injection 等。
+- 标题按 02a 保持原样（3.1、3.2 标题不改）；释义放正文。
