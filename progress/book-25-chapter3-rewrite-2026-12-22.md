@@ -32,3 +32,8 @@
 - 用户要求把前两章的英文也加上中文翻译。
 - 完整重读第一章、第二章，为数据/任务/评估术语和字段名补充中文释义：ABCD 全称、train/dev/test、flow/subflow、take_action、retrieve_utterance、end_conversation、verify-identity、validate-purchase、offer-refund、record-reason、pull-up-account、subscription-status、guide 步骤名、Gold、六条轨道名、benchmark、gold、mock/sandbox/oracle、SFT/LoRA、checkpoint/adapter、TF-IDF/LinearSVC、dev/test、NIST AI RMF/MEASURE、Model Spec Evals、manifest/source/runtime manifest、commit、revision、split、JSON、SHA-256、README/LICENSE/MIT/Software、convo_id/scenario/original/delexed/speaker/text/turn_count/targets/candidates、sample_id、CDS、value mapper/token/tokenizer/ignore_index、lineage、schema、DVC 等。
 - 未改动任何 02a 小节标题；git diff --check 通过。
+
+## 第一章列全 ABCD 流程、子流程与动作清单（2026-12-23）
+
+- 用户要求：在第一章把 ABCD 的 10 类业务流程、55 种子流程/意图、30 个客服动作全部列出并加中文翻译。
+- 从固定版 ontology.json（data/ontology.json）读取清单，在第一章 ABCD 数据介绍后新增三张表：10 类 flow 中英对照；按所属 flow 分组的 55 个 subflow 中英；按 kb_query/interaction/faq_policy 分组的 30 个 action 中英。中文为阅读辅助翻译，不作为官方本体标签。
