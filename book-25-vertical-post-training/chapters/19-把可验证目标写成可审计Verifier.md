@@ -79,7 +79,7 @@ raw-action SFT runner 在 dev 解码时会同时生成 `verifier-predictions.jso
 python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-sft-assistant-only/verifier-predictions.jsonl \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-sft-assistant-only/dev-verifier-report.json

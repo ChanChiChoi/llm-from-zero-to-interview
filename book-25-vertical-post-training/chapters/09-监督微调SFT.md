@@ -62,7 +62,7 @@ assistant-only 不会把 prompt 从上下文里删掉。它只是不要求模型
 ```bash
 uv run --project projects/customer-support-workflow --frozen \
   python projects/customer-support-workflow/scripts/build_decision_samples.py \
-  --data /path/to/abcd_v1.1.json.gz \
+  --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples-20261218-v2
 
 python3 projects/customer-support-workflow/scripts/prepare_sft_raw_event.py \

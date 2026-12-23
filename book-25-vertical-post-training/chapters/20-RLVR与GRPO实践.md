@@ -62,7 +62,7 @@ python3 -m pip install -r projects/customer-support-workflow/requirements-grpo.t
 ```bash
 python3 projects/customer-support-workflow/scripts/prepare_grpo_raw_action.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --output-dir /tmp/book25-training-signals/raw-action-event-grpo-v0
 ```
 
@@ -79,7 +79,7 @@ TRL v1.19.0 有一个容易让实验名实不符的默认值：`GRPOConfig.loss_
 ```bash
 python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-grpo-raw-action \
@@ -103,7 +103,7 @@ python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-grpo-raw-action \
@@ -126,7 +126,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-grpo-raw-action/dev-grpo-verifier-predictions.jsonl \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-grpo-raw-action/dev-verifier-report.json
@@ -155,7 +155,7 @@ GRPO 的标准 token loss 会按每条 completion 的实际长度做平均；长
 ```bash
 python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dr-grpo-raw-action \
@@ -180,7 +180,7 @@ python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
 python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dr-grpo-raw-action/dev-dr-grpo-verifier-predictions.jsonl \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-dr-grpo-raw-action/dev-verifier-report.json
@@ -231,7 +231,7 @@ CUDA_VISIBLE_DEVICES=1 VLLM_SERVER_DEV_MODE=1 VLLM_V1_OUTPUT_PROC_CHUNK_SIZE=1 \
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dapo_async_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dapo-async-raw-action \
@@ -252,7 +252,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dapo-async-raw-action/dev-dapo-async-verifier-predictions.jsonl \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --split dev --allow-subset \
   --report /tmp/book25-dapo-async-raw-action/dev-verifier-report.json
 ```
@@ -301,7 +301,7 @@ python3 -m pip install -r projects/customer-support-workflow/requirements-gspo.t
 ```bash
 COMMON_ARGS=(
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0
-  --ontology /path/to/abcd/data/ontology.json
+  --ontology data/ontology.json
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json
   --max-train-samples 512 --eval-samples 256
@@ -403,7 +403,7 @@ python3 -m pip install -r projects/customer-support-workflow/requirements-dcpo.t
 ```bash
 python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dcpo-raw-action \
@@ -419,7 +419,7 @@ python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dcpo-raw-action \
@@ -437,7 +437,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 ```bash
 CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dcpo-raw-action \
@@ -455,7 +455,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dcpo-raw-action/dev-dcpo-verifier-predictions.jsonl \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --split dev --allow-subset \
   --report /tmp/book25-dcpo-raw-action/dev-verifier-report.json
 ```
@@ -507,7 +507,7 @@ python3 -m pip install -r projects/customer-support-workflow/requirements-dhpo-g
 python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method dhpo_avg \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dhpo-gapo/dhpo-avg \
@@ -531,7 +531,7 @@ DHPO-E 只把固定权重换成由当前策略 token entropy 导出的权重：�
 python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method dhpo_entropy \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-dhpo-gapo/dhpo-entropy \
@@ -605,7 +605,7 @@ python3 -m pip install -r projects/customer-support-workflow/requirements-dhpo-g
 python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method distribution_dcpo \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
   --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
   --run-dir /tmp/book25-distribution-dcpo/raw-action-event \
@@ -665,7 +665,7 @@ run_gapo_case() {
   python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
     --method "$method" \
     --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
-    --ontology /path/to/abcd/data/ontology.json \
+    --ontology data/ontology.json \
     --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
     --sft-run-report /tmp/book25-sft-assistant-only/run-report.json \
     --run-dir "/tmp/book25-gapo-robust/$run_name" \
@@ -700,7 +700,7 @@ run_gapo_case gapo_robust 0.25 robust-flip025 train
 python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-gapo-robust/robust-flip025/dev-gapo_robust-verifier-predictions.jsonl \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --split dev --allow-subset \
   --report /tmp/book25-gapo-robust/robust-flip025/dev-verifier-report.json
 ```

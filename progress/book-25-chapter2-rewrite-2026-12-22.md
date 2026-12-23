@@ -26,3 +26,16 @@
 
 - 用户要求把 ABCD 原始压缩包备份到仓库内 data 文件夹，避免上游源变化影响复现；第二章写明备份位置并改为引用 data/abcd_v1.1.json.gz。
 - 已创建 data/abcd_v1.1.json.gz（36,985,084 字节，SHA-256 2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15），并按用户决定随仓库一起入库，供读者 clone 后直接核对（已撤销 .gitignore 中的 data/ 忽略规则）；第二章 2.1 与 2.6 的下载、校验、审计命令已同步改为 data 路径。
+
+## 通读复核修正（2026-12-23）
+
+- 发现并修正 2.2 对轮次监督触发的表述：子流程标签可在客户轮出现，客户轮其他 target 多为 null；客服轮对应 retrieve_utterance 与候选排序，动作轮对应 take_action、动作与参数值。
+- 2.1/2.6 澄清 utterances.json 尚未进入当前实验、manifest 中哈希待核，避免写成所有辅助文件哈希都已记录。
+- 将已核对哈希的 data/guidelines.json、data/kb.json、data/ontology.json 与主压缩包一并备份在 data/ 下，并把 2.6 审计命令的 ontology 路径改为 data/ontology.json。
+- 精简原始数据存放描述，保持与“随仓库保存供读者核对、派生数据写到仓库外”一致。
+
+## 统一 ABCD 源数据路径到仓库 data 目录（2026-12-23）
+
+- 按用户要求，将正文与项目 README 中所有指向 ABCD 原始数据及辅助文件的外置路径改为当前仓库路径：/path/to/abcd_v1.1.json.gz、/tmp/book25-abcd-v1.1.json.gz → data/abcd_v1.1.json.gz；ontology/kb/guidelines 同理改为 data/ontology.json、data/kb.json、data/guidelines.json。
+- 修改文件：第06、08、09、19、20章正文与 projects/customer-support-workflow/README.md；book-25 其他章中已无上述外部原始数据路径。
+- 保留 progress 历史记录里的旧路径作为当时事实，不回改历史；/tmp/book25-* 中属于运行产物、生成数据集和实验输出的大量路径不属于本次“原始数据依赖”统一范围。

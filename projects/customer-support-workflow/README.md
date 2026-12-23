@@ -35,7 +35,7 @@ ABCD 数据集适合作为复杂的启动样本，因为同一数据集包含多
 
 本次还确认 train/dev/test 的 convo_id 两两无交集；每段对话包含 scenario、original 和 delexed。scenario 有 personal、order、product、flow、subflow 字段；其中 flow/subflow 是 gold 信息，不能未经可见性审查就拼入模型输入。delexed 的逐轮 targets 包含多种任务目标，retrieve_utterance 轮次带 100 个候选项。该统计来自固定压缩文件的本地解析，不是论文表格的抄录。
 
-数据结构审计脚本位于 `scripts/audit_dataset.py`，可以用 `python3 projects/customer-support-workflow/scripts/audit_dataset.py --data /path/to/abcd_v1.1.json.gz --ontology /path/to/ontology.json --output projects/customer-support-workflow/reports/dataset-audit.json` 重跑。审计报告不保存对话文本、场景值、target 值或文本哈希，摘要保存在 [`dataset-audit.json`](reports/dataset-audit.json)。
+数据结构审计脚本位于 `scripts/audit_dataset.py`，可以用 `python3 projects/customer-support-workflow/scripts/audit_dataset.py --data data/abcd_v1.1.json.gz --ontology data/ontology.json --output projects/customer-support-workflow/reports/dataset-audit.json` 重跑。审计报告不保存对话文本、场景值、target 值或文本哈希，摘要保存在 [`dataset-audit.json`](reports/dataset-audit.json)。
 
 本地逐轮 target 审计显示，锁定 JSON 的 train/dev/test 中，`targets[1]` 的非空值只观察到 `retrieve_utterance` 与 `take_action`，null 数量与 customer 轮数一致：
 
@@ -96,7 +96,7 @@ ABCD 数据集适合作为复杂的启动样本，因为同一数据集包含多
 ```bash
 uv sync --project projects/customer-support-workflow --frozen
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/build_decision_samples.py \
-  --data /path/to/abcd_v1.1.json.gz \
+  --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/baseline_next_step.py \
   --train /tmp/book25-decision-samples/train.jsonl.gz \
@@ -139,15 +139,15 @@ train/dev/test 完整 delexed 对话没有精确重复，完整对话文本跨 s
 
 ```bash
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/audit_policy_catalog.py \
-  --data /path/to/abcd_v1.1.json.gz \
-  --ontology /path/to/ontology.json \
-  --guidelines /path/to/guidelines.json \
-  --kb /path/to/kb.json \
+  --data data/abcd_v1.1.json.gz \
+  --ontology data/ontology.json \
+  --guidelines data/guidelines.json \
+  --kb data/kb.json \
   --mapping projects/customer-support-workflow/configs/intent-guideline-map.json \
   --report projects/customer-support-workflow/reports/policy-catalog-audit.json
 
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/build_decision_samples.py \
-  --data /path/to/abcd_v1.1.json.gz \
+  --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples
 
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/baseline_subflow_guideline.py \
@@ -201,7 +201,7 @@ uv run --project projects/customer-support-workflow --frozen python projects/cus
   --train /tmp/book25-decision-samples/train.jsonl.gz \
   --dev /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --ontology /path/to/ontology.json \
+  --ontology data/ontology.json \
   --report projects/customer-support-workflow/reports/action-event-baseline.json \
   --errors-output /tmp/book25-decision-samples/action-event-predictions.jsonl
 ```
@@ -224,7 +224,7 @@ uv run --project projects/customer-support-workflow --frozen python projects/cus
   --manifest /tmp/book25-decision-samples/manifest.json \
   --next-step-predictions /tmp/book25-decision-samples/dev-predictions.jsonl \
   --intent-predictions /tmp/book25-decision-samples/subflow-dev-predictions.jsonl \
-  --kb /path/to/kb.json \
+  --kb data/kb.json \
   --mapping projects/customer-support-workflow/configs/intent-guideline-map.json \
   --report projects/customer-support-workflow/reports/kb-action-sequence-baseline.json \
   --errors-output /tmp/book25-decision-samples/kb-action-dev-review.jsonl
@@ -236,8 +236,8 @@ uv run --project projects/customer-support-workflow --frozen python projects/cus
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/audit_action_order_modes.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --guidelines /path/to/guidelines.json \
-  --kb /path/to/kb.json \
+  --guidelines data/guidelines.json \
+  --kb data/kb.json \
   --mapping projects/customer-support-workflow/configs/intent-guideline-map.json \
   --modes projects/customer-support-workflow/configs/action-order-modes.json \
   --report projects/customer-support-workflow/reports/action-order-mode-audit.json
@@ -251,9 +251,9 @@ uv run --project projects/customer-support-workflow --frozen python projects/cus
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/audit_action_set_exceptions.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --guidelines /path/to/guidelines.json \
-  --kb /path/to/kb.json \
-  --ontology /path/to/ontology.json \
+  --guidelines data/guidelines.json \
+  --kb data/kb.json \
+  --ontology data/ontology.json \
   --mapping projects/customer-support-workflow/configs/intent-guideline-map.json \
   --modes projects/customer-support-workflow/configs/action-order-modes.json \
   --report projects/customer-support-workflow/reports/action-set-exception-audit.json
@@ -265,9 +265,9 @@ uv run --project projects/customer-support-workflow --frozen python projects/cus
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/audit_intent_action_contracts.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
-  --guidelines /path/to/guidelines.json \
-  --kb /path/to/kb.json \
-  --ontology /path/to/ontology.json \
+  --guidelines data/guidelines.json \
+  --kb data/kb.json \
+  --ontology data/ontology.json \
   --mapping projects/customer-support-workflow/configs/intent-guideline-map.json \
   --modes projects/customer-support-workflow/configs/action-order-modes.json \
   --report projects/customer-support-workflow/reports/intent-action-contract-audit.json \
@@ -280,9 +280,9 @@ uv run --project projects/customer-support-workflow --frozen python projects/cus
 
 ```bash
 uv run --project projects/customer-support-workflow --frozen python projects/customer-support-workflow/scripts/audit_action_values_and_states.py \
-  --data /path/to/abcd_v1.1.json.gz \
+  --data data/abcd_v1.1.json.gz \
   --dataset-audit projects/customer-support-workflow/reports/dataset-audit.json \
-  --ontology /path/to/ontology.json \
+  --ontology data/ontology.json \
   --output projects/customer-support-workflow/reports/action-value-terminal-repeat-audit.json
 ```
 
@@ -295,9 +295,9 @@ curl --fail --location --silent --show-error --output /tmp/book25-bert-vocab-86b
   https://huggingface.co/google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594/vocab.txt
 uv run --no-project --python 3.12 --with transformers==4.48.3 --with tokenizers==0.21.4 \
   python projects/customer-support-workflow/scripts/audit_action_values_with_tokenizer.py \
-  --data /path/to/abcd_v1.1.json.gz \
+  --data data/abcd_v1.1.json.gz \
   --dataset-audit projects/customer-support-workflow/reports/dataset-audit.json \
-  --ontology /path/to/ontology.json \
+  --ontology data/ontology.json \
   --vocab /tmp/book25-bert-vocab-86b5.txt \
   --output projects/customer-support-workflow/reports/action-value-tokenizer-audit.json
 ```
@@ -349,7 +349,7 @@ python projects/customer-support-workflow/scripts/probe_model_runtime.py --model
 ~~~bash
 uv run --project projects/customer-support-workflow --frozen \
   python projects/customer-support-workflow/scripts/build_decision_samples.py \
-  --data /path/to/abcd_v1.1.json.gz \
+  --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples-20261218-v2
 
 python3 projects/customer-support-workflow/scripts/prepare_sft_raw_event.py \
@@ -516,7 +516,7 @@ uv run --project projects/customer-support-workflow --frozen \
 ```bash
 uv run --project projects/customer-support-workflow --frozen \
   python projects/customer-support-workflow/scripts/audit_scenario_overlap.py \
-  --data /tmp/book25-abcd-v1.1.json.gz \
+  --data data/abcd_v1.1.json.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
   --report projects/customer-support-workflow/reports/scenario-overlap-audit.json
 ```
@@ -883,7 +883,7 @@ raw-action SFT runner 在 dev 解码时会同时生成 `verifier-predictions.jso
 python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-sft-assistant-only/verifier-predictions.jsonl \
-  --ontology /path/to/abcd/data/ontology.json \
+  --ontology data/ontology.json \
   --split dev \
   --allow-subset \
   --report /tmp/book25-sft-assistant-only/dev-verifier-report.json
