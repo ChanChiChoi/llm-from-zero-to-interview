@@ -27,3 +27,8 @@
 - 更新第25册正文与项目 README 中的路径引用：第02、04、19、20章命令与链接、README 命令改为 projects-25-vertical-post-training/external/abcd/*.json；第二章说明改为辅助 JSON 与主数据分开存放。
 - 更新 external/abcd/SOURCE.md，记录三个 JSON 已在本目录、完整压缩数据仍在 ../../../data/。
 - 全书 Markdown 本地链接复核 321 个，0 断链；项目 manifest/configs 中指向上游 revision 的 data/*.json 字段作为上游路径元数据保留。
+
+## 正文不写内部来源说明（2026-12-23，用户纠正）
+
+- 用户指出：第四章正文不应告诉读者“本地备份在哪个内部目录、看 SOURCE.md”，正文只服务读者理解；来源登记应放在外部资产目录或配套项目目录的说明文件中。
+- 已删除第四章该句本地备份/来源说明；新增 projects-25-vertical-post-training/README.md 展示目录与 external/abcd 来源入口；在 external/abcd/SOURCE.md 增加逐文件来源登记表（本地文件、上游路径、原始 URL、SHA-256）。
