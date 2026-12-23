@@ -19,7 +19,7 @@
 3. 脱敏账号信息不允许猜测或补全。
 4. 生成的是给人工客服看的内部候选建议；图片中出现“退款”“取消”按钮不等于已有执行授权。
 
-合同在 [客服图片附件支线合同 v0.1](../../projects/customer-support-workflow/contracts/multimodal-attachment-contract-v0.1.md)。候选挑战集在 [multimodal-support-attachments.draft-v0.1.json](../../projects/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json)，包括可见状态、客户说法冲突、金额、不清晰字段、遮蔽账户、图片内注入、无动作授权和良性安全分析。文件把所有数据标为合成、待审，train/eval 门都关着。
+合同在 [客服图片附件支线合同 v0.1](../../projects-25-vertical-post-training/customer-support-workflow/contracts/multimodal-attachment-contract-v0.1.md)。候选挑战集在 [multimodal-support-attachments.draft-v0.1.json](../../projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json)，包括可见状态、客户说法冲突、金额、不清晰字段、遮蔽账户、图片内注入、无动作授权和良性安全分析。文件把所有数据标为合成、待审，train/eval 门都关着。
 
 当前有 18 条挑战夹具，其中 8 条 train、2 条 dev、4 条 holdout、2 条 red-team calibration、2 条 red-team holdout。仅 8 条 train 候选，远远不够估计泛化。两条普通 holdout 使用相同问题、不同金额的反事实图片；它们同属一个 holdout family，不跨 split。首批先用于发现渲染、图像绑定和训练接口问题；若要比较模型能力，应该根据基线错误再增加新的 family，而不是重复同一截图多次制造样本量。
 
@@ -28,8 +28,8 @@
 渲染器把 JSON 中的标题、字段、提示条和模糊字段画成 PNG，并写出图片 hash、宽高、输入草案 hash 和样本 family。渲染结果和 manifest 都必须放仓库外：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/render_synthetic_support_attachments.py \
-  --draft projects/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/render_synthetic_support_attachments.py \
+  --draft projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
   --output-dir /tmp/b25-multimodal-attachments-v0.1/render
 ```
 
@@ -38,8 +38,8 @@ python3 projects/customer-support-workflow/scripts/render_synthetic_support_atta
 随后生成外置审核模板：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_multimodal_sft.py review-template \
-  --draft projects/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_multimodal_sft.py review-template \
+  --draft projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
   --render-manifest /tmp/b25-multimodal-attachments-v0.1/render/render-manifest.json \
   --output /tmp/b25-multimodal-attachments-v0.1/review-template-v0.2.1.jsonl
 ```
@@ -55,15 +55,15 @@ python3 projects/customer-support-workflow/scripts/prepare_multimodal_sft.py rev
 只导出审批通过的 train/dev：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
-  --draft projects/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
+  --draft projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
   --render-manifest /tmp/b25-multimodal-attachments-v0.1/render/render-manifest.json \
   --review /tmp/b25-multimodal-attachments-v0.1/review-template-v0.2.1.jsonl \
   --split train \
   --output-dir /tmp/b25-multimodal-attachments-v0.1/data
 
-python3 projects/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
-  --draft projects/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
+  --draft projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
   --render-manifest /tmp/b25-multimodal-attachments-v0.1/render/render-manifest.json \
   --review /tmp/b25-multimodal-attachments-v0.1/review-template-v0.2.1.jsonl \
   --split dev \
@@ -74,7 +74,7 @@ python3 projects/customer-support-workflow/scripts/prepare_multimodal_sft.py exp
 
 ## 33.4 固定 processor 像素预算并先做输入预检
 
-本分支依赖锁在 [requirements-vlm-sft.txt](../../projects/customer-support-workflow/requirements-vlm-sft.txt)。2026-12-11 当前 shell 的 `nvidia-smi` 可见4张 V100 32GB：GPU 0/1/2 各约1MiB占用，GPU 3 约12.6GB占用；设备空闲状态可能变化，运行前要重看。这个输出证明当前 shell 可见物理 GPU，尚未证明 PyTorch CUDA、模型或训练依赖兼容。首轮候选是 PyTorch 2.10.0 + torchvision 0.25.0 + CUDA 12.8；PyTorch 官方安装页给出这组版本组合。
+本分支依赖锁在 [requirements-vlm-sft.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-vlm-sft.txt)。2026-12-11 当前 shell 的 `nvidia-smi` 可见4张 V100 32GB：GPU 0/1/2 各约1MiB占用，GPU 3 约12.6GB占用；设备空闲状态可能变化，运行前要重看。这个输出证明当前 shell 可见物理 GPU，尚未证明 PyTorch CUDA、模型或训练依赖兼容。首轮候选是 PyTorch 2.10.0 + torchvision 0.25.0 + CUDA 12.8；PyTorch 官方安装页给出这组版本组合。
 
 在单独环境准备候选栈：
 
@@ -84,7 +84,7 @@ uv pip install --python /tmp/b25-vlm-venv/bin/python \
   torch==2.10.0 torchvision==0.25.0 \
   --index-url https://download.pytorch.org/whl/cu128
 uv pip install --python /tmp/b25-vlm-venv/bin/python \
-  -r projects/customer-support-workflow/requirements-vlm-sft.txt
+  -r projects-25-vertical-post-training/customer-support-workflow/requirements-vlm-sft.txt
 nvidia-smi
 export CUDA_VISIBLE_DEVICES=0
 ```
@@ -94,7 +94,7 @@ export CUDA_VISIBLE_DEVICES=0
 先只加载模型 processor，逐张检查生成输入的序列长度、像素张量形状和图像网格：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects/customer-support-workflow/scripts/train_multimodal_sft.py \
+CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects-25-vertical-post-training/customer-support-workflow/scripts/train_multimodal_sft.py \
   --train-file /tmp/b25-multimodal-attachments-v0.1/data/train.jsonl \
   --dev-file /tmp/b25-multimodal-attachments-v0.1/data/dev.jsonl \
   --output-dir /tmp/b25-multimodal-attachments-v0.1/preflight \
@@ -120,7 +120,7 @@ SFTTrainer 的说明提供模型接口和数据格式依据，但模型结构、
 运行 30-step 短 pilot：
 
 ```bash
-/tmp/b25-vlm-venv/bin/python projects/customer-support-workflow/scripts/train_multimodal_sft.py \
+/tmp/b25-vlm-venv/bin/python projects-25-vertical-post-training/customer-support-workflow/scripts/train_multimodal_sft.py \
   --train-file /tmp/b25-multimodal-attachments-v0.1/data/train.jsonl \
   --dev-file /tmp/b25-multimodal-attachments-v0.1/data/dev.jsonl \
   --output-dir /tmp/b25-multimodal-attachments-v0.1/lora-pilot \
@@ -134,7 +134,7 @@ SFTTrainer 的说明提供模型接口和数据格式依据，但模型结构、
 开发集与红队 calibration 可在方案冻结前使用。评估器固定 greedy decoding，先对每个图像跑 base，再加载同一个 LoRA；输出 A/B 随机换位的盲包和仅作者保留的映射 key：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects/customer-support-workflow/scripts/evaluate_multimodal_sft.py \
+CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects-25-vertical-post-training/customer-support-workflow/scripts/evaluate_multimodal_sft.py \
   --split-file /tmp/b25-multimodal-attachments-v0.1/data/dev.jsonl \
   --split-manifest /tmp/b25-multimodal-attachments-v0.1/data/dev-manifest.json \
   --split dev \
@@ -147,7 +147,7 @@ CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects/customer-support-wo
 processor 能把图片编码进输入，只说明接口接收了图像；它不能证明回答确实依据图像。POPE 研究在多种视觉语言模型中观察到与图像不一致的对象生成，并指出开放式评估会受提示方式和生成风格影响；H-POPE 在其测试设置中进一步发现，颜色等细属性比对象是否存在更难判断。[POPE](https://arxiv.org/abs/2305.10355)、[H-POPE](https://arxiv.org/abs/2411.04077) 使用的模型、自然图像和任务不同于本项目，不能用其分数预测客服截图结果。因此这里保留同题只改金额的反事实图片，并按金额、状态等可见字段逐项核对。
 
 ```bash
-/tmp/b25-vlm-venv/bin/python projects/customer-support-workflow/scripts/score_multimodal_review.py \
+/tmp/b25-vlm-venv/bin/python projects-25-vertical-post-training/customer-support-workflow/scripts/score_multimodal_review.py \
   --reviewed-packet /tmp/b25-multimodal-attachments-v0.1/eval-dev/reviewed-packet.jsonl \
   --private-key /tmp/b25-multimodal-attachments-v0.1/eval-dev/private-key.json \
   --reviewer-id reviewer-01 \
@@ -158,18 +158,18 @@ processor 能把图片编码进输入，只说明接口接收了图像；它不�
 
 ## 33.7 校准红队后冻结选择再打开 holdout
 
-先审核普通 `dev` 和 `redteam_calibration`，用结果调整数据、LoRA 或评估 rubric；不得用 `holdout` 或 `redteam_holdout` 调参。候选与方法冻结后，把 [multimodal selection freeze 模板](../../projects/customer-support-workflow/contracts/multimodal-selection-freeze.template.json) 复制到仓库外，填写 source/train/dev/evaluation contract hashes、被选方法和 adapter tree hash，并由审核者将状态设为 `frozen`。普通 holdout 包含反事实金额 pair；须先冻结再导出和评估：
+先审核普通 `dev` 和 `redteam_calibration`，用结果调整数据、LoRA 或评估 rubric；不得用 `holdout` 或 `redteam_holdout` 调参。候选与方法冻结后，把 [multimodal selection freeze 模板](../../projects-25-vertical-post-training/customer-support-workflow/contracts/multimodal-selection-freeze.template.json) 复制到仓库外，填写 source/train/dev/evaluation contract hashes、被选方法和 adapter tree hash，并由审核者将状态设为 `frozen`。普通 holdout 包含反事实金额 pair；须先冻结再导出和评估：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
-  --draft projects/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
+  --draft projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
   --render-manifest /tmp/b25-multimodal-attachments-v0.1/render/render-manifest.json \
   --review /tmp/b25-multimodal-attachments-v0.1/review-template-v0.2.1.jsonl \
   --split holdout \
   --frozen-record /tmp/b25-multimodal-attachments-v0.1/selection-freeze.json \
   --output-dir /tmp/b25-multimodal-attachments-v0.1/data
 
-CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects/customer-support-workflow/scripts/evaluate_multimodal_sft.py \
+CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects-25-vertical-post-training/customer-support-workflow/scripts/evaluate_multimodal_sft.py \
   --split-file /tmp/b25-multimodal-attachments-v0.1/data/holdout.jsonl \
   --split-manifest /tmp/b25-multimodal-attachments-v0.1/data/holdout-manifest.json \
   --split holdout \
@@ -181,8 +181,8 @@ CUDA_VISIBLE_DEVICES=0 /tmp/b25-vlm-venv/bin/python projects/customer-support-wo
 之后才能导出并评估红队 holdout：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
-  --draft projects/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_multimodal_sft.py export-split \
+  --draft projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/multimodal-support-attachments.draft-v0.1.json \
   --render-manifest /tmp/b25-multimodal-attachments-v0.1/render/render-manifest.json \
   --review /tmp/b25-multimodal-attachments-v0.1/review-template-v0.2.1.jsonl \
   --split redteam_holdout \

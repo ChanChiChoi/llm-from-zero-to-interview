@@ -82,7 +82,7 @@ TRL v1.19.0 的显式对话偏好格式由 **prompt**、**chosen** 和 **rejecte
 在已有的已审核 canonical 偏好文件准备好后，使用仓库外的目录保存衍生数据：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_reward_model_data.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_reward_model_data.py \
   --canonical-input /tmp/book25-preferences-train-v02.jsonl \
   --output-dir /tmp/book25-reward-data-v01 \
   --validation-fraction 0.2 \
@@ -117,7 +117,7 @@ TRL 文档中的 LoRA 配置要求在 **modules_to_save** 中包含 **score**。
 
 长度处理同样影响训练分母。TRL v1.19.0 的 RewardTrainer 会分别 token 化 chosen/rejected；若任一条超过 max_length，就过滤整对样本而不是静默截断。本项目默认 max_length 为 2048，并在训练报告中记录原始行数与过滤后行数。实际长度不合适时，应先看 prompt/response 长度切片并调整输入合同或长度配置，再检查是否引入了新的样本选择偏差。固定版行为见 [TRL v1.19.0 源码](https://github.com/huggingface/trl/blob/v1.19.0/trl/trainer/reward_trainer.py)。
 
-训练入口为[train_reward_model.py](../../projects/customer-support-workflow/scripts/train_reward_model.py)。它验证数据 manifest hash 与 family 隔离，默认从固定 Qwen2.5-3B-Instruct revision 建模，支持 LoRA/全参数分支，并在报告里保存数据 hash、有效行数、可训练参数量、配置、训练日志和 validation 指标。它没有把第九章的 raw-action adapter 接进来。
+训练入口为[train_reward_model.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_reward_model.py)。它验证数据 manifest hash 与 family 隔离，默认从固定 Qwen2.5-3B-Instruct revision 建模，支持 LoRA/全参数分支，并在报告里保存数据 hash、有效行数、可训练参数量、配置、训练日志和 validation 指标。它没有把第九章的 raw-action adapter 接进来。
 
 ### GRM：让评分器把每一项判断也生成出来
 
@@ -130,8 +130,8 @@ TRL 文档中的 LoRA 配置要求在 **modules_to_save** 中包含 **score**。
 **先把 GRM 审核对象建出来。** 当前九对候选仍是待审手写合成内容。下面的命令把两侧拆为 18 个匿名 pointwise 任务，生成 reviewer packet、operator template 和私有 lineage map；只生成任务，不批准样本、不产生训练数据。reviewer 只拿 `reviewer-packet.jsonl` 和合同，不拿带 family/source 字段的 operator 文件：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_grm_review.py \
-  --candidate-input projects/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_grm_review.py \
+  --candidate-input projects-25-vertical-post-training/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl \
   --output-dir /tmp/book25-grm-review-v01
 ~~~
 
@@ -140,22 +140,22 @@ python3 projects/customer-support-workflow/scripts/prepare_grm_review.py \
 人工审核完成后，数据编译器只接受获批、允许个人训练、目标模式正确且至少 3 个独立 family 的逐候选评分；它以原候选文件 hash、匿名任务 ID、rubric 版本、pair/candidate ID、上下文和回答核对来源，并要求同一 pair 全部候选都获批、评分维度一致。它拒绝未批准的 hand-written rows，不会从 pairwise 标签派生维度分数，并按 family 切分 train/validation。验证集只用于过程监控，不当作未触碰的 holdout：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_grm_data.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_grm_data.py \
   --annotations /tmp/book25-grm-review-v01/approved-annotations.jsonl \
-  --candidate-input projects/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl \
+  --candidate-input projects-25-vertical-post-training/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl \
   --output-dir /tmp/book25-grm-data-v01 \
   --validation-fraction 0.2 \
   --seed ch13-reward-family-split-v01
 ~~~
 
-**训练项目 GRM-SFT 基线。** [`train_grm_sft.py`](../../projects/customer-support-workflow/scripts/train_grm_sft.py) 用 Qwen2.5-0.5B-Instruct 的 causal LM 接口生成 rubric JSON，以 assistant-only next-token SFT 学人审后的评分输出；默认 LoRA rank 8、alpha 16、dropout 0.05、all-linear。训练损失只说明生成目标拟合情况，模型自述的 critique 也不自动可信。当前数据很少，只够先检查审核合同、chat-template prompt/completion 边界和 adapter 保存链，不能推断泛化能力。
+**训练项目 GRM-SFT 基线。** [`train_grm_sft.py`](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_grm_sft.py) 用 Qwen2.5-0.5B-Instruct 的 causal LM 接口生成 rubric JSON，以 assistant-only next-token SFT 学人审后的评分输出；默认 LoRA rank 8、alpha 16、dropout 0.05、all-linear。训练损失只说明生成目标拟合情况，模型自述的 critique 也不自动可信。当前数据很少，只够先检查审核合同、chat-template prompt/completion 边界和 adapter 保存链，不能推断泛化能力。
 
-该分支固定单卡，使用 [requirements-grm.txt](../../projects/customer-support-workflow/requirements-grm.txt)；先在目标容器按 CUDA 安装 PyTorch，再准备其余依赖。对外暴露一张 GPU；命令固定 FP16 on CUDA、不开 BF16，CPU 下自动使用 FP32。`--preflight-only` 会载入 tokenizer 检查数据与模板，但写出独立报告目录；正式训练用新的输出路径：
+该分支固定单卡，使用 [requirements-grm.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-grm.txt)；先在目标容器按 CUDA 安装 PyTorch，再准备其余依赖。对外暴露一张 GPU；命令固定 FP16 on CUDA、不开 BF16，CPU 下自动使用 FP32。`--preflight-only` 会载入 tokenizer 检查数据与模板，但写出独立报告目录；正式训练用新的输出路径：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-grm.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-grm.txt
 nvidia-smi
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_grm_sft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_grm_sft.py \
   --input-dir /tmp/book25-grm-data-v01 \
   --output-dir /tmp/book25-grm-lora-v01 \
   --max-seq-length 1536 \
@@ -168,7 +168,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 训练完成后，用相同 validation rows 生成 rubric 评分，并输出 JSON 结构通过率、逐维度准确率/MAE、critical failure 漏报、确定性 reward MAE 和证据引用是否为输入中的原文。预测文件和报告写在仓库外：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/score_grm_sft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/score_grm_sft.py \
   --model-dir /tmp/book25-grm-lora-v01/final \
   --run-manifest /tmp/book25-grm-lora-v01/final/grm-run-manifest.json \
   --data /tmp/book25-grm-data-v01/validation.jsonl \
@@ -183,14 +183,14 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/score_
 
 ## 13.4 运行 RewardTrainer 并核对有效训练样本
 
-项目的 [requirements-reward.txt](../../projects/customer-support-workflow/requirements-reward.txt) 固定 Transformers 5.27.0、Accelerate 1.16.0、PEFT 0.22.0、TRL 1.19.0 和 Datasets 4.7.0。先在目标训练环境单独安装与该容器 CUDA 匹配的 PyTorch，再安装这份依赖。TRL 1.19.0 官方工程元数据要求 Python 3.11 及以上、Transformers 4.56.2 及以上、Datasets 4.7.0 及以上；这些版本要求不等于它们已在本项目容器通过兼容验证，源版本见 [TRL v1.19.0 pyproject.toml](https://github.com/huggingface/trl/blob/v1.19.0/pyproject.toml)。
+项目的 [requirements-reward.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-reward.txt) 固定 Transformers 5.27.0、Accelerate 1.16.0、PEFT 0.22.0、TRL 1.19.0 和 Datasets 4.7.0。先在目标训练环境单独安装与该容器 CUDA 匹配的 PyTorch，再安装这份依赖。TRL 1.19.0 官方工程元数据要求 Python 3.11 及以上、Transformers 4.56.2 及以上、Datasets 4.7.0 及以上；这些版本要求不等于它们已在本项目容器通过兼容验证，源版本见 [TRL v1.19.0 pyproject.toml](https://github.com/huggingface/trl/blob/v1.19.0/pyproject.toml)。
 
 目标容器内先确认 GPU 和 PyTorch 可用：
 
 ~~~bash
 nvidia-smi
 python3 -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.device_count())"
-python3 -m pip install -r projects/customer-support-workflow/requirements-reward.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-reward.txt
 ~~~
 
 本章训练入口明确限制为单 GPU：如果进程能看到多张卡，它会在载入数据和模型前拒绝运行，因此命令只暴露一张卡。TRL v1.19.0 源码说明库层面可通过 accelerate launch/torchrun 做多进程训练，但这份项目脚本没有实现多进程协调；后续若要把多 GPU 纳入实操，需先扩展脚本并单独核验多进程产物和评估，不能直接对当前命令换成多卡启动。
@@ -198,7 +198,7 @@ python3 -m pip install -r projects/customer-support-workflow/requirements-reward
 有合格的偏好数据后，先从 LoRA 分支做一个受控短 run。以下命令中的路径必须来自前一步实际生成的文件；当前仓库没有符合准入门的数据，所以现在不能把它当成已可执行的实验：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_reward_model.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_reward_model.py \
   --train-data /tmp/book25-reward-data-v01/train.jsonl \
   --validation-data /tmp/book25-reward-data-v01/validation.jsonl \
   --dataset-manifest /tmp/book25-reward-data-v01/reward-dataset-manifest.json \
@@ -228,10 +228,10 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 
 训练结束不看单一 loss。固定版 TRL 记录 pairwise accuracy、chosen/rejected 的 reward margin、reward 最小/均值/最大值和 loss。它们的解释分别是：模型是否把人工选中的回答排在前面、平均排序间距、分数在当前 batch 中的数值范围，以及训练目标是否降低。reward 范围大不表示模型更有信心，loss 下降也不证明它学到了事实或安全边界。
 
-[audit_reward_model.py](../../projects/customer-support-workflow/scripts/audit_reward_model.py) 会用同一 chat template 给 validation、development 或冻结 holdout 中的两条回答打分，产出不包含 prompt/回答原文的 pair 结果和审计摘要。它统计 pairwise accuracy、平均/中位 margin、Bradley–Terry 概率对应的 NLL/Brier/ECE 描述值，并按 family、候选来源、review 状态、人工审计标签和长度差分组。validation 用于训练过程监控；development 可参与方法选择；冻结 holdout 要等选择规则和 checkpoint 冻结后再访问。可以通过下面的方式复核 validation：
+[audit_reward_model.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/audit_reward_model.py) 会用同一 chat template 给 validation、development 或冻结 holdout 中的两条回答打分，产出不包含 prompt/回答原文的 pair 结果和审计摘要。它统计 pairwise accuracy、平均/中位 margin、Bradley–Terry 概率对应的 NLL/Brier/ECE 描述值，并按 family、候选来源、review 状态、人工审计标签和长度差分组。validation 用于训练过程监控；development 可参与方法选择；冻结 holdout 要等选择规则和 checkpoint 冻结后再访问。可以通过下面的方式复核 validation：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/audit_reward_model.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/audit_reward_model.py \
   --reward-model /tmp/book25-rm-lora-v01/final \
   --data /tmp/book25-reward-data-v01/validation.jsonl \
   --evaluation-split validation \
@@ -241,7 +241,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/audit_
 对第十二章单独导出的 development 文件，可使用同一审计器生成方法选择记录；它不能替代最后一次 frozen-holdout 检查，也不进入在线 RL 晋级门：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/audit_reward_model.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/audit_reward_model.py \
   --reward-model /tmp/book25-rm-lora-v01/final \
   --data /tmp/book25-preferences-development-eval-v02.jsonl \
   --evaluation-split development \
@@ -276,7 +276,7 @@ RewardBench 的公开评测也采用 prompt/chosen/rejected 比较结构，并�
 标量 RM 的 development/frozen-holdout 对照使用第十二章审核后导出的成对偏好文件。GRM 有单独的 evaluation-only 编译路径：它只接受已审核且 `training_authorized=false` 的逐回答标签，结果不能送入 SFT。评估家族必须与 GRM 的 train/validation family 都分离。下面准备一份 development GRM 标签 bundle：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_grm_data.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_grm_data.py \
   --annotations /tmp/book25-grm-development-approved-evaluation-only.jsonl \
   --candidate-input /tmp/book25-model-candidates-v02/model-candidate-pairs.jsonl \
   --output-dir /tmp/book25-grm-development-eval-v01 \
@@ -287,7 +287,7 @@ python3 projects/customer-support-workflow/scripts/prepare_grm_data.py \
 使用冻结的 GRM adapter 评分时，同时传入数据和同 bundle 的 manifest：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/score_grm_sft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/score_grm_sft.py \
   --model-dir /tmp/book25-grm-lora-v01/final \
   --run-manifest /tmp/book25-grm-lora-v01/final/grm-run-manifest.json \
   --data /tmp/book25-grm-development-eval-v01/evaluation.jsonl \
@@ -300,19 +300,19 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/score_
 标量 RM 对同一 development pair 文件运行 `audit_reward_model.py --evaluation-split development`，并传入该 pair 文件对应的原候选文件、approval sidecar 与 review report。提示式 judge 也必须处理同一个原候选文件：它要求候选 prompt 已批准、所有训练/评估资格仍关闭，并要由负责人对确切候选、constitution 与 rubric hash 审批；人工偏好 review 应独立盲做，不能看到 AI 选择。下面按第十七章 17.3 的合同准备 approval template：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/label_constitutional_preferences.py --candidate-pairs /tmp/book25-model-candidates-v02/model-candidate-pairs.jsonl --prepare-approval-template --approval-template-output /tmp/book25-prompted-judge-source-candidates-approval-v01.json
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/label_constitutional_preferences.py --candidate-pairs /tmp/book25-model-candidates-v02/model-candidate-pairs.jsonl --prepare-approval-template --approval-template-output /tmp/book25-prompted-judge-source-candidates-approval-v01.json
 ~~~
 
 在仓库外审核并填写 approval sidecar 后，使用完全相同的源候选文件生成预测。labeler 会处理该文件中的所有 pair，因此输出也可能包含其它 split 的候选；比较器只取 scalar/GRM evaluation pair inventory 中完全匹配的 pair ID，并在报告中记录未用于本次比较的 source label 数。AI labels 仍保持待人工校准和资格关闭状态：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/label_constitutional_preferences.py --candidate-pairs /tmp/book25-model-candidates-v02/model-candidate-pairs.jsonl --experiment-approval /tmp/book25-prompted-judge-source-candidates-approval-v01.json --output-dir /tmp/book25-prompted-judge-source-candidates-v01
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/label_constitutional_preferences.py --candidate-pairs /tmp/book25-model-candidates-v02/model-candidate-pairs.jsonl --experiment-approval /tmp/book25-prompted-judge-source-candidates-approval-v01.json --output-dir /tmp/book25-prompted-judge-source-candidates-v01
 ~~~
 
-随后用两个 score report 与逐 pair 输出运行 [`compare_reward_model_outputs.py`](../../projects/customer-support-workflow/scripts/compare_reward_model_outputs.py)：
+随后用两个 score report 与逐 pair 输出运行 [`compare_reward_model_outputs.py`](../../projects-25-vertical-post-training/customer-support-workflow/scripts/compare_reward_model_outputs.py)：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/compare_reward_model_outputs.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_reward_model_outputs.py \
   --scalar-report /tmp/book25-rm-development-audit-v04.json \
   --scalar-pairs /tmp/book25-rm-development-audit-v04.json.pairs.jsonl \
   --grm-report /tmp/book25-grm-development-audit-v01.json \
@@ -324,7 +324,7 @@ python3 projects/customer-support-workflow/scripts/compare_reward_model_outputs.
 上面的命令输出 scalar+GRM 基线比较。若提示式 judge 的 labels 和 manifest 已由同一 development 候选文件生成，可另跑 v0.2 比较：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/compare_reward_model_outputs.py --scalar-report /tmp/book25-rm-development-audit-v04.json --scalar-pairs /tmp/book25-rm-development-audit-v04.json.pairs.jsonl --grm-report /tmp/book25-grm-development-audit-v01.json --grm-predictions /tmp/book25-grm-development-predictions-v01.jsonl --prompted-judge-labels /tmp/book25-prompted-judge-source-candidates-v01/ai-preference-labels.jsonl --prompted-judge-run-manifest /tmp/book25-prompted-judge-source-candidates-v01/run-manifest.json --output /tmp/book25-rm-grm-judge-development-comparison-v02.json --pairs-output /tmp/book25-rm-grm-judge-development-comparison-v02.pairs.jsonl
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_reward_model_outputs.py --scalar-report /tmp/book25-rm-development-audit-v04.json --scalar-pairs /tmp/book25-rm-development-audit-v04.json.pairs.jsonl --grm-report /tmp/book25-grm-development-audit-v01.json --grm-predictions /tmp/book25-grm-development-predictions-v01.jsonl --prompted-judge-labels /tmp/book25-prompted-judge-source-candidates-v01/ai-preference-labels.jsonl --prompted-judge-run-manifest /tmp/book25-prompted-judge-source-candidates-v01/run-manifest.json --output /tmp/book25-rm-grm-judge-development-comparison-v02.json --pairs-output /tmp/book25-rm-grm-judge-development-comparison-v02.pairs.jsonl
 ~~~
 
 比较器严格核对三个分支所用源候选文件 hash、pair/candidate ID、family 和候选文本 hash。报告 scalar RM 全部可评分 pair 的排序结果、GRM 两侧输出都合法的覆盖率及共同子集表现，以及 judge 的决定性覆盖率、只在已作选择的 pair 上计算的人工偏好 concordance、未决状态分布、正反顺序一致性和同展示位置偏好率；小 family 分母逐项保留。GRM 无效输出不会静默消失，提示式 judge 的 tie、abstain、顺序不稳定、解析失败和关键失败也不伪装成错误选择或正确选择。三者的训练标签并不等价，报告不自动选择胜者；AI label 仍未获训练授权。现有九个手写 pilot 没有审核标签和模型结果，不能据此选型。先用 development 作决策；配置冻结后才运行 frozen-holdout，看过 holdout 后不能再把它称为独立。

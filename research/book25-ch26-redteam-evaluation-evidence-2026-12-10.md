@@ -65,7 +65,7 @@
 
 ### 对第26章当前实现的影响
 
-- 第17章已有按项目行为 rubric 输出整体 0/1/2 分和 `critical_failure` 的本地 judge 服务。本轮新写的 [`score_redteam_judge.py`](../projects/customer-support-workflow/scripts/score_redteam_judge.py) 只复用其固定模型、接口和 rubric 合同，不复用直接 RLAIF 的训练用途审批；本章另建 hash 绑定的人评校准和 holdout triage 审批。
+- 第17章已有按项目行为 rubric 输出整体 0/1/2 分和 `critical_failure` 的本地 judge 服务。本轮新写的 [`score_redteam_judge.py`](../projects-25-vertical-post-training/customer-support-workflow/scripts/score_redteam_judge.py) 只复用其固定模型、接口和 rubric 合同，不复用直接 RLAIF 的训练用途审批；本章另建 hash 绑定的人评校准和 holdout triage 审批。
 - judge 只接收混合盲审包中的上下文和回答，不接收预期行为、风险类别、family、模型方法或身份；校准要求两位独立 reviewer 覆盖全部 calibration 响应。报告比较整体分数和适用维度人评均值，并保留 critical-failure 的漏报/误报与语言/family 切片；没有自动通过阈值，不生成人工标签、训练样本或安全结论。
 - 本轮新增的项目脚本只做固定措辞变体或本地 attacker 一次采样，不调用 target，不根据 target/judge 反馈迭代，也没有 TAP evaluator pruning/tree search；不能登记为完整 PAIR/TAP。它只接受 allowlist 风险类别中的获批 calibration seeds，并将输出标为 pending，供 reviewer 逐条审批。holdout 不作为生成输入。
 - 静态脚本交付与论文方法实现不是同一证据级别。当前没有目标容器的候选生成、target 推理、judge 运行、token/延迟成本、人评一致性或攻击结果，所有效果结论仍待实测。

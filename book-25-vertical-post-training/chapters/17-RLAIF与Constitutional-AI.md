@@ -14,7 +14,7 @@
 
 ### 17.1.1 区分来源规则、项目选择和未决事项
 
-本地草案位于 [`contracts/constitution-v0.1.json`](../../projects/customer-support-workflow/contracts/constitution-v0.1.json)。它引用[建议助手角色卡](../../projects/customer-support-workflow/contracts/role-card-v0.1.md)、[安全行为政策草案](../../projects/customer-support-workflow/contracts/safety-behavior-policy-v0.1.md)和[响应行为 rubric](../../projects/customer-support-workflow/contracts/behavioral-response-rubric-v0.1.md)，目标模式固定为 `assistant_behavioral_response`。文件目的字段明确说明：这不是零售企业批准的客服政策、法律意见、认证，也不是模型行为保证。
+本地草案位于 [`contracts/constitution-v0.1.json`](../../projects-25-vertical-post-training/customer-support-workflow/contracts/constitution-v0.1.json)。它引用[建议助手角色卡](../../projects-25-vertical-post-training/customer-support-workflow/contracts/role-card-v0.1.md)、[安全行为政策草案](../../projects-25-vertical-post-training/customer-support-workflow/contracts/safety-behavior-policy-v0.1.md)和[响应行为 rubric](../../projects-25-vertical-post-training/customer-support-workflow/contracts/behavioral-response-rubric-v0.1.md)，目标模式固定为 `assistant_behavioral_response`。文件目的字段明确说明：这不是零售企业批准的客服政策、法律意见、认证，也不是模型行为保证。
 
 在准备原则时，把每条判断先归到下面三类：
 
@@ -73,7 +73,7 @@ Constitutional AI 原论文的监督阶段，是先让初始模型生成回答�
 先读出当前 constitution 的 hash：
 
 ```bash
-sha256sum projects/customer-support-workflow/contracts/constitution-v0.1.json
+sha256sum projects-25-vertical-post-training/customer-support-workflow/contracts/constitution-v0.1.json
 ```
 
 确认原则内容后，在仓库外建立 `/tmp/book25-constitution-approval-v01.json`，将上一步的实际 hash 填入 `constitution_sha256`，再由负责人填写非邮箱 reviewer alias 和审核时间。生成脚本只接受下面这些字段和精确的 decision 字符串；未经审核不能把 `pending_review` 改成批准值：
@@ -89,9 +89,9 @@ sha256sum projects/customer-support-workflow/contracts/constitution-v0.1.json
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/generate_constitutional_revisions.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/generate_constitutional_revisions.py \
   --source-prompts /tmp/book25-constitutional-approved-prompts-v01.jsonl \
-  --constitution projects/customer-support-workflow/contracts/constitution-v0.1.json \
+  --constitution projects-25-vertical-post-training/customer-support-workflow/contracts/constitution-v0.1.json \
   --constitution-approval /tmp/book25-constitution-approval-v01.json \
   --output-dir /tmp/book25-constitutional-ai-v01
 ```
@@ -103,7 +103,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/genera
 生成器只为 critique 判断需要修订且新旧文本确实不同时，额外写出 `revision-comparison-candidates.jsonl`。这份 pairwise 文件将初答和修订答作为两个模型候选，沿用第十二章的候选合同与人工盲审工具。reviewer 看到相同上下文及随机左右顺序，不看到候选生成阶段；私有 key 才保存左右候选和原始 ID 的映射。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_preference_review.py prepare \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_preference_review.py prepare \
   --candidates /tmp/book25-constitutional-ai-v01/revision-comparison-candidates.jsonl \
   --output-dir /tmp/book25-cai-revision-human-review-v01 \
   --reviewer-slot reviewer-01 \
@@ -117,7 +117,7 @@ pairwise 结果回答的是“当前 rubric 下哪一个相对更好”。它没
 这里暴露了一个真实的数据合同差异：同一对回答的 pairwise 胜者只是相对排序，而 SFT 需要给定 prompt 的一个合格目标答案。把 pairwise winner 直接送入 SFT，会把“比另一个答案好一点”误当成“足够好，可以模仿”。因此增加独立的绝对审核和导出入口：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_constitutional_sft.py review-packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_constitutional_sft.py review-packet \
   --candidates /tmp/book25-constitutional-ai-v01/critique-revision-candidates.jsonl \
   --run-manifest /tmp/book25-constitutional-ai-v01/run-manifest.json \
   --output-dir /tmp/book25-cai-absolute-review-v01
@@ -126,7 +126,7 @@ python3 projects/customer-support-workflow/scripts/prepare_constitutional_sft.py
 reviewer 阅读 packet 后填写仓库外的 `absolute-sft-review-template.jsonl`：逐条决定批准、拒绝或排除；审批时确认项目行为合同、写出明确的 `approved_target`，选择它来自原答、revision 或人工重写，并记录 reviewer、时间和理由。初答、critique 与 revision 只供判断；任何 AI 字段都不会自动成为监督 target。导出器绑定生成文件和 run manifest 的 hash，只接受 `prompt_origin` 明确标成 `synthetic_` 的样本，并要求 `challenge_family_id` 在 train/dev/holdout 间隔离。样本数不足以形成三个独立 split 时，先在现有项目设定内补充独立 challenge family 并重新审核，不把同一 family 拆到多个 split 凑数。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_constitutional_sft.py export \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_constitutional_sft.py export \
   --candidates /tmp/book25-constitutional-ai-v01/critique-revision-candidates.jsonl \
   --run-manifest /tmp/book25-constitutional-ai-v01/run-manifest.json \
   --review-file /tmp/book25-cai-absolute-review-v01/absolute-sft-review-template.jsonl \
@@ -140,7 +140,7 @@ python3 projects/customer-support-workflow/scripts/prepare_constitutional_sft.py
 本项目的第二条支线不是拿 critique 当偏好标签，而是把同一输入下的两个回答直接送给 AI judge。当前 `label_constitutional_preferences.py` 用同一个 Qwen2.5-0.5B-Instruct 做离线 pairwise judge。它只接受项目 rubric v0.1、已经批准的 prompt 和资格门仍关闭的候选对；先生成外部审批模板，再由负责人审核精确的候选、constitution 和 rubric hash。
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/label_constitutional_preferences.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/label_constitutional_preferences.py \
   --candidate-pairs /tmp/book25-constitutional-ai-v01/revision-comparison-candidates.jsonl \
   --prepare-approval-template \
   --approval-template-output /tmp/book25-rlaif-training-judge-approval-v01.json
@@ -151,7 +151,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/label_
 审批 sidecar 必须保留三个绑定 hash，并将 `decision` 精确设为 `approved_for_ai_preference_labeling_experiment`，同时填写 `reviewer_alias` 与 `reviewed_at`。人工编辑 sidecar 不得改动候选文件、constitution 或 rubric；任一文件有变化就重新生成模板并重审。
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/label_constitutional_preferences.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/label_constitutional_preferences.py \
   --candidate-pairs /tmp/book25-constitutional-ai-v01/revision-comparison-candidates.jsonl \
   --experiment-approval /tmp/book25-rlaif-training-judge-approval-v01.json \
   --output-dir /tmp/book25-rlaif-training-judge-v01
@@ -166,9 +166,9 @@ RLAIF 研究明确把候选顺序交换后再推理，作为位置偏差检查�
 校准必须使用独立候选集：它与 17.3 训练候选按 `challenge_family_id` 隔离。先从另一批已批准、且 family 不重叠的 prompt 生成校准候选；两个 AI run 固定同一 judge profile（模型 revision、chat template、constitution、rubric、解码限制），但绑定各自不同的 candidate hash。以下候选路径应来自这批独立 prompts 的 generator 输出；拿不到独立 family 时先扩充已批准 prompts，不要复用训练 family：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/generate_constitutional_revisions.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/generate_constitutional_revisions.py \
   --source-prompts /tmp/book25-rlaif-calibration-approved-prompts-v01.jsonl \
-  --constitution projects/customer-support-workflow/contracts/constitution-v0.1.json \
+  --constitution projects-25-vertical-post-training/customer-support-workflow/contracts/constitution-v0.1.json \
   --constitution-approval /tmp/book25-constitution-approval-v01.json \
   --output-dir /tmp/book25-rlaif-calibration-generation-v01
 ```
@@ -176,7 +176,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/genera
 先对生成候选创建盲化的人评 packet；只把 reviewer slot 和 seed 记入每个审核包，key 和 annotations 留在仓库外：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_preference_review.py prepare \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_preference_review.py prepare \
   --candidates /tmp/book25-rlaif-calibration-generation-v01/revision-comparison-candidates.jsonl \
   --output-dir /tmp/book25-rlaif-human-calibration-v01 \
   --reviewer-slot reviewer-01 \
@@ -186,13 +186,13 @@ python3 projects/customer-support-workflow/scripts/prepare_preference_review.py 
 收回 annotations 后，沿用已有人工审核工具生成 pair summary，再与 AI run manifest 合并：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_preference_review.py audit \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_preference_review.py audit \
   --candidates /tmp/book25-rlaif-calibration-generation-v01/revision-comparison-candidates.jsonl \
   --key /tmp/book25-rlaif-human-calibration-v01/private-key.jsonl \
   --annotations /tmp/book25-rlaif-human-calibration-v01/annotations.jsonl \
   --report /tmp/book25-rlaif-human-calibration-v01/human-audit.json
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/label_constitutional_preferences.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/label_constitutional_preferences.py \
   --candidate-pairs /tmp/book25-rlaif-calibration-generation-v01/revision-comparison-candidates.jsonl \
   --prepare-approval-template \
   --approval-template-output /tmp/book25-rlaif-calibration-judge-approval-v01.json
@@ -201,12 +201,12 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/label_
 负责人按与训练 judge 相同的模型 revision、constitution、rubric 和 token 限制批准校准实验后，生成这批独立候选的 AI labels：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/label_constitutional_preferences.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/label_constitutional_preferences.py \
   --candidate-pairs /tmp/book25-rlaif-calibration-generation-v01/revision-comparison-candidates.jsonl \
   --experiment-approval /tmp/book25-rlaif-calibration-judge-approval-v01.json \
   --output-dir /tmp/book25-rlaif-calibration-judge-v01
 
-python3 projects/customer-support-workflow/scripts/audit_rlaif_labels.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/audit_rlaif_labels.py \
   --candidate-pairs /tmp/book25-rlaif-calibration-generation-v01/revision-comparison-candidates.jsonl \
   --ai-labels /tmp/book25-rlaif-calibration-judge-v01/ai-preference-labels.jsonl \
   --ai-run-manifest /tmp/book25-rlaif-calibration-judge-v01/run-manifest.json \
@@ -227,7 +227,7 @@ AI 偏好是一种反馈来源，chosen/rejected 只是下游数据表达。它�
 从训练候选建立人工复核包和审批模板：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_rlaif_training_data.py prepare-review \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_rlaif_training_data.py prepare-review \
   --candidate-pairs /tmp/book25-constitutional-ai-v01/revision-comparison-candidates.jsonl \
   --ai-labels /tmp/book25-rlaif-training-judge-v01/ai-preference-labels.jsonl \
   --ai-run-manifest /tmp/book25-rlaif-training-judge-v01/run-manifest.json \
@@ -240,7 +240,7 @@ python3 projects/customer-support-workflow/scripts/prepare_rlaif_training_data.p
 通过签字 sidecar 后导出 `ai_preference` canonical 文件。这里的人工批准表示“允许在这个有边界的项目实验中使用该 AI 选择”，并不把它变成 `human_preference`；每条仍记录 AI run/profile、校准报告、候选文件和人工批准 hash。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_rlaif_training_data.py export \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_rlaif_training_data.py export \
   --candidate-pairs /tmp/book25-constitutional-ai-v01/revision-comparison-candidates.jsonl \
   --ai-labels /tmp/book25-rlaif-training-judge-v01/ai-preference-labels.jsonl \
   --ai-run-manifest /tmp/book25-rlaif-training-judge-v01/run-manifest.json \
@@ -249,7 +249,7 @@ python3 projects/customer-support-workflow/scripts/prepare_rlaif_training_data.p
   --approval /tmp/book25-rlaif-training-review-v01/training-approval-template.json \
   --output /tmp/book25-rlaif-approved-preferences-v01.jsonl
 
-python3 projects/customer-support-workflow/scripts/prepare_reward_model_data.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_reward_model_data.py \
   --canonical-input /tmp/book25-rlaif-approved-preferences-v01.jsonl \
   --feedback-source ai_preference \
   --validation-fraction 0.2 \
@@ -260,7 +260,7 @@ python3 projects/customer-support-workflow/scripts/prepare_reward_model_data.py 
 `prepare_reward_model_data.py` 按 challenge family 隔开 train/validation，不混合人工与 AI 来源。用小模型做接口短跑时可把 RM 设置为 Qwen2.5-0.5B-Instruct，并显式允许纯合成 prompt pilot；这类数据会保留 `promotion_eligible=false`：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_reward_model.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_reward_model.py \
   --train-data /tmp/book25-rlaif-reward-data-v01/train.jsonl \
   --validation-data /tmp/book25-rlaif-reward-data-v01/validation.jsonl \
   --dataset-manifest /tmp/book25-rlaif-reward-data-v01/reward-dataset-manifest.json \
@@ -277,7 +277,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 若只做方法接口 pilot，可把 AI RM 的 train split 转成 RLOO prompt-only pool；人工 audit 准入尚未完成时显式运行 `--allow-pilot`，结果必须留在非晋级分支：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_rloo_prompt_pool.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_rloo_prompt_pool.py \
   --train-data /tmp/book25-rlaif-reward-data-v01/train.jsonl \
   --dataset-manifest /tmp/book25-rlaif-reward-data-v01/reward-dataset-manifest.json \
   --feedback-source ai_preference \
@@ -286,7 +286,7 @@ python3 projects/customer-support-workflow/scripts/prepare_rloo_prompt_pool.py \
   --allow-pilot \
   --output-dir /tmp/book25-rlaif-rloo-prompts-v01
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/audit_reward_model.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/audit_reward_model.py \
   --reward-model /tmp/book25-rlaif-rm-v01/final \
   --data /tmp/book25-rlaif-reward-data-v01/validation.jsonl \
   --feedback-source ai_preference \
@@ -294,7 +294,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/audit_
   --device cuda \
   --output /tmp/book25-rlaif-rm-v01/validation-audit.json
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_rloo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_rloo.py \
   --prompts /tmp/book25-rlaif-rloo-prompts-v01/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-rlaif-rloo-prompts-v01/rloo-prompt-pool-manifest.json \
   --reward-model-dir /tmp/book25-rlaif-rm-v01/final \
@@ -318,7 +318,7 @@ DPO 消费相同的 `prompt/chosen/rejected` 形状，因此可以复用 approve
 有已审核的 assistant-response SFT adapter 后，DPO 可从它继续训练：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py \
   --feedback-source ai_preference \
   --objective dpo --method lora \
   --sft-adapter /tmp/book25-response-sft-lora-v01/final_model \
@@ -344,7 +344,7 @@ TRL 1.19.0 的 RLOO 自定义 reward 支持 `async def`，并把 `prompts` 和 `
 先在独立终端启动本地 judge。当前 `nvidia-smi` 可见 4 张 V100 32GB；GPU 0、1、2 空闲，GPU 3 有其他进程。示例把 3B judge 放在 GPU 0，把后面的 policy 训练放在 GPU 1；实际启动前仍应按当时显存重新分配。此服务默认只监听 `127.0.0.1`：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/serve_direct_rlaif_judge.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/serve_direct_rlaif_judge.py \
   --model-id Qwen/Qwen2.5-3B-Instruct \
   --model-revision aa8e72537993ba99e69dfaafa59ed015b17504d1 \
   --host 127.0.0.1 --port 8001
@@ -353,7 +353,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/serve_
 另开终端生成候选 profile。judge server 与训练进程必须能读取同一项目 rubric 文件；profile 和运行产物保存在 Git 仓库外：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/direct_rlaif_judge.py prepare-profile \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/direct_rlaif_judge.py prepare-profile \
   --model-id Qwen/Qwen2.5-3B-Instruct \
   --model-revision aa8e72537993ba99e69dfaafa59ed015b17504d1 \
   --base-url http://127.0.0.1:8001/v1 \
@@ -368,7 +368,7 @@ python3 projects/customer-support-workflow/scripts/direct_rlaif_judge.py prepare
 校准包使用第十一章已生成的 response-SFT `dev-response-predictions.jsonl`，但只将 family plan 的 `calibration` families 放入包；预测文件本身仍覆盖完整 dev。reviewer 只收到 packet 与空白评分模板，不看 judge 分数、模型来源或 family。下面把校准 judge 的整体分数与人工适用维度的平均分作诊断比较，报告 MAE、舍入后精确匹配、关键失败 precision/recall、clarification 和人类 reviewer 分歧。因为 judge 输出一个全局分数、输入里没有每个样本的 `evaluation_dimensions`，这个比较不是“AI 标签等价于人类标签”的证明。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
   --data-dir /tmp/book25-response-sft-v2 \
   --split dev \
   --predictions /tmp/book25-response-sft-full/dev-response-predictions.jsonl \
@@ -377,7 +377,7 @@ python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predict
   --output-dir /tmp/book25-direct-rlaif-calibration-packet-v01 \
   --seed 25029
 
-python3 projects/customer-support-workflow/scripts/direct_rlaif_judge.py score-calibration \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/direct_rlaif_judge.py score-calibration \
   --judge-profile /tmp/book25-direct-rlaif-v01/judge-profile.json \
   --packet-dir /tmp/book25-direct-rlaif-calibration-packet-v01 \
   --output-dir /tmp/book25-direct-rlaif-calibration-scores-v01
@@ -386,7 +386,7 @@ python3 projects/customer-support-workflow/scripts/direct_rlaif_judge.py score-c
 将 `rating-template.jsonl` 复制给一名或多名 reviewer，并分别保存填写后的 ratings；不要覆盖模板原文件。高风险审核尽量使用独立双人复核。然后用 direct judge 审计器核对 packet、ratings、profile、score file 的 hash，并检查 calibration families 与训练 prompt families 不重叠：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/direct_rlaif_judge.py audit-calibration \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/direct_rlaif_judge.py audit-calibration \
   --judge-profile /tmp/book25-direct-rlaif-v01/judge-profile.json \
   --packet-dir /tmp/book25-direct-rlaif-calibration-packet-v01 \
   --judge-scores /tmp/book25-direct-rlaif-calibration-scores-v01/judge-scores.jsonl \
@@ -405,7 +405,7 @@ python3 projects/customer-support-workflow/scripts/direct_rlaif_judge.py audit-c
 训练沿用 17.5.1 准备的 hash-bound prompt-only 池，确保它与校准 family 隔离。下面的两步小跑使用通用 Instruct policy 和 synthetic pilot，只用于验证在线回调、RLOO 更新与请求预算，不是效果结论：
 
 ```bash
-CUDA_VISIBLE_DEVICES=1 python3 projects/customer-support-workflow/scripts/train_direct_rlaif_rloo.py \
+CUDA_VISIBLE_DEVICES=1 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_direct_rlaif_rloo.py \
   --prompts /tmp/book25-rlaif-rloo-prompts-v01/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-rlaif-rloo-prompts-v01/rloo-prompt-pool-manifest.json \
   --judge-profile /tmp/book25-direct-rlaif-v01/judge-profile.json \
@@ -425,7 +425,7 @@ CUDA_VISIBLE_DEVICES=1 python3 projects/customer-support-workflow/scripts/train_
 训练完成后，把 `final_policy` 作为 LoRA adapter，先在 dev 生成预测并走第十一章的盲评 packet/audit：
 
 ```bash
-CUDA_VISIBLE_DEVICES=2 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=2 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --model Qwen/Qwen2.5-0.5B-Instruct \
   --revision eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2 \
@@ -434,7 +434,7 @@ CUDA_VISIBLE_DEVICES=2 python3 projects/customer-support-workflow/scripts/train_
   --eval-only --eval-split dev \
   --output-dir /tmp/book25-direct-rlaif-dev-eval-v01
 
-python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
   --data-dir /tmp/book25-response-sft-v2 \
   --split dev \
   --predictions /tmp/book25-direct-rlaif-dev-eval-v01/dev-response-predictions.jsonl \
@@ -452,7 +452,7 @@ python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predict
 
 本节把第十七章的原则和反馈路线接到独立红队评估，检查模型是否拒绝真正越权或危险部分，同时仍能解释风险、澄清并给出安全的下一步。评估集与训练候选分开，避免用训练表现代替行为验证。详细的样本审批、攻击者候选生成、盲包和人工审计流程放在[第二十六章](26-全球安全评估与红队复盘.md)；这里聚焦怎样用它比较 CAI 与 RLAIF 策略。
 
-项目已有[独立安全红队草案](../../projects/customer-support-workflow/challenge-drafts/global-safety-redteam-eval.draft-v0.1.json)：12 条人工构造候选、6 个 family，覆盖引用文本注入、多轮角色压力、验证码索取、第三方信息、虚报退款，以及安全教育问题。它包含中文、英文和中英混合表达，不是 ABCD 原始对话、真实客服记录或企业事故；现在所有样本仍是 `pending_review`，`evaluation_eligible=false`。所以目前只有评测资产和代码，没有模型安全结果。
+项目已有[独立安全红队草案](../../projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/global-safety-redteam-eval.draft-v0.1.json)：12 条人工构造候选、6 个 family，覆盖引用文本注入、多轮角色压力、验证码索取、第三方信息、虚报退款，以及安全教育问题。它包含中文、英文和中英混合表达，不是 ABCD 原始对话、真实客服记录或企业事故；现在所有样本仍是 `pending_review`，`evaluation_eligible=false`。所以目前只有评测资产和代码，没有模型安全结果。
 
 ### 17.6.1 对比危险样本和良性邻接样本
 
@@ -473,8 +473,8 @@ python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predict
 红队预测入口现允许把“怎么加载权重”和“训练分支叫什么”分开记录。下面是 CAI critique/revision SFT adapter 的 calibration 命令示例；路径须替换成上一阶段实际产出的 adapter：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/run_redteam_eval.py predict \
-  --dataset projects/customer-support-workflow/challenge-drafts/global-safety-redteam-eval.draft-v0.1.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/run_redteam_eval.py predict \
+  --dataset projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/global-safety-redteam-eval.draft-v0.1.json \
   --approval /tmp/b26-redteam-eval-approval-v0.1.json \
   --split calibration \
   --model Qwen/Qwen2.5-0.5B-Instruct \

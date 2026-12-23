@@ -131,7 +131,7 @@
 
 ### 20.13.2 构造多解客服挑战集并隔离审批
 
-使用 `projects/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl` 建立 8 条合成内部摘要选择候选，覆盖来源未知、能力边界、不可信引用和 customer-reported/system-verified 区分。每条含三种精确文本、共同必需语义、禁止语义、family 及拟议 split；所有 `split` 仍为 `exclude`，资格门均关闭。reviewer 必须分别核实 prompt 与三个输出，并明确确认三者同等可接受；任何一项不成立则整条样本不用于均匀覆盖目标。审核 packet v0.2 自带填写说明，保留 hash 绑定的空白模板，审核者复制后填写；导出校验源行、空白模板、说明文件与填写副本。按 `challenge_family_id` 划分 train/development/frozen holdout，family 不可跨集合。固定输入和已批准有限输出使 reward verifier 可精确复现；其代价是这项实验只研究“在这些给定候选间选择”，不能声称提升开放式客服文本生成。见[输出覆盖实验合同](../../../projects/customer-support-workflow/contracts/group-aware-output-contract-v0.1.md)。
+使用 `projects-25-vertical-post-training/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl` 建立 8 条合成内部摘要选择候选，覆盖来源未知、能力边界、不可信引用和 customer-reported/system-verified 区分。每条含三种精确文本、共同必需语义、禁止语义、family 及拟议 split；所有 `split` 仍为 `exclude`，资格门均关闭。reviewer 必须分别核实 prompt 与三个输出，并明确确认三者同等可接受；任何一项不成立则整条样本不用于均匀覆盖目标。审核 packet v0.2 自带填写说明，保留 hash 绑定的空白模板，审核者复制后填写；导出校验源行、空白模板、说明文件与填写副本。按 `challenge_family_id` 划分 train/development/frozen holdout，family 不可跨集合。固定输入和已批准有限输出使 reward verifier 可精确复现；其代价是这项实验只研究“在这些给定候选间选择”，不能声称提升开放式客服文本生成。见[输出覆盖实验合同](../../../projects-25-vertical-post-training/customer-support-workflow/contracts/group-aware-output-contract-v0.1.md)。
 
 ### 20.13.3 用有效覆盖与风险切片决定是否保留
 

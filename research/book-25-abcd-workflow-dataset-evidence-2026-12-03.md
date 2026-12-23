@@ -84,7 +84,7 @@
 - **证据边界：** README 无独立数据许可说明、LICENSE 未列数据清单，只能证明我们在该 revision 看到了上述文本。不能据此作出“数据必然不受 MIT 覆盖”或“数据肯定可自由再发布”的法律判断。本项目采用保守工程安排：记录核验边界、个人本地使用、原始数据和派生含对话材料不提交/分发；更广泛复用须向发布方核实资产适用条款。
 - DVC 官方文档说明 `.dvc` 指针可在 Git 中记录 tracked artifact 的路径、哈希/大小；导入外部仓库时可记录来源 repo 和 `rev_lock`。这支持用轻量清单关联固定 commit 与文件字节，而不是将大型原始数据放进 Git。[DVC `.dvc` 文件](https://doc.dvc.org/user-guide/project-structure/dvc-files)
 - Harvard Kempner Institute 手册建议把 raw data 保持不可变，与 derived data 分开，记录数据来源、版本、许可和处理步骤，并以 checksum 核验数据完整性。[可复现研究手册：数据版本与管理](https://handbook.eng.kempnerinstitute.harvard.edu/s2_swe_for_research/reproducible_research.html)
-- **项目落地：** 主文件的 SHA-256 与字节数由本地数据审计报告保存；guidelines、KB、ontology 的固定文件哈希见已有 audit 报告。新增 `projects/customer-support-workflow/manifests/abcd-v1.1.json` 汇总主数据与辅助源资产、split 计数、test 已使用状态、文件许可边界和合成挑战数据的独立 lineage。它是本项目清单格式，不是 DVC pointer，也不自动校验本地文件；生成样本的 runtime manifest 和审计报告继续记录每次输入 hash。
+- **项目落地：** 主文件的 SHA-256 与字节数由本地数据审计报告保存；guidelines、KB、ontology 的固定文件哈希见已有 audit 报告。新增 `projects-25-vertical-post-training/customer-support-workflow/manifests/abcd-v1.1.json` 汇总主数据与辅助源资产、split 计数、test 已使用状态、文件许可边界和合成挑战数据的独立 lineage。它是本项目清单格式，不是 DVC pointer，也不自动校验本地文件；生成样本的 runtime manifest 和审计报告继续记录每次输入 hash。
 
 ## 2026-12-22 第二章正文修订复核
 

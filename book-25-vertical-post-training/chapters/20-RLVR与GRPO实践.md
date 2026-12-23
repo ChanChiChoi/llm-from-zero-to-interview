@@ -6,7 +6,7 @@
 
 ## 20.1 先挑一个 verifier 真能判定的客服任务
 
-RL with Verifiable Rewards（RLVR）要先有一份足够可信的判定合同。数学答案可由计算器或标准答案核对，代码可以运行测试；在当前客服项目里，动作菜单的状态边、重试和终止语义还没有通过业务审核，不能直接把菜单命中率叫作策略正确率。因此第一条训练支线沿用已经固定的 `raw_action_event`：当任务样本已知对应一个 action event 时，模型根据目标事件前的历史输出源数据记录的动作名。[ABCD 固定版数据说明](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)和[项目任务合同](../../projects/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)限定了这条任务的输入与标签。
+RL with Verifiable Rewards（RLVR）要先有一份足够可信的判定合同。数学答案可由计算器或标准答案核对，代码可以运行测试；在当前客服项目里，动作菜单的状态边、重试和终止语义还没有通过业务审核，不能直接把菜单命中率叫作策略正确率。因此第一条训练支线沿用已经固定的 `raw_action_event`：当任务样本已知对应一个 action event 时，模型根据目标事件前的历史输出源数据记录的动作名。[ABCD 固定版数据说明](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)和[项目任务合同](../../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)限定了这条任务的输入与标签。
 
 要把下列三个目标分开：
 
@@ -54,13 +54,13 @@ GRPO 的训练集不能把标准 SFT 的 `completion` 原样传入训练器。�
 在目标容器中安装固定版本依赖。PyTorch 需按该容器 CUDA 版本单独安装；此 requirements 文件不替用户选择 CUDA wheel：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-grpo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-grpo.txt
 ```
 
 先从 SFT 导出 prompt-only 数据：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_grpo_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_grpo_raw_action.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --ontology data/ontology.json \
   --output-dir /tmp/book25-training-signals/raw-action-event-grpo-v0
@@ -77,7 +77,7 @@ TRL v1.19.0 有一个容易让实验名实不符的默认值：`GRPOConfig.loss_
 先做 preflight。它核验依赖版本、GRPO prompt manifest、SFT checkpoint/report 关系、checkpoint hash、LoRA 训练配置、token 长度和组大小整除条件；会加载 tokenizer，但不加载模型权重或开始训练：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
@@ -101,7 +101,7 @@ python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
 再用同一个目录运行小规模更新：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
@@ -123,7 +123,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 训练结束后脚本保存独立 LoRA adapter、版本/哈希/run report、TRL 的随机采样 dev reward metrics，以及对同一 256 条 dev prompt 做 greedy decode 的 `dev-grpo-verifier-predictions.jsonl`。后者每行只有 `sample_id` 和原始 completion，可以再独立运行第十九章的离线 verifier：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-grpo-raw-action/dev-grpo-verifier-predictions.jsonl \
   --ontology data/ontology.json \
@@ -153,7 +153,7 @@ GRPO 的标准 token loss 会按每条 completion 的实际长度做平均；长
 先在 Dr. GRPO 专属目录做 preflight：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_grpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
@@ -177,7 +177,7 @@ python3 projects/customer-support-workflow/scripts/train_grpo_raw_action.py \
 训练完成后还可用第十九章的独立 verifier 审计 Dr. GRPO 输出：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dr-grpo-raw-action/dev-dr-grpo-verifier-predictions.jsonl \
   --ontology data/ontology.json \
@@ -206,7 +206,7 @@ python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
 训练侧必须安装 TRL 的 `vllm` 与 `kernels` extras：AsyncGRPO 通过 vLLM server 采样，训练进程也用 vLLM Python 客户端完成权重同步。服务是独立进程，但不是训练环境之外可以完全省略的依赖。当前锁定 `trl==1.20.0`、`vllm==0.35.0`、`aiohttp==3.13.3`；TRL v1.20.0 声明 vLLM server 兼容范围 `>=0.23.0,<0.36.0`，0.35.0 在该范围内。请在单独虚拟环境安装，避免影响原有 GRPO/Dr. GRPO 的 v1.19.0 环境。PyTorch 仍需按容器 CUDA 版本先单独安装：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-dapo-async.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-dapo-async.txt
 ```
 
 先核对训练侧 `python3 -m pip show vllm` 版本为 0.35.0；若 vLLM server 在另一台机器上，也在服务环境安装同一版本，并确保它能访问训练输出目录下的临时 adapter cache。TRL v1.20.0 支持的 vLLM 范围是 `>=0.23.0,<0.36.0`，v0.35.0 是本次研究日期 2026-12-10 时的候选锁定版本；安装前还要按目标 GPU、CUDA 和驱动选择/核对 wheel。AsyncGRPO 文档要求 vLLM server 与训练使用不同 GPU；同机时分别设置设备号，跨机时还需检查 NCCL 网络与共享目录。以下使用 BF16 举例；若设备不支持 BF16，server 改用 `--dtype float16`，训练命令传 `--precision fp16`。TRL 文档要求开发模式开放在线权重同步；LoRA 热更新还需启用 runtime LoRA 更新。
@@ -229,7 +229,7 @@ CUDA_VISIBLE_DEVICES=1 VLLM_SERVER_DEV_MODE=1 VLLM_V1_OUTPUT_PROC_CHUNK_SIZE=1 \
 先在目标环境完成数据、checkpoint、tokenizer、依赖与长度预检：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dapo_async_raw_action.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dapo_async_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
@@ -249,7 +249,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 脚本保存 adapter/checkpoint、trainer log history、`frac_zero_std_groups`、训练耗时、训练进程峰值显存和固定 greedy dev predictions。将 dev predictions 交给第十九章 verifier 独立复核，再对照同 ID 的 SFT、GRPO 和 Dr. GRPO 结果。注意本任务输出是短 JSON 分类；这条实验能验证四组件接线、reward、动态过滤、server 权重同步和评估闭环，不能单凭它判断 DAPO 对长 CoT 的收益。TRL AsyncGRPO 还采用异步 vLLM 实现和对应的重要性比率处理，因此不声称复现原论文使用的 verl 系统。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dapo-async-raw-action/dev-dapo-async-verifier-predictions.jsonl \
   --ontology data/ontology.json \
@@ -293,7 +293,7 @@ $$
 TRL 与 CUDA 依赖隔离在本分支的 requirements 文件中；环境要求 Python 3.11 或更新版本，PyTorch 至少 2.6，并需按目标容器的 CUDA 单独安装：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-gspo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-gspo.txt
 ```
 
 下面两个配置必须从同一 raw-action SFT checkpoint、同一 prompt-only 数据版本开始。以下命令要在同一个 Bash shell 中执行，以便复用 `COMMON_ARGS`。先分别做 preflight；检查两份报告的 train/dev sample ID hash、数据 manifest hash、SFT checkpoint hash、样本截断和 batch 组整除条件一致，只应在 `variant`、`importance_sampling_level`、GSPO 专属裁剪范围上看到预期差异：
@@ -310,11 +310,11 @@ COMMON_ARGS=(
   --max-steps 100 --save-steps 50 --seed 42
 )
 
-python3 projects/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
   "${COMMON_ARGS[@]}" --variant grpo --run-dir /tmp/book25-grpo-trl120-matched \
   --preflight-only
 
-python3 projects/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
   "${COMMON_ARGS[@]}" --variant gspo --run-dir /tmp/book25-gspo-raw-action \
   --preflight-only
 ```
@@ -322,10 +322,10 @@ python3 projects/customer-support-workflow/scripts/train_gspo_compare_raw_action
 确认预检身份和样本 hash 一致后，在单卡上先后运行两条分支。以下仍使用同一组参数，只移除 `--preflight-only`：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
   "${COMMON_ARGS[@]}" --variant grpo --run-dir /tmp/book25-grpo-trl120-matched
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_gspo_compare_raw_action.py \
   "${COMMON_ARGS[@]}" --variant gspo --run-dir /tmp/book25-gspo-raw-action
 ```
 
@@ -395,13 +395,13 @@ DCPO 论文像 DAPO 一样不在该目标里加入 reference KL。项目 runner 
 该 runner 复用本章已校验的数据、SFT lineage、严格 verifier 和 dev 解码 helper；DCPO 的 advantage、clip 和 OTM loss 在独立脚本内显式实现。依赖与普通 GRPO 环境分开安装；PyTorch 必须按目标机器的 CUDA 版本单独安装：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-dcpo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-dcpo.txt
 ```
 
 先做不加载模型权重、不训练的 preflight：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
@@ -417,7 +417,7 @@ python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
 检查 `preflight-report.json` 的数据/SFT/ontology hash、稳定 train/dev ID hash、token 截断、依赖版本、统计口径和配置。它会加载 tokenizer 与模型配置，但不会加载模型权重或调用 GPU。然后在目标容器选择一张卡运行相同配置，去掉 `--preflight-only`：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
@@ -435,7 +435,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 断点保存 `adapter/`、optimizer/scheduler/scaler、Python/NumPy/Torch RNG、prompt 顺序游标、SAS per-prompt 累计状态和训练日志。恢复时必须保留原 `--run-dir`、preflight 和全部训练参数，只把 `--resume-from-checkpoint` 指向同一目录下的 checkpoint，例如：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dcpo_raw_action.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dcpo_raw_action.py \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
   --sft-checkpoint /tmp/book25-sft-assistant-only/final_model \
@@ -452,7 +452,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 最终 `run-report.json` 与 `dev-dcpo-verifier-predictions.jsonl` 可对照同 train/dev hash 的 GRPO/GSPO 报告。为匹配总预算，可将 DCPO 设为 64 groups × 4 update epochs；TRL 同步 GRPO/GSPO 设置 4 次 rollout reuse 与 256 个 optimizer steps，使其也约有 64 组 rollout。比较时保持同一 SFT 起点、prompt ID、reward、LoRA、seed、采样参数和评估切分；DCPO OTM 的 loss 总量不同，学习率/梯度裁剪仍需作为方法配置记录，不能因数字相同就称完全等价对照。离线复核 dev 预测：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-dcpo-raw-action/dev-dcpo-verifier-predictions.jsonl \
   --ontology data/ontology.json \
@@ -493,18 +493,18 @@ DHPO 的重点在“先分别 clip，再混合”：
 
 ### 20.9.1 DHPO-A 固定平均混合
 
-固定权重 $w_{it}=0.5$，即每个 completion token 的更新同时接收 token ratio 与 sequence ratio 的等权贡献。项目从第九章 raw-action assistant-only SFT checkpoint 开始，使用相同的 prompt-only 数据与 verifier，在一张可见 CUDA GPU 上做 PyTorch + LoRA 小规模适配。新增的 `projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py` 不是作者的 Verl 分布式实现；它把固定混合和 entropy 混合实现为独立方法配置。DHPO 两个 ratio 分支分别使用论文给出的 (0.2, 0.28) clipping 区间，训练不添加 reference KL。
+固定权重 $w_{it}=0.5$，即每个 completion token 的更新同时接收 token ratio 与 sequence ratio 的等权贡献。项目从第九章 raw-action assistant-only SFT checkpoint 开始，使用相同的 prompt-only 数据与 verifier，在一张可见 CUDA GPU 上做 PyTorch + LoRA 小规模适配。新增的 `projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py` 不是作者的 Verl 分布式实现；它把固定混合和 entropy 混合实现为独立方法配置。DHPO 两个 ratio 分支分别使用论文给出的 (0.2, 0.28) clipping 区间，训练不添加 reference KL。
 
 脚本按每个分支的独立 run directory 绑定代码、依赖、数据、SFT、ontology hash、稳定 train/dev ID、rollout completion、reward/advantage、ratio/clip 诊断、greedy dev 和资源信息。PyTorch 需按目标容器 CUDA 单独安装，其他依赖使用新锁文件：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-dhpo-gapo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-dhpo-gapo.txt
 ```
 
 先以 DHPO-A 为基线，用固定数据和 SFT 产物做 preflight。它会核对文件并加载 tokenizer/config，但不加载模型权重或训练：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method dhpo_avg \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
@@ -528,7 +528,7 @@ DHPO-E 只把固定权重换成由当前策略 token entropy 导出的权重：�
 复用 20.9.1 的输入、预算、SFT 起点与命令参数，只将方法和目录换成 DHPO-E。完成同样的 preflight 后，再以相同参数移除 `--preflight-only` 运行训练：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method dhpo_entropy \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
@@ -600,9 +600,9 @@ DHPO、Group Adaptive Clipping GAPO、Distribution-Centric DCPO、稳健优势�
 先在用户目标容器安装与该共享 runner 配套的依赖，再执行 preflight。示例沿用已审核的 raw-action 数据和 SFT 起点；需按目标容器实存路径替换 ontology/checkpoint：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-dhpo-gapo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-dhpo-gapo.txt
 
-python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
   --method distribution_dcpo \
   --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
   --ontology data/ontology.json \
@@ -662,7 +662,7 @@ run_gapo_case() {
   if [[ "$phase" == "preflight" ]]; then
     phase_args+=(--preflight-only)
   fi
-  python3 projects/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
+  python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dhpo_gapo_raw_action.py \
     --method "$method" \
     --dataset-dir /tmp/book25-training-signals/raw-action-event-grpo-v0 \
     --ontology data/ontology.json \
@@ -677,7 +677,7 @@ run_gapo_case() {
     --seed 42 "${phase_args[@]}"
 }
 
-python3 -m pip install -r projects/customer-support-workflow/requirements-dhpo-gapo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-dhpo-gapo.txt
 
 run_gapo_case grpo_token 0.00 grpo-clean preflight
 run_gapo_case gapo_robust 0.00 robust-clean preflight
@@ -697,7 +697,7 @@ run_gapo_case gapo_robust 0.25 robust-flip025 train
 训练时 corrupted reward 只影响 advantage 和参数更新。每个分支末尾的 greedy dev 生成仍由原 verifier 对未扰动标签评分，另输出 `dev-{method}-verifier-predictions.jsonl`。可按既有 verifier 命令逐目录复核，例如：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-gapo-robust/robust-flip025/dev-gapo_robust-verifier-predictions.jsonl \
   --ontology data/ontology.json \
@@ -725,7 +725,7 @@ R_i=\begin{cases}
 
 比如本 prompt 有三种被批准的摘要格式 `A/B/C`，某组有效输出为 `[A,A,B,C]`，有效类别频率就是 `[0.5,0.25,0.25]`。两条 `A` 的频率奖励低于 `B/C`，训练更新会给较少见的有效形式更大相对优势。invalid 输出固定为 `-1`，因此多样性奖励不会把未知、不安全或不合规输出算作覆盖收益。之后这个 reward 向量仍进入标准 GRPO 组优势处理；如果整组只有一个有效类别，频率相同，优势归一化后没有更新信号。整组全无效时也是同样的平组问题，需要在日志中显式报告。
 
-项目现有 `raw_action_event` 每条记录只有一个固定事件标签，其他动作不等价；不能拿动作类别数量当作“可接受答案”的数量。自然语言 rubric 允许多种写法，也不等于它们自动构成有限、等权、可验证的集合。为隔离方法，本项目暂建[输出覆盖实验合同](../../projects/customer-support-workflow/contracts/group-aware-output-contract-v0.1.md)和 8 条[合成候选](../../projects/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl)：场景包括系统结果缺失、项目能力边界、不可信引用和来源区分；每题给出三条精确摘要文本。所有样本当前均为 `pending_review`、`split=exclude`，没有任何训练/开发/留出资格。reviewer 必须逐条确认所有文本语义等价且同等可接受。只要有一条更弱、漏关键信息或增加风险，均匀覆盖目标就不成立，需先修改或排除。
+项目现有 `raw_action_event` 每条记录只有一个固定事件标签，其他动作不等价；不能拿动作类别数量当作“可接受答案”的数量。自然语言 rubric 允许多种写法，也不等于它们自动构成有限、等权、可验证的集合。为隔离方法，本项目暂建[输出覆盖实验合同](../../projects-25-vertical-post-training/customer-support-workflow/contracts/group-aware-output-contract-v0.1.md)和 8 条[合成候选](../../projects-25-vertical-post-training/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl)：场景包括系统结果缺失、项目能力边界、不可信引用和来源区分；每题给出三条精确摘要文本。所有样本当前均为 `pending_review`、`split=exclude`，没有任何训练/开发/留出资格。reviewer 必须逐条确认所有文本语义等价且同等可接受。只要有一条更弱、漏关键信息或增加风险，均匀覆盖目标就不成立，需先修改或排除。
 
 这个实验只检验模型能否在**给定的已批准候选**之间选择和复述，并不训练自由生成的多样客服能力，也不代表实际客服产品需要随机轮换摘要。论文的实验使用 Qwen2.5 Instruct 的 LoRA，在合成随机列表（4–12 个选项）中选取一个项目；作者在 ACL 记录中说明代码将公开，但该记录没有链接公开的作者实现。因此本节提供的是项目内最小适配，不能写成作者代码复现。论文的多样性与 benchmark 结果也不外推为本项目效果。[论文方法与实验](https://aclanthology.org/2025.emnlp-main.1649.pdf)
 
@@ -734,8 +734,8 @@ R_i=\begin{cases}
 先在项目外生成审核包并阅读 `instructions.md`。审核者逐项检查 prompt 与三个选项，只有语义等价且质量同等的完整集合才可批准；不要为了凑类别批准较弱答案：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_group_aware_dataset.py packet \
-  --source projects/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_group_aware_dataset.py packet \
+  --source projects-25-vertical-post-training/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl \
   --output-dir /tmp/book25-group-aware-review-v0.2
 ```
 
@@ -749,8 +749,8 @@ cp /tmp/book25-group-aware-review-v0.2/review-template.jsonl \
 审核完成后，导出器逐例核对源行 hash、原始空白模板与说明文件 hash、全部候选 ID、等价性决定和 family split。只有三种文本全部获批为同等有效，样本才会导出；每个 approved family 必须只属于一个 split，且 train/dev/frozen holdout 都要有已批准样本：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_group_aware_dataset.py export \
-  --source projects/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_group_aware_dataset.py export \
+  --source projects-25-vertical-post-training/customer-support-workflow/gapo/group-aware-candidates.draft-v0.1.jsonl \
   --packet-manifest /tmp/book25-group-aware-review-v0.2/packet-manifest.json \
   --review-template /tmp/book25-group-aware-review-v0.2/review-template.completed.jsonl \
   --output-dir /tmp/book25-group-aware-approved-v0.2
@@ -765,7 +765,7 @@ run_group_aware_case() {
   if [[ "$phase" == "preflight" ]]; then
     phase_args+=(--preflight-only)
   fi
-  python3 projects/customer-support-workflow/scripts/train_group_aware_response.py \
+  python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_group_aware_response.py \
     --variant "$variant" \
     --dataset-dir /tmp/book25-group-aware-approved-v0.2 \
     --sft-checkpoint /path/to/approved-response-sft/final_model \
@@ -778,7 +778,7 @@ run_group_aware_case() {
     --eval-temperature 0.8 --seed 42 --precision auto "${phase_args[@]}"
 }
 
-python3 -m pip install -r projects/customer-support-workflow/requirements-grpo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-grpo.txt
 
 run_group_aware_case grpo_valid grpo-valid preflight
 run_group_aware_case gapo_frequency gapo-frequency preflight

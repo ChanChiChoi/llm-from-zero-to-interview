@@ -17,7 +17,7 @@
 - `TfidfVectorizer`: word analyzer defaults, `ngram_range=(1, 2)`, `min_df=2`, `max_features=200000`, `sublinear_tf=True`, `dtype=numpy.float32`。
 - `LinearSVC`: `C=1.0`, `class_weight=None`, `max_iter=5000`, `random_state=0`；其他参数取 scikit-learn 1.9.1 默认值。
 - 一行一个 raw agent/action 决策事件；特征为目标轮严格之前的历史。比较 text-only 与带历史 speaker marker 的视图。只使用 train fit、dev compare；不使用 test 调参或计算模型指标。
-- 可复核配置、指标和本地计时见 `projects/customer-support-workflow/reports/next-step-text-baseline.json`。局限：只覆盖原始 `retrieve_utterance` / `take_action` 两类，不包含 CDS 派生 `end_conversation`；没有重复切分、统计显著性、规则/检索对照、官方 tokenizer 对齐或业务验收门槛。
+- 可复核配置、指标和本地计时见 `projects-25-vertical-post-training/customer-support-workflow/reports/next-step-text-baseline.json`。局限：只覆盖原始 `retrieve_utterance` / `take_action` 两类，不包含 CDS 派生 `end_conversation`；没有重复切分、统计显著性、规则/检索对照、官方 tokenizer 对齐或业务验收门槛。
 - 所有指标是固定公开 split 和特定 pipeline 下的观察，不外推为企业生产效果。test 在更早的结构审计中已用于固定启发式诊断，不能称为盲测。
 
 ## 2026-12-04：条件式 action-name 参照
@@ -30,6 +30,6 @@
    - 本轮代码使用 `float32`、`max_features=200000`、`min_df=2`、`ngram_range=(1,2)`、`sublinear_tf=True`。这些是固定实验参数，不是推荐所有项目采用的通用最优值。
 2. [scikit-learn 1.9.1 `LinearSVC` API](https://scikit-learn.org/stable/modules/generated/sklearn.svm.LinearSVC.html)
    - 文档说明 `LinearSVC` 支持稀疏输入，多分类默认使用 one-vs-rest；其 `decision_function` 返回分类置信分数，分数与样本到分隔超平面的有符号距离成比例，不应表述成校准概率。
-   - 本轮使用显式 `C=1.0`、`class_weight=None`、`max_iter=5000`、`random_state=0`。具体 ABCD dev 指标和错分必须引用项目[实验报告](../projects/customer-support-workflow/reports/action-event-baseline.json)，不能从 API 文档推导。
+   - 本轮使用显式 `C=1.0`、`class_weight=None`、`max_iter=5000`、`random_state=0`。具体 ABCD dev 指标和错分必须引用项目[实验报告](../projects-25-vertical-post-training/customer-support-workflow/reports/action-event-baseline.json)，不能从 API 文档推导。
 
-本轮检索到的官方 API 文档不提供客服动作预测场景的性能证据；scikit-learn API 特性只支持实现描述。ABCD 上的指标以本地[实验报告](../projects/customer-support-workflow/reports/action-event-baseline.json)为准，客服建议目标与行为记录目标可能不一致的具体产品案例见[策略上下文证据记录](book-25-next-step-policy-context-evidence-2026-12-04.md)。
+本轮检索到的官方 API 文档不提供客服动作预测场景的性能证据；scikit-learn API 特性只支持实现描述。ABCD 上的指标以本地[实验报告](../projects-25-vertical-post-training/customer-support-workflow/reports/action-event-baseline.json)为准，客服建议目标与行为记录目标可能不一致的具体产品案例见[策略上下文证据记录](book-25-next-step-policy-context-evidence-2026-12-04.md)。

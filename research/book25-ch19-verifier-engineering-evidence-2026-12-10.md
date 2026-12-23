@@ -9,7 +9,7 @@
 
 项目固定 ABCD revision [`6b8700ce67c6b37b062dd7a60abc76d7ef832a97`](https://github.com/asappresearch/abcd/tree/6b8700ce67c6b37b062dd7a60abc76d7ef832a97) 导出 `raw_action_event` 时，在决策前缀后读取数据记录的 action 目标；ABCD README 与固定版转换代码支持其事件字段/历史顺序的解释。它只能支持“复现 source event”的正确性参照，不直接给出客服在某个现实业务状态下“应该采取什么动作”的政策真值。
 
-项目本地的 [任务/行为合同 v0.2](../projects/customer-support-workflow/contracts/task-behavior-contract-v0.2.md) 将目标模式分开；当前十条 action-state edge 候选全部 `pending_business_review`，`approved_menu_recommendation` 执行门关闭。基于这一项目事实，将固定 source-event 轨道作为第一条可编码 verifier 练习，是本册组织选择，不是 ABCD 作者对该轨道的业务背书。challenge-policy 的 synthetic assumptions 仍必须保留政策版本和审核门。
+项目本地的 [任务/行为合同 v0.2](../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.2.md) 将目标模式分开；当前十条 action-state edge 候选全部 `pending_business_review`，`approved_menu_recommendation` 执行门关闭。基于这一项目事实，将固定 source-event 轨道作为第一条可编码 verifier 练习，是本册组织选择，不是 ABCD 作者对该轨道的业务背书。challenge-policy 的 synthetic assumptions 仍必须保留政策版本和审核门。
 
 ## 相关技术证据
 

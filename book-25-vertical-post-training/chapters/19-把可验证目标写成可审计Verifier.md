@@ -4,7 +4,7 @@
 
 我们已经有 ABCD 的多轮客服数据，也有动作名称和相应的客服指引。乍看之下，很容易把指引里的动作当成“正确答案”，给模型输出写一个动作白名单，再把通过白名单当作奖励。但这一步会把三个不同的问题混为一谈：数据里记录了什么事件、固定版指引写了什么步骤、在一个真实业务状态下客服应该建议什么动作。
 
-目前项目中的十条动作状态边仍待业务审核，不能据此实现“菜单建议正确性” verifier。为先把可验证奖励的工程链跑起来，我们选 ABCD 固定版本中的 `raw_action_event`：目标记录已经被数据转换器确定为 action event，模型只需复现源记录里的动作名。它是可自动核对的来源观察，却不等于业务上正确、符合政策或能解决客户问题。固定版数据和转换代码说明了源字段及历史截断方式；项目也把它单独定义为记录复现任务。[ABCD 固定版数据说明](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)、[项目中的任务合同](../../projects/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)
+目前项目中的十条动作状态边仍待业务审核，不能据此实现“菜单建议正确性” verifier。为先把可验证奖励的工程链跑起来，我们选 ABCD 固定版本中的 `raw_action_event`：目标记录已经被数据转换器确定为 action event，模型只需复现源记录里的动作名。它是可自动核对的来源观察，却不等于业务上正确、符合政策或能解决客户问题。固定版数据和转换代码说明了源字段及历史截断方式；项目也把它单独定义为记录复现任务。[ABCD 固定版数据说明](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/README.md)、[项目中的任务合同](../../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.3.md)
 
 Verifier 的职责很窄：把一条完成结果和它有权使用的合同、参考记录进行比较，然后给出可追溯判定。它不是另一个模型，也不能替未审核的标签创造可信度。后续如果人工审批了某条合成政策轨或菜单合同，我们应为那条轨道另建 verifier 与 reward 版本，不把它塞进当前 `raw_action_event` 分数。
 
@@ -19,7 +19,7 @@ Verifier 的职责很窄：把一条完成结果和它有权使用的合同、�
 - 身份核验、动作顺序、金额、重试或结束条件是否满足；
 - 客服或消费者是否因此得到更好的结果。
 
-其中 `gold_next_step=take_action` 只用于构建离线任务样本，不属于模型当轮可见输入。ABCD 的动作事件和固定版指引各有用途，不能把一个轨道上的匹配率挪作另一个轨道的政策指标。[原始 action event 参考合同](../../projects/customer-support-workflow/challenge-drafts/raw-action-event-reference-contract.md)
+其中 `gold_next_step=take_action` 只用于构建离线任务样本，不属于模型当轮可见输入。ABCD 的动作事件和固定版指引各有用途，不能把一个轨道上的匹配率挪作另一个轨道的政策指标。[原始 action event 参考合同](../../projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/raw-action-event-reference-contract.md)
 
 当前更广义的政策挑战也有清楚的准入边界：合成来源、假设版本、逐例审批和 train/dev/heldout 资格必须分别保存；十条菜单状态边全部 pending，`approved_menu_recommendation` 尚未开放。因此本章先做来源目标上可机器判定的窄实验。它帮助我们把 verifier 接到后续 RLVR 流程，并不代表复杂业务标签已解决。
 
@@ -50,7 +50,7 @@ Verifier 的职责很窄：把一条完成结果和它有权使用的合同、�
 
 严格 JSON 也有边缘情况。Python 3.12 的标准 `json` 模块默认遇到重复键时会保留最后一个值；其 `object_pairs_hook` 可以在构造字典前观察键值对。本项目 verifier 利用这个钩子拒绝重复键，并拒绝额外字段与非标准数值常量。这样 `{"action_name":"send-link","action_name":"verify-identity"}` 不会因为解析器选了最后一个值而误获奖励。[Python 3.12 JSON 解码文档](https://docs.python.org/3.12/library/json.html)
 
-项目实现位于 [`verify_raw_action_event.py`](../../projects/customer-support-workflow/scripts/verify_raw_action_event.py)。同一个 `verify_completion()` 同时服务离线审计和 GRPO callback，保证“评估时怎样判”和“训练时怎样给奖励”共用一条规则。callback 拒绝缺失/异常的 gold target；数据问题应该在构建训练集时修，不该在 reward 里悄悄跳过。
+项目实现位于 [`verify_raw_action_event.py`](../../projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py)。同一个 `verify_completion()` 同时服务离线审计和 GRPO callback，保证“评估时怎样判”和“训练时怎样给奖励”共用一条规则。callback 拒绝缺失/异常的 gold target；数据问题应该在构建训练集时修，不该在 reward 里悄悄跳过。
 
 ## 19.3 结果奖励不要被格式分冲淡
 
@@ -76,7 +76,7 @@ TRL v1.19.0 的 `GRPOTrainer` 允许传入自定义 reward callable；它可以�
 raw-action SFT runner 在 dev 解码时会同时生成 `verifier-predictions.jsonl`，它只含 `sample_id` 和原始 completion；第二十章 GRPO runner 也按相同格式输出 greedy dev predictions。模型生成完成后，可以先用稳定 dev 子集快速审计；子集模式必须显式传 `--allow-subset`，报告会保留覆盖率。切换到全 dev 时，去掉该参数并要求每个 dev `sample_id` 都有唯一预测：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/verify_raw_action_event.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/verify_raw_action_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --predictions /tmp/book25-sft-assistant-only/verifier-predictions.jsonl \
   --ontology data/ontology.json \

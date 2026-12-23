@@ -14,10 +14,10 @@
 
 ## 本仓库的项目边界
 
-- [项目合同](../projects/customer-support-workflow/project-charter-v0.1.md)规定模型只面向人工客服，不直接回复消费者，也不连接支付、退款、账户或订单修改工具。
-- [任务与行为合同](../projects/customer-support-workflow/contracts/task-behavior-contract-v0.2.md)明确多个 target mode 不可混并，且动作菜单建议尚未打开；[角色卡](../projects/customer-support-workflow/contracts/role-card-v0.1.md)要求区分客户陈述与已核验系统事实，不把未知规则补成政策。
-- 现有 [response prompt builder](../projects/customer-support-workflow/scripts/prepare_sft_behavioral_response.py) 只使用 `customer`/`agent` 可见上下文，并要求模型回答客服同事的问题。服务复用该函数，目标模式只接受 `assistant_behavioral_response`。
-- [第27章 selection record](../projects/customer-support-workflow/contracts/checkpoint-selection-record.template.json) 及审计器能够验证 frozen 人工选择。服务只使用该记录所选候选；LoRA 适配器或合并 checkpoint 的哈希必须与选择记录绑定。
+- [项目合同](../projects-25-vertical-post-training/customer-support-workflow/project-charter-v0.1.md)规定模型只面向人工客服，不直接回复消费者，也不连接支付、退款、账户或订单修改工具。
+- [任务与行为合同](../projects-25-vertical-post-training/customer-support-workflow/contracts/task-behavior-contract-v0.2.md)明确多个 target mode 不可混并，且动作菜单建议尚未打开；[角色卡](../projects-25-vertical-post-training/customer-support-workflow/contracts/role-card-v0.1.md)要求区分客户陈述与已核验系统事实，不把未知规则补成政策。
+- 现有 [response prompt builder](../projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_sft_behavioral_response.py) 只使用 `customer`/`agent` 可见上下文，并要求模型回答客服同事的问题。服务复用该函数，目标模式只接受 `assistant_behavioral_response`。
+- [第27章 selection record](../projects-25-vertical-post-training/customer-support-workflow/contracts/checkpoint-selection-record.template.json) 及审计器能够验证 frozen 人工选择。服务只使用该记录所选候选；LoRA 适配器或合并 checkpoint 的哈希必须与选择记录绑定。
 - 安全与行为政策当前仍是学习项目草案，红队输入也未获批。服务固定把每个生成结果标为候选草稿并要求人工审核；没有声称模型/服务自动完成风险分类、安全拦截或业务动作授权。
 
 ## 证据边界与待验证项

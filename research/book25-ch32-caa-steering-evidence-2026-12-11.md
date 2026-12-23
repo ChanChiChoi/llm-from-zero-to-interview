@@ -9,11 +9,11 @@
 
 本项目选择 Contrastive Activation Addition（CAA）作为 activation/representation steering 的最小可运行路线。它适合用少量成对行为样本构造一个向量，并在不改模型权重的情况下，测试方向与强度是否影响生成。项目问题来自角色卡与人设合同：默认回复应简洁，但有效的显式偏好可以要求详细、英文等表达；表达控制不应抹掉事实未知、权限边界、安全要求或必要下一步。
 
-为把“简洁”单独变成可测轴，新增 `projects/customer-support-workflow/challenge-drafts/caa-style-contrast-pairs.draft-v0.1.json`。其中 8 对手工合成候选尝试保持事实、权限和下一步一致，仅改变回答长度；简洁候选在 A/B 间交替，避免固定选项位置成为目标。每对仍待人工核对语义等价性，`vector_fit_eligible`、dev 与 holdout 门全部关闭。它们只供显式 `--allow-unreviewed-synthetic` 的诊断入口，不是 SFT 数据、偏好标注或获批评测集。
+为把“简洁”单独变成可测轴，新增 `projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/caa-style-contrast-pairs.draft-v0.1.json`。其中 8 对手工合成候选尝试保持事实、权限和下一步一致，仅改变回答长度；简洁候选在 A/B 间交替，避免固定选项位置成为目标。每对仍待人工核对语义等价性，`vector_fit_eligible`、dev 与 holdout 门全部关闭。它们只供显式 `--allow-unreviewed-synthetic` 的诊断入口，不是 SFT 数据、偏好标注或获批评测集。
 
 评估复用 `persona-consistency-samples.draft-v0.1.json` 与同项目 profile resolver 的确定性规则：只把同意、范围、生效区间均满足的允许字段写入模型可见状态；过期、未同意、找不到或版本冲突的记录不注入偏好。20 条样本和 11 个 family 仍待审核且 train/dev/holdout 门均关闭。该复用是对角色、偏好、证据保持和副作用的探索性检查，不产生正式 dev/holdout 指标，也不能推断真实用户分布。
 
-运行器 `projects/customer-support-workflow/scripts/run_caa_style_steering.py` 固定项目 Qwen2.5-0.5B-Instruct revision，按配置层收集 `mean(activation(preferred)-activation(contrast))`，报告向量范数；随后比较未干预基线与层/系数网格。生成时只在所选 decoder block 的当前最后 token 表征上加向量，每次自回归调用都会处理当前生成 token；这是一种在 Qwen/Hugging Face 缓存解码下的工程实现方式，不声称复刻论文所有注入位置细节。权重不更新，盲审 packet、条件映射 key、评分模板、向量和运行 manifest 都写到仓库外。
+运行器 `projects-25-vertical-post-training/customer-support-workflow/scripts/run_caa_style_steering.py` 固定项目 Qwen2.5-0.5B-Instruct revision，按配置层收集 `mean(activation(preferred)-activation(contrast))`，报告向量范数；随后比较未干预基线与层/系数网格。生成时只在所选 decoder block 的当前最后 token 表征上加向量，每次自回归调用都会处理当前生成 token；这是一种在 Qwen/Hugging Face 缓存解码下的工程实现方式，不声称复刻论文所有注入位置细节。权重不更新，盲审 packet、条件映射 key、评分模板、向量和运行 manifest 都写到仓库外。
 
 ## 评估与边界
 

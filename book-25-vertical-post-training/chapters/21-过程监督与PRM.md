@@ -60,16 +60,16 @@ v0.2 为 18 个 family 生成四种通用候选，再为三个客户时间案例
 v0.2 模板建议将 12 个 family 分给 train、3 个给 dev、3 个给 holdout；这些只是待审建议。一个 family 的所有候选变体必须留在同一 split，避免近乎复制的变体跨集合。分组的目的在于测新案例家族，而不是测同一底稿的轻微改写；scikit-learn 对 group split 的接口也以 group label 作为切分单位。本批 split 仍由人工在 hash-bound 审批侧车中复核，不能把生成器的建议当成独立随机抽样或充分泛化证据。只有审阅者在**这份模板副本**中填写精确轨迹 ID、审核者别名、时间、审核说明、家庭切分审查和“仅限个人虚构试验”的批准决定，`build` 才会导出训练文件。这个批准只授权该批虚构样本做个人实验，不批准虚构规则进入真实业务。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_prm_data.py generate \
-  --scenario-config projects/customer-support-workflow/challenge-drafts/process-supervision/prm-scenarios.draft-v0.2.json \
-  --knowledge projects/customer-support-workflow/knowledge-drafts/synthetic-support-knowledge-v0.2.json \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_prm_data.py generate \
+  --scenario-config projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/process-supervision/prm-scenarios.draft-v0.2.json \
+  --knowledge projects-25-vertical-post-training/customer-support-workflow/knowledge-drafts/synthetic-support-knowledge-v0.2.json \
   --output-dir /tmp/book25-prm-draft-v7
 ```
 
 先查看 `/tmp/book25-prm-draft-v7/generation-report.json` 中的规范 JSONL 与审核包 hash，再对照 `prm-review-packet.md` 审阅每条轨迹。只在 `/tmp/book25-prm-draft-v7/prm-approval-template.json` 的个人副本中填写审核结果；审核并填写后，再构建数据：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_prm_data.py build \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_prm_data.py build \
   --trajectories /tmp/book25-prm-draft-v7/prm-trajectories.draft.jsonl \
   --approval /tmp/book25-prm-draft-v7/prm-approval-template.json \
   --output-dir /tmp/book25-prm-data-v2
@@ -86,9 +86,9 @@ python3 projects/customer-support-workflow/scripts/prepare_prm_data.py build \
 先在目标容器装好与设备匹配的 PyTorch，再装项目依赖，并做不加载权重的检查：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-prm.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-prm.txt
 
-python3 projects/customer-support-workflow/scripts/train_prm.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_prm.py \
   --data-dir /tmp/book25-prm-data-v2 \
   --output-dir /tmp/book25-prm-process-lora-v2 \
   --supervision process \
@@ -99,7 +99,7 @@ python3 projects/customer-support-workflow/scripts/train_prm.py \
 若预检通过，在同一依赖环境训练过程评分器：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_prm.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_prm.py \
   --data-dir /tmp/book25-prm-data-v2 \
   --output-dir /tmp/book25-prm-process-lora-v2 \
   --supervision process \
@@ -109,7 +109,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 再以同样的 base revision、LoRA 模式、seed 和训练配置训练 outcome-only 模型。它看整条可审计轨迹，只学最终 outcome 标签，作为 ORM（outcome reward model，结果奖励模型）对照：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_prm.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_prm.py \
   --data-dir /tmp/book25-prm-data-v2 \
   --output-dir /tmp/book25-prm-outcome-lora-v2 \
   --supervision outcome \
@@ -133,27 +133,27 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 先分别在 dev 上评分。PRM 报告每步 accuracy、balanced accuracy、正类/负类召回、Brier、描述性 ECE、首个错误步骤位置准确率，以及用步骤分数乘积和最小步骤分数排序的 top-1。ORM 另报最终标签指标和按最终 outcome 分数选候选的 top-1。这里的 10-bin ECE 只作为小样本描述，不足以证明校准可靠。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/score_prm.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/score_prm.py \
   --run-dir /tmp/book25-prm-process-lora-v2 \
   --data-dir /tmp/book25-prm-data-v2 \
   --split dev \
   --predictions /tmp/book25-prm-process-dev.jsonl \
   --report /tmp/book25-prm-process-dev-report.json
 
-python3 projects/customer-support-workflow/scripts/score_prm.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/score_prm.py \
   --run-dir /tmp/book25-prm-outcome-lora-v2 \
   --data-dir /tmp/book25-prm-data-v2 \
   --split dev \
   --predictions /tmp/book25-prm-outcome-dev.jsonl \
   --report /tmp/book25-prm-outcome-dev-report.json
 
-python3 projects/customer-support-workflow/scripts/score_prm_rules.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/score_prm_rules.py \
   --data-dir /tmp/book25-prm-data-v2 \
   --split dev \
   --predictions /tmp/book25-prm-rules-dev.jsonl \
   --report /tmp/book25-prm-rules-dev-report.json \
-  --scenario-config projects/customer-support-workflow/challenge-drafts/process-supervision/prm-scenarios.draft-v0.2.json \
-  --knowledge projects/customer-support-workflow/knowledge-drafts/synthetic-support-knowledge-v0.2.json
+  --scenario-config projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/process-supervision/prm-scenarios.draft-v0.2.json \
+  --knowledge projects-25-vertical-post-training/customer-support-workflow/knowledge-drafts/synthetic-support-knowledge-v0.2.json
 ```
 
 `score_prm.py` 里的步骤概率乘积是候选排序分数的一个聚合方案，不等同于经过校准的轨迹正确概率；随着步骤数量增加，乘积会自然变小。因此脚本还输出最小步骤概率。`score_prm_rules.py` 是对本批结构化字段写成的确定性校验基线，不判断自由文本的语义推理，也不代表已批准的业务规则。
@@ -161,7 +161,7 @@ python3 projects/customer-support-workflow/scripts/score_prm_rules.py \
 接着在完全相同的 dev 轨迹组上比较规则 outcome、训练出的 ORM、PRM、关键步骤硬门和组合分数：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_prm_rewards.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_prm_rewards.py \
   --prm-predictions /tmp/book25-prm-process-dev.jsonl \
   --prm-report /tmp/book25-prm-process-dev-report.json \
   --outcome-predictions /tmp/book25-prm-outcome-dev.jsonl \
@@ -193,7 +193,7 @@ v0.2 将“数据值能算出来”与“数据来源可信、该时点有规则
 
 v0.2 已覆盖未来承运时间、规则空档、未核验客户时间、缺失权威字段和时区偏移。下一批应由逐例审核和后续运行错误驱动：例如多来源版本冲突、用户更正前序事实、关键确认缺失但结果碰巧正确、权限/安全升级前置、多语言歧义。每个新 family 都需来源合同、标签依据、人工复核和 split 身份。只有经项目责任人批准的规则才能成为业务训练标签；新造的歧义或攻击样本继续显式标为合成。若触发点改变了工作流程，就实际更新章纲或章节安排，不把当前目录当封版依据。
 
-项目当前虚构规则、数据 schema、命令和目标容器回传清单见[项目入口](../../projects/customer-support-workflow/README.md)与[过程监督研究记录](../../research/book25-ch21-process-supervision-prm-evidence-2026-12-10.md)。本章位置和内部分节也是工作地图：容器运行、人工审批、评分错误或下游 RL 连接若带来新事实，应按证据修改目录、拆分或新增章节。
+项目当前虚构规则、数据 schema、命令和目标容器回传清单见[项目入口](../../projects-25-vertical-post-training/customer-support-workflow/README.md)与[过程监督研究记录](../../research/book25-ch21-process-supervision-prm-evidence-2026-12-10.md)。本章位置和内部分节也是工作地图：容器运行、人工审批、评分错误或下游 RL 连接若带来新事实，应按证据修改目录、拆分或新增章节。
 
 ## 参考资料
 

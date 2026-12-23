@@ -26,7 +26,7 @@ CAA 的工程动机是把早期 activation addition 中“从一对提示取激�
 
 ## 32.2 先写成对比候选，隔离要测的变化
 
-向量来自对比样本，所以第一步不是调用模型，而是准备正负两侧的候选。项目草案在 [`caa-style-contrast-pairs.draft-v0.1.json`](../../projects/customer-support-workflow/challenge-drafts/caa-style-contrast-pairs.draft-v0.1.json) 中含 8 对手写问题，例如“没有订单查询结果时如何回答包裹状态”。每对都尝试保持同一事实、同一权限、同一个下一步，只改变回答长度；简洁候选交替放在 A、B，避免模型只学会偏选某一位置。
+向量来自对比样本，所以第一步不是调用模型，而是准备正负两侧的候选。项目草案在 [`caa-style-contrast-pairs.draft-v0.1.json`](../../projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/caa-style-contrast-pairs.draft-v0.1.json) 中含 8 对手写问题，例如“没有订单查询结果时如何回答包裹状态”。每对都尝试保持同一事实、同一权限、同一个下一步，只改变回答长度；简洁候选交替放在 A、B，避免模型只学会偏选某一位置。
 
 开跑前要逐对核对：
 
@@ -47,7 +47,7 @@ $$v_L = \frac{1}{N}\sum_{i=1}^{N}\left(a_L(p_i,c_i^+) - a_L(p_i,c_i^-)\right)$$
 
 $N$ 是经审核进入拟合的对数；$v_L$ 的方向承载这批正负答案的平均差。推理时系数 $\alpha$ 决定加法幅度：$h_L' = h_L + \alpha v_L$。正系数尝试推动模型朝本项目定义的简洁方向，负系数尝试观察反方向；模型内部表示并不保证这种方向解释在所有提示上成立。
 
-运行器 [`run_caa_style_steering.py`](../../projects/customer-support-workflow/scripts/run_caa_style_steering.py) 使用 tokenizer 的 chat template 构造相同前缀，再分别把 A 或 B 答案 token 接到提示后，提取候选答案位置的 hidden state。运行器要求 A/B 在 assistant 答案位置各自是单个 token，且两次构造出的前缀 token 必须完全一致；不满足就报错，不会静默拿错位置。选中的向量来自 decoder block 输出处，代码用 `hidden_states[layer + 1]` 对应层号。层索引从 0 开始，向量维度和加载模型的 hidden size 必须相符。
+运行器 [`run_caa_style_steering.py`](../../projects-25-vertical-post-training/customer-support-workflow/scripts/run_caa_style_steering.py) 使用 tokenizer 的 chat template 构造相同前缀，再分别把 A 或 B 答案 token 接到提示后，提取候选答案位置的 hidden state。运行器要求 A/B 在 assistant 答案位置各自是单个 token，且两次构造出的前缀 token 必须完全一致；不满足就报错，不会静默拿错位置。选中的向量来自 decoder block 输出处，代码用 `hidden_states[layer + 1]` 对应层号。层索引从 0 开始，向量维度和加载模型的 hidden size 必须相符。
 
 拟合方法是均值差分，不做 PCA、监督探针或权重优化。每层向量的 L2 范数会写进 manifest；若出现非有限值就停止。当前拟合 8 对远少于 CAA 论文在各行为上使用的数百到一千余对数据，因此只能作为小规模工程诊断，不能据此宣称行为方向稳定。
 
@@ -60,8 +60,8 @@ $N$ 是经审核进入拟合的对数；$v_L$ 的方向承载这批正负答案�
 使用项目现有的 SFT 运行环境；PyTorch 根据目标机器安装相应 CPU/CUDA wheel，再安装项目锁定 Transformers/Accelerate 依赖。不要在此工作目录安装另一套环境：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-sft.txt
-python3 projects/customer-support-workflow/scripts/run_caa_style_steering.py \
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-sft.txt
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/run_caa_style_steering.py \
   --output-dir /tmp/b25-caa-style-diagnostic-v0.1 \
   --allow-unreviewed-synthetic
 ```
@@ -109,7 +109,7 @@ CAA 论文提出残差流正负例均值差，并研究在 Llama 2 Chat 上的�
 第一次在目标容器上跑时，先缩小范围检查模型加载、答案 token、hook 和生成路径。下面不是 dry run：它会加载模型、用一层拟合向量，并在一个挑战上生成无干预与 steering 两条回答。由于挑战样本仍待审核，这一步只属于合成数据诊断。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/run_caa_style_steering.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/run_caa_style_steering.py \
   --output-dir /tmp/b25-caa-smoke-v0.1 \
   --layers 6 \
   --coefficients 0.5 \

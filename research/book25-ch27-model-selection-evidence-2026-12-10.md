@@ -11,8 +11,8 @@
 
 ## 本仓库的可核实接口边界
 
-- `projects/customer-support-workflow/scripts/compare_sft_runs.py` 只在 `target_mode`、`task_boundary`、基座与 revision、数据清单 hash、eval 文件/lineage hash、样本数、loss scope、序列长度与 generation 上限一致时对照训练报告。输出有 exact action accuracy、macro-F1、valid JSON、可训练参数、峰值显存、耗时和 adapter/checkpoint 大小；它不提供跨 DAPT、偏好优化、红队、人设等任务的统一成绩。
-- `projects/customer-support-workflow/scripts/run_redteam_eval.py` 为多个模型在同一个已批准 split 上推理、生成混合盲审包、校验人工评分并按 run/language/family 汇总；它可以形成 Base/SFT/DPO 红队内的直接比较，但只回答该红队合同下的问题。
+- `projects-25-vertical-post-training/customer-support-workflow/scripts/compare_sft_runs.py` 只在 `target_mode`、`task_boundary`、基座与 revision、数据清单 hash、eval 文件/lineage hash、样本数、loss scope、序列长度与 generation 上限一致时对照训练报告。输出有 exact action accuracy、macro-F1、valid JSON、可训练参数、峰值显存、耗时和 adapter/checkpoint 大小；它不提供跨 DAPT、偏好优化、红队、人设等任务的统一成绩。
+- `projects-25-vertical-post-training/customer-support-workflow/scripts/run_redteam_eval.py` 为多个模型在同一个已批准 split 上推理、生成混合盲审包、校验人工评分并按 run/language/family 汇总；它可以形成 Base/SFT/DPO 红队内的直接比较，但只回答该红队合同下的问题。
 - 现有脚本并不输出可互换的统一 metric schema。若样本/任务/裁判不同，数值不能拼成一个排行榜。第27章新增的 selection record 因而只校验血缘、匹配合同、必要 gate、holdout 时序和决策证据；它不会自动排序或替代人工审阅。
 
 ## 证据边界与待验证项

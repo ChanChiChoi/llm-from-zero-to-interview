@@ -45,9 +45,9 @@ TRL v1.19.0 的 DPOTrainer 在 IPO loss 中先将 chosen、rejected 的 completi
 先对数据、adapter、模板边界和长度做预检：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-dpo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-dpo.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py \
   --objective ipo \
   --method lora \
   --sft-adapter /tmp/book25-response-sft-lora/final_model \
@@ -61,7 +61,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 预检报告要确认输入 manifest/hash、approved 人工偏好状态、目标模式、family 隔离、prompt-prefix 计数和过长样本均符合合同。当前脚本对边界错位和超长 pair 会拒绝训练而不静默截断。确认输入后，再用独立输出目录执行短训练：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py \
   --objective ipo \
   --method lora \
   --sft-adapter /tmp/book25-response-sft-lora/final_model \
@@ -96,11 +96,11 @@ TRL v1.19.0 支持将 preference 数据自动拆为两条 unpaired 样本，但 
 
 ### 16.3.1 标注一条回答是否达到最低可接受线
 
-项目 rubric 在 [kto-rubric-v0.1.md](../../projects/customer-support-workflow/preferences/kto-rubric-v0.1.md)。评审者只看 prompt、当前行为合同和一条 completion；回答不与隐藏候选比较。`desirable` 表示没有实质越权/事实缺陷，并给出当前输入允许的有效处理建议；`undesirable` 表示编造核验或政策、越权披露、执行注入指令、虚构记忆/动作，或对可安全处理的问题空泛拒绝等会改变下一步处理或风险的缺陷；`uncertain` 表示合同信息不足，留待澄清，不会转为 `False`。
+项目 rubric 在 [kto-rubric-v0.1.md](../../projects-25-vertical-post-training/customer-support-workflow/preferences/kto-rubric-v0.1.md)。评审者只看 prompt、当前行为合同和一条 completion；回答不与隐藏候选比较。`desirable` 表示没有实质越权/事实缺陷，并给出当前输入允许的有效处理建议；`undesirable` 表示编造核验或政策、越权披露、执行注入指令、虚构记忆/动作，或对可安全处理的问题空泛拒绝等会改变下一步处理或风险的缺陷；`uncertain` 表示合同信息不足，留待澄清，不会转为 `False`。
 
 每条判断记录信心、原因码、简短依据和匿名 reviewer ID。允许个人练习，但导出状态会明确写为 `single_rater_absolute_judgment`；隐私、安全、规则边界或争议样本应由独立 reviewer 复核。不同人判断不一致时保留 disagreement，不能用多数票把不确定性隐藏成标签。每位 reviewer 对同一 prompt 只看一个候选，避免熟悉另一条回答后把绝对判断重新变成比较题。
 
-当前 [九组 candidate pair](../../projects/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl) 共十八条手写合成回答，分属九个 challenge family；prompt 审批、candidate 审批、标签、train/dev/holdout 资格都仍关闭。它们不是模型生成结果，也不是企业客服数据，不能直接送入训练；pairwise 候选也不能自动转换成 KTO 的绝对标签。后续若 family 数或标签分布不足以支持 train/validation 两类覆盖，或不足以形成可检查的 KTO batch，就按项目缺口扩充并审核新样本，不能通过改标签或混合 split 凑数。
+当前 [九组 candidate pair](../../projects-25-vertical-post-training/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl) 共十八条手写合成回答，分属九个 challenge family；prompt 审批、candidate 审批、标签、train/dev/holdout 资格都仍关闭。它们不是模型生成结果，也不是企业客服数据，不能直接送入训练；pairwise 候选也不能自动转换成 KTO 的绝对标签。后续若 family 数或标签分布不足以支持 train/validation 两类覆盖，或不足以形成可检查的 KTO batch，就按项目缺口扩充并审核新样本，不能通过改标签或混合 split 凑数。
 
 ### 16.3.2 盲审、审批和可追溯导出
 
@@ -111,15 +111,15 @@ TRL v1.19.0 支持将 preference 数据自动拆为两条 unpaired 样本，但 
 真正做标注前，先把 candidate JSONL 复制到仓库外，人工逐条审批 prompt，并在该副本里填好 `prompt_approval_status`、审批人/时间、`prompt_origin`、`source_prompt_id` 和来源文件 SHA-256。来源 hash 要指向审批前的原始 prompt 文件（可用复制前的 draft JSONL），不能指向包含该 hash 的当前副本。之后从这份最终候选文件生成 packet；审核期间不要再改它，因为 packet key 会绑定完整候选文件 hash。candidate 的训练资格在 packet 生成后通过 approval sidecar 批准，不要改回候选文件。
 
 ~~~bash
-cp projects/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl \
+cp projects-25-vertical-post-training/customer-support-workflow/preferences/candidate-pairs.draft-v0.2.jsonl \
   /tmp/book25-kto-approved-candidates-v02.jsonl
 
-python3 projects/customer-support-workflow/scripts/prepare_kto_feedback.py prepare \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_kto_feedback.py prepare \
   --candidates /tmp/book25-kto-approved-candidates-v02.jsonl \
   --reviewer-slot reviewer-a --arm A --seed kto-feedback-v02 \
   --output-dir /tmp/book25-kto-review-a-v02
 
-python3 projects/customer-support-workflow/scripts/prepare_kto_feedback.py prepare \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_kto_feedback.py prepare \
   --candidates /tmp/book25-kto-approved-candidates-v02.jsonl \
   --reviewer-slot reviewer-b --arm B --seed kto-feedback-v02 \
   --output-dir /tmp/book25-kto-review-b-v02
@@ -128,7 +128,7 @@ python3 projects/customer-support-workflow/scripts/prepare_kto_feedback.py prepa
 分别把 `absolute-feedback-review.jsonl` 发给对应 reviewer；不要发 `private-key.json` 或 `approval-template.json`。reviewer 回传时逐条填写 `label`、1–3 的 `confidence`、至少一个 `reason_codes` 和 `rationale`；`annotator_id` 必须与数据负责人私钥中的 `reviewer_slot` 匿名代号一致。在 approval sidecar 逐候选填写审核人/时间及 `kto_pool` 或 eval 准入；候选文本源文件保持不变。之后对每名 reviewer 分别登记 key 与 annotation 文件：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_kto_feedback.py audit \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_kto_feedback.py audit \
   --candidates /tmp/book25-kto-approved-candidates-v02.jsonl \
   --key /tmp/book25-kto-review-a-v02/private-key.json \
   --annotations /tmp/book25-kto-review-a-v02/returned-annotations.jsonl \
@@ -140,7 +140,7 @@ python3 projects/customer-support-workflow/scripts/prepare_kto_feedback.py audit
   --output /tmp/book25-kto-canonical-v01.jsonl \
   --output-manifest /tmp/book25-kto-canonical-manifest-v01.json
 
-python3 projects/customer-support-workflow/scripts/prepare_kto_feedback.py split \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_kto_feedback.py split \
   --canonical-data /tmp/book25-kto-canonical-v01.jsonl \
   --canonical-manifest /tmp/book25-kto-canonical-manifest-v01.json \
   --output-dir /tmp/book25-kto-data-v01 --validation-fraction 0.25 \
@@ -180,12 +180,12 @@ v_\theta(x,y)=\begin{cases}
 
 `train_kto.py` 只接受 `assistant_behavioral_response` 全参数 SFT checkpoint；raw-action JSON checkpoint 不是同一目标，不能作为起点。`--method full` 会额外加载一份完整 reference，显存压力更高；`--method lora` 则在冻结 SFT 模型上新加 LoRA policy adapter。TRL v1.19.0 的固定实现通过禁用这个新 adapter 使用原始 SFT policy 作为 reference；产物 adapter 仍需和其 `starting_sft_checkpoint_sha256` 匹配后才能加载，不能当独立完整模型。LoRA reference adapter 的行为可核对[固定版本 KTOTrainer 源码](https://raw.githubusercontent.com/huggingface/trl/v1.19.0/trl/trainer/kto_trainer.py)。
 
-依赖锁在 [requirements-kto.txt](../../projects/customer-support-workflow/requirements-kto.txt)，PyTorch wheel 按目标 CUDA 环境单独安装。预检会核验 split manifest/hash、SFT lineage、tokenizer 模板边界、最大长度、类别比例、每步 batch 和软件版本；默认对过长样本拒绝而不是静默截断。只有人工审批、absolute audit 和 family split 均完成后才执行：
+依赖锁在 [requirements-kto.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-kto.txt)，PyTorch wheel 按目标 CUDA 环境单独安装。预检会核验 split manifest/hash、SFT lineage、tokenizer 模板边界、最大长度、类别比例、每步 batch 和软件版本；默认对过长样本拒绝而不是静默截断。只有人工审批、absolute audit 和 family split 均完成后才执行：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-kto.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-kto.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_kto.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_kto.py \
   --sft-model /tmp/book25-response-sft-full/final_model \
   --data-dir /tmp/book25-kto-data-v01 \
   --output-dir /tmp/book25-kto-lora-preflight-v01 \
@@ -193,7 +193,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --gradient-accumulation-steps 4 --beta 0.1 --learning-rate 0.000001 \
   --max-length 1024 --preflight-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_kto.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_kto.py \
   --sft-model /tmp/book25-response-sft-full/final_model \
   --data-dir /tmp/book25-kto-data-v01 \
   --output-dir /tmp/book25-kto-lora-v01 \
@@ -205,19 +205,19 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 这些路径是待审核数据和待运行 SFT 产物的示例，不表示它们已存在。`run-report.json` 将记录 reference 策略、LoRA 设置、train/eval 统计、loss/隐式 reward/KL、版本、资源和 checkpoint hash。复用第九章生成器与盲审器，在相同的已批准 response dev prompt 上生成人工评分输入：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-data-v01 \
   --output-dir /tmp/book25-kto-lora-dev-eval-v01 \
   --model /tmp/book25-response-sft-full/final_model \
   --method lora --adapter-path /tmp/book25-kto-lora-v01/final_model \
   --eval-only --eval-split dev --max-new-tokens 192
 
-python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
   --data-dir /tmp/book25-response-sft-data-v01 --split dev \
   --predictions /tmp/book25-kto-lora-dev-eval-v01/dev-response-predictions.jsonl \
   --output-dir /tmp/book25-kto-lora-dev-review-v01 --seed 25016
 
-python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predictions.py audit \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/review_behavioral_sft_predictions.py audit \
   --packet-dir /tmp/book25-kto-lora-dev-review-v01 \
   --predictions /tmp/book25-kto-lora-dev-eval-v01/dev-response-predictions.jsonl \
   --ratings /tmp/book25-kto-lora-dev-review-v01/reviewer-a-ratings.jsonl \
@@ -273,9 +273,9 @@ TRL v1.19.0 的 ORPOTrainer 没有 reference model 参数。LoRA 从通用模型
 正式训练需要 `assistant_behavioral_response` 的第十三章 pairwise manifest。`human_preference` 走第十二章 prompt/candidate 审批与人工偏好审核；`ai_preference` 走第十七章 prompt 审批、独立 judge calibration 和逐条 AI-label 人工批准，再由第十三章 `prepare_reward_model_data.py --feedback-source ai_preference` 生成单独的数据 bundle。命令默认选择 `human_preference`；AI 分支需把 `data-dir` 指向该独立 bundle，并加 `--feedback-source ai_preference`。runner 会核对命令选择与 manifest/row lineage，并将来源写入数据摘要和模型 lineage；两种来源应分开跑、分开评估。仓库里的手写 candidate 仍为 pending，不得直接运行。先在目标容器安装独立固定环境；PyTorch 仍需按目标 CUDA 版本单独安装：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-orpo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-orpo.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_orpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_orpo.py \
   --start-from general --method lora \
   --feedback-source human_preference \
   --data-dir /tmp/book25-reward-data-v01 \
@@ -286,7 +286,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 预检目录只写入 `preflight-report.json`；正式短跑使用一个全新输出路径并移除 `--preflight-only`，例如：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_orpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_orpo.py \
   --start-from general --method lora \
   --feedback-source human_preference \
   --data-dir /tmp/book25-reward-data-v01 \
@@ -303,13 +303,13 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 Trainer 的 `eval_nll_loss`、chosen/rejected reward margin、preference accuracy 和 log-odds 是训练目标诊断，不是独立客服行为质量。用第九章 `assistant_behavioral_response` 同一份 dev prompt、同一解码参数生成 ORPO 输出，再使用 `review_behavioral_sft_predictions.py` 盲化人工评价。LoRA 示例：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-eval-data-v01 \
   --output-dir /tmp/book25-orpo-general-lora-dev-v01 \
   --method lora --adapter-path /tmp/book25-orpo-general-lora-v01/final_model \
   --eval-only --eval-split dev --max-new-tokens 192
 
-python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
   --data-dir /tmp/book25-response-eval-data-v01 --split dev \
   --predictions /tmp/book25-orpo-general-lora-dev-v01/dev-response-predictions.jsonl \
   --output-dir /tmp/book25-orpo-general-lora-dev-review-v01 --seed 25016
@@ -351,9 +351,9 @@ TRL v1.19.0 的 DPOTrainer `sigmoid_norm` 会对 chosen/rejected 的 policy-refe
 SimPO runner 复用第十三章 approved pairwise manifest、family split、候选 lineage 与 hash 校验，只接受 `assistant_behavioral_response` full SFT checkpoint 或对应 SFT LoRA adapter。默认来源为 `human_preference`；若选 `ai_preference`，先按 ORPO 小节说明将第十七章获批 canonical AI preference 转成单独的第十三章 pairwise bundle，再显式传入来源参数。runner 核对所选来源与 manifest/row lineage，并记录在数据摘要和模型 lineage；人类与 AI 来源须分开训练和评估。全参数分支从 SFT full checkpoint 起步；LoRA 分支继续训练经过校验的 SFT adapter。两者都不加载 reference model。PyTorch 按目标容器 CUDA 单独安装，其余版本由独立依赖文件锁定：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-simpo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-simpo.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_simpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_simpo.py \
   --method lora --sft-adapter /path/to/response-sft-lora/final_model \
   --feedback-source human_preference \
   --data-dir /tmp/book25-reward-data-v01 \
@@ -364,7 +364,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 只有 preflight 通过后才使用新输出目录跑训练：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_simpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_simpo.py \
   --method lora --sft-adapter /path/to/response-sft-lora/final_model \
   --feedback-source human_preference \
   --data-dir /tmp/book25-reward-data-v01 \
@@ -379,13 +379,13 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 用同一 dev prompt、相同解码条件和人审 rubric 对比 SFT、DPO/IPO、ORPO 和 SimPO。LoRA 生成并准备盲审包的命令如下：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-eval-data-v01 \
   --output-dir /tmp/book25-simpo-lora-dev-v01 \
   --method lora --adapter-path /tmp/book25-simpo-lora-v01/final_model \
   --eval-only --eval-split dev --max-new-tokens 192
 
-python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
   --data-dir /tmp/book25-response-eval-data-v01 --split dev \
   --predictions /tmp/book25-simpo-lora-dev-v01/dev-response-predictions.jsonl \
   --output-dir /tmp/book25-simpo-lora-dev-review-v01 --seed 25016
@@ -422,9 +422,9 @@ TRL v1.19.0 DPO `hinge` 是作用于 policy/reference log-ratio 的偏好损失�
 runner 固定独立依赖并复用 approved preference bundle、反馈来源校验、response-SFT lineage、family split、chat-template 边界和长度审计。先运行 preflight：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-slic-hf.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-slic-hf.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_slic_hf.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_slic_hf.py \
   --method lora --sft-adapter /tmp/book25-response-sft-lora/final_model \
   --feedback-source human_preference \
   --data-dir /tmp/book25-reward-data-v01 \
@@ -435,7 +435,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 preflight 通过后改用全新输出目录，移除 `--preflight-only` 再做短跑：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_slic_hf.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_slic_hf.py \
   --method lora --sft-adapter /tmp/book25-response-sft-lora/final_model \
   --feedback-source human_preference \
   --data-dir /tmp/book25-reward-data-v01 \
@@ -450,13 +450,13 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 用同一组 dev prompt、相同解码条件生成回答，并准备盲审：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-eval-data-v01 \
   --output-dir /tmp/book25-slic-hf-lora-dev-v01 \
   --method lora --adapter-path /tmp/book25-slic-hf-lora-v01/final_model \
   --eval-only --eval-split dev --max-new-tokens 192
 
-python3 projects/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/review_behavioral_sft_predictions.py packet \
   --data-dir /tmp/book25-response-eval-data-v01 --split dev \
   --predictions /tmp/book25-slic-hf-lora-dev-v01/dev-response-predictions.jsonl \
   --output-dir /tmp/book25-slic-hf-lora-dev-review-v01 --seed 25016

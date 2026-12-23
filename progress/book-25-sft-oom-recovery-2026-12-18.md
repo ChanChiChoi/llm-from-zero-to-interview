@@ -6,7 +6,7 @@
 
 ## 本轮实现
 
-- 新增不在普通导入/预检时加载 PyTorch 的共享模块 `projects/customer-support-workflow/scripts/cuda_oom_reporting.py`，提供 CUDA OOM 上下文、阶段标记、显存诊断与 side report 写入器；捕获 `torch.cuda.OutOfMemoryError` 后尝试生成 `cuda-oom-failure-<UTC时间>-<PID>.json`，然后重新抛出原异常，保留 traceback 和非零退出。
+- 新增不在普通导入/预检时加载 PyTorch 的共享模块 `projects-25-vertical-post-training/customer-support-workflow/scripts/cuda_oom_reporting.py`，提供 CUDA OOM 上下文、阶段标记、显存诊断与 side report 写入器；捕获 `torch.cuda.OutOfMemoryError` 后尝试生成 `cuda-oom-failure-<UTC时间>-<PID>.json`，然后重新抛出原异常，保留 traceback 和非零退出。
 - raw-action 全参数 SFT、PEFT、response-SFT 和 DPO runner 共用该写入器。阶段覆盖 tokenizer/数据编码、底座模型加载、adapter/reference 准备、Trainer 初始化、训练/偏好验证、checkpoint 写入、loss/生成评估、artifact hash 与最终报告写入。DPO 的一般 `failure-report.json` 仍覆盖 `trainer.train()`/`trainer.evaluate()` 异常，并增加训练或偏好验证 phase；OOM side report 扩展到其余可识别阶段。
 - 报告只收集参数、数据/model 摘要/hash、阶段、Python/PyTorch/CUDA runtime、CUDA 可见卡和 allocator 环境设置、allocator backend、GPU global free/total 快照、PyTorch allocator 当前计数/高水位、峰值计数器重置阶段，以及实际入口脚本与共享 OOM helper 的 SHA-256；不收集训练样本正文。OOM 后的 CUDA 查询属于尽力诊断，单项失败会记录错误；报告写入失败不会覆盖原始 OOM。
 - 更新第九章、第十章、第十五章和项目 README：说明该文件何时写出、失败退出行为、报告边界及仍需保留的命令、stdout/stderr、preflight 和容器内 `nvidia-smi`。补充 PyTorch 2.10 官方 OOM 异常文档与 allocator 文档的研究范围/证据边界。

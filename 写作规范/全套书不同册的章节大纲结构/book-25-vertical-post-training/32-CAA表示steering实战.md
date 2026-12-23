@@ -34,4 +34,4 @@
 
 ## 32.8 实操交付：从运行产物形成可复核的诊断记录
 
-说明小范围接口诊断与完整 sweep 的区别、默认层/系数组合下的生成规模，以及运行器拒绝复用非空输出目录的行为。组织 `run-manifest.json`、向量、generation ledger、盲审包、评分模板与独立条件 key 的交付关系；给出先盲审、后解盲、按样本与维度比较的操作顺序。规定报告运行命令、模型和环境版本、输入与代码哈希、资源、失败阶段及异常栈，区分静态交付、合成诊断和正式评估；未审核数据不得产生晋级结论。代码实现见 `projects/customer-support-workflow/scripts/run_caa_style_steering.py`，研究来源与适配边界见[CAA 实操依据](../../../research/book25-ch32-caa-steering-evidence-2026-12-11.md)。
+说明小范围接口诊断与完整 sweep 的区别、默认层/系数组合下的生成规模，以及运行器拒绝复用非空输出目录的行为。组织 `run-manifest.json`、向量、generation ledger、盲审包、评分模板与独立条件 key 的交付关系；给出先盲审、后解盲、按样本与维度比较的操作顺序。规定报告运行命令、模型和环境版本、输入与代码哈希、资源、失败阶段及异常栈，区分静态交付、合成诊断和正式评估；未审核数据不得产生晋级结论。代码实现见 `projects-25-vertical-post-training/customer-support-workflow/scripts/run_caa_style_steering.py`，研究来源与适配边界见[CAA 实操依据](../../../research/book25-ch32-caa-steering-evidence-2026-12-11.md)。

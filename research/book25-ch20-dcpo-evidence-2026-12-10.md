@@ -34,7 +34,7 @@
 ## 项目映射与证据边界
 
 - 输入仍是 prompt-only ABCD `raw_action_event` 数据；`gold_action_name` 只被严格 verifier 读取，训练 prompt 不包含标签。Reward 为严格 JSON、ontology 成员和 source action name exact match 的门控结果。它只能训练固定源事件标签复现，不能代表业务动作合规、客户收益或安全。
-- `projects/customer-support-workflow/scripts/train_dcpo_raw_action.py` 是自编单卡 PyTorch + LoRA 适配，独立于作者的 Ray/Verl 分布式 trainer。它复用仓库已经固定的数据准入、SFT lineage、prompt 截断、verifier 与 dev 生成工具；使用相同 SFT 起点、训练/dev ID hash 和可审计报告结构，输出独立 DCPO adapter 与 checkpoint。
+- `projects-25-vertical-post-training/customer-support-workflow/scripts/train_dcpo_raw_action.py` 是自编单卡 PyTorch + LoRA 适配，独立于作者的 Ray/Verl 分布式 trainer。它复用仓库已经固定的数据准入、SFT lineage、prompt 截断、verifier 与 dev 生成工具；使用相同 SFT 起点、训练/dev ID hash 和可审计报告结构，输出独立 DCPO adapter 与 checkpoint。
 - 参数起点：`G=4`、最多 64 个稳定训练 prompt 循环访问、100 个 rollout groups、每组 rollout 后复用 4 个优化 epoch、LoRA rank 16、学习率 `5e-6`。这些是本地小实验配置，不是论文推荐值或客服任务最优值。回传结果后按实际平组率、RUR、TCR、loss 尺度、dev 错误切片、显存与耗时重定配置。
 - 在 V100 机器上，该自编路线不依赖作者仓库所用的 vLLM/多 GPU Ray 部署，仍需目标容器确认 Transformers/PEFT/torch 与模型 checkpoint 可用性；未运行模型前不承诺显存一定足够。代码和启动命令静态交付不等于训练实测。
 

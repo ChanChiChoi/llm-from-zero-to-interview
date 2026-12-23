@@ -26,7 +26,7 @@
 
 ## 本地实现边界
 
-`projects/customer-support-workflow/scripts/train_prm.py` 用 Transformers 的序列分类模型与 PEFT LoRA/full 模式训练二元 scorer。LoRA 配置明确把 `score` 放进 `modules_to_save`；生成器保持合成数据 pending，只有精确 hash 和 trajectory-ID 审核侧车通过，才允许构建 train/dev/holdout。当前这些只是源码和数据草稿；实际模型接口、训练数值、分类头保存/加载和目标容器资源均待用户运行核验。
+`projects-25-vertical-post-training/customer-support-workflow/scripts/train_prm.py` 用 Transformers 的序列分类模型与 PEFT LoRA/full 模式训练二元 scorer。LoRA 配置明确把 `score` 放进 `modules_to_save`；生成器保持合成数据 pending，只有精确 hash 和 trajectory-ID 审核侧车通过，才允许构建 train/dev/holdout。当前这些只是源码和数据草稿；实际模型接口、训练数值、分类头保存/加载和目标容器资源均待用户运行核验。
 
 ## 2026-12-15：时间来源合同、future timestamp 与 family split
 

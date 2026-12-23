@@ -47,14 +47,14 @@ PPO 的 clipping 目标源于控制策略单次更新幅度，让同一批采样
 第十三章的依赖环境固定 TRL 1.19.0；在该环境中用相同审核后的偏好输入准备数据，再把 model ID/revision 指向 0.5B。不要在这一步切换成 PPO 的 TRL 1.9.0 环境：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_reward_model_data.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_reward_model_data.py \
   --canonical-input /tmp/book25-preferences-train-v02.jsonl \
   --output-dir /tmp/book25-reward-data-05b-v01 \
   --validation-fraction 0.2 \
   --seed ch13-family-split-05b-v01 \
   --min-annotators 1
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_reward_model.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_reward_model.py \
   --train-data /tmp/book25-reward-data-05b-v01/train.jsonl \
   --validation-data /tmp/book25-reward-data-05b-v01/validation.jsonl \
   --dataset-manifest /tmp/book25-reward-data-05b-v01/reward-dataset-manifest.json \
@@ -71,7 +71,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 冻结 holdout 必须是从未进入 RM train/validation、也未用于选择 LoRA rank、学习率、长度或停止步数的独立人工偏好集。development 数据可以用于这些方法选择，但不能被称为 holdout，也不能用于 PPO/RLOO/REINFORCE++ 晋级准入。若 frozen holdout 已在仓库外按第十二章协议审核并整理为 evaluation-only 格式，再运行审计：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/audit_reward_model.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/audit_reward_model.py \
   --reward-model /tmp/book25-rm-05b-lora-v01/final \
   --data /tmp/book25-preferences-heldout-eval-v02.jsonl \
   --evaluation-split frozen-holdout \
@@ -86,14 +86,14 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/audit_
 现在切换到独立 PPO 环境。PyTorch 仍由用户按目标容器 CUDA 版本单独安装，再安装本章依赖：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-ppo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-ppo.txt
 python3 -c "import torch, trl, transformers; print(torch.__version__, torch.cuda.is_available(), torch.cuda.device_count(), trl.__version__, transformers.__version__)"
 ~~~
 
 准备 rollout prompt 池时只读 train split，并把产物放在仓库外：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_ppo_prompt_pool.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_ppo_prompt_pool.py \
   --train-data /tmp/book25-reward-data-05b-v01/train.jsonl \
   --dataset-manifest /tmp/book25-reward-data-05b-v01/reward-dataset-manifest.json \
   --model-id Qwen/Qwen2.5-0.5B-Instruct \
@@ -140,7 +140,7 @@ v1.9.0 的 PPOTrainer 接收 policy、ref_model、reward_model、value_model、t
 通用 Instruct 起点命令如下。路径需替换成真实生成的外部产物：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_ppo_rlhf.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_ppo_rlhf.py \
   --prompts /tmp/book25-ppo-prompts-05b-v01/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-ppo-prompts-05b-v01/ppo-prompt-pool-manifest.json \
   --reward-model-dir /tmp/book25-rm-05b-lora-v01/final \
@@ -176,7 +176,7 @@ b_i = \frac{1}{G-1}\sum_{j\ne i}r_j,\qquad A_i=r_i-b_i.
 RLOO v1.19.0 接收只有 `prompt` 列的标准或 conversational 数据。这里保留 role/content 消息结构，不把 prompt 预先改成 PPO 脚本用的 token ID。脚本校验获批偏好数据 train split 的 hash、行数、family、review 状态和 `assistant_behavioral_response` 目标模式；使用 policy tokenizer 统计长度并按实际 token 序列去重。导出的 JSONL 不含 chosen/rejected、validation 或 holdout。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_rloo_prompt_pool.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_rloo_prompt_pool.py \
   --train-data /tmp/book25-reward-data-05b-v01/train.jsonl \
   --dataset-manifest /tmp/book25-reward-data-05b-v01/reward-dataset-manifest.json \
   --model-id Qwen/Qwen2.5-0.5B-Instruct \
@@ -215,10 +215,10 @@ RLOO 使用 `requirements-rloo.txt` 锁定 TRL 1.19.0，与旧 PPO 的 TRL 1.9.0
 每个 update 使用 batch size 2、`num_generations=2`，即每次对一个 prompt 采两个回答；`max_steps=2` 是两次策略更新，不是两条 completion。默认 `beta=0.05` 与 128 个新 token 只是接口/方向试跑值，需按真实 RM 尺度、生成长度和显存调整。
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-rloo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-rloo.txt
 python3 -c "import torch, trl, transformers; print(torch.__version__, torch.cuda.is_available(), torch.cuda.device_count(), trl.__version__, transformers.__version__)"
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_rloo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_rloo.py \
   --prompts /tmp/book25-rloo-prompts-05b-v01/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-rloo-prompts-05b-v01/rloo-prompt-pool-manifest.json \
   --reward-model-dir /tmp/book25-rm-05b-lora-v01/final \
@@ -236,7 +236,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 若用第九章已审核的 assistant-response SFT LoRA 作为 policy 起点，RM、prompt pool 和人工准入参数不变，只切换策略来源并传入 SFT 报告与 adapter：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_rloo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_rloo.py \
   --prompts /tmp/book25-rloo-prompts-05b-v01/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-rloo-prompts-05b-v01/rloo-prompt-pool-manifest.json \
   --reward-model-dir /tmp/book25-rm-05b-lora-v01/final \
@@ -294,14 +294,14 @@ baseline 能消去一部分 prompt 难度和评分偏移：若某问题的两条
 先在目标容器安装独立依赖并选定实际可见的一张空闲卡：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-reinforce-pp.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-reinforce-pp.txt
 python3 -c "import torch, peft, transformers; print(torch.__version__, torch.cuda.is_available(), torch.cuda.device_count(), peft.__version__, transformers.__version__)"
 ```
 
 REINFORCE++ 原版每个 prompt 一条回答。此处总 rollout batch 为 4，跨 4 个 prompt；两步表示两个采样 batch，不是只生成两条回答。全局统计的样本仍很小，只用于接口和计算路径短跑：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_reinforce_pp.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_reinforce_pp.py \
   --method reinforce_pp \
   --prompts /tmp/book25-rloo-prompts-05b-v01/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-rloo-prompts-05b-v01/rloo-prompt-pool-manifest.json \
@@ -321,7 +321,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 baseline 分支仍生成 4 条 completion，但将它们组织为两个 prompt、每个 prompt 两条回答。若想固定 4 个 prompt 做直接对照，将 `--rollout-batch-size` 改成 8，并接受生成与评分成本约翻倍：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_reinforce_pp.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_reinforce_pp.py \
   --method reinforce_pp_baseline \
   --prompts /tmp/book25-rloo-prompts-05b-v01/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-rloo-prompts-05b-v01/rloo-prompt-pool-manifest.json \
@@ -389,14 +389,14 @@ PPO、RLOO、REINFORCE++ 和 REINFORCE++-baseline 分别记录已实践证据、
 ## 本章交付物与状态
 
 - 章纲：[14-PPO-RLHF实践.md](../../写作规范/全套书不同册的章节大纲结构/book-25-vertical-post-training/14-PPO-RLHF实践.md)
-- 数据入口：[prepare_ppo_prompt_pool.py](../../projects/customer-support-workflow/scripts/prepare_ppo_prompt_pool.py)
-- 单卡训练入口：[train_ppo_rlhf.py](../../projects/customer-support-workflow/scripts/train_ppo_rlhf.py)
-- 独立依赖：[requirements-ppo.txt](../../projects/customer-support-workflow/requirements-ppo.txt)
-- RLOO 数据入口：[prepare_rloo_prompt_pool.py](../../projects/customer-support-workflow/scripts/prepare_rloo_prompt_pool.py)
-- RLOO 训练入口：[train_rloo.py](../../projects/customer-support-workflow/scripts/train_rloo.py)
-- RLOO 独立依赖：[requirements-rloo.txt](../../projects/customer-support-workflow/requirements-rloo.txt)
-- REINFORCE++ / baseline 单卡入口：[train_reinforce_pp.py](../../projects/customer-support-workflow/scripts/train_reinforce_pp.py)
-- REINFORCE++ / baseline 独立依赖：[requirements-reinforce-pp.txt](../../projects/customer-support-workflow/requirements-reinforce-pp.txt)
+- 数据入口：[prepare_ppo_prompt_pool.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_ppo_prompt_pool.py)
+- 单卡训练入口：[train_ppo_rlhf.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_ppo_rlhf.py)
+- 独立依赖：[requirements-ppo.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-ppo.txt)
+- RLOO 数据入口：[prepare_rloo_prompt_pool.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_rloo_prompt_pool.py)
+- RLOO 训练入口：[train_rloo.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_rloo.py)
+- RLOO 独立依赖：[requirements-rloo.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-rloo.txt)
+- REINFORCE++ / baseline 单卡入口：[train_reinforce_pp.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_reinforce_pp.py)
+- REINFORCE++ / baseline 独立依赖：[requirements-reinforce-pp.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-reinforce-pp.txt)
 - 官方资料整理：[第14章研究记录](../../research/book25-ch14-ppo-rlhf-evidence-2026-12-09.md)
 - REINFORCE++ 定义和实现边界：[REINFORCE++ 研究记录](../../research/book25-ch14-reinforcepp-evidence-2026-12-09.md)
 

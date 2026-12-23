@@ -19,7 +19,7 @@
 
 固定 ABCD manifest 记录了压缩源文件 SHA-256 `2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15`，源 revision `6b8700ce67c6b37b062dd7a60abc76d7ef832a97`；本地审计记录 train 8,034 段对话/176,434 轮，dev 1,004 段对话/22,380 轮，test 1,004 段对话/22,169 轮。ABCD 适合作为公开客服文本的受控练习语料，不代表企业生产数据。
 
-已有固定 split 审计发现完整去词汇化对话没有 train/dev 精确重复；另一次近重复复核在 11 个 dev 决策前缀上找到模板/FAQ 近邻候选，不能据此认定同一案例泄漏，但也不能把 dev 语言模型损失称为盲测。源 manifest 还指出：上游仓库的 MIT LICENSE 是否覆盖每个数据资产未获 README 确认；项目用途被限定为个人本地学习，不提交原始或对话派生文本，也不对授权范围作法律判断。上述事实沿用[ABCD 固定版本证据记录](book-25-abcd-workflow-dataset-evidence-2026-12-03.md)和[本地数据 manifest](../projects/customer-support-workflow/manifests/abcd-v1.1.json)。
+已有固定 split 审计发现完整去词汇化对话没有 train/dev 精确重复；另一次近重复复核在 11 个 dev 决策前缀上找到模板/FAQ 近邻候选，不能据此认定同一案例泄漏，但也不能把 dev 语言模型损失称为盲测。源 manifest 还指出：上游仓库的 MIT LICENSE 是否覆盖每个数据资产未获 README 确认；项目用途被限定为个人本地学习，不提交原始或对话派生文本，也不对授权范围作法律判断。上述事实沿用[ABCD 固定版本证据记录](book-25-abcd-workflow-dataset-evidence-2026-12-03.md)和[本地数据 manifest](../projects-25-vertical-post-training/customer-support-workflow/manifests/abcd-v1.1.json)。
 
 因此，本章脚本只读取固定源文件的 `train`、`dev` 顶层数组和 `delexed` 轮次，从 `customer` 与 `agent` 轮提取文本；排除 `action` 轮、targets、scenario、原始值和 test split。输出中的对话文本严格写到仓库外，并附源 revision/hash、角色过滤、行数与产物 hash。validation 从原始 dev split 建立；脚本还会跳过过滤后与训练对话精确相同的 dev 文本。先前的共享模板候选仍需在解释指标时交代。
 

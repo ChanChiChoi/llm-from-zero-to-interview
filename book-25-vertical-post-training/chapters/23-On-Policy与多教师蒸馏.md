@@ -22,7 +22,7 @@ On-policy 蒸馏把当前学生生成的回复放回训练环路。工程上的�
 
 ## 23.2 先固定 prompt、rollout 与词表合同
 
-代码入口是 [`train_onpolicy_gkd.py`](../../projects/customer-support-workflow/scripts/train_onpolicy_gkd.py)。它复用第9章的审核数据合同：输入必须是 `eligible=true`、`synthetic_only=true` 的响应 SFT 数据集；train prompt 来自已批准 train split，保留 source manifest、行 ID、挑战族和源条目 hash。训练程序从每行 `messages[:-1]` 构造 prompt，不把已审核的末尾 assistant target 拼进 rollout。实际训练前若 response 样本仍待审核，程序会拒绝输入。
+代码入口是 [`train_onpolicy_gkd.py`](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py)。它复用第9章的审核数据合同：输入必须是 `eligible=true`、`synthetic_only=true` 的响应 SFT 数据集；train prompt 来自已批准 train split，保留 source manifest、行 ID、挑战族和源条目 hash。训练程序从每行 `messages[:-1]` 构造 prompt，不把已审核的末尾 assistant target 拼进 rollout。实际训练前若 response 样本仍待审核，程序会拒绝输入。
 
 对话过长时，程序不静默截去 system 或早期轮次，而是跳过并在 preflight 中列出样本 ID 和计数。该数据损失必须结合挑战族看：如果长上下文样本集中在安全或政策类，先缩短明确的 `--max-new-tokens`、提高经过资源评估的 `--max-seq-length`，或重新设计输入协议；不能只看剩余训练条数就认定覆盖充分。
 
@@ -65,16 +65,16 @@ GKD 研究将固定数据 KD、学生 on-policy KD 和混合采样作为同一�
 先准备目标容器里的 PyTorch CUDA wheel，然后安装第22章已锁定的依赖；不需要在本地开发环境下载模型权重。预检只读数据 manifest、tokenizer 和模型配置，不载入模型权重，并记录 Python/PyTorch/Transformers/Accelerate 版本、CUDA runtime、可见卡型/能力/显存和 `CUDA_VISIBLE_DEVICES`。训练需要当前 Python 进程看到一张 CUDA 卡；无 CUDA 时，训练命令会在加载训练样本或权重前失败，避免静默转到 CPU。`--preflight-only` 可在 CPU 上运行并报告 CUDA 不可见。请为 preflight 和真实训练分别使用新的空目录：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-distillation.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-distillation.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-gkd-preflight-v1 \
   --max-train-prompts 256 \
   --max-steps 100 \
   --preflight-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-gkd-forward-v1 \
   --method lora \
@@ -109,14 +109,14 @@ r_t=\log p_T(y_t\mid x,y_{<t})-\log q_S(y_t\mid x,y_{<t}),
 
 MiniLLM 还用 $\tilde p=\alpha p_T+(1-\alpha)p_S$ 逐 token 混合教师与学生采样。本地 runner 默认沿论文实验取 $\alpha=0.2$，并用局部 $p_S(y_t)/\tilde p(y_t)$ 作为低方差重要性权重近似；论文的完整前缀乘积权重方差较高，文中也说明采用逐 token 近似。future return 默认按剩余 token 数做长度归一化，并对策略比率使用 0.2 clip。若要隔离 teacher-mix 的作用，另以 `--minillm-teacher-mix-alpha 0` 跑学生纯 on-policy 对照。论文中 $\alpha=0.2$ 是其数据和模型设置，不代表客服任务调参结果。
 
-代码在 [`train_onpolicy_gkd.py`](../../projects/customer-support-workflow/scripts/train_onpolicy_gkd.py) 的 `minillm_sequence_rkl` 分支。为保证生成策略与训练分布一致，该分支强制 rollout temperature=1、top-k=0、top-p=1，teacher/student loss temperature=1。教师混合 rollout 逐 token 对完整前缀做学生和教师两次 forward，不使用 KV cache，因此速度可能明显慢于 GKD 的 `generate()`；运行报告会记录生成时间和显存峰值。该分支采用项目 response-SFT adapter 作学生起点，不加原论文可选的额外预训练语料 LM loss，也不做多 inner epoch replay。报告里的 `loss` 是用于产生梯度的 surrogate，可能为负；`single_step_reverse_kl` 是访问前缀上的局部平均 KL，二者都不是精确测得的整段序列 KL。
+代码在 [`train_onpolicy_gkd.py`](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py) 的 `minillm_sequence_rkl` 分支。为保证生成策略与训练分布一致，该分支强制 rollout temperature=1、top-k=0、top-p=1，teacher/student loss temperature=1。教师混合 rollout 逐 token 对完整前缀做学生和教师两次 forward，不使用 KV cache，因此速度可能明显慢于 GKD 的 `generate()`；运行报告会记录生成时间和显存峰值。该分支采用项目 response-SFT adapter 作学生起点，不加原论文可选的额外预训练语料 LM loss，也不做多 inner epoch replay。报告里的 `loss` 是用于产生梯度的 surrogate，可能为负；`single_step_reverse_kl` 是访问前缀上的局部平均 KL，二者都不是精确测得的整段序列 KL。
 
 旧 TRL `MiniLLMTrainer` 位于实验 API 中，TRL 后续移除了该 trainer；移除说明列出旧实现曾出现绝对位置折扣和 padding 泄漏问题。Microsoft LMOps 的参考实现依赖修改过的 Transformers，仓库现已归档。本项目保持依赖栈与其他单卡蒸馏 runner 一致，按论文目标写本地实现，不假设旧接口仍可用。[TRL 移除记录](https://github.com/huggingface/trl/pull/7500)、[LMOps MiniLLM README](https://github.com/microsoft/LMOps/blob/main/minillm/README.md)。课程讲义也把 MiniLLM 的教学重点放在单步分解、teacher-mixed sampling 和长度归一化，便于读者按组件看训练行为变化。[EPFL Training LLMs 课程讲义，第54页](https://www.epfl.ch/labs/lions/wp-content/uploads/2025/04/ee-628-Lecture_03_Data-Mixtures.pdf#page=54)
 
 只有获批的响应型 SFT train split 和其对应的学生 LoRA checkpoint 准备好后，才可执行。当前待审样本不是 MiniLLM 训练数据；将 `--student-adapter` 替换为已批准 SFT 训练产出的 adapter 路径，并为 preflight、$\alpha=0.2$、$\alpha=0$ 各用新目录：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-minillm-preflight-a02-v1 \
   --student-adapter /path/to/approved-response-sft-adapter \
@@ -136,7 +136,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --seed 25023 \
   --preflight-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-minillm-a02-v1 \
   --student-adapter /path/to/approved-response-sft-adapter \
@@ -156,7 +156,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --seed 25023 \
   --gradient-accumulation-steps 1
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-minillm-a00-v1 \
   --student-adapter /path/to/approved-response-sft-adapter \
@@ -176,7 +176,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --seed 25023 \
   --gradient-accumulation-steps 1
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-gkd-reverse-kl-matched-v1 \
   --student-adapter /path/to/approved-response-sft-adapter \
@@ -211,7 +211,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 先从第十三章获准的偏好 train split 按挑战族筛出领域 prompt。每个领域使用一个独立输出目录；本项目的合成 pilot 示例必须显式 `--allow-pilot`，其训练结果保持不可晋级：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_ppo_prompt_pool.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_ppo_prompt_pool.py \
   --train-data /tmp/book25-reward-data-05b-v01/train.jsonl \
   --dataset-manifest /tmp/book25-reward-data-05b-v01/reward-dataset-manifest.json \
   --model-id Qwen/Qwen2.5-0.5B-Instruct \
@@ -224,7 +224,7 @@ python3 projects/customer-support-workflow/scripts/prepare_ppo_prompt_pool.py \
 对知识、安全等其他领域重复准备 prompt pool，并把 `--challenge-families` 与输出目录换成各自的人审 family。每位教师都从同一个响应型 SFT adapter 和同一 base/revision 启动 PPO；下面沿用第十四章的 RM/audit 路径示例，替换成真实工件后逐领域运行：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_ppo_rlhf.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_ppo_rlhf.py \
   --prompts /tmp/book25-ppo-prompts-policy-v1/train-prompts.jsonl \
   --prompt-manifest /tmp/book25-ppo-prompts-policy-v1/ppo-prompt-pool-manifest.json \
   --reward-model-dir /tmp/book25-rm-05b-lora-v01/final \
@@ -332,7 +332,7 @@ for prompt_batch in approved_train_batches:
 先做不加载权重的 preflight，再从第九章共同 SFT adapter 继续训练学生。MOPD 模式强制 `temperature=1`、rollout `temperature=1`、`top_k=0`、`top_p=1`，避免默认 top-k 把 student policy rollout 截断；锁定的 Transformers 5.27.0 仅在 `top_k` 非 `None` 且不为 `0` 时加入 top-k warper，[对应源码](https://github.com/huggingface/transformers/blob/v5.27.0/src/transformers/generation/utils.py#L1543-L1546)。按每条 rollout 的领域路由教师。梯度累积按轨迹数而不是 token 数归一化，保持公式中的“每条回答先 token mean”口径。每个 objective 各自使用独立目录；正式训练可以复用仅含本 runner preflight report 的同一路径：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-mopd-pg-v1 \
   --student-model Qwen/Qwen2.5-0.5B-Instruct \
@@ -344,7 +344,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --max-train-prompts 0 --max-steps 100 --gradient-accumulation-steps 1 \
   --max-new-tokens 64 --max-seq-length 512 --preflight-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-mopd-topk-v1 \
   --student-model Qwen/Qwen2.5-0.5B-Instruct \
@@ -356,7 +356,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --max-train-prompts 0 --max-steps 100 --gradient-accumulation-steps 1 \
   --max-new-tokens 64 --max-seq-length 512 --preflight-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-mopd-pg-v1 \
   --student-model Qwen/Qwen2.5-0.5B-Instruct \
@@ -368,7 +368,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --max-train-prompts 0 --max-steps 100 --gradient-accumulation-steps 1 \
   --max-new-tokens 64 --max-seq-length 512
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-mopd-topk-v1 \
   --student-model Qwen/Qwen2.5-0.5B-Instruct \
@@ -423,14 +423,14 @@ preflight 可在 CPU 执行，但 tokenizer、model config、adapter 与 PPO lin
 路由文件准备好之后，真实多教师 run 使用：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-gkd-routed-preflight-v1 \
   --teacher-routes /tmp/book25-teacher-routes.json \
   --max-train-prompts 256 \
   --preflight-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_onpolicy_gkd.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_onpolicy_gkd.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-gkd-routed-v1 \
   --teacher-routes /tmp/book25-teacher-routes.json \
@@ -450,7 +450,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 使用已有响应 SFT evaluator 对 LoRA adapter 生成 dev 预测：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-gkd-dev-eval-v1 \
   --model Qwen/Qwen2.5-0.5B-Instruct \
@@ -468,7 +468,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 将上面的评估命令分别用于 PG 与 top-k 学生 adapter，并在相同 split 上评估共同 SFT adapter 和每位 PPO-RLHF 教师 adapter；每次使用新的输出目录，之后按 `challenge_family_id` 比较学生与对应领域教师。下面列出两个 MOPD 学生入口：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-mopd-pg-dev-eval-v1 \
   --model Qwen/Qwen2.5-0.5B-Instruct \
@@ -477,7 +477,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --adapter-path /tmp/book25-mopd-pg-v1/adapter \
   --eval-only --eval-split dev --max-seq-length 512 --max-new-tokens 64
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-mopd-topk-dev-eval-v1 \
   --model Qwen/Qwen2.5-0.5B-Instruct \

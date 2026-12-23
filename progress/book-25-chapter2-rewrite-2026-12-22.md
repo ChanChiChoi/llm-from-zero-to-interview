@@ -37,5 +37,5 @@
 ## 统一 ABCD 源数据路径到仓库 data 目录（2026-12-23）
 
 - 按用户要求，将正文与项目 README 中所有指向 ABCD 原始数据及辅助文件的外置路径改为当前仓库路径：/path/to/abcd_v1.1.json.gz、/tmp/book25-abcd-v1.1.json.gz → data/abcd_v1.1.json.gz；ontology/kb/guidelines 同理改为 data/ontology.json、data/kb.json、data/guidelines.json。
-- 修改文件：第06、08、09、19、20章正文与 projects/customer-support-workflow/README.md；book-25 其他章中已无上述外部原始数据路径。
+- 修改文件：第06、08、09、19、20章正文与 projects-25-vertical-post-training/customer-support-workflow/README.md；book-25 其他章中已无上述外部原始数据路径。
 - 保留 progress 历史记录里的旧路径作为当时事实，不回改历史；/tmp/book25-* 中属于运行产物、生成数据集和实验输出的大量路径不属于本次“原始数据依赖”统一范围。

@@ -45,7 +45,7 @@
 
 ## 本地 rollout 的采样配置核验
 
-`projects/customer-support-workflow/requirements-distillation.txt` 固定 Transformers 5.27.0。该 revision 的 [`_get_logits_processor`](https://github.com/huggingface/transformers/blob/v5.27.0/src/transformers/generation/utils.py#L1543-L1546) 仅在 `top_k` 非 `None` 且不等于 `0` 时加入 `TopKLogitsWarper`；因此本项目向 `generate()` 明确传入 `top_k=0` 可以关闭该版本默认的 top-k 截断。与同样显式传入的 `temperature=1`、`top_p=1` 配合，解决了本地 MOPD rollout 可能误用 GenerationConfig 默认 top-k 的问题。此源码证据只核实 Transformers 5.27.0 的 top-k 处理，不证明其他 logits processor、模型自定义 generation config 或其他 Transformers 版本均不会改变采样分布。
+`projects-25-vertical-post-training/customer-support-workflow/requirements-distillation.txt` 固定 Transformers 5.27.0。该 revision 的 [`_get_logits_processor`](https://github.com/huggingface/transformers/blob/v5.27.0/src/transformers/generation/utils.py#L1543-L1546) 仅在 `top_k` 非 `None` 且不等于 `0` 时加入 `TopKLogitsWarper`；因此本项目向 `generate()` 明确传入 `top_k=0` 可以关闭该版本默认的 top-k 截断。与同样显式传入的 `temperature=1`、`top_p=1` 配合，解决了本地 MOPD rollout 可能误用 GenerationConfig 默认 top-k 的问题。此源码证据只核实 Transformers 5.27.0 的 top-k 处理，不证明其他 logits processor、模型自定义 generation config 或其他 Transformers 版本均不会改变采样分布。
 
 ## 作者报告与适用边界
 

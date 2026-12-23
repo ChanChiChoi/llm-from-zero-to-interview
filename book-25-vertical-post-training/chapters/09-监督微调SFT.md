@@ -22,7 +22,7 @@ InstructGPT 的公开流程展示了一种常见分工：先用人工示范训�
 
 本项目使用固定 revision 的 Qwen2.5-1.5B Base tokenizer。训练和生成都调用它的 `apply_chat_template`；若先把模板渲染成普通字符串再用 tokenizer 编码，需避免 tokenizer 再重复添加模板已经包含的 special tokens。训练完整对话时不附加推理阶段才需要的空 assistant 起始提示；构造 prompt 时则附加该起始提示，好让模型从 assistant 轮开始生成。
 
-数据准备不能只检查行数和 JSON schema。[`audit_sft_raw_action_inputs.py`](../../projects/customer-support-workflow/scripts/audit_sft_raw_action_inputs.py) 对完成模板化的 prompt 做规范化哈希分组，并用 lineage 连接目标标签；审计 v0.2 还会验证源 manifest/文件哈希，并将筛选后的 source sample ID 与动作标签按顺序逐行比对，报告不保存对话文本。v0.3 暴露出完全相同的空历史 prompt 对应三个动作标签，说明当前可见输入缺少区分这些 source subflow 的信息。我们没有猜哪一个标签“错了”，而是按现有线性基线的 eligibility rule（此前至少一轮 customer）生成 v0.4，过滤四条无客户历史 train action 行。此处记录的是项目级数据取舍；若后续模型输入加入经审核的 subflow/task context、或者基线改用新合同，应重新审查样本资格与训练/评估口径。
+数据准备不能只检查行数和 JSON schema。[`audit_sft_raw_action_inputs.py`](../../projects-25-vertical-post-training/customer-support-workflow/scripts/audit_sft_raw_action_inputs.py) 对完成模板化的 prompt 做规范化哈希分组，并用 lineage 连接目标标签；审计 v0.2 还会验证源 manifest/文件哈希，并将筛选后的 source sample ID 与动作标签按顺序逐行比对，报告不保存对话文本。v0.3 暴露出完全相同的空历史 prompt 对应三个动作标签，说明当前可见输入缺少区分这些 source subflow 的信息。我们没有猜哪一个标签“错了”，而是按现有线性基线的 eligibility rule（此前至少一轮 customer）生成 v0.4，过滤四条无客户历史 train action 行。此处记录的是项目级数据取舍；若后续模型输入加入经审核的 subflow/task context、或者基线改用新合同，应重新审查样本资格与训练/评估口径。
 
 把当前样本的消息骨架展开后，大致是：
 
@@ -60,12 +60,12 @@ assistant-only 不会把 prompt 从上下文里删掉。它只是不要求模型
 这一章使用的监督从固定 ABCD train split 来，转换过程和 lineage 已在[第六章](06-监督样本与模板.md)展开。运行机器上先生成决策前缀，再筛选 raw action event。原始数据与派生对话都放在仓库外；公开仓库有 MIT LICENSE 并不等于 README 已确认所有数据资产都受同一许可覆盖，仓库不提交对话副本或模型权重。
 
 ```bash
-uv run --project projects/customer-support-workflow --frozen \
-  python projects/customer-support-workflow/scripts/build_decision_samples.py \
+uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen \
+  python projects-25-vertical-post-training/customer-support-workflow/scripts/build_decision_samples.py \
   --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples-20261218-v2
 
-python3 projects/customer-support-workflow/scripts/prepare_sft_raw_event.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_sft_raw_event.py \
   --input-dir /tmp/book25-decision-samples-20261218-v2 \
   --output-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4
 ```
@@ -82,13 +82,13 @@ python3 projects/customer-support-workflow/scripts/prepare_sft_raw_event.py \
 
 ```bash
 python3 -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
-python3 -m pip install -r projects/customer-support-workflow/requirements-sft.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-sft.txt
 ```
 
-独立依赖清单见 [`requirements-sft.txt`](../../projects/customer-support-workflow/requirements-sft.txt)。先在训练所用的同一容器与 Python 环境中运行数据、mask 和运行时预检；报告会列出 Python/PyTorch/Transformers/Accelerate 版本、PyTorch CUDA 可用性、`CUDA_VISIBLE_DEVICES`、进程可见 GPU 的型号/计算能力/总显存。预检 JSON 还会在加载模型权重前记录一个带 UTC 时间戳的 GPU memory snapshot：每张进程可见卡的当前全局空闲显存和总显存，来源是 PyTorch [`torch.cuda.mem_get_info`](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.memory.mem_get_info.html)。它是采样时刻的观测，不会为本进程预留显存，也不保证随后加载或训练一定成功；开始训练前仍要重新看目标容器内的 `nvidia-smi`。预检会打印 JSON；传入 `--preflight-report` 后，还会把同一份 JSON 写到仓库外的新路径，路径不能位于输入或训练输出目录，也不能覆盖已有报告。它加载 tokenizer，但不加载模型权重或训练。成功写出报告后若要复跑（例如换 GPU 或调整依赖、截断长度），为本次尝试换一个报告文件名；旧报告保留，不能覆盖：
+独立依赖清单见 [`requirements-sft.txt`](../../projects-25-vertical-post-training/customer-support-workflow/requirements-sft.txt)。先在训练所用的同一容器与 Python 环境中运行数据、mask 和运行时预检；报告会列出 Python/PyTorch/Transformers/Accelerate 版本、PyTorch CUDA 可用性、`CUDA_VISIBLE_DEVICES`、进程可见 GPU 的型号/计算能力/总显存。预检 JSON 还会在加载模型权重前记录一个带 UTC 时间戳的 GPU memory snapshot：每张进程可见卡的当前全局空闲显存和总显存，来源是 PyTorch [`torch.cuda.mem_get_info`](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.memory.mem_get_info.html)。它是采样时刻的观测，不会为本进程预留显存，也不保证随后加载或训练一定成功；开始训练前仍要重新看目标容器内的 `nvidia-smi`。预检会打印 JSON；传入 `--preflight-report` 后，还会把同一份 JSON 写到仓库外的新路径，路径不能位于输入或训练输出目录，也不能覆盖已有报告。它加载 tokenizer，但不加载模型权重或训练。成功写出报告后若要复跑（例如换 GPU 或调整依赖、截断长度），为本次尝试换一个报告文件名；旧报告保留，不能覆盖：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-preflight \
   --loss-scope assistant_only \
@@ -105,7 +105,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 先为同一 Base checkpoint 记录训练前的 task baseline。`--eval-limit 256` 会按 sample ID 的 SHA-256 稳定选取 256 条 dev 记录，避免每次跑到不同子集；最终可用 `--eval-limit 0` 重跑完整 dev。生成评估不读取 test。
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-base-dev-256 \
   --model Qwen/Qwen2.5-1.5B \
@@ -120,7 +120,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 接着在同一数据、Base revision、micro-batch、梯度累积、长度和步数下分别训练完整序列与 assistant-only 两个全参数分支。每个目录都保存自己独立的 checkpoint、run report 和不含对话正文的 action 预测记录；两个分支都不从另一个分支的 checkpoint 接续。
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-full-sequence \
   --model Qwen/Qwen2.5-1.5B \
@@ -137,7 +137,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only \
   --model Qwen/Qwen2.5-1.5B \
@@ -156,7 +156,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 这两个 200-step 配置是短规模起点，不是完整 epoch，也不能预先保证效果。若要恢复 assistant-only 分支，应保留原 output dir 和全部训练参数，再指定 Trainer checkpoint：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only \
   --model Qwen/Qwen2.5-1.5B \
@@ -180,7 +180,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 短跑先用稳定的 256 条 dev 子集检查流程；决定比较的训练目标后，再分别对 full-sequence 与 assistant-only checkpoint 运行完整 dev 生成评估。两次评估使用同一数据、Base、长度、精度和解码设置，输出分开放，以保留各自完整报告：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-full-sequence-full-dev \
   --model /tmp/book25-sft-full-sequence/final_model \
@@ -190,7 +190,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --max-seq-length 512 \
   --eval-limit 0
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only-full-dev \
   --model /tmp/book25-sft-assistant-only/final_model \
@@ -204,7 +204,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 使用比较器评估这两种训练目标下的完整 dev 生成指标：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_sft_runs.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_sft_runs.py \
   --allow-loss-scope-difference \
   --report full_sequence=/tmp/book25-sft-full-sequence-full-dev/run-report.json \
   --report assistant_only=/tmp/book25-sft-assistant-only-full-dev/run-report.json
@@ -234,9 +234,9 @@ W_next = W - learning_rate × ΔW
 先在目标容器安装更新后的 SFT 依赖，然后用 GaLore 做同环境预检。该预检不下载或加载模型，但会确认固定依赖版本和 `TrainingArguments` 所需接口：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-sft.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-sft.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-galore-preflight \
   --loss-scope assistant_only \
@@ -255,7 +255,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 先用更新后的 runner 重跑 assistant-only AdamW 参考，再以完全相同训练参数跑 GaLore；不要把两个运行放进同一输出目录：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only-adamw-v2 \
   --model Qwen/Qwen2.5-1.5B \
@@ -271,7 +271,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --save-steps 100 \
   --eval-limit 256
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only-galore-r64-gap50 \
   --model Qwen/Qwen2.5-1.5B \
@@ -294,19 +294,19 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 完整 dev 评估时分别加载各自的 final model 并设置 `--eval-limit 0`：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only-adamw-v2-full-dev \
   --model /tmp/book25-sft-assistant-only-adamw-v2/final_model \
   --loss-scope assistant_only --precision fp16 --eval-only --max-seq-length 512 --eval-limit 0
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only-galore-r64-gap50-full-dev \
   --model /tmp/book25-sft-assistant-only-galore-r64-gap50/final_model \
   --loss-scope assistant_only --precision fp16 --eval-only --max-seq-length 512 --eval-limit 0
 
-python3 projects/customer-support-workflow/scripts/compare_sft_runs.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_sft_runs.py \
   --allow-optimizer-difference \
   --report adamw=/tmp/book25-sft-assistant-only-adamw-v2-full-dev/run-report.json \
   --report galore=/tmp/book25-sft-assistant-only-galore-r64-gap50-full-dev/run-report.json
@@ -329,7 +329,7 @@ python3 projects/customer-support-workflow/scripts/compare_sft_runs.py \
 
 OOM 诊断要把设备全局状态和 PyTorch 本进程状态分开。预检的 `gpu_memory_snapshot` 是模型加载前一次查询；真正启动前重新运行 `nvidia-smi`，因为其它进程可能已经改变可用量。成功运行的报告中，`peak_allocated_gib` 近似追踪 PyTorch 张量实际占用峰值，`peak_reserved_gib` 是 PyTorch 缓存分配器管理过的峰值；缓存中未被张量使用的块也可能显示为设备已用显存，二者差值本身不能证明碎片化。[PyTorch CUDA 2.10 文档](https://docs.pytorch.org/docs/2.10/notes/cuda.html#memory-management)区分了 allocated 与 reserved，并说明 `empty_cache()` 只能释放未占用的缓存块，不能释放仍被张量占用的显存。
 
-[共享捕获器](../../projects/customer-support-workflow/scripts/cuda_oom_reporting.py)供 DAPT、raw-action 全参数 SFT、PEFT、response-SFT 与 DPO runner 调用。runner 捕获 PyTorch `torch.cuda.OutOfMemoryError` 后，会尝试在本次输出目录写一份新的 `cuda-oom-failure-<UTC时间>-<PID>.json`，记录失败阶段、命令参数、已收集的数据/模型摘要、runtime/allocator 设置、当前 allocator 计数、allocator 报告的峰值及采样时的全局 GPU 显存；若版本和 backend 提供对应计数，还会保存 `inactive_split_bytes`、分配重试次数、OOM 次数和请求字节数等 `memory_stats` 项。[PyTorch 的统计 API](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.memory.memory_stats.html)注明 `cudaMallocAsync` backend 下部分值可能恒为零，因此要先看报告里的 allocator backend，不能由某一数字直接断定碎片化。报告同时标出峰值计数器重置所在阶段；如果模型加载阶段就失败，计数器可能尚未重置。失败后的 CUDA 查询是尽力收集，部分字段可能带 `capture_error`。runner 会重新抛出原异常，因此进程仍以失败退出，完整 traceback 仍由终端提供。[PyTorch 2.10 将 `torch.cuda.OutOfMemoryError` 定义为设备内存不足异常](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.OutOfMemoryError.html)。
+[共享捕获器](../../projects-25-vertical-post-training/customer-support-workflow/scripts/cuda_oom_reporting.py)供 DAPT、raw-action 全参数 SFT、PEFT、response-SFT 与 DPO runner 调用。runner 捕获 PyTorch `torch.cuda.OutOfMemoryError` 后，会尝试在本次输出目录写一份新的 `cuda-oom-failure-<UTC时间>-<PID>.json`，记录失败阶段、命令参数、已收集的数据/模型摘要、runtime/allocator 设置、当前 allocator 计数、allocator 报告的峰值及采样时的全局 GPU 显存；若版本和 backend 提供对应计数，还会保存 `inactive_split_bytes`、分配重试次数、OOM 次数和请求字节数等 `memory_stats` 项。[PyTorch 的统计 API](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.memory.memory_stats.html)注明 `cudaMallocAsync` backend 下部分值可能恒为零，因此要先看报告里的 allocator backend，不能由某一数字直接断定碎片化。报告同时标出峰值计数器重置所在阶段；如果模型加载阶段就失败，计数器可能尚未重置。失败后的 CUDA 查询是尽力收集，部分字段可能带 `capture_error`。runner 会重新抛出原异常，因此进程仍以失败退出，完整 traceback 仍由终端提供。[PyTorch 2.10 将 `torch.cuda.OutOfMemoryError` 定义为设备内存不足异常](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.OutOfMemoryError.html)。
 
 这份 side report 不能代替命令、完整 stdout/stderr、预检 JSON 与失败前后目标容器的 `nvidia-smi` 输出；也不能把其他 CUDA/驱动异常自动判成 OOM。诊断时先按报告阶段区分模型加载、trainer 初始化、训练更新、checkpoint 保存、loss 评估和生成评估，再检查 traceback 与显存证据。不要用另一次成功运行的峰值替代失败现场。只有 allocator 统计显示较多 inactive split blocks 时，才把 `PYTORCH_ALLOC_CONF=max_split_size_mb:...` 作为最后手段单独试验；官方文档指出它可能降低性能，不能作为默认 OOM 开关。下一次尝试用新输出目录，并一次只改一个资源变量，才能把效果变化归因到具体调整。
 
@@ -342,7 +342,7 @@ OOM 诊断要把设备全局状态和 PyTorch 本进程状态分开。预检的 
 当前知识/人设扩展 v0.4 的响应轨有 24 条手写合成草案、12 个 family，覆盖规则生效时点、customer-reported 与 mock 状态、偏好资料同意/作用域、客户后续改口、助手动作权限、账户恢复与核验边界等。031–032 通过 `profile_ref` 和查找时点关联资料；审核包生成器用项目 resolver 生成或复核模型可见的 canonical profile 状态，并记录 resolver hash。它们仍全部 `pending_review`；其中 `candidate_behavior_for_review` 只是审核线索，不是可训练的人工示范。难度增加是为了把待攻关点拆开观察，不代表样本自动适合训练；每条仍需审查输入是否充分、候选目标是否有依据、是否应删除或改写。[数据质量证据记录](../../research/book25-challenge-data-quality-evidence-2026-12-17.md)说明了外部研究的适用边界。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_sft_behavioral_response.py review-packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_sft_behavioral_response.py review-packet \
   --output-dir /tmp/book25-response-sft-review-20261218-v8
 ```
 
@@ -351,7 +351,7 @@ python3 projects/customer-support-workflow/scripts/prepare_sft_behavioral_respon
 逐条审样、记录上下文和保留争议/验证状态，是本项目的质量管理选择，不代表哈希能证明目标正确；数据集标注质量研究也把标注者管理、分歧仲裁和数据验证列为需要报告的环节，并提醒一致性统计容易被误用。[审样流程证据记录](../../research/book25-response-sft-review-evidence-2026-12-17.md)
 
 ```bash
-python3 projects/customer-support-workflow/scripts/prepare_sft_behavioral_response.py export \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_sft_behavioral_response.py export \
   --review-file /tmp/book25-response-sft-private/review-decisions.jsonl \
   --output-dir /tmp/book25-response-sft-v4
 ```
@@ -361,7 +361,7 @@ python3 projects/customer-support-workflow/scripts/prepare_sft_behavioral_respon
 先用固定 tokenizer 检查 chat template、prompt/full 前缀、assistant end token、样本和目标 token 数。超过上限时脚本直接失败，要求显式提高长度或修改审核样本，不静默截断：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v4 \
   --output-dir /tmp/book25-response-sft-preflight \
   --loss-scope assistant_only \
@@ -373,7 +373,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 在调数据前先固定 Base dev 参照；当前使用模型 revision 与 PPO 支线相同：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v4 \
   --output-dir /tmp/book25-response-sft-base-dev \
   --model Qwen/Qwen2.5-0.5B-Instruct \
@@ -387,7 +387,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 短训一条全参数 assistant-only 分支。命令显式指定 FP16；如果 Python 进程不可用 CUDA，脚本会在加载模型前失败。报告中的设备信息仍需结合目标容器实际空闲显存判断，不把 0.5B 模型等同于显存承诺：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v4 \
   --output-dir /tmp/book25-response-sft-full \
   --model Qwen/Qwen2.5-0.5B-Instruct \
@@ -405,7 +405,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 训练期的 dev token loss 会使用 approved target，但 `dev-response-predictions.jsonl` 只写输入和模型输出，不暴露 reference、模型来源或 family，供第十一章生成盲化 rubric packet；不能只看 loss 选择 checkpoint。固定配置与 checkpoint 后，才用保留集生成盲化输出。命令要求 `--eval-only --eval-split holdout`：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v4 \
   --output-dir /tmp/book25-response-sft-holdout-final \
   --model /tmp/book25-response-sft-full/final_model \

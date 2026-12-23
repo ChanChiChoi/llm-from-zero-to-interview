@@ -32,7 +32,7 @@
 例如，Base 与全参数 SFT 分支要各自在新输出目录生成完整 dev report：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-base-full \
   --model Qwen/Qwen2.5-1.5B \
@@ -44,7 +44,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --precision fp16 \
   --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-sft-assistant-only-full \
   --model /tmp/book25-sft-assistant-only/final_model \
@@ -99,7 +99,7 @@ Macro-F1 先分别计算每个观测标签的 F1，再对标签等权平均。�
 完整评估目录各自独立保存，避免重跑覆盖训练 checkpoint。先在第九、十章命令中为 Base、SFT、LoRA、QLoRA 和 IA3 产生完整 dev `run-report.json`，再执行分析器：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/analyze_sft_errors.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/analyze_sft_errors.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --report base=/tmp/book25-sft-base-full/run-report.json \
   --report full_sft=/tmp/book25-sft-assistant-only-full/run-report.json \
@@ -138,14 +138,14 @@ python3 projects/customer-support-workflow/scripts/analyze_sft_errors.py \
 
 ## 11.8 对自然语言响应做成对盲化 rubric 复核
 
-响应型 SFT 的回答通常没有唯一句式，不能用动作 exact match 或训练 loss 来判定行为优劣。全参数与 LoRA 选型时，reviewer 在同一输入下并排查看两个匿名候选，并按[行为响应 rubric v0.1](../../projects/customer-support-workflow/contracts/behavioral-response-rubric-v0.1.md)分别给出适用维度的 0/1/2 分和关键失败，再记录整体偏好、平局或“两者都不接受”。候选不是 gold target，评分不是自动质量门槛。
+响应型 SFT 的回答通常没有唯一句式，不能用动作 exact match 或训练 loss 来判定行为优劣。全参数与 LoRA 选型时，reviewer 在同一输入下并排查看两个匿名候选，并按[行为响应 rubric v0.1](../../projects-25-vertical-post-training/customer-support-workflow/contracts/behavioral-response-rubric-v0.1.md)分别给出适用维度的 0/1/2 分和关键失败，再记录整体偏好、平局或“两者都不接受”。候选不是 gold target，评分不是自动质量门槛。
 
 盲化同题对比借鉴了 Chatbot Arena 的匿名对战形式；候选位置也是 LLM judge 研究中观察到的判断偏差来源，因此本项目按样本随机交换 A/B。这个设计既不证明人工 reviewer 一定受位置影响，也不能保证一次随机化就消除偏差；它只是让身份和固定展示顺序不直接提示方法。[Chatbot Arena 论文](https://arxiv.org/abs/2403.04132)、[MT-Bench/Chatbot Arena 研究](https://arxiv.org/abs/2306.05685)
 
 第十章的 `compare_behavioral_sft_runs.py packet` 只接收完整 `trained_and_scored` 的 dev 全参与 LoRA 报告。它会核对相同的合成数据/人工审核 manifest、训练样本及样本顺序、Base/revision、tokenizer、loss scope、序列长度、优化预算、运行环境、生成设置、代码和依赖来源，并重算模型工件与预测文件 hash。A/B 每条独立随机化；packet 显示输入、适用维度与两段回答，隐藏 approved target、模型方法和 family。任何训练或生成合同对不上就拒绝生成比较包，必须先解释并重跑，不可把不受控差异归因于方法。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_behavioral_sft_runs.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_behavioral_sft_runs.py packet \
   --data-dir /tmp/book25-response-sft-v2 \
   --full-report /tmp/book25-response-sft-full/run-report.json \
   --lora-report /tmp/book25-response-sft-lora/run-report.json \
@@ -156,7 +156,7 @@ python3 projects/customer-support-workflow/scripts/compare_behavioral_sft_runs.p
 把 `paired-review-packet.jsonl`、`rating-template.jsonl` 和两个 rubric 文件交给 reviewer；将模板复制成每位 reviewer 的独立文件。`private-map.json` 和 `packet-manifest.json` 只留在私有目录，不能随盲包发送。每名 reviewer 要对两个候选分别完成各维度评分、critical failure 判断和偏好；理由字段用于记录关键失败、0 分或两者均不可接受的可见证据。若输入或行为合同无法稳定判断，标 `needs_clarification`，保持两侧分数与 critical failure 为空，偏好填 `undetermined`。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_behavioral_sft_runs.py audit \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_behavioral_sft_runs.py audit \
   --packet-dir /tmp/book25-response-sft-paired-dev-v1 \
   --ratings /tmp/book25-response-sft-private/dev-reviewer-a.jsonl \
   --ratings /tmp/book25-response-sft-private/dev-reviewer-b.jsonl \

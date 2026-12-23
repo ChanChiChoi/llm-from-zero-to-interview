@@ -33,7 +33,7 @@ r_{\theta}(x,y)=\beta\left[\log \pi_{\theta}(y\mid x)-\log \pi_{\mathrm{ref}}(y\
 数据从第十二章人工审核后的 canonical 偏好文件生成，再沿用第十三章的同一 family 切分，保证 Reward Model、PPO 和 DPO 能对齐训练与验证样本。这里复用既有数据准备命令，而不是为 DPO 单独重新切分：
 
 ~~~bash
-python3 projects/customer-support-workflow/scripts/prepare_reward_model_data.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_reward_model_data.py \
   --canonical-input /tmp/book25-preferences-train-v02.jsonl \
   --output-dir /tmp/book25-reward-data-v02 \
   --validation-fraction 0.2 \
@@ -56,15 +56,15 @@ python3 projects/customer-support-workflow/scripts/prepare_reward_model_data.py 
 
 ## 15.3 运行 DPO 并留住可比较的证据
 
-DPO 使用单独的 [requirements-dpo.txt](../../projects/customer-support-workflow/requirements-dpo.txt)：PyTorch 仍按目标机器 CUDA wheel 单独安装，再安装固定依赖。这里锁 `trl==1.19.0`，与 PPO 第十四章的 `trl==1.9.0` 环境隔离，避免把两版 API 混在同一个训练环境里。
+DPO 使用单独的 [requirements-dpo.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-dpo.txt)：PyTorch 仍按目标机器 CUDA wheel 单独安装，再安装固定依赖。这里锁 `trl==1.19.0`，与 PPO 第十四章的 `trl==1.9.0` 环境隔离，避免把两版 API 混在同一个训练环境里。
 
 先对获批偏好数据和响应型 SFT LoRA adapter 做预检。预检仍需能加载 tokenizer，但不会加载训练模型权重或启动训练；输出只存放在仓库外：
 
 ~~~bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-dpo.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-dpo.txt
 python3 -c "import torch, transformers, peft, trl, datasets; print(torch.__version__, torch.cuda.is_available(), transformers.__version__, peft.__version__, trl.__version__, datasets.__version__)"
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py \
   --method lora \
   --sft-adapter /tmp/book25-response-sft-lora/final_model \
   --data-dir /tmp/book25-reward-data-v02 \
@@ -76,7 +76,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 完成预检且确认提示、回答、family 和长度都符合审核合同后，在新目录启动一个短训练分支：
 
 ~~~bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_dpo.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py \
   --method lora \
   --sft-adapter /tmp/book25-response-sft-lora/final_model \
   --data-dir /tmp/book25-reward-data-v02 \
@@ -96,7 +96,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 
 默认学习率是本项目的起跑配置，不是推荐到所有任务的最优值：脚本将全参数初值设为 `1e-6`、LoRA 初值设为 `1e-5`，`beta` 初值为 `0.1`。固定版 TRL 配置说明了 beta 的 reference 偏离控制语义，并开放 reference log-prob 预计算以减少训练时保留 reference 模型的显存占用；预计算会增加训练前的数据遍历时间，且 reference 固定时才适用。[TRL 1.19.0 DPOConfig](https://raw.githubusercontent.com/huggingface/trl/v1.19.0/trl/trainer/dpo_config.py)列出当前参数边界。资源确实不足时可以在全参数命令加 `--precompute-ref-log-probs`，但先保留同样的数据和超参做对照。
 
-预检输出目录先保存 `preflight-report.json`。实际训练运行还会保存 TRL 训练目录、最终 checkpoint/adapter、`model_lineage.json` 和 `run-report.json`；LoRA 分支另有 DPO adapter 配置。报告记录偏好 manifest 与 split hash、SFT 起点 hash、软件版本、参数、token 长度、训练日志、pairwise validation 指标、训练耗时和可用时的 CUDA 峰值显存。`trainer.train()` 或 `trainer.evaluate()` 执行期间的一般异常会写入 `failure-report.json`；其 phase 字段区分训练和偏好验证。[第九章共用的 OOM handler](../../projects/customer-support-workflow/scripts/cuda_oom_reporting.py)覆盖更早和更晚的阶段：当 PyTorch 抛出 `torch.cuda.OutOfMemoryError` 时，会尽力在输出目录写入唯一的 `cuda-oom-failure-<UTC时间>-<PID>.json`，记录 tokenizer/数据预检、底座加载、LoRA adapter 加载、DPOTrainer/reference 构造、训练、偏好验证、checkpoint 保存、资源采样或报告写入阶段，以及 Python/PyTorch/CUDA runtime、allocator backend/设置、当时可读取的 allocator 计数和设备显存。写出 OOM side report 后仍重新抛出原异常，保持失败退出和终端 traceback；异常后的 CUDA 诊断可能部分缺失，报告也不能替代完整 stdout/stderr、preflight 和失败前后的目标机 `nvidia-smi`。[PyTorch 2.10 的 OOM API](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.OutOfMemoryError.html)定义了这类设备内存异常。不要只把最终 adapter 复制走：没有报告就无法知道它从哪个 SFT 版本、哪版偏好数据和哪组配置产生。
+预检输出目录先保存 `preflight-report.json`。实际训练运行还会保存 TRL 训练目录、最终 checkpoint/adapter、`model_lineage.json` 和 `run-report.json`；LoRA 分支另有 DPO adapter 配置。报告记录偏好 manifest 与 split hash、SFT 起点 hash、软件版本、参数、token 长度、训练日志、pairwise validation 指标、训练耗时和可用时的 CUDA 峰值显存。`trainer.train()` 或 `trainer.evaluate()` 执行期间的一般异常会写入 `failure-report.json`；其 phase 字段区分训练和偏好验证。[第九章共用的 OOM handler](../../projects-25-vertical-post-training/customer-support-workflow/scripts/cuda_oom_reporting.py)覆盖更早和更晚的阶段：当 PyTorch 抛出 `torch.cuda.OutOfMemoryError` 时，会尽力在输出目录写入唯一的 `cuda-oom-failure-<UTC时间>-<PID>.json`，记录 tokenizer/数据预检、底座加载、LoRA adapter 加载、DPOTrainer/reference 构造、训练、偏好验证、checkpoint 保存、资源采样或报告写入阶段，以及 Python/PyTorch/CUDA runtime、allocator backend/设置、当时可读取的 allocator 计数和设备显存。写出 OOM side report 后仍重新抛出原异常，保持失败退出和终端 traceback；异常后的 CUDA 诊断可能部分缺失，报告也不能替代完整 stdout/stderr、preflight 和失败前后的目标机 `nvidia-smi`。[PyTorch 2.10 的 OOM API](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.OutOfMemoryError.html)定义了这类设备内存异常。不要只把最终 adapter 复制走：没有报告就无法知道它从哪个 SFT 版本、哪版偏好数据和哪组配置产生。
 
 ## 15.4 训练曲线升高，不等于助手变好
 

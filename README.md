@@ -177,7 +177,7 @@ python3 scripts/build_pdfs.py --dry-run
 ├── book-23-ai-infra/
 ├── book-24-llm-inference-engine/
 ├── book-25-vertical-post-training/
-├── projects/
+├── projects-25-vertical-post-training/
 │   ├── customer-support-workflow/ # 第 25 册当前主线
 │   └── bank-support-ticket-routing/ # 旧方案历史项目
 └── book-llm-engineer/

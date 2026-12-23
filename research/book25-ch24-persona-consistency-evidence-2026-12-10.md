@@ -27,9 +27,9 @@
 
 ## 对应项目资产
 
-- projects/customer-support-workflow/contracts/persona-profile-contract-v0.1.md
-- projects/customer-support-workflow/knowledge-drafts/persona-profile-store.draft-v0.1.json
-- projects/customer-support-workflow/challenge-drafts/persona-consistency-samples.draft-v0.1.json
-- projects/customer-support-workflow/preferences/persona-preference-candidates.draft-v0.1.jsonl
-- projects/customer-support-workflow/preferences/persona-preference-rubric-v0.1.md
-- projects/customer-support-workflow/scripts/resolve_persona_profiles.py
+- projects-25-vertical-post-training/customer-support-workflow/contracts/persona-profile-contract-v0.1.md
+- projects-25-vertical-post-training/customer-support-workflow/knowledge-drafts/persona-profile-store.draft-v0.1.json
+- projects-25-vertical-post-training/customer-support-workflow/challenge-drafts/persona-consistency-samples.draft-v0.1.json
+- projects-25-vertical-post-training/customer-support-workflow/preferences/persona-preference-candidates.draft-v0.1.jsonl
+- projects-25-vertical-post-training/customer-support-workflow/preferences/persona-preference-rubric-v0.1.md
+- projects-25-vertical-post-training/customer-support-workflow/scripts/resolve_persona_profiles.py

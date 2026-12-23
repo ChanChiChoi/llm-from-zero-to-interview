@@ -38,7 +38,7 @@ rank `r` 控制低秩子空间的宽度。提高 rank 通常会增加 adapter �
 安装本章依赖前，先使用第八、九章选定的 PyTorch CUDA wheel。`requirements-peft.txt` 不安装或替换 PyTorch，这是为了避免 pip 自动选错当前容器需要的 CUDA 版本。PEFT 0.22.0 要求 Python 3.11 或更新；Transformers 5.27.0 需要 PyTorch 2.6 以上。[PEFT 发布元数据](https://pypi.org/project/peft/0.22.0/)、[Transformers 5.27 依赖](https://github.com/huggingface/transformers/blob/v5.27.0/setup.py)
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-peft.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-peft.txt
 ```
 
 先在目标训练容器里运行 `nvidia-smi`，选定一张当前空闲的卡，再把它的容器内编号设给 `CUDA_VISIBLE_DEVICES`。下面的 `0` 只是示例编号；容器卡号不一定和宿主机一致。PEFT 预检复用第九章的运行时快照，会记录 PyTorch 是否能访问 CUDA、进程可见设备、卡型、计算能力、总显存和 `CUDA_VISIBLE_DEVICES`，另附一份带 UTC 时间戳的全局空闲显存快照。后者来自 PyTorch [`torch.cuda.mem_get_info`](https://docs.pytorch.org/docs/2.10/generated/torch.cuda.memory.mem_get_info.html)，只代表采样时刻，不锁定显存或保证后续训练可行；开始训练前要重新查看目标容器的 `nvidia-smi`。宿主机 `nvidia-smi` 有卡，不能替代训练进程中的 `runtime.cuda_available=true` 检查；还要确认该卡资源符合本次设置。
@@ -48,7 +48,7 @@ python3 -m pip install -r projects/customer-support-workflow/requirements-peft.t
 `--preflight-only` 默认把 JSON 打到标准输出。加上 `--preflight-report` 可额外保存一份可回传的 JSON；路径必须是仓库、输入目录和训练输出目录之外的新文件，脚本不会覆盖旧报告。这样预检和正式训练可以共用同一个空 `--output-dir`，报告本身不会占住训练目录。
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/lora-alllinear-r8-v1 \
   --method lora \
@@ -64,7 +64,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 预检清单通过后，移除 `--preflight-only`，保持其他参数一致，执行 LoRA 训练：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/lora-alllinear-r8-v1 \
   --method lora \
@@ -108,8 +108,8 @@ PEFT 0.22.0 在 LoRA 配置中通过 `use_dora=True` 打开此分支。项目 ru
 先以同一组参数做数据和依赖预检，再去掉 `--preflight-only` 运行短训练。两次命令都应使用同一份审核后的 raw-action SFT 输入和同一空输出目录；正式运行会保留训练报告和独立 adapter：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-v1 --method dora --lora-targets all-linear --lora-rank 8 --lora-alpha 16 --lora-dropout 0.05 --precision fp16 --max-steps 200 --eval-limit 256 --preflight-only --preflight-report /tmp/book25-peft-preflight/dora-alllinear-r8-v1.json --local-files-only
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-v1 --method dora --lora-targets all-linear --lora-rank 8 --lora-alpha 16 --lora-dropout 0.05 --precision fp16 --max-steps 200 --eval-steps 100 --save-steps 100 --batch-size 1 --gradient-accumulation-steps 8 --learning-rate 2e-5 --eval-limit 256 --local-files-only
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-v1 --method dora --lora-targets all-linear --lora-rank 8 --lora-alpha 16 --lora-dropout 0.05 --precision fp16 --max-steps 200 --eval-limit 256 --preflight-only --preflight-report /tmp/book25-peft-preflight/dora-alllinear-r8-v1.json --local-files-only
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-v1 --method dora --lora-targets all-linear --lora-rank 8 --lora-alpha 16 --lora-dropout 0.05 --precision fp16 --max-steps 200 --eval-steps 100 --save-steps 100 --batch-size 1 --gradient-accumulation-steps 8 --learning-rate 2e-5 --eval-limit 256 --local-files-only
 ```
 
 DoRA 增加可学习幅度参数和权重归一化计算，因此它虽仍是 PEFT，训练和未合并推理也可能比纯 LoRA 更贵。论文中的训练优化会把列范数从梯度图中 detach；PEFT v0.22.0 实现也采用对应处理。部署前应比较 adapter 动态加载与合并导出的输出、延迟和内存：原论文称合并后不额外增加推理延迟，PEFT 文档则提醒未合并 DoRA adapter 有额外开销并建议推理时合并。DoRA 当前在该 PEFT 版本只支持 Linear 和 Conv2D 层；本项目 `all-linear` 的实际模块注入仍待目标容器验证。该版本还不支持以 `adapter_names` 在同一 batch 混合选择 DoRA adapter。DoRA 的额外成本、低 rank 时是否改善行为、是否值得合并，都由同合同实验回答，而不是沿用论文排名。[PEFT v0.22.0 LoRA 文档](https://huggingface.co/docs/peft/v0.22.0/package_reference/lora)
@@ -121,7 +121,7 @@ QLoRA 的核心不是“把训练结果保存成 4-bit”，而是在冻结的 4
 Qwen2.5-1.5B 的固定底座尚未在本章目标容器进行 4-bit 实跑。宿主机曾报告有 V100，但是否能用要看当前容器里 `torch.cuda.is_available()`、GPU 名称、PyTorch CUDA wheel、bitsandbytes 版本及实际加载。NVIDIA V100 的 compute capability 是 7.0；bitsandbytes 当前安装说明给出 CUDA 版 NVIDIA GPU CC 6.0+ 的支持条件，因此 V100 架构满足该项最低门槛，但这不能代替容器中的 CUDA kernel 与 PyTorch 组合验证。[NVIDIA Compute Capability](https://developer.nvidia.com/cuda/gpus/legacy)、[bitsandbytes 安装说明](https://huggingface.co/docs/bitsandbytes/installation)
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/qlora-alllinear-r8-v1 \
   --method qlora \
@@ -152,7 +152,7 @@ LoRA 用低秩矩阵表示可训练增量；IA3 使用可学习缩放向量调�
 PEFT v0.22.0 的 Qwen2 映射为 `q_proj`、`v_proj` 和 `down_proj`，其中 `down_proj` 作为 feed-forward module。脚本把该映射显式写入 IA3Config，避免依赖未经检查的默认模型识别；注入前后还应从日志中核对可训练参数确实大于零且远小于全部参数。PEFT 的不同架构映射可以不同，不能把这里的模块名字复制到所有模型。[PEFT v0.22.0 IA3 源码](https://github.com/huggingface/peft/blob/v0.22.0/src/peft/utils/constants.py)
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/ia3-v1 \
   --method ia3 \
@@ -174,7 +174,7 @@ IA3 不是“更窄 rank 的 LoRA”。它的更新参数结构、支持的注�
 训练时使用稳定 hash 选出的 256 条 dev 子集，目的是快速发现程序错误和明显回归。候选方法比较和最终选择前，要分别对当前六个 PEFT adapter 做一次完整 dev 评估；经典 bottleneck Adapter 也必须用相同输入单独完整复评。评估输出放进新的目录，不覆盖训练目录或 adapter：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/lora-alllinear-r8-dev-full \
   --method lora \
@@ -184,9 +184,9 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --precision fp16 \
   --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-dev-full --method dora --adapter-path /tmp/book25-peft-runs/dora-alllinear-r8-v1/final_model --eval-only --eval-limit 0 --precision fp16 --local-files-only
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-dev-full --method dora --adapter-path /tmp/book25-peft-runs/dora-alllinear-r8-v1/final_model --eval-only --eval-limit 0 --precision fp16 --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/qlora-alllinear-r8-dev-full \
   --method qlora \
@@ -196,7 +196,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --precision fp16 \
   --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/ia3-dev-full \
   --method ia3 \
@@ -206,11 +206,11 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --precision fp16 \
   --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/prompt-tuning-dev-full --method prompt_tuning --num-virtual-tokens 20 --adapter-path /tmp/book25-peft-runs/prompt-tuning-v1/final_model --eval-only --eval-limit 0 --precision fp16 --local-files-only
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/prompt-tuning-dev-full --method prompt_tuning --num-virtual-tokens 20 --adapter-path /tmp/book25-peft-runs/prompt-tuning-v1/final_model --eval-only --eval-limit 0 --precision fp16 --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/prefix-tuning-dev-full --method prefix_tuning --num-virtual-tokens 20 --adapter-path /tmp/book25-peft-runs/prefix-tuning-v1/final_model --eval-only --eval-limit 0 --precision fp16 --local-files-only
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --output-dir /tmp/book25-peft-runs/prefix-tuning-dev-full --method prefix_tuning --num-virtual-tokens 20 --adapter-path /tmp/book25-peft-runs/prefix-tuning-v1/final_model --eval-only --eval-limit 0 --precision fp16 --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --model /tmp/book25-sft-assistant-only/final_model \
   --output-dir /tmp/book25-peft-runs/full-sft-dev-full \
@@ -234,7 +234,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 如果默认横评因训练协议或运行环境差异而拒绝，先查看报错中的各分支合同。需要做学习率、优化器或资源配置的单变量尝试时，可加 `--allow-training-protocol-difference` 生成质量/成本参考；输出会逐支展示协议 JSON，并明确标记这些结果不能直接归因于方法本身。使用该模式前应确认每个 run 只改变了本轮要研究的变量。它不能与 `--allow-loss-scope-difference` 合用；比较 full-sequence 与 assistant-only 时仍要求相同训练协议。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_sft_runs.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_sft_runs.py \
   --report full_sft=/tmp/book25-peft-runs/full-sft-dev-full/run-report.json \
  --report lora=/tmp/book25-peft-runs/lora-alllinear-r8-dev-full/run-report.json \
   --report dora=/tmp/book25-peft-runs/dora-alllinear-r8-dev-full/run-report.json \
@@ -246,7 +246,7 @@ python3 projects/customer-support-workflow/scripts/compare_sft_runs.py \
 Prefix Tuning 因关闭 gradient checkpointing，与默认启用该选项的其他 PEFT run 不满足同训练协议合同。若目标机器内存允许，可把相关分支都用 `--no-gradient-checkpointing` 重跑后作严格对照；否则显式降级为质量/成本参考：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_sft_runs.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_sft_runs.py \
   --allow-training-protocol-difference \
   --report lora=/tmp/book25-peft-runs/lora-alllinear-r8-dev-full/run-report.json \
   --report prefix_tuning=/tmp/book25-peft-runs/prefix-tuning-dev-full/run-report.json
@@ -263,7 +263,7 @@ eval-only 报告不再读取训练样本，所以只有找到与当前 adapter/c
 如训练在 step 100 保存后中断，重新构建同一训练配置，指向原输出目录中的 Trainer checkpoint：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/lora-alllinear-r8-v1 \
   --method lora \
@@ -289,14 +289,14 @@ Adapter 是本章主要实验产物，能够与底座分开保存，也保留切
 以下示例分别把 LoRA 与 DoRA adapter 合并为独立模型目录。合并目录不应覆盖原始 adapter；合并后再用全参数 SFT 脚本加载 merged model 做同一 dev 评估，并对比 adapter path 的指标和逐条预测。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/merge_sft_peft_adapter.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/merge_sft_peft_adapter.py \
   --adapter-path /tmp/book25-peft-runs/lora-alllinear-r8-v1/final_model \
   --model Qwen/Qwen2.5-1.5B \
   --revision 8faed761d45a263340a0528343f099c05c9a4323 \
   --precision fp32 \
   --output-dir /tmp/book25-peft-runs/lora-alllinear-r8-merged
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --model /tmp/book25-peft-runs/lora-alllinear-r8-merged \
   --output-dir /tmp/book25-peft-runs/lora-alllinear-r8-merged-dev-full \
@@ -310,11 +310,11 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 DoRA 使用同一合并入口；输出放到新目录，之后照上一条命令的评估方式复测 merged model：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/merge_sft_peft_adapter.py --adapter-path /tmp/book25-peft-runs/dora-alllinear-r8-v1/final_model --model Qwen/Qwen2.5-1.5B --revision 8faed761d45a263340a0528343f099c05c9a4323 --precision fp32 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-merged
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/merge_sft_peft_adapter.py --adapter-path /tmp/book25-peft-runs/dora-alllinear-r8-v1/final_model --model Qwen/Qwen2.5-1.5B --revision 8faed761d45a263340a0528343f099c05c9a4323 --precision fp32 --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-merged
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_raw_event.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --model /tmp/book25-peft-runs/dora-alllinear-r8-merged --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-merged-dev-full --eval-only --eval-limit 0 --max-seq-length 512 --precision fp16 --local-files-only
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_raw_event.py --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 --model /tmp/book25-peft-runs/dora-alllinear-r8-merged --output-dir /tmp/book25-peft-runs/dora-alllinear-r8-merged-dev-full --eval-only --eval-limit 0 --max-seq-length 512 --precision fp16 --local-files-only
 ```
 
 `merge-report.json` 留有 adapter hash、底座 revision、合并精度、merged model hash 与用时。DoRA adapter 配置与训练报告都必须明确 `use_dora=true`；脚本会拒绝 PEFT 类型相同但 DoRA 标志不一致的目录。IA3 adapter 也可尝试同一合并脚本，最终要以 PEFT API 和运行结果确认。QLoRA adapter 的合并脚本会重新加载同 revision 的全精度原始底座再应用 adapter；量化训练中的计算误差与全精度底座并不相同，因此 merged QLoRA 权重与量化底座上动态加载的 QLoRA 模型可能数值不同。两条路径都要评估，不能假设 merge 只是无损包装。
@@ -339,9 +339,9 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 先按第九章用 `--method full` 训练全参数 response SFT；再确保数据已通过人工审核，用新输出目录训练 LoRA。LoRA 使用 `requirements-peft.txt` 中的 PEFT 版本，默认 all-linear、rank 8、alpha 16、dropout 0.05。Base revision、loss scope、已选训练样本、优化预算、精度、模板与 dev 生成设置都要一致；第九章和本节的默认参数就是共同的首轮合同。Base revision 也应与后续 0.5B RM/PPO policy 的计划保持一致：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-peft.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-peft.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-response-sft-lora \
   --model Qwen/Qwen2.5-0.5B-Instruct \
@@ -364,7 +364,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 全参与 LoRA 的训练报告都直接包含完整 dev 预测。待两支训练结束后，用比较器先核验合同，再生成同题盲化 A/B 包：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_behavioral_sft_runs.py packet \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_behavioral_sft_runs.py packet \
   --data-dir /tmp/book25-response-sft-v2 \
   --full-report /tmp/book25-response-sft-full/run-report.json \
   --lora-report /tmp/book25-response-sft-lora/run-report.json \
@@ -379,7 +379,7 @@ python3 projects/customer-support-workflow/scripts/compare_behavioral_sft_runs.p
 reviewer 各自填写完整模板后，将文件放到私有目录并审计。工具要求每个样本至少有两名不同 reviewer 的记录，复核 packet、评分模板、rubric、run report、预测、训练产物和数据的 hash：
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_behavioral_sft_runs.py audit \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_behavioral_sft_runs.py audit \
   --packet-dir /tmp/book25-response-sft-paired-dev-v1 \
   --ratings /tmp/book25-response-sft-private/dev-reviewer-a.jsonl \
   --ratings /tmp/book25-response-sft-private/dev-reviewer-b.jsonl \
@@ -390,7 +390,7 @@ python3 projects/customer-support-workflow/scripts/compare_behavioral_sft_runs.p
 LoRA 训练报告必须显示 `target_mode=assistant_behavioral_response`、同一数据 manifest/base revision、严格小于全模型的可训练参数数，以及 adapter hash。若需独立复评 adapter，可在新的输出目录加载 adapter：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_behavioral_response.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_behavioral_response.py \
   --input-dir /tmp/book25-response-sft-v2 \
   --output-dir /tmp/book25-response-sft-lora-dev \
   --model Qwen/Qwen2.5-0.5B-Instruct \
@@ -415,7 +415,7 @@ Prefix Tuning 同样冻结底座，但学到的向量进入每一层注意力的
 两种软提示方法的 adapter 都不能通过本章 `merge_sft_peft_adapter.py` 合并成原始底座矩阵；推理时需配对加载原始底座和对应 prompt/prefix。先对 Prompt Tuning 做数据预检，再按同一配置训练：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/prompt-tuning-v1 \
   --method prompt_tuning \
@@ -432,7 +432,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
   --preflight-report /tmp/book25-peft-preflight/prompt-tuning-v1.json \
   --local-files-only
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/prompt-tuning-v1 \
   --method prompt_tuning \
@@ -451,7 +451,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 Prefix Tuning 用独立 run 目录，沿用同一底座、数据、seed、batch、优化器和预算；这里显式关闭 checkpointing：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_peft.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_peft.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-peft-runs/prefix-tuning-v1 \
   --method prefix_tuning \
@@ -479,9 +479,9 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 在隔离环境里先安装依赖并做数据预检：
 
 ```bash
-python3 -m pip install -r projects/customer-support-workflow/requirements-bottleneck-adapter.txt
+python3 -m pip install -r projects-25-vertical-post-training/customer-support-workflow/requirements-bottleneck-adapter.txt
 
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_bottleneck_adapter.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_bottleneck_adapter.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-adapter-runs/bottleneck-r16-v1 \
   --reduction-factor 16 \
@@ -503,7 +503,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 训练时仍用 256 条稳定 hash dev 子集；adapter 保存后用新输出目录做完整 dev 复评：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_sft_bottleneck_adapter.py \
+CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/train_sft_bottleneck_adapter.py \
   --input-dir /tmp/book25-training-signals/raw-action-event-sft-v0.4 \
   --output-dir /tmp/book25-adapter-runs/bottleneck-r16-dev-full \
   --adapter-path /tmp/book25-adapter-runs/bottleneck-r16-v1/final_model \
@@ -516,7 +516,7 @@ CUDA_VISIBLE_DEVICES=0 python3 projects/customer-support-workflow/scripts/train_
 该报告同样记录可训练参数、adapter hash、数据/样本 ID 血缘、完整 dev 预测、generation metrics、峰值显存和运行版本。与主 PEFT 环境结果比较时必须使用 `compare_sft_runs.py --allow-training-protocol-difference`；不同 Transformers/AdapterHub 环境的输出只能作为质量/成本参考。当前 runner 保留独立 adapter 和底座配对加载，没有配置 PEFT `merge_and_unload` 路径。
 
 ```bash
-python3 projects/customer-support-workflow/scripts/compare_sft_runs.py \
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/compare_sft_runs.py \
   --allow-training-protocol-difference \
   --report lora=/tmp/book25-peft-runs/lora-alllinear-r8-dev-full/run-report.json \
   --report bottleneck_adapter=/tmp/book25-adapter-runs/bottleneck-r16-dev-full/run-report.json

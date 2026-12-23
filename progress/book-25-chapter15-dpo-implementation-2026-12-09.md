@@ -3,7 +3,7 @@
 ## 本轮改动
 
 - 新增第十五章正文，沿客服流程建议项目解释 DPO 的 policy/reference、偏好 pair 目标、chat template、数据准入、LoRA/全参数运行、训练诊断和与 PPO-RLHF 的工程取舍。
-- 新增 `projects/customer-support-workflow/scripts/train_dpo.py` 与 `requirements-dpo.txt`，固定 TRL 1.19.0、Transformers 5.27.0、PEFT 0.22.0、Accelerate 1.16.0、Datasets 4.7.0；可从全参数 response SFT checkpoint 或兼容 LoRA adapter 起步。
+- 新增 `projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py` 与 `requirements-dpo.txt`，固定 TRL 1.19.0、Transformers 5.27.0、PEFT 0.22.0、Accelerate 1.16.0、Datasets 4.7.0；可从全参数 response SFT checkpoint 或兼容 LoRA adapter 起步。
 - DPO 输入复用第十三章的 `reward-preference-dataset-v0.2` train/validation manifest 和 family split，以便偏好数据与 RM/PPO 分支可对照。脚本会验证 approved human-preference 状态、target mode、候选文本 hash、manifest 与 split hash、family/prompt 隔离及 SFT 起点 lineage。
 - `--preflight-only` 使用 TRL 固定版 tokenization/common-prefix 规则扫描 chosen/rejected 长度和 prompt 边界；超长/边界异常样本会拒绝训练。训练结果保存 reference 配置、数据/模型 hash、日志、pairwise metrics、资源峰值和失败报告。
 - 新增 DPO 研究证据条目；同步第25册目录、项目 README 和实操覆盖台账。
@@ -18,7 +18,7 @@
 
 - DPO 原论文与 TRL v1.19.0 固定版文档/源码见 [`book25-ch15-dpo-evidence-2026-12-09.md`](../research/book25-ch15-dpo-evidence-2026-12-09.md)。
 - 正文：[`15-DPO直接偏好优化.md`](../book-25-vertical-post-training/chapters/15-DPO直接偏好优化.md)。
-- 运行入口：`projects/customer-support-workflow/scripts/train_dpo.py`；依赖：`projects/customer-support-workflow/requirements-dpo.txt`。
+- 运行入口：`projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py`；依赖：`projects-25-vertical-post-training/customer-support-workflow/requirements-dpo.txt`。
 
 ## 后续接续
 
@@ -36,7 +36,7 @@
 ## 2026-12-18 补充：DPO OOM 失败阶段旁路报告
 
 - 回看 DPO 执行入口发现，现有 `failure-report.json` 只在 `trainer.train()` 和 `trainer.evaluate()` 异常路径写出；底座模型加载、LoRA adapter 加载、TRL DPOTrainer/reference 初始化、最终 checkpoint 保存等阶段没有独立 OOM 诊断。
-- 新增共享 `projects/customer-support-workflow/scripts/cuda_oom_reporting.py`，以懒加载 PyTorch 的捕获器覆盖 raw-action SFT、PEFT、response-SFT 与 DPO。DPO OOM side report 记录阶段、运行参数、模型/偏好摘要、allocator/GPU 可用快照、入口与 helper hash；只识别 `torch.cuda.OutOfMemoryError`，然后重抛异常。训练/验证的一般异常仍保留原有 `failure-report.json`，现在含 phase 字段，且失败报告写入错误不覆盖原始异常。
+- 新增共享 `projects-25-vertical-post-training/customer-support-workflow/scripts/cuda_oom_reporting.py`，以懒加载 PyTorch 的捕获器覆盖 raw-action SFT、PEFT、response-SFT 与 DPO。DPO OOM side report 记录阶段、运行参数、模型/偏好摘要、allocator/GPU 可用快照、入口与 helper hash；只识别 `torch.cuda.OutOfMemoryError`，然后重抛异常。训练/验证的一般异常仍保留原有 `failure-report.json`，现在含 phase 字段，且失败报告写入错误不覆盖原始异常。
 - 更新第十五章、项目 README、后训练覆盖台账和 DPO 研究记录。正文区分一般训练失败报告与 CUDA OOM 阶段报告；没有扩大 DPO 技术目标或改变章结构。
 - **静态核验：** raw-event SFT、PEFT、response-SFT、DPO 四个 runner 与 helper 通过 AST 解析；目标文本文件无尾随空白；相关 tracked 文件 `git diff --check` 通过。目标容器未运行，未执行 Torch import、tokenizer、preflight、模型加载、训练或评估；helper 的 OOM 分类、落盘和异常后显存查询仍待目标环境实测。
 - **结构原则与交接：** 总纲、目录、章节拆分仍是工作版本。本轮不凭静态疑虑新增章节；若真实 DPO 运行的 reference/显存失败形成独立攻关内容，再按实际报告决定扩充 15.3 或调整相邻章节。
