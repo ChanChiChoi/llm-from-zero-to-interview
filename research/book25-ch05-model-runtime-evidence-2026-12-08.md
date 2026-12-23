@@ -51,3 +51,8 @@ python -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl
 - **来源支持：** 模型卡将它列为经过 pretraining 与 post-training 的 0.49B causal LM，许可标记为 Apache-2.0，并提供 Transformers `apply_chat_template` 加载示例；revision 页面显示完整 commit `eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2`。这些资料支持将它记为已指令后训练的小模型对照/支线候选。
 - **项目用途映射：** 当前固定 revision 已出现在第八章 no-retrieval/BM25 RAG 生成命令、第九章 `assistant_behavioral_response` 训练入口和第十章 response-SFT/后续 PPO 的同起点约定。它与 Qwen2.5-1.5B Base 的 DAPT/raw-action SFT/PEFT 主链属于不同规模、不同后训练起点和不同任务合同；两边结果不能作为“仅改变一种训练方法”的直接对照。
 - **边界：** 官方模型卡规格、license tag 与模板示例不证明目标容器已加载成功、训练栈兼容、任务质量、实际多语言能力或安全表现。使用前仍需读固定 revision 的完整 LICENSE；探针运行与训练结果待用户目标容器回传。
+
+## 2026-12-23 正文修订复核
+
+- 复核 V100/Volta（计算能力 7.0）与 PyTorch 预编译包兼容性线索：PyTorch 2.11 起 cu128/cu129 wheel 移除 sm_70，2.10.0+cu128 或 cu126 仍作为 V100 的保守选择；使用前以 torch.cuda.get_arch_list() 是否包含 sm_70 做本地验证。来源：[PyTorch 2.11 release](https://github.com/pytorch/pytorch/releases/tag/v2.11.0)、[previous versions](https://pytorch.org/get-started/previous-versions/) 与此前 NVIDIA/模型卡记录。
+- 本轮正文调整把角色、预算、环境与证据层级重组为读者向说明，并引用项目实际 V100 预检/运行记录（progress/book-25-raw-action-sft-empirical-results-2026-12-22.md）说明已观察到的 4×V100 环境；不把探针成功当作训练结论。
