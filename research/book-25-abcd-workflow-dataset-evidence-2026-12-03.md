@@ -85,3 +85,8 @@
 - DVC 官方文档说明 `.dvc` 指针可在 Git 中记录 tracked artifact 的路径、哈希/大小；导入外部仓库时可记录来源 repo 和 `rev_lock`。这支持用轻量清单关联固定 commit 与文件字节，而不是将大型原始数据放进 Git。[DVC `.dvc` 文件](https://doc.dvc.org/user-guide/project-structure/dvc-files)
 - Harvard Kempner Institute 手册建议把 raw data 保持不可变，与 derived data 分开，记录数据来源、版本、许可和处理步骤，并以 checksum 核验数据完整性。[可复现研究手册：数据版本与管理](https://handbook.eng.kempnerinstitute.harvard.edu/s2_swe_for_research/reproducible_research.html)
 - **项目落地：** 主文件的 SHA-256 与字节数由本地数据审计报告保存；guidelines、KB、ontology 的固定文件哈希见已有 audit 报告。新增 `projects/customer-support-workflow/manifests/abcd-v1.1.json` 汇总主数据与辅助源资产、split 计数、test 已使用状态、文件许可边界和合成挑战数据的独立 lineage。它是本项目清单格式，不是 DVC pointer，也不自动校验本地文件；生成样本的 runtime manifest 和审计报告继续记录每次输入 hash。
+
+## 2026-12-22 第二章正文修订复核
+
+- 复核 DVC 官方入门页：DVC 将数据文件指针（如 .dvc 文件）与 Git 配合管理，把大文件放在缓存/远程存储，用哈希与路径追踪数据版本，本文只将其作为数据版本管理的一种可选实践，不把本地 JSON manifest 说成 DVC 协议。来源：[Get Started with DVC](https://dvc.org/doc/start) / [Data Versioning](https://dvc.org/doc/start/data-management/data-versioning)。
+- 本章继续沿用 fix commit、主文件与辅助文件哈希、split 统计、CDS 派生口径、字段可见性审计、近邻筛查与许可边界等既有研究证据；新增内容为面向读者的讲解重组，不改变原始事实与适用边界。
