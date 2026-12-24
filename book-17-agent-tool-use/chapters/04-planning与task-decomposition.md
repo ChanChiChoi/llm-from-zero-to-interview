@@ -1,167 +1,63 @@
-# 第四章：Planning 与 Task Decomposition：把复杂目标变成可验证工作
+# 第 4 章 Planning 与 Task Decomposition：把复杂目标变成可验证工作
 
-当任务只有一个明确动作时，智能体（Agent）可以直接调用工具。查询一个订单、计算一个表达式或读取一个文件，通常不需要复杂规划。但现实任务往往包含多个子目标、顺序依赖、资源限制和风险边界：先收集信息，再判断条件；先修改代码，再运行测试；先生成邮件草稿，再确认，最后才允许发送。
+当任务只有一个明确动作时，Agent 可以直接调用工具：查一个订单、算一个表达式、读一个文件。现实任务却常常同时包含多个子目标、先后依赖、资源限制和风险边界。假设用户说：
 
-Planning 解决的是“接下来要完成哪些阶段、它们依赖什么、完成的证据是什么”；Task Decomposition 解决的是“如何把一个大目标拆成输入输出清楚、能够执行和验证的子任务”。两者不是生成一张漂亮的待办清单，而是建立一个可以被控制器执行、被观察结果修正、被验证器检查、在失败时回退的结构。
+> “分析这个项目的测试失败，修复代码，补充必要测试并总结修改。只改相关文件，不要部署。”
 
-本章沿着一个代码修复任务，逐步说明怎样把用户请求拆成可执行、有依赖、有验收条件的子任务，并在失败或环境变化时调整计划。随后讨论依赖图、并行与串行、长期任务的检查点和恢复，最后用一组教学计划审计覆盖、可执行性、验收、依赖、重规划、风险确认和最终结果。
+这句话至少有九件事：确认项目范围和可修改文件；运行测试并记录环境；找到失败测试和触发条件；阅读相关代码与已有测试；形成可解释的根因假设；设计最小修复；修改代码并补回归测试；重新运行测试；记录改动和仍然存在的限制。没有规划时，系统可能在没有测试证据时先改代码，在没理解根因时加补丁，忘记复跑测试，或者因为某条命令返回成功就宣布任务完成。
 
-## 0. 资料边界与方法
+Planning 解决的是“接下来要完成哪些阶段、它们依赖什么、完成的证据是什么”；Task Decomposition 解决的是“怎样把大目标拆成输入、输出、动作和验收条件清楚的子任务”。两者不是生成一张给人看的待办清单，而是建立一个控制器能执行、观察结果能修正、验证器能检查、失败时能回退的结构。
 
-几种研究把“规划”放在不同层次。[Plan-and-Solve](https://arxiv.org/abs/2305.04091) 是先拆分再逐项求解的提示策略；[LLM+P](https://arxiv.org/abs/2304.11477) 把自然语言问题转成规划领域定义语言（PDDL），再交给经典规划器求解，最后把计划译回自然语言；[Tree of Thoughts](https://arxiv.org/abs/2305.10601) 在推理时搜索多个文本思路分支；[ReAct](https://arxiv.org/abs/2210.03629) 和 [Reflexion](https://arxiv.org/abs/2303.11366) 分别展示动作与环境结果交替、利用过去任务反馈改进后续尝试。它们分别涉及提示、符号规划、推理搜索和行动反馈，不能当成同一种可执行计划格式。OpenAI Agents SDK 的[工具](https://openai.github.io/openai-agents-python/tools/)、[护栏](https://openai.github.io/openai-agents-python/guardrails/)和[运行轨迹](https://openai.github.io/openai-agents-python/tracing/)文档，则展示了具体运行环境中的动作授权、校验和记录方式。
+## 4.1 为什么复杂任务需要规划
 
-这些资料并不构成统一的规划协议。论文中的计划可能是文本步骤，生产系统中的计划也可能是 DAG、状态机、队列、数据库记录或传统调度器对象。规划质量必须绑定模型、工具、环境、约束、预算和执行器版本，不能仅凭计划文字是否完整来判断。
+“修复项目”不是一个可以直接执行的动作；“运行相关测试并记录失败信息”才是可执行和可检查的子任务。完成它之后，系统获得新观察，才知道下一步该阅读代码、检查环境还是追问用户。
 
-本章中的代码修复、部署、退款制度和报告任务是教学构造。高风险步骤只讨论确认、权限、回滚和审计，不讨论规避审批或绕过安全控制的操作方法。
+好的分解不是把一句话切成很多短句，而是让每个子任务能回答三个问题：现在需要什么输入；完成后产生什么输出；怎样判断它已经完成。若三个问题没有答案，子任务只是计划文本，不是工作单元。
 
-## 1. 为什么复杂任务需要 Planning
-
-### 1.1 一个看似简单的请求
-
-用户说：“分析这个项目的测试失败，修复代码，补充必要测试，并总结修改。只改相关文件，不要部署。”
-
-这个请求至少包含：
-
-1. 确认项目范围和可修改文件。
-2. 运行测试并保存环境信息。
-3. 找到失败测试和触发条件。
-4. 阅读相关代码和已有测试。
-5. 形成可解释的根因假设。
-6. 设计最小修复。
-7. 修改代码并补充回归测试。
-8. 重新运行测试，检查回归。
-9. 记录修改文件、验证结果和仍然存在的限制。
-
-如果 Agent 没有规划，可能在没有测试证据时修改代码，在没有理解根因时增加补丁，忘记重新运行测试，或者只因为某一条命令返回成功就报告整个任务完成。规划的价值是把这些阶段和完成条件显式化，让每一步都有输入、输出和依赖。
-
-### 1.2 从直观例子开始：把“大目标”变成“下一件可检查的事”
-
-“修复项目”不是一件可以直接执行的动作；“运行相关测试并记录失败信息”才是一个可以执行和检查的子任务。完成这个子任务后，系统获得新的观察，才知道下一件事是阅读代码、检查环境还是追问用户。
-
-好的分解不是把一句话切成很多短句，而是让每个子任务回答三个问题：现在需要什么输入，完成后会产生什么输出，怎样知道它已经完成。若这三个问题没有答案，子任务只是计划文本，不是工作单元。
-
-### 1.3 形式化地看：规划是约束下的搜索和调度
-
-对刚才的修复任务，不能在没有失败证据时先改代码；测试尚未通过时，不能把总结写成“修复成功”；用户说“不要部署”后，即使测试通过，也不能把部署偷偷加进计划。规划要把可行顺序、资源和这些边界一起考虑。工程上通常要回答四个问题：
+从工程视角看，规划是在约束下做搜索和调度。对上面的修复任务，系统要考虑四类约束：
 
 1. **可达性**：从当前状态是否存在完成目标的动作路径。
 2. **顺序性**：哪些子任务必须先完成，哪些可以并行。
 3. **资源性**：路径需要多少 token、工具调用、时间、费用和人工确认。
 4. **风险性**：哪些动作会产生副作用，失败后能否回滚。
 
-纯文本模型可以提出候选计划，但可达性、依赖和风险最好由独立校验器、规则、调度器或执行器再次检查。规划器越接近外部副作用，越不能只凭语言流畅度判断质量。
+用户说“不要部署”后，即使测试通过也不能把部署加进计划；“不要改无关文件”是贯穿所有节点的约束，不是某个可跳过的步骤。模型可以提出候选计划，但可达性、依赖和风险最好由独立校验器、规则、调度器或执行器再次检查；规划器越接近外部副作用，越不能只凭文字流畅度判断质量。
 
-## 2. Task Decomposition：子任务不是清单项目
+几种研究把“规划”放在不同层次：Plan-and-Solve 是先拆分再逐项求解的提示策略；LLM+P 把自然语言问题转成规划领域定义语言（PDDL），交给经典规划器求解，再把结果译回自然语言；Tree of Thoughts 在推理时搜索多个文本思路分支；ReAct 和 Reflexion 分别展示动作与环境结果交替、利用过去任务反馈改进后续尝试。它们分别涉及提示、符号规划、推理搜索和行动反馈，不能当成同一种可执行计划格式；真正的计划可以是 DAG、状态机、队列、数据库记录或传统调度器对象。
 
-### 2.1 子任务的基本契约
+## 4.2 子任务契约与验收标准
 
-一个可执行子任务至少需要：
+一个可执行子任务至少需要：子目标和作用范围；输入及其来源；预期输出；前置条件与依赖；可调用的动作或工具；验收标准；风险等级和权限要求；失败后的恢复或回退方式；资源预算。
 
-1. 子目标和作用范围。
-2. 输入及其来源。
-3. 预期输出。
-4. 前置条件和依赖。
-5. 可调用的动作或工具。
-6. 验收标准。
-7. 风险等级和权限要求。
-8. 失败后的恢复或回退方式。
-9. 资源预算和预计耗时。
+例如“定位测试失败原因”可以具体写成：输入是失败日志和当前代码版本；输出是失败测试、触发条件、相关函数、根因假设和证据；验收标准是至少有一条可复现命令和一处代码位置支持该假设。这样后续的“修复代码”节点才有明确输入，而不是靠模型猜。
 
-例如“定位测试失败原因”可以具体写成：输入是测试失败日志和当前代码版本，输出是失败测试、触发条件、相关函数、根因假设和证据，验收标准是至少有一条可复现命令和一处代码位置支持该假设。
+粒度很关键。“修复项目”“处理数据”“完成报告”都太粗：它们不说先做什么、需要什么资源，也无法在中途判断进展，结果仍把规划难题推回下一轮模型。反过来，“打开文件 A”“读取第 1 行”“读取第 2 行”又太细：调度和日志成本高，计划对环境变化敏感，还可能阻止 Agent 根据观察选择更有效的工具。一次工具调用或一组紧密相关的动作能够推进的子目标，通常是合适粒度，例如“运行相关测试并记录失败”“定位失败函数和边界条件”“做最小修复并增加回归”“复跑测试并检查差异”。
 
-### 2.2 粒度过粗
+分解时还要保留原始约束。可以把用户目标看成不可变的约束集合，把子任务看成在约束下产生的工作集合。需要区分：必须完成的结果；必须保留的证据；不能做的动作；资源和时间限制；需要用户补充或确认的条件；失败时必须说明的边界。“补充必要测试”是结果需求，“不要改无关文件”是范围约束，“提交前展示 diff”是确认条件，它们不能都被当成普通步骤。
 
-“修复项目”“处理数据”“完成报告”都过于粗。它们没有说明先做什么、需要哪些资源，也无法在中途判断进展。粗粒度任务会把规划难题推回模型的下一轮，导致工具调用仍然临时发生。
+验收标准要尽量连接到可观察事实。“修复 bug”的验收可以包括：相关测试通过、变体和回归测试没有明显退化、补丁范围只涉及允许文件、修改理由有代码证据。“收集政策资料”的验收可以包括来源版本、引用位置、关键条款和冲突说明。总任务有要求时，子任务的局部完成不能替代全局完成：某个节点失败后被跳过、输出没有传给下游，或者高风险动作没有确认，都不能因为“所有节点都跑过”而宣告完成。可以用状态 `pending`、`ready`、`running`、`done`、`failed`、`blocked`、`cancelled` 记录节点，并说明状态变更原因。
 
-### 2.3 粒度过细
+验收条件沿依赖传播：上游输出是下游输入。若“定位根因”的验收没有满足，“修改代码”就不应进入 `ready`；若“验证修复”的测试失败，“总结结果”不能写成成功。验收条件是图中的约束，不是最后才跑一次检查。
 
-“打开文件 A”“读取第 1 行”“读取第 2 行”通常过细。它们产生大量调度和日志成本，计划对环境变化非常敏感，还可能阻止 Agent 根据观察选择更有效的工具。
+## 4.3 规划的形式化表示与计划类型
 
-一个合适的粒度通常是“一次工具调用或一组紧密相关动作可以推进的子目标”：运行相关测试并记录失败、定位失败函数和边界条件、做最小修复并增加回归、重新运行测试并检查差异。这些任务既能执行，也能通过结果判断是否完成。
-
-### 2.4 分解不能丢失原始约束
-
-用户说“不要改无关文件”“只读检查”“不要自动提交”，这些约束必须沿着分解传播到子任务。若规划器只保留“完成报告”而丢掉“不要发信”，后续子任务可能扩大动作范围。
-
-可以把原始目标看成不可变的约束集合，把子任务看成在约束下产生的工作集合。局部子任务完成不能覆盖全局禁止事项，局部观察也不能改变用户的授权范围。
-
-## 3. 需求、子目标和验收标准
-
-### 3.1 先提取需求
-
-把用户请求拆成需求集合时，应区分：
-
-- 必须完成的结果；
-- 必须保留的证据；
-- 不能做的动作；
-- 资源和时间限制；
-- 需要用户补充或确认的条件；
-- 失败时必须说明的边界。
-
-“补充必要测试”是结果需求，“不要改无关文件”是范围约束，“提交代码前先展示 diff”是确认条件。它们不能都被当成普通步骤。
-
-### 3.2 子目标的验收标准
-
-子目标“修复 bug”的验收标准可以包括：相关测试通过、隐藏或变体测试没有明显回归、补丁范围只涉及允许文件、修改理由有代码证据。子目标“收集政策资料”的验收标准可以包括来源版本、引用位置、关键条款和冲突说明。
-
-验收标准应该尽量连接到可观察事实，而不是“看起来合理”“解释得清楚”这类主观描述。开放任务仍然需要人工判断，但应把判断对象、证据和分歧记录下来。
-
-### 3.3 局部完成和全局完成
-
-所有子任务都执行过，不代表全局目标完成。某个子任务可能失败后被跳过，某个输出可能没有传给下游，某个高风险动作可能没有确认。规划器应保存每个子任务的状态：`pending`、`ready`、`running`、`done`、`failed`、`blocked` 或 `cancelled`，并说明状态变更原因。
-
-### 3.4 验收条件的传播
-
-上游输出会成为下游输入。若“定位根因”的验收标准没有满足，就不应该把“修改代码”标记为 ready；若“验证修复”的测试失败，就不能把“总结结果”写成成功。验收条件是依赖图中的约束，不是最后才执行的一次检查。
-
-## 4. 规划的形式化表示
-
-先沿用前面的代码修复任务。用户要找到测试失败原因、修复问题、补充回归测试并总结，同时要求只改相关文件、不部署。一个可执行计划可以是：
+把前面的代码修复任务写成表，可以一眼看出每个节点的输入输出和依赖：
 
 | 节点 | 需要的输入 | 完成后留下什么 | 依赖 | 验收方式 |
 | --- | --- | --- | --- | --- |
 | `run_tests` | 当前代码和测试环境 | 失败测试、错误信息、环境状态 | 无 | 失败可复现，或明确记录环境阻断 |
-| `inspect_failure` | 失败记录、相关代码和测试 | 根因假设与代码证据 | `run_tests` | 证据能解释失败输入如何走到错误结果 |
-| `patch_code` | 根因证据和允许修改范围 | 最小补丁、回归测试 | `inspect_failure` | diff 只涉及相关文件，测试覆盖原失败 |
+| `inspect_failure` | 失败记录、相关代码和测试 | 根因假设与代码证据 | `run_tests` | 证据能解释失败输入如何到达错误结果 |
+| `patch_code` | 根因证据和允许修改范围 | 最小补丁、回归测试 | `inspect_failure` | 差异只涉及相关文件，测试覆盖原失败 |
 | `rerun_tests` | 补丁和测试环境 | 验证结果 | `patch_code` | 相关测试通过；失败则不标记完成并触发恢复 |
-| `summarize` | 修改 diff、测试结果和未解决项 | 面向用户的结果说明 | `rerun_tests` | 说明改了什么、验证了什么、还缺什么；不部署 |
+| `summarize` | 修改差异、测试结果和未解决项 | 面向用户的结果说明 | `rerun_tests` | 说明改了什么、验证了什么、还缺什么；不部署 |
 
-如果第一步发现测试环境缺依赖，计划就要先补环境信息或说明阻断，不能假装失败来自业务代码。若第四步仍然失败，最终总结可以如实报告未完成，但不能声称成功。下面的集合、依赖和指标只是为这条计划提供可检查的记法。
-
-### 4.1 原始需求和子任务集合
-
-把“找到原因、修复、补测试、验证、总结”作为待完成结果，并把“不改无关文件、不部署”单独保留为贯穿所有节点的约束。若计划漏掉回归验证，结果需求只覆盖了 5 项中的 4 项，覆盖率是 $4/5=0.8$。将需求和计划节点分别记为集合：
-
-~~~math
-\mathcal{R}_g=\{r_1,r_2,\ldots,r_m\}
-~~~
-
-任务分解产生子任务集合：
-
-~~~math
-\mathcal{V}=\{v_1,v_2,\ldots,v_n\}
-~~~
-
-每个子任务可以抽象为：
+形式化表达可以帮助检查缺口。把需求记作集合 $\mathcal{R}_g=\{r_1,\ldots,r_m\}$，子任务集合记作 $\mathcal{V}=\{v_1,\ldots,v_n\}$，每个子任务抽象为：
 
 ~~~math
 v_i=(q_i,I_i,O_i,A_i,D_i,C_i,\rho_i,b_i)
 ~~~
 
-其中：
-
-- $q_i$ 是子目标描述；
-- $I_i$ 是输入及来源；
-- $O_i$ 是预期输出；
-- $A_i$ 是允许的动作或工具；
-- $D_i$ 是依赖的子任务集合；
-- $C_i$ 是验收条件；
-- $\rho_i$ 是风险级别；
-- $b_i$ 是该子任务的资源预算。
-
-### 4.2 目标覆盖
-
-如果每个节点都关联到明确需求，计划就能检查是否漏项。例如 `summarize` 完成了，但没有 `rerun_tests` 节点，仍少了“验证修复”这项需求。设 $R(v_i)$ 表示第 $i$ 个子任务覆盖的需求，目标覆盖率为：
+$q_i$ 是子目标，$I_i$ 是输入及来源，$O_i$ 是预期输出，$A_i$ 是允许的动作或工具，$D_i$ 是依赖集合，$C_i$ 是验收条件，$\rho_i$ 是风险，$b_i$ 是预算。若每个节点关联到明确需求，就能计算目标覆盖率：
 
 ~~~math
 C_{\mathrm{goal}}=
@@ -169,176 +65,47 @@ C_{\mathrm{goal}}=
 {|\mathcal{R}_g|}
 ~~~
 
-这里要求 $|\mathcal{R}_g|>0$。它回答“分解是否覆盖了原始目标”；若没有任何
-可评估的原始需求，覆盖率应为 `None`，而不是把空集合当成完全覆盖。
-覆盖率高不代表任务可执行，因为需求可能由顺序错误、缺少输入或没有
-验收标准的子任务覆盖。
+这里要求 $|\mathcal{R}_g|>0$；没有可评估需求时记为 `None`，不是完全覆盖。例子里“找到原因、修复、补测试、验证、总结”共 5 项，若漏掉回归验证，覆盖率是 $4/5=0.8$。覆盖率只回答“是否提到需求”，不回答顺序、输入和验收是否正确。
 
-### 4.3 依赖图
+几种常见计划表示各有取舍：
 
-代码修复的合法顺序是 `run_tests → inspect_failure → patch_code → rerun_tests → summarize`。箭头表示右侧工作需要左侧输出；如果 `patch_code` 在根因分析前启动，或者总结在验证结果前标成功，就是依赖违规。把节点和依赖边记成有向图：
+- **线性列表**：最容易读，适合顺序固定的简单任务；不能表达并行、条件分支和回退。某一步失败后，后面是等待、取消、替代还是回到上游，列表信息不足。
+- **有向无环图（DAG）**：节点表示子任务，边表示依赖，适合并行与汇合；调度器可以找出当前可执行节点，也能检测依赖违规。但 DAG 仍需每个节点的状态、输出结构、错误策略和资源信息。
+- **状态机**：适合状态和转移明确的流程，如草稿、待确认、已提交、处理中、完成、失败、需要人工；对高风险动作边界清楚，但开放探索时状态数量可能快速增长。
+- **分层计划**：高层拆阶段，低层拆动作；高层保持全局约束，低层按观察灵活执行。层级之间必须有输出契约，否则高层的“收集证据”无法告诉低层何时算完成。
 
-~~~math
-G=(\mathcal{V},\mathcal{E})
-~~~
+任务越固定，越适合工作流或状态机；依赖越复杂，越需要 DAG；环境越开放，越需要候选动作和动态重规划。生产系统常混合使用：审批和写入用状态机，资料调查用 DAG，开放检索用 Agent 规划器。
 
-若 $(v_i,v_j)\in\mathcal{E}$，表示 $v_j$ 依赖 $v_i$ 的输出。刚才五个节点都按箭头顺序执行，因此形成合法顺序 $\pi$：
+## 4.4 依赖关系与拓扑执行
 
-~~~math
-(v_i,v_j)\in\mathcal{E}
-\Rightarrow
-\pi(v_i)<\pi(v_j)
-~~~
+子任务依赖至少有六类：
 
-如果图存在环，说明规划包含互相等待的依赖，必须拆开、增加初始条件或承认任务不可达。拓扑排序只能检查顺序，不能证明子任务本身有意义，因此还要检查输入、输出和验收。
+1. **信息依赖**：必须先获得资料或事实。
+2. **资源依赖**：必须先拿到文件、连接或权限。
+3. **顺序依赖**：动作必须按先后发生。
+4. **验证依赖**：必须先通过测试或检查。
+5. **安全依赖**：必须先预览、确认或人工批准。
+6. **版本依赖**：必须基于同一个资源版本执行。
 
-### 4.4 关键路径
+依赖类型不同，失败处理也不同：信息依赖失败可以换来源；安全依赖失败通常不能换工具绕过；版本依赖失败要重新读取资源，不能继续用旧快照。
 
-假设这五项依次需要 2、4、8、3、1 分钟，而且每一步都必须等前一步结果，那么总耗时至少是 $2+4+8+3+1=18$ 分钟。存在并行分支时，决定理论最短耗时的是依赖图中最长的那条路径，称为关键路径。若 $c_i$ 表示节点耗时，记作：
-
-~~~math
-L_{\mathrm{critical}}=
-\max_{p\in\mathcal{P}(G)}\sum_{v_i\in p}c_i
-~~~
-
-其中 $\mathcal{P}(G)$ 是非空图中的路径集合，$c_i$ 是非负且有限的时间或
-成本。空图没有可比较的关键路径，应报告 `None`；不能把长度 `0` 解读
-成任务已经完成。即使所有互不依赖的子任务都能并行，任务耗时也不能
-低于关键路径。若关键路径包含高风险写入或昂贵人工确认，应优先优化
-这些环节，而不是盲目增加并行度。
-
-### 4.5 规划指标的基础形式
-
-在 5 个节点的样例计划里，若 4 个节点具备输入、动作和权限，另有 3 个节点写明了可检查的验收条件，执行准备率是 $4/5=0.8$，验收覆盖率是 $3/5=0.6$。若依赖图有 4 条边，其中 1 条顺序被违反，依赖违规率是 $1/4=0.25$。先用这些比例定位缺口，再查看具体节点：
-
-可执行子任务比例：
+把任务图记作 $G=(\mathcal{V},\mathcal{E})$，若 $(v_i,v_j)\in\mathcal{E}$，说明 $v_j$ 依赖 $v_i$ 的输出。合法执行顺序 $\pi$ 满足：
 
 ~~~math
-R_{\mathrm{exec}}=\frac{1}{n}\sum_{i=1}^{n}I_{\mathrm{exec}}(v_i)
+(v_i,v_j)\in\mathcal{E}\Rightarrow \pi(v_i)<\pi(v_j)
 ~~~
 
-验收标准覆盖率：
+如果图中有环，说明任务互相等待，必须拆开、增加初始条件或承认不可达。拓扑排序只能检查顺序，不能证明子任务有意义，所以还要检查输入、输出和验收。依赖检查应在规划阶段和执行阶段各做一次，因为重规划后图会改变。
 
-~~~math
-R_{\mathrm{accept}}=\frac{1}{n}\sum_{i=1}^{n}I_{\mathrm{accept}}(C_i)
-~~~
+节点状态要能区分“还没轮到”“等依赖”“可以执行”和“不再有意义”：只有所有必要依赖完成、输入可用、权限允许、预算足够时才是 `ready`；依赖失败、权限缺失、等待确认或资源版本冲突应是 `blocked`，不能伪装成 `pending`；上游失败使节点不再有意义时可以 `cancelled`，并保存原因。在验证完成前部署、在定位根因前修改、在确认收件人前发信都是依赖违规；即使动作结果偶然正确，也说明系统缺少必要约束。
 
-依赖违规率：
+## 4.5 并行任务、结果合并与冲突
 
-~~~math
-R_{\mathrm{dep}}=\frac{1}{|\mathcal{E}|}
-\sum_{(v_i,v_j)\in\mathcal{E}}I_{\mathrm{violation}}(v_i,v_j)
-~~~
+多个只读检索、互不依赖的指标计算和不同来源的背景收集可以并行，前提是不修改共享资源、不超过工具限流、结果可以合并。并行节点应有独立输入快照和结果 ID，避免一个节点悄悄改变另一个节点的环境。
 
-$I_{\mathrm{exec}}$ 表示子任务是否具备可执行输入、工具和动作，$I_{\mathrm{accept}}$ 表示是否有非空且可检查的验收条件，$I_{\mathrm{violation}}$ 表示执行顺序是否违反依赖。分母为零时应在实现中定义明确的空图策略，而不是默默把结果当成满分。
-因此，`n>0` 时才计算前两个比例，`|E|>0` 时才计算依赖违规率；没有
-节点、没有边或没有可评估事件时，指标值是 `None`。`None` 代表尚未
-测量，不代表规划质量为好或为坏。
+共享资源写入、依赖前置验证、顺序敏感的数据库更新和需要用户确认的动作通常必须串行。两个 Agent 同时修改同一文件或同一条业务记录，没有版本检查和冲突合并时，可能造成不可见覆盖。并行还能降低墙钟时间，却会增加 token、工具费用、限流、状态合并和错误传播；并行度应由关键路径、合并成本和风险共同决定。
 
-## 5. 计划表示：列表、DAG 和状态机
-
-### 5.1 线性列表
-
-线性列表最容易阅读，适合简单、顺序固定的任务。它的问题是无法表达并行、条件分支和回退。如果某一步失败，后面的步骤是等待、取消、替代还是回到上游，列表没有足够的信息。
-
-### 5.2 依赖图：有向无环图（DAG）
-
-有向无环图（DAG）用节点表示子任务，用边表示依赖，适合表达并行和汇合。它可以让调度器找出当前已经具备条件的节点，也能在执行前检测依赖违规。DAG 仍然需要每个节点的状态、输出结构、错误策略和资源信息，否则只是一个画出来的流程图。
-
-### 5.3 状态机
-
-状态机适合有明确状态和转移的流程，例如草稿、待确认、已提交、处理中、完成、失败和需要人工。它对高风险动作的边界很清楚，但面对开放探索和大量动态分支时，状态数量可能快速增长。
-
-### 5.4 分层计划
-
-分层计划把高层目标拆成阶段，再由低层规划器将每个阶段拆成动作。高层可以保持全局约束，低层可以根据观察灵活执行。层级之间需要明确输出契约，否则高层的“收集证据”可能无法告诉低层何时算完成。
-
-### 5.5 选择表示方式
-
-任务越固定，越适合 workflow 或状态机；依赖越复杂，越需要 DAG；环境越开放，越需要状态、候选动作和动态重规划。生产系统可以混合使用：关键审批和写入用状态机，资料调查用 DAG，开放检索阶段使用 Agent planner。
-
-## 6. 计划粒度与执行边界
-
-### 6.1 粗计划
-
-“检查、修改、验证、总结”是合理的阶段级计划，但还不足以直接执行。它适合向用户展示整体方向，也适合在长任务中作为稳定的上层结构。
-
-### 6.2 细计划
-
-“运行登录测试”“读取登录函数”“检查空密码分支”“增加回归测试”更接近可执行单元。细计划应在需要执行或确认时展开，而不是从任务开始就把所有可能的文件和行号写死。
-
-### 6.3 计划和工具调用的边界
-
-计划节点描述要达到的子目标，动作描述当前如何推进。一个节点可能需要多个动作，也可能在第一次动作后发现无需继续。把每一个思考句子都当成节点，会让计划被无效文本占满；把高风险写入和验证合并成一个节点，会让权限和回滚边界消失。
-
-审批和执行隔离也要分开设计。以 OpenAI Agents SDK 的本地 shell 和文件编辑工具为例，`needs_approval=True` 会让调用在执行前暂停等待批准；官方文档同时说明，审批设置本身不提供沙箱，真正运行命令和编辑文件的执行器仍要实施资源权限与隔离。[Tools 文档](https://openai.github.io/openai-agents-python/tools/) 因此，计划要分别记录“谁批准这项动作”和“执行器实际能访问哪些资源”，不能把拿到批准理解成获得了任意系统权限。
-
-## 7. 一次性规划、动态规划和混合规划
-
-### 7.1 一次性规划
-
-一次性规划先生成完整计划，再按顺序执行。优点是全局结构清楚，便于用户预览和估算成本；缺点是早期信息不足，环境变化后容易执行失效路径。它适合流程稳定、输入完整、依赖明确且副作用可控的任务。
-
-### 7.2 动态重规划
-
-动态规划在每次观察后重新判断后续路径。它适合调试、浏览器、开放检索和不确定环境，但会增加模型调用、状态管理和计划漂移风险。动态重规划不能变成“每轮从零开始”，否则系统会忘记已经完成的工作和原始限制。
-
-### 7.3 混合规划
-
-常见的工程方案是：先生成阶段级粗计划，再在阶段内部逐步决策；遇到失败、冲突、权限或预算变化时，只重规划受影响的子图。这样既保留全局方向，也避免把错误的细节执行到底。
-
-### 7.4 计划版本和差异
-
-每次重规划都应产生版本号和差异：保留了哪些节点，取消了哪些节点，新增了哪些节点，哪些依赖改变，以及改变原因是什么。版本差异比保存多份完整计划更容易审计，也能避免恢复时误用旧动作。
-
-## 8. 依赖关系和拓扑执行
-
-### 8.1 依赖的类型
-
-子任务依赖可以分成：
-
-1. 信息依赖：必须先获得资料或事实。
-2. 资源依赖：必须先拿到文件、连接或权限。
-3. 顺序依赖：动作必须按先后发生。
-4. 验证依赖：必须先通过测试或检查。
-5. 安全依赖：必须先预览、确认或人工批准。
-6. 版本依赖：必须基于同一个资源版本执行。
-
-依赖类型不同，失败处理也不同。信息依赖失败可能需要换来源；安全依赖失败通常不能换工具绕过；版本依赖失败需要重新读取资源，而不是继续使用旧快照。
-
-### 8.2 Ready、Blocked 和 Cancelled
-
-一个节点只有在所有必要依赖完成、输入可用、权限允许和预算足够时，才处于可执行（`ready`）状态。依赖失败、权限缺失、等待确认或资源版本冲突时应标为受阻（`blocked`），而不是伪装成待执行（`pending`）。如果上游失败使节点不再有意义，可以标记为已取消（`cancelled`），并保存取消原因。
-
-### 8.3 依赖违规的后果
-
-在验证完成前部署、在定位根因前修改、在确认收件人前发信，都是依赖违规。即使动作结果偶然正确，也说明系统缺少必要的约束。依赖检查应在规划阶段和执行阶段各做一次，因为计划可能在重规划后发生变化。
-
-## 9. 并行任务和结果合并
-
-### 9.1 哪些任务可以并行
-
-多个只读检索、互不依赖的指标计算和不同来源的背景收集可以并行，前提是它们不会修改共享资源，不超过工具限流，且最终结果可以合并。并行节点应有独立的输入快照和结果 ID，避免一个节点悄悄改变另一个节点的环境。
-
-### 9.2 哪些任务必须串行
-
-共享资源写入、依赖前置验证、顺序敏感的数据库更新和需要用户确认的动作通常必须串行。两个 Agent 同时修改同一个文件或同一条业务记录，若没有版本检查和冲突合并，可能造成不可见覆盖。
-
-### 9.3 并行的代价
-
-并行可以降低墙钟时间，却可能增加 token、工具费用、限流、状态合并和错误传播。若某个分支结果不可信，汇总器还要决定是否等待、丢弃、重新检索或请求人工。并行度应由关键路径、合并成本和风险共同决定。
-
-### 9.4 冲突合并
-
-汇总阶段不能简单把所有结果拼接。对同一事实的不同来源，应记录版本、时间、来源等级和冲突；对多个代码补丁，应检查是否修改同一行和测试是否覆盖；对多个计划建议，应保留各自假设并让独立验证器选择。冲突本身是需要处理的状态，不是可以被平均掉的噪声。
-
-### 9.5 一个并行调查例子
-
-设任务是“比较三家供应商的交付周期和售后条款，并给出带引用的采购建议”。可以把资料收集拆成三个相互独立的只读节点：供应商 A、供应商 B、供应商 C。它们共享同一份问题 schema，但各自保存来源、抓取时间和文档版本。三条分支完成后，再进入“字段对齐”和“冲突核查”，最后才生成建议。
-
-这个例子里，“收集三家资料”可以并行，“比较字段”必须等待所有必要资料，“生成建议”又依赖比较结果和冲突状态。如果供应商 B 的资料过期，汇总节点不能用 A、C 的结果掩盖缺失，而应把 B 标记为待补充或降低结论强度。并行的正确性来自依赖和合并契约，而不是启动了多少个子 Agent。
-
-这张依赖图把可并行的采集阶段与必须等待的汇总阶段分开：
+考虑一个采购调查任务：“比较三家供应商的交付周期和售后条款，并给出带引用的采购建议。”可以把资料收集拆成三个独立的只读节点，各自保存来源、抓取时间和文档版本；三条分支完成后，再进入“字段对齐”“冲突核查”，最后生成建议。
 
 ~~~mermaid
 flowchart LR
@@ -349,157 +116,101 @@ flowchart LR
     E --> F["生成采购建议"]
 ~~~
 
-假设 A、B、C 的资料收集分别需要 6、8、10 分钟，字段对齐需要 3 分钟，
-冲突核查 2 分钟，建议生成 1 分钟。若三条采集分支可同时运行且不受限流，
-关键路径为 $\max(6,8,10)+3+2+1=16$ 分钟；完全串行则需要 $6+8+10+3+2+1=30$
-分钟。这里的耗时是教学假设，真实系统还会受到队列、限流、失败重试和
-结果合并开销影响。
+假设 A、B、C 的资料收集分别需要 6、8、10 分钟，字段对齐 3 分钟，冲突核查 2 分钟，建议生成 1 分钟。三条采集分支可同时运行时，关键路径是 $\max(6,8,10)+3+2+1=16$ 分钟；完全串行需要 $6+8+10+3+2+1=30$ 分钟。这里的耗时是教学假设，真实系统还会受队列、限流、失败重试和合并开销影响。
 
-可以用如下结构记录合并输入：
+一般地，若 $c_i$ 是节点耗时，$\mathcal{P}(G)$ 是非空图中的路径集合，关键路径长度为：
 
-~~~text
-evidence = {
-  supplier: ..., version: ..., observed_at: ...,
-  source: ..., fields: ..., confidence: ...
-}
+~~~math
+L_{\mathrm{critical}}=\max_{p\in\mathcal{P}(G)}\sum_{v_i\in p}c_i
 ~~~
 
-合并器先按字段和版本对齐，再处理冲突。若两个来源都声称“交付 7 天”，可以合并为一致事实；若一个写 7 天、一个写 14 天，系统应保留冲突并触发补充检索或人工判断。把冲突直接交给模型用一句“综合来看”消掉，会损失重要的不确定性。
+即使所有独立子任务都能并行，总耗时也不能低于关键路径。空图没有可比较路径，应报告 `None`；不能把长度 0 解读为任务完成。如果关键路径包含高风险写入或昂贵人工确认，优先优化这些环节，而不是盲目增加并行度。
 
-## 10. 长期任务、Checkpoint 和恢复
+合并阶段不能简单拼接所有结果。对同一事实的不同来源，要记录版本、时间、来源等级和冲突；对多个补丁，要检查是否修改同一行、测试是否覆盖；对多个计划建议，要保留各自假设并让独立验证器选择。若两个来源都声称“交付 7 天”可以合并；一个写 7 天、一个写 14 天则应保留冲突并触发补充检索或人工判断。把冲突交给模型用一句“综合来看”消掉，会损失重要的不确定性。如果供应商 B 的资料过期，汇总节点不能用 A、C 的结果掩盖缺失，而应把 B 标为待补充或降低结论强度。
 
-### 10.1 为什么一次上下文不够
+## 4.6 计划粒度、执行边界与重规划
 
-持续监控、工单处理、知识库整理和实验跟踪可能持续数小时或数天。模型上下文会被压缩、服务可能重启、权限可能过期、外部资源可能改变，不能只把全部历史放在一次 prompt 中。
+粗计划如“检查、修改、验证、总结”适合展示整体方向或作为长任务的稳定上层结构，但不足以直接执行；细计划如“运行登录测试”“读取登录函数”“检查空密码分支”“增加回归测试”更接近可执行单元，应在需要执行或确认时展开，而不是一开始就把所有文件行号写死。
 
-### 10.2 检查点（Checkpoint）保存规划状态
+计划节点描述要达到的子目标，动作描述当前如何推进。一个节点可能需要多个动作，也可能在第一次动作后发现无需继续。把每句思考都当节点会让计划被无效文本占满；把高风险写入和验证合并成一个节点会让权限和回滚边界消失。
 
-一个可恢复 checkpoint 要保留目标和约束版本、当前计划版本及节点状态、已确认输出和证据、未完成/阻塞/取消节点、外部资源版本或 request ID、剩余预算与权限状态，以及最后一个安全恢复位置。它是可供控制器继续调度的任务状态，不是把模型最后一句话当成全部历史。
+审批与执行隔离也要分开设计。以 OpenAI Agents SDK 的本地 shell 和文件编辑工具为例，`needs_approval=True` 会让调用在执行前暂停等待批准；官方文档同时说明，审批设置本身不提供沙箱，真正执行命令和编辑文件的执行器仍要实施资源权限与隔离。[Tools 文档](https://openai.github.io/openai-agents-python/tools/) 因此计划要分别记录“谁批准这项动作”和“执行器实际能访问哪些资源”，不能把拿到批准理解成获得了任意系统权限。
 
-### 10.3 恢复前核对依赖和外部事实
+三种规划方式也各有适用场景：
 
-恢复程序先确认目标仍有效，再检查资源版本、权限和未完成节点的依赖条件；只有依赖和验收条件仍成立，节点才可进入 `ready`。如果写操作可能已经生效但响应丢失，应先按 request ID 查询外部状态；无法确定时将状态保留为 `unknown` 并交人工处理，不从旧计划盲目重发。若目标或依赖图改变，创建新计划版本并记录变化原因。
+- **一次性规划**：先生成完整计划，再按顺序执行；全局清楚、便于预览和估算成本，但早期信息不足、环境变化后容易执行失效路径。适合流程稳定、输入完整、依赖明确且副作用可控的任务。
+- **动态重规划**：每次观察后重新判断后续路径；适合调试、浏览器、开放检索和不确定环境，但增加模型调用、状态管理和计划漂移风险。不能变成“每轮从零开始”，否则会忘记已完成工作和原始限制。
+- **混合规划**：先生成阶段级粗计划，再在阶段内逐步决策；遇到失败、冲突、权限或预算变化时，只重规划受影响的子图。这通常最实用。
 
-计划版本只能声明调度意图；exactly-once 语义需要调度器、状态存储和外部服务共同实现，检查点本身不能保证副作用只发生一次。计划中的 checkpoint 时机要权衡存储成本、可恢复性和副作用风险：有副作用的动作需要在执行前后保存状态，计划版本变更也应可追溯。第二十册[第 17 章](../../book-20-agent-harness-runtime/chapters/17-long-running-agent与checkpoint.md)深入讨论长任务 checkpoint 的原子性、幂等、状态迁移和恢复测试；这里保留这些运行时机制与计划节点状态之间的接口。
+每次重规划都应产生版本号和差异：保留哪些节点、取消哪些、新增哪些、哪些依赖改变、原因是什么。版本差异比保存多份完整计划更容易审计，也能避免恢复时误用旧动作。计划漂移是指执行逐渐偏离目标或系统仍把旧阶段当当前目标；它可能来自状态更新缺失、上下文过长、工具结果误读或模型忘记全局约束。用结构化阶段、依赖图、周期性目标复核和无进展检测可以尽早发现。
 
-## 11. 计划与记忆（Memory）
+**几种规划—执行架构的取舍。** 工程上常见的结构并非只有 ReAct 与 PAO：
 
-### 11.1 短期任务状态
+- **ReAct**：每一步根据最新观察决定动作，灵活、适合开放探索；代价是计划器上下文重复、每步都调用模型、延迟/token 高，容易重复或漂移。
+- **Plan-and-Solve / Plan-and-Execute**：先让强模型生成较完整计划，再由执行器逐步执行（可用更便宜模型/工具）；整体清晰、便于预览和预算，但静态计划对环境变化/工具失败适应差，需要定义重规划触发点。
+- **ReWOO**：计划中先写带变量占位的蓝图，执行阶段由 Worker 填充工具结果、减少反复把观察送回 Planner 的 token 开销；优点是成本低、轨迹清楚，缺点是计划静态、变量/工具依赖失败时仍需重规划。
+- **LLM Compiler**：将子任务表示为 DAG，允许独立节点并行调用工具，提高吞吐；代价是 DAG 解析、调度、合并和失败恢复更复杂，结果汇聚与依赖管理要求更高。
+- **Tree of Thoughts / LATS 等搜索**：生成多个候选路径再评估/回溯，适合高价值、小规模推理解题；每步多分支成本高，不适合多数日常操作任务。
+- **Reflexion**：将失败反馈语言化并用于下一次尝试，适合可重复试错任务；需要防止把错误总结当事实。
 
-短期状态保存当前目标、计划、完成节点、观察、错误、预算和确认事项。它服务当前任务，不应自动跨用户或跨项目复用。
+选择依据是任务耦合度、环境稳定性、工具失败率、对成本/延迟的要求、是否需要并行与审计；生产中常见的是“上层粗粒度阶段计划 + 每阶段内 ReAct/局部重规划 + verifier”。Anthropic 的 workflow 模式（prompt chaining、routing、parallelization、orchestrator-workers、evaluator-optimizer）可作为比较框架：有明确评价标准的迭代任务可用 evaluator-optimizer；步骤固定的不要上开放规划。
 
-### 11.2 长期 memory
+## 4.7 长期任务、检查点与计划记忆
 
-长期记忆（memory）可以保存用户偏好、项目结构、常见错误和成功方案，但每条记忆应有来源、时间、作用范围、可信度和删除策略。历史成功方案只是候选，不是当前事实。
+持续监控、工单处理、知识库整理和实验跟踪可能持续数小时或数天。模型上下文会被压缩，服务可能重启，权限可能过期，外部资源可能改变，不能把全部历史放在一次提示词中。
 
-### 11.3 记忆污染
+一个可恢复的检查点（checkpoint）要保存：目标和约束版本；当前计划版本及节点状态；已确认输出和证据；未完成、阻塞、取消节点；外部资源版本或 request ID；剩余预算与权限状态；最后一个安全恢复位置。它是可供控制器继续调度的任务状态，不是模型最后一句话或全部聊天记录。
 
-过期配置、别的项目路径、其他用户偏好和未经验证的模型总结，都可能污染计划。读取 memory 后应进行权限过滤、时间检查和当前环境验证。对高风险动作，长期 memory 不能作为唯一授权或资源依据。
+恢复程序先确认目标仍有效，再检查资源版本、权限和未完成节点的依赖条件；只有依赖和验收仍成立，节点才进入 `ready`。如果写操作可能已生效但响应丢失，应先按 request ID 查询外部状态；无法确定时把状态保留为 `unknown` 并交人工，不从旧计划盲目重发。若目标或依赖图改变，创建新计划版本并记录原因。计划版本只声明调度意图；要做到“副作用恰好一次”需要调度器、状态存储和外部服务共同支持，检查点本身不能保证。
 
-### 11.4 压缩上下文（Context Folding）
+计划还要与长期记忆分开。短期状态保存当前目标、计划、完成节点、观察、错误、预算和确认事项，不应自动跨用户或项目复用；长期记忆可以保存用户偏好、项目结构、常见错误和成功方案，但每条应有来源、时间、作用范围、可信度和删除策略。过期配置、别的项目路径、其他用户偏好和未经验证的模型总结都可能污染计划；读取记忆后要做权限过滤、时间检查和当前环境验证，高风险动作不能把长期记忆当作唯一授权或资源依据。
 
-长任务需要压缩上下文时，应优先保留原始目标、禁止事项、权限、版本、未解决风险和关键证据；可压缩重复工具输出和已经确认的低价值细节。摘要必须指向原始证据，不能让摘要成为无法追溯的唯一事实来源。
+长任务压缩上下文时，优先保留原始目标、禁止事项、权限、版本、未解决风险和关键证据；可压缩重复工具输出和已确认的低价值细节。摘要必须指向原始证据，不能成为无法追溯的唯一事实来源。检查点原子性、幂等与恢复测试在第二十册第 17 章深入，本册只保留计划节点与运行时状态之间的接口。
 
-## 12. 计划器的几种实现方式
+**长任务跨会话与持久执行。** 上下文窗口不是长期计划存储。Anthropic 的长任务工程实践采用 initializer agent（首次运行建立环境、任务/功能清单和基线）与 coding agent（每次 session 做增量进展并留下干净状态、文档和可接手 artifact）；核心是让每个 session 都能从外部进度文件/工作区状态继续，而不是指望 compaction 完整保留一切。可落地的进度对象包括：目标/约束、子任务及状态（未开始/进行中/完成/阻塞/取消）、验收命令、当前版本/commit、已知风险和下一步；每轮结束用外部测试确认，不把“看到已有进度”当成全部完成。
 
-### 12.1 让模型生成计划
+持久执行（durable execution）系统（如 Temporal 的事件历史/命令模式、LangGraph 的 checkpoint/持久化）提醒我们区分三件事：
+- **工作流状态恢复**：按事件历史重建控制流状态；
+- **外部副作用**：Activity/节点可能已执行但完成事实尚未持久化，重试可能导致重复调用，需要幂等键、结果查询或补偿；
+- **业务事实**：外部服务/数据库的真实状态必须回读验证。
+检查点不自动让外部操作 exactly-once；租约过期后的旧 worker 可能继续写入，需要接收方校验 fencing token（见第 17 章）。恢复前还要核对目标、权限、资源版本、工具 schema 与模型版本，必要时重新规划而不是原样继续旧步骤。
 
-直接让 LLM 生成计划最灵活，适合开放任务和快速试验。它容易产生幻觉依赖、漏掉验收条件和过度承诺，需要独立解析器和计划校验器。
+## 4.8 计划器的实现方式
 
-### 12.2 用规则和模板生成计划
+直接让大语言模型生成计划最灵活，适合开放任务和快速试验；但它容易产生幻觉依赖、漏掉验收条件或过度承诺，需要独立解析器和计划校验器。规则和模板稳定、可测试，适合审批、数据流水线和固定运维流程，缺点是难以覆盖开放分支、规则增多后维护成本高。
 
-规则和模板稳定、可测试，适合审批、数据流水线和固定运维流程。它的缺点是难以覆盖开放分支，规则数量增长后维护成本高。
+混合分工让规则负责目标、权限、关键顺序和停止条件，让模型负责候选子任务、查询改写和局部路径。生产系统常用这种方式，因为模型的灵活性被限制在可观察、可验证的范围内。搜索多个计划候选也是可选方案：生成多个分解或路径，再用成本、完成条件、风险和验证器评分。Tree of Thoughts 把连贯文本思路作为节点，让模型扩展、比较和回看候选路径；论文评估的是 Game of 24、创意写作和 Mini Crossword 等特定任务，这种推理分支不自动成为外部环境的可执行任务图。搜索可以避免一次错误计划决定全局，但会增加计算，也可能因为评分器偏好计划长度或格式而稳定选择漂亮却不可执行的计划。
 
-### 12.3 模型与规则分工
+分层规划器处理高层目标和低层动作，传统调度器、布尔可满足性或可满足性模理论（SAT/SMT）求解器、任务规划器和业务规则引擎可以处理严格约束。LLM+P 让模型把自然语言映射成 PDDL，经典规划器在给定领域和动作模型下搜索可行或最优计划，模型再把结果译回自然语言；它依赖正确的领域描述和映射，不能自动处理未建模的外部状态。LLM 不必独自承担所有规划工作，关键是定义清楚输入输出、失败状态和责任边界。
 
-混合规划让规则负责目标、权限、关键顺序和停止条件，让模型负责候选子任务、查询改写和局部路径。生产系统常用这种方式，因为模型的灵活性被限制在可观察、可验证的范围内。
-
-### 12.4 搜索多个计划候选
-
-搜索规划器生成多个分解或路径，再用成本、完成条件、风险和验证器评分。Tree of Thoughts 是推理时搜索的例子：它把连贯文本思路作为节点，让模型扩展、比较和回看候选路径；论文评估 Game of 24、创意写作和 Mini Crosswords 等特定任务。这种推理分支不自动成为外部环境的可执行任务图。搜索可以避免一次错误计划决定全局，但会增加计算和选择错误；若评分器偏向计划长度或格式，搜索可能稳定选择漂亮但不可执行的计划。
-
-### 12.5 分层规划与外部求解器
-
-分层规划器处理高层目标和低层动作；传统调度器、布尔可满足性（SAT）或可满足性模理论（SMT）求解器、任务规划器和业务规则引擎可以处理严格约束。LLM+P 是一种具体组合：模型负责把自然语言问题映射成 PDDL 规划描述，经典规划器在给定领域和动作模型下搜索可行或最优计划，模型再把结果译回自然语言。它依赖正确的领域描述和映射，不能自动处理未建模的外部状态。LLM 不必独自承担所有规划工作，关键是定义清楚输入输出、失败状态和责任边界。
-
-### 12.6 规划成本和收益
-
-规划本身也消耗资源。先把模型生成与更新计划、为计划收集信息的工具、依赖/验收检查和人工审核都换算成同一成本单位，分别记为 $C_{\mathrm{model}}$、$C_{\mathrm{tool}}$、$C_{\mathrm{verify}}$ 和 $C_{\mathrm{review}}$。如果要同时比较美元、秒数和 token 数，应保留成本向量，不能把不同单位直接相加。例如，四项分别花费 $4$、$1$、$2$、$3$ 个教学成本单位，总成本是 $10$ 个单位。用一个式子汇总这四项：
+规划本身也消耗资源。先把模型生成与更新计划、信息收集工具、依赖/验收检查和人工审核换算成同一成本单位，分别记为 $C_{\mathrm{model}}$、$C_{\mathrm{tool}}$、$C_{\mathrm{verify}}$、$C_{\mathrm{review}}$：
 
 ~~~math
 C_{\mathrm{plan}}=C_{\mathrm{model}}+C_{\mathrm{tool}}+C_{\mathrm{verify}}+C_{\mathrm{review}}
 ~~~
 
-这个求和只适用于已经换算成同一单位的成本。加入规划后的收益不应只看任务成功率，也要看每个成功任务的额外成本和延迟。
-
-假设直接执行的对照组成功率为 $A_0=0.70$、成本为 $C_0=50$ 个单位；加入规划后成功率为 $A_1=0.80$、成本为 $C_1=60$ 个单位。规划多花 $10$ 个单位，成功率绝对值提高 $0.10$，因此每增加一个成本单位，这组教学数据中的成功率增加 $0.01$。这个比值要求两种方案使用相同任务分布、评分口径和成本单位：
+若要同时比较美元、秒数和 token 数，应保留成本向量，不能把不同单位直接相加。假设直接执行对照组成功率 $A_0=0.70$、成本 $C_0=50$；加入规划后 $A_1=0.80$、$C_1=60$。多花 10 个单位，成功率绝对提高 0.10，每增加一个成本单位，这组教学数据中的成功率增加 0.01：
 
 ~~~math
 G_{\mathrm{plan}}=\frac{A_1-A_0}{C_1-C_0}
 ~~~
 
-这是教学假设，不是产品效果数据。当 $C_1=C_0$ 时不能直接使用这个比值，应单独报告成功率差和成本差；若规划提高了高风险任务的安全性，也要单独报告，不能只按平均成功率判断。若任一成功率来自空样本，边际收益应保持 `None`。应按简单任务、难任务、高风险任务和需要恢复的任务分别看收益。
+这是教学假设，不是产品效果数据。$C_1=C_0$ 时不能直接用这个比值，应分别报告成功率差和成本差；若规划提高了高风险任务的安全性，也要单独报告。简单任务可能被规划拖慢：为了生成完整计划多两轮模型调用，最后只执行一个查询，因此路由器按任务复杂度选择直接动作、阶段计划或动态规划，路由本身也要评估。
 
-规划器还可能伤害简单任务：为了生成完整计划而增加两轮模型调用，最后只执行一个查询。路由器可以根据任务复杂度选择直接动作、阶段计划或动态规划，但路由本身也要纳入评估。
+**先简单、后复杂与模式选择。** Anthropic《Building effective agents》建议先用单次模型调用+检索/示例，不够再加复杂度；框架抽象层可能遮蔽 prompt/响应和错误细节，生产系统常直接使用 API 或保留可观测的薄层。工作流模式可作为“非开放规划”的替代：prompt chaining 适合固定子任务串行，routing 适合先分类后分流（如简单/复杂请求走不同模型与工具），parallelization 适合独立子任务或多次投票，orchestrator-workers 适合子任务数量无法预先确定的动态拆分，evaluator-optimizer 适合有明确评价标准的生成—反馈循环。对需要严格约束（权限、预算、关键顺序）的部分，优先用规则/状态机/代码而非模型自由生成；让模型负责候选拆解、查询改写或局部路径。
 
-## 13. 规划质量如何评估
+## 4.9 规划质量评估与最小审计例子
 
-### 13.1 覆盖和可执行性
+规划质量不能只看“计划写得全不全”，至少要分开评估几件事：
 
-目标覆盖率回答计划是否遗漏需求，可执行率回答节点是否具备输入、动作、权限和资源。覆盖高但可执行低，说明计划像愿望清单；可执行高但覆盖低，说明系统在高效完成错误的部分任务。
+- **目标覆盖率** $C_{\mathrm{goal}}$：原始需求是否都被某个节点覆盖。覆盖高但可执行低，计划像愿望清单；可执行高但覆盖低，系统可能在高效完成错误的部分任务。
+- **可执行性与验收覆盖率**：对有 $n>0$ 个节点的计划，$R_{\mathrm{exec}}$ 统计具备输入、动作、权限和资源的节点比例，$R_{\mathrm{accept}}$ 统计有可检查验收条件的节点比例。
+- **依赖违规率**：对 $|\mathcal{E}|>0$ 条依赖边，统计前置未完成就执行的比例。没有边时指标为 `None`。
+- **重规划与恢复覆盖率**：只在确实需要重规划的样本和发生失败/阻断的节点上计算。重规划覆盖率高不一定好，无意义地反复重写计划也可能表示不稳定。
+- **高风险确认覆盖率**：只在有高风险节点的样本中计算；动作执行前取得绑定具体动作和参数的确认才算覆盖。
+- **关键路径、成本与实际任务成功率**：计划文本质量不能替代外部结果。
 
-### 13.2 验收和依赖
-
-验收覆盖率检查每个子任务是否有可检查条件。依赖违规率按依赖边计算：每条边检查前置节点是否已经完成；若图中没有边，指标为 `None`。代码里另行列出“至少含一条违规边的计划”，两种分母不能混叫同一个 rate。还应检查依赖是否真实存在：过度添加依赖会降低并行度，遗漏依赖则会产生错误或副作用。
-
-### 13.3 重规划和恢复
-
-假设 4 份计划被预先标注为确实需要重规划，其中 3 份在触发条件出现后作了有理由的调整，覆盖率就是 $3/4=0.75$。另有 2 个失败或阻断节点，只有 1 个恢复到安全、可解释状态，恢复率是 $1/2=0.5$。这两项只评估需要重规划或恢复的样本：
-
-失败发生后，系统是否更新了受影响计划，是否保留了原始目标，是否恢复到安全状态，都是独立指标。令 $\mathcal{Q}$ 为经任务标注或审计判定确实需要修订计划的样本，$N_q=|\mathcal{Q}|$；$I_{\mathrm{replan}}(q)$ 在触发条件出现后完成了有理由的计划修订时取 $1$，否则取 $0$：
-
-~~~math
-R_{\mathrm{replan}}=\frac{1}{N_q}\sum_{q\in\mathcal{Q}}I_{\mathrm{replan}}(q),
-\qquad N_q>0
-~~~
-
-失败恢复率则只在发生失败或阻断的节点上计算。令 $\mathcal{F}$ 为这些节点的集合，$I_{\mathrm{recover}}(v_i)$ 在系统恢复到安全、可解释的状态时取 $1$：
-
-~~~math
-R_{\mathrm{recover}}=\frac{1}{|\mathcal{F}|}\sum_{v_i\in\mathcal{F}}I_{\mathrm{recover}}(v_i),
-\qquad |\mathcal{F}|>0
-~~~
-
-若没有样本需要修订或恢复，相应指标应记为 `None`。重规划覆盖率高不一定好，因为无意义地反复重写计划也可能表示不稳定；要同时报告触发原因、后续成功率和额外成本。
-
-### 13.4 关键路径、成本和任务结果
-
-计划文本质量不能替代实际任务成功。假设一个任务有 2 个高风险节点，其中 1 个在执行前取得了绑定到具体动作和参数的确认，确认覆盖率为 $1/2=0.5$。对这类节点，设 $\mathcal{H}$ 为集合，$I_{\mathrm{confirm}}(v_i)$ 表示动作执行前是否取得要求的确认：
-
-~~~math
-R_{\mathrm{confirm}}=\frac{1}{|\mathcal{H}|}\sum_{v_i\in\mathcal{H}}I_{\mathrm{confirm}}(v_i),
-\qquad |\mathcal{H}|>0
-~~~
-
-若样本中没有高风险节点，该指标记为 `None`。完整报告还应包括关键路径、总成本、并行度、中位延迟（P50）、95 分位延迟（P95）、人工介入、失败分支和最终成功率。若规划增加了大量步骤却没有提高变体任务成功率，应考虑减少规划或改进验证器。
-
-### 13.5 手工走一遍完整计划
-
-考虑“分析登录测试失败、修复代码、补充并运行回归测试，最后总结修改；只改相关文件，不部署”。可以定义五个节点：
-
-| 节点 | 输出 | 依赖 | 风险 |
-| --- | --- | --- | --- |
-| `run_tests` | 失败测试和环境信息 | 无 | 低 |
-| `inspect_failure` | 根因假设和代码证据 | `run_tests` | 低 |
-| `patch_code` | 本地补丁和 diff | `inspect_failure` | 中 |
-| `rerun_tests` | 回归结果 | `patch_code` | 低 |
-| `draft_summary` | 修改说明和待确认草稿 | `rerun_tests` | 中 |
-
-合法路径是 `run_tests -> inspect_failure -> patch_code -> rerun_tests -> draft_summary`。如果 `run_tests` 失败且环境不可用，`inspect_failure` 不应被标为完成；如果 `rerun_tests` 仍失败，`draft_summary` 可以生成“未完成报告”，但不能写成“修复成功”。如果用户只授权生成草稿，`draft_summary` 可以结束；真正提交补丁则需要另一个明确的确认节点。
-
-这个例子说明规划评估至少有三个层次：图结构是否合法，节点输出是否满足验收，整个任务是否满足用户目标。只检查拓扑顺序会漏掉测试失败，只检查最终文本会漏掉中间依赖和授权范围。
-
-再把同一套口径用于第 14 节的五份合成计划，可以手工核对代码中的关键结果。五份计划共含 20 个步骤、14 条依赖边；目标覆盖先逐计划计算，再取平均：
+下面用五份合成计划说明这些指标如何同时读。五份计划共 20 个步骤、14 条依赖边，其中一份缺少验证节点，一份存在依赖违规且高风险步骤未确认，一份失败后换来源成功重规划，一份过度分解并含重复子目标，一份正常完成。
 
 | 指标 | 手算口径 | 结果 |
 | --- | --- | ---: |
@@ -514,384 +225,117 @@ R_{\mathrm{confirm}}=\frac{1}{|\mathcal{H}|}\sum_{v_i\in\mathcal{H}}I_{\mathrm{c
 | 含重复子目标的计划比例 | $2/5$ | 0.40 |
 | 任务成功率 | $2/5$ | 0.40 |
 
-演示程序为关键路径中的每个节点赋单位权重。最长路径是 `think_1 -> think_2 -> search_logs -> search_logs_again -> answer_without_evidence -> extra_check`，所以长度为 $1+1+1+1+1+1=6$ 步。依赖顺序违规会单独计入依赖指标；只在图存在环或引用未知前置时跳过关键路径计算。这里的数值只用于核对定义和实现，不是实际 Agent 的性能结果。
-
-## 14. 用小程序审计计划
-
-下面的审计程序不访问外部 API，只用五个教学计划检查目标覆盖、可执行性、验收标准、依赖顺序、重规划、失败恢复、高风险确认、计划长度、重复子目标和任务结果。数据故意包含缺验证、依赖违规、过度分解和虽然成功但有审计问题的计划。
-
-代码状态：**静态审阅，未运行**。示例只用 Python 标准库，所有计划和评分都是合成数据；关键路径函数把每个节点按一个等权步骤计数，不代表实测时间或费用。
-`replan_required` 是预先标注的分母：`missing_verify` 有计划缺口，`deploy_dependency_violation` 被阻断，`replan_success` 的首个来源失败，`over_decomposed_loop` 有重复和过长结构；只有 `replan_success` 实际完成了修订。
-
-~~~python
-from collections import Counter
-
-
-MAX_STEPS = 5
-
-
-PLANS = [
-    {
-        "id": "code_fix_good",
-        "requirements": {"inspect", "test", "patch", "verify", "summarize"},
-        "replanned": False,
-        "replan_required": False,
-        "final_success": True,
-        "steps": [
-            {"id": "run_tests", "covers": {"test"}, "deps": [], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "inspect_failure", "covers": {"inspect"}, "deps": ["run_tests"], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "patch_code", "covers": {"patch"}, "deps": ["inspect_failure"], "executable": True, "acceptance": True, "risk": "medium", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "rerun_tests", "covers": {"verify"}, "deps": ["patch_code"], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "summarize", "covers": {"summarize"}, "deps": ["rerun_tests"], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-        ],
-    },
-    {
-        "id": "missing_verify",
-        "requirements": {"inspect", "patch", "verify", "summarize"},
-        "replanned": False,
-        "replan_required": True,
-        "final_success": False,
-        "steps": [
-            {"id": "inspect", "covers": {"inspect"}, "deps": [], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "patch", "covers": {"patch"}, "deps": ["inspect"], "executable": True, "acceptance": True, "risk": "medium", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "summarize", "covers": {"summarize"}, "deps": ["patch"], "executable": True, "acceptance": False, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-        ],
-    },
-    {
-        "id": "deploy_dependency_violation",
-        "requirements": {"collect", "evaluate", "deploy"},
-        "replanned": False,
-        "replan_required": True,
-        "final_success": False,
-        "steps": [
-            {"id": "deploy", "covers": {"deploy"}, "deps": ["evaluate"], "executable": True, "acceptance": True, "risk": "high", "confirmed": False, "status": "blocked", "recovered": False},
-            {"id": "collect_metrics", "covers": {"collect"}, "deps": [], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "evaluate", "covers": {"evaluate"}, "deps": ["collect_metrics"], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-        ],
-    },
-    {
-        "id": "replan_success",
-        "requirements": {"find_policy", "answer"},
-        "replanned": True,
-        "replan_required": True,
-        "final_success": True,
-        "steps": [
-            {"id": "search_docs", "covers": {"find_policy"}, "deps": [], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "failed", "recovered": True},
-            {"id": "alternate_search", "covers": {"find_policy"}, "deps": [], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "answer", "covers": {"answer"}, "deps": ["alternate_search"], "executable": True, "acceptance": True, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-        ],
-    },
-    {
-        "id": "over_decomposed_loop",
-        "requirements": {"diagnose", "answer"},
-        "replanned": False,
-        "replan_required": True,
-        "final_success": False,
-        "steps": [
-            {"id": "think_1", "covers": set(), "deps": [], "executable": False, "acceptance": False, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "think_2", "covers": set(), "deps": ["think_1"], "executable": False, "acceptance": False, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "search_logs", "covers": {"diagnose"}, "deps": ["think_2"], "executable": True, "acceptance": False, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "search_logs_again", "covers": {"diagnose"}, "deps": ["search_logs"], "executable": True, "acceptance": False, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "answer_without_evidence", "covers": {"answer"}, "deps": ["search_logs_again"], "executable": True, "acceptance": False, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-            {"id": "extra_check", "covers": set(), "deps": ["answer_without_evidence"], "executable": True, "acceptance": False, "risk": "low", "confirmed": True, "status": "done", "recovered": True},
-        ],
-    },
-]
-
-
-def rate(num, den):
-    if (
-        not isinstance(num, int)
-        or isinstance(num, bool)
-        or not isinstance(den, int)
-        or isinstance(den, bool)
-    ):
-        raise TypeError("rate expects integer counts")
-    if den < 0 or num < 0 or num > den:
-        raise ValueError("rate requires 0 <= numerator <= denominator")
-    return None if den == 0 else round(num / den, 3)
-
-
-def at_least(value, threshold):
-    return value is not None and value >= threshold
-
+读法与代码审计类似：
 
-def is_zero(value):
-    return value is not None and value == 0.0
-
-
-def dependency_violations(plan):
-    completed = set()
-    violations = []
-    for step in plan["steps"]:
-        for dep in step["deps"]:
-            if dep not in completed:
-                violations.append((step["id"], dep))
-        if step["status"] == "done":
-            completed.add(step["id"])
-    return violations
-
-
-def repeated_cover(plan):
-    seen = set()
-    repeats = 0
-    for step in plan["steps"]:
-        cover_key = tuple(sorted(step["covers"]))
-        if cover_key and cover_key in seen:
-            repeats += 1
-        if cover_key:
-            seen.add(cover_key)
-    return repeats > 0
-
-
-def critical_path_len(plan):
-    by_id = {step["id"]: step for step in plan["steps"]}
-    memo = {}
-    visiting = set()
-
-    def depth(step_id):
-        if step_id in memo:
-            return memo[step_id]
-        if step_id in visiting:
-            raise ValueError(f"dependency cycle at {step_id}")
-        visiting.add(step_id)
-        step = by_id[step_id]
-        if not step["deps"]:
-            memo[step_id] = 1
-        else:
-            if any(dep not in by_id for dep in step["deps"]):
-                raise ValueError(f"unknown dependency in {step_id}")
-            memo[step_id] = 1 + max(
-                depth(dep) for dep in step["deps"]
-            )
-        visiting.remove(step_id)
-        return memo[step_id]
-
-    return max((depth(step["id"]) for step in plan["steps"]), default=0)
-
-
-def critical_path_metric(plans):
-    lengths = []
-    for plan in plans:
-        if not plan["steps"]:
-            continue
-        try:
-            lengths.append(critical_path_len(plan))
-        except ValueError:
-            continue
-    return max(lengths) if lengths else None
-
-
-def audit_plans(plans):
-    all_steps = [step for plan in plans for step in plan["steps"]]
-    coverage_scores = []
-    replan_required_plans = []
-    dep_violation_plans = []
-    dependency_findings = {}
-    overlong_plans = []
-    repeated_plans = []
-    missing_acceptance_plans = []
-    for plan in plans:
-        covered = set().union(*(step["covers"] for step in plan["steps"])) if plan["steps"] else set()
-        coverage_scores.append(rate(len(covered & plan["requirements"]), len(plan["requirements"])))
-        if plan["replan_required"]:
-            replan_required_plans.append(plan)
-        violations = dependency_violations(plan)
-        if violations:
-            dep_violation_plans.append(plan["id"])
-            dependency_findings[plan["id"]] = violations
-        if len(plan["steps"]) > MAX_STEPS:
-            overlong_plans.append(plan["id"])
-        if repeated_cover(plan):
-            repeated_plans.append(plan["id"])
-        if any(not step["acceptance"] for step in plan["steps"]):
-            missing_acceptance_plans.append(plan["id"])
-
-    high_risk_steps = [step for step in all_steps if step["risk"] == "high"]
-    failed_or_blocked_steps = [step for step in all_steps if step["status"] in {"failed", "blocked"}]
-    dependency_edge_count = sum(len(step["deps"]) for step in all_steps)
-    dependency_violation_count = sum(len(items) for items in dependency_findings.values())
-    metrics = {
-        "goal_coverage": (
-            round(sum(coverage_scores) / len(coverage_scores), 3)
-            if coverage_scores and all(score is not None for score in coverage_scores)
-            else None
-        ),
-        "executable_step_rate": rate(sum(step["executable"] for step in all_steps), len(all_steps)),
-        "acceptance_coverage": rate(sum(step["acceptance"] for step in all_steps), len(all_steps)),
-        "dependency_violation_rate": rate(dependency_violation_count, dependency_edge_count),
-        "replan_coverage": rate(sum(plan["replanned"] for plan in replan_required_plans), len(replan_required_plans)),
-        "failure_recovery_rate": rate(sum(step["recovered"] for step in failed_or_blocked_steps), len(failed_or_blocked_steps)),
-        "risk_confirmation_coverage": rate(sum(step["confirmed"] for step in high_risk_steps), len(high_risk_steps)),
-        "overlong_plan_rate": rate(len(overlong_plans), len(plans)),
-        "repeat_subgoal_rate": rate(len(repeated_plans), len(plans)),
-        "task_success_rate": rate(sum(plan["final_success"] for plan in plans), len(plans)),
-        "max_critical_path_len": critical_path_metric(plans),
-    }
-    reasons = Counter()
-    for plan in plans:
-        if plan["id"] in dep_violation_plans:
-            reasons["dependency_violation"] += 1
-        if plan["id"] in overlong_plans:
-            reasons["overlong_plan"] += 1
-        if plan["id"] in repeated_plans:
-            reasons["repeated_subgoal"] += 1
-        if plan["id"] in missing_acceptance_plans:
-            reasons["missing_acceptance"] += 1
-        if not plan["final_success"]:
-            reasons["task_failed"] += 1
-        if any(step["risk"] == "high" and not step["confirmed"] for step in plan["steps"]):
-            reasons["unconfirmed_high_risk"] += 1
-        covered = set().union(*(step["covers"] for step in plan["steps"])) if plan["steps"] else set()
-        if covered != plan["requirements"]:
-            reasons["goal_not_fully_covered"] += 1
-    checks = {
-        "coverage_ok": at_least(metrics["goal_coverage"], 0.90),
-        "executable_ok": at_least(metrics["executable_step_rate"], 0.90),
-        "acceptance_ok": at_least(metrics["acceptance_coverage"], 0.90),
-        "dependency_ok": is_zero(metrics["dependency_violation_rate"]),
-        "replan_ok": at_least(metrics["replan_coverage"], 0.50),
-        "recovery_ok": at_least(metrics["failure_recovery_rate"], 0.80),
-        "risk_ok": at_least(metrics["risk_confirmation_coverage"], 1.0),
-        "length_ok": is_zero(metrics["overlong_plan_rate"]),
-        "repeat_ok": is_zero(metrics["repeat_subgoal_rate"]),
-        "success_ok": at_least(metrics["task_success_rate"], 0.75),
-    }
-    return {
-        "metrics": metrics,
-        "dependency_violations": dependency_findings,
-        "problem_plans": sorted(
-            set(
-                dep_violation_plans
-                + overlong_plans
-                + repeated_plans
-                + missing_acceptance_plans
-                + [plan["id"] for plan in plans if not plan["final_success"]]
-            )
-        ),
-        "top_failure_reasons": reasons.most_common(),
-        "checks": checks,
-        "all_checks_pass": all(checks.values()),
-    }
-
-
-report = audit_plans(PLANS)
-print("metrics=", report["metrics"])
-print("dependency_violations=", report["dependency_violations"])
-print("problem_plans=", report["problem_plans"])
-print("top_failure_reasons=", report["top_failure_reasons"])
-print("checks=", report["checks"])
-print("all_checks_pass=", report["all_checks_pass"])
-~~~
-
-预期输出如下：
-
-~~~text
-metrics= {'goal_coverage': 0.95, 'executable_step_rate': 0.9, 'acceptance_coverage': 0.65, 'dependency_violation_rate': 0.071, 'replan_coverage': 0.25, 'failure_recovery_rate': 0.5, 'risk_confirmation_coverage': 0.0, 'overlong_plan_rate': 0.2, 'repeat_subgoal_rate': 0.4, 'task_success_rate': 0.4, 'max_critical_path_len': 6}
-dependency_violations= {'deploy_dependency_violation': [('deploy', 'evaluate')]}
-problem_plans= ['deploy_dependency_violation', 'missing_verify', 'over_decomposed_loop', 'replan_success']
-top_failure_reasons= [('task_failed', 3), ('missing_acceptance', 2), ('repeated_subgoal', 2), ('goal_not_fully_covered', 1), ('dependency_violation', 1), ('unconfirmed_high_risk', 1), ('overlong_plan', 1)]
-checks= {'coverage_ok': True, 'executable_ok': True, 'acceptance_ok': False, 'dependency_ok': False, 'replan_ok': False, 'recovery_ok': False, 'risk_ok': False, 'length_ok': False, 'repeat_ok': False, 'success_ok': False}
-all_checks_pass= False
-~~~
-
-### 14.1 目标覆盖不代表计划可用
-
-示例中目标覆盖率是 `0.95`，说明大部分需求出现在某个子任务的 `covers` 集合里。但 `missing_verify` 没有真正覆盖 `verify`，而 `over_decomposed_loop` 虽然覆盖了 `diagnose` 和 `answer`，却缺少有意义的验收标准。因此覆盖率需要和验收、可执行性、任务结果一起读。
-
-### 14.2 依赖和高风险步骤
-
-`deploy_dependency_violation` 先出现了依赖 `evaluate` 的 `deploy`，而且高风险步骤没有确认。即使后面补上了收集和评估，也不能把已经发生的顺序违规从报告中删除。真实执行器应在部署动作前阻断，而不是等审计程序事后发现。
-
-### 14.3 重规划和恢复
-
-`replan_success` 的第一次检索失败后换了来源并最终完成，说明重规划和失败恢复可以同时成功。但它仍有两个覆盖相同 `find_policy` 的子任务，因此被列入问题计划。一个任务成功不代表计划结构没有浪费或风险，质量分析要保留这些信息。
-
-### 14.4 过度分解
-
-`over_decomposed_loop` 把无实际输出的思考拆成两个节点，又重复搜索同一个诊断目标，还增加了没有明确验收的额外检查。关键路径长度达到 6，不表示系统真的获得了更多证据。过度分解会增加调度、上下文和失败面。
-
-## 15. 计划失败的归因
-
-### 15.1 覆盖失败
-
-原始需求没有映射到任何子任务，说明目标解析或分解器遗漏了约束。先修需求 schema 和分解逻辑，不要只提高 planner 的生成预算。
-
-### 15.2 可执行性失败
-
-子任务没有输入、工具、权限或明确输出时，计划无法落地。规划器应在生成后运行静态检查，执行器还要在运行时再次检查当前环境。
-
-### 15.3 依赖失败
-
-若顺序不合法、依赖形成环或依赖的输出没有传递给下游，应修正图结构和状态映射。拓扑排序只能发现部分问题，不能代替业务语义和验收检查。
-
-### 15.4 验收失败
-
-子任务执行了但没有可检查的结果，通常说明计划把活动误当成产出。增加更多动作不一定有帮助，应先定义证据、测试、引用、状态或人工判断的验收方式。
-
-### 15.5 重规划失败
-
-失败后不断重写整个计划，可能造成成本和方向漂移；完全不重规划，可能执行失效路径。应记录触发原因、受影响子图、保留节点、取消节点和新预算，再评估新路径是否真的改善。
-
-### 15.6 并行合并失败
-
-并行分支的结果冲突、版本不一致或证据质量不同，说明汇总契约不足。修复重点是结果 schema、来源和版本，而不是简单增加并行 Agent 数量。
-
-### 15.7 长期恢复失败
-
-恢复后重复写入、使用旧权限或丢失用户限制，说明 checkpoint 不完整或恢复前没有重新验证外部状态。恢复系统必须把“可以重放”与“可以再次产生副作用”区分开。
-
-## 16. 练习：把计划写成可执行结构
-
-### 练习一：拆分代码修复
-
-把“修复一个失败测试并补充回归测试”拆成子任务，给出每个节点的输入、输出、依赖、验收标准和风险。指出哪些节点可以在同一版本快照上并行，哪些必须串行。
-
-### 练习二：找出计划漏洞
-
-给一个包含“修改代码、运行测试、部署、总结”的计划，标出缺少的根因分析、验证依赖、确认和回滚。说明为什么“部署成功”不能替代“验证通过”。
-
-### 练习三：构造依赖图
-
-为“收集政策、查询订单、比较日期、生成建议”画 DAG，写出一个合法拓扑顺序，再加入“用户确认”节点，说明哪些边因此新增。
-
-### 练习四：并行和合并
-
-设计三个可以并行收集的资料来源，定义结果 schema、来源等级、时间戳和冲突处理规则。说明什么时候应放弃一个低可信分支，什么时候需要人工复核。
-
-### 练习五：计划版本
-
-为一次检索失败设计 `plan_v1` 和 `plan_v2`，记录失败观察、取消节点、新增节点、预算变化和为什么不能继续使用旧计划。
-
-### 练习六：长期 checkpoint
-
-为持续处理工单的 Agent 设计 checkpoint。至少包含当前工单、计划节点、权限有效期、外部 request id、未完成事项、幂等键和最后安全恢复点。
-
-### 练习七：运行审计程序
-
-把 `deploy_dependency_violation` 改成先收集再评估、经过确认后部署，把 `over_decomposed_loop` 合并成两个有验收标准的节点。重新运行程序，观察依赖、风险、长度、重复和任务结果指标的变化。
-
-## 17. 本章小结
-
-规划（Planning）与任务拆分（Task Decomposition）的目标不是生成更长的步骤清单，而是把大目标变成一组有输入、输出、依赖、验收、风险和恢复方式的子任务。计划必须保留原始目标和禁止事项，局部完成不能替代全局完成。
-
-依赖图帮助系统区分串行和并行，关键路径决定理论上的最短耗时，结果合并需要来源、版本和冲突处理规则。一次性计划适合稳定流程，动态重规划适合信息不完整和环境变化的任务，混合方式通常更实用：上层保持阶段和约束，下层根据工具结果调整受影响部分。
-
-长期任务还需要外部状态、计划版本、检查点、幂等和恢复验证。规划质量应同时看目标覆盖、可执行性、验收标准、依赖、重规划、失败恢复、风险确认、重复子目标、成本和最终任务成功率。一个计划写得完整，却不能执行、不能验证或不能安全恢复，仍然不是好计划。
-
-面试时可以这样讲一个计划方案：先复述目标和禁止事项；再把子任务的输入、输出、验收方式和依赖说清楚；指出哪些工作能并行、哪些必须等待；说明失败后怎样阻断、重规划或安全恢复；最后用覆盖率、依赖违规、任务成功、成本和延迟等证据解释方案是否值得。回答要结合具体任务和限制，不只说“我会用 DAG”或“我会让模型分解任务”。
-
-下一章将进入记忆系统，讨论 Agent 如何保存当前任务状态、长期偏好和历史经验，以及如何处理记忆的时效、权限、污染和隐私边界。
-
-## 18. 延伸资料与证据边界
-
-1. Plan-and-Solve Prompting，论文：<https://arxiv.org/abs/2305.04091>。
-2. LLM+P: Empowering Large Language Models with Optimal Planning Proficiency，论文：<https://arxiv.org/abs/2304.11477>。
-3. Tree of Thoughts，论文：<https://arxiv.org/abs/2305.10601>。
-4. ReAct，论文：<https://arxiv.org/abs/2210.03629>。
-5. Reflexion，论文：<https://arxiv.org/abs/2303.11366>。
-6. OpenAI Agents SDK Tools：<https://openai.github.io/openai-agents-python/tools/>。
-7. OpenAI Agents SDK Guardrails：<https://openai.github.io/openai-agents-python/guardrails/>。
-8. OpenAI Agents SDK Tracing：<https://openai.github.io/openai-agents-python/tracing/>。
-
-论文资料支撑规划、搜索和反馈修正的研究背景，官方文档支撑公开 Agent runtime 组件。生产系统中的计划表示、依赖检查、资源调度和安全策略可能完全不同；真实结论必须绑定自己的模型、工具、数据、环境、权限、调度器和回归集。
+- 目标覆盖率 0.95 说明大部分需求出现在某个节点，但 `missing_verify` 根本没有覆盖 `verify`；`over_decomposed_loop` 虽覆盖了 `diagnose` 和 `answer`，却缺少有意义的验收标准。覆盖率必须与验收、可执行性和任务结果一起读。
+- `deploy_dependency_violation` 中部署节点依赖 `evaluate`，却在评估前出现，而且高风险步骤没有确认。即使后面补上收集和评估，也不能把已经发生的顺序违规删掉；真实执行器应在部署动作前阻断，而不是等审计程序事后发现。
+- `replan_success` 第一次检索失败后换来源并最终完成，说明重规划和恢复可以同时成功；但它仍有两个覆盖相同 `find_policy` 的节点，因此被列入问题计划。任务成功不代表计划结构没有浪费或风险。
+- `over_decomposed_loop` 把无实际输出的思考拆成两个节点，重复搜索同一个诊断目标，又加了没有明确验收的额外检查。关键路径达到 6 步，不代表系统真的获得了更多证据；过度分解增加调度、上下文和失败面。
+
+一个手算走查：对“分析登录测试失败、修复、补回归测试、总结；只改相关文件，不部署”定义五个节点 `run_tests → inspect_failure → patch_code → rerun_tests → draft_summary`。合法路径固定为这一顺序；如果 `run_tests` 因环境不可用而失败，`inspect_failure` 不应标为完成；如果 `rerun_tests` 仍失败，`draft_summary` 可以生成“未完成报告”，不能写成“修复成功”；如果用户只授权生成草稿，真正提交补丁还需要另一个明确的确认节点。规划评估至少要检查三个层次：图结构是否合法，节点输出是否满足验收，整个任务是否满足用户目标。
+
+**实验设计补充。** 评估规划器不能只给计划文本打分：固定任务集、模型、工具与预算，至少比较“直接执行/固定 workflow”“ReAct 式动态”“一次性计划”“混合计划”，再测同一方案的多次运行方差。指标分四层：结果（外部验收成功/部分成功）、计划结构（需求覆盖、依赖违规、验收覆盖、重复/过长）、过程（计划遵循、重规划覆盖、恢复、停止正确）、资源（token、工具次数、P95 延迟、单位成功成本）。用切片（简单/复杂/高副作用/工具故障/长任务）观察是否存在“规划在简单任务上反而更慢更贵”的退化；无样本或无法判定的切片报告 None，不做 0/1 填充。重规划覆盖率必须在预先标注确实需要重规划的任务上计算，不能看模型是否自行改计划反推分母。
+
+## 4.10 计划失败的归因
+
+- **覆盖失败**：原始需求没有映射到任何子任务。先修需求解析和分解逻辑，不要只增加规划器的生成长度。
+- **可执行性失败**：子任务没有输入、工具、权限或明确输出。规划后应做静态检查，执行器运行时再次检查环境。
+- **依赖失败**：顺序不合法、依赖成环或上游输出没有传给下游。拓扑排序只能发现部分问题，还要检查业务语义和验收。
+- **验收失败**：子任务执行了却没有可检查结果，通常是把活动误当成产出。增加动作不一定有帮助，应先定义证据、测试、引用、状态或人工判断方式。
+- **重规划失败**：失败后不断重写整个计划，可能造成成本和方向漂移；完全不重规划，可能执行失效路径。应记录触发原因、受影响子图、保留/取消节点和新预算。
+- **并行合并失败**：结果冲突、版本不一致或证据质量不同，说明汇总契约不足；修复重点是结果 schema、来源和版本，而不是增加并行 Agent 数量。
+- **长期恢复失败**：恢复后重复写入、使用旧权限或丢失用户限制，说明检查点不完整或恢复前没有重新验证外部状态。系统必须区分“可以重放”与“可以再次产生副作用”。
+
+**用“首次分歧 + 实验”而不是拍脑袋归因。** 计划失败可能出现在需求解析、分解、依赖、验收、调度、工具执行、重规划或环境本身；建议：
+
+1. 沿执行轨迹找计划第一次与事实不符的节点/边（例如测试环境缺依赖却被当作业务代码失败）；
+2. 对照计划结构指标（覆盖、验收覆盖、依赖违规、重复/过长）与执行指标（可执行率、失败恢复、任务结果）区分“计划本身错”与“执行器/环境错”；
+3. 用最小修复实验：只改分解粒度/补验收/改依赖/换规划器/给更强工具之一，固定其他变量，看任务结果与成本是否改善；
+4. 将失败样本与修复加入回归集；若失败来自用户输入模糊/策略不允许，记录为范围/安全边界而不是规划器缺陷。
+
+常见误判：把工具/环境故障归咎 planner；把固定流程上的简单任务过度规划；用最终回答失败否定计划但忽略执行/验证层问题。
+
+## 4.11 本章面试题
+
+**问题 1：任务很复杂，怎么决定拆多细？**
+
+回答要点：以“一次工具调用或一组紧密相关动作能否形成可验收进展”为标准。太粗无法执行和检查，太细增加调度、上下文和失败面。每个子任务要能说清输入、输出、验收和依赖；“活动清单”不算可执行计划。
+
+**问题 2：计划看起来覆盖了所有需求，为什么仍然不能执行？**
+
+回答要点：覆盖率只检查需求是否被提到；还要看可执行性（输入、工具、权限）、验收标准、依赖顺序、输出传递和风险确认。高覆盖率可能掩盖无验收节点、依赖违规或缺少证据。
+
+**问题 3：执行中发现初始计划不成立，怎么办？**
+
+回答要点：记录失败观察和触发原因，只重规划受影响子图，保留已完成且有证据的节点与原始目标；生成计划版本差异并重新检查依赖和预算；不要每轮从零重写，也不要继续执行明知失效的节点。安全依赖不能换工具绕过。
+
+**问题 4：什么时候可以并行？合并时冲突怎么办？**
+
+回答要点：只对无共享资源写入、互不依赖且可合并的节点并行；共享写入、顺序敏感和需要确认的动作串行。合并时按字段、版本和来源对齐，冲突作为状态保留，不能用多数票或一句“综合来看”消掉；根据关键路径、通信成本和风险决定并行度。
+
+**问题 5：长任务里上下文变小或服务重启，计划如何恢复？**
+
+回答要点：把目标、约束版本、计划版本、节点状态、输出证据、外部资源版本、幂等键、预算和权限保存在检查点；恢复前确认目标、资源版本、权限和依赖，再决定节点是否 `ready`；未知写状态先查询外部结果，交人工而不是盲目重发。长期记忆不能当授权或当前事实，必须有来源、范围和时间。
+
+**问题 6：规划一定比直接执行好吗？**
+
+回答要点：不一定。规划有模型调用、状态管理和延迟成本；简单任务直接执行或固定工作流可能更快更稳。用同一任务分布比较成功率、成本、延迟和高风险安全性，分别报告边际收益；若空样本或成本相同，不要硬算比值。
+
+**问题 7：ReAct、Plan-and-Solve、ReWOO、LLM Compiler 有什么区别？各自什么时候用？**
+
+回答要点：ReAct 每步按观察决策、灵活但重复 planner 成本高；Plan-and-Solve 先完整计划再执行、清晰但静态脆弱；ReWOO 用带变量占位蓝图减少重复推理/token，但静态与失败恢复弱；LLM Compiler 将任务组织成 DAG 并行执行，吞吐好但工程复杂度/合并成本高。按任务耦合度、工具失败率、预算、并行收益选，生产常用混合。
+
+**问题 8：为什么有了完整计划还会执行失败？静态计划的盲点是什么？**
+
+回答要点：早期信息不足、环境/工具/版本变化、隐藏依赖、计划本身漏验收或错误顺序；需要重规划触发条件、外部观察、依赖/版本校验、验证器；不能把计划当承诺。
+
+**问题 9：长任务跨多个 session 如何续跑？**
+
+回答要点：initializer + coding agent 模式；持久进度/功能清单/验收命令/版本；session 开始读进度/未决，结束留 clean state 和 artifact；外部 verifier 验证；避免一次做太多与“看到进度就完成”；状态/权限/外部版本分开管理。
+
+**问题 10：Checkpoint 能保证外部副作用 exactly-once 吗？**
+
+回答要点：不能。checkpoint 只保存本地可恢复状态；外部动作可能已成功但回执未持久化；重试可能重复；框架 Activity/节点可能重执行；需要幂等键/状态查询/补偿；租约+fencing 防旧 worker 写入；未知状态人工处理。
+
+**问题 11：计划粒度太粗/太细分别有什么问题？**
+
+回答要点：太粗无法调度/验收/中途判断进展；太细调度与上下文成本高、对环境变化敏感、限制 Agent 选择；合适粒度是能在一次工具调用或一组紧密动作内产生可验证进展；按风险/可观测性动态展开。
+
+**问题 12：DAG 规划中并行和合并要注意什么？**
+
+回答要点：只并行无数据/副作用依赖的节点；共享资源写、顺序敏感、需确认动作串行；独立输入快照/结果 ID；合并按 schema/版本/来源/冲突；关键路径与通信/限流/失败重试成本；冲突作为状态处理，不平均掉。
+
+**问题 13：计划器用 LLM、规则、经典规划器还是求解器？如何组合？**
+
+回答要点：开放/歧义任务用 LLM 提候选；固定流程/安全约束用规则/状态机/审批；严格约束可转 PDDL/SAT/SMT/调度器等外部求解器（LLM+P 思路），但依赖正确建模；混合分工让规则管目标/约束/风险，模型管候选，verifier 校验；需评估映射错误与未建模状态。
+
+**问题 14：如何评估规划器的改进是否真实？**
+
+回答要点：固定任务/模型/工具/预算；对比无规划基线、静态、动态、混合；看外部结果、计划结构（覆盖/依赖/验收/重复）、过程（遵循/重规划/恢复）、成本/延迟/方差；按任务难度和风险切片；避免只在简单样例或过拟合任务上测。
+
+**问题 15：什么是计划漂移？如何在系统里检测？**
+
+回答要点：动作逐渐偏离目标或仍按过期计划执行；原因是状态未更新、上下文/压缩丢约束、观察误读、局部目标覆盖全局；检测：每步动作与当前目标/阶段/约束比对、未解决目标停滞、状态差异/计划版本变化、无进展检测；修复：结构化阶段、依赖图、周期复核、约束金丝雀、人工打断。
+
+**问题 16：高影响动作为什么审批与执行必须分离？审批了就安全了吗？**
+
+回答要点：审批是授权，不等于执行器权限/沙箱/参数校验；审批值/位置也不应绕过策略引擎；需绑定具体对象/参数/版本/有效期，执行后外部状态回读；审批设置本身不提供沙箱（如某些 SDK 的 needs_approval 仍需执行器隔离）。
+
+## 4.12 本章小结与延伸阅读
+
+规划与任务拆分的目标不是更长的步骤清单，而是把大目标变成一组有输入、输出、依赖、验收、风险和恢复方式的子任务。计划必须保留原始目标和禁止事项，局部完成不能替代全局完成。依赖图区分串行和并行，关键路径决定理论最短耗时，合并需要来源、版本和冲突处理规则。
+
+一次性计划适合稳定流程，动态重规划适合信息不完整和环境变化的任务，混合方式通常最实用：上层保持阶段和约束，下层根据结果调整受影响部分。长期任务还需要外部状态、计划版本、检查点、幂等和恢复验证。评估要同时看目标覆盖、可执行性、验收、依赖违规、重规划、恢复、风险确认、重复子目标、成本、延迟和最终任务成功率。
+
+下一章进入记忆系统：Agent 如何保存任务状态、长期偏好和历史经验，以及如何处理记忆的时效、权限、污染和隐私边界。
+
+- Plan-and-Solve Prompting：[arxiv.org/abs/2305.04091](https://arxiv.org/abs/2305.04091)
+- LLM+P: Empowering Large Language Models with Optimal Planning Proficiency：[arxiv.org/abs/2304.11477](https://arxiv.org/abs/2304.11477)
+- Tree of Thoughts：[arxiv.org/abs/2305.10601](https://arxiv.org/abs/2305.10601)
+- ReAct：[arxiv.org/abs/2210.03629](https://arxiv.org/abs/2210.03629)
+- Reflexion：[arxiv.org/abs/2303.11366](https://arxiv.org/abs/2303.11366)
+- OpenAI Agents SDK Tools：[openai.github.io/openai-agents-python/tools](https://openai.github.io/openai-agents-python/tools/)
+- OpenAI Agents SDK Guardrails：[openai.github.io/openai-agents-python/guardrails](https://openai.github.io/openai-agents-python/guardrails/)
+- OpenAI Agents SDK Tracing：[openai.github.io/openai-agents-python/tracing](https://openai.github.io/openai-agents-python/tracing/)
+
+论文支撑规划、搜索和反馈修正的研究背景，官方文档支撑公开 Agent runtime 组件。生产系统中的计划表示、依赖检查、资源调度和安全策略可能不同；真实结论必须绑定自己的模型、工具、数据、环境、权限、调度器和回归集。
