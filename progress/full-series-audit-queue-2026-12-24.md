@@ -13,7 +13,7 @@
 | 3 | book-03-practical-handbook | 本轮复核、正文修整、面试题与分章合并完成 | 18 个主题章合并为 18 个正文文件；新建总纲、统一层级/H3；正文增补 TRL/vLLM/RAG/MCP/Qwen3-VL/Whisper 等边界并扩写薄节；每章末共 192 题；见 progress/book-03-practical-handbook/2026-12-24-merge-split-chapters.md |
 | 4 | book-04-llm-encyclopedia | 本轮复核、结构重整与面试题完成 | 新建总纲/目录/19 份大纲；统一 H1、把第 1 章 111 个术语分为 1.1—1.9、第 19 章编号并补 2026 年末快照；第 4 章补 DSA/attention sink/Qwen3-Next；19 章各 8 题共 152 题；见 progress/book-04-llm-encyclopedia/2026-12-24-full-book-refinement.md |
 | 5 | book-05-llm-training | 第二轮正文扩写与结构复核完成 | 新建总纲；统一 18 章 H1、10—14 章章内编号、15—18 章部分标题；两轮扩写第 1—17 章薄小节与第 12—17 章导语（约 92.9 万字符）；第 18 章补 V4.1-Flash 官方/平台边界；18 章各 8 题共 144 题；见 progress/book-05-llm-training/2026-12-24-full-book-refinement.md |
-| 6 | book-06-llm-deployment | 待处理 | 待处理 |
+| 6 | book-06-llm-deployment | 全书复核、结构整理、正文扩写与面试题完成 | 新建总纲/目录/18 章大纲；统一 18 章 H1 与章内编号（6—18 章章号前缀），修复锚点/§参考；扩写 62 个薄小节；第 8/16/18 章补 2026-12 研究与官方合同边界；18 章各 8 题共 144 题；约 83.9 万字符；见 progress/book-06-llm-deployment/2026-12-24-full-book-refinement.md |
 | 7 | book-07-evaluation-experiments | 待处理 | 待处理 |
 | 8 | book-08-ai-safety-alignment | 待处理 | 待处理 |
 | 9 | book-09-data-engineering | 待处理 | 待处理 |

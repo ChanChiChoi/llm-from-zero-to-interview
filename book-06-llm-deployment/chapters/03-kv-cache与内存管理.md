@@ -872,15 +872,15 @@ GQA_INT8_active_gib=0.333
 
 ### 3.14.1 KV Cache 让 attention 变成常数时间
 
-不是。它让历史 K/V 的投影不必每步重算，但新 query 仍要访问历史上下文。只有在模型本身使用局部窗口、压缩 latent 或递归 state 时，历史访问模式才可能发生结构性变化；这也意味着不能再套用同一个 full-KV 公式。见 [§3.4](#34-kv-cache-为什么加速又为什么仍会变慢)。
+不成立。KV Cache 省掉的是历史 token 的 K/V 投影重算，但每个新 token 的 query 仍要与全部历史 K/V 计算 attention；对全注意力模型，历史读取量随上下文长度线性增长，decode 因此常见地受显存带宽约束，而不是常数时间。只有改用滑动窗口、稀疏/局部 attention、MLA 的压缩 latent 或递归/线性状态时，历史访问结构才发生改变，而这些也不再能用标准 full-KV 的字节公式计算。判断性能时要同时看每步读取的 KV 字节、attention kernel 和 GPU 带宽，而不是只凭“有 cache”推断。
 
 ### 3.14.2 剩余显存都可以给 KV Cache
 
-不是。prefill 的激活、attention workspace、通信 buffer、allocator 元数据和突发请求都需要空间。生产服务还需要 headroom，避免在编译、采样、监控或长度突发时把 cache pool 推到不可恢复的 OOM。见 [§3.7](#37-显存账本cache-只是其中一项)。
+不成立。KV Cache 只是显存账本中的一项，运行时还必须为模型权重、prefill/decode 激活、attention workspace、CUDA graph、通信 buffer、量化 scale 与 allocator 元数据留空间。剩余显存也不等于可全部装满：长度突发、并发尖峰、保存/评测或碎片都可能让池子逼近上限；如果一开始把 KV 池按余量顶满，稍有波动就可能 OOM 或触发频繁抢占。合理的做法是用目标长度分布和并发做压力测试，记录峰值显存、KV 水位与 headroom，再决定 pool 大小和最大活动请求数。
 
 ### 3.14.3 PagedAttention 消除了碎片和浪费
 
-不完全是。它减少连续预留造成的外部碎片，并把增长控制到 block 粒度，但最后一个 block 仍可能有内部浪费，block table 和映射访问也有成本。block size 需要根据长度分布和 kernel 实测选择。见 [§3.8](#38-pagedattention逻辑连续物理分散)。
+只对了一部分。PagedAttention 把逻辑上连续的 KV 映射到固定大小的物理 block，减少了为最大长度预留连续空间造成的外部碎片，也让请求可以按 token 增长分配；但最后一个 block 仍会有内部浪费，block table、地址映射和间接访存也会带来元数据与 kernel 开销。block 太大浪费尾部空间，太小又增加映射和调度成本；block 大小需要结合长度分布、并发和硬件实测选择。它不解决所有权重/激活显存、算力、带宽和调度公平问题。
 
 ### 3.14.4 GQA 可以在部署配置里打开
 
@@ -892,7 +892,7 @@ GQA_INT8_active_gib=0.333
 
 ### 3.14.6 INT8 KV Cache 一定省一半显存且没有质量代价
 
-不是。数据部分的理想比例接近一半，但 scale、metadata、对齐和临时转换会减少实际收益；K/V 的误差还可能改变 attention 分布和长上下文质量。量化必须在代表性长度、任务和并发下单独评估。见 [§3.9](#39-kv-cache-量化减少字节不等于没有代价)。
+不成立。INT8 数据本身理想上把 KV payload 降到原来的一半，但 scale、metadata、对齐、临时反量化 buffer 和 page 结构会吃掉一部分收益，实际容量比通常小于 2 倍。更重要的是，K/V 的量化误差会改变 attention logits 或聚合内容，长上下文、代码、引用和工具任务可能先出现退化；离线短文本困惑度往往看不出这些。上线前要分别验证容量、峰值吞吐、长上下文质量切片和回退路径，并在目标 runtime 确认量化 kernel 是否真的被使用。
 
 ### 3.14.7 Prefix cache 命中就能跨用户共享
 
@@ -982,3 +982,29 @@ KV Cache 保存的是每层历史 attention 的 K/V 状态。它通过复用历�
 PagedAttention 解决的是动态 cache 的 block 分配、地址映射、回收和共享，仍然会有 block 尾部浪费和 metadata 成本。KV Cache 量化减少数据字节，却需要处理 scale、反量化、kernel 和质量误差。Prefix cache 可以减少重复 prefill，但必须绑定 token 序列、版本、位置配置和权限。
 
 真正的 KV Cache 工程不是把显存公式背下来，而是能把 active state、reusable prefix、权重、workspace、通信和 headroom 分开记账，能从 OOM 和 P99 trace 追到具体分配与调度原因，并能用代表性任务验证性能收益没有换来质量或安全回归。
+
+## 本章面试题
+
+**Q1：KV Cache 保存什么？每 token 的理论字节数怎样计算？**
+回答要点：保存每层、每 KV head 的历史 K/V（不是 logits 或隐藏状态）；MHA 约 2×层数×KV heads×head dim×每值字节，GQA/MQA 按较少 KV heads；MLA/滑动窗口/递归 state 需用其专用布局，不能套标准公式。总显存按各请求上下文长度求和再乘每 token 字节，另加 block 对齐、scale、workspace 与运行时开销。
+
+**Q2：为什么 KV Cache 会加速 attention，又为什么不能把它说成常数时间？**
+回答要点：它省去历史 token 的 K/V 投影重算，但新 query 仍要读取整个历史 K/V 计算注意力；对 full attention，每步读取量随上下文线性增长，decode 常受带宽限制。只有更换架构（滑动窗口、稀疏/MLA latent、递归/线性 state）才改变历史访问结构，且需重新核算表示与质量。
+
+**Q3：MHA、MQA、GQA 的差别是什么？部署时能否通过配置把 MHA 改成 GQA？**
+回答要点：MHA 每 query head 有独立 K/V；MQA 共享一组 K/V；GQA 将 query heads 分组共享 K/V，降低 KV 显存与带宽。GQA/MQA 是模型架构和训练权重属性，runtime 只能读取已训练配置中的 KV head 数，不能无损转换 checkpoint；转换需权重处理和 attention 兼容、质量回归。
+
+**Q4：MLA、滑动窗口和递归/线性 attention 的 cache 为什么不能套同一个显存公式？**
+回答要点：MLA 用压缩 latent 表示历史，另带位置相关状态/所需维度，按自己的 layout 与 kernel 计算；滑动窗口只保留窗口内 token，容量随窗口而非总历史；递归/线性 state 以固定大小的状态替代全历史 KV，但会改变长程记忆和注意力语义。三者都要按实现的 state schema、page/对齐方式与质量边界评估。
+
+**Q5：PagedAttention 解决什么问题？block table、copy-on-write 和 prefix sharing 怎样工作？**
+回答要点：把逻辑连续上下文映射到固定大小物理 block，按需分配，减少为最大长度连续预留的外部碎片；block table 记录逻辑 block 到物理 block/位置，prefix 共享时相同前缀块可只读复用，分叉写触发 copy-on-write 或复制。最后一块仍有内部浪费，映射/kernel 有开销；不改变 attention 数学，也不解决算力、调度和租户隔离。
+
+**Q6：KV Cache 量化为什么不能只看“省一半显存”？KIVI 为什么对 K/V 采用不同量化轴？**
+回答要点：实际收益要扣 scale/metadata、page 对齐、临时反量化和 workspace；K/V 误差会经 attention softmax 或加权求和影响长上下文质量。K 常在某些 channel 有离群值，K 按 channel 量化可缩小误差；V 按 token 量化把误差限制在该 token，避免极值拉宽其它 token 的 scale。需做 K-only/V-only/KV 联合消融和质量切片。
+
+**Q7：发生 OOM 时怎样按账本排查？为什么不建议先增加 max_num_seqs？**
+回答要点：先判断 OOM 阶段（启动权重、prefill 激活/长输入、decode 增长、抢占/迁移、临时 buffer），再列权重、KV 池、激活、workspace、CUDA graph、通信/碎片账本。检查最大模型长度、输入分布、block 预留、并发、量化 scale、内存水位和 tensor/context parallel；盲目提高并发数与长度会进一步挤压 KV 池和激活，造成更多抢占或 OOM。
+
+**Q8：多租户长上下文服务怎样设计 cache 复用、隔离与淘汰？**
+回答要点：按租户/权限/模型/模板/位置/精度/scale 配置划分 prefix cache key；公共政策与私有历史分开，跨租户共享需权限和版本证明；活跃请求与可复用工作集分开统计，设置容量/淘汰/回收策略和抢占重算预算；记录命中 token、复用节省、失效/回收、拒绝与租户公平，确保量化/共享不会破坏质量或泄露数据。

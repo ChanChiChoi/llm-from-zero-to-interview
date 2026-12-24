@@ -17,11 +17,7 @@
 | 请求应该送到哪个副本？ | prompt、活动序列、KV 占用和排队状态 |
 | 多卡组失效后怎样恢复？ | 请求状态 owner、输出 cursor、重算或迁移路径 |
 
-后文的矩阵切分、专家路由、stage 流水和状态迁移是这同一个部署决策的局部放大图；第 14 节再把这些账放回一起，比较候选方案并说明还要测什么。
-
-## 本章资料边界
-
-本章用 Megatron-LM 和 GPipe 论文解释张量/流水线并行的研究抽象，用 Switch Transformer 解释稀疏 MoE 路由，用 NVIDIA NCCL、TensorRT-LLM、DeepSpeed、vLLM 和 SGLang 官方文档核对当前公开的实现边界。论文实验、官方支持矩阵和本项目实测分别回答不同问题：不要用论文吞吐推断目标拓扑，也不要用 launcher 能启动推断状态迁移和质量正确。
+后文的矩阵切分、专家路由、stage 流水和状态迁移是这同一个部署决策的局部放大图；§8.14 再把这些账放回一起，比较候选方案并说明还要测什么。
 
 ## 推理并行和训练并行有什么不同
 
@@ -503,7 +499,7 @@ $\mathcal H$ 是当前健康且未超过队列/租户限制的副本集合，$C_
 
 多机推理的关键不是机器数量，而是哪些字节、以多高频率、在什么关键路径上跨过节点边界。节点内可能有 NVLink 或 NVSwitch，节点间则可能经过 PCIe、NIC、RDMA 或其他网络路径；具体能力取决于硬件、拓扑、驱动、NCCL 配置和集群竞争，不能从 GPU 型号单独推断。
 
-### 8.1 用延迟和带宽拆开通信成本
+### 8.8.1 用延迟和带宽拆开通信成本
 
 先看链路带宽给一次搬运设下的下限：假设有效带宽是 $20\ \mathrm{GiB/s}$，传 $1\ \mathrm{GiB}$ 至少要 $50\ \mathrm{ms}$，还没有计入启动、同步和排队。如果只能使用 $25\ \mathrm{Gbit/s}$ 的链路，理论带宽约 $2.91\ \mathrm{GiB/s}$，同样的 $1\ \mathrm{GiB}$ 理想情况下也要约 $344\ \mathrm{ms}$。实际 collective 会按其算法在 rank 间多轮交换数据，不能把这两个单向 payload 数字直接当成 collective 延迟。
 
@@ -532,7 +528,7 @@ T_{\mathrm{iter}}
 
 其中 $\max_{r}$ 表示取最慢 rank 的计算时间，$T_{\mathrm{critical\ comm}}$ 只包含不能被计算隐藏的通信。GPU 利用率高并不代表系统高效：如果 rank 在等待 all-to-all 时仍有少量 kernel 活动，利用率看起来不低，用户的 TPOT 却已经变差。
 
-### 8.2 拓扑映射比并行度数字更重要
+### 8.8.2 拓扑映射比并行度数字更重要
 
 常见的部署倾向是把强同步、频繁通信的 TP 尽量放在同一节点，把 PP 的粗粒度 stage 边界或副本边界放到跨节点位置；MoE 的 EP 则要看 expert 热点和 all-to-all 能否局部化。这个倾向不是规则：如果单层矩阵太大，跨节点 TP 可能是容量上唯一可行的方案；如果 PP stage 极度不均衡，减少网络次数也救不了尾延迟。
 
@@ -545,7 +541,7 @@ T_{\mathrm{iter}}
 
 方案 A 通常把层内 collective 留在节点内，并获得副本级故障隔离；方案 B 可能能容纳更大的单副本状态，但每个请求的层内通信都依赖节点间链路。最终选择要用真实拓扑和真实请求长度测量，而不是用 GPU 数量比较。
 
-### 8.3 线上应该观察什么
+### 8.8.3 线上应该观察什么
 
 至少应把 GPU 计算、collective、NIC、队列和用户指标放在同一条 trace 中：
 
@@ -746,6 +742,8 @@ TP、PP、EP 切的是一次模型执行中的权重、层或 expert；Prefill/D
 
 资源规划还要覆盖 P 与 D 两边不同步的瞬时队列。Prefill 完成不等于 Decode 端已经有 slot：目标侧可能需要先预留 KV block 和 decode batch 位置，若拒收则源端已花费的 prefill 算力会成为废弃工作。路由决策应在接收 P 任务之前估算 D 端预计到达时间和剩余容量，并把预测误差留在拒绝/延期策略中；如果预留过早，大量 KV 会占着空间等待传输；若预留太晚，则 P 完成后可能排队或重做。Mooncake 的早拒绝/负载预测与 vLLM/SGLang 的 connector 路径展示了不同实现选择，但具体时机和 API 语义必须按固定版本核查，不能从 P/D 架构图推断。
 
+作为 2026 年的公开生产案例，vLLM 博客报告了 GLM-5.2-NVFP4 在 3 台 8×B300 服务器上的 4-Prefill + 1-Decode 部署：在平均 TTFT ≤ 2.5 s、平均 TPOT ≤ 20 ms 的目标下，随机数据集峰值总吞吐约 162,207 tok/s，256K 输入时约 57,660 tok/s。作者同时指出两个与本文机制直接相关的细节：P/D 交接后请求的第一个 decode step 只有 1 个 token，而开启 MTP 的在途请求每步可能调度 1+N 个 token，混合形状会让完整 CUDA graph 退化为分段或 eager 执行；MTP 与 P/D 交接时还必须等远程 KV 传输完成再分配投机 token 槽位，避免最终部分 KV block 的边界错误。该报告绑定 GLM-5.2、NVFP4、B300、NIXL、MTP 和其 SLA 定义，不能直接当成其他模型的收益承诺；它说明 P/D 的收益与复杂度取决于阶段调度、投机解码、传输完成时机和形状是否走快路径，而不是“分开部署就更快”。（[vLLM：GLM-5.2-NVFP4 on 24×B300](https://vllm.com.cn/blog/2026-07-23-glm-5.2-nvfp4-b300-pd)，访问于 2026-12-24；发布方自报数据）
+
 Decode 端的 KV 预留时机本身也有取舍。SGLang 当前文档说明，默认会在 Prefill 完成前为请求预留 Decode 端 KV 槽位；长 Prefill 可能因此占住 Decode 空间。如果请求的长输入会挤压正在生成的请求，可以在 Prefill 和 Decode 两端配置 `prefill_complete`，等 Prefill 完成后再申请目标槽位。这样可能减少等待中的预留占用，但 Prefill 端要保留 KV 更久，也会减少 chunked prefill 与 KV 传输的重叠；官方文档明确它不是通用吞吐优化。比较时应记录 Decode 侧预留峰值、Prefill KV 保留时间、传输重叠量和 SLO goodput，并按所用 SGLang 版本核对配置边界。[SGLang PD Disaggregation](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/pd_disaggregation.mdx)
 
 实验还应分别观察“阶段内部”和“阶段交界”：Prefill batch 是否造成 decode 侧被打断，Decode pool 是否因 KV 搬运完成时间不均而出现空槽，流量波动时两个池是否一边排长队一边闲置。可按分钟统计两侧请求到达、完成、拒绝及 idle GPU 时间，并关联每个请求的 enqueue、prefill done、transfer begin/end、decode admit、first token 时间戳。只对总 TTFT/TPOT 画一条平均曲线，很难区分阶段算力不足、目标 cache 分配迟缓与网络搬运长尾。
@@ -878,6 +876,8 @@ MoE 模型还要加一笔 expert 账。若每个 token 激活 top-k 个 expert�
 
 ## 8.15 资料与证据边界
 
+本章用 Megatron-LM 和 GPipe 论文解释张量/流水线并行的研究抽象，用 Switch Transformer 解释稀疏 MoE 路由，用 NVIDIA NCCL、TensorRT-LLM、DeepSpeed、vLLM 和 SGLang 官方文档核对当前公开的实现边界。论文实验、官方支持矩阵和本项目实测分别回答不同问题：不要用论文吞吐推断目标拓扑，也不要用 launcher 能启动推断状态迁移和质量正确。
+
 1. [Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism](https://arxiv.org/abs/2104.04473)：张量并行和流水线并行的经典系统抽象；论文主要面向训练，不能直接当作目标 serving 拓扑的性能结论。
 2. [GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism](https://arxiv.org/abs/1811.06965)：流水线切分、micro-batch 和 bubble 的原始研究资料；在线推理的动态到达、取消和变长请求需要单独测量。
 3. [Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity](https://arxiv.org/abs/2101.03961)：稀疏 MoE、router 和 token capacity 的研究背景；EP 的具体 dispatch/combine 实现取决于 runtime。
@@ -915,3 +915,29 @@ MoE 模型还要加一笔 expert 账。若每个 token 激活 top-k 个 expert�
 11. KV state 迁移不仅是张量搬运；要校验版本/layout、输出 cursor 和采样状态，并用唯一 owner/fencing 防止双写或重复生成。示例协议是设计建议，需目标系统验收。
 
 面对“8 张卡怎样部署 70B 模型”的面试追问，可以按这个顺序回答：先用权重和活动 KV 证明单卡为什么放不下；再说明 TP4×2、TP8 和 TP×PP 分别把哪些状态放到哪里、通信进入哪段关键路径；然后根据 QPS 与故障余量区分“多副本”和“扩大 rank group”；最后给出验证计划，包括混合长度 trace、每 rank 显存、collective/stage 时间、P95/P99、SLO goodput 和 rank 故障后的可承载量。不要只报一个并行度数字，也不要把教学账本当成实测结论。
+
+## 本章面试题
+
+**Q1：推理并行和训练并行有什么关键差异？**
+回答要点：训练需要保存梯度、优化器状态和大激活，反向传播带来全量状态同步，常用 DP/ZeRO/FSDP/TP/PP/SP；推理主要状态是权重和 KV Cache，没有梯度和反向，但请求随时到达、长度不同、需极低延迟。推理的并行要围绕显存容量、KV 带宽、请求吞吐、P99 和故障恢复设计，不能直接照搬训练的并行配置与 batch 概念。
+
+**Q2：Tensor Parallel、Pipeline Parallel 和 Expert Parallel 分别切什么？各自瓶颈是什么？**
+回答要点：TP 把单层矩阵/注意力按 hidden/head 维切到多卡，降低单卡权重和计算，但每层需 all-reduce/通信，受节点内带宽和延迟限制；PP 按层切流水线，跨阶段有 bubble 和激活/状态传递，适合跨节点或层数很多时；EP 把 MoE 专家分布到多卡，路由 token 需 all-to-all/dispatch，易受负载不均和热点影响。选择要结合模型结构、拓扑、批量、序列和并行效率。
+
+**Q3：多副本和继续增大 TP 之间如何选择？为什么副本常常更简单？**
+回答要点：增大 TP 能装下更大模型或增加单副本算力，但通信随 TP 增大、扩展效率下降、故障域变大；多副本复制完整模型可横向扩展吞吐和可用性，副本间可独立故障/升级，但每副本都需完整权重和 KV，显存成本高，且需负载均衡与缓存局部性。若模型能放进单卡/小组且副本足够，优先副本；只有容量或单请求延迟要求时再增大并行。
+
+**Q4：多 GPU 中 KV Cache 怎样布局？prefix cache、active KV 与迁移成本有什么区别？**
+回答要点：TP 会把 KV heads/维度切到不同 rank（或复制 attention 相关状态），PP 按层分布，副本各自独立；prefix cache 是可复用的历史前缀块，active KV 是正在生成的请求状态，两者生命周期、权限和淘汰策略不同。请求迁移/重新路由要搬运 KV 或重算，成本包含字节/带宽/序列化、停顿、目标预留和一致性；长请求可能值得迁移，短请求重算更简单，写操作不能靠复制状态保证幂等。
+
+**Q5：P/D 解耦的收益和代价是什么？哪些指标决定是否采用？**
+回答要点：P/D 分开可按阶段扩缩容并隔离长 prefill 对 decode ITL 的干扰，但增加 KV 传输、目标 prefill/KV 预留、跨池调度、网络瓶颈、失败域和闲置资源；需比较阶段算力、KV bytes/s、传输是否落在 TTFT 关键路径、P95/P99、goodput 和每成功任务成本。前缀复用、输入长度、输出长度和 P/D 负载比会改变最优配置，必须用同一到达 trace 比较共置、chunked prefill 与解耦。
+
+**Q6：跨节点通信和拓扑为什么会影响多 GPU 推理？线上应观测什么？**
+回答要点：TP 的 all-reduce、EP 的 all-to-all、P/D 的 KV transfer 都受节点内 NVLink/PCIe 与跨节点网络带宽/延迟、拓扑映射、拥塞影响；把所有 rank 放到同一高带宽域或调整并行布局可减少通信。线上记录每 rank 的通信/等待时间、collective 延迟、KV 传输字节与吞吐、网络重传/拥塞、straggler、GPU 利用率和 P99，不能只看总算力或平均吞吐。
+
+**Q7：多 GPU 服务的故障处理、降级与在途请求恢复应怎样设计？**
+回答要点：健康检查覆盖进程、GPU、通信组、KV/存储与模型；故障节点摘除后副本/调度器停止派发并排空或转移在途请求。请求状态要能选择重算、从 checkpoint 迁移或失败返回；长请求迁移需 KV 所有权交接、并发写保护、版本一致与幂等协议；短请求通常重算更稳。降级包括减模型/量化版本、限制长度或功能，回滚需重做容量与质量验证并演练，不能把副本数当作可用性保证。
+
+**Q8：8 张 80 GiB GPU 要部署 70B 模型并容纳 24 条混合长度请求，如何做容量与并行方案？**
+回答要点：先算 BF16 权重约 140 GB（按 2 字节/参数，实际加开销），单卡装不下；算活动 KV（按层/头/head dim、19 条 4K 与 5 条 32K 的上下文和并发）与激活/workspace，判断 TP4×2 或 TP8 等候选的每卡显存。再比较 TP 通信、每副本吞吐、TTFT/TPOT、P99、缓存/前缀复用与 N+1 故障余量；若一个副本故障会损失容量，要有额外副本/降级策略，并用混合长度 trace 实测验证而非用平均 QPS。

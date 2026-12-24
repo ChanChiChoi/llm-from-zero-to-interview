@@ -995,38 +995,27 @@ pprint(report, sort_dicts=False)
 
 ### 17.16.1 误区：四 bit 就等于显存只剩四分之一
 
-只有权重 payload 接近这个比例。scale、zero point、未量化模块、workspace、
-KV、通信和 allocator 仍然存在。报告应把权重、KV、workspace 和其他请求
-空间分列，并说明 GiB、GB 和峰值统计口径。
+四 bit 只描述权重 payload 的理想位宽，不等于运行显存只剩四分之一。实际显存还包括每组的 scale/zero-point、pack 元数据、未量化模块（embedding/lm head、norm、部分层）、激活、KV Cache、workspace、CUDA graph、通信 buffer 和 allocator 碎片；有些 kernel 还会把权重解包到临时高精度缓冲。容量估算应把权重按真实 artifact 字节数（含 metadata）计算，再分别列入 KV、激活和临时空间，并在目标 batch/上下文下测峰值。用参数量乘以 0.5 byte 推容量，通常会低估实际需求。
 
 ### 17.16.2 误区：native 代表训练时已经适配量化
 
-“native”在不同项目中可能指预量化 artifact、原生格式、融合 kernel 或
-训练感知量化。除非模型卡明确说明 QAT、校准过程和运行时路径，否则不能
-从名称推断训练方法。
+不成立。“native”在不同项目里可能只表示预量化 artifact、原生文件格式、融合 kernel 或厂商提供支持，不等于模型训练时做过 QAT，也不保证训练过程见过量化噪声。是否 QAT、校准数据、量化算法、保留高精度模块和实际执行 kernel 都应查模型卡、manifest 和实现；同一个 INT4 名称下可能有 GPTQ、AWQ、RTN 或训练感知方法，质量与适配边界不同。不能因为模型标着 native 就跳过校准和任务切片验证。
 
 ### 17.16.3 误区：文件能加载就说明 group size 正确
 
-错误的 scale axis 或 pack order 不一定触发 shape error。固定 prompt 的
-golden logits、数字复制、JSON 解析和长上下文引用比“加载完成”更能发现
-这类静默错误。
+文件可加载只说明张量形状和部分元数据能被读取，不代表 group size、scale axis、pack 顺序和 kernel 解释一致。错误的 scale 维度或权重排列有时仍能通过 shape 检查，却把噪声当成权重或把不同组的 scale 配错，表现为输出重复、乱码、数值异常或特定任务退化。上线前应做固定提示的 golden logits 对照、数字与 JSON 解析、代码执行/引用任务和长上下文测试；同时核对 artifact manifest 中的 group size、axis、bit packing、dtype 与目标 runtime 文档和实际加载日志。
 
 ### 17.16.4 误区：batch 1 的速度代表线上吞吐
 
-低比特 kernel 可能只覆盖某些矩阵形状。连续 batching、不同序列长度、tensor
-parallel 分片或长上下文会改变 kernel 选择。应报告 batch、长度、P50/P95/P99、
-TTFT、TPOT 和 native kernel 比例。
+不成立。INT4 kernel 可能只覆盖特定矩阵形状、group size、batch/sequence 组合和 GPU 架构；batch 1 的“最快”可能来自无竞争时的单请求延迟，线上 continuous batching 会把多个请求拼成混合形状，触发不同 kernel、padding、fallback 或调度等待。评估应报告目标并发、输入/输出长度分布下的 TTFT、TPOT/ITL、P50/P95/P99、吞吐、显存和失败率，并记录实际使用的 kernel 与 fallback 比例。只在 batch 1 测出的速度不能推出高并发容量或单位成功成本。
 
 ### 17.16.5 误区：量化后输出更短就是更快
 
-输出变短可能来自提前 EOS、结构化格式失败或拒答变化。吞吐要同时记录
-生成 token 数、有效任务数、停止原因和重试次数。
+不一定。输出变短可能是模型更早生成 EOS、拒答、格式生成失败、工具调用提前结束，或者内容被截断；这些情况下请求发送的 token 少了，但任务没有完成，可能还需要重试和人工处理。真实吞吐要看有效输出 token 与成功任务的比值，同时记录 finish reason、解析/格式成功率、重试次数和单位成功成本。量化导致的停止行为变化属于质量退化，不能因为“生成更快”而接受；应对比同一组输入的输出长度分布、任务成功率和失败切片。
 
 ### 17.16.6 误区：回滚只替换权重文件
 
-量化 artifact 与 scale、kernel、engine、tokenizer、template、adapter 和
-cache schema 相关。回滚时还要处理正在运行的请求、旧 prefix cache 和已提交
-的工具副作用。
+量化 artifact 与 scale、kernel、engine 版本、tokenizer/template、adapter、KV Cache schema、prefix cache 和路由规则共同组成发布单元。只替换权重文件可能让旧 prefix cache 或已运行请求继续使用旧 state，产生版本不一致；若 kernel 或 runtime 也变了，原来的二进制缓存、CUDA graph 或量化 scale 布局可能不兼容；外部工具和已提交事务更不能靠回滚模型撤销。回滚要排空或隔离进行中的请求、使旧缓存失效、同步回滚协议与配置，并在灰度实例上验证质量和故障恢复，必要时对已发生的外部副作用单独核对。
 
 ### 17.16.7 从症状反推原因
 
@@ -1084,3 +1073,29 @@ Native INT4 不是一个文件后缀，而是一条从量化产物到线上任�
 6. 比较方案时用同一请求 cohort 核算 GPU 时间、重试、人工复核和最终成功数，判断单位成功任务成本是否真的下降。
 
 面试时可以按“**容量账本 → artifact/内核兼容 → 任务质量门槛 → 灰度观测 → 回滚和成本**”的顺序回答。这样既能解释 INT4 如何省权重空间，也能说明为什么省下的空间不一定自动变成更快、更便宜或更可靠的服务。
+
+## 本章面试题
+
+**Q1：“native INT4”是什么？四个容易混淆的概念是什么？**
+回答要点：native_INT4 更像一组联合部署契约：预量化权重 artifact、scale/zero-point 与 group/pack 布局、目标硬件/GEMM kernel、runtime 与实际执行路径；它不等于训练时一定做过 QAT，也不等于在线把 BF16 权重临时量化。要区分量化算法（GPTQ/AWQ/QAT）、artifact 格式（group size/axis/pack）、执行 kernel（W4A16/W4A8/融合）和模型 tokenizer/模板/线性层覆盖，不能从名称推断其他三项。
+
+**Q2：INT4 对称/非对称量化、group size 和 pack layout 怎样影响误差与性能？**
+回答要点：对称量化用 scale 映射到对称整数范围，非对称增加 zero point 以适配偏移分布；group size 越小越能贴合局部范围、降低误差，但每组的 scale/zero 存储、加载和解包开销上升；pack layout 规定多个 INT4 如何打包及 scale 轴，必须与 kernel/ABI 匹配。要同时考虑 outlier、数值误差、显存/带宽、kernel 形状和硬件支持，不能只看 bit 数或 group 越小越好。
+
+**Q3：PTQ、QAT 与 native INT4 artifact 是什么关系？GPTQ/AWQ 各做什么？**
+回答要点：PTQ 在训练后用量化算法和校准集生成 artifact；GPTQ 用二阶近似/误差传播逐层补偿权重误差，AWQ 利用激活感知的等价通道缩放保护重要权重；QAT 在训练/微调中模拟量化噪声让模型适应。native artifact 是这些方法产出或其格式转换后的可部署包，需记录算法、校准、group/layout/kernel；不能把 native 标签等同于 QAT 或质量保证。
+
+**Q4：W4A16、W4A8 等执行路径有什么不同？为什么 kernel 覆盖率决定真实收益？**
+回答要点：W4A16 权重 INT4、激活 FP16/BF16，主要省权重存储/带宽并依赖解包+高精度 GEMM；W4A8 激活也降到 8 位，需融合反量化/低精度 GEMM 且受 scale/累加/硬件支持；若新增算子或层不支持，会回退到高精度或慢路径。真实收益取决于目标模型各层（linear、MoE、attention）在目标 batch/序列/shape 上是否走快速 kernel，以及解包、scale 读取、通信和显存节省是否对准瓶颈。
+
+**Q5：artifact manifest 与血缘链要记录什么？为什么“文件能加载”不等于语义兼容？**
+回答要点：manifest 至少含 base model/revision、tokenizer/template、量化算法/校准集、group size/axis、对称性/scale 布局、pack/bit 顺序、保留高精度模块、ABI/kernel/runtime/硬件和回滚版本；血缘连接原始 checkpoint→校准→artifact→部署配置。损坏的 scale 轴/pack 或错配 tokenizer 可能仍通过 shape 加载，却造成输出退化/重复/格式错误；用 golden logits、JSON/工具、代码/引用和长上下文切片验证。
+
+**Q6：校准数据怎样选？层敏感性和保留高精度模块如何决定？**
+回答要点：校准数据覆盖目标语言、任务、代码/数字/JSON、长上下文、多模态和异常值分布，记录来源/模板/长度并与测试隔离；层/模块敏感性可通过逐层误差、替换高精度消融和质量回放定位，embedding/LM head、第一/特定投影或高敏感模块可能需要保留 FP8/BF16。不要只用短自然语言平均误差决定，也不要把所有模块一刀切到 INT4；要兼顾 kernel 覆盖与部署收益。
+
+**Q7：INT4 质量、容量和延迟评估为什么不能只看困惑度或 batch 1？**
+回答要点：INT4 可能平均语言建模分接近，却在代码执行、JSON/工具参数、引用、长上下文和安全切片退化；同时权重变小不保证峰值显存/并发提升，因为 KV/激活/workspace/scale metadata 和 kernel 回退仍在。评估要固定高精度基线/请求协议/解码，分任务切片看成功率与格式，并在目标并发/长度下测 TTFT/TPOT/P99、显存、吞吐、actual kernel、fallback 和单位成功成本。
+
+**Q8：native INT4 的灰度、回滚与企业代码助手案例应怎样处理？**
+回答要点：先按任务/风险路由，关键或不确定任务保留高精度路径；成对回放质量/协议/安全，灰度观察显存、延迟、fallback、拒绝和成本，并设置质量/安全硬门槛。回滚必须连同权重、scale/layout、kernel/runtime、tokenizer/template、adapter、KV/prefix cache schema 和路由配置一起版本化，排空在途请求并核对已提交的外部工具副作用。案例中要按容量→artifact/内核兼容→质量门槛→灰度观测→回滚/成本顺序回答，承认未测边界。

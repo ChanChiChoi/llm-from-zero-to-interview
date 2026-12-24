@@ -750,6 +750,8 @@ decode；AscMLA 则探索 K/V 非对称 scale 和 scale 传输流水。三者报
 arXiv v1），[BitDecoding-FP4](https://arxiv.org/abs/2611.09825)（2026-11-06，
 arXiv v1），[AscMLA](https://arxiv.org/abs/2611.26106)（2026-11-19，arXiv v1）。
 
+2026 年 12 月一篇中文转载概述提到了 LMSYS Org 对 SGLang NVFP4 KV 的实验结果，可作为“实验路线”的近期观察：按该文描述，NVFP4 每 16 个值使用 8 字节打包数据和 1 字节块 scale，占 FP8 存储约 56%；在核内即时反量化的实现下，等并发 decode 吞吐提升约 26%—30%，等容量下 32K/160K/1M 的并发约从 44/10/1 升到 70/15/2，decode 吞吐提升约 37%—78%，而 prefill 基本无增益、等并发 TTFT 还略增约 0.20%—0.40%；文中还报告小模型 Qwen3.8-27B 在 GPQA-Diamond 和 SWE-bench Verified 上出现约 1 个百分点的下降，并明确支持仍限于部分 Blackwell 架构、GQA/Sparse MLA 等实验条件。这些数字来自二手转录且缺少可独立复现的实验包，只能作为候选线索；它提醒我们容量、decode 带宽和 prefill 计算是三本不同的账，实验前仍需按目标硬件、模型和任务集自行验收。（[LMSYS Org 文章中文转载](https://xhh.club/e/wMLhUIuzwaipYibruv51n)，访问于 2026-12-24；二手摘要，非独立复现）
+
 因此，FP4 试验要先验证目标硬件、格式、page 形状和融合 kernel 的组合，再比较容量、
 prefill/ITL、端到端延迟、长上下文检索、高难度任务质量、崩溃/回退和单位成功任务
 成本。目标 runtime 明确支持所需组合且同一验收集通过质量门槛后，再考虑灰度；只在
@@ -950,26 +952,19 @@ payload 理论上从 2 字节降到 1 字节，但 scale、metadata、page、对
 
 ### 16.11.2 误区：K 和 V 使用同一个 scale 最简单
 
-简单不代表合适。K 误差会改动 query-key logits 和 softmax 权重，V 误差进入加权
-内容聚合；不同层/head 的动态范围
-也可能不同。至少做 K-only、V-only 和 K/V 一起量化的消融；机制与最小消融见第 4.1—4.4 节。
+K 和 V 使用同一个 scale 可能实现简单，但不一定质量可接受。K 的误差会进入 query-key 点积并经过 softmax 放大为 attention 权重分布变化，V 的误差则进入加权求和后的内容表示；两者对层、head、channel 的离群值和动态范围也不同，同一 scale 容易让一方的误差被另一方的极值拉宽。合理做法是先做 K-only、V-only 和 K/V 同时量化，比较 attention 分布、长上下文任务和困惑度；再按层/head/channel 决定 scale 粒度。是否共享 scale 要由目标模型和任务实测决定，不能由实现方便决定。
 
 ### 16.11.3 误区：离线困惑度没变，所以线上安全
 
-离线语言模型困惑度（perplexity）不会告诉你引用是否支持、工具参数是否正确、page 是否错位、取消后
-是否释放、prefix 是否跨租户复用。长上下文和高风险任务要有独立质量和安全样本，
-评测切片见第 8.1—8.3 节。
+离线困惑度只衡量语言建模的平均预测概率，不能证明线上引用、工具参数、长上下文检索、分页索引、取消释放和跨租户隔离安全。KV 量化可能改变长距离依赖和特定事实召回，却几乎不影响平均 PPL；页面或 prefix 的复用也可能在长度变化时才暴露错位。上线评估必须用目标任务的独立样本，分别看短文本、长上下文、代码/JSON、多语言和高风险切片，同时验证 cache 生命周期（分配、释放、抢占、取消）与权限隔离；PPL 只能作为低成本回归信号的一部分。
 
 ### 16.11.4 误区：FP8 一定比 BF16 更快
 
-如果转换、scale load、通信或 fallback 成本更大，TPOT 可能不变甚至变差。必须
-记录实际 kernel 和慢路径比例；ITL slope 与端到端请求的差别见第 8.4 节。
+FP8 只是读写的数值格式，是否更快取决于 kernel 是否融合了反量化、是否受带宽还是计算限制、scale 加载与 page 布局是否高效，以及模型 shape、batch、硬件是否支持。预填充可能是计算受限，改成 FP8 KV 收益有限甚至因转换略增；解码在长上下文时是带宽受限，若融合 kernel 能直接从 FP8 cache 读取并在寄存器内计算，才可能减少读取量。若 runtime 先解压成 BF16 再调用普通 attention，或频繁 fallback，端到端 TPOT 可能不变甚至变差；必须观察实际 kernel 和慢路径比例。
 
 ### 16.11.5 误区：旧 KV 可以直接迁移到新量化版本
 
-dtype、scale、layout、position、模型 revision 或 page schema 任一变化，都可能使
-旧 cache 不再兼容。无法证明兼容时，排空并重算通常比静默复用更可靠；状态不变量
-和回滚策略见第 5.1、5.5、6.2 与 9.3 节。
+旧 KV Cache 绑定模型版本、dtype、per-layer/head scale、page 布局、position 信息和 prefix 权限。把 BF16 cache 或不同 scale/版本产生的 cache 直接迁移到 FP8 路径，可能维度看似兼容但数值分布、scale 对应或 page 元数据错误，产生静默质量退化；prefix cache 还可能违反租户隔离。没有明确兼容性证明和校验时，应排空旧请求、丢弃旧 cache、按新版本重新计算，并对灰度实例做前后质量回放。即使文件版本相同，也应在 manifest 中记录 cache schema、scale 配置和失效策略。
 
 ### 16.11.6 排查顺序
 
@@ -1061,3 +1056,29 @@ decode 读取流量；代价是数值误差、转换成本和状态生命周期�
 实际写入的格式、scale 和 attention kernel；用固定 workload 对比 BF16、K-only、
 V-only 和 FP8，并分别看显存、长上下文质量、TTFT、ITL 与成功任务成本；最后只把
 通过质量门槛的请求或层放入灰度池，同时保留可观测的 BF16 回退和旧 page 处理规则。
+
+## 本章面试题
+
+**Q1：为什么 KV 量化要单独研究？它与权重/激活量化有什么不同？**
+回答要点：KV 是随请求上下文增长的动态状态，影响活跃并发、长上下文容量和 attention 读取；权重在启动时固定，激活是逐层临时值。KV 量化改变每 token 显存/带宽，但误差进入 query-key logits/softmax 和 V 加权聚合，生命周期还包括 page 分配、prefix 复用、抢占/swap、取消和 P/D 传输；还受分页对齐、scale metadata、kernel 和跨版本 cache 兼容约束。
+
+**Q2：KV Cache 显存怎样计算？“FP8 省一半”为什么不等于容量翻倍？**
+回答要点：full attention 约 2×层数×KV heads×head dim×每值字节×总上下文 token 数（GQA/MQA/MLA/滑窗按其结构）；每个请求长度不同需汇总活跃/可复用工作集。FP8 把 payload 从 2 字节降到 1 字节，但 scale/块元数据、page 对齐、workspace、保留空间、索引和采用比例仍存在，实际 kv_bytes_per_token 更高；需要测池容量、峰值并发和有效 token，而非只做位宽除法。
+
+**Q3：FP8 格式和 scale 粒度有什么取舍？静态、动态、校准 scale 各适合什么情况？**
+回答要点：E4M3/E5M2 等格式在动态范围、精度和最大值不同，需确认 runtime dtype；scale 可按 per-tensor/per-head/per-channel/block，越细越能贴合局部动态范围但元数据和加载/计算开销更大。静态 scale 由校准/precomputed 固定，开销低但对分布外输入风险大；动态 scale 每请求/批/步统计更适应当前数据但引入同步/归约成本；校准需覆盖任务与长度，scale 变化要与 cache 版本绑定。
+
+**Q4：为什么 K 和 V 不能默认用同一种量化策略？KIVI 说明了什么？**
+回答要点：K 的误差改变 attention logits 和 softmax 权重分配，某些通道有固定 outlier，按 channel 量化更合适；V 被 attention 权重加权聚合，按 token 量化可把误差限制在该 token，避免极值影响其他 token 的 scale。二者对层/head 的敏感度也不同，应做 K-only、V-only、KV 联合消融，观察长上下文/检索/高难度任务，而非只看总体困惑度或显存。
+
+**Q5：KV 从写入到回收经历哪些状态？prefix、抢占、swap 和投机解码会带来什么风险？**
+回答要点：写入（prefill）、追加 decode、prefix 复用/共享、block 分配、抢占/回收/swap/重算、取消/完成释放、跨实例传输等；prefix cache 绑定模型/模板/位置/scale/权限，跨租户不能直接复用私有历史。抢占需保存或丢弃可恢复状态，swap 有传输与延迟成本；投机解码会临时生成/验证候选 KV，拒绝时需回滚且槽位/最终块边界要正确。状态生命周期与量化版本必须一致。
+
+**Q6：FP8 KV 与分页 allocator 怎样协作？出错时如何从症状定位？**
+回答要点：分页管理逻辑连续/物理分散的 token block，量化在 block 内存储 FP8 payload+scale/metadata；allocator 要按量化后页大小分配、预留、回收，page metadata 记录 scale/版本/权限/位置等。症状如质量下降先查 dtype/scale/layout/校准，TTFT/ITL 变差查 kernel/fallback/反量化/带宽，OOM/碎片查 page 大小、水位、预留和并发，错答/引用问题查长上下文评估与 prefix 隔离，不能只改一个参数。
+
+**Q7：FP8 KV 的容量收益怎样变成产品策略和单位成功成本？**
+回答要点：容量收益应转化为可容纳活跃请求/上下文长度/并发、减少排队或闲置、降低每成功任务 GPU 成本；但可能引入 prefill/转换开销、质量退化风险、复杂度和回退。可按任务路由：长上下文/低风险高价值或高并发场景试点，高风险/敏感任务保留高精度；灰度中观察容量、TTFT/ITL、质量/安全切片、fallback 和成本，用同基线配对回放判断是否真正优于 BF16/FP8 组合。
+
+**Q8：FP4 KV 前沿证据应怎样解读和验证？上线前需要什么？**
+回答要点：当前 FP4 KV 仍多为实验实现/预印本，绑定特定 GPU（如 SM100/103/12x）、模型（GQA/Sparse MLA）、格式/scale、kernel 和配置；二手摘要数字（如存储占比、decode 增益、prefill 无增益、小模型质量下降）只能作候选线索，不能当通用承诺。上线前需目标硬件/模型/页形状/融合 kernel 验证、长短上下文与高难度任务质量、回退与权限、容量/吞吐/P99 和单位成功成本；先在隔离灰度并准备快速回滚。
