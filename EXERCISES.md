@@ -1985,7 +1985,7 @@
 
 ## 评估与 Debug：分母、证据与安全放行
 
-配套正文：[第三册第九章：评测协议与 benchmark](book-03-practical-handbook/chapters/09-评估与debug实战-1-评测协议与benchmark.md)。
+配套正文：[第三册第九章：评测协议与 benchmark](book-03-practical-handbook/chapters/09-评估与debug实战.md)。
 
 1. 在四条 benchmark 全部正确时复算 Wilson 下界；把 JSON 年龄改成字符串，区分键检查、字段类型、业务约束与模型正确率。
 2. 构造“两条必需事实只正确回答一条”的例子，分别计算回答支持率和完整性；将证据改成否定句，证明字符串命中不代表语义支持。

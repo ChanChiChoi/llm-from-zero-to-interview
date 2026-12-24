@@ -43,6 +43,8 @@ recall(query, scope) -> evidence[]
 
 ## 文件索引
 
+- [第 26 册配套工程](../../projects-26-message-driven-memory-system/README.md)：现有框架调研与自研框架分目录管理。
+
 - [人类记忆问题与 AI Memory 映射](human-memory-problems-and-ai-memory-mapping.md)：从人类记忆及相关跨领域研究发现 Memory 本身的问题，再探索其与 AI Memory 的映射；不以天然失真或既定系统架构限定问题范围。
 - [Memory 工程问题本体](memory工程问题本体.md)：长期记忆服务的全景问题池、规范化主问题注册表、依赖关系与筛选维度；这是失败机制清单，不是实现承诺。
 - [人类 Memory 跨领域原始资料](../../research/book-26-memory/human-memory-cross-disciplinary-sources-2026-12-23.md)：神经科学、认知心理学、语言、社会记忆和外部化研究索引。

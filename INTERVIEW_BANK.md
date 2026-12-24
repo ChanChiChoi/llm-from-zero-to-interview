@@ -6441,7 +6441,7 @@
 3. **问：工具请求超时后，为什么不能创建新的业务请求重试？**
    **答：** 下游可能已经提交，只是回执丢失。保持原 request ID 与幂等键，把状态记为 `committed_unknown`，先查询同一事务；确认已提交才补记成功，确认未提交后再按下游合同重试，仍未知则保持处理中或转人工。幂等键防止重复副作用，但不替代身份、资源授权和参数校验。
 
-依据：[第六册第九章](book-06-llm-deployment/chapters/09-rag与agent部署.md)、第三册 [RAG 检索与上下文](book-03-practical-handbook/chapters/07-rag项目实战-1-文档与检索.md)、[引用与证据](book-03-practical-handbook/chapters/07-rag项目实战-2-重排与证据.md)和[失败归因与报告](book-03-practical-handbook/chapters/07-rag项目实战-3-评估与失败归因.md)、[第十七册工具调用](book-17-agent-tool-use/chapters/02-tool-use与function-calling.md)。
+依据：[第六册第九章](book-06-llm-deployment/chapters/09-rag与agent部署.md)、第三册 [RAG 检索与上下文](book-03-practical-handbook/chapters/07-rag项目实战.md)、[引用与证据](book-03-practical-handbook/chapters/07-rag项目实战.md)和[失败归因与报告](book-03-practical-handbook/chapters/07-rag项目实战.md)、[第十七册工具调用](book-17-agent-tool-use/chapters/02-tool-use与function-calling.md)。
 
 ## 第六册第十五章：FP4、MXFP4 与 NVFP4
 

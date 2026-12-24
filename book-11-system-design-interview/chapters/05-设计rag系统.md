@@ -4,7 +4,7 @@
 
 这一章跟着澄明公司的制度问答系统走一遍。用户问：“新员工申请海外出差预支，最多能申请多少，提前多久提交？”系统要从制度里找到当前条款，确认用户有权查看，再把金额、时间和适用条件交给模型，并让每个结论都能点回原文。我们会从文档接入一路走到线上回答、故障排查和容量估算。
 
-本章的面试产物是一张并列展示文档摄取和在线问答两条数据流的架构图，再加一条可核验的证据链。数据版本和治理细节另见[第九册第十一章](../../book-09-data-engineering/chapters/11-dataset-versioning与governance.md)，RAG 项目实现见[第三册第七章](../../book-03-practical-handbook/chapters/07-rag项目实战-1-文档与检索.md)、[第二部分](../../book-03-practical-handbook/chapters/07-rag项目实战-2-重排与证据.md)和[第三部分](../../book-03-practical-handbook/chapters/07-rag项目实战-3-评估与失败归因.md)。
+本章的面试产物是一张并列展示文档摄取和在线问答两条数据流的架构图，再加一条可核验的证据链。数据版本和治理细节另见[第九册第十一章](../../book-09-data-engineering/chapters/11-dataset-versioning与governance.md)，RAG 项目实现见[第三册第七章](../../book-03-practical-handbook/chapters/07-rag项目实战.md)、[第二部分](../../book-03-practical-handbook/chapters/07-rag项目实战.md)和[第三部分](../../book-03-practical-handbook/chapters/07-rag项目实战.md)。
 
 ## 5.0 先建立直觉：RAG 是“找到证据再回答”
 

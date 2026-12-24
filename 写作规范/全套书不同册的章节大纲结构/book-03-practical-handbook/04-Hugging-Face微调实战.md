@@ -1,6 +1,6 @@
 # 第 4 章 Hugging Face 微调实战
 
-**正文对应：** [基线与全参数 SFT](../../../book-03-practical-handbook/chapters/04-huggingface微调实战-1-基线与全参数sft.md)、[LoRA 与 QLoRA](../../../book-03-practical-handbook/chapters/04-huggingface微调实战-2-lora与qlora.md)、[评估与报告](../../../book-03-practical-handbook/chapters/04-huggingface微调实战-3-评估与报告.md)
+**正文对应：** [第 4 章正文](../../../book-03-practical-handbook/chapters/04-huggingface微调实战.md)
 
 本章围绕“如何在固定基座和可审计监督目标下改变回答行为”组织微调实践。范围从模型快照与生成基线开始，经过对话模板、assistant-only labels、全参数 SFT、LoRA/QLoRA，再到逐样本评估和报告；训练运行成功不能替代目标任务的质量证据。
 
@@ -228,3 +228,6 @@
 
 明确框架文档版本、论文主张与目标模型上的本地验证不能互相替代。
 
+## 面试题要求
+
+本章末尾附面试题（原各部分各 6 题合并并重新编号，全书共 192 题），覆盖机制复述、shape/数值账本、故障定位、实验设计、方案取舍与边界追问，并给出回答要点。

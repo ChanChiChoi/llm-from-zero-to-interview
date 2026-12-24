@@ -1,6 +1,6 @@
 # 第 2 章 Transformer 组件实战
 
-**正文对应：** [输入表示](../../../book-03-practical-handbook/chapters/02-transformer组件实战-1-输入表示.md)、[Attention 与 Mask](../../../book-03-practical-handbook/chapters/02-transformer组件实战-2-attention与mask.md)、[Decoder Block 与现代组件](../../../book-03-practical-handbook/chapters/02-transformer组件实战-3-decoder-block与现代组件.md)
+**正文对应：** [第 2 章正文](../../../book-03-practical-handbook/chapters/02-transformer组件实战.md)
 
 本章围绕一条可检查的张量路径，把离散 token 变为上下文化 hidden state，再变为词表分数。读者需要能追踪维度、掩码可见性、位置编号、残差与归一化，解释组件改变了哪些信息路径，并能区分局部实现正确与整模型能力结论。
 
@@ -88,7 +88,7 @@
 
 覆盖投影层、reshape、transpose、attention、合并 head 与输出投影的实现契约。
 
-### 2.3.4 自注意力与交叉注意力
+### 2.3.4 自注意力（self-attention）与交叉注意力（cross-attention）
 
 比较 Q/K/V 来自同一序列或不同序列时的语义及 mask 需求。
 
@@ -104,7 +104,7 @@
 
 本节将“哪些位置可被读取”视为计算协议，区分因果、padding 与加性掩码，并追踪不同 API 的布尔方向。
 
-### 2.4.1 因果掩码与填充掩码解决不同问题
+### 2.4.1 因果掩码（causal mask）与填充掩码（padding mask）解决不同问题
 
 区分防止未来 token 泄漏与屏蔽 padding key 的目的及组合关系。
 
@@ -243,3 +243,7 @@
 ## 继续阅读与资料边界
 
 连接原始论文、PyTorch API 与框架文档，指出 API 布尔语义和 checkpoint 布局需要按固定版本核对。
+
+## 面试题要求
+
+本章末尾附面试题（原各部分各 6 题合并并重新编号，全书共 192 题），覆盖机制复述、shape/数值账本、故障定位、实验设计、方案取舍与边界追问，并给出回答要点。

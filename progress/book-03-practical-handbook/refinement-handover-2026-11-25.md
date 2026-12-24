@@ -10,8 +10,8 @@
 ## 本轮产出
 
 - 在 `写作规范/全套书不同册的章节大纲结构/book-03-practical-handbook/` 新建全册 `目录.md` 和 18 份章节契约，覆盖必读主线、多模态选读支线以及项目交付/面试收束。
-- 修订 `chapters/07-rag项目实战-3-评估与失败归因.md`：评估器现在将无引用、非法引用或未指向 gold chunk 的引用标为引用失败；补明结构化引用检查不能证明 claim 的语义支持；修正拒答精确率算例的拒答分母。
-- 修订 `chapters/06-推理优化实战-2-量化与推测解码.md`：在质量风险说明中补充 Transformers 当前文档中的 static ensemble verification，明确它以接受 target/draft 混合分布换取更高接受率，限制为需要 assistant logits 且不支持 prompt lookup；与固定在 v5.17.0 的 API 示例分开说明。
+- 修订 `chapters/07-rag项目实战.md`：评估器现在将无引用、非法引用或未指向 gold chunk 的引用标为引用失败；补明结构化引用检查不能证明 claim 的语义支持；修正拒答精确率算例的拒答分母。
+- 修订 `chapters/06-推理优化实战.md`：在质量风险说明中补充 Transformers 当前文档中的 static ensemble verification，明确它以接受 target/draft 混合分布换取更高接受率，限制为需要 assistant logits 且不支持 prompt lookup；与固定在 v5.17.0 的 API 示例分开说明。
 - 修订 `chapters/10-agent轨迹与线上评估实战.md`：按 2026-11-25 官方时间表更新 Evals 生命周期核对日期和状态来源。
 - 将本轮联网核对的技术事实、官方来源和适用边界放入 `research/book-03-practical-handbook-2026-11-25.md`。
 

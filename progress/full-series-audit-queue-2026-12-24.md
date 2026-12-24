@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | 1 | book-01-core-30 | 本轮复核与面试题完成 | 38 讲各 6 题共 228 题；见 progress/book-01-core-30/2026-12-24-audit-and-interview.md |
 | 2 | book-02-advanced-100 | 本轮复核与面试题完成 | 新建总纲、统一 124 讲编号/小节、整理第 10—13 部分提纲正文、补 2025—2026 干货；124 讲各 6 题共 744 题；见 progress/book-02-advanced-100/2026-12-24-full-book-refinement.md |
-| 3 | book-03-practical-handbook | 待处理 | 待处理 |
+| 3 | book-03-practical-handbook | 本轮复核、正文修整、面试题与分章合并完成 | 18 个主题章合并为 18 个正文文件；新建总纲、统一层级/H3；正文增补 TRL/vLLM/RAG/MCP/Qwen3-VL/Whisper 等边界并扩写薄节；每章末共 192 题；见 progress/book-03-practical-handbook/2026-12-24-merge-split-chapters.md |
 | 4 | book-04-llm-encyclopedia | 待处理 | 待处理 |
 | 5 | book-05-llm-training | 待处理 | 待处理 |
 | 6 | book-06-llm-deployment | 待处理 | 待处理 |
