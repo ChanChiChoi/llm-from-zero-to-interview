@@ -1,4 +1,4 @@
-# C. NLP 与 Tokenization：从字符串到模型输入协议
+# 第 3 章：NLP 与 Tokenization
 
 ## 阅读边界
 
@@ -889,3 +889,29 @@ tokenization 的核心不是记住 BPE、WordPiece 和 SentencePiece 的名词�
 当模型输出异常时，问题可能不在 Transformer 参数，而在 tokenizer 版本、special token、模板、padding、label mask 或 decode 边界。只有把这些中间产物保存下来，才能区分模型能力问题、数据协议问题和服务实现问题。下一章将进入 Transformer 架构，继续追踪 token embedding 之后的张量如何在 attention 和 MLP 中流动。
 
 配套验收见[Tokenization 覆盖与计数练习](../../EXERCISES.md#tokenization-百科覆盖与计数契约)，下一章见[Transformer 架构](04-transformer架构.md)。
+
+## 本章面试题
+
+**Q1：Token、Token ID、Embedding 和词表大小之间是什么关系？词表大小有什么代价？**
+回答要点：Tokenizer 把字符串切成 token 并映射为整数 ID；Embedding 是可训练查找表，把 ID 变成 d 维向量；词表大小 V 决定 embedding/输出投影参数量和 softmax 计算，也影响序列长度/覆盖率。V 大可缩短序列/改善多语言/代码，但 embedding/输出成本、稀有 token 学习与迁移难度上升。
+
+**Q2：BPE、WordPiece、Unigram LM 与 SentencePiece 的核心差别是什么？**
+回答要点：BPE 从基础符号反复合并最高频相邻对；WordPiece 以似然/语言模型分数选择合并（BERT 常用）；Unigram LM 先给候选子词概率，用 EM/剪枝获得词表并选最优切分，支持采样；SentencePiece 直接在原始句子（含空格元符号）上训练 BPE/Unigram，避免语言特定预分词，支持 byte fallback/多语言。
+
+**Q3：为什么 tokenizer 会影响多语言公平性和训练/评估口径？**
+回答要点：不同语言/文字/代码的 fertility（每字/词 token 数）不同：同一内容某语言序列更长，训练 token 分配与推理成本更高。特殊/正常字符、组合字符、分词器版本会改变序列长度与 PPL；跨 tokenizer 不能直接比 PPL，评估要固定 tokenizer/版本或比较相同文本与任务指标。
+
+**Q4：Special token、Chat Template 与 Prompt/Instruction/Completion 各自解决什么？**
+回答要点：Special token 是控制/边界标记（BOS/EOS/PAD/UNK/角色/工具/思考）；Chat Template 把 system/user/assistant/tool 消息拼成模型训练格式，包含角色标记/生成提示；Prompt 是用户/系统提供的条件文本，Instruction 是任务要求，Completion 是目标续写。训练与推理模板、特殊 token、截断/loss mask 必须一致。
+
+**Q5：Detokenization 为什么不一定能还原原始字符串？怎样验证？**
+回答要点：规范化（NFKC/空白/大小写）、空格元符号、特殊 token、byte fallback、截断/解码策略会改变文本；往返应检查是否有损、特殊 token 是否保留、字节/Unicode/emoji/多语言和代码是否错位。若需要精确还原，应保存原始 bytes/标记或用无损方案，不能假设 decode(encode(x))==x。
+
+**Q6：Tokenizer 训练/领域扩展时怎样做迁移验证？**
+回答要点：固定目标语言/领域/代码样本比较词表大小、fertility/序列长度、编码速度、embedding/输出成本、下游任务与多语言；扩展词表要初始化新 token、处理共享/特殊 token、继续训练/对齐，并检查截断、位置、loss mask 与旧 checkpoint 兼容。比较 PPL 必须明确 tokenizer 口径，最好用同文本任务/成本比较。
+
+**Q7：Tokenization 怎样影响训练 loss、mask 和评估指标？**
+回答要点：序列长度决定有效 token 数、上下文截断、packing 边界；prompt/assistant mask、special/EOS、padding 决定哪些 token 计入 loss；eval 的 exact match/字段/F1 也依赖 tokenizer 规范化与答案抽取。长短/语言 fertility 不同会造成 loss 加权和任务成本偏差，必须统一 tokenizer 并报告有效 token 与分母。
+
+**Q8：为什么 token 预算不仅影响训练成本，也影响线上服务？**
+回答要点：输入 token 决定 prefill 长度/attention 计算与 KV cache；输出 token 决定 decode 步数和延迟；词表/特殊 token/模板影响每请求 token 数。长上下文/多语言/代码 fertility 差异会放大成本；应统计 token 分布/分位，设计预算、截断、缓存/压缩和单位成功任务成本。

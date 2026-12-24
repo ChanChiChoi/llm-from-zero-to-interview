@@ -1,4 +1,4 @@
-# D. Transformer 架构：从信息路由到长序列系统
+# 第 4 章：Transformer 架构
 
 ## 阅读边界
 
@@ -223,6 +223,10 @@ $Q$ 的形状是 $[B,H,T_{q},d_{h}]$，$K/V$ 的形状是 $[B,H,T_{k},d_{h}]$。
 ~~~
 
 权重大的位置表示当前 head 在这一层对相应 value 做了更大的聚合，但它不等于模型最终答案的完整因果解释。后续 MLP、残差、其他层和不同 head 都会改变信息路径。
+
+### Attention sink
+
+一些长序列/流式模型会把额外注意力放在序列开头的若干 token，或使用可学习的 sink 偏置，让 softmax 在“没有明显需要关注的位置”时仍有一个稳定落点；StreamingLLM 等工作报告这种 attention sink 能缓解长上下文注意力分布过于分散。实现上 sink 可能是保留的初始化 token，也可能是每头可学习 bias；它不是额外事实信息，也不保证长度外推或长程检索。复现时要核对 sink 是真实 token 还是 bias、是否训练、位置/mask 与 KV 生命周期，以及它对短上下文和目标任务的影响。[StreamingLLM](https://arxiv.org/abs/2309.17453)
 
 训练中的 dropout 会随机置零并缩放部分权重，单次采样后的行和不必为 1。验证归一化时应检查 dropout 前的概率，或关闭 dropout。
 
@@ -516,6 +520,10 @@ Local attention 只让 query 访问邻近窗口。若窗口宽度为 w，理论�
 
 Sparse attention 只保留预先设计的连接模式，可以是 block、global、strided、random 或 local/global 混合。理论上减少连接并不保证 GPU 实际加速；稀疏索引、kernel、负载均衡和训练框架支持都可能消耗收益。
 
+### Learned sparse attention：DSA 一类的动态选择
+
+固定模式（local/block/global）先验强、实现相对成熟，但不会随 query 内容决定看哪里。DeepSeek-V3.2-Exp 公开的 DeepSeek Sparse Attention（DSA）用 lightning indexer 计算 query 与前序 token 的索引分数，再选 top-k 个 token 做注意力，把“候选打分 + top-k 选择 + 选中位置注意力”分成两级。它改变的是候选集合与每 query 的选择，不等同于 FlashAttention 的 IO 优化，也不等于把全注意力层直接改成线性层。评估时要同时看 k/索引器成本、选中证据的召回、kernel 实际时间、长上下文质量和实测吞吐；DSA 的 top-k 太小可能漏证据，太大则接近 dense；官方发布把该版本标为实验性，性能与训练效果受模型设置约束。[DeepSeek-V3.2-Exp 技术报告](https://raw.githubusercontent.com/deepseek-ai/DeepSeek-V3.2-Exp/refs/heads/main/DeepSeek_V3_2.pdf)
+
 ### Linear attention
 
 Linear attention 试图利用特征映射或计算重排，把显式的 QK^T 连接改成先聚合 K/V，再与 Q 交互。抽象地说，若 softmax kernel 可以近似为 φ(q)^Tφ(k)，则：
@@ -732,7 +740,7 @@ prefill 和 decode 的更新顺序
 目标硬件上的 kernel 和吞吐
 ~~~
 
-“cache 更小”不等于“信息容量相同”；递归状态可能更适合流式和长序列，也可能在精确引用、随机访问或复杂多跳任务上出现不同错误。
+“cache 更小”不等于“信息容量相同”；递归状态可能更适合流式和长序列，也可能在精确引用、随机访问或复杂多跳任务上出现不同错误。 例如 Qwen3-Next 官方博客报告 Gated DeltaNet 与 Gated Attention 约 3:1 的层配比以及 80B-A3B 的公开设计；这类比例和收益是特定模型/训练设置下的结果，不能推出“纯线性一定更好”或某个固定配比通用最优。
 
 2026 年的 Gated DeltaNet-2 将 key 侧的逐通道 erase gate 与 value 侧的逐通道 write gate 分开。原论文给出的退化关系是：erase 与 write 绑定为同一标量时回到 KDA；channel-wise decay 也退化为标量时进一步回到 Gated DeltaNet。论文分别评估纯递归模型和加入 sliding-window attention 的混合模型，因此 hybrid 的实验收益不能全部归因于状态更新本身。[Gated DeltaNet-2 原论文](https://arxiv.org/abs/2605.22791v1)
 
@@ -900,3 +908,29 @@ token id
 进一步比较架构时，还要回答三个问题：历史信息是通过完整 KV、压缩 cache 还是递归 state 保存的；信息连接是 full、local、sparse、linear 还是混合的；总参数、每 token 激活参数、显存、通信和质量如何共同决定成本。Transformer 的名字只是入口，真正需要理解的是信息从哪里来、沿什么路径传播、在哪里被截断，以及这些路径在目标任务和目标硬件上是否得到证据支持。
 
 配套验收见[Transformer 信息路径与状态练习](../../EXERCISES.md#阶段-2transformer-验收)；下一章见[大语言模型基础](05-大语言模型基础.md)。
+
+## 本章面试题
+
+**Q1：写出 scaled dot-product attention 的公式与 shape，并解释 Q/K/V 的角色和 sqrt(d_h) 的作用？**
+回答要点：Q/K/V 由隐藏表示线性投影得到：[B,H,T,d_h]（GQA 时 KV 头更少）；S=softmax(QK^T/sqrt(d_h)+mask)V，QK^T 为 [B,H,Tq,Tk]。Q 表示当前想找什么、K 表示如何匹配、V 是聚合内容。除以 sqrt(d_h) 使点积方差约回到 1，避免 softmax 饱和与梯度变小；它是统计近似。
+
+**Q2：Causal mask、padding mask 的作用是什么？为什么 mask 要在 softmax 前应用？**
+回答要点：Causal mask 屏蔽未来位置，保证自回归；padding mask 屏蔽补位 token，防止污染有效位置。softmax 前把不可见 logits 设为 -inf，权重才为 0；若先 softmax 再清零，分母仍含不可见位置、可见权重被错误缩小。要处理全屏蔽行/NaN，并统一不同接口布尔/加性 mask 语义。
+
+**Q3：MHA、MQA、GQA 与 MLA 怎样改变 KV cache？GQA 的取舍是什么？**
+回答要点：MHA 每 query head 独立 KV head，cache 最大；MQA 所有 query head 共享 1 组 KV，最省但可能损质量；GQA 分 G 组共享，cache 约乘 G/H_Q；MLA 用低维 latent 缓存/投影减少 KV（具体递推与实现依模型）。它们主要减少 decode 的 KV 读取/容量，prefill 的注意力成本仍在；改 head/GQA 需训练/验证权重映射。
+
+**Q4：KV Cache 的显存公式是什么？Prefill 与 Decode 的区别是什么？**
+回答要点：KV 元素约 2×L×T×H_KV×d_h（K,V 两份），乘 dtype 字节数，另加 block padding/元数据/并发。Prefill 一次处理全部 prompt 并写入 KV，计算密集；Decode 每步产生新 token、读取历史 KV 并追加，访存/带宽敏感。RoPE 位置/offset、prefix/cache 生命周期与请求隔离必须正确。
+
+**Q5：Full、Local、Sparse、Linear 与 FlashAttention 分别改变什么？DSA 属于哪类？**
+回答要点：Full 保留所有连接，复杂度 T²；Local/window 限制邻近窗口，连接降为约 T*w；Sparse 固定/动态选择连接集合；Linear 重排/近似注意力，用固定状态聚合历史；FlashAttention 不改变数学连接，通过 tiling/online softmax 减少 HBM IO；DSA（DeepSeek Sparse Attention）属于 learned sparse：indexer 为前序 token 打分选 top-k 再算注意力，收益依赖 k、索引器与 kernel。
+
+**Q6：RoPE、ALiBi、绝对位置与 NoPE 的差别是什么？长上下文外推靠什么？**
+回答要点：绝对位置把位置向量加到 embedding；ALiBi 在 attention logits 上加距离偏置；RoPE 旋转 Q/K 使点积带相对相位；NoPE 指某路径不显式注入位置，但 causal mask/递归更新/局部窗口等仍可能携带顺序。长度外推不能只改 max length：还需位置缩放（PI/YaRN 等）、长上下文训练和有效检索评估；RoPE scaling 不解决查询质量和 KV 成本。
+
+**Q7：MoE 的总参数、每 token active 参数和系统成本怎样区分？路由/容量问题是什么？**
+回答要点：MoE 有多个 expert，总参数很大但每 token 只激活 top-k expert，计算/显存读取按 active 参数；所有 expert 仍需存储/加载，且有 router/all-to-all 通信、负载不均、容量溢出/丢 token、专家热点与尾延迟。top-k 增大提高容量/计算，容量因子过小丢 token、过大浪费；必须报告 total/active、kernel/通信与任务质量。
+
+**Q8：KDA/Gated DeltaNet 等递归状态与 attention 的边界是什么？Qwen3-Next 混合注意力说明了什么？**
+回答要点：递归状态把历史压入固定形状 S，推理状态不随前缀增长、可线性成本，但精确检索/长程召回可能受限；Gated DeltaNet 用衰减 alpha 与写入 beta 的 delta 规则纠正旧读出，KDA 使用逐通道门等机制。混合架构把少量全 attention 与状态层组合以兼顾检索与成本；Qwen3-Next 官方报告约 3:1 Gated DeltaNet/Gated Attention 与 80B-A3B 是特定模型/训练结果，不是固定最优比例。
