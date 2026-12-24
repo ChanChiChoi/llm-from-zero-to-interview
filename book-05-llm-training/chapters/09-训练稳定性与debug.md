@@ -1,4 +1,4 @@
-# 第九章：训练稳定性与调试：从异常现象到根因定位
+# 第 9 章：训练稳定性与调试
 
 ## 9.0 稳定训练不是一条光滑的 loss 曲线
 
@@ -351,7 +351,7 @@ PyTorch 2.15 的 `torch.autograd.detect_anomaly(check_nan=True)` 会在反向计
 
 ### 9.5.3 累积窗口中的异常
 
-如果异常发生在 gradient accumulation 的中间，已经累积的梯度不能与下一个窗口继续拼接。通常应丢弃整个 accumulation window，并记录丢弃的有效 token 数、异常 batch 和当前 optimizer step；否则一个不完整梯度可能把错误传播到下一次更新。
+若异常发生在 gradient accumulation 的中间，已累积的梯度不能与下一个窗口继续拼接（不同步数/有效 token/损坏窗口会污染更新）。通常应丢弃整个 accumulation window，记录丢弃的窗口/有效 token 数、异常样本/rank 原因，并回退到最近健康 checkpoint/重放该批；同时检查 loss 归一化、梯度裁剪/精度/数据是否导致异常。跳过单个 micro-batch 但保留剩余梯度只在明确协议且记录下才可接受。
 
 ## 9.6 梯度爆炸与梯度过小
 
@@ -508,16 +508,7 @@ packing document boundaries
 
 ### 9.7.4 按来源和长度切片
 
-总体平均值会掩盖一个坏 source。至少按来源、长度桶、语言、任务和合成/人工标记统计：
-
-- loss；
-- 有效 label ratio；
-- 长度分布；
-- 非有限值；
-- spike 频率；
-- 重复和污染风险。
-
-这能区分偶发 outlier 与某一数据分支的系统性错误。
+总体均值会掩盖一个坏 source/长度/语言/任务；至少按来源、长度桶、语言、任务、合成/人工、rank/去重后曝光统计 loss、有效 label 比例、长度分布、非有限值、spike 频率、梯度/吞吐。用同一批样本/事件关联到坏数据源/模板/长度/rank，再决定修数据/过滤/分桶采样；只看全局曲线往往无法区分数据混入、mask 错、序列异常和优化问题。
 
 ## 9.8 学习率、优化器和 scheduler
 
@@ -559,7 +550,7 @@ AdamW 的简化更新为：
 
 ### 9.8.2 学习率过小
 
-loss 下降慢、更新量很小可能是 lr 过小，也可能是 loss mask 或 optimizer 参数组错误。先比较有效 token 数、梯度范数和相对更新量；梯度本身为零与梯度正常但 lr 小是不同问题。
+loss 降得慢、参数更新很小可能是 LR 过小，也可能是 loss mask/optimizer 参数组/梯度裁剪/冻结/数据错误或有效梯度为零。先比较有效 token/样本、梯度范数、相对参数更新量、clip fraction 与同配置不同 LR 的短跑；若梯度正常但更新小/下降慢，LR/warmup/schedule 是候选；若梯度为零/异常，则查数据/mask/冻结/通信/精度，不能只把 LR 调大。
 
 ### 9.8.3 optimizer state 恢复错误
 
@@ -580,7 +571,7 @@ data cursor
 
 ### 9.9.1 FP16、BF16 和 FP8
 
-FP16 动态范围较小，更容易 overflow/underflow；BF16 动态范围接近 FP32，但尾数位少；FP8 还要引入 scale、amax、格式选择和硬件 kernel。数值问题不能只靠改配置文件中的 dtype 判断，必须记录实际参数、激活、累积、optimizer state 和 kernel 路径。
+FP16 动态范围小、更易 overflow/underflow，需要 loss scaling/溢出检测；BF16 指数范围大但尾数少，精度/舍入误差更明显；FP8 还需 scale/amax/格式选择/hardware kernel，敏感层/累加/状态需高精度。数值问题不能只按 dtype 归因：看 scale 更新/跳过、激活/权重/梯度最大绝对值、softmax/log/LN eps、裁剪/优化器状态和算子/kernel；做精度回退/固定输入对照并检查任务质量/吞吐。
 
 ### 9.9.2 Loss scaling
 
@@ -1138,3 +1129,29 @@ Loss spike 需要和 batch、mask、grad norm、学习率、warmup 和恢复状�
 分布式异常要区分 collective 控制流和 rank 数据/数值差异，checkpoint 问题要区分文件可读性与恢复后轨迹连续性。一次可靠的修复必须能够被最小复现、反事实对照和同口径回归验证。
 
 下一章进入[checkpoint 评估与实验管理](10-checkpoint评估与实验管理.md)，继续说明如何从训练过程中选择版本、组织实验和保存可以被复核的模型证据。
+
+## 本章面试题
+
+**Q1：稳定训练为什么不能只看一条光滑 loss 曲线？健康基线应包含哪些监控？**
+回答要点：健康基线是正常训练的多维分布：有效 token/长度/数据混合、loss/验证分桶、grad norm/参数/激活统计、LR/scheduler、grad clip 比例、吞吐/显存/通信/重试、数据加载/随机性、checkpoint/恢复。光滑 loss 仍可能有数据泄漏、梯度抵消、数值异常或能力退化；应先定义“正常范围/分位/相关性”，才能识别偏离。
+
+**Q2：Loss spike 与 NaN/Inf 的诊断有什么不同？为什么二者不能混为一谈？**
+回答要点：spike 是有限但突升的 loss/梯度（可能由脏 batch、LR、精度/裁剪切、数据/标签、并行或恢复造成），仍可回退/复现；NaN/Inf 是数值已失效（溢出/除零/softmax/log/LN/精度/坏张量/通信），需要定位首个坏 rank/算子/张量。处理 spike 先找源头并验证修复，NaN 要按计算图/精度/数据/通信回放定位，跳步/重启不解决根因。
+
+**Q3：如何定位第一个坏张量/第一个 NaN？为什么不能只从最后一个 loss 开始？**
+回答要点：在 forward/backward/optimizer 各阶段检查 finite、范围、isnan/isinf、最大/最小值，记录 rank/step/module；按时间线找第一个出现异常的 step/rank/tensor，保存坏 batch/input/权重/梯度并回放。NaN 会经加/乘传播到 loss，最终 loss 只是终点；隔层/钩子/统计可缩小到具体层/算子，必要时降低精度/禁用融合/开启调试模式比较。
+
+**Q4：梯度爆炸/消失与 LR/warmup/初始化/精度怎样相互作用？**
+回答要点：梯度范数可反映爆炸/消失：深层链式乘、初始化尺度、norm/残差、loss scale、误差累积；LR 过大/缺 warmup 会放大早期更新，FP16 溢出/underflow、裁剪阈值影响有效步长。诊断看逐层 grad norm/参数更新比例、激活/权重范数、clip fraction 与不同初始化/LR/精度对照；裁剪/warmup 是缓冲不是根因修复。
+
+**Q5：数据、tokenizer、mask 和随机性会造成哪些“看起来像优化问题”的故障？**
+回答要点：数据重复/标签错位/坏样本、tokenizer/模板/特殊 token/EOS 变化、padding/truncation、label mask 错/全 -100、packing 跨文档、随机种子/数据顺序/dataloader worker/分布式采样重复或遗漏，都可让 loss 突变/验证不一致/生成异常。排查要固定数据版本/恢复最小 batch、核对输入→labels→mask 解码与 dataloader/各 rank 样本 ID。
+
+**Q6：分布式同步错误、rank 差异和通信问题怎样形成训练事故？**
+回答要点：不同 rank batch/损失/随机状态不一致会让梯度偏离；NCCL/网络/拓扑/GPU 故障可导致 hang/timeout/straggler/部分 rank 提前退出；all-reduce/FSDP/TP/PP 迟到或数据加载阻塞产生等待/吞吐降。按 rank 记录 step time/最后集合操作/错误码/loss/样本 ID/显存/网络，对坏 rank/节点隔离，重放/重分片/恢复 checkpoint。
+
+**Q7：Checkpoint 恢复后曲线跳变或行为异常，应该核对哪些状态？**
+回答要点：不只模型权重：optimizer state（动量/二阶矩/步数）、scheduler/LR、RNG/数据顺序、dataloader/epoch/step、grad scaler/loss scale、并行分片/reshard、精度/dtype、tokenizer/模板/配置、代码版本。逐项对比保存/加载前后并做同 batch 短步回放；缺失状态会让更新轨迹不连续，不要误判为模型/学习率问题。
+
+**Q8：一次训练异常复盘应怎样写成可核查的证据链与修复方案？**
+回答要点：记录时间线（首个异常 step/rank/指标）、影响范围（轮次/数据/任务/成本）、证据（日志、坏 batch、梯度/权重/激活、checkpoint、配置/版本、通信/网络）、根因假设与反事实验证、临时止损/回滚、永久修复（数据/代码/监控/断言/测试）和预防（恢复演练/告警/回归）。把“观察到的现象”“推断”和“未验证风险”分开，并跟踪修复后的短跑/长跑验证。

@@ -1,4 +1,4 @@
-# 第三章：Tokenizer 与数据格式：从字符到训练协议
+# 第 3 章：Tokenizer 与数据格式
 
 ## 3.0 模型看到的不是句子，而是一串带协议的整数
 
@@ -168,11 +168,11 @@ P_{\mathrm{emb}}=Vd
 
 ### 3.6.2 词表大的好处
 
-常见短语、代码片段和多语言单位可能被更紧凑地表示；上下文能容纳更多字符；自回归生成的 token 步数可能减少。前提是这些 token 在训练语料中出现足够多，并且不是把大量低频字符串硬塞进词表。
+更大的词表可把常见短语、代码标识/片段和多语言单位合成更少 token，缩短序列长度/自回归步数、降低上下文/推理成本，并给模型更直接的组合表示。前提是这些 token 在训练语料中出现足够多、能学到稳定 embedding；若只是把大量低频字符串塞进词表，序列缩短有限而 embedding/输出层/稀有 token 学习成本会上升。应比较目标分布的 fertility、序列长度、任务/成本，而非词表数字本身。
 
 ### 3.6.3 词表大的代价
 
-embedding 和输出层增大，低频 token 训练不足，softmax 和分片通信更重。词表过度偏向高资源语言或某个领域，也会让其他语言和代码的序列成本变差。
+V 增大会线性增加 embedding/LM head 参数（约 2VD，共享可减）与 softmax 计算/显存，并加大部分并行切分/通信；低频新 token 得到梯度少、易训练不足，多语言/领域分布不均时还可能偏向高资源语言。词表小则序列变长、byte fallback/子词更多、上下文与生成步数成本上升。选择应在固定模型/数据/预算下比 fertility、训练/推理成本、任务/多语言公平与 tokenizer 迁移验证。
 
 ### 3.6.4 一个词表扩大的账本
 
@@ -353,7 +353,7 @@ z=T(s)
 
 ### 3.8.3 生成提示和训练标签
 
-推理时通常把 assistant 起始标记放在输入末尾，要求模型从这里开始生成。SFT 时则把完整 assistant 内容放入序列，同时生成 label mask。二者使用同一模板但 mask 不同：推理没有真实 assistant label，训练有。
+推理时模板通常把 assistant 起始标记/角色加在输入末尾（generation prompt），模型从这里开始生成；SFT 时则把完整 assistant 回答放入序列并只对回答 token + EOS 计算 loss（prompt/system/user/tool 返回 mask 掉）。两者使用同一模板版本但 mask/边界不同；若训练不包含生成起始格式或推理多加了/漏了特殊 token，模型会输出空白/角色错位/复述问题。必须用同一模板渲染、解码 labels 并做 train/infer 对照。
 
 ### 3.8.4 模板是可执行的数据协议
 
@@ -481,7 +481,7 @@ B_2        0   0   0  |  1    1   1
 
 ### 3.10.3 截断策略
 
-长样本超出上下文窗口时，截断开头可能丢失 system 或问题，截断结尾可能丢失答案或工具结果，随机窗口可能破坏文档结构。对训练数据，策略要与目标任务匹配；对评估数据，必须报告截断和滑窗规则。
+样本超过上下文窗口时：截掉开头可能丢 system/问题/关键条件，截掉结尾可能丢答案/工具结果/EOS，随机窗口可能破坏文档/对话结构；packing/滑窗也有可能把答案切掉。训练应按任务保留必要字段并记录截断率/有效 label 比例，评估则要固定滑窗/去重/拼接规则并报告覆盖；对长文档/多轮/工具任务，需明确哪部分是条件、哪部分是监督、截断后是否仍有有效目标，不能默认右侧截断。
 
 ### 3.10.4 用一组文档复算 packing 与边界成本
 
@@ -529,7 +529,7 @@ $M_{i}$ 是消息， $z_{i}$ 是 token ids， $m_{i}$ 是 label mask。JSON 字�
 
 ### 3.11.2 数据质量边界
 
-SFT 数据需要检查回答事实性、格式、角色、拒答、安全、长度、语言和重复。assistant 内容里的工具结果、引用和代码必须有来源或验证状态；否则模型会把错误输出学成标准答案。
+SFT/偏好/工具数据不仅看语言流畅，还要检查回答事实性、格式/字段、角色与模板一致、拒答/安全、长度/语言/重复；assistant 内容中的工具结果、引用、代码和数字必须有来源/验证状态，错误样本不能当标准答案。JSON 可解析不代表字段语义正确，工具 schema 合法不代表参数越权；训练前用解析器/执行器/检索证据/人工抽检分层验证，保留失败与版本，防止把教师幻觉/模板化行为教给模型。
 
 ### 3.11.3 训练框架字段不等于模型协议
 
@@ -628,14 +628,7 @@ c_{\mathrm{boundary}}
 
 ### 3.14.1 `<image>` 不一定是一个视觉 token
 
-多模态输入常见结构为：
-
-~~~text
-<user> <image> 描述图片
-<assistant> 图片中有一只猫。
-~~~
-
-`<image>` 可能是一个文本侧占位符，真实视觉信息由 vision encoder、projector、resampler 或 cross-attention 提供。它也可能展开成多个 patch embedding。不能只数字符串中有几个 `<image>` 就推断视觉序列长度。
+文本占位符 <image> 只是模板/协议标记，真正送入模型的是 processor 根据图片生成的一组视觉 token（数量随分辨率/patch/grid/裁剪变化）以及相应位置/attention 结构。占位符数量、图像 token 数、最大上下文和实际 tokenizer 编码可能不同；需要核对 processor/模板版本、图像字段、token 计数与拼接位置，否则预算/位置/截断会错，甚至把图片当文本/漏图。
 
 ### 3.14.2 粗略 token 账本
 
@@ -667,7 +660,7 @@ N_{\mathrm{text}}
 
 ### 3.14.3 视觉、音频与文本的边界
 
-多模态数据必须同时检查模态内质量和模态间对齐：图片是否真的对应 caption，音频转写是否与时间戳一致，视频标题描述的是画面还是频道，多个图片占位符是否和输入对象顺序一致。数据格式能表示模态，不代表模型已经学会模态关系。
+多模态格式能表示模态，不代表模态间语义正确或对齐：要同时检查模态内质量（图像清晰/文字可读、音频无噪声/可转写、视频帧率/时间）与跨模态一致性（caption 是否描述该图、音频转写/时间戳是否对应、视频标题描述画面还是频道、多个占位符顺序与输入媒体顺序是否一致）。还要记录媒体版本/分辨率/采样率/时间戳、预处理与权限；只检查文件存在或占位符数量会漏掉错误对齐。
 
 ## 3.15 Tokenizer 扩展：改变词表就是改变模型接口
 
@@ -701,7 +694,7 @@ E'\in\mathbb{R}^{V'\times d}
 
 ### 3.15.3 旧数据和新词表
 
-旧数据如果保存的是 token id，扩词表或重排词表后不能直接复用；如果保存的是原始文本，可以在新 tokenizer 下重新编码，但要重新计算 token 数、packing、训练步数和评估基线。数据版本应记录 tokenizer hash，避免同一个字段名下混入不同编码空间。
+旧数据若存的是 token id，扩词表/重排词表后不能直接复用（同一 id 可能对应不同 token，embedding 行错位）；若保存原文，可在新 tokenizer 下重新编码，但序列长度、packing、mask、训练步数、token 预算和评估基线都会变。迁移时要保留旧 tokenizer 做回归/对照、映射共享 token、初始化新 token，并验证任务/多语言/代码与上下文边界；不能只 resize embedding 就当迁移成功。
 
 ### 3.15.4 词表扩展需要模型状态迁移和回归
 
@@ -1035,27 +1028,27 @@ print("data format toy: ok")
 
 ### 3.17.1 训练和推理 tokenizer 不一致
 
-比较 tokenizer 与 processor 文件 hash、词表大小、special-token map，并重放固定文本；同一个数字 id 在两种词表里可能代表不同 embedding 行。
+症状：输出乱码/重复/角色错位/概率/指标异常。检查 tokenizer/processor 文件 hash、词表大小、added/special token map、模板/规范化/特殊 token ID 与 revision；重放固定文本比较两边 token ids/解码。同一数字 id 在两种词表可能代表不同子词/embedding 行；训练和推理必须固定同一 tokenizer revision/模板/代码，变更需回归与 checkpoint 对齐。
 
 ### 3.17.2 EOS、PAD 和停止条件不一致
 
-并排核对模板产生的结束 id、参与训练的 labels、padding mask 和生成配置；输出过早停止或一直延伸都要回到这些字段检查。
+并排检查模板生成的结束 token、labels 中参与 loss 的 EOS、padding mask 与生成配置（eos_token_id/stop strings/max_tokens）。训练时 EOS 被 mask 掉，模型学不会停止；推理停止 id 与训练 EOS 不同会过早截断或无限延伸；PAD 被当真实 token 参与 loss/attention 会产生噪声。用固定样本解码 labels、观察生成长度和停止原因，逐字段核对版本。
 
 ### 3.17.3 Label mask 错位
 
-按 token、role、mask、shift 后目标逐位置打印；空监督、回答首 token 漏训和错误训练用户内容都应被固定负例捕获。
+按 token、role、mask、shift 后目标逐位置打印（输入 id→labels→有效目标），检查 assistant 首/尾 token、EOS、prompt/system/tool/图像是否被正确 mask；空监督或“回答首 token 漏训”要作为固定负例测试。常见原因是 shift 方向/offset 错、模板空白特殊 token、截断把回答截空、图片占位被当 label；必须解码 labels 检查实际被监督文本并统计有效 token 数。
 
 ### 3.17.4 Packing 边界错误
 
-EOS 表示序列里写入了边界符号，不能替代 document attention mask；核对 attention、position id 和跨界 label 是否共享同一切分点。
+EOS 只是序列文本边界，不会自动阻断 attention；多文档拼入同一序列时需文档 ID/document attention mask/位置/padding/loss mask 一起隔离，防止跨文档注意力和把下一篇 token 当上一篇答案。检查 attention 是否跨界、position id 是否重置/连续、loss labels 是否跨文档、EOS/padding 顺序与长度；用小文档/重复片段测试并对照未 packing 的 loss/梯度。
 
 ### 3.17.5 截断丢失监督
 
-记录截断前后有效 assistant label 数，拒绝没有有效目标的样本，并按任务保留必要的 system、问题、工具结果和回答字段。
+截断后某个样本可能只剩 prompt/无有效 assistant label（loss 全 -100 或空），或丢掉 EOS/答案关键部分；训练循环仍可能把它当空 loss/0 计入分母。应记录截断前后有效 label 数、丢弃无有效目标的样本或按任务保留必要问题/回答字段；检查不同策略（截尾/截头/滑窗/拆分）对数据分布/长度/答案完整性的影响，并列入数据版本与回归。
 
 ### 3.17.6 新 token 未被学习
 
-同时核对新增 id、embedding/输出矩阵行数、实际出现频次和继续训练数据；tokenizer 能编码新 token 不等于 checkpoint 已经学会它。
+新增 token 可能只是 tokenizer 词表/embedding 行增加了，但模型没在对应数据/位置见过足够多、loss mask 或未继续训练，输出概率仍低/不会生成。核对新增 token id、embedding/output 行数、初始化/是否冻结、训练中出现频次/位置/学习率、loss/梯度；用受控 prompt 测试生成/概率与旧 token 回归，单看“能编码/能 decode”不等于模型学会语义。
 
 ## 3.18 评估 tokenizer 与数据格式
 
@@ -1162,3 +1155,29 @@ Gold set 需要覆盖输入表示、消息控制和 batch 边界。文本样本�
 Tokenizer 是训练输入空间的一部分：模型处理的是带版本的 token id，数据格式则为这些 id 指定消息角色、边界事件、媒体内容和监督目标。本章的主线从原文、规范化和模板开始，接到 tokenizer 编码、attention/label mask、文档 packing 和任务专属 schema，最后通过固定样本把训练转换链与推理配置逐项回归。
 
 词表大小和 token 压缩要放在 embedding/输出层、训练预算和目标任务中一起判断；单一 intrinsic 指标不能普遍预测下游模型质量。扩词表会改变 checkpoint 形状、embedding 语义和旧数据编码，必须记录 id 映射、初始化、继续训练及旧能力回归。算法与 tokenizer 评估深讲见第二册，数据治理见第九册，格式故障定位见第十九册；本章负责让训练协议本身可以重放、比较和审计。
+
+## 本章面试题
+
+**Q1：Tokenizer 的输入输出、不变量与 token ID 是什么？为什么不能按字符数估 token？**
+回答要点：Tokenizer 把字符串规范化/切分为 token 并映射为整数 ID，decode 尽量还原文本；不变量包括编码/解码、特殊 token、截断/padding/边界与版本一致。不同语言/代码/emoji 的 token 粒度不同（fertility），token 数不等于字符/词数；训练/服务/评估必须固定 tokenizer/版本，按实际 token 预算。
+
+**Q2：BPE、Unigram/SentencePiece 与 byte-level/byte fallback 的机制和取舍是什么？**
+回答要点：BPE 从字符/字节反复合并高频相邻对；Unigram 用概率模型+EM/剪枝选子词，可采样正则化；SentencePiece 在原始句子（空格元符号）上训练，跨语言无需预分词；byte-level/byte fallback 保证未见字符/Unicode 可编码但序列可能变长、效率下降。选择看语言/代码覆盖、序列长度、特殊 token、工具/模型兼容。
+
+**Q3：词表大小怎样影响序列长度、Embedding/输出层成本和训练？**
+回答要点：词表 V 增大通常缩短序列/减少 token 步数、改善多语言/代码覆盖，但 embedding 和 LM head 参数约 2VD（共享可减）与 softmax 计算/显存增加，稀有 token 训练/迁移更难；词表小则序列变长、子词/字节更多、上下文/算力压力增加。应固定模型/数据比较 fertility、任务/成本与多语言公平，不能只按词表大小选。
+
+**Q4：特殊 token、Chat Template、Prompt/Instruction/Completion 与生成提示怎样配合？**
+回答要点：Special token（BOS/EOS/PAD/UNK/角色/工具/思考）是控制边界；chat template 把 system/user/assistant/tool 消息渲染为训练格式并控制 generation prompt；prompt/instruction 是输入条件，completion/response 是目标。训练/推理模板、特殊 token ID、截断/EOS/停止条件必须一致，否则模型看到不同协议；模板版本要随数据记录。
+
+**Q5：Label mask、EOS 与 packing 怎样避免“监督错位/跨文档污染”？**
+回答要点：labels 与 input_ids 对齐（causal shift），padding/prompt/system/tool 返回通常 -100；assistant 回答与 EOS 参与 loss，但 truncation 可能把回答截空或留下无 EOS。Packing 多文档时需 EOS/分隔、attention mask/文档 ID/loss mask 隔离，避免后文成为前文答案或跨文档注意力；必须解码 labels 核对有效监督 token 数和边界。
+
+**Q6：JSON/JSONL/Parquet、工具调用、偏好/RLVR 和多模态数据格式各要注意什么？**
+回答要点：JSON 只是容器，需明确字段 schema、消息角色、assistant/工具/思考字段、参数 JSON 解析/失败样本、特殊 token 和 mask；偏好数据含 prompt/chosen/rejected/来源/rubric；RLVR 含 task/verifier/环境/rollout/奖励/版本；多模态含图像/音频占位、processor 字段、分辨率/grid/时间戳、媒体版本与权限。格式需版本化/schema 校验/往返测试。
+
+**Q7：Tokenizer 扩展和模型迁移时为什么不能只 resize 词表？**
+回答要点：新词表会改变 token ID、序列长度、embedding/output 形状、特殊 token 与模板；旧 checkpoint 的权重/位置/语义不能直接映射。需保留共享 token、初始化新 token、继续训练/对齐，并回归 tokenization、截断、loss mask、PPL（同 tokenizer 口径）、任务/多语言/代码表现；tokenizer revision/特殊 token/能力边界要绑定模型与数据。
+
+**Q8：如何评估 tokenizer/数据格式并设计最小协议审计？**
+回答要点：评估：目标语言/代码/数字/多语言的 fertility/序列长度、UNK/byte fallback、roundtrip、特殊 token 覆盖、embedding 成本、下游任务/成本与多语言公平；协议审计：打印 messages→template→token IDs→labels/mask→decode 的完整链路，检查角色/特殊 token/EOS/padding/截断/答案抽取规则，并保留协议版本作回归测试；小样本失败比均值更能定位。

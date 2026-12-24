@@ -1,5 +1,7 @@
 # 现有 Memory 框架调研
 
+新样本按[研究模板](TEMPLATE.md)填写，缺失的证据标明待核，不用产品宣传补齐。
+
 - [01 Mem0：改了收货地址，旧地址还会被召回吗？](mem0/README.md)｜[固定版本与源码导航](mem0/SOURCE.md)｜[组件实验](mem0/probe.py)
 
 按框架分目录，第一份样本为 Mem0。每份研究使用同一结构，便于回到[统一问题清单](../../ideas/26-message-driven-memory-system/memory问题全量清单-工作稿.md)横向对照。
