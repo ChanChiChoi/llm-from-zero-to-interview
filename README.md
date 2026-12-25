@@ -138,6 +138,18 @@ python3 scripts/build_pdfs.py --dry-run
 | [`research/`](research/) | 仅存联网搜索发现的新知识点及其来源证据，不存书籍精修进度或修改历史。 |
 | [`docs/build-pdfs.md`](docs/build-pdfs.md) | PDF 生成说明，包含依赖安装、批量生成、单本生成、字体设置和常见问题。 |
 
+## 配套项目的 Python 环境
+
+各册独立管理 Python 依赖。安装 uv 后，在对应册的项目目录中运行 `uv sync`，不要共用仓库根目录或其他册的虚拟环境。以[第 25 册](projects-25-vertical-post-training/README.md)为例，从仓库根目录执行：
+
+```bash
+cd projects-25-vertical-post-training
+uv sync
+uv run python customer-support-workflow/scripts/baseline_next_step.py --help
+```
+
+Git 保存 `pyproject.toml` 和 `uv.lock`，不保存本地生成的 `.venv/`。第 25 册默认同步数据处理和传统基线依赖；GPU 训练依赖、数据与模型权重另按该册说明准备。
+
 ## 项目结构
 
 ```text

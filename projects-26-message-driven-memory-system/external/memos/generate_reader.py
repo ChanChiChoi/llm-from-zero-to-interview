@@ -11,15 +11,15 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(
         path, local_files_only=True, dtype=torch.float16, attn_implementation='eager'
-    ).to('cuda').eval()
+    ).to('cpu').eval()
     for line in sys.stdin:
         if not line.startswith('{"text":'):
             continue
         row = json.loads(line)
         batch = tokenizer.apply_chat_template(row['messages'], add_generation_prompt=True,
-                                              return_tensors='pt', return_dict=True).to('cuda')
+                                              return_tensors='pt', return_dict=True).to('cpu')
         with torch.inference_mode():
-            output = model.generate(**batch, do_sample=False, max_new_tokens=384,
+            output = model.generate(**batch, do_sample=False, max_new_tokens=128,
                                 repetition_penalty=1.08, no_repeat_ngram_size=3,
                                 eos_token_id=tokenizer.eos_token_id,
                                 pad_token_id=tokenizer.pad_token_id)

@@ -2,6 +2,18 @@
 
 本目录存放第25册《从通用模型到垂域模型——客服流程后训练全流程实战》的配套工程项目和固定来源的外部资产。
 
+## 独立环境
+
+安装 uv 后，从仓库根目录执行：
+
+```bash
+cd projects-25-vertical-post-training
+uv sync
+uv run python customer-support-workflow/scripts/baseline_next_step.py --help
+```
+
+默认环境包含数据处理和传统基线依赖，不包含模型权重、数据集或 GPU 训练栈。各训练分支暂按 `customer-support-workflow/` 下对应的 `requirements-*.txt` 准备依赖。下级 README 的 `--project` 命令从仓库根目录运行。
+
 ## 目录结构
 
 - customer-support-workflow/：第25册当前主线的客服流程后训练项目（数据审计、合同、脚本、报告等）。

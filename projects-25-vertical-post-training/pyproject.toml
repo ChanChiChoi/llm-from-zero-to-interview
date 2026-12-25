@@ -1,0 +1,5 @@
+[project]
+name = "projects-25-vertical-post-training"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["numpy==2.5.5", "scikit-learn==1.9.1"]

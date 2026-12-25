@@ -1,5 +1,11 @@
 # MemOS：返回成功时，消息走到了哪一步？
 
+## 可复现实验
+
+- `reader_response_replay.py`：回放真实本地模型已保存的原始输出，并与合法空/单候选输出比较 Reader 结果。
+- `api_response_replay.py`：通过原生 `/product/add` 回放坏回答、空结果和正对照；保存全表快照及重开结果。调用参数见 `report.md` 的 PG-13。
+- `reader-response-results.jsonl`、`api-response-results.jsonl`：对应的逐组原始结构化观测。
+
 本轮只追踪 [MemTensor 2.0.33 自托管服务入口](SOURCE.md)，未启动服务。延续 [Mem0 的地址案例](../mem0/report.md)：默认寄甲，今天起改乙，本单临时寄丙。若新请求刚刚返回，下一单能否立刻查到乙？
 
 ## 先分清两个“异步”

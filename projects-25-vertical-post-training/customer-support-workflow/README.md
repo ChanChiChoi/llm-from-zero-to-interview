@@ -94,17 +94,17 @@ ABCD 数据集适合作为复杂的启动样本，因为同一数据集包含多
 项目环境使用锁定依赖：
 
 ```bash
-uv sync --project projects-25-vertical-post-training/customer-support-workflow --frozen
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/build_decision_samples.py \
+uv sync --project projects-25-vertical-post-training --frozen
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/build_decision_samples.py \
   --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_next_step.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_next_step.py \
   --train /tmp/book25-decision-samples/train.jsonl.gz \
   --dev /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/next-step-text-baseline.json \
   --errors-output /tmp/book25-decision-samples/dev-predictions.jsonl
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_speaker_transitions.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_speaker_transitions.py \
   --train /tmp/book25-decision-samples/train.jsonl.gz \
   --dev /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
@@ -138,7 +138,7 @@ train/dev/test 完整 delexed 对话没有精确重复，完整对话文本跨 s
 完整配置、各类分数、上下文长度切片和匿名预测 ID 见 [`subflow-guideline-baseline.json`](reports/subflow-guideline-baseline.json)；含对话前缀的样本和预测保留在 `/tmp/book25-decision-samples/`。复现命令：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_policy_catalog.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_policy_catalog.py \
   --data data/abcd_v1.1.json.gz \
   --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
   --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
@@ -146,11 +146,11 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
   --mapping projects-25-vertical-post-training/customer-support-workflow/configs/intent-guideline-map.json \
   --report projects-25-vertical-post-training/customer-support-workflow/reports/policy-catalog-audit.json
 
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/build_decision_samples.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/build_decision_samples.py \
   --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples
 
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_subflow_guideline.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_subflow_guideline.py \
   --train /tmp/book25-decision-samples/train.jsonl.gz \
   --dev /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
@@ -197,7 +197,7 @@ dev 的 3,684 条 gold action 决策中，462 条目标不在当前 intent KB �
 复现命令：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_action_event.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_action_event.py \
   --train /tmp/book25-decision-samples/train.jsonl.gz \
   --dev /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
@@ -219,7 +219,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 复现 strict-prefix 参照：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_kb_action_sequence.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/baseline_kb_action_sequence.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
   --next-step-predictions /tmp/book25-decision-samples/dev-predictions.jsonl \
@@ -233,7 +233,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 复现无序流程的局部集合诊断：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_order_modes.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_order_modes.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
   --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
@@ -248,7 +248,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 复现集合例外与动作范围复核：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_set_exceptions.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_set_exceptions.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
   --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
@@ -262,7 +262,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 复现全部 55 个 intent 的动作菜单、顺序语言和 dev 事件范围审计：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_intent_action_contracts.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_intent_action_contracts.py \
   --dev-samples /tmp/book25-decision-samples/dev.jsonl.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
   --guidelines projects-25-vertical-post-training/external/abcd/guidelines.json \
@@ -279,7 +279,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 复现 dev 值映射、终止与重复事件诊断：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_values_and_states.py \
+uv run --project projects-25-vertical-post-training --frozen python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_action_values_and_states.py \
   --data data/abcd_v1.1.json.gz \
   --dataset-audit projects-25-vertical-post-training/customer-support-workflow/reports/dataset-audit.json \
   --ontology projects-25-vertical-post-training/external/abcd/ontology.json \
@@ -347,7 +347,7 @@ python projects-25-vertical-post-training/customer-support-workflow/scripts/prob
 在拥有固定版数据文件的机器上运行：
 
 ~~~bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen \
+uv run --project projects-25-vertical-post-training --frozen \
   python projects-25-vertical-post-training/customer-support-workflow/scripts/build_decision_samples.py \
   --data data/abcd_v1.1.json.gz \
   --output-dir /tmp/book25-decision-samples-20261218-v2
@@ -502,7 +502,7 @@ ABCD 这个公开基准提供固定 schema、数据切分和预设标注；企�
 复现命令：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen \
+uv run --project projects-25-vertical-post-training --frozen \
   python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_conversation_template_overlap.py \
   --train /tmp/book25-decision-samples/train.jsonl.gz \
   --dev /tmp/book25-decision-samples/dev.jsonl.gz \
@@ -514,7 +514,7 @@ uv run --project projects-25-vertical-post-training/customer-support-workflow --
 按来源 `scenario` 与子对象精确核对 train/dev，命令会校验 source hash；源文件路径按本地保存位置调整：
 
 ```bash
-uv run --project projects-25-vertical-post-training/customer-support-workflow --frozen \
+uv run --project projects-25-vertical-post-training --frozen \
   python projects-25-vertical-post-training/customer-support-workflow/scripts/audit_scenario_overlap.py \
   --data data/abcd_v1.1.json.gz \
   --manifest /tmp/book25-decision-samples/manifest.json \
