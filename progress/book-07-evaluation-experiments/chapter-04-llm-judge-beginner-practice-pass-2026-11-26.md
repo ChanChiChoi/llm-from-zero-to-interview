@@ -13,7 +13,7 @@
 - 为 A/B 位置交换添加逐轮映射示例，展示如何从 judge 输出还原新旧版本，以及交换稳定不等于判断正确。
 - 为安全危险漏报率添加 100 条危险回答、漏掉 12 条的例子；解释 precision、recall、Spearman/Kendall、MAE 和 bootstrap 的实际含义。
 - 用同一成本单位演示 judge 与人工复核的成本路由，并在全流程成本例子中纳入重试。
-- 补充 OpenAI 与 Anthropic 的厂商评估指南，注明 OpenAI 文档在核验日所示的产品退役时间；更新 `research/book07-llm-judge-evidence-2026-11-26.md` 记录来源范围与边界。
+- 补充 OpenAI 与 Anthropic 的厂商评估指南，注明 OpenAI 文档在核验日所示的产品退役时间；更新 `research/book-07-evaluation-experiments/book07-llm-judge-evidence-2026-11-26.md` 记录来源范围与边界。
 
 ## 静态检查
 

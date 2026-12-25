@@ -1,6 +1,6 @@
 # 第 85 章：# DeepSeek V4 Flash Vision Exp：模型身份与架构证据边界
 
-> 核验日期：2026-11-25。官方资料已将旧 `deepseek-v4-flash-vision-exp` alias 标为 retired，并说明当前由 DeepSeek-V4.1-Flash-1017 服务。本章按来源日期区分发布名称、请求 alias、当前 served model 和架构材料；当前 V4.1-Flash 的结构细节见[第 81 章](81-deepseek-v4.1-flash-causal-encoder-decoder.md)。来源与核验边界见[研究记录](../../research/deepseek-v4-flash-vision-exp-model-identity-evidence-2026-11-25.md)。
+> 核验日期：2026-11-25。官方资料已将旧 `deepseek-v4-flash-vision-exp` alias 标为 retired，并说明当前由 DeepSeek-V4.1-Flash-1017 服务。本章按来源日期区分发布名称、请求 alias、当前 served model 和架构材料；当前 V4.1-Flash 的结构细节见[第 81 章](81-deepseek-v4.1-flash-causal-encoder-decoder.md)。来源与核验边界见[研究记录](../../research/book-21-transformer-architecture-evolution/deepseek-v4-flash-vision-exp-model-identity-evidence-2026-11-25.md)。
 
 ## 85.1 实验发布名称能说明什么
 

@@ -12,7 +12,7 @@
 
 ## 研究与证据
 
-- 本轮来源版本、可支持结论和未验证边界：[研究记录](../../research/book24-tp-pp-distributed-kv-evidence-2026-12-09.md)。
+- 本轮来源版本、可支持结论和未验证边界：[研究记录](../../research/book-24-llm-inference-engine/book24-tp-pp-distributed-kv-evidence-2026-12-09.md)。
 - 复核 vLLM v0.34.0 的 TP/PP 与 Context Parallel 文档、NCCL collective 语义、Sarathi-Serve 论文、vLLM disaggregated prefilling 文档和 NVIDIA Dynamo disaggregated serving 文档。
 - 未部署多 GPU/多节点集群；未实测 TP/PP 性能、KV cache 容量、rank 间通信、迁移成本或 cache locality 收益。正文的选择过程是面向目标负载的验证步骤，不是通用参数承诺。
 

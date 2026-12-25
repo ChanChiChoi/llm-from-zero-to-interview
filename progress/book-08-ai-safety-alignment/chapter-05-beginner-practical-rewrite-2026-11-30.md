@@ -6,7 +6,7 @@
 
 本轮针对评测工程中的一个具体理解断点补了四项 harness 核验：攻击载荷是否实际送达、坏动作是否按参数和外部状态判定、防御拒绝是否与工具能力不足区分、完整轨迹是否留存。依据是一篇 2026 年间接注入评测 harness 审计预印本；正文明确其发现只适用于该论文审计对象。同步更新 OWASP LLM01:2026 来源，并用 OpenAI 官方 Agent 安全指南补充结构化提取和关键动作加固的实现建议，标注它不是独立效果评测。
 
-研究事实及其边界记录在 `research/agent-prompt-injection-harness-validation-2026-11-30.md`；配套入口已加到 `PAPERS.md`。不以旧 `progress/` 的完成状态代替本轮阅读和判断。
+研究事实及其边界记录在 `research/book-08-ai-safety-alignment/agent-prompt-injection-harness-validation-2026-11-30.md`；配套入口已加到 `PAPERS.md`。不以旧 `progress/` 的完成状态代替本轮阅读和判断。
 
 ## 静态验收与边界
 

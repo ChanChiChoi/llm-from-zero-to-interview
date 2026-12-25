@@ -15,7 +15,7 @@
 
 - **检索日期与窗口：** 2026-11-03；关注 2025—2026 行为规范、风险治理分类、Agent 运行时控制和组织级风险评估的更新。
 - **核验问题：** 引用的规范/标准版本是否仍为最新？条目是行为规范、风险分类、治理流程还是可执行接口？2025—2026 的新方向是否构成独立主线？各治理组织自己的政策能支持何种结论？
-- **资料类型与阅读范围：** OpenAI Model Spec 官方版与变更记录；NIST AI RMF 页面和关键基础设施 Profile 概念说明；OWASP ACS 页面与公开仓库；International AI Safety Report 2026；OpenAI Preparedness/Frontier Governance 文件；Anthropic Responsible Scaling Policy；Google DeepMind Frontier Safety Framework；METR 2026 年 2—3 月报告。版本、阅读位置和事实边界见 `research/safety-alignment-overview-2026-11-03.md`。
+- **资料类型与阅读范围：** OpenAI Model Spec 官方版与变更记录；NIST AI RMF 页面和关键基础设施 Profile 概念说明；OWASP ACS 页面与公开仓库；International AI Safety Report 2026；OpenAI Preparedness/Frontier Governance 文件；Anthropic Responsible Scaling Policy；Google DeepMind Frontier Safety Framework；METR 2026 年 2—3 月报告。版本、阅读位置和事实边界见 `research/跨册专题/训练与优化/safety-alignment-overview-2026-11-03.md`。
 
 ### 候选主题及去向
 

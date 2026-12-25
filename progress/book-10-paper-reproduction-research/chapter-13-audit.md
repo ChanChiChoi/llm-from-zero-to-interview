@@ -10,7 +10,7 @@
 
 本章原稿按二十余个编号小节平铺，存在短节过多、同一判断链被拆散及编号重复的问题。本次按学习主线重组为四个连续教学单元，不改变第十册十三章骨架：先建立研究讨论与贡献判断框架，再从主张走到实验和系统决策，随后把证据框架迁移到不同主题，最后形成从陌生论文到研究计划、复现和表达的工作路径。
 
-章级扫描日期为 2026-11-04。重点检查 AI research agent/自动化研究的评估对象、预算、人类比较、评估器和独立核验边界，并检查新模型主张如何进入研究讨论。阅读 RE-Bench、PaperBench、ScienceAgentBench、AIRS-Bench v3 和 The AI Scientist 的原始论文或正式版本信息；扫描是针对当前缺口的定向检索，不是对自动研究或模型评估文献的穷尽证明。AIRS-Bench 采用 arXiv v3；官方版本元数据日期为 2026-02-16，但 HTML 正文含有 2026-08-24 日期，与版本元数据不一致，因此版本判断按正式版本记录并将正文日期列为来源内冲突。来源事实、版本、分歧及未验证边界记录于 [`AI research agent 评估研究记录`](../../research/ai-research-agent-evaluation-2026-11-03.md)。
+章级扫描日期为 2026-11-04。重点检查 AI research agent/自动化研究的评估对象、预算、人类比较、评估器和独立核验边界，并检查新模型主张如何进入研究讨论。阅读 RE-Bench、PaperBench、ScienceAgentBench、AIRS-Bench v3 和 The AI Scientist 的原始论文或正式版本信息；扫描是针对当前缺口的定向检索，不是对自动研究或模型评估文献的穷尽证明。AIRS-Bench 采用 arXiv v3；官方版本元数据日期为 2026-02-16，但 HTML 正文含有 2026-08-24 日期，与版本元数据不一致，因此版本判断按正式版本记录并将正文日期列为来源内冲突。来源事实、版本、分歧及未验证边界记录于 [`AI research agent 评估研究记录`](../../research/book-10-paper-reproduction-research/ai-research-agent-evaluation-2026-11-03.md)。
 
 ## 章级候选主题及去向
 
@@ -30,7 +30,7 @@
 - §13.1 增加明确标为教学假设的数值案例：弱 baseline 从 0.50 到 0.51 是相对提升 2%；显存从 40 GB 减少 35% 后为 26 GB。计算用于说明提升率和资源收益不能混为一谈，不代表论文实测。
 - §13.3.4 新增 AI research agent 证据比较。RE-Bench 的短/长预算相对比例按 `4` 与 `1/2` 手算为 `1/8`，并说明这是不同预算窗口下相对分数比的变化，不代表 Agent 自身跨预算退化八倍。PaperBench、ScienceAgentBench、AIRS-Bench v3 和 The AI Scientist 分别限定到其任务与协议；明确人类基线、预算、judge、污染、独立 seed 和未参与任务构造者复核等核验问题。
 - 研究讨论 Python demo 标明“静态审阅，未运行（2026-11-04；Python 3.7+；仅标准库）”。手算均值为 0.700/0.722，配对差为 0.022，标准误约 0.0073，检索召回与引用支持均为 4/6，危险动作率为 1/6，成本比为 1.42；据此逐项得到权限修复和单位成功成本比较动作。`2 × SE` 被限定为本例复查启发式，不是小样本显著性检验或部署门槛。代码未执行。
-- 已更新 `简介.md` 第十三章摘要、`目录.md` 章节问题与交付物及 `PAPERS.md` 自动化研究论文入口；`research/ai-research-agent-evaluation-2026-11-03.md` 只补充研究事实与版本边界，没有写入章节进度。
+- 已更新 `简介.md` 第十三章摘要、`目录.md` 章节问题与交付物及 `PAPERS.md` 自动化研究论文入口；`research/book-10-paper-reproduction-research/ai-research-agent-evaluation-2026-11-03.md` 只补充研究事实与版本边界，没有写入章节进度。
 
 ## 教学单元篇幅与例子
 

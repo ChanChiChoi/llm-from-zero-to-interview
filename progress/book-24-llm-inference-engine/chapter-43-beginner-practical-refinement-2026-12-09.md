@@ -10,7 +10,7 @@
 - 修正易误导的实现说法：源 worker 的物理 KV block id 不能当成目标 worker 地址；KV 异步交接要按请求和传输 ID 对应，并协调资源 pin、释放、失败和取消。
 - 将容量规划从固定公式改为分别观察输入工作量、输出并发、KV 容量与传输积压。
 - 增加进程内原型、伪代码接口、失败矩阵、观测项、回滚条件、Prefix Cache/Chunked Prefill 关系和面试回答。
-- 新建研究记录：`research/book24-single-engine-pd-migration-evidence-2026-12-09.md`。
+- 新建研究记录：`research/book-24-llm-inference-engine/book24-single-engine-pd-migration-evidence-2026-12-09.md`。
 
 ## 研究与结论边界
 

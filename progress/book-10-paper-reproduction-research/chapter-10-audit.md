@@ -12,7 +12,7 @@
 
 定向扫描覆盖 2024—2026 年长上下文有效利用和 benchmark 任务边界、MoE 路由/容量/负载、RAG 检索与引用证据链、间接提示注入、Agent 记忆和工具执行、授权接口及 trace/harness 评估。阅读了相关原始论文、固定版本预印本、正式出版页与官方标准/会议资料中的机制、实验设置或限制；扫描不是对所有方法的穷尽检索。新事实和证据范围分别留在 research/，本文件记录章节候选处置、修改决定与验收状态。
 
-相应证据记录见[长上下文评估](../../research/long-context-evaluation-and-effective-capability-2026-11-03.md)、[RAG 检索与证据链](../../research/rag-retrieval-and-evidence-pipeline-2026.md)、[Agent 工具调用安全](../../research/agent-tool-calling-security-2026.md)、[Agent 记忆](../../research/long-context-harness-and-agent-memory-2026.md)、[Agent trace 评估](../../research/agent-trace-diagnosis-and-online-evaluation-2026.md)、[授权互操作标准](../../research/agent-authorization-interoperability-standards-2026-11-03.md)和[benchmark/harness 生命周期](../../research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md)。
+相应证据记录见[长上下文评估](../../research/跨册专题/评测与安全/long-context-evaluation-and-effective-capability-2026-11-03.md)、[RAG 检索与证据链](../../research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md)、[Agent 工具调用安全](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)、[Agent 记忆](../../research/跨册专题/智能体与工具/long-context-harness-and-agent-memory-2026.md)、[Agent trace 评估](../../research/跨册专题/智能体与工具/agent-trace-diagnosis-and-online-evaluation-2026.md)、[授权互操作标准](../../research/跨册专题/智能体与工具/agent-authorization-interoperability-standards-2026-11-03.md)和[benchmark/harness 生命周期](../../research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md)。
 
 ## 候选主题与处置
 
@@ -37,7 +37,7 @@
 9. §13 为标准库 Python demo 标注“静态审阅，未运行（2026-11-04；Python 3.7+，仅标准库）”。逐项手算整体/中间位置 recall、MoE CV、RAG recall/support、tool success 与 task success，并解释四条动作和最终 decision 是阈值触发的诊断提示，不是模型得分或实测输出。未运行程序或测试。
 10. §14 加入首个不可恢复失败的分层诊断和两个教学构造的失败账本；说明 trace 只缩小候选根因范围，不能单独证明因果。§§15—16 将复现与报告作为一个连续核心工作流，扩展固定输入/预算、样本 ID、版本/血缘、证据等级、偏差披露、负结果与决策边界。
 11. PAPERS.md 已包含 DeepSeek-V3、NoLiMa v3、LongBench Pro、RAG 家族、检索注入、Agentic CLEAR、Harness-Bench、AdaMem、Mem2ActBench 和 AuthZEN 来源入口，无需重复添加。简介与目录原摘要继续准确，无需同步；本章没有新增跨册主讲或改动章节入口。
-12. DeepSeek-V3 负载均衡证据补入现有 [transformer-architecture-research-2026.md](../../research/transformer-architecture-research-2026.md)；该研究笔记仅记录来源、版本、事实和适用边界，不记章节工作日志。
+12. DeepSeek-V3 负载均衡证据补入现有 [transformer-architecture-research-2026.md](../../research/跨册专题/模型架构/transformer-architecture-research-2026.md)；该研究笔记仅记录来源、版本、事实和适用边界，不记章节工作日志。
 
 ## 教学单元篇幅
 

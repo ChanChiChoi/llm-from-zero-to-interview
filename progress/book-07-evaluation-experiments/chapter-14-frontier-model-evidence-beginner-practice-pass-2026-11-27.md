@@ -11,7 +11,7 @@
 - 重写 14.6 的教学路径：先手算内部审计分，再写公式；分别用命题覆盖和条件记录示例引出公式；用同一代码修复 claim 总结三个信号各自怎样指导审查。
 - 将 NoPE 示例改为先解释缩写和范围，再说明因果遮罩可能提供的顺序线索，并保留“不能由局部配置外推整模型”的边界。
 - 将 Grok 4.7、Claude Opus 5.5 和 Claude Fable 5.1 三个案例改成可复用审计步骤，明确发布方结果、API 合同、第三方快照、任务版本、partial/strict 判分、安全设置和 fallback 的归属。
-- 更新 `research/book07-frontier-model-claim-evidence-2026-11-26.md`，加入 2026-11-27 对 xAI、Anthropic、OSWorld 与 DeepSWE 公开页面的证据事实和适用边界。
+- 更新 `research/book-07-evaluation-experiments/book07-frontier-model-claim-evidence-2026-11-26.md`，加入 2026-11-27 对 xAI、Anthropic、OSWorld 与 DeepSWE 公开页面的证据事实和适用边界。
 
 ## 静态验收与未完成项
 

@@ -54,9 +54,9 @@
 
 | 候选方向 | 现有承接与证据 | 评估及去向 |
 | --- | --- | --- |
-| 质量筛选与领域多样性的联合选择 | 第 3 章讲质量分数的目标依赖和分类器偏差；第 5 章承担跨域配比。QuaDMix 以多种质量信号和领域采样联合搜索，属于既有两章交界。来源细节见 [`pretraining-data-selection-and-diversity-2026.md`](../../research/pretraining-data-selection-and-diversity-2026.md)。 | 不新增章节。第三章 §3.8.4 将 QuaDMix 作为质量分数通向配比搜索的边界案例；第五章 §15 已区分它与 SampleMix 的优化对象，并限定英文 RefinedWeb、proxy/模型规模和 benchmark 目标适配边界。 |
+| 质量筛选与领域多样性的联合选择 | 第 3 章讲质量分数的目标依赖和分类器偏差；第 5 章承担跨域配比。QuaDMix 以多种质量信号和领域采样联合搜索，属于既有两章交界。来源细节见 [`pretraining-data-selection-and-diversity-2026.md`](../../research/跨册专题/训练与优化/pretraining-data-selection-and-diversity-2026.md)。 | 不新增章节。第三章 §3.8.4 将 QuaDMix 作为质量分数通向配比搜索的边界案例；第五章 §15 已区分它与 SampleMix 的优化对象，并限定英文 RefinedWeb、proxy/模型规模和 benchmark 目标适配边界。 |
 | 分类器“质量”分数的目标偏向 | 第 3 章已有质量分类器、表面特征偏差、正负样本审计和阈值校准，正文已讨论参考集改变筛选偏向。 | 现有主线覆盖，不增章。逐章复核时核对来源正式版本和不同参考集/下游任务的证据边界，不能写成普遍质量标签。 |
-| 数据集估值中的互补、冗余和预算 | 第 10 章已有消融、Influence、Shapley、近似估值、负价值、数据选择及互补/替代关系；正文已引用 ICML 2026 的 Convex Dataset Valuation。端到端使用由第 12 章收束。来源细节见 [`data-attribution-valuation-2026-11-03.md`](../../research/data-attribution-valuation-2026-11-03.md)。 | 覆盖明确，无需独立章节。章级审阅要区分目标依赖的价值信号、完整训练干预证据和经济价格；不能把梯度代理或论文估值当作普遍因果归因。 |
+| 数据集估值中的互补、冗余和预算 | 第 10 章已有消融、Influence、Shapley、近似估值、负价值、数据选择及互补/替代关系；正文已引用 ICML 2026 的 Convex Dataset Valuation。端到端使用由第 12 章收束。来源细节见 [`data-attribution-valuation-2026-11-03.md`](../../research/book-09-data-engineering/data-attribution-valuation-2026-11-03.md)。 | 覆盖明确，无需独立章节。章级审阅要区分目标依赖的价值信号、完整训练干预证据和经济价格；不能把梯度代理或论文估值当作普遍因果归因。 |
 | 数据购买与市场定价 | ICML 2026 论文的引言和摘要把估值连到预算约束和数据市场，但册级审视未完整研究市场机制。 | 当前契约是数据资产工程和目标任务估值，没有承诺市场设计或合同/法律分析；现有第 10 章足以容纳预算决策背景。不以摘要级候选单独增章；若正文扩展到定价机制，需另做章级扫描并补足原文证据。 |
 | 合成数据递归反馈和退化 | 第 7 章已有合成数据质量、自然数据锚点、同质化和退化风险；现有来源笔记比较递归替换与真实/合成数据累积。 | 不增章。后续精修强调风险取决于生成、混合和验证条件，不泛化为所有合成数据必然坍缩；需要使用论文时核对当前版本及作者更正。 |
 | 多模态质量筛选和时空对齐 | 第 9 章已有图文过滤、语音转写/时间对齐、视频切片、质量评估和来源边界；第 6 册负责模型机制。 | 主题可由第 9 章覆盖；检索到的专门方法尚不足以证明需要独立主线。章级扫描再判断是否值得补一项代表性方法，不扩成多模态模型章节。 |
@@ -85,7 +85,7 @@
 - 第 1—12 章已于 2026-11-03 完成静态逐章精修；篇幅、例子、代码、公式、链接及未关闭门禁分别见 [`chapter-01-audit.md`](chapter-01-audit.md)、[`chapter-02-audit.md`](chapter-02-audit.md)、[`chapter-03-audit.md`](chapter-03-audit.md)、[`chapter-04-audit.md`](chapter-04-audit.md)、[`chapter-05-audit.md`](chapter-05-audit.md)、[`chapter-06-audit.md`](chapter-06-audit.md)、[`chapter-07-audit.md`](chapter-07-audit.md)、[`chapter-08-audit.md`](chapter-08-audit.md)、[`chapter-09-audit.md`](chapter-09-audit.md)、[`chapter-10-audit.md`](chapter-10-audit.md)、[`chapter-11-audit.md`](chapter-11-audit.md) 和 [`chapter-12-audit.md`](chapter-12-audit.md)。整册连续复读和最终门禁仍未完成。
 - 第 3、5 章的接口已在逐章精修中连清：质量分数是目标相关代理；第五章将其与能力目标、风险、池大小、重复暴露和预算共同处理，并把论文最优比例限定在各自实验条件内。整册连续复读时仍需检查该边界是否贯穿到专项数据、估值和综合案例。
 - 第 7 章已分别处理教师授权、自然数据锚点、样本验证和递归数据反馈风险；多语言 teacher 评估及计入生成成本的重写比例研究均按论文版本、实验和外推范围限定。第 10 章已区分归因线索、目标效用、直接干预证据与经济价格；第 11 章现把这些估值决定连接到快照、授权、lineage、删除请求和训练运行记录。
-- 第 11 章定向扫描发现 Croissant 1.1 可在机器可读 metadata 中表达 dataset/file/record/field provenance 和使用条件；其规范表示不等于内容核验或权限执行。该方向已作为 §5 的补充实例，不改变本册章节边界。来源及阅读范围见 [`dataset-versioning-governance-evidence-2026-11-03.md`](../../research/dataset-versioning-governance-evidence-2026-11-03.md)。
-- 第 12 章综合示例现把过滤夹具与发布候选门禁分开，明确来源命中只定位样本候选，不表示删除回放闭合；DCLM 混合例子限定到 1B-1x 基底语料和 Core 指标，DebugLM 来源标签限定为论文内评估协议。来源证据见 [`data-engineering-regression-and-provenance-2026-11-03.md`](../../research/data-engineering-regression-and-provenance-2026-11-03.md)。Python 代码未运行，GitHub 渲染和历史外链巡检仍待门禁。
+- 第 11 章定向扫描发现 Croissant 1.1 可在机器可读 metadata 中表达 dataset/file/record/field provenance 和使用条件；其规范表示不等于内容核验或权限执行。该方向已作为 §5 的补充实例，不改变本册章节边界。来源及阅读范围见 [`dataset-versioning-governance-evidence-2026-11-03.md`](../../research/book-09-data-engineering/dataset-versioning-governance-evidence-2026-11-03.md)。
+- 第 12 章综合示例现把过滤夹具与发布候选门禁分开，明确来源命中只定位样本候选，不表示删除回放闭合；DCLM 混合例子限定到 1B-1x 基底语料和 Core 指标，DebugLM 来源标签限定为论文内评估协议。来源证据见 [`data-engineering-regression-and-provenance-2026-11-03.md`](../../research/跨册专题/数据与实验/data-engineering-regression-and-provenance-2026-11-03.md)。Python 代码未运行，GitHub 渲染和历史外链巡检仍待门禁。
 - 章节代码只进行静态审阅；动态运行、测试、模型、benchmark、PDF 更新均按当前工作范围不执行。Mermaid/公式目标平台渲染及整册最终连续复读留待相应门禁。
 - **下一步：** 第九册十二章均完成静态逐章精修，书册架构和章节顺序未变；整册复读、动态代码验证、GitHub 公式/Mermaid 渲染及历史外链全量复核仍待最终门禁。按全套书顺序转入第十册《论文复现与研究方法》架构审视；加载该阶段对应的完整规范模块，若出现章节级研究和正文精修，再按阶段工作流补读模块 02—05。全套书修书 goal 继续保持 active。

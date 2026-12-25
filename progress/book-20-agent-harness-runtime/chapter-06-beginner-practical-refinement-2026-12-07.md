@@ -13,7 +13,7 @@
 - 解释 Shell 常见组合写法、`argv`、工作目录标识和环境变量等首次出现概念，并保留参数化调用与 Shell 的安全边界。
 - 将容器 namespace/cgroup、CPU 预算、取消后 `unknown` 状态、SSRF/DNS rebinding 和凭据 broker 补成初次阅读可跟上的说法。
 - 更新 Claude Code 权限、沙箱和 TLS 代理描述的核对日期与现行边界；更新 OWASP 资源消耗分类，补充 2026 Agentic Applications 的 ASI02 分类说明；将 npm 生命周期事实更新到 CLI v12。
-- 建立本章外部事实、来源和适用边界记录：[终端执行当前资料与适用边界](../../research/book20-ch06-command-execution-current-evidence-2026-12-07.md)。
+- 建立本章外部事实、来源和适用边界记录：[终端执行当前资料与适用边界](../../research/book-20-agent-harness-runtime/book20-ch06-command-execution-current-evidence-2026-12-07.md)。
 
 ## 验收状态
 

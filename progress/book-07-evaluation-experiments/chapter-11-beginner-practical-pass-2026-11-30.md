@@ -16,7 +16,7 @@
 ## 研究依据
 
 - 本轮重新核对 OpenAI 官方 Evaluation Best Practices、API 退役清单和 Trace Grading 文档；同时核对 Harness-Bench v2、Trial by Trace v1 的固定预印本，以及近期 *When Agents Fail: Model or Harness—Who’s to Blame?* 预印本。
-- 新版本状态、论文主张和证据边界见 [`research/book07-error-analysis-trace-and-eval-docs-2026-11-30.md`](../../research/book07-error-analysis-trace-and-eval-docs-2026-11-30.md)。新增的多指标 harness 论文没有塞进正文：当前主线已有两个 trace/harness 研究锚点，再添加指标框架会增加术语负担，但不改善新手完成本章诊断闭环的能力。
+- 新版本状态、论文主张和证据边界见 [`research/book-07-evaluation-experiments/book07-error-analysis-trace-and-eval-docs-2026-11-30.md`](../../research/book-07-evaluation-experiments/book07-error-analysis-trace-and-eval-docs-2026-11-30.md)。新增的多指标 harness 论文没有塞进正文：当前主线已有两个 trace/harness 研究锚点，再添加指标框架会增加术语负担，但不改善新手完成本章诊断闭环的能力。
 
 ## 静态验收与遗留项
 

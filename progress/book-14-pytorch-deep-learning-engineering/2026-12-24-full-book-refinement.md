@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第十四册《PyTorch 与深度学习工程》：先联网核查最新资料，复核总纲/目录与章节小节设计，再检查各章中心思想与正文，最后补面试题。此前 2026-12-02 的逐章审计与 anchor refinement 记录保留在 progress/book-14-pytorch-deep-learning-engineering/；本轮在此基础上补全设计目录、修正章节层级、扩写薄节并新增每章面试题。
 
-1. **联网核查**：2026-12-24 检索 PyTorch 官方资料，来源与边界见 research/book-14-pytorch-deep-learning-engineering-2026-12-24.md。
+1. **联网核查**：2026-12-24 检索 PyTorch 官方资料，来源与边界见 research/book-14-pytorch-deep-learning-engineering/book-14-pytorch-deep-learning-engineering-2026-12-24.md。
    - PyTorch 2.15 Release Blog：重写 NCCL2 成默认并带 hang flight recorder/回滚路径、一侧 NIXL 传输 API（标注不稳定/CUDA stream 可捕获）、FSDP2 精度敏感参数 fp32 覆盖/CUDA graph 梯度累积/按参数梯度 dtype 与通信重叠等；写入第 7 章 7.22，限定版本/硬件/API 稳定性。
    - PyTorch 2.14/2.12 torch.compile 编程模型文档（Dynamo 追踪、graph break、guard、重编译、动态形状、fullgraph/error_on_graph_break）与 2026-06-24 ShapesSpec devlog（统一动态形状规格、unbacked、仍在演进）写入第 8 章 8.22；AMP 文档 GradScaler/累积顺序作为第 2/6 章已有依据保留。
    - 正文已有 PyTorch 2.15 API 引用、代码静态/已验证状态与教学示例边界保留；未新增未经本地/目标环境运行的新特性结论。

@@ -16,7 +16,7 @@
 - 在策略选择处补充 PRM 引导搜索的执行顺序，并把 H4 团队的 MATH-500 实验仅作为作者实践案例，限定模型、PRM、预算和随机种子范围。
 - 原有 Python 教学数据与代码保持不变；本轮没有运行代码或测试。
 
-研究证据见[本章研究记录](../../research/book16-ch07-test-time-compute-evidence-2026-12-03.md)。
+研究证据见[本章研究记录](../../research/book-16-reasoning-models/book16-ch07-test-time-compute-evidence-2026-12-03.md)。
 
 ## 静态验收与限制
 

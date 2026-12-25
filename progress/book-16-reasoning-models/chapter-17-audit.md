@@ -11,7 +11,7 @@
   - R1-Zero、冷启动、多阶段 RL、拒绝采样、混合 SFT、R1 蒸馏数据与报告评测：纳入 §17.3，逐项绑定 DeepSeek-R1 v2 和官方仓库；未公开配比、权重和训练实现保留为未知。
   - 结果监督与过程监督：纳入 §17.4。Lightman 的 MATH/PRM800K 结果与 R1 附录对大规模 PRM 的限制分别按模型、数据和训练条件解释，不合并成普遍优劣判断。
   - GRPO 组内优势、裁剪目标与全零奖励组：纳入 §17.7—17.9；GRPO 的归一化、长度处理、mask 和 KL 归约差异不写成跨实现统一定义。
-  - 随机奖励研究与错误标注/验证噪声研究：在 §17.10 作有边界的并列说明。Shao 等人的 ICML 2026 结果绑定 Qwen2.5-Math-7B、GRPO 和 MATH-500；Zhu 与 Kang 的 arXiv v2 结果绑定重新核验流程及其数学/Text2SQL 设置。正文明确两者讨论的信号不同，不推出随机奖励有益或错误标注可以容忍。两篇证据原记录见[RLHF 与策略优化研究记录](../../research/rlhf-preference-and-policy-optimization-2026.md)。
+  - 随机奖励研究与错误标注/验证噪声研究：在 §17.10 作有边界的并列说明。Shao 等人的 ICML 2026 结果绑定 Qwen2.5-Math-7B、GRPO 和 MATH-500；Zhu 与 Kang 的 arXiv v2 结果绑定重新核验流程及其数学/Text2SQL 设置。正文明确两者讨论的信号不同，不推出随机奖励有益或错误标注可以容忍。两篇证据原记录见[RLHF 与策略优化研究记录](../../research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md)。
   - DAPO、Dr.GRPO、GSPO、DCPO 等算法变体及不同 reduction/采样配置：不并入 DeepSeek-R1 的训练阶段表，交第五册训练专题；本章保留实现差异提醒，并链接第五册 RLVR 与在线策略蒸馏。
   - 过程奖励模型与 MCTS：纳入 R1 作者在特定大规模 RL 设置下的限制和保留用途，链接第五、六、十六章，不外推为通用无效结论。
   - 数据集污染、代码执行隔离和 verifier 覆盖：保留本章与 R1 案例直接相关的最小评估契约；一般统计、领域 RL 系统与 Agent Runtime 仍由对应书册承担。
@@ -40,7 +40,7 @@ zero_success_cost None
 - 本次连续复读只调整公式解释；§17.17 代码、依赖、运行环境、输入输出合同和预期输出均未变化，沿用上述验证记录，没有重新运行。
 
 - 代码边界检查 22 项，覆盖空输入、重复 ID、非字符串 verdict、布尔/负数/浮点/NaN token 数、空或混用验证器版本（包括总体指标跨版本）、全 unknown 组、缺失问题组、全 unknown 指标、NaN/负数/布尔/超大整数成本、布尔或负成功数、零成功成本、NaN/零 epsilon。无效数据按契约拒绝；无已知样本的成功率与零成功成本返回 None。
-- DeepSeek-R1 论文固定 v2（2026-01-04），支持的事实包括阶段顺序、作者报告结果与评测口径、约 80 万蒸馏样本、蒸馏模型只做 SFT，以及附录中的 PRM/MCTS 讨论；官方仓库只支持公开模型清单。DeepSeekMath v3 支持其论文描述的 GRPO 版本；Lightman v1 与 PRM800K 支持特定 MATH 实验。具体范围与证据状态见[推理时计算与评估研究记录](../../research/test-time-compute-and-evaluation-2026.md)和[RLHF 与策略优化研究记录](../../research/rlhf-preference-and-policy-optimization-2026.md)。
+- DeepSeek-R1 论文固定 v2（2026-01-04），支持的事实包括阶段顺序、作者报告结果与评测口径、约 80 万蒸馏样本、蒸馏模型只做 SFT，以及附录中的 PRM/MCTS 讨论；官方仓库只支持公开模型清单。DeepSeekMath v3 支持其论文描述的 GRPO 版本；Lightman v1 与 PRM800K 支持特定 MATH 实验。具体范围与证据状态见[推理时计算与评估研究记录](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)和[RLHF 与策略优化研究记录](../../research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md)。
 - 章节有 19 个 Markdown 行内链接，其中 8 个本地章节链接目标全部存在；参考资料列出 8 个外部来源链接。围栏共 40 个标记并配对；`\operatorname` 为 0；连续复读后 `git diff --check` 通过。
 - 简介和目录的第十七章摘要仍准确概括 R1 模型案例、结果验证、后训练和蒸馏，无需调整。
 - 检查 INTERVIEW_BANK、EXERCISES、GLOSSARY_EN_ZH、PAPERS 与 KNOWLEDGE_GRAPH：已有 RLVR/verifier、DeepSeek-R1、GRPO/Dr.GRPO/DAPO、PRM、奖励投机、蒸馏和训练信号审计题目与来源入口；本章新增事实不需重复粘贴到配套文件。

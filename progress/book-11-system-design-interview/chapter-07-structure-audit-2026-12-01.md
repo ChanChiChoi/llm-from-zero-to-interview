@@ -7,8 +7,8 @@
 ## 阅读与依据
 
 - 按本轮上下文恢复规则，已从头到尾重新读取《写作规范/总纲.md》，并完整读取 00、01、02a、03、05 和《联网数据来源》。按 02a 修正模式完整读取第七章正文；正文共 1,229 行，章节 7.0—7.23 全部覆盖。
-- 读取第七章 2026-11-05 历史审计和关联研究记录 `research/multimodal-document-evaluation-and-injection-2026.md`。旧审计记录了上一轮静态正文修改与遗留门禁，不作为本轮有效大纲或架构决定。
-- 第七章当前主题研究见 [`research/book11-chapter07-multimodal-assistant-system-structure-evidence-2026-12-01.md`](../../research/book11-chapter07-multimodal-assistant-system-structure-evidence-2026-12-01.md)。新增研究包括 2026 年多模态 RAG benchmark、开放域多页文档理解，以及 Azure、AWS、NVIDIA 对具体媒体抽取/检索路径的产品文档与工程文章；厂商声明和 benchmark 均按各自条件记录。
+- 读取第七章 2026-11-05 历史审计和关联研究记录 `research/跨册专题/评测与安全/multimodal-document-evaluation-and-injection-2026.md`。旧审计记录了上一轮静态正文修改与遗留门禁，不作为本轮有效大纲或架构决定。
+- 第七章当前主题研究见 [`research/book-11-system-design-interview/book11-chapter07-multimodal-assistant-system-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter07-multimodal-assistant-system-structure-evidence-2026-12-01.md)。新增研究包括 2026 年多模态 RAG benchmark、开放域多页文档理解，以及 Azure、AWS、NVIDIA 对具体媒体抽取/检索路径的产品文档与工程文章；厂商声明和 benchmark 均按各自条件记录。
 
 ## 现稿覆盖与结构观察
 

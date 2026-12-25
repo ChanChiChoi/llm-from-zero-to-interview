@@ -14,7 +14,7 @@
 - 在 10.3 用排序后的 100 个耗时样本解释 P95，并将 SLI/SLO 改成“实际测量什么 / 目标时间窗内达到什么范围”的平铺讲法，和任务结果检查分开。
 - 更新 OpenAI Evals 状态：API、dashboard 和相关功能已于 2026-11-30 关闭；按官方迁移指引先重建小样本并核对评分，再逐步恢复完整评估集，强调团队应自行持有任务定义和验收证据。
 - 在灰度案例结尾增加面试回答，围绕权限硬门、旧版路由、修复与复测证据说明放量决策。
-- 保持章节结构、主案例及其教学数字不变；研究事实与来源另记于 [`book18-ch10-online-operations-evidence-2026-12-04.md`](../../../research/book18-ch10-online-operations-evidence-2026-12-04.md)。
+- 保持章节结构、主案例及其教学数字不变；研究事实与来源另记于 [`book18-ch10-online-operations-evidence-2026-12-04.md`](../../research/book-18-product-business-commercialization/book18-ch10-online-operations-evidence-2026-12-04.md)。
 
 ## 静态验收与未完成项
 

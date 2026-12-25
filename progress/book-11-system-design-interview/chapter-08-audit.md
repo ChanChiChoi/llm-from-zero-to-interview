@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 双向媒体如何保留采集、处理和播放时钟；VAD 与端点如何平衡误截断和等待；partial/final 如何约束预取及副作用；流式 ASR/TTS 怎样处理延迟、稳定前缀、取消和播放偏移；打断、断线、未知写结果如何收敛；语音任务应如何同时评估识别、时序、交付、安全和成本。
-- **资料范围与日期：** 2026-11-05。核阅 Emformer v4、FastSpeech 2 v8、VITS PMLR 论文、Moshi v1、InteractionBench v1；复核 W3C WebRTC Recommendation、RFC 6455、OWASP LLM01:2025 与 NIST AI RMF 官方页面。来源事实和版本边界见本章附近引用及[语音识别与生成来源记录](../../research/speech-recognition-generation-and-realtime-2026.md)、[实时语音评测来源记录](../../research/realtime-voice-evaluation-2026.md)。扫描聚焦实时系统设计与评估，不代表穷尽语音识别、合成或生产服务研究。
+- **资料范围与日期：** 2026-11-05。核阅 Emformer v4、FastSpeech 2 v8、VITS PMLR 论文、Moshi v1、InteractionBench v1；复核 W3C WebRTC Recommendation、RFC 6455、OWASP LLM01:2025 与 NIST AI RMF 官方页面。来源事实和版本边界见本章附近引用及[语音识别与生成来源记录](../../research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md)、[实时语音评测来源记录](../../research/book-11-system-design-interview/realtime-voice-evaluation-2026.md)。扫描聚焦实时系统设计与评估，不代表穷尽语音识别、合成或生产服务研究。
 
 | 候选主题 | 处理位置 | 去向与理由 |
 | --- | --- | --- |

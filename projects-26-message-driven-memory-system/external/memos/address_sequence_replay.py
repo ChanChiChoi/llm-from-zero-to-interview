@@ -1,0 +1,65 @@
+"""Replay three writes per database; report storage, not semantic retrieval."""
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from api_response_replay import FastAPI, TestClient, PostgresGraphDB, handlers, memos, open_store, reader_for, tree_for
+
+
+def snapshot(store):
+    return sorted((row['id'], row['memory'], row['metadata']['status']) for row in
+                  store.get_all_memory_items('UserMemory', user_name='buyer'))
+
+
+def main(capture):
+    assert __debug__ and os.geteuid() != 0 and memos.__version__ == '2.0.33'
+    rows = [json.loads(line) for line in Path(capture).read_text().splitlines()]
+    assert [row['text'] for row in rows] == ['默认寄到甲地', '从今天起默认寄到乙地', '这单临时寄到丙地']
+    components = {name: Mock() for name in ('llm', 'naive_mem_cube', 'mem_reader', 'mem_scheduler',
+        'searcher', 'embedder', 'reranker', 'graph_db', 'memory_manager', 'feedback_server',
+        'redis_client', 'deepsearch_agent')}
+    generator = Mock()
+    components['mem_reader'] = reader_for(generator)
+    with patch.object(handlers, 'init_server', return_value=components):
+        from memos.api.routers.server_router import router
+    app = FastAPI()
+    app.include_router(router)
+    for case in ('captured', 'positive'):
+        with tempfile.TemporaryDirectory() as directory, TestClient(app) as client:
+            with open_store(PostgresGraphDB, directory) as store:
+                assert not snapshot(store)
+                receipts = []
+                for row in rows:
+                    text = row['text']
+                    candidate = dict(key='地址', value=text, memory_type='UserMemory', tags=['地址'])
+                    generator.generate.return_value = (row['raw'] if case == 'captured' else
+                        json.dumps({'memory list': [candidate]}, ensure_ascii=False))
+                    generator.generate.reset_mock()
+                    components['naive_mem_cube'].text_mem = tree_for(store)
+                    prior_ids = {entry[0] for entry in snapshot(store)}
+                    response = client.post('/product/add', json={'user_id': 'buyer', 'async_mode': 'sync',
+                        'messages': [{'role': 'user', 'content': text}]})
+                    body = response.json()
+                    print(json.dumps(dict(case=case, text=text, http=response.status_code, body=body,
+                        calls=generator.generate.call_count, snapshot=snapshot(store)), ensure_ascii=False), flush=True)
+                    generator.generate.assert_called_once()
+                    assert response.status_code == body['code'] == 200
+                    ids = [item['memory_id'] for item in body['data'] or []]
+                    current = {key: (memory, status) for key, memory, status in snapshot(store)}
+                    assert len(ids) == int(case == 'positive'), (case, text, ids)
+                    assert set(current) - prior_ids == set(ids), (text, ids, current)
+                    for key in ids:
+                        assert current[key] == (text, 'activated'), (key, current[key])
+                    receipts.extend(ids)
+                before = snapshot(store)
+            with open_store(PostgresGraphDB, directory) as store:
+                after = snapshot(store)
+                print(json.dumps(dict(case=case, reopened=after, receipts=receipts), ensure_ascii=False), flush=True)
+                assert after == before
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])

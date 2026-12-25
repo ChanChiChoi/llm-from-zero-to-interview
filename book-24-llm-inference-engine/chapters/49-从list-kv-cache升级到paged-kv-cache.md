@@ -489,7 +489,7 @@ BlockManager 负责检查、分配、映射和释放；Scheduler 决定请求何
 
 ## 49.37 研究证据记录
 
-本章使用的论文和 vLLM 文档、版本边界及未验证项见[paged KV cache 研究记录](../../research/book24-paged-kv-cache-evidence-2026-12-09.md)。正文中的 block 和地址例子用于解释机制，没有运行真实 kernel 或 benchmark。
+本章使用的论文和 vLLM 文档、版本边界及未验证项见[paged KV cache 研究记录](../../research/book-24-llm-inference-engine/book24-paged-kv-cache-evidence-2026-12-09.md)。正文中的 block 和地址例子用于解释机制，没有运行真实 kernel 或 benchmark。
 
 ## 本章面试题
 

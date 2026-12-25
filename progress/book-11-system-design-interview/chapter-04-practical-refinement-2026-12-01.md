@@ -19,7 +19,7 @@
 
 ## 研究记录
 
-本轮核对补充写入 `research/book11-chapter04-inference-platform-structure-evidence-2026-12-01.md`。检索了当前 vLLM APC、调度和量化文档，Kubernetes Device Plugin/HPA 文档，WHATWG SSE 标准，以及 Red Hat 工程文章和 Orca、PagedAttention、FlashAttention、Sarathi-Serve、DistServe、Mooncake、Speculative Decoding、SLOWeave、Kairos 原始论文/预印本。没有本地服务运行、性能测量或论文复现。
+本轮核对补充写入 `research/book-11-system-design-interview/book11-chapter04-inference-platform-structure-evidence-2026-12-01.md`。检索了当前 vLLM APC、调度和量化文档，Kubernetes Device Plugin/HPA 文档，WHATWG SSE 标准，以及 Red Hat 工程文章和 Orca、PagedAttention、FlashAttention、Sarathi-Serve、DistServe、Mooncake、Speculative Decoding、SLOWeave、Kairos 原始论文/预印本。没有本地服务运行、性能测量或论文复现。
 
 ## 静态检查
 

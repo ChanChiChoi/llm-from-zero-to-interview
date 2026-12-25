@@ -5,7 +5,7 @@
 - 状态：正文与章节大纲已重写；本轮静态核对通过。
 - 正文：`book-23-ai-infra/chapters/14-多租户隔离-资源隔离-权限隔离和数据隔离.md`
 - 章节大纲：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/14-多租户隔离-资源隔离-权限隔离和数据隔离.md`
-- 研究记录：`research/book23-multi-tenant-isolation-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-multi-tenant-isolation-2026-12-02.md`
 
 ## 本轮处理
 
@@ -22,4 +22,3 @@
 - 静态 Markdown 检查和 `git diff --check` 通过；正文链接均为可访问的官方来源链接。
 - 章节标题与目录既有标题一致，无需修改目录。
 - 下一步按顺序处理第 15 章，继续只处理第 23 册。
-

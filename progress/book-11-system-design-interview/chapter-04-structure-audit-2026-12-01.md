@@ -9,7 +9,7 @@
 - 上下文恢复后重新阅读规范总纲及本任务所需的 00、01、02a、03、05 与《联网数据来源》；复核第十一册现行总纲、简介、目录，以及第二、三章的本轮结构交接。
 - 完整阅读 `book-11-system-design-interview/chapters/04-设计推理平台.md`，共 1,496 行，按连续区间从第 1 行读至第 1,496 行。内容覆盖平台边界与服务契约、SLO 与容量工作量、GPU 显存/KV 账本、控制/数据平面、模型登记转换和发布、请求状态、prefill/decode、continuous batching 与 token/KV 预算、并行/拓扑与 P/D 解耦、量化、投机解码、实例路由、流式协议、自动扩缩容、缓存、trace/质量/成本、故障与优雅升级、多租户/安全、综合容量案例及取舍练习。
 - 当前书册设计目录还没有正式全册 `目录.md` 或第四章 02a 大纲；旧 4.0–4.25 正文标题和 2026-11-05 章节审计作为现状/历史输入，不视为本轮已确认的大纲。
-- 本轮章级知识关系、教学组织和文档边界的来源证据记于 [`research/book11-chapter04-inference-platform-structure-evidence-2026-12-01.md`](../../research/book11-chapter04-inference-platform-structure-evidence-2026-12-01.md)。
+- 本轮章级知识关系、教学组织和文档边界的来源证据记于 [`research/book-11-system-design-interview/book11-chapter04-inference-platform-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter04-inference-platform-structure-evidence-2026-12-01.md)。
 
 ## 现有覆盖地图
 

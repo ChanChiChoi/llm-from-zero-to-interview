@@ -6,7 +6,7 @@
 - 保留大纲中的 62.0–62.12 全部 13 个锚点；用候选树、逐步核验轨迹、状态提交表和部署检查清单串起 EAGLE、EAGLE-2 与 EAGLE-3。
 - 讲解按请求实际经过的路径展开：draft 提候选、target 验证、只提交确认前缀，并说明拒绝分支、grammar/tool 状态和回滚边界。
 - 修正 EAGLE 原论文链接。旧链接 arXiv:2306.08007 指向无关论文；原论文入口为 ICML 2024 页面及 arXiv:2401.15077。对应大纲和既有研究证据条目也已同步修正。
-- 新增研究依据：`research/book24-eagle-eagle3-evidence-2026-12-09.md`，记录论文、当前 vLLM 文档及工程调参证据与适用边界。
+- 新增研究依据：`research/book-24-llm-inference-engine/book24-eagle-eagle3-evidence-2026-12-09.md`，记录论文、当前 vLLM 文档及工程调参证据与适用边界。
 
 ## 静态核对
 

@@ -405,7 +405,7 @@ Replica parallel 让多个能独立处理请求的副本分担不同请求；ten
 
 ## 55.26 研究证据记录
 
-- 本章来源版本、适用范围和未验证事项见[研究记录](../../research/book24-multiworker-router-evidence-2026-12-09.md)。
+- 本章来源版本、适用范围和未验证事项见[研究记录](../../research/book-24-llm-inference-engine/book24-multiworker-router-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

@@ -24,7 +24,7 @@
 | 编译与 Module/distributed wrapper 的关系 | 保留在 §3.26：按 PyTorch 2.15 troubleshooting 文档建议选问题较少的高层函数或内部 module；性能、正确性和 DDP/FSDP 组合均未在本章本地运行，不外推成保证。 |
 | `eval()` 和 BatchNorm 统计 | 纳入 §3.13：补充 `track_running_stats=False` 时评估仍使用当前 batch 统计；`eval()` 仅改变响应 `training` 标志的模块行为，不关闭 Autograd。 |
 
-取舍与正文改动只记在本审计；来源事实与版本边界见[PyTorch 训练组件 API 边界研究记录](../../research/pytorch-training-api-boundaries-2026.md)。
+取舍与正文改动只记在本审计；来源事实与版本边界见[PyTorch 训练组件 API 边界研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)。
 
 ## length_status
 

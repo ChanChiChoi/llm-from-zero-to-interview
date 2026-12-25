@@ -19,7 +19,7 @@
 
 ## 研究与证据
 
-新知识和来源阅读位置记于[Attention–SSM 混合架构研究记录](../../research/hybrid-attention-ssm-architectures-2026-11-23.md)。依据包括 Jamba ICLR 2025 正式论文、Waleffe 等人的 arXiv v1、Hymba ICLR 2025 正式论文、Bae 等人的 arXiv v3、Lee 等人的 arXiv v1，以及 Mamba-2 作者团队系统博客。
+新知识和来源阅读位置记于[Attention–SSM 混合架构研究记录](../../research/book-21-transformer-architecture-evolution/hybrid-attention-ssm-architectures-2026-11-23.md)。依据包括 Jamba ICLR 2025 正式论文、Waleffe 等人的 arXiv v1、Hymba ICLR 2025 正式论文、Bae 等人的 arXiv v3、Lee 等人的 arXiv v1，以及 Mamba-2 作者团队系统博客。
 
 正文限定 Jamba 的 1:3/1:7 结果于 1.3B、250B-token 无 MoE 消融；限定 Mamba-2-Hybrid 的 +2.65 分于约 8B、3.5T-token 和 12 项任务；将最高约 8 倍长上下文生成加速标为 batch 32 设置下的作者预测；保留 16K/32K 长上下文任务的相对表现变化。Hymba 的整体结果不归因于 hybrid-head 单项；Bae 的比例/位置经验限于其约 350M/1B、60B-token 实验；Lee 的观察标为特定设置下的预印本结果。未运行本地模型或 benchmark。
 

@@ -10,7 +10,7 @@
 - 调整讲解顺序，先说用户问题和成功证据，再介绍 Runtime、权限、工作区、状态对象等术语。
 - 将 Session、Task、Run、Workspace、Artifact 等概念放入任务流程中解释；保留幂等、未知副作用、独立验收等实战边界。
 - 容量估算先说明单位和具体场景，再展示平均工作槽位的换算；不把示例数值写成推荐配置。
-- 对当前平台文档和框架行为重新检索，记录在 research/book20-ch15-agent-harness-system-design-evidence-2026-12-07.md。
+- 对当前平台文档和框架行为重新检索，记录在 research/book-20-agent-harness-runtime/book20-ch15-agent-harness-system-design-evidence-2026-12-07.md。
 
 ## 静态检查
 

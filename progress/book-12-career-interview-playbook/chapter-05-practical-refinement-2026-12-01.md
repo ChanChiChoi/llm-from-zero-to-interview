@@ -11,7 +11,7 @@
 - Attention、缩放因子、GQA/MQA、RoPE、Pre-Norm/Post-Norm、LayerNorm/RMSNorm、SwiGLU：把单 query 执行轨迹、KV cache 估算、旋转例子、归一化结果和门控例子放在通用表达前。
 - Token 密度和训练 FLOPs：先用固定文本长度或固定预算做算例，再给通用估算，并明确 tokenizer、长序列、硬件利用率等比较边界。
 - 增加“验证集 PPL 从 12 降到 10”的手算追问树，连接指标契约、归因对照、下游评估、安全检查和上线成本；练习新增口头追问树任务。
-- 依据 PyTorch 官方文档及论文复核 API 约定、RoPE、6ND 粗估、Chinchilla 和 2026 年 tokenizer 研究；来源与证据边界见 `research/book12-chapter05-ml-llm-fundamentals-evidence-2026-12-01.md`。
+- 依据 PyTorch 官方文档及论文复核 API 约定、RoPE、6ND 粗估、Chinchilla 和 2026 年 tokenizer 研究；来源与证据边界见 `research/book-12-career-interview-playbook/book12-chapter05-ml-llm-fundamentals-evidence-2026-12-01.md`。
 
 ## 验收状态
 

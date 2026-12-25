@@ -12,7 +12,7 @@
 
 ## 研究与证据
 
-新增来源和证据边界写入 `research/book23-network-collectives-2026-12-01.md`，涵盖 NCCL、CUDA GPUDirect RDMA、NVIDIA Cumulus Linux、InfiniBand Trade Association、Megatron Core、PyTorch FSDP 及 AWS EFA 文档。正文链接到原始文档和研究记录。
+新增来源和证据边界写入 `research/book-23-ai-infra/book23-network-collectives-2026-12-01.md`，涵盖 NCCL、CUDA GPUDirect RDMA、NVIDIA Cumulus Linux、InfiniBand Trade Association、Megatron Core、PyTorch FSDP 及 AWS EFA 文档。正文链接到原始文档和研究记录。
 
 ## 静态验收
 

@@ -82,7 +82,7 @@
 - **候选处置**：没有发现需新增独立主题或拆章的证据。新增 DPO 显式目标及假设，保留完整算法讲解在书 5；补清 perplexity 的有效 token 聚合约定、MAP 正则化与损失缩放关系、按指标方向解释过拟合/分布偏移差值、Accuracy/ECE 非空定义、置信信号与正确概率的区别、MDP 折扣因子域和 RLHF KL 实现约定。修正互信息/RAG 直觉，说明检索证据可能改变或复杂化答案分布，不保证降低答案不确定性。候选定义均留在速查层，推导沿书 13 与书 5 的现有入口。
 - **length_status**：独立核心讲解单元“把公式变成可检验结论”有 1,847 个解释性汉字（移除标题、围栏代码/公式/示意后计数），达到 1,800 下限。其余条目按本章契约属于支持型索引，不是可独立学习的辅助讲解；条目提供定义/使用线索并指向主讲，避免将词典条目扩成重复正文。
 - **example_status**：保留有效 token 加权交叉熵的 `6/11≈0.545` 与样本等权平均 `1.2` 对照；LoRA 的 131,072 对 16,777,216 参数、比例 128，并说明不等于整体显存缩减；新增五样本 paired lift 手算（旧版 0.4、新版 0.8、绝对差 0.4 / 40 个百分点、相对变化 100%）及配对、不确定性和失败分母边界。公式一致性段还说明如何复算交叉熵和成功任务成本。
-- **evidence**：DPO 公式按 Rafailov et al., arXiv:2305.18290v3 §4 Eq. (7) 核对，假设和 token log-prob 约定紧随公式说明；公式证据同步补入 `research/rlhf-preference-and-policy-optimization-2026.md`。Dropout 训练/评估语义、ROC 与 PR 指标、均值置信区间、BH/BY 条件分别依据 PyTorch 2.12、scikit-learn 1.9.1、NIST 和 SciPy 1.18.0 官方材料；适用范围不外推到其他版本或评测协议。
+- **evidence**：DPO 公式按 Rafailov et al., arXiv:2305.18290v3 §4 Eq. (7) 核对，假设和 token log-prob 约定紧随公式说明；公式证据同步补入 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md`。Dropout 训练/评估语义、ROC 与 PR 指标、均值置信区间、BH/BY 条件分别依据 PyTorch 2.12、scikit-learn 1.9.1、NIST 和 SciPy 1.18.0 官方材料；适用范围不外推到其他版本或评测协议。
 - **code_status**：一个纯 Python 标准库 `math` 示例。可执行语句未改；新增了依赖和运行方法、预期输出及局部性质边界。当前标记“静态审阅，未运行（2026-10-30）”，手算预期依次为 weak_loss≈0.9398、strong_loss≈0.2294、shift_invariant=0、equal_large_loss≈1.0986。本轮没有执行该代码。
 - **formula_status**：补齐交叉熵支持域与 nats 单位、PPL 有效目标 token 口径、DPO display 公式和适用假设；约束空评估集、ECE 空桶和空 batch 的处理。行内/围栏公式定义域和推导后的口径已静态复核。
 - **link_status**：全文 26 个 Markdown 链接，本地目标缺失 0；代码、math、text 等围栏 9 对闭合。关键新增 DPO 来源及正文中的 NIST、SciPy 来源已核对；其余外链最终状态仍随本册外链终审复核。无 Mermaid 图。
@@ -115,7 +115,7 @@
 | 2.16 故障诊断 | 444 | 支持型速查 |
 
 - **example_status**：补入可复算例子：2.1 两层 FFN 参数 128、768 MACs/1,536 FLOPs；2.2 SiLU(-1)；2.3 LayerNorm/RMSNorm 对 `[1,2,5]` 的输出；2.4 残差导数与确定性方差；2.5 AdamW 首步；2.6 7B 参数 BF16/FP32 与 Adam 状态账本；2.8 链式法则；2.10 shift 后有效 label；2.11 不等长 micro-batch token 均值；2.12 DDP rank 平均与全局 token 均值；2.14 两 key attention；2.15 未来信息反事实检查。例子均为教学构造，不代表硬件或模型实测。
-- **evidence**：PyTorch 2.12 的版本化行为及边界记入 `research/pytorch-training-api-boundaries-2026.md`；Embedding、LayerNorm、SDPA 和 mask 的接口事实沿用 `research/transformer-component-apis-2026.md`。官方资料确认 BatchNorm 前向/运行方差口径、AMP API、IterableDataset worker 分片、DDP `no_sync` 和默认梯度平均、checkpoint RNG 状态、CUDA 同步计时、allocator 可见范围以及 profiler tracing 开销。相关原论文仍在第 2.17 节提供读者入口。
+- **evidence**：PyTorch 2.12 的版本化行为及边界记入 `research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md`；Embedding、LayerNorm、SDPA 和 mask 的接口事实沿用 `research/跨册专题/模型架构/transformer-component-apis-2026.md`。官方资料确认 BatchNorm 前向/运行方差口径、AMP API、IterableDataset worker 分片、DDP `no_sync` 和默认梯度平均、checkpoint RNG 状态、CUDA 同步计时、allocator 可见范围以及 profiler tracing 开销。相关原论文仍在第 2.17 节提供读者入口。
 - **code_status**：全文 8 个 Python 块均有状态、依赖/版本、运行方式和静态预期结果，统一为“静态审阅，未运行（2026-10-30）”；本轮只改写 §2.4 残差方差示例的可执行语句，将随机增量换成可手算的确定性同向残差。其他块可执行语句未变但缺少可追溯的历史逐块验证，故不沿用“已验证”。本轮未执行代码。
 - **formula_status**：修正两层 FFN 的计算量口径：`2BTd_model d_ff` 是 MAC 数，按乘加各计一个 FLOP 则为 `4BTd_model d_ff`；显式区分样本均值与有效 token 均值；补上 DDP 平均梯度时 `W/N_global` 缩放；明确 `no_sync` forward 范围、CUDA 计时同步和 API 内外的 label shift 责任。归一化、AdamW 和 attention mask 的版本边界已贴近结论说明。
 - **link_status**：46 个 Markdown 链接，本地目标 16 个且全部存在；导航把线性/激活、归一化、初始化/优化、loss/labels、Tensor/Autograd/Module/Data、training/checkpoint、DDP/profiling、Transformer/cache 入口分流至书 5、14、21 和本册第 01 章。56 个 fenced blocks 的 112 个围栏标记配对闭合，8 个 Python 块各有状态标记；无 Mermaid。外部链接仍须在第四册最终链接门禁全量复核。
@@ -144,11 +144,11 @@
 | 3.11 训练目标与评估 | 554 | 支持型速查 |
 
 - **example_status**：补清 padding 的手算账本：有效 token 18、padded slots 27、waste `1−18/27=1/3`、平均长度 6；BPE 教学语料 `abab` 与 `aba` 中 `ab` 计数 3、`ba` 计数 2，合并后为 `[ab,ab]` 与 `[ab,a]`。保留 Unigram 两条路径概率 0.4 与 0.09、边缘概率 0.49；Unicode 码点/字节/NFC 结果；上下文预算 `600+200+100=900`；相同总 NLL 下不同 token PPL 与相同 BPB 的对照。所有数字是教学输入，不代表模型或语料实测。
-- **evidence**：管线职责、预切分输出和 post-processor 边界来源见 `research/tokenizer-pipeline-and-control-token-apis-2026.md` 中 Hugging Face 官方文档记录；当前 Transformers 文档的控制 token 清理参数及可变文档边界亦记于该文件。BERT WordPiece 贪心和未知词回退仅按仓库源码限定。SentencePiece、BPE 形式化和 Unigram 预印本分别记录来源类型及未验证范围。正文按版本与实现收窄结论，没有据单一 tokenizer 推断普遍语言效率或模型质量。
+- **evidence**：管线职责、预切分输出和 post-processor 边界来源见 `research/book-04-llm-encyclopedia/tokenizer-pipeline-and-control-token-apis-2026.md` 中 Hugging Face 官方文档记录；当前 Transformers 文档的控制 token 清理参数及可变文档边界亦记于该文件。BERT WordPiece 贪心和未知词回退仅按仓库源码限定。SentencePiece、BPE 形式化和 Unigram 预印本分别记录来源类型及未验证范围。正文按版本与实现收窄结论，没有据单一 tokenizer 推断普遍语言效率或模型质量。
 - **code_status**：5 个 Python 块均标为“静态审阅，未运行（2026-10-30）”，声明 Python 3 标准库、保存为 `demo.py` 后运行的方式和手算预期；本轮把 BPE 教学输入改为无并列频率的微型语料，其他代码语句未改。代码没有执行。
 - **formula_status**：复核 token/padded 计数和 waste 分母、Unigram 路径概率与边缘概率、有效预测 token 的 NLL 分母、PPL 与 BPB 的单位；上下文预算注明三部分互不重叠并区分窗口、API 输出上限和计费口径。未发现需要改写的公式错误。
 - **link_status**：29 个 Markdown 链接，本地目标 10 个且缺失 0；新增管线文档、控制 token API、BPE 形式化与近期 Unigram 预印本入口。82 个围栏标记（41 对）配对闭合，5 个 Python 块均有状态标记；无 Mermaid。其余外链待第四册最终链接门禁。
-- **sync_status**：简介第 03 章摘要已改为规范化、预切分、子词算法、控制 token、模板和评测口径；目录结构和标题不变。`EXERCISES.md` 已有 tokenizer 覆盖与计数练习入口，无需重复同步题目。`research/tokenizer-pipeline-and-control-token-apis-2026.md` 仅记技术事实与来源，不含本章工作日志。
+- **sync_status**：简介第 03 章摘要已改为规范化、预切分、子词算法、控制 token、模板和评测口径；目录结构和标题不变。`EXERCISES.md` 已有 tokenizer 覆盖与计数练习入口，无需重复同步题目。`research/book-04-llm-encyclopedia/tokenizer-pipeline-and-control-token-apis-2026.md` 仅记技术事实与来源，不含本章工作日志。
 - **open_risks**：5 个示例代码均未运行；Transformers `main_classes`、Tokenizers `latest` 页面是滚动文档，正文只作当前 API 边界说明，后续若绑定具体发布版本须按该版本复核。其余外链仍待整册终审；第四册第 04—19 章和整册连续复读未完成。
 
 ## 第 04 章逐章扫描与静态精修（2026-10-30）
@@ -176,7 +176,7 @@
 | 本章回顾 | 189 | 整合收束，不单列 |
 
 - **example_status**：补齐可复算例子：RoPE 二维旋转后点积 `-1`；attention scores `[1,0,-1]` 的 softmax 权重约 `[0.6652,0.2447,0.0900]` 及 value 输出 `7.0125`；长度 8 的 full/local 因果配对数 36/21；`L=2,B=1,T=4,d_h=2,b=2` 下 MHA/GQA/MQA cache 为 256/128/64 字节；`L=32,B=4,T=8192,H_kv=8,d_h=128,b=2` 的 KV cache 为 4.0 GiB；标量 delta state 从 2 到 2.5、再到 2.75；MoE 教学例的总/激活参数为 6.1B/4.1B。以上均为假设输入，不代表模型或硬件实测。
-- **evidence**：PyTorch 2.12 SDPA 的非方形 causal bias 左上对齐、布尔 mask 方向和 `attn_mask`/`is_causal` 互斥，按官方文档固定版本记录于 `research/transformer-component-apis-2026.md`。Gated DeltaNet-2 的门控定义、退化关系和 recurrent/hybrid 实验边界依据 arXiv v1 原文，并已有 `research/transformer-architecture-research-2026.md` 证据记录；FlashAttention 的版本演进和硬件限制依据各代论文；MLA/KDA 机制分别链接 DeepSeek-V2 与 Kimi Linear 原文。正文把论文方法、框架 API、教学构造和硬件性能作为不同证据层。
+- **evidence**：PyTorch 2.12 SDPA 的非方形 causal bias 左上对齐、布尔 mask 方向和 `attn_mask`/`is_causal` 互斥，按官方文档固定版本记录于 `research/跨册专题/模型架构/transformer-component-apis-2026.md`。Gated DeltaNet-2 的门控定义、退化关系和 recurrent/hybrid 实验边界依据 arXiv v1 原文，并已有 `research/跨册专题/模型架构/transformer-architecture-research-2026.md` 证据记录；FlashAttention 的版本演进和硬件限制依据各代论文；MLA/KDA 机制分别链接 DeepSeek-V2 与 Kimi Linear 原文。正文把论文方法、框架 API、教学构造和硬件性能作为不同证据层。
 - **code_status**：5 个 Python 块（causal mask、PyTorch SDPA/cache 对齐、KV 显存估算、标量 delta 更新、MHA/GQA shape）均标为“静态审阅，未运行（2026-10-30）”，提供依赖、运行方式和手算预期。本轮只改正文和入口，不改 Python 可执行语句；未运行书中代码、测试、模型或 benchmark。
 - **formula_status**：静态复核 RoPE 相对位移点积、scaled softmax、KV 元素/字节换算、因果 full/local 配对数、delta state 方向和 MoE active-parameter 账本；变量、输入形状、单位及算例步骤在相邻正文给出。PyTorch cache mask 明确按绝对 query/key 位置建立。
 - **visual_status**：保留章首 token-to-logit 数据流、KV/形状账本和复杂度对照；这些表示足以读清本章作为导航层所需的主路径与成本轴，本轮未新增 Mermaid 图。
@@ -223,7 +223,7 @@
 ## 第 05 章逐章扫描与静态精修（2026-10-30）
 
 - **scope**：全文审阅 `chapters/05-大语言模型基础.md`。按第四册百科定位，将 5.1—5.14 明确为围绕“next-token 模型如何成为可验证系统”的支持型入口，并在章首增加按问题进入训练、评估、后训练、推理、安全、产品和运行时主讲位置的地图；不替代相邻书册的完整教学。
-- **chapter_scan**：检查 next-token 概率、Teacher Forcing、label shift、assistant-only mask、Cross-Entropy/PPL、Base/Instruct/Chat、Prompt/ICL、生成与 CoT、记忆/泛化/污染、scaling、幻觉、产品场景、权限/成本/SLO、评估/反馈/回滚之间是否形成一条解释链；检查短条目是否有主讲入口，代表性结论是否有可复算例、条件和证据。扫描窗口截至 2026-10-30，近期研究重点覆盖 2025-10 至 2026-10；定向核对的来源类型包括原始论文、ICLR 2026 论文页面、Nature 官方摘要/文章索引、Transformers v5.17.0 文档与 OpenTelemetry GenAI 语义约定，并复读 `research/language-model-memorization-2026.md`、`research/hallucination-evaluation-and-safety-2026.md`、`research/evaluation-design-uncertainty-and-contamination-2026.md`、`research/test-time-compute-and-evaluation-2026.md`、`research/scaling-laws-data-mixtures-2026.md`、`research/instruction-tuning-data-and-templates-2026.md`、`research/project-tooling-and-observability-2026.md`、`research/agent-trace-diagnosis-and-online-evaluation-2026.md` 与 `research/tokenization-and-pretraining-evaluation-2026.md`。扫描不是模型能力或评测方法的穷尽证明。
+- **chapter_scan**：检查 next-token 概率、Teacher Forcing、label shift、assistant-only mask、Cross-Entropy/PPL、Base/Instruct/Chat、Prompt/ICL、生成与 CoT、记忆/泛化/污染、scaling、幻觉、产品场景、权限/成本/SLO、评估/反馈/回滚之间是否形成一条解释链；检查短条目是否有主讲入口，代表性结论是否有可复算例、条件和证据。扫描窗口截至 2026-10-30，近期研究重点覆盖 2025-10 至 2026-10；定向核对的来源类型包括原始论文、ICLR 2026 论文页面、Nature 官方摘要/文章索引、Transformers v5.17.0 文档与 OpenTelemetry GenAI 语义约定，并复读 `research/跨册专题/综合研究/language-model-memorization-2026.md`、`research/跨册专题/评测与安全/hallucination-evaluation-and-safety-2026.md`、`research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md`、`research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`、`research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md`、`research/跨册专题/训练与优化/instruction-tuning-data-and-templates-2026.md`、`research/跨册专题/综合研究/project-tooling-and-observability-2026.md`、`research/跨册专题/智能体与工具/agent-trace-diagnosis-and-online-evaluation-2026.md` 与 `research/跨册专题/模型架构/tokenization-and-pretraining-evaluation-2026.md`。扫描不是模型能力或评测方法的穷尽证明。
 - **候选处置**：未发现需要新增独立章或改变第四册骨架的主题。补入测试时计算的预算分配分类及其预印本边界；加入指定污染训练设置下短程 GRPO 令多种检测信号变弱的 ICLR 2026 结果；补充数据质量 scaling 拟合的任务依赖性；收窄 memorization 论文的 extractability 定义；解释闭式准确率与拒答激励时限定论文的评估设定；补足 OpenTelemetry trace 内容可能含敏感信息的配置提醒。候选仍留在原有百科主题中，主讲去向见章首地图。
 - **length_status**：将 5.1—5.14 与本章回顾作为一个从概率目标到可验证系统的整合单元，计 **7,366 个解释性汉字**，高于核心单元 1,800 下限。按第 3.3 节排除标题、围栏内容、表格、行内代码/公式、链接目标及状态标记后计数。5.1—5.14 均为有主讲链接的支持型百科入口，不作为独立辅助教学单元；逐入口计数如下：
 
@@ -246,7 +246,7 @@
 | 本章回顾 | 142 | 整合收束，不单列 |
 
 - **example_status**：补入序列概率连乘 `0.5×0.8×0.25=0.1`；masked NLL 两个有效目标的手算 `(-ln0.8-ln0.5)/2≈0.458145`；PPL 的 `0.01→100` 与均匀二分类 `0.5→2`；同一温度采样输入的 softmax 及 seed 首次阈值；企业制度检索与后端权限的分工；4 个相关 ICL 示例中的冲突比例 `1/4=0.25`；税额 `100×10%=10`；100 道题中 8 个字符串重叠只作为核查样本；正确概率 0.4 时不同评分规则下猜测的期望分数 0.4 与 -0.2；逐任务合取率与边际率乘积的区别。以上均注明为教学构造或诊断口径，不代表模型或线上实测。
-- **evidence**：`Quantifying Memorization Across Neural Language Models` 按 arXiv v3 限定为给训练文本前缀后用 greedy continuation 测量 extractability，不称作实际请求泄露频率；新增的具体定义、实验设置和边界记入 `research/language-model-memorization-2026.md`。ICLR 2026 污染检测结论限于论文构造的推理模型污染设置；质量 scaling 结论限于论文任务与拟合变量。Nature 论文只用于说明特定闭式准确率评估可能奖励猜测，正文不声称所有训练或线上模型必然增加幻觉；其来源边界见 `research/hallucination-evaluation-and-safety-2026.md`。Chat Template 链接固定至 Transformers v5.17.0；OpenTelemetry 语义约定只支持 trace 字段可能含敏感内容及需配置过滤/权限，不代表某产品默认行为。
+- **evidence**：`Quantifying Memorization Across Neural Language Models` 按 arXiv v3 限定为给训练文本前缀后用 greedy continuation 测量 extractability，不称作实际请求泄露频率；新增的具体定义、实验设置和边界记入 `research/跨册专题/综合研究/language-model-memorization-2026.md`。ICLR 2026 污染检测结论限于论文构造的推理模型污染设置；质量 scaling 结论限于论文任务与拟合变量。Nature 论文只用于说明特定闭式准确率评估可能奖励猜测，正文不声称所有训练或线上模型必然增加幻觉；其来源边界见 `research/跨册专题/评测与安全/hallucination-evaluation-and-safety-2026.md`。Chat Template 链接固定至 Transformers v5.17.0；OpenTelemetry 语义约定只支持 trace 字段可能含敏感内容及需配置过滤/权限，不代表某产品默认行为。
 - **code_status**：2 个 Python 标准库示例均在代码围栏紧邻处标为“静态审阅，未运行（2026-10-30）”，补齐各自的依赖、运行命令与预期输出。可执行语句未改、未执行；masked NLL 预期为 0.458145，采样例子的手算分布约为 `[0.7710,0.1848,0.0443]` 且 seed 7 首次阈值落在第一个累计区间。预期值不记作运行结果。
 - **formula_status**：静态复核序列概率乘积、有效目标分母、负对数和 PPL 换算、温度缩放、ICL 冲突率、评分规则期望值及任务合取率；行内变量与教学输入在正文就地说明。没有执行示例代码。
 - **link_status**：章节 61 个 Markdown 链接，其中本地 40 个均存在、外链 21 个；练习链接 `EXERCISES.md#大语言模型基础目标与评估分母` 的标题和锚点均匹配。80 个围栏标记（40 对）配对闭合，2 个 Python 块均有紧邻状态标记，无 Mermaid。`git diff --check` 通过；全部外链的最终门禁留到第四册收口。
@@ -283,13 +283,13 @@
 - **formula_status**：静态复核有效目标上的 NLL/PPL、重复与风险率分母、padding waste、配比采样、shifted labels 的跨样本边界、6ND 计算量估算、数据曝光比例和有效目标预算。公式变量、单位、教学假设与论文实测条件均在正文区分；N/D 等估算不替代损失曲线或数据质量结论。
 - **visual_status**：新增生命周期导航表，并保留数据处理状态流和 lineage/预算账本。对百科导航层而言，表格加逐步状态文字足以显示本章关系，本轮未新增 Mermaid。
 - **link_status**：66 个 Markdown 链接：30 个本地目标且全部存在、36 个外链；88 个围栏标记配对闭合，5 个 Python 块均有紧邻状态。EXERCISES.md 中“预训练百科：数据口径与边界”标题与正文锚点匹配。章节外链仅对关键新增来源定向阅读，整册外链门禁仍未关闭；静态空白检查通过。
-- **sync_status**：简介第 06 章摘要已更新为来源/许可、质量/风险、去重、采样、packing、lineage、预算与恢复，并引导书 05/07/08/09。目录未变；PAPERS.md 新增《Is Model Collapse Inevitable?》入口；练习题已有预训练数据口径锚点，无需重复新增。research/scaling-laws-data-mixtures-2026.md 和 research/pretraining-data-packing-checkpoints-2026.md 补入新知识及来源边界，没有写入章节工作日志。
+- **sync_status**：简介第 06 章摘要已更新为来源/许可、质量/风险、去重、采样、packing、lineage、预算与恢复，并引导书 05/07/08/09。目录未变；PAPERS.md 新增《Is Model Collapse Inevitable?》入口；练习题已有预训练数据口径锚点，无需重复新增。research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md 和 research/跨册专题/训练与优化/pretraining-data-packing-checkpoints-2026.md 补入新知识及来源边界，没有写入章节工作日志。
 - **open_risks**：pack_sequences 的改动尚无执行验证，五个示例均保持静态/未运行；36 个外链尚未完成册级全量终审；第四册第 07—19 章、整册连续复读和最终链接门禁未完成，因此不标记全册完成。未更新 PDF。
 
 ## 第 07 章逐章扫描与静态精修（2026-10-30）
 
 - **scope**：全文审阅 `chapters/07-后训练与对齐.md`，按百科定位将本章组织为从行为塑形、偏好数据和代理奖励，到 RLHF/DPO、可验证反馈、推理轨迹与发布评估的查询入口。章首补充专题主讲地图，将完整训练教学分别链接到第五册第 11、15—17 章、第三册第 04 章和第八册第 02、04、06 章；没有新增或调整第四册 19 章骨架。
-- **chapter_scan**：截至 2026-10-30，围绕 2025-10 至 2026-10 的资料窗检查 SFT 目标/mask、PEFT、能力回归、偏好标注与候选分布、RM 校准、PPO/KL、reward hacking、DPO 变体、AI/宪法式反馈、安全指标、RLVR/GRPO 及变体、reasoning effort、on-policy distillation、工具轨迹和发布闭环。来源类型包括原始论文与正式会议论文、arXiv 预印本、厂商技术报告/模型卡、固定版本框架资料，并复核现有 `research/rlhf-preference-and-policy-optimization-2026.md` 等资料。定向扫描不声称穷尽后训练配方或产品行为。
+- **chapter_scan**：截至 2026-10-30，围绕 2025-10 至 2026-10 的资料窗检查 SFT 目标/mask、PEFT、能力回归、偏好标注与候选分布、RM 校准、PPO/KL、reward hacking、DPO 变体、AI/宪法式反馈、安全指标、RLVR/GRPO 及变体、reasoning effort、on-policy distillation、工具轨迹和发布闭环。来源类型包括原始论文与正式会议论文、arXiv 预印本、厂商技术报告/模型卡、固定版本框架资料，并复核现有 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md` 等资料。定向扫描不声称穷尽后训练配方或产品行为。
 - **候选处置**：将 on/off-policy 偏好候选的模型/阶段差异放入 7.5；将 DQO 的组语义多样性目标放入 7.8；将 spurious reward 与错误标注/验证器噪声分别放入 7.12，明确它们是不同噪声定义；把 DeepSeek V3.2 披露的稳定化措施和工具上下文边界放在 DeepSeek-R1 之后的 7.12。均并入既有主线，不另开章节；其余候选主讲位置见章首导航表。
 - **length_status**：7.1—7.14 合计 8,578 个解释性汉字，逐节如下。7.10 是独立辅助比较单元，达到 1,000 字下限；7.12 是核心机制单元，达到 1,800 字下限。其余条目为百科支持入口，明确链接完整主讲位置，不作为独立教程单元。计数排除标题、表格、代码、公式、链接目标与状态标记。
 
@@ -311,7 +311,7 @@
 | 7.14 风险与评估闭环 | 678 | 主讲导航支持入口，不单列 |
 
 - **example_status**：静态复核偏好间隔与策略比率、KL、KTO/ORPO/SimPO 目标、GRPO 组优势、DAPO 过滤、GSPO 序列比率、Dr. GRPO 长度分母及工具轨迹状态变化等算例。典型复算包括 IPO 在 `τ=0.5` 时目标间隔为 1、两侧平方误差均为 0.04；KTO 单样本损失约 0.268941/0.731059；ORPO odds-ratio loss 约 0.223144；SimPO loss 约 0.513015；DAPO 保留混合奖励组后优势为 `[-1,-1,1,1]`；token ratio 2 和 0.5 的 GSPO 几何平均为 1。7.14 样本账本的主要预期输出已列在正文并标为手算，不记作程序实测。
-- **evidence**：ICLR 2026 on/off-policy 数据研究涵盖五种模型和 DPO/SLiC-HF，偏好由 PairRM 代理标注、AlpacaEval 2.0 使用 GPT-4-1106-preview 评估；阶段差异为作者假设，不能推广为通用日程。ICLR 2026 DQO 通过回答 embedding 的核矩阵行列式表示组语义多样性；正文区分单次 reward 与 10 条回答上的多样性指标，结果绑定 embedding、kernel、采样和任务。PMLR 正式发表的 Spurious Rewards 与 arXiv v2 正文（§§1–5、相关图表与附录分析）共同支持其 Qwen2.5-Math/GRPO 发现；记录随机 reward 21.4 个百分点与 ground-truth 29.1 个百分点的设置差异、clipping ablation 和既有 code-reasoning 行为，并保留模型依赖边界。Noisy Data arXiv v2 记录 20 条样本中 8 条被误标为错、以及作者在指定数学和 BIRD/Text2SQL 设置中的 clean/noisy 差异；该来源是预印本，且与随机奖励研究不是同一种噪声。DeepSeek-V3.2 技术报告固定为 v1，模型卡 `main` 于 2026-10-30 访问；Speciale 不支持 tool calling 的结论仅适用于该变体。新知识、来源版本、阅读范围与证据边界记入 `research/rlhf-preference-and-policy-optimization-2026.md`。
+- **evidence**：ICLR 2026 on/off-policy 数据研究涵盖五种模型和 DPO/SLiC-HF，偏好由 PairRM 代理标注、AlpacaEval 2.0 使用 GPT-4-1106-preview 评估；阶段差异为作者假设，不能推广为通用日程。ICLR 2026 DQO 通过回答 embedding 的核矩阵行列式表示组语义多样性；正文区分单次 reward 与 10 条回答上的多样性指标，结果绑定 embedding、kernel、采样和任务。PMLR 正式发表的 Spurious Rewards 与 arXiv v2 正文（§§1–5、相关图表与附录分析）共同支持其 Qwen2.5-Math/GRPO 发现；记录随机 reward 21.4 个百分点与 ground-truth 29.1 个百分点的设置差异、clipping ablation 和既有 code-reasoning 行为，并保留模型依赖边界。Noisy Data arXiv v2 记录 20 条样本中 8 条被误标为错、以及作者在指定数学和 BIRD/Text2SQL 设置中的 clean/noisy 差异；该来源是预印本，且与随机奖励研究不是同一种噪声。DeepSeek-V3.2 技术报告固定为 v1，模型卡 `main` 于 2026-10-30 访问；Speciale 不支持 tool calling 的结论仅适用于该变体。新知识、来源版本、阅读范围与证据边界记入 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md`。
 - **code_status**：仅 7.14 有 1 个 Python 3 标准库示例，代码可执行语句本轮未改；正文说明保存/运行方式、手算预期值和“静态审阅，未运行（2026-10-30）”状态。未运行书中程序或自动化测试。
 - **formula_status**：静态核对 Bradley–Terry pairwise 目标、PPO clipped surrogate 与 KL、DPO margin、IPO/KTO/ORPO/SimPO 各自序列概率口径、GRPO 与 DAPO 的组/有效 token 权重、GSPO 长度归一化 ratio、Dr. GRPO 固定预算分母、on-policy distillation CE/KL 关系及比例/风险率分母。逐式变量、假设、response mask 与训练器差异有正文说明。
 - **visual_status**：新增跨册主讲导航表；保留工具轨迹状态序列、偏好方法对照及评估账本。当前关系可由导航表、步骤列表与算例表达；无 Mermaid，本轮未新增图。
@@ -344,7 +344,7 @@
 | 8.14 解码实验 | 210 | 支持型入口，不单列 | 第七册第 12 章 |
 
 - **example_status**：静态复算了 logits `[1.2,0.4,-0.1,2.0]` 的 softmax（`[0.253,0.114,0.069,0.564]`，greedy id 3）；temperature 示例的尖/平分布和 `[1e308,-1e308]` 稳定缩放；top-p 前缀与 `[0.7,0.2,0.1]` 的 entropy/top-h 对照（`H≈0.802` nat、`hH≈0.401` nat）；presence/frequency 输出 `[1.5,1.5,-0.2]`；有效 token 预算 `[800,264,0]`；GNMT 长度归一化分数 `-0.456/-0.368`；多数答案 `42`、agreement `0.6`；熵 `0.375/1.099` 与平均 logprob `-2.181`；MHA/GQA KV bytes `4,294,967,296 / 1,073,741,824`、比例 `0.25`；请求级 TPOT/事件级 ITL 两组例子；speculative 接受列表 `[True,False,True,True]` 及残差恢复 target；约束 mask 与配置账本示例。上述均为教学输入和手算预期，不是运行结果、模型实测或服务 benchmark。
-- **evidence**：Transformers v5.20.0 GenerationConfig 文档支持 top-h、epsilon/eta 与 generation 参数描述；同 tag 的 `logits_process.py` 支持 repetition penalty 对已出现 token 至多处理一次、decoder-only 默认包含 prompt 及正/负 logit 处理。固定版 assisted decoding 文档支持 assistant-model、prompt lookup、self-speculation、MTP、UAD 和 static mixture 的接口/分布边界。OpenAI Advanced Usage 支持 presence/frequency 公式；OpenAI Completions create reference 支持其 stop sequence 返回规则。vLLM v0.32.0 benchmark 文档支持 TTFT、事件间 ITL 和 `(E2E−TTFT)/(output tokens−1)` 的 TPOT 口径。GNMT arXiv v2 §7 Eq. (14) 支持长度归一化公式，且论文还含 coverage penalty。新增事实、版本、阅读范围和外推限制更新于 `research/decoding-sampling-and-test-time-compute-2026.md`。
+- **evidence**：Transformers v5.20.0 GenerationConfig 文档支持 top-h、epsilon/eta 与 generation 参数描述；同 tag 的 `logits_process.py` 支持 repetition penalty 对已出现 token 至多处理一次、decoder-only 默认包含 prompt 及正/负 logit 处理。固定版 assisted decoding 文档支持 assistant-model、prompt lookup、self-speculation、MTP、UAD 和 static mixture 的接口/分布边界。OpenAI Advanced Usage 支持 presence/frequency 公式；OpenAI Completions create reference 支持其 stop sequence 返回规则。vLLM v0.32.0 benchmark 文档支持 TTFT、事件间 ITL 和 `(E2E−TTFT)/(output tokens−1)` 的 TPOT 口径。GNMT arXiv v2 §7 Eq. (14) 支持长度归一化公式，且论文还含 coverage penalty。新增事实、版本、阅读范围和外推限制更新于 `research/跨册专题/数据与实验/decoding-sampling-and-test-time-compute-2026.md`。
 - **code_status**：13 个 Python 块分别位于 8.2—8.14，覆盖 stable softmax、temperature/sample、top-p、presence/frequency、token budget、length score、majority、entropy/logprob、KV bytes、latency report、speculative acceptance/residual、logit mask 与 config ledger。全部标记“静态审阅，未运行（2026-10-30）”，均声明 Python 3 标准库和预期输出；8.11 延迟代码给出常规与多 token event 两组输入，8.12 用固定均匀阈值展示接受/拒绝分支。未运行书中代码、测试、模型、benchmark 或 PDF。
 - **formula_status**：修正/统一 `\mathrm{softmax}`、`\mathrm{TopK}` 和 `\arg\max` 表达；正文定义概率、熵、长度项、预算、缓存维度与时间单位。全文未发现 `\operatorname`，数学围栏 24 个、配对闭合；未转义美元符号为 0。
 - **visual_status**：新增按小节到完整主讲位置的导航表；请求生命周期、token 流和计算流程由文本轨迹及时间线表达。未新增 Mermaid 图。
@@ -359,7 +359,7 @@
 - **candidate_disposition**：把 TGI 从未区分维护状态的 runtime 列表改为带官方维护公告与访问日的状态说明；区分 SSE 标准帧字段和模型 API 的应用层事件；区分镜像拉取、startup、liveness 与 readiness；用独立延迟账本表达 PD 分离与远端 KV fetch/recompute 的得失。没有证据支持把 PD、量化、并行或某一 runtime 写成普遍最优路线。
 - **length_status**：9.1—9.18 分别为 478、615、479、428、432、432、311、637、354、460、524、386、299、409、471、447、179、459 个解释性汉字。它们均是第四册契约中的支持型查询入口，带完整主讲正文链接，不作为独立教程篇幅验收；9.19 为参考资料，不计教学单元。
 - **example_status**：静态复核请求终态清理、输入输出 token 汇总、有界 prefill 调度、MHA/GQA KV bytes、block table/ref count、online softmax、虚拟页 map、对称 INT4 scale/MSE、runtime 选择器、PD 净收益、四维副本数与 nearest-rank 分位数。手算预期包括 4,096/1,024 MiB 与 0.25 KV 比例、softmax normalizer 1.509952、INT4 MSE 0.002105、PD 35−8−22=5 ms、远端 KV fetch 11 ms 对重算 6/20 ms、160 ms deadline 中剩余 40 ms 小于预计 50 ms prefill。整书复读发现 cleanup() 在状态校验前清零 KV blocks，已调整为先完成合法 CLEANED 转换再归零，避免非法调用失败时破坏活动请求资源计数。新增系统场景均明确为教学假设，不是实测。
-- **evidence**：官方 runtime 文档和 TGI 维护提示、TensorRT-LLM 量化说明、NCCL collectives、DistServe/Mooncake 论文、WHATWG SSE、Kubernetes probes、OpenTelemetry traces/context propagation 的来源版本与证据限制加入 research/inference-serving-metrics-and-disaggregation-2026.md。具体 runtime 能力仍需绑定 release/硬件，论文实验受其模型、拓扑、trace 和 SLO 限定，SSE 不规定模型 API 语义，探针文档不覆盖镜像下载事件。
+- **evidence**：官方 runtime 文档和 TGI 维护提示、TensorRT-LLM 量化说明、NCCL collectives、DistServe/Mooncake 论文、WHATWG SSE、Kubernetes probes、OpenTelemetry traces/context propagation 的来源版本与证据限制加入 research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md。具体 runtime 能力仍需绑定 release/硬件，论文实验受其模型、拓扑、trace 和 SLO 限定，SSE 不规定模型 API 语义，探针文档不覆盖镜像下载事件。
 - **code_status**：12 个 Python 3 标准库块均有代码状态、保存/运行方式和手算预期输出，全部标记“静态审阅，未运行（2026-10-30）”。整书复读仅调整 cleanup() 的状态检查与资源归零顺序，并静态复核该块；没有执行书中代码、测试、模型、benchmark 或 PDF。
 - **formula_status**：静态复核阶段耗时口径、TTFT/TPOT 分母、KV 字节与压力、online softmax、量化、collective 延迟分解、PD 净变化、fetch/recompute 成本、deadline 分配、replica 安全容量和 nearest-rank。将原 PD 玩具账本改为毫秒收益/传输对比，并把运维约束设为独立布尔条件，避免把非时间复杂度直接加到毫秒。0 个 operatorname，0 个未转义美元符号。
 - **visual_status**：新增 18 行主题导航表；请求、发布、stream 和工具路径以状态轨迹/时间账本解释。没有 Mermaid，本轮不新增图。
@@ -374,7 +374,7 @@
 - **candidate_disposition**：无新增独立教程主题；所有 10.1—10.22 均作为支持型查询入口保留，并经导航表链接完整主讲位置。补清 DDP collective 顺序、FSDP1/FSDP2 分片与 state-dict API 差异、DCP 拓扑重分片但不自动恢复应用状态、device plugin 与 gang/placement 的边界、Kueue admission 与 Kubernetes scheduler 职责、OpenTelemetry event 表示和 NIST AI RMF 自愿性质。MFU 计时口径固定为同一统计窗口的 T_wall；流水 micro-batch 扩大时注明样本数和 DP 度不变的假设；DRF 份额算例不冒充完整 DRF 策略。
 - **length_status**：10.1—10.22 分别为 890、953、652、674、793、714、748、797、202、285、717、424、850、398、314、247、777、355、484、293、301、349 个解释性汉字。所有条目均按第四册契约作为链接完整主讲正文的支持型查询入口，不按独立教程篇幅验收；10.23 为参考资料，10.24 为小结。
 - **example_status**：静态手算覆盖 global batch 2×8×4=64、world size 2×2×2=8、8-rank ring 发送 2×7/8×8=14 GiB、理想带宽下约 14 ms/25 GB/s 下约 0.6 s、TP 切片 shape (4096,1376) 与 512 hidden shard、4-stage/12-micro-batch bubble 3/15=0.2、240 GiB/8 rank 长期状态 30 GiB 及示意峰值 56 GiB、梯度均值/不完整窗口分母、MFU 约 17%、checkpoint manifest 布尔提交门禁、dominant share max(4/16,32/256)=0.25、错误预算 0.01 下 2% bad ratio 的 burn rate 约 2。教学数字按构造输入解释，不是硬件或生产实测。
-- **evidence**：PyTorch 2.15 DDP/FSDP1/FSDP2/DCP/pipeline/data 文档、Kubernetes device plugin 文档、Kueue v0.20 admission 与 overview、OpenTelemetry Signals/Logs/Tracing 文档、NIST AI RMF、PaLM v5、NSDI 2011 DRF 原始论文的来源和适用边界记录于 research/distributed-training-systems-2026.md。公开 API 不支持目标集群吞吐或峰值承诺；动态文档应随部署版本复核。
+- **evidence**：PyTorch 2.15 DDP/FSDP1/FSDP2/DCP/pipeline/data 文档、Kubernetes device plugin 文档、Kueue v0.20 admission 与 overview、OpenTelemetry Signals/Logs/Tracing 文档、NIST AI RMF、PaLM v5、NSDI 2011 DRF 原始论文的来源和适用边界记录于 research/跨册专题/训练与优化/distributed-training-systems-2026.md。公开 API 不支持目标集群吞吐或峰值承诺；动态文档应随部署版本复核。
 - **code_status**：11 个 Python 3 标准库示例均标记“静态审阅，未运行（2026-10-30）”，紧邻代码块写明保存/运行方法和手算预期输出。10.11 manifest 示例将难手算的 SHA 前缀输出改为三种提交门禁布尔结果，并静态审阅。未运行书中代码、测试、模型、benchmark 或 PDF。
 - **formula_status**：复核 global batch、DP/TP/PP world-size 乘积、ring 通信量/单位换算、TP shape、pipeline bubble 假设、ZeRO/FSDP 状态和瞬时峰值、累积梯度分母、tokens/s、MFU 的 F_model/T_wall/F_peak、dominant share 和 SLO burn rate。全章 0 个 operatorname、0 个未转义美元分隔符。
 - **visual_status**：新增 22 行主讲导航表；保留任务路径和 pipeline schedule 的 text 图示。核心关系已有公式、逐步账本与现有状态轨迹，本轮未新增 Mermaid 或图片。
@@ -418,7 +418,7 @@
 | 11.25 统一理解 | 260 | 支持型速查 |
 
 - **example_status**：静态手算/逻辑复核位置槽 `[(0,0),(0.25,25),(0.5,50),(0.75,75),(1,100)]`、RRF 两个排名列表与稳定融合序列 `B,A,D,C`、重复候选拒绝、严格 schema/畸形 JSON/不一致 schema 拒绝、指数退避上限 `[1,2,4,4,4]`、初始调用后的重试 budget，以及根目录路径穿越拒绝。位置槽仅展示索引映射，不是 token 位置实验。预期值是人工推导，不是程序输出。
-- **evidence**：MCP 规范写明 JSON-RPC 2.0、自包含无状态请求、逐请求能力协商，以及 Server/Client 核心能力和可选扩展；旧版 lifecycle 与 Roots 语义不泛化到所有当前实现。A2A release 记录列出 1.0.1，规范协商使用 Major.Minor wire version 1.0；v1.0 移除了 Part/流事件中的内嵌 `kind` 并调整枚举，AgentInterface 声明 transport binding 与 `protocolVersion`，HTTP 使用 `A2A-Version`。OWASP SSRF 指南支撑 allowlist、限制重定向、网络层出口控制及解析到私网地址的风险；路径穿越资料展示 `../` 与绝对路径；Anthropic 页面对 2024 tooling landscape 的变化提醒仅作时效边界。来源日期、阅读范围和外推限制见 `research/agent-tool-calling-security-2026.md`。
+- **evidence**：MCP 规范写明 JSON-RPC 2.0、自包含无状态请求、逐请求能力协商，以及 Server/Client 核心能力和可选扩展；旧版 lifecycle 与 Roots 语义不泛化到所有当前实现。A2A release 记录列出 1.0.1，规范协商使用 Major.Minor wire version 1.0；v1.0 移除了 Part/流事件中的内嵌 `kind` 并调整枚举，AgentInterface 声明 transport binding 与 `protocolVersion`，HTTP 使用 `A2A-Version`。OWASP SSRF 指南支撑 allowlist、限制重定向、网络层出口控制及解析到私网地址的风险；路径穿越资料展示 `../` 与绝对路径；Anthropic 页面对 2024 tooling landscape 的变化提醒仅作时效边界。来源日期、阅读范围和外推限制见 `research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md`。
 - **code_status**：5 个 Python 3.8+ 标准库块均带紧邻状态行、保存/运行命令与手算预期输出，标为“静态审阅，未运行（2026-10-30）”；代码没有运行。没有执行章节代码、测试、模型或 benchmark。
 - **formula_status**：复核输入预算各互斥 token bucket、`H_kv=n_kv_heads×d_head`、单头 `n×n` 分数矩阵及 `O(n²d)` 计算 / `O(n²)` 中间内存、位置效用 `u(p_e)`、RRF 排名分母、RAG 条件链式概率。`P(success)=P(R)P(C|R)P(G|R,C)P(A|R,C,G)` 不需要独立假设；各分母与变量条件就地解释。0 个 operatorname、0 个未转义美元分隔符。
 - **visual_status**：新增 18 行主讲地图表，跨 25 个小节汇总导航；保留现有任务链路 text 图。没有新增 Mermaid 或图片。
@@ -456,7 +456,7 @@
 
 12.16 是资料与证据索引，不作为教学单元计篇幅；统计不含标题、表格、围栏内容、公式、状态行和参考条目。
 - **example_status**：多数投票候选 `42,42,41` 的胜出比例为 2/3；paired bootstrap 输入 5 对结果的配对 lift 为 0.2。第二个示例使用固定随机种子计算 bootstrap 区间，但输出只验证 lift 和区间形状，不断言特定区间数值。所有输出均由静态逻辑复核，不是运行结果。
-- **evidence**：CoT 原论文实验是三种模型和特定算术/常识/符号任务；Self-Consistency 有独立研究记录。Training Verifiers、Let's Verify 和 ToT 证据分别限于 GSM8K/MATH 及论文规划任务。HumanEval §2.1/Appendix A 支持 pass@k 的 n/c/k 无偏估计；Guo ECE、HELM 多指标和 MT-Bench 评审偏差都按原论文范围描述。Snell TTC 分配、Hariri arXiv v2 taxonomy、FACT-E 和准确率/拒答激励边界见 `research/test-time-compute-and-evaluation-2026.md`；新核对的基础论文和证据等级也追加到该记录。
+- **evidence**：CoT 原论文实验是三种模型和特定算术/常识/符号任务；Self-Consistency 有独立研究记录。Training Verifiers、Let's Verify 和 ToT 证据分别限于 GSM8K/MATH 及论文规划任务。HumanEval §2.1/Appendix A 支持 pass@k 的 n/c/k 无偏估计；Guo ECE、HELM 多指标和 MT-Bench 评审偏差都按原论文范围描述。Snell TTC 分配、Hariri arXiv v2 taxonomy、FACT-E 和准确率/拒答激励边界见 `research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`；新核对的基础论文和证据等级也追加到该记录。
 - **code_status**：2 个 Python 3.8+ 标准库示例均有紧邻状态、保存/运行方式及确定输出，标注“静态审阅，未运行（2026-10-30）”。代码未执行；未运行测试、模型、benchmark 或 PDF。
 - **formula_status**：复核 CoT regression、temperature softmax、self-consistency、pairwise tie 计分、ECE/Brier、first-error、step/auto coverage、UCT、TTC 预算向量、cost per correct/marginal gain、pass@k、public-hidden gap、paired lift/bootstrap、robustness drop、judge agreement 与 severity-weighted rate。显式处理空样本/空切片、正预算、tie 和模型/任务条件。0 个 operatorname、0 个未转义美元分隔符。
 - **visual_status**：新增 13 行跨册导航表。已有请求链路 text 图与发布证据向量，不新增 Mermaid 或图片。
@@ -504,7 +504,7 @@
 - **code_status**：3 个 Python 3.8+ 标准库块分别位于 13.1 风险排序、13.7 taint 传播、13.16 activation patching；均有紧邻“静态审阅，未运行（2026-10-30）”状态和命令。手算预期分别为风险分 60/48/30 并拒绝 0 级输入；标签并集含三个来源且 may_send_external 为 False；patch 分数为 -2/0/2。代码未执行，未运行测试、模型、benchmark 或 PDF。
 - **formula_status**：静态核对离散风险分排序边界、期望成本、损失函数与分布相关性、FNR/ASR/拒答率、membership inference 集合平均损失、DP-SGD 裁剪与噪声、字段最小化率、简化水印 z 分数、完整 Wilson 区间、严重度加权风险、群体选择率/TPR、steering、编辑/遗忘目标、工具 Allow 合取、guardrail 阈值和风险约束优化。空分母均按 N/A 处理；0 个 operatorname、0 个未转义美元分隔符。
 - **visual_status**：新增导航表；威胁模型使用资产/主体/攻击面/影响清单，注入攻击用分阶段列表，评估结果和系统控制用表格/状态关系表达。考虑到这些顺序关系已由紧凑清单与主讲链接承接，本章不重复添加流程图。
-- **evidence**：当日定向核对 NIST AI RMF 1.0 官方状态、NIST AI 600-1、OWASP LLM Top 10 2026 与 Agentic Top 10 2026、C2PA 2.5、NIST SP 800-218/218A 和 SLSA 1.2 官方原始页面/规范。OWASP 2026 PDF 版本历史的发布日期仍是占位文本，因此只采用资源页日期，并记录这一边界。来源事实及版本、阅读范围和证据限制保存在 research/ai-safety-governance-standards-2026.md；OWASP 2025 历史口径与 2026 更新记于 research/hallucination-evaluation-and-safety-2026.md。
+- **evidence**：当日定向核对 NIST AI RMF 1.0 官方状态、NIST AI 600-1、OWASP LLM Top 10 2026 与 Agentic Top 10 2026、C2PA 2.5、NIST SP 800-218/218A 和 SLSA 1.2 官方原始页面/规范。OWASP 2026 PDF 版本历史的发布日期仍是占位文本，因此只采用资源页日期，并记录这一边界。来源事实及版本、阅读范围和证据限制保存在 research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md；OWASP 2025 历史口径与 2026 更新记于 research/跨册专题/评测与安全/hallucination-evaluation-and-safety-2026.md。
 - **link_status**：76 个 Markdown 链接，49 个本地引用目标均存在、27 个外链；45 对 fenced block 配对闭合；3 个 Python 状态标记均紧邻代码块。无 progress/ 内部路径；git diff --check 通过。新增的标准/分类官方来源已定向阅读，其余旧论文和动态外链全量终审留待第四册收口。
 - **sync_status**：GLOSSARY_EN_ZH.md 将 jailbreak 分类更新为 OWASP LLM01:2026 direct prompt injection 子类。新增标准与版本证据研究记录；原有 EXERCISES.md 已覆盖安全、红队、提示注入、权限和 Agent 安全，不重复增题。PAPERS.md 不纳入行业清单和标准；简介、目录摘要仍准确。
 - **open_risks**：3 个 Python 示例未执行；27 个外链未完成第四册全量终审。C2PA/OWASP/NIST/SLSA 动态版本应在册级收口时复查；NIST AI RMF 1.0 与 OWASP PDF 的版本发布日期边界已明示。第四册第 14—19 章、整册连续复读和最终门禁待处理，不标记本册完成；PDF 未更新。
@@ -519,7 +519,7 @@
 - **evidence**：检查条目所列来源类型与论文主张是否匹配，并按模型/数据/预算限定结果。定向阅读 DeepSeek-R1 arXiv v2（修订 2026-01-04）、DAPO v2（2025-05-20）、Dr.GRPO v2（2025-10-06）元数据与摘要，OpenAI 当前 function calling 官方指南、MCP 2026-07-28 规范，以及 GPT-2 原始 OpenAI 论文；章节补充 GPT-2 直达链接并固定 R1/DAPO/Dr.GRPO 版本。其余外链语法和本地目标静态检查通过，完整外链内容终审留在册级门禁。
 - **visual_status**：新增 10 行书系主题导航表，按论文条目组别连接对应主讲；无复杂数据流或算法图示需求，不新增 Mermaid/图片。
 - **link_status**：107 个 Markdown 链接，其中 49 个本地目标全部存在、58 个外链；0 个 fenced code block；无 progress/ 内部路径。git diff --check 通过。
-- **sync_status**：PAPERS.md 中 DeepSeek-R1、DAPO、Dr.GRPO 的引用固定到已核对版本；research/test-time-compute-and-evaluation-2026.md 新增 DAPO/Dr.GRPO 来源、版本、作者报告和边界。OpenAI function calling 与 MCP 来源证据已在 research/agent-tool-calling-security-2026.md 留存。简介第 14 章摘要仍准确，目录无需调整；题库、练习、术语表无需复制论文索引。
+- **sync_status**：PAPERS.md 中 DeepSeek-R1、DAPO、Dr.GRPO 的引用固定到已核对版本；research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md 新增 DAPO/Dr.GRPO 来源、版本、作者报告和边界。OpenAI function calling 与 MCP 来源证据已在 research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md 留存。简介第 14 章摘要仍准确，目录无需调整；题库、练习、术语表无需复制论文索引。
 - **open_risks**：本轮重点核验时效性与章节锚点，不等于第四册所有外链全量终审；余下旧链接将在第四册册级门禁统一检查。整册连续复读与最终验收仍待完成。未运行章节代码、测试、benchmark、模型或 PDF。
 ## 第 15 章逐章扫描与静态精修（2026-10-30）
 
@@ -546,12 +546,12 @@
 | 15.40 | 239 | 15.41 | 264 | 15.42 | 363 |
 
 - **example_status**：加入同一组 100 个请求上的 Pareto 手算：A 为 94/100、0.03 元/请求、p95 1.4 秒；B 为 92/100、0.02 元、0.8 秒，二者均可能非支配；C 为 91/100、0.025 元、1.2 秒，被 B 支配。静态复核 Adam 首步结果约 0.6838/0.6738；补充负二阶矩拒绝分支。另静态复核 temperature/top-p 分布、greedy 与 beam 序列概率、FSDP 理想状态份额 80/8=10 GB/rank、retriever×reranker 的 0.90×0.70=0.63、pass@5 组合数和危险漏判/安全误拒分母。15.42 客服知识库是假设教学场景，所有构造数字均非生产测量。
-- **evidence**：对照阅读 `arXiv:2407.16833v2` 摘要、引言和 §3.1—§3.3：9 个 LongBench/∞Bench 英语 query 数据集、三种指定模型与检索设置下的作者结果，同时保留 GPT-3.5-Turbo 在两个超窗数据集上的例外；阅读 `arXiv:2501.01880v1` 的摘要、筛题/扩数据说明和结果，限定其 QA、摘要式/分块检索与对话任务结论。检查 Anthropic 2024-12-19 页面中的 workflow/agent 操作性区分和当前工具生态过时提示。CoT v2、Judge v4、FActScore v2 的来源范围一并记录于 `research/method-comparison-evidence-2026.md`；AdamW v3 证据沿用既有优化器研究记录。没有把论文比较外推成当下所有产品成本或统一排名。
+- **evidence**：对照阅读 `arXiv:2407.16833v2` 摘要、引言和 §3.1—§3.3：9 个 LongBench/∞Bench 英语 query 数据集、三种指定模型与检索设置下的作者结果，同时保留 GPT-3.5-Turbo 在两个超窗数据集上的例外；阅读 `arXiv:2501.01880v1` 的摘要、筛题/扩数据说明和结果，限定其 QA、摘要式/分块检索与对话任务结论。检查 Anthropic 2024-12-19 页面中的 workflow/agent 操作性区分和当前工具生态过时提示。CoT v2、Judge v4、FActScore v2 的来源范围一并记录于 `research/book-04-llm-encyclopedia/method-comparison-evidence-2026.md`；AdamW v3 证据沿用既有优化器研究记录。没有把论文比较外推成当下所有产品成本或统一排名。
 - **code_status**：唯一 Python 示例位于 15.2，使用 Python 3 标准库 `math`、`numbers`，给出保存/运行方法、手算预期输出和“静态审阅，未运行（2026-10-30）”状态。新增对负二阶矩状态的拒绝及对应分支；代码未运行，预期输出不是运行结果。本轮没有运行程序、测试、模型或 benchmark。
 - **formula_status**：静态复核 Adam/AdamW 更新及首步数值、top-k/top-p 累计概率、温度示例、GQA/KV 容量、并行 batch、状态分片、检索条件概率、总成本账本、pass@k、FNR/FPR 等。补足 top-k 的 `1≤k≤V`、温度 `T>0`、top-p `p_cut∈(0,1]`，说明过滤后重归一化及 top-k/top-p 组合顺序需按实现记录。稀疏 mask 的精确目标和 dense 配对集差异仍明确区分。0 个 `operatorname`、0 个美元数学分隔符。
 - **visual_status**：新增 18 行跨册导航表；保留 Pareto、训练状态、检索链路和混淆矩阵对照表。全章 35 个 math 围栏和 1 个 Python 围栏；无 Mermaid 或图片需求，比较关系已由导航表/对照表承载。
 - **link_status**：126 个 Markdown 链接，其中 41 个本地目标全部存在、85 个外链；36 个围栏块（35 math、1 Python）配对闭合；无 `progress/` 正文路径。新增/固定的 RAG、Anthropic、CoT、Judge 与 FActScore 来源已定向阅读；`git diff --check` 通过。
-- **sync_status**：`PAPERS.md` 将 AdamW 固定到 v3、FActScore 固定到 v2、RAG/LC 两篇固定到 `2407.16833v2` 与 `2501.01880v1`、Judge 固定到 v4、CoT 忠实性论文固定到 v2。新研究证据和适用边界写入 `research/method-comparison-evidence-2026.md`。没有新增需要更新的术语定义或练习；简介第 15 章摘要仍准确，目录结构未变。
+- **sync_status**：`PAPERS.md` 将 AdamW 固定到 v3、FActScore 固定到 v2、RAG/LC 两篇固定到 `2407.16833v2` 与 `2501.01880v1`、Judge 固定到 v4、CoT 忠实性论文固定到 v2。新研究证据和适用边界写入 `research/book-04-llm-encyclopedia/method-comparison-evidence-2026.md`。没有新增需要更新的术语定义或练习；简介第 15 章摘要仍准确，目录结构未变。
 - **open_risks**：Adam/AdamW 示例未执行；85 个外链中，本轮完成新增重点来源定向阅读，其他来源仍待第四册册级链接与证据终审。正文 15.1—15.42 作为支持型比较条目的判断依据是本册工具书契约及明确主讲导航；不作为 42 个独立完整讲解课验收。第四册第 16—19 章、整册连续复读和最终门禁未完成，不能标记本册完成。PDF 未更新；下一步处理第 16 章《多模态学习》。
 ## 第 16 章逐章扫描与静态精修（2026-10-30）
 
@@ -560,7 +560,7 @@
 - **candidate_disposition**：不新增、拆分或迁移章节。16.1—16.14 继续提供表示、对齐、VLM、连接器和指令微调的概念入口；16.15—16.21 分别指向视觉生成、视频与语音主讲；16.22—16.28 保留统一路线、评估、安全、事故和产品账本速查。完整推导沿章首导航进入第十五册、第五/六/十一/十八册专题。
 - **length_status**：按解释性中文字符计数，排除标题、表格、围栏代码/公式、状态标记；编号单元均为有主讲链接的支持型百科入口，不承担独立完整教程，故不按 1,000/1,800 字教学单元门槛验收。逐项计数：16.1 141、16.2 218、16.3 160、16.4 112、16.5 206、16.6 240、16.7 113、16.8 147、16.9 98、16.10 86、16.11 87、16.12 102、16.13 109、16.14 181、16.15 143、16.16 69、16.17 155、16.18 170、16.19 167、16.20 162、16.21 149、16.22 157、16.23 126、16.24 216、16.25 192、16.26 73、16.27 193、16.28 127、16.31 293。16.0 引言/导航为 200；16.29 是来源索引（209，含来源注释），16.30 是练习题（208，含题目），均非讲解单元。
 - **example_status**：复算 16 kHz × 60 秒 = 960,000 个采样点；336×336 图像、patch=14 得 576 个视觉 token，双倍高宽得 2,304 个，序列 token pair 数约增至 16 倍；四字段票据例的输入保真为 3/4、上下文证据召回 2/4、claim 支持率 2/3；CLIP 构造 logits 8/2 得正例概率约 0.9975；WER 构造例为 (1+1+2)/20=20%。示例值均为教学构造输入。代码例预期仅打印 multimodal audit toy: ok，由静态逐句推演得出。
-- **evidence**：定向阅读 [Image-based Prompt Injection, arXiv:2603.03637](https://arxiv.org/abs/2603.03637) 的摘要、引言、IV-A 和 IV-C。论文报告在 COCO 单图、无附加文字上下文、GPT-4-turbo 和指定嵌入配置下的最高 64% 攻击成功率；正文限定于该实验，不外推为总体风险率。来源、方法范围和证据边界记录于 research/hallucination-evaluation-and-safety-2026.md。C2PA 2.5 技术规范已在 research/ai-safety-governance-standards-2026.md 记录签名/来源验证与内容真实性的边界。
+- **evidence**：定向阅读 [Image-based Prompt Injection, arXiv:2603.03637](https://arxiv.org/abs/2603.03637) 的摘要、引言、IV-A 和 IV-C。论文报告在 COCO 单图、无附加文字上下文、GPT-4-turbo 和指定嵌入配置下的最高 64% 攻击成功率；正文限定于该实验，不外推为总体风险率。来源、方法范围和证据边界记录于 research/跨册专题/评测与安全/hallucination-evaluation-and-safety-2026.md。C2PA 2.5 技术规范已在 research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md 记录签名/来源验证与内容真实性的边界。
 - **code_status**：唯一 Python 示例的可执行语句未改动；补充“静态审阅，未运行（2026-10-30）”、Python 3.9+ 标准库、保存/运行命令和静态预期输出。手算 token 数 660、claim support 1.0、应拒样本漏判率 0.5，空 claim 和无应拒样本返回 None。未运行章节代码、测试、模型、benchmark 或 PDF。
 - **formula_status**：静态核对链式条件概率、patch 数/视频长度、token budget 与平方注意力边界、输入保真/证据召回/claim 支持、CLIP 温度 softmax、SigLIP pair logistic、音频 sample/codec 数、WER/CER 和成功成本定义域。7 个 math 围栏和 35 对美元行内公式分隔符配对；0 个 operatorname。
 - **visual_status**：新增 10 行跨册导航；保留 6 个关系表（导航、连接器、统一路线、评估切片、账本、产品工作流）以及数值推演。没有增加 Mermaid；主链路由条件概率、数值例和端到端账本表表达。
@@ -571,9 +571,9 @@
 ## 第 17 章逐章扫描与静态精修（2026-10-30）
 
 - **scope**：全文复读原 823 行 `chapters/17-图像生成与视频生成.md`，保留 17.0—17.23 编号和主题入口，改为百科速查、数值账本及专题路由。现稿 404 行，新增跨册主讲导航，分别指向第十五册扩散基础、Stable Diffusion/DALL·E、视频生成/World Model、评估与安全章节。
-- **chapter_scan**：检查生成路线、条件、采样、表示压缩、视频时序与评估条目是否形成可查路径，哪些段落重复主讲、哪些当前信息需要版本/生命周期限定，以及交互式视频评估是否有新的可迁移入口。扫描覆盖 2025-10-30 至 2026-10-30；资料类型包括原始论文/预印本、OpenAI 官方研究说明与帮助中心、C2PA 2.5 规范及现有研究记录。复用扩散和采样证据 `research/diffusion-generation-guidance-and-sampling-2026.md`、视频/world model 证据 `research/video-generation-world-modeling-and-sora-lifecycle-2026.md`、Flow Matching 证据 `research/flow-matching-and-video-generation-2026.md`；本轮重核官方 Sora 停止服务日期，并定向阅读 WBench 与 World-in-Context 原始论文页面。
+- **chapter_scan**：检查生成路线、条件、采样、表示压缩、视频时序与评估条目是否形成可查路径，哪些段落重复主讲、哪些当前信息需要版本/生命周期限定，以及交互式视频评估是否有新的可迁移入口。扫描覆盖 2025-10-30 至 2026-10-30；资料类型包括原始论文/预印本、OpenAI 官方研究说明与帮助中心、C2PA 2.5 规范及现有研究记录。复用扩散和采样证据 `research/跨册专题/数据与实验/diffusion-generation-guidance-and-sampling-2026.md`、视频/world model 证据 `research/跨册专题/综合研究/video-generation-world-modeling-and-sora-lifecycle-2026.md`、Flow Matching 证据 `research/跨册专题/综合研究/flow-matching-and-video-generation-2026.md`；本轮重核官方 Sora 停止服务日期，并定向阅读 WBench 与 World-in-Context 原始论文页面。
 - **candidate_disposition**：扩散推导、scheduler、DiT/VAE/CFG、DALL·E 和 ControlNet 的完整机制回到第十五册 06—07；视频生成、运动/状态和 world model 回到第十五册 08；FID/FVD、生成安全和 provenance 回到第十五册 11。本章保留对比表、关键算式、可复算例子及失败诊断。Flow Matching 定位为概率路径上的速度场训练框架，不当作与 U-Net/DiT 并列的网络结构；Pyramidal Flow Matching 作为视频路线短条目链接到原论文，其专题展开待第十五册第 08 章周期审视。WBench v1 提供多轮视频世界模型的五维/22 子指标入口；World-in-Context v1 为新近预印本，仅作视角、动作与摄像机联合控制的研究入口，论文结果不外推到真实环境。未发现需改变第四册 19 章骨架的主题。
-- **lifecycle_update**：Sora 段落从当前产品说明改为历史研究与服务生命周期记录。OpenAI 官方帮助中心截至 2026-10-30 明确网页/应用于 2026-04-26 停止、API 于 2026-09-24 停止；来源状态更新在 `research/video-generation-world-modeling-and-sora-lifecycle-2026.md`。不把 2024 报告或 2025 system card 当作当前可调用能力。
+- **lifecycle_update**：Sora 段落从当前产品说明改为历史研究与服务生命周期记录。OpenAI 官方帮助中心截至 2026-10-30 明确网页/应用于 2026-04-26 停止、API 于 2026-09-24 停止；来源状态更新在 `research/跨册专题/综合研究/video-generation-world-modeling-and-sora-lifecycle-2026.md`。不把 2024 报告或 2025 system card 当作当前可调用能力。
 - **length_status**：依第四册工具书契约，17.0—17.20 是有完整主讲去向的支持型查询单元，不承担独立教程；合并解释性中文字符共 **3,509**，高于整篇核心单元门槛。逐节计数排除标题、表格、公式/代码围栏、行内公式、链接目标和状态标记；17.21 为来源索引，17.22 为练习路由，17.23 为总结，均不另作讲解单元：
 
 | 单元 | 汉字 | 单元 | 汉字 | 单元 | 汉字 |
@@ -588,7 +588,7 @@
 | 17.21 | 28 | 17.22 | 55 | 17.23 | 214 |
 
 - **example_status**：手算前向扩散 `ᾱ=.36, x₀=2, ε=-1 → xₜ=.4`，再以 `v=-2.2` 还原 `x₀=2, ε=-1`；DiT patch 从 16 到 64 token 时 dense pair 数从 256 到 4,096（16 倍）；512×512 RGB 的 786,432 个标量映射到 64×64×4 latent 的 16,384 个标量，比例 1/48；CFG 构造向量例 `(1,0),(2,1),g=3 → (4,3)`；16×32×32 个视频位置为 16,384 token、dense pair 为 268,435,456；一维高斯示例 FID 为 2；采纳率调整后的教学延迟为 2,000 ms 与 2,400 ms/成功输出。上述数字均为构造输入，不代表模型或硬件实测。
-- **evidence**：保留 DDPM/CFG、少步采样、DiT/LDM、FID/FVD 原始来源和适用边界；交互式评估沿 arXiv:2605.25874v1 限定为 289 个案例、1,058 轮、五个维度及 22 个自动子指标。arXiv:2610.33169v1 的控制方式/结果只按该预印本的 WBench 配置描述。C2PA 2.5 的来源和签名验证不能证明内容陈述真实或已授权，复用 `research/ai-safety-governance-standards-2026.md`。Sora 生命周期定向核验来源为 OpenAI Help Center，发布日期与阅读位置见研究记录。
+- **evidence**：保留 DDPM/CFG、少步采样、DiT/LDM、FID/FVD 原始来源和适用边界；交互式评估沿 arXiv:2605.25874v1 限定为 289 个案例、1,058 轮、五个维度及 22 个自动子指标。arXiv:2610.33169v1 的控制方式/结果只按该预印本的 WBench 配置描述。C2PA 2.5 的来源和签名验证不能证明内容陈述真实或已授权，复用 `research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md`。Sora 生命周期定向核验来源为 OpenAI Help Center，发布日期与阅读位置见研究记录。
 - **code_status**：保留唯一 Python 标准库示例的全部可执行语句；补充 Python 3.9+、保存/运行方法、手算预期和“静态审阅，未运行（2026-10-30）”状态。基础配置 latent_cells=4,096、延迟/采纳率=2,000 ms；快速配置为 2,400 ms；零采纳率触发拒绝分支。未运行代码、测试、模型、benchmark 或 PDF。
 - **formula_status**：13 个 math 围栏、1 个 Python 围栏，全部配对；检查扩散闭式加噪、噪声/x0/v 互换、反向均值适用范围、CFG 两种系数约定、latent 元素比例、patch/token pair、身份/闪烁代理、FID 与成功成本定义域。76 对行内美元公式；无 `operatorname`、无 progress 路径。
 - **visual_status**：新增五行专题导航和多张差异/证据表；保留扩散、VAE、attention、视频 token、编辑指标和单位成功成本的数值解释。没有 Mermaid；流程关系由正文、公式和路由表呈现。
@@ -621,7 +621,7 @@
 - **formula_status**：6 个 math 围栏覆盖采样点、log-Mel、WER/CER、关键字段、codec token 和单位成功成本；1 个 text 流程围栏、1 个 Python 围栏；围栏 16 个标记/8 对闭合，行内美元数学 22 对；0 个 operatorname；无 progress/ 正文路径。核查 WER/CER 与关键字段的分母、codec q/D/K 定义域、成本分子与成功 cohort 的对应，以及串行阶段相加只作教学代理。
 - **visual_status**：新增主讲路由表；表示路线、端到端架构、评估口径和故障阶段使用对照表；barge-in 用最小状态文本流程与 trace 边界说明。无需新增 Mermaid。
 - **link_status**：43 个 Markdown 链接，27 个本地目标全部存在、16 个外链；EXERCISES 的阶段锚点存在；目标链接无断链。重点新增/固定论文页面已定向阅读；其他章节外链仍待第四册最终外链门禁。git diff --check 通过。
-- **sync_status**：PAPERS.md 将 Qwen3-ASR、mu-bench、Qwen3-TTS、LP-TTS-Bench 固定到 v2/v1 版本链接；研究证据仍在 research/speech-recognition-generation-and-realtime-2026.md，未写入进度事实。GLOSSARY_EN_ZH.md 已有 UER、LP-TTS-Bench、TTFC、RTF、ARIA、WER/CER 术语；EXERCISES.md 已有 28A—28C 覆盖 CTC/RNN-T、业务 WER/UER、韵律评测，不重复添加。简介第 18 章摘要和目录摘要准确，无需改动。
+- **sync_status**：PAPERS.md 将 Qwen3-ASR、mu-bench、Qwen3-TTS、LP-TTS-Bench 固定到 v2/v1 版本链接；研究证据仍在 research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md，未写入进度事实。GLOSSARY_EN_ZH.md 已有 UER、LP-TTS-Bench、TTFC、RTF、ARIA、WER/CER 术语；EXERCISES.md 已有 28A—28C 覆盖 CTC/RNN-T、业务 WER/UER、韵律评测，不重复添加。简介第 18 章摘要和目录摘要准确，无需改动。
 - **open_risks**：Python 示例仅静态审阅；16 个外链未完成第四册整册最终核查；模型测量端点和动态官方实现仍须按部署版本重核。第四册第 19 章、全册连续复读和最终门禁待做。PDF 未更新。
 - **follow_up**：连续复读时补充 `C_success` 定义域：`P_task_success>0`；零成功时单位成功成本无定义，报告 N/A。代码未变化。
 
@@ -632,7 +632,7 @@
 - **candidate_disposition**：没有发现需新增、拆分或迁移第四册章节的主线。保留机制轴定义、一个压缩/候选漏选手算、KV cache 账本与故障诊断表；各机制的推导、模型规格和系统实现转到第二十一册第 75—95 章。GPT-6 Astra、GLM-5.3 长任务、Kimi K3 harness 继续可从本章入口到第六册 18、第十六册 20、第十七册 15。MSAR 只据 arXiv 摘要描述方向，不记录效果数字或通用比较结论。
 - **length_status**：核心连续解释单元在模型快照前含 1,930 个解释性汉字，排除标题、表格、链接目标、引用和格式标记后计数，达到核心单元 1,800 下限。轴对照、诊断、模型快照与章节导航表均为带主讲入口的支持型索引，不作为独立教程计数。
 - **example_status**：教学构造输入 16 个 token，每 4 个压一块，得到 4 个候选；top-2 漏掉排名第三的证据块，预算提到 3 可修复候选漏选；若压缩已丢掉定义限定词，dense read 也不能重建原 token。另手算完整 KV 下界：`L=2,T=16,H_kv=2,d_h=4,b=2 bytes`，每 token/层 K+V 为 32 bytes，16 token 为 512 bytes/层，两层为 1,024 bytes；说明不含对齐、元数据、量化 scale、workspace 和 allocator 开销。所有数值均为教学输入。
-- **evidence**：阅读 Attention Residuals 方法说明；ICML 2025 DeepCrossAttention 官方论文页摘要；Kimi Linear v2 方法/结果切片；DeepSeek V4 CSA/HCA 与 serving cache 段；mHC v2 双随机映射、Sinkhorn 与特定开销报告；MSAR 摘要。模型披露使用 Gemini 4 Argon 官方卡、Mistral 模型文档/NVIDIA 口径页、OpenAI GPT-6.1 Terra 发布与 API 页、Anthropic Haiku 5.5 Transparency Hub 摘要和产品页。版本、支持事实与证据边界分别写入 `research/transformer-architecture-research-2026.md` 和 `research/frontier-model-architecture-scan-2026.md`。Mistral 的 49B/52B 按每 token 专家参数与计入 embedding/输出层的口径解释；Haiku 5.5 系统卡 PDF 因文件过大未读取，仅使用公开摘要。
+- **evidence**：阅读 Attention Residuals 方法说明；ICML 2025 DeepCrossAttention 官方论文页摘要；Kimi Linear v2 方法/结果切片；DeepSeek V4 CSA/HCA 与 serving cache 段；mHC v2 双随机映射、Sinkhorn 与特定开销报告；MSAR 摘要。模型披露使用 Gemini 4 Argon 官方卡、Mistral 模型文档/NVIDIA 口径页、OpenAI GPT-6.1 Terra 发布与 API 页、Anthropic Haiku 5.5 Transparency Hub 摘要和产品页。版本、支持事实与证据边界分别写入 `research/跨册专题/模型架构/transformer-architecture-research-2026.md` 和 `research/book-04-llm-encyclopedia/frontier-model-architecture-scan-2026.md`。Mistral 的 49B/52B 按每 token 专家参数与计入 embedding/输出层的口径解释；Haiku 5.5 系统卡 PDF 因文件过大未读取，仅使用公开摘要。
 - **code_status**：本章无可执行代码；未运行代码、测试、模型、benchmark 或 PDF。
 - **formula_status**：唯一 KV 近似式 `M=2LTH_kv d_h b` 已定义变量、字节单位和忽略项，并手算到 1,024 bytes。正文有 13 对行内美元分隔符；无 math 围栏、`operatorname` 或 HTML 数学标记。
 - **visual_status**：机制轴、失败诊断、披露层级和专题去向由四张有说明的表呈现。没有独立时序或系统流程需要图；未新增 Mermaid。

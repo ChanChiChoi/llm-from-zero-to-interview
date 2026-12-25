@@ -9,7 +9,7 @@
 
 - 正文：book-23-ai-infra/chapters/10-checkpoint存储-加载-恢复和生命周期管理.md
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/10-checkpoint存储-加载-恢复和生命周期管理.md
-- 研究记录：research/book23-checkpoint-lifecycle-2026-12-01.md
+- 研究记录：research/book-23-ai-infra/book23-checkpoint-lifecycle-2026-12-01.md
 
 ## 修订要点
 
@@ -21,7 +21,7 @@
 
 ## 研究来源与限制
 
-来源和边界记于 research/book23-checkpoint-lifecycle-2026-12-01.md，包括 PyTorch Distributed Checkpoint 2.15、PyTorch async recipe、DeepSpeed checkpoint API、AWS S3 对象语义和 PyTorch deterministic algorithms 文档。框架格式、重分片和版本兼容按具体支持矩阵验证；没有给出通用性能或成本数值。
+来源和边界记于 research/book-23-ai-infra/book23-checkpoint-lifecycle-2026-12-01.md，包括 PyTorch Distributed Checkpoint 2.15、PyTorch async recipe、DeepSpeed checkpoint API、AWS S3 对象语义和 PyTorch deterministic algorithms 文档。框架格式、重分片和版本兼容按具体支持矩阵验证；没有给出通用性能或成本数值。
 
 ## 验收与下一步
 

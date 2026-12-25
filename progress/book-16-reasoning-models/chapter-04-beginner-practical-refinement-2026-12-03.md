@@ -30,7 +30,7 @@
 
 ## 证据与数值核验
 
-新增和复核来源及其结论范围见 [`book16-ch04-verifier-reward-model-evidence-2026-12-03.md`](../../research/book16-ch04-verifier-reward-model-evidence-2026-12-03.md)。其中包括 Cobbe 等人的 6B verifier 候选数曲线、Lightman 等人的 MATH/PRM800K 范围、TCGBench-Lite 的 DR@50 与 VAcc@50 定义和配置、TRL v0.26.0 的成对数据接口，以及合成 gold RM 过优化实验的限制。课程页只作为讲解组织参考。
+新增和复核来源及其结论范围见 [`book16-ch04-verifier-reward-model-evidence-2026-12-03.md`](../../research/book-16-reasoning-models/book16-ch04-verifier-reward-model-evidence-2026-12-03.md)。其中包括 Cobbe 等人的 6B verifier 候选数曲线、Lightman 等人的 MATH/PRM800K 范围、TCGBench-Lite 的 DR@50 与 VAcc@50 定义和配置、TRL v0.26.0 的成对数据接口，以及合成 gold RM 过优化实验的限制。课程页只作为讲解组织参考。
 
 教学算例复核：
 

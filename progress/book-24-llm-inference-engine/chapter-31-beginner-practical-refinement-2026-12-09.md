@@ -26,7 +26,7 @@
 
 ## 研究与证据
 
-- 研究证据见 [book24-speculative-decoding-evidence-2026-12-09.md](../../research/book24-speculative-decoding-evidence-2026-12-09.md)。
+- 研究证据见 [book24-speculative-decoding-evidence-2026-12-09.md](../../research/book-24-llm-inference-engine/book24-speculative-decoding-evidence-2026-12-09.md)。
 - 主要依据两篇 speculative sampling 原始论文、SGLang v1.0.0 推测解码/参数/自适应文档与 metrics collector、SGLang Team 的 DSpark 工程文章，以及 Harvard MaDSys 课程讲义。
 - 论文支持经典拒绝采样的分布保持条件；官方文档支持指定版本的参数和部分支持矩阵；工程文章和课程讲义分别作为负载成本解释及教学组织参考。没有把论文或团队 benchmark 数字外推成普遍收益。
 - SGLang 文档页面中算法表的列举并非处处一致；正文保留了固定版本边界，并要求部署者核实实际 release、模型 recipe 和启动帮助。
@@ -46,4 +46,3 @@
 
 - 第三十一章已完成本轮正文精修；下一步继续第三十二章 multi-turn、tool use 和 agent serving，不因本条记录停止第六册及之后的持续审阅。
 - 尚未在具体生产模型/硬件验证 SGLang v1.0.0 兼容组合或性能收益；正文明确把这部分留给部署者按目标 release 做验证。
-

@@ -8,7 +8,7 @@
 - 将显存划分、block pool、block table、free queue、prefix cache、引用计数、eviction、preemption/recompute、CPU offload 和 hybrid cache 串成一条容量管理路径。
 - 用企业助手共享 prompt 前缀的场景解释复用，用 waiting、cache 满和 preemption 场景解释容量压力。
 - 移除了原文的推导公式和代码片段；明确 chunked prefill 控制单轮工作量，本身不减少 full attention 请求需要保留的 KV；参数说明和 vLLM V1 默认策略均限制到 v0.32.0。
-- 研究来源、证据等级和版本边界见 `research/book24-memory-management-evidence-2026-12-08.md`。
+- 研究来源、证据等级和版本边界见 `research/book-24-llm-inference-engine/book24-memory-management-evidence-2026-12-08.md`。
 
 ## 静态核对
 

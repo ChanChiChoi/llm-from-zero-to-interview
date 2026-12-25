@@ -14,7 +14,7 @@
 ## 章级扫描与候选处置
 
 - **检索日期与范围：** 2026-11-03；重点查看 2025—2026 的安全评估证据、应用风险分类、Agent 运行时控制接口和评估工具公开入口。结合本章第 1—11 章已有材料检查综合复习是否遗漏风险、分母、系统控制或证据边界。扫描不是穷尽证明。
-- **来源记录：** International AI Safety Report 2026、OWASP GenAI LLM Top 10 2026、OWASP Agent Control Standard、OpenAI Evals README 的事实、阅读位置和证据边界见 `research/safety-evaluation-gap-and-application-taxonomies-2026-11-03.md`；已有风险分类与 ACS 背景见 `research/safety-alignment-overview-2026-11-03.md`。研究记录只存来源知识，不记录本章审阅决定。
+- **来源记录：** International AI Safety Report 2026、OWASP GenAI LLM Top 10 2026、OWASP Agent Control Standard、OpenAI Evals README 的事实、阅读位置和证据边界见 `research/book-08-ai-safety-alignment/safety-evaluation-gap-and-application-taxonomies-2026-11-03.md`；已有风险分类与 ACS 背景见 `research/跨册专题/训练与优化/safety-alignment-overview-2026-11-03.md`。研究记录只存来源知识，不记录本章审阅决定。
 
 | 候选主题 | 去向 | 决定与边界 |
 | --- | --- | --- |

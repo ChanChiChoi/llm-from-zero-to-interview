@@ -11,7 +11,7 @@
 - 在缩写首次出现处补充面向初学者的解释，覆盖 TTFT、TPOT、Recall@5、baseline、embedding、reranker、judge、trace、tokenizer、special token、chat template、schema、GPU、prefill、decode 和 Prompt injection。
 - 补充帕累托取舍的直白解释，避免只给术语。
 - 在结尾增加“离线正确率上涨是否足以批准上线”的面试回答示范，要求答者说明同口径对照、分桶、硬约束、灰度观察、暂停信号、责任人和回滚条件。
-- 核对 DORA、NIST、Google SRE、PMI 与教学材料的适用范围；当前证据和来源另存于 research/book19-ch13-project-delivery-current-evidence-2026-12-04.md。
+- 核对 DORA、NIST、Google SRE、PMI 与教学材料的适用范围；当前证据和来源另存于 research/book-19-practitioner-playbook/book19-ch13-project-delivery-current-evidence-2026-12-04.md。
 
 ## 静态验收
 

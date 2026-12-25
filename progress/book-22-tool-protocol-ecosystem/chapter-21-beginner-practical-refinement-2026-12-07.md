@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-- 研究记录：[MCP Resources 选择与新鲜度证据](../../research/book22-ch21-mcp-resources-selection-freshness-evidence-2026-12-07.md)。
+- 研究记录：[MCP Resources 选择与新鲜度证据](../../research/book-22-tool-protocol-ecosystem/book22-ch21-mcp-resources-selection-freshness-evidence-2026-12-07.md)。
 - 核对 MCP `2026-07-28` Resources、Subscriptions、Pagination、Caching 与 Roots 官方规范。
 - 重点核验模板与固定资源区别、Resource 内容表示、授权主体下列表可见性、通知流与更新内容的区别、cursor 和缓存提示边界，以及 URI/文件路径安全。
 

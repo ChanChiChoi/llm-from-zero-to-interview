@@ -9,7 +9,7 @@
 - 以并发退换货助手为例，沿等待、prefill、decode、KV 使用、完成/取消解释 Scheduler 的工作；把 token、请求数和 KV 容量作为不同的容量视角。
 - 将教学伪代码改为值班检查单，补充队列增长、TTFT、后续 token 延迟和 KV retraction 的排查路径。
 - 将 Decode-first、prefill 配额和 cache-aware admission 写成策略选项，避免宣称它们是所有 SGLang 版本固定的默认行为；区分教学 budget 与具体命令行参数。
-- 新增技术事实与版本边界记录：`research/book24-sglang-scheduler-evidence-2026-12-09.md`。
+- 新增技术事实与版本边界记录：`research/book-24-llm-inference-engine/book24-sglang-scheduler-evidence-2026-12-09.md`。
 
 ## 验收
 

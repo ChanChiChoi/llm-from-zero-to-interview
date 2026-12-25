@@ -12,7 +12,7 @@
 - 将 copy/migrate、pull/push 控制语义、共享访问与多级 KV service 分成不同轴，避免把共享直接等同于零拷贝或远端每 token 读取。
 - 以交接状态和逻辑 block 映射解释 paged KV；强调 worker-local block ID 不等于可跨 worker 使用的全局地址。
 - 补充目标 reservation 的时机权衡、session/迟到通知、源与目标生命周期、layout/rank 映射、cache locality 与 admission、租户缓存隔离。
-- 以官方文档和论文的版本边界给出当前实现例子；研究资料及未验证边界记录于 research/book24-kv-cache-migration-sharing-routing-evidence-2026-12-09.md。
+- 以官方文档和论文的版本边界给出当前实现例子；研究资料及未验证边界记录于 research/book-24-llm-inference-engine/book24-kv-cache-migration-sharing-routing-evidence-2026-12-09.md。
 
 ## 校验
 

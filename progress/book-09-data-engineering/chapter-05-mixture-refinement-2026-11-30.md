@@ -19,11 +19,11 @@
 
 ## 研究证据
 
-本轮核对并用于正文的外部材料见 `research/data-mixture-practical-evidence-2026-11-30.md`，包括 Megatron Bridge manifest 配置、EACL 2026 方法分类、RegMix、ACL 2025 多语言实验、ATLAS 预印本、混合训练重复暴露预印本、GRAPE 和 NeurIPS 2025 非线性案例。证据没有被用作通用比例建议。
+本轮核对并用于正文的外部材料见 `research/book-09-data-engineering/data-mixture-practical-evidence-2026-11-30.md`，包括 Megatron Bridge manifest 配置、EACL 2026 方法分类、RegMix、ACL 2025 多语言实验、ATLAS 预印本、混合训练重复暴露预印本、GRAPE 和 NeurIPS 2025 非线性案例。证据没有被用作通用比例建议。
 
 ## 静态验收
 
-- `git diff --check -- book-09-data-engineering/chapters/05-data-mixture与配比.md research/data-mixture-practical-evidence-2026-11-30.md`：通过。
+- `git diff --check -- book-09-data-engineering/chapters/05-data-mixture与配比.md research/book-09-data-engineering/data-mixture-practical-evidence-2026-11-30.md`：通过。
 - Markdown 围栏：16 行围栏、成对；6 个 math 块、1 个 Python 示例块。
 - 标题空行检查：通过；7 个本地链接均存在。
 - 原 Python 代码示例未执行；本轮没有运行测试。

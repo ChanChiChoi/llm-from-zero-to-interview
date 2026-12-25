@@ -6,7 +6,7 @@
 
 ## 二十五本书定位
 
-当前状态：前 24 本主书正文第一版已完成，`book-llm-engineer/` 补充篇第一版已完成。第二十五册围绕多轮客服流程建议项目组织，从数据与任务合同开始，按基线、难例及服务证据滚动修订目录；ABCD 提供可复现起点，企业式复杂度通过有来源标记的样本与版本化知识逐步模拟。其他书册继续按常态化精修与知识更新计划维护；其中第二十四册 `book-24-llm-inference-engine/` 当前落盘第 1-60 章已完成阶段性精修与纵向同步。
+当前状态：前 24 本主书正文第一版已完成。第二十五册围绕多轮客服流程建议项目组织，从数据与任务合同开始，按基线、难例及服务证据滚动修订目录；ABCD 提供可复现起点，企业式复杂度通过有来源标记的样本与版本化知识逐步模拟。其他书册继续按常态化精修与知识更新计划维护；其中第二十四册 `book-24-llm-inference-engine/` 当前落盘第 1-60 章已完成阶段性精修与纵向同步。
 
 1. `book-01-core-30/`：第一册，大模型工程入门与面试主线；面向刚进入大模型领域的读者，以文本模型从输入、训练、生成到验证的工作链路建立共同基础，着重机制解释、项目决策和故障诊断，不替代专题深挖或完整项目实战。
 2. `book-02-advanced-100/`：第二册，进阶 124 讲，沿建模、架构、数据、训练、对齐、Serving、应用和研究判断形成连续主线；多模态部分拆分为理解与对齐、图像/视频生成、语音交互、评估与研究四个单元。第二部分覆盖现代 Transformer 变体、SSM/S4/Mamba 与混合架构。
@@ -37,41 +37,20 @@
 ## 纵向训练系统文件
 
 1. `ROADMAP.md`：3 个月、6 个月、12 个月学习路线。
-2. `KNOWLEDGE_GRAPH.md`：核心知识依赖图谱。
-3. `PROJECTS.md`：项目路线和简历产出。
-4. `PAPERS.md`：论文阅读路线。
-5. `INTERVIEW_BANK.md`：集中面试题库。
-6. `EXERCISES.md`：练习与阶段验收体系。
-7. `GLOSSARY_EN_ZH.md`：中英文术语表。
-8. `ENGLISH_INTERVIEW_TEMPLATES.md`：英文面试表达模板。
+2. `配套资料/KNOWLEDGE_GRAPH.md`：核心知识依赖图谱。
+3. `配套资料/PROJECTS.md`：项目路线和简历产出。
+4. `配套资料/PAPERS.md`：论文阅读路线。
+5. `配套资料/INTERVIEW_BANK.md`：集中面试题库。
+6. `配套资料/EXERCISES.md`：练习与阶段验收体系。
+7. `配套资料/GLOSSARY_EN_ZH.md`：中英文术语表。
+8. `配套资料/ENGLISH_INTERVIEW_TEMPLATES.md`：英文面试表达模板。
 9. [`progress/`](progress/)：书册架构审视、逐章精修、配套修改、验收状态、遗留问题和交接记录；联网新知识与来源证据保存在 `research/`。
 
 第二十册第 24 章以 Claude Sonnet 5.5 Messages API 为例，说明工具回合中的 typed-block 回放、model/prefix/account 绑定、强制 tool choice 限制、拒答分类与实际 fallback 模型追踪。动态接口事实按官方文档查阅日期标注；System Card 和 benchmark 结论仅代表发布方的特定评估，不推断参数、内部架构、完整训练 recipe 或生产 SLO。详见 [Sonnet 5.5 研究记录](research/model-update-2026-09/claude-sonnet-5.5-source-notes.md)。
 
 ## 推荐学习顺序
 
-1. 先学第一册，建立完整主线。
-2. 同步查第四册，用作概念词典。
-3. 用第十三册补数学短板。
-4. 用第十四册补 PyTorch 和工程实现短板。
-5. 学第三册，把理论转成代码和项目。
-6. 学第五册，补齐训练全流程和训练 debug 能力。
-7. 学第六册，补齐部署、推理服务和生产系统能力。
-8. 学第七册，建立评估和实验方法能力。
-9. 学第九册，深入理解数据工程和数据智能。
-10. 学第八册，补齐 safety、alignment 和模型行为控制。
-11. 学第十五册、第十六册、第十七册，深入多模态、reasoning 和 Agent 专题。
-12. 学第二十一册，系统补齐 Transformer 深度、Mamba/SSM 等后 Transformer 架构和未来架构判断能力。
-13. 学第十册，训练论文精读、复现和研究能力。
-14. 学第十一册，集中训练系统设计面试。
-15. 学第十二册，打磨简历、项目表达和完整面试策略。
-16. 用第十八册理解大模型产品化和真实落地。
-17. 用第十九册补齐真实工作中的坑、事故、排查路径和资深表达。
-18. 用第二十册补齐 harness、coding agent runtime、Claude Code/OpenCode/Codex 架构分析和 evaluation harness 工程能力。
-19. 用第二十二册补齐 function calling、MCP、A2A、Skill、插件系统和工具协议生态能力。
-20. 用第二十三册补齐 AI Infra、GPU 集群、训练平台、推理平台、可观测性和成本治理能力。
-21. 用第二十四册补齐推理框架、serving engine、vLLM/SGLang 架构和 PD 分离能力。
-22. 最后回到第二册，补齐研究深度和前沿视野。
+见[推荐学习顺序与分阶段路线](ROADMAP.md#推荐学习顺序)。
 
 ## 文件维护原则
 
@@ -87,7 +66,7 @@
 
 ## 2026-09 新模型专题增补
 
-Gemini Interactions 的跨轮状态专题落点为第二十册第 23 章：以 Gemini Developer API 的公开 Interaction 合同为范围，说明 `previous_interaction_id`、function `id`/`call_id`、SSE `event_id` 与 `continuation_token` 各自恢复什么，并区分服务端对话历史、逐轮配置、thought signature、宿主工具副作用和 Interaction 保留期限。Thinking guide 与 API v1 reference 对 thought signature 必需性的标记粒度不同；正文保留该证据边界，不推断真实 endpoint 对缺省字段的行为，也不推断 Gemini 内部架构或训练方法。来源与版本范围见 [Gemini Interactions 状态证据记录](research/gemini-interactions-state-evidence-2026-11-19.md)。
+Gemini Interactions 的跨轮状态专题落点为第二十册第 23 章：以 Gemini Developer API 的公开 Interaction 合同为范围，说明 `previous_interaction_id`、function `id`/`call_id`、SSE `event_id` 与 `continuation_token` 各自恢复什么，并区分服务端对话历史、逐轮配置、thought signature、宿主工具副作用和 Interaction 保留期限。Thinking guide 与 API v1 reference 对 thought signature 必需性的标记粒度不同；正文保留该证据边界，不推断真实 endpoint 对缺省字段的行为，也不推断 Gemini 内部架构或训练方法。来源与版本范围见 [Gemini Interactions 状态证据记录](research/book-20-agent-harness-runtime/gemini-interactions-state-evidence-2026-11-19.md)。
 
 Claude Opus 5.5 的 compaction 增补接入第二十册第 7.25 节：对照 on-demand 与 threshold 两种 beta 状态机、平台兼容差异、threshold thinking 丢弃规则，以及 preserved-thinking 的 model/prefix/account binding。当前 Platform 指南与官方 Cookbook 对 prefix mismatch 默认值的描述粒度不同；正文不将账号创建日期推广为通用阈值，并保留各目标平台查阅当前合同的要求。它们是 Anthropic 文档合同，不是本项目对 Messages API 的实测，也不构成参数、架构或训练 recipe 证据。
 

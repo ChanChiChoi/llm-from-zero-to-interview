@@ -24,7 +24,7 @@
 | worker seed、内存、pinning 与 `in_order` | 补 worker Python/NumPy 独立播种、`generator` 的作用范围、访问大型 Python 对象造成的多进程内存增长、自定义 batch `pin_memory()`、预取估算以及 `in_order=False` 的可复现/分布风险。 |
 | IterableDataset 长度和尾批 | 记录多 worker 下 `drop_last` 对每个 worker 副本分别生效；若 Dataset 提供长度，`len(dataloader)` 对分片流仍只是估算，验收应统计实际 shard/record id。 |
 
-来源事实、版本和未验证边界见[PyTorch DataLoader 2.15 研究记录](../../research/pytorch-training-api-boundaries-2026.md#dataloader-与-dataset-pytorch-215)；本文件记录的是章节取舍与验收。
+来源事实、版本和未验证边界见[PyTorch DataLoader 2.15 研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md#dataloader-与-dataset-pytorch-215)；本文件记录的是章节取舍与验收。
 
 ## length_status
 

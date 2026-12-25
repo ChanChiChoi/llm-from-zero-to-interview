@@ -47,9 +47,9 @@
 
 - **时间与范围：** 2026-11-09；按本册契约与十章目录扫描 PyTorch 2.15 当前官方文档/教程，聚焦张量/Autograd、AMP、分布式、Profiler、基准测量和 `torch.compile`；主要检查近年稳定方向及 2.15 已发布变化。该扫描为目录级，不替代逐章定向扫描，也不试图穷尽所有设备或 API。
 - **资料类型：** PyTorch 官方 release blog、固定版本 API 文档和教程。搜索结果只作入口；对纳入判断使用了原始官方页面：`torch.compile` 教程、Profiler/benchmark 教程、DDP 教程、AMP 文档及 `fully_shard` API。
-- **候选 A：PyTorch compiler 使用与诊断。** PyTorch 2.15 官方教程解释 `torch.compile` 的 graph break：不支持的代码片段会退出并在之后继续编译，带来优化机会损失；`fullgraph=True` 可暴露首个断点；收益随模型、batch 与瓶颈变化。候选去向：第八章新增/强化一条“eager 基线 → 编译 → 正确性对照 → 预热后测量 → graph-break 排查”的精修链。理由：它属于本册实践调优与 debug 能力，且不要求扩展成编译器教材；最终深度等第一至第八章正文审阅时按现有覆盖核定。事实见[PyTorch API 边界记录](../../research/pytorch-training-api-boundaries-2026.md)。
+- **候选 A：PyTorch compiler 使用与诊断。** PyTorch 2.15 官方教程解释 `torch.compile` 的 graph break：不支持的代码片段会退出并在之后继续编译，带来优化机会损失；`fullgraph=True` 可暴露首个断点；收益随模型、batch 与瓶颈变化。候选去向：第八章新增/强化一条“eager 基线 → 编译 → 正确性对照 → 预热后测量 → graph-break 排查”的精修链。理由：它属于本册实践调优与 debug 能力，且不要求扩展成编译器教材；最终深度等第一至第八章正文审阅时按现有覆盖核定。事实见[PyTorch API 边界记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)。
 - **候选 B：测量工具的扰动与边界。** PyTorch 2.15 Profiler 可观察 CPU/device 活动、shape、stack 和内存，但 shape/stack 采集会产生开销；benchmark 教程提示需处理线程数与 CUDA 异步同步。候选去向：第八章的基准与 profile 流程需明示先形成无 profiler 的计时基线，再以 profiler 定位，不能把 trace 时延直接当端到端性能。来源同上。
-- **候选 C：分布式 API 的版本变化。** PyTorch 2.15 发布说明记录默认 NCCL backend 和 collective hang flight recorder 变化，并有 FSDP2 精度/通信控制更新；DDP 教程强调各 rank 必须按同一顺序到达同步点。候选去向：第七章按版本标注一个排障/阅读入口，区分教学级 DDP、PyTorch 2.15 特定发布变化和生产集群恢复；FSDP2 与高级并行继续交第五册。事实与边界见[分布式训练研究记录](../../research/distributed-training-parallelism-2026.md)。
+- **候选 C：分布式 API 的版本变化。** PyTorch 2.15 发布说明记录默认 NCCL backend 和 collective hang flight recorder 变化，并有 FSDP2 精度/通信控制更新；DDP 教程强调各 rank 必须按同一顺序到达同步点。候选去向：第七章按版本标注一个排障/阅读入口，区分教学级 DDP、PyTorch 2.15 特定发布变化和生产集群恢复；FSDP2 与高级并行继续交第五册。事实与边界见[分布式训练研究记录](../../research/跨册专题/训练与优化/distributed-training-parallelism-2026.md)。
 - **候选 D：AMP 与编译组合。** PyTorch 2.15 AMP 文档包含 compiled backward autocast 上下文的版本特定配置注意事项。第六章扫描仅确认 checkpoint 的 `preserve_rng_state` 在 `torch.compile` 下边界；编译器专属 autocast 配置留给第八章按实际使用场景核验，不在第六章主线引入内部参数。
 - **扫描结论：** 现有十章覆盖核心实现链，无证据要求新增章节或改变顺序。第八章需把编译优化和测量方法纳入章级扫描；第七章需检查分布式 API/故障边界。候选均适配既有章节，未发现需要越过本册范围的新独立主线。
 

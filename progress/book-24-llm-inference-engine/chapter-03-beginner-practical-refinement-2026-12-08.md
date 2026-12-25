@@ -20,7 +20,7 @@
 ## 研究依据与边界
 
 - 本轮检索 Transformers `apply_chat_template`、vLLM EngineClient admission/abort、vLLM 生产指标、vLLM Automatic Prefix Caching 和 OpenTelemetry GenAI 属性文档。
-- 事实、来源版本和未验证边界追加在 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md`。
+- 事实、来源版本和未验证边界追加在 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md`。
 - vLLM 的统一调度、准入检查、取消接口和前缀 cache 仅作为当前版本实现示例；状态机及超时语义保持为教学模型。
 - 未运行模型请求、测试、构建或负载实验；没有把任何时间线或状态示例描述为真实性能结果。
 

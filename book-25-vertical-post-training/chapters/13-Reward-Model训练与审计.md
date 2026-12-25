@@ -61,7 +61,7 @@ $$
 
 目标模式兼容的模型候选由第十二章的 prompt 审核与生成流程准备，生成后仍要盲化交给人工比较。审阅任务不展示模型来源；私有 key 与 canonical preference sidecar 保存 chosen/rejected 两侧各自的模型 ID、revision、生成配置和候选文本 hash。这样即使一对回答来自不同 checkpoint，后续也能按来源分组，不必仅依赖 pair 级的单一 candidate_origin。
 
-当前项目选择 Qwen2.5-3B-Instruct 作为小模型候选，模型探针记录的固定 revision 是 **aa8e72537993ba99e69dfaafa59ed015b17504d1**。从这个通用指令模型可以建立一条偏好候选分支；第九章也新增了匹配 PPO 的 Qwen2.5-0.5B-Instruct response SFT/LoRA 代码入口。后者尚无审核数据或 checkpoint，待实跑后才作为独立策略来源比较。本项目的 raw-action SFT checkpoint 不可替代自然语言策略。模型候选和硬件来源记录见[小模型候选研究记录](../../research/book25-qwen25-small-model-candidate-2026-12-08.md)。
+当前项目选择 Qwen2.5-3B-Instruct 作为小模型候选，模型探针记录的固定 revision 是 **aa8e72537993ba99e69dfaafa59ed015b17504d1**。从这个通用指令模型可以建立一条偏好候选分支；第九章也新增了匹配 PPO 的 Qwen2.5-0.5B-Instruct response SFT/LoRA 代码入口。后者尚无审核数据或 checkpoint，待实跑后才作为独立策略来源比较。本项目的 raw-action SFT checkpoint 不可替代自然语言策略。模型候选和硬件来源记录见[小模型候选研究记录](../../research/book-25-vertical-post-training/book25-qwen25-small-model-candidate-2026-12-08.md)。
 
 **把已审核比较转换成 RM 输入**
 
@@ -251,11 +251,11 @@ CUDA_VISIBLE_DEVICES=0 python3 projects-25-vertical-post-training/customer-suppo
   --output /tmp/book25-rm-development-audit-v03.json
 ~~~
 
-Reward 训练 manifest v0.2 保存最初请求的 train/validation family ID，即使长样本过滤后某组没有进入有效训练，也不把它误认为可用于独立评估。`audit_reward_model.py` 对 validation 要求数据文件 SHA-256 与训练 manifest 中的 validation 文件完全一致；对 `development`、`frozen-holdout` 或 `external`，要求评估文件不同于 train/validation 文件，且评估的每个 `challenge_family_id` 都与 train、validation 两侧不相交。人工 `development` 和 `frozen-holdout` 还必须提供第十二章原候选、approval sidecar 与 review report：audit 重算候选/sidecar/review evidence 哈希，核对 report 登记的评估文件 hash、行数和 family 数，逐 pair 验证 split 资格、偏好标签、prompt、候选文本和完整 lineage。输出 audit v0.3 会写入 `independence_check.status` 与 `evaluation_source_provenance`；PPO、RLOO、REINFORCE++ 只接受 validation（限明确标记的非晋级 pilot）或 frozen-holdout/external 证据，development 只服务方法选择。程序校验的是所交文件之间的一致性，不认证审批者身份，也不能证明 holdout 在流程中真的封存。旧 v0.1/v0.2 audit 不能进入新的 RL 晋级门，需用更新脚本重新训练与审计。来源血缘做法及标准适配边界见[人工评估来源血缘研究记录](../../research/book25-ch13-reward-evaluation-provenance-2026-12-15.md)。
+Reward 训练 manifest v0.2 保存最初请求的 train/validation family ID，即使长样本过滤后某组没有进入有效训练，也不把它误认为可用于独立评估。`audit_reward_model.py` 对 validation 要求数据文件 SHA-256 与训练 manifest 中的 validation 文件完全一致；对 `development`、`frozen-holdout` 或 `external`，要求评估文件不同于 train/validation 文件，且评估的每个 `challenge_family_id` 都与 train、validation 两侧不相交。人工 `development` 和 `frozen-holdout` 还必须提供第十二章原候选、approval sidecar 与 review report：audit 重算候选/sidecar/review evidence 哈希，核对 report 登记的评估文件 hash、行数和 family 数，逐 pair 验证 split 资格、偏好标签、prompt、候选文本和完整 lineage。输出 audit v0.3 会写入 `independence_check.status` 与 `evaluation_source_provenance`；PPO、RLOO、REINFORCE++ 只接受 validation（限明确标记的非晋级 pilot）或 frozen-holdout/external 证据，development 只服务方法选择。程序校验的是所交文件之间的一致性，不认证审批者身份，也不能证明 holdout 在流程中真的封存。旧 v0.1/v0.2 audit 不能进入新的 RL 晋级门，需用更新脚本重新训练与审计。来源血缘做法及标准适配边界见[人工评估来源血缘研究记录](../../research/book-25-vertical-post-training/book25-ch13-reward-evaluation-provenance-2026-12-15.md)。
 
 分组隔离的理由是：同一来源组的相关样本不应同时出现在 train 与 evaluation，否则无法衡量模型面对未见组时的表现；scikit-learn 对 grouped cross-validation 也明确按组隔离训练与测试集合。[官方分组交叉验证说明](https://scikit-learn.org/stable/modules/cross_validation.html#group-k-fold) 本项目用 `challenge_family_id` 表示一条挑战及其改写家族。
 
-这个检查验证的是数据中 family ID 的分组合同，不会自动发现错误的 family 标注，也不能证明人工确实把 holdout 封存、没有据它调参。holdout 仍需在模型选择前冻结，评估后记录访问和决策；小规模合成 family 上的分组隔离也不等于真实用户分布的独立抽样。研究来源和本地实现边界见[留出集分组隔离研究记录](../../research/book25-ch13-reward-holdout-independence-2026-12-15.md)。
+这个检查验证的是数据中 family ID 的分组合同，不会自动发现错误的 family 标注，也不能证明人工确实把 holdout 封存、没有据它调参。holdout 仍需在模型选择前冻结，评估后记录访问和决策；小规模合成 family 上的分组隔离也不等于真实用户分布的独立抽样。研究来源和本地实现边界见[留出集分组隔离研究记录](../../research/book-25-vertical-post-training/book25-ch13-reward-holdout-independence-2026-12-15.md)。
 
 其中，sigmoid(margin) 是 Bradley–Terry 模型对这对回答给出的相对偏好概率。NLL、Brier 和 ECE 可以帮助观察它是否过于自信或与人工选择不合，但只有在足够多、未用于选参的标注比较上才有解释价值。九组手写 pilot 即便以后单人标过，也不能支持稳定的概率校准结论。
 
@@ -348,4 +348,4 @@ Validation 一旦用来选学习率、LoRA rank、max_length 或停止步数，�
 
 如果这些问题仍无法回答，先补 model-generated candidates、单候选维度标注与挑战 family，或者修复输入/标注/评分器问题。当前 GRM adapter 没有接入 PPO 的评分 connector；若以后确实选择它，需新增固定的解析与 reward 提取接口、对无效输出的失败关闭策略、来源与版本记录和独立晋级评估。PPO 的目标不是让 reward 分数尽可能大，而是让 policy 在独立任务、安全与人工偏好证据上有所改善，同时不越过项目的行为合同。
 
-本章引用的 TRL 细节限于 1.19.0；TRL 版本、PyTorch/CUDA 组合、Qwen 加载、chat template 和 V100 训练显存都还需在用户容器实际验证。Reward Model 覆盖状态仍是“待实操”：当前没有模型候选偏好标签、训练产物、holdout 分数或 PPO 晋级结论。项目进度和下一步见[第25册交接记录](../../progress/book-25-project-start-2026-12-03.md)与[后训练实操覆盖台账](../../progress/book-25-posttraining-practice-coverage-2026-12-08.md)。
+本章引用的 TRL 细节限于 1.19.0；TRL 版本、PyTorch/CUDA 组合、Qwen 加载、chat template 和 V100 训练显存都还需在用户容器实际验证。Reward Model 覆盖状态仍是“待实操”：当前没有模型候选偏好标签、训练产物、holdout 分数或 PPO 晋级结论。项目进度和下一步见[第25册交接记录](../../progress/book-25-vertical-post-training/book-25-project-start-2026-12-03.md)与[后训练实操覆盖台账](../../progress/book-25-vertical-post-training/book-25-posttraining-practice-coverage-2026-12-08.md)。

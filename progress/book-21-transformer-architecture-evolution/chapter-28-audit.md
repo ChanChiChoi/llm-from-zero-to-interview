@@ -19,7 +19,7 @@
 
 ## 研究与证据
 
-研究问题、搜索词、材料版本、阅读位置和证据边界见[高效 Attention 路线研究记录](../../research/efficient-attention-tradeoffs-2026-11-20.md)。根据 FlashAttention 与 FlashAttention-2 原论文，正文区分相同 attention 运算目标与不同浮点执行顺序、密集配对计算与中间 HBM 数据搬运。对稀疏及线性/核路线，复用第 24—27 章已核原始方法的研究记录，不重复算法推导。
+研究问题、搜索词、材料版本、阅读位置和证据边界见[高效 Attention 路线研究记录](../../research/book-21-transformer-architecture-evolution/efficient-attention-tradeoffs-2026-11-20.md)。根据 FlashAttention 与 FlashAttention-2 原论文，正文区分相同 attention 运算目标与不同浮点执行顺序、密集配对计算与中间 HBM 数据搬运。对稀疏及线性/核路线，复用第 24—27 章已核原始方法的研究记录，不重复算法推导。
 
 正文把“没有一种路线在所有任务与资源条件下同时消除成本并保留相同语义”明确作为条件化的综合判断；不宣称某类方法的行业采用率、普遍生产优势或固定速度排名。未运行本地 kernel、模型或 benchmark。
 

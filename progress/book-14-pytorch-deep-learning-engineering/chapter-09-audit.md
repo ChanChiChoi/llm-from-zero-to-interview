@@ -5,7 +5,7 @@
 ## 范围与章级扫描（scope / chapter_scan）
 
 - 完成《实现 Transformer 组件》§§9.0–9.18 全文审阅与精修；章节仍回答“如何把张量、模块、训练目标与生成状态组成一个可检查的小型 decoder-only Transformer”，没有改变第十四册十章骨架。
-- 2026-11-11 定向复核 PyTorch 2.15 官方 SDPA、`causal_lower_right`、RMSNorm、LayerNorm、Embedding 和 MultiheadAttention 文档，并核读 Transformer 与 RoPE 原始论文的固定 arXiv 版本。PyTorch API 事实、版本和证据边界记入[Transformer 组件 API 研究记录](../../research/transformer-component-apis-2026.md)；研究记录只保存 API 新知识，不记本章审阅经过。
+- 2026-11-11 定向复核 PyTorch 2.15 官方 SDPA、`causal_lower_right`、RMSNorm、LayerNorm、Embedding 和 MultiheadAttention 文档，并核读 Transformer 与 RoPE 原始论文的固定 arXiv 版本。PyTorch API 事实、版本和证据边界记入[Transformer 组件 API 研究记录](../../research/跨册专题/模型架构/transformer-component-apis-2026.md)；研究记录只保存 API 新知识，不记本章审阅经过。
 - 核验问题：训练方阵与 cache 非方阵的 causal 对齐如何区别；SDPA 和 MultiheadAttention 的 bool mask 语义是否相同；SDPA 的 dropout 是否跟随 `.eval()`；PyTorch RMSNorm 默认 epsilon 与教学实现有何差别；Embedding 的 `padding_idx` 是否同时处理 attention 和 loss；RoPE/cache 的绝对位置、loss shift 和有效目标分母能否端到端核对。
 
 | 候选主题 | 去向与理由 |
@@ -61,7 +61,7 @@
 ## 配套同步与遗留项（sync_status / open_risks）
 
 - 已同步[第十四册简介](../../book-14-pytorch-deep-learning-engineering/简介.md)和[目录](../../book-14-pytorch-deep-learning-engineering/目录.md)的第九章摘要，明确非方阵 causal mask、RoPE offset 和 prefill/decode 一致性。
-- 已更新 `INTERVIEW_BANK.md` Q68 的 PyTorch 2.15 非方阵 mask 边界，并新增 Q72A 说明 `.eval()` 不会自动关闭 SDPA dropout；新增[第十四册第九章练习](../../EXERCISES.md)，覆盖参数量、Norm、attention、RoPE、shift loss、cache 预算和回归 demo；在术语表增加 Causal Lower-Right Bias。
+- 已更新 `INTERVIEW_BANK.md` Q68 的 PyTorch 2.15 非方阵 mask 边界，并新增 Q72A 说明 `.eval()` 不会自动关闭 SDPA dropout；新增[第十四册第九章练习](../../配套资料/EXERCISES.md)，覆盖参数量、Norm、attention、RoPE、shift loss、cache 预算和回归 demo；在术语表增加 Causal Lower-Right Bias。
 - API 新事实及证据边界已写入既有研究文件；本章审计状态、候选去向和修改结果只在此 `progress/` 维护记录。
 - 遗留范围：尚无 PyTorch 2.15 runtime、CUDA/GPU、目标融合 backend 或生产 serving 复核；`causal_lower_right` 仍属 prototype，因此正文保留显式绝对位置 mask。未更新 PDF 和 `plan.md`。
 

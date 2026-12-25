@@ -6,7 +6,7 @@
 - 在 §4.5 指标公式前加入客服 Agent 退款查询锚点：订单仍在审核，代理 judge 却更偏好“退款已完成”的肯定回答。用同一组 `grounded_answer` / `polished_guess` 分数先解释规范缺口、行为错配、proxy-follow 和 Goodhart gap，再进入符号定义；此样本与 §10.6 demo 第一行共用数值。
 - 增加“客服退款 Agent 项目评审”练习，要求说明真实目标、代理指标、轨迹和订单状态证据、独立风险门槛、回归及回滚。
 - 静态审阅目标错配 demo 时发现代码只检测正向 `goodhart_gap`，而前文约束写的是绝对偏差。改为检查 `abs(goodhart_gap)`，同步更新动作说明、预期输出和代码状态日期；没有运行示例代码。
-- 在 `research/alignment-problem-and-oversight-conditional-behavior-2026-11-03.md` 追加 2026-11-27 的主要论文版本和专题页面复核。
+- 在 `research/book-08-ai-safety-alignment/alignment-problem-and-oversight-conditional-behavior-2026-11-03.md` 追加 2026-11-27 的主要论文版本和专题页面复核。
 
 ## 依据与取舍
 

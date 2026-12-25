@@ -28,7 +28,7 @@
 - 日期：2026-11-16。问题：Agent 成功/trace 指标的有效样本集合；verifier 误判和 LLM judge 稳定性；模型/harness 归因与有效完成；共享资源任务中的个体意图和群体结果。
 - 时间范围和资料类型：2024—2026 的原始论文/预印本、ACL Anthology 论文、benchmark 及官方研究说明；不运行模型或 benchmark。
 - 候选处理：AgentJudgeBench、RuVerBench、All Verdicts 用于提示准确性、难度、重复性、顺序和覆盖率应分开验证；When Agents Fail 用于任务成功/有效完成与模型—harness 交叉归因；Worse Together/MAMUBench 用于多用户意图和群体行为的互补观察；Towards Reproducible LLM Evaluation 用于强调固定 seed 不消除所有运行不确定性。各候选只按各自任务和实验协议表述，不迁移论文错误率或性能数字。
-- 来源版本、阅读位置和事实边界已留在[统计推断与 LLM 评估资料](../../research/statistical-inference-llm-evaluation-2026-11-03.md)、[Judge 可靠性资料](../../research/llm-judge-protocol-reliability-and-resolution-2026-11-03.md)、[Agent 环境与多 Agent 资料](../../research/agent-environments-multi-agent-2026-11.md)、[Harness/benchmark 生命周期资料](../../research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md)。本审计只记录章节取舍和修改，不把审阅过程写入 research。
+- 来源版本、阅读位置和事实边界已留在[统计推断与 LLM 评估资料](../../research/跨册专题/评测与安全/statistical-inference-llm-evaluation-2026-11-03.md)、[Judge 可靠性资料](../../research/跨册专题/综合研究/llm-judge-protocol-reliability-and-resolution-2026-11-03.md)、[Agent 环境与多 Agent 资料](../../research/book-17-agent-tool-use/agent-environments-multi-agent-2026-11.md)、[Harness/benchmark 生命周期资料](../../research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md)。本审计只记录章节取舍和修改，不把审阅过程写入 research。
 
 ## examples、formula 与 code 状态
 

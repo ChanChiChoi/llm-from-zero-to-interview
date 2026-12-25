@@ -8,7 +8,7 @@
 
 - 通读范围：`book-12-career-interview-playbook/chapters/11-behavioral-interview.md` 全文，覆盖 §§11.1—11.18；并复核 `ENGLISH_INTERVIEW_TEMPLATES.md`、本册简介/目录、`INTERVIEW_BANK.md`、`GLOSSARY_EN_ZH.md`、`PAPERS.md` 与本册架构记录。
 - 章级扫描问题：行为面试是否被写成性格判断或套话训练；故事能否还原事件、约束、决定、行动、证据与结果；个人责任、团队结果和因果归因是否分开；失败、冲突、反馈、安全和不确定性是否有可操作过程；英文模板是否承载同一事实而不鼓励背稿；评价偏差、统计公式和候选人经历的证据边界是否明确。
-- 定向研究日期：2026-11-06。阅读美国 OPM 在线结构化面试说明和 2008 年《Structured Interview Guide》；核对 Cohen 1960 原始论文及 Brier 1950 原文扫描。新知识、来源阅读位置和证据边界单独记入[行为面试与评分方法来源记录](../../research/behavioral-interview-evidence-2026-11-06.md)。
+- 定向研究日期：2026-11-06。阅读美国 OPM 在线结构化面试说明和 2008 年《Structured Interview Guide》；核对 Cohen 1960 原始论文及 Brier 1950 原文扫描。新知识、来源阅读位置和证据边界单独记入[行为面试与评分方法来源记录](../../research/book-12-career-interview-playbook/behavioral-interview-evidence-2026-11-06.md)。
 
 ## 候选主题与处置
 
@@ -60,7 +60,7 @@
 
 - `简介.md` 与 `目录.md` 更新第十一章摘要和学习产物；`architecture-audit.md` 更新为第一至十一章完成、下一章进入第十二章。
 - 根目录 `ENGLISH_INTERVIEW_TEMPLATES.md` 增加真实 STAR 证据、分歧、失败/反馈、贡献边界及不确定表达；`INTERVIEW_BANK.md` 增加四道行为面试题及回答要点；`GLOSSARY_EN_ZH.md` 增加 Behavioral Interview、Structured Interview、Situational Interview 和 STAR 定义。
-- `PAPERS.md` 增加 OPM、Cohen 和 Brier 来源入口；新发现的来源事实只写入 `research/behavioral-interview-evidence-2026-11-06.md`。章节审阅判断、篇幅和状态只保留在本 `progress/` 记录。
+- `PAPERS.md` 增加 OPM、Cohen 和 Brier 来源入口；新发现的来源事实只写入 `research/book-12-career-interview-playbook/behavioral-interview-evidence-2026-11-06.md`。章节审阅判断、篇幅和状态只保留在本 `progress/` 记录。
 - 未修改 `plan.md`、README 或 PDF；全套书精修 goal 继续进行。
 
 ## 遗留风险与交接

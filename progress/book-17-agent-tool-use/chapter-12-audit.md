@@ -26,7 +26,7 @@
 - **日期和问题：** 2026-11-16；核对本章如何综合第 1—11 章能力、动态 SDK/行为规范入口是否仍适用、危险动作指标是否沿用第十/十一章合同，以及 Agent benchmark 来源是否仅支持所述环境和评测用途。
 - **候选与去向：** workflow/Agent 边界、工具 schema 与执行授权、Plan-Act-Observe、任务拆分、memory/RAG、代码与界面操作、多 Agent 净收益、trace/verifier/安全评估均留在本章作为综合设计决策；协议生态和 runtime 深入内容继续交第二十、二十二册，环境与 benchmark 合同交第十三章。
 - **来源复核：** 官方 OpenAI Model Spec 固定到 2026-10-29 版本；Agents SDK Tools、Guardrails、Tracing 和 Agent evals 为动态官方文档，本轮核阅日期为 2026-11-16。AgentBench、WebArena、OSWorld、SWE-bench、GAIA、τ-bench 仍作为具体任务/环境入口，不将其分数拼成通用 Agent 能力值。
-- **证据边界：** Model Spec 表示预期模型行为，不是执行授权保证；SDK 文档表示该 SDK 的公开接口，不是通用架构要求；benchmark 结果绑定任务、环境、verifier、模型与 Harness。相关事实和版本边界复用既有[系统设计架构证据](../../research/llm-system-design-architecture-evidence-2026-11-04.md)、[Agent 基础与 SDK 资料](../../research/agent-foundations-2026-11.md)、[安全与 Model Spec 资料](../../research/safety-alignment-overview-2026-11-03.md)及[Agent 评估基准资料](../../research/specialized-frontier-eval-cluster-depth-review-2026-10-27.md)；本轮没有把审阅进度写入 `research/`。
+- **证据边界：** Model Spec 表示预期模型行为，不是执行授权保证；SDK 文档表示该 SDK 的公开接口，不是通用架构要求；benchmark 结果绑定任务、环境、verifier、模型与 Harness。相关事实和版本边界复用既有[系统设计架构证据](../../research/跨册专题/模型架构/llm-system-design-architecture-evidence-2026-11-04.md)、[Agent 基础与 SDK 资料](../../research/book-17-agent-tool-use/agent-foundations-2026-11.md)、[安全与 Model Spec 资料](../../research/跨册专题/训练与优化/safety-alignment-overview-2026-11-03.md)及[Agent 评估基准资料](../../research/跨册专题/评测与安全/specialized-frontier-eval-cluster-depth-review-2026-10-27.md)；本轮没有把审阅进度写入 `research/`。
 
 ## coverage_map
 

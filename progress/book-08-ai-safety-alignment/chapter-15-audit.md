@@ -14,7 +14,7 @@
 ## 章级扫描与候选处置
 
 - **检索日期与范围：** 2026-11-03。围绕 Agent 访问控制的请求模型、PDP/PEP 接口、委托令牌、实时撤销、审批前置条件、MCP 参数映射、Agent 运行时控制及符合性证据进行定向检索。资料类型包括 OpenID Foundation 规范/工作组状态页、IETF RFC、OWASP 官方规范页面、NIST 官方出版页、Cedar 文档和授权系统原始论文。扫描不是穷尽证明。
-- **新增研究资料：** 新发现的版本事实、来源阅读位置、支持结论和证据边界见 `research/agent-authorization-interoperability-standards-2026-11-03.md`。
+- **新增研究资料：** 新发现的版本事实、来源阅读位置、支持结论和证据边界见 `research/跨册专题/智能体与工具/agent-authorization-interoperability-standards-2026-11-03.md`。
 
 | 候选 | 去向 | 决定与边界 |
 | --- | --- | --- |
@@ -54,7 +54,7 @@
 - 全章围栏为 52 个标记 / 26 对：13 math、2 Mermaid、2 JSON、1 Python、34 text；math 花括号 99/99 配平。两处 Mermaid 源码未改变目标平台渲染验收状态。
 - 当前共 32 个 Markdown 链接：2 个有效相对链接（第 14、16 章）和 30 个外链；新增 AuthZEN/ACS 规范页已按官方页面定向阅读。历史外链尚未逐条全量巡检。
 - 同步 `PAPERS.md` 增列 AARP、COAZ、COAZ-MCP 和 ACS，并写清草案/版本/符合性边界；扩展 `EXERCISES.md` 35EH 以比较 final API、审批/映射草案和 runtime hook；`GLOSSARY_EN_ZH.md` 增加 AARP、COAZ/COAZ-MCP、ACS 条目；更新 `INTERVIEW_BANK.md` 安全分类器与授权问答；扩展 `KNOWLEDGE_GRAPH.md` 的分类信号→访问门禁→授权标准/运行时控制链。
-- 已新增来源事实记录 `research/agent-authorization-interoperability-standards-2026-11-03.md`；`research/` 未记录修改历史或审计状态。
+- 已新增来源事实记录 `research/跨册专题/智能体与工具/agent-authorization-interoperability-standards-2026-11-03.md`；`research/` 未记录修改历史或审计状态。
 - `git diff --check` 与新增文件静态尾空白检查在最终校验后记录；未运行代码、测试、模型、benchmark 或 PDF 构建。
 
 ## 未关闭门禁与下一步

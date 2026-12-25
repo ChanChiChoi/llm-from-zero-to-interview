@@ -15,7 +15,7 @@
 
 ## 研究与边界
 
-- 研究记录：`research/book23-protection-policies-2026-12-02.md`。
+- 研究记录：`research/book-23-ai-infra/book23-protection-policies-2026-12-02.md`。
 - 主要来源：Google SRE、AWS Builders Library、gRPC、Envoy v1.40、Resilience4j 官方资料。
 - 公式源码已检查；目标平台的公式视觉渲染未验证。未构建或检查 PDF，未运行代码或测试。
 

@@ -15,7 +15,7 @@
 
 ## 事实核验
 
-本轮研究证据和适用边界见 [研究记录](../../research/book16-ch09-code-execution-feedback-evidence-2026-12-03.md)。SWE-Proof 正文数字已按 2026-11-23 的 arXiv v3 更新；HumanEval 的测试规模和 gVisor/eBPF 隔离描述、Docker 安全文档、Python AST 文档及代码反馈研究按来源范围限定。案例数值均标为教学构造，不冒充论文或线上结果。
+本轮研究证据和适用边界见 [研究记录](../../research/book-16-reasoning-models/book16-ch09-code-execution-feedback-evidence-2026-12-03.md)。SWE-Proof 正文数字已按 2026-11-23 的 arXiv v3 更新；HumanEval 的测试规模和 gVisor/eBPF 隔离描述、Docker 安全文档、Python AST 文档及代码反馈研究按来源范围限定。案例数值均标为教学构造，不冒充论文或线上结果。
 
 ## 验收
 

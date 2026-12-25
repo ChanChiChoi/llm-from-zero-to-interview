@@ -27,8 +27,8 @@
 
 ## 研究入口
 
-- 本轮研究与证据边界见[第十二章研究记录](../../research/book17-ch12-agent-system-design-evidence-2026-12-04.md)。它核对 OpenAI Agent 工程指南、Agents SDK tools/guardrails/tracing 与 Agent evals 官方文档，区分供应商实践建议、当前接口行为、trace 证据与外部业务状态验证。
-- 复用并核对的上游入口：[第十章评估研究](../../research/book17-ch10-agent-evaluation-evidence-2026-12-04.md)、[第十一章安全研究](../../research/book17-ch11-agent-security-evidence-2026-12-04.md)。
+- 本轮研究与证据边界见[第十二章研究记录](../../research/book-17-agent-tool-use/book17-ch12-agent-system-design-evidence-2026-12-04.md)。它核对 OpenAI Agent 工程指南、Agents SDK tools/guardrails/tracing 与 Agent evals 官方文档，区分供应商实践建议、当前接口行为、trace 证据与外部业务状态验证。
+- 复用并核对的上游入口：[第十章评估研究](../../research/book-17-agent-tool-use/book17-ch10-agent-evaluation-evidence-2026-12-04.md)、[第十一章安全研究](../../research/book-17-agent-tool-use/book17-ch11-agent-security-evidence-2026-12-04.md)。
 
 ## 静态验收与限制
 
@@ -40,4 +40,3 @@
 ## 后续
 
 继续按本册目录审阅第十三章 Agent—环境闭环，重点检查是否用清楚的环境状态、动作、观察和 verifier 轨迹教会初学者长任务评估，而不是停在本章或第十七册。
-

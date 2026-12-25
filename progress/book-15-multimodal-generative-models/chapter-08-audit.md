@@ -21,10 +21,10 @@
 
 | 候选主题 | 来源证据 | 去向与决定 |
 | --- | --- | --- |
-| 视频 diffusion、时空 U-Net/Transformer、级联和离散 token 路线 | Video Diffusion Models、Make-A-Video、Imagen Video、Lumiere、VideoPoet、CogVideoX 等论文及既有[视频生成研究记录](../../research/video-generation-world-modeling-and-sora-lifecycle-2026.md)。 | 保留机制和路线对照，不用单篇论文配置推成通用规格，也不新增章节。 |
+| 视频 diffusion、时空 U-Net/Transformer、级联和离散 token 路线 | Video Diffusion Models、Make-A-Video、Imagen Video、Lumiere、VideoPoet、CogVideoX 等论文及既有[视频生成研究记录](../../research/跨册专题/综合研究/video-generation-world-modeling-and-sora-lifecycle-2026.md)。 | 保留机制和路线对照，不用单篇论文配置推成通用规格，也不新增章节。 |
 | 分布级视频生成距离与逐样本任务指标的区别 | FVD v2（[arXiv 版本页](https://arxiv.org/abs/1812.01717v2)）定义特征分布距离；本章用一维高斯输入核对公式。 | 保留 FVD 作为总体分布信号，另配任务/条件遵循指标；不把 toy 数值当 benchmark 结果。 |
-| 交互式视频 world model | [WBench v1](https://arxiv.org/abs/2605.25874v1)：289 案例、1,058 轮交互，按视频质量、场景/交互遵循、一致性和物理符合度评估；资料见既有[来源记录](../../research/video-generation-world-modeling-and-sora-lifecycle-2026.md)。 | 纳入 §8.17 的任务选择表，用于说明多轮动作/视角交互如何评估；明确 benchmark 不证明真实环境闭环控制。 |
-| 视频忠实度自动评估 | [VBench-2.0 v2](https://arxiv.org/abs/2503.21755v2)：五类、18 项能力，并报告通用 VLM 的人体、计数和 3D 评估局限；详见[视频评估研究记录](../../research/video-generation-evaluation-2026.md)。 | 扩展 §8.17.3 的维度化思路，并把自动分数和单视频可靠性边界写清；完整评估分类留给第十一章。 |
+| 交互式视频 world model | [WBench v1](https://arxiv.org/abs/2605.25874v1)：289 案例、1,058 轮交互，按视频质量、场景/交互遵循、一致性和物理符合度评估；资料见既有[来源记录](../../research/跨册专题/综合研究/video-generation-world-modeling-and-sora-lifecycle-2026.md)。 | 纳入 §8.17 的任务选择表，用于说明多轮动作/视角交互如何评估；明确 benchmark 不证明真实环境闭环控制。 |
+| 视频忠实度自动评估 | [VBench-2.0 v2](https://arxiv.org/abs/2503.21755v2)：五类、18 项能力，并报告通用 VLM 的人体、计数和 3D 评估局限；详见[视频评估研究记录](../../research/跨册专题/评测与安全/video-generation-evaluation-2026.md)。 | 扩展 §8.17.3 的维度化思路，并把自动分数和单视频可靠性边界写清；完整评估分类留给第十一章。 |
 | 对象级物理测量 | [PVBench v1](https://arxiv.org/abs/2610.26711v1)：600 个提示、七领域、46 维度；物理量可涉及姿态、尺度、运动等。 | 纳入物理评测任务例，明确结果依赖可观测性、抽取器和校准，不将不可测状态推为正确。 |
 | 受控物理现象与观测边界 | [World Models’ Last Exam in Physics v1](https://arxiv.org/abs/2610.08791v1)：40 个任务、九类可观测现象，区分可观测性筛查和任务专属物理测量；研究记录已有摘要、方法和边界。 | 与 PVBench 并列作为受控物理测试示例，结论严格限于该预印本任务和测量流程。 |
 | 关键帧条件执行 | [KeyFrame-Compass v1](https://arxiv.org/abs/2607.14202v1)：386 个样例，关键帧执行拆为六项。 | 只作为 storyboard/关键帧输入时的专门协议；明确不代表普通文生视频能力。 |
@@ -32,7 +32,7 @@
 
 **扫描结论：** 近期候选要求在本章增加“按任务协议选择评估”的桥接，不改变十四章骨架；WBench/物理测量与关键帧评测的完整指标体系交第十一章延伸。没有把机器人控制、真实环境安全或服务上线门禁扩进本册主线。
 
-证据范围复用[视频生成评估研究记录](../../research/video-generation-evaluation-2026.md)和[视频生成、交互式世界建模研究记录](../../research/video-generation-world-modeling-and-sora-lifecycle-2026.md)。这些记录只保存来源事实；本审计保存候选去向、正文决策、验证状态和未决边界，因此本轮没有新增 research 文件。
+证据范围复用[视频生成评估研究记录](../../research/跨册专题/评测与安全/video-generation-evaluation-2026.md)和[视频生成、交互式世界建模研究记录](../../research/跨册专题/综合研究/video-generation-world-modeling-and-sora-lifecycle-2026.md)。这些记录只保存来源事实；本审计保存候选去向、正文决策、验证状态和未决边界，因此本轮没有新增 research 文件。
 
 ## 教学链、篇幅与数值例子
 

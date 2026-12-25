@@ -16,7 +16,7 @@
 
 ## 证据与同步
 
-依据 Gated Delta Networks v3 与 Gated DeltaNet-2 v2 原论文核对递归状态、残差更新、chunkwise WY/UT、参数约化关系及作者报告的实验设置。Erik Steiger 的 chunkwise 推导和 Brandon Behring 的 delta-rule 笔记用于核对教学解释；研究记录列出版本、阅读位置、支持范围和未验证边界：[`gated-delta-net-evidence-2026-11-24.md`](../../research/gated-delta-net-evidence-2026-11-24.md)。
+依据 Gated Delta Networks v3 与 Gated DeltaNet-2 v2 原论文核对递归状态、残差更新、chunkwise WY/UT、参数约化关系及作者报告的实验设置。Erik Steiger 的 chunkwise 推导和 Brandon Behring 的 delta-rule 笔记用于核对教学解释；研究记录列出版本、阅读位置、支持范围和未验证边界：[`gated-delta-net-evidence-2026-11-24.md`](../../research/book-21-transformer-architecture-evolution/gated-delta-net-evidence-2026-11-24.md)。
 
 新增完整章节结构大纲，同步正文、第二十一册 reader TOC 与设计 TOC、练习 31BU、面试题 31BV、`PAPERS.md` 第 59 项和 `KNOWLEDGE_GRAPH.md`。术语表已有 Gated DeltaNet、Delta Rule 与 GDN-2 条目，无需重复添加。
 

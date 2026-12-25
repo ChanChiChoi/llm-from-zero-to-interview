@@ -3,7 +3,7 @@
 审视日期：2026-12-01
 阶段：01 书册总纲与 02a 全册目录/章纲已完成（当前有效设计共 51 章）；新第 1–51 章正文已完成首轮重写和逐章读者路线/现行来源复核，整册连续读者路线与导航/配套资料最终复核已完成；旧编号文件迁移/清理（旧稿去留待确认）及第 19 章技术执行门禁仍待完成。
 当前设计：[`总纲.md`](../../写作规范/全套书不同册的章节大纲结构/book-22-tool-protocol-ecosystem/总纲.md)、[`目录.md`](../../写作规范/全套书不同册的章节大纲结构/book-22-tool-protocol-ecosystem/目录.md)
-册级证据：[`book22-tool-protocol-ecosystem-evidence-2026-11-26.md`](../../research/book22-tool-protocol-ecosystem-evidence-2026-11-26.md)
+册级证据：[`book22-tool-protocol-ecosystem-evidence-2026-11-26.md`](../../research/book-22-tool-protocol-ecosystem/book22-tool-protocol-ecosystem-evidence-2026-11-26.md)
 
 ## 书册契约
 
@@ -95,7 +95,7 @@
 - 第 1–8 章文件现已覆盖工具调用边界导航、消息往返、JSON Schema 约束、工具选择/调用依赖、参数语义校验、结果回填、失败恢复与分层评估。这些主题与 Runtime 执行实现、第七册统计评估及后续 benchmark 设计区分职责。
 - 最终章节调整：原第 52 章跨层生命周期内容移至新第 41 章；原第 51 章 Programmatic Tool Calling 的供应商 API 事实并入新第 48 章，按 OpenAI 专属能力说明并回指第 20 册；跨领域安全、来源、协同、成本、评估与比较组成第 42–47 章，系统设计为第 49–50 章，生态演进为第 51 章。
 - 这是一项 02a 结构决定，不代表正文已经移动或删除。原正文目录、简介、章节文件、内部引用和配套索引都未同步；现按模块 05 开始逐项实施并记录。
-- Function Calling、能力治理、MCP、A2A、Skill/Plugin/Connector 及跨层治理、来源追踪、系统组合、评估和比较的研究证据已补入 [`book22-tool-protocol-ecosystem-evidence-2026-11-26.md`](../../research/book22-tool-protocol-ecosystem-evidence-2026-11-26.md)，支撑第 1–51 章结构决定；51 份章纲及完整目录均已落盘。PDF 未更新。
+- Function Calling、能力治理、MCP、A2A、Skill/Plugin/Connector 及跨层治理、来源追踪、系统组合、评估和比较的研究证据已补入 [`book22-tool-protocol-ecosystem-evidence-2026-11-26.md`](../../research/book-22-tool-protocol-ecosystem/book22-tool-protocol-ecosystem-evidence-2026-11-26.md)，支撑第 1–51 章结构决定；51 份章纲及完整目录均已落盘。PDF 未更新。
 
 ### A2A 结构进度（2026-11-26）
 
@@ -439,7 +439,7 @@
 - 已完整读取旧第 12 章（1229 行）与有效五节章纲。旧稿把身份与授权扩展成全套权限工程手册，混入用户/租户/工具/对象/字段/动作/上下文权限矩阵、RBAC/ABAC/ACL/ReBAC、Router/Executor/下游多点策略、结果脱敏、提示注入、风险分级、缓存撤权、错误防枚举、审计/eval/监控，以及一组自设指标、门槛和大型玩具 Python 权限审计 demo；其中许多主题已由第 13、14、16、23、30、41–43 章或第 20 册承担。
 - 有效章纲只要求解释调用链主体与身份归因、应用身份与代表用户的凭据模式、主体/资源/动作/上下文授权、委派链和凭据受众边界，以及策略决定与真实执行强制点。重写会保留“模型参数不是身份凭据”“能力发现不是授权”“上游声称用户同意不能替代可验证授权”三条理解主线；不提供通用企业 IAM 配置清单、不自设策略公式/分数/阈值，也不把 OAuth transport 规范扩大为对象级业务授权标准。
 - 正文将用一条查询/写入业务资源的调用链追踪终端用户、应用、模型服务、工具服务与资源服务器的身份和责任，比较应用自身凭据与用户委派凭据，并以受众/资源、scope、租户和动作约束说明 token 不能被当作可任意转发的通用凭证。风险分类与最小权限实施细节交第 13 章；MCP HTTP OAuth 流程交第 23 章；跨 Agent 信任身份细节交第 30 章；具体运行时隔离交第 20 册。
-- 本轮身份授权与 OAuth 研究证据待补入 `research/book22-tool-protocol-ecosystem-evidence-2026-11-26.md` 新章节；正文完成后再记录实际引用和验收结果。旧第 12 章保留原路径，新章将采用有效编号与标题，导航和配套资料仍待全册迁移阶段统一同步。
+- 本轮身份授权与 OAuth 研究证据待补入 `research/book-22-tool-protocol-ecosystem/book22-tool-protocol-ecosystem-evidence-2026-11-26.md` 新章节；正文完成后再记录实际引用和验收结果。旧第 12 章保留原路径，新章将采用有效编号与标题，导航和配套资料仍待全册迁移阶段统一同步。
 
 ### 新第 12 章：工具身份与授权模型（2026-11-27）
 
@@ -1620,5 +1620,5 @@
 ## 2026-12-25 后续清理与复核
 
 - 按有效 51 章目录/设计复核后，将旧 52 章稿整体移入 book-22-tool-protocol-ecosystem/archive/old-52-chapter-draft/，保留历史材料；有效 chapters/ 仅保留目录引用的 51 章，外部两处旧名链接同步为有效章节。
-- 51 章 H1 与第 37 章 H3 编号统一；每章新增 10 道本章面试题（共 510 题），设计总纲/目录/简介/目录同步，详见 progress/book-22-tool-protocol-ecosystem/2026-12-25-full-book-refinement.md 与 research/book-22-tool-protocol-ecosystem-2026-12-25.md。
+- 51 章 H1 与第 37 章 H3 编号统一；每章新增 10 道本章面试题（共 510 题），设计总纲/目录/简介/目录同步，详见 progress/book-22-tool-protocol-ecosystem/2026-12-25-full-book-refinement.md 与 research/book-22-tool-protocol-ecosystem/book-22-tool-protocol-ecosystem-2026-12-25.md。
 - 本轮不改变旧稿“待确认去留”的历史记录；现将其所在位置与有效 51 章边界记入交接。未运行协议实现或 PDF 构建。

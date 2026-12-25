@@ -11,7 +11,7 @@
 
 ## 外部主题、来源和内容去向
 
-新增研究知识、来源版本、实际阅读位置和限制见[归纳偏置与状态记忆研究记录](../../research/transformer-inductive-bias-and-state-memory-2026-11-20.md)。
+新增研究知识、来源版本、实际阅读位置和限制见[归纳偏置与状态记忆研究记录](../../research/book-21-transformer-architecture-evolution/transformer-inductive-bias-and-state-memory-2026-11-20.md)。
 
 | 主题 | 来源支持范围 | 本章处理 |
 | --- | --- | --- |

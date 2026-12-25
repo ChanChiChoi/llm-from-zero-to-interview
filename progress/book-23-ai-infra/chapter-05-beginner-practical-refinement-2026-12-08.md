@@ -14,7 +14,7 @@
 - 统一 token、step time 与 goodput 的统计边界；说明异步数据、通信和 checkpoint 的 span 可能重叠。
 - 将 NVML GPU/memory utilization、DCGM activity、显存容量、MFU 与 HFU 分开解释；MFU 的 $6N$ 近似标明结构假设，HFU 不用作独立排名。
 - 区分 strong/weak scaling 与通信关键路径暴露；补充面板字段、证据表、面试题与可复查练习。
-- 研究新核验见 `research/book23-training-efficiency-2026-12-01.md` 的 2026-12-08 补充段。
+- 研究新核验见 `research/book-23-ai-infra/book23-training-efficiency-2026-12-01.md` 的 2026-12-08 补充段。
 
 ## 验收状态
 

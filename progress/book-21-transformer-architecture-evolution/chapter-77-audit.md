@@ -14,7 +14,7 @@
 - 重写[第 77 章正文](../../book-21-transformer-architecture-evolution/chapters/77-csa-hca从压缩kv到百万上下文.md)，删除重复的通用机制讲解、非参考实现的玩具代码以及与本章架构责任不符的 API/harness/DataCurve 展开；加入模型配置表、候选条目估算、报告指标和缓存更新/恢复边界，并分开报告估算、固定源码与框架性能数字。
 - 同步第二十一册读者目录和设计目录。两份目录链接同一章正文与详细大纲，标题层级和章节正文保持一致。
 - 在相关 V4 Pro、SGLang 练习段落加入本章/第 74 章入口；在知识图谱补充第 74、77、78 章各自的职责链。`PAPERS.md` 第 71 项已说明第 77 章负责具体配置、效率数值和推理实现，故保留现有条目。
-- 新增[研究记录](../../research/deepseek-v4-million-context-implementation-2026-11-25.md)，记录报告、模型卡/config revision、固定源码、课程/博客以及 SGLang release/PR 的主张范围和未复现边界。
+- 新增[研究记录](../../research/book-21-transformer-architecture-evolution/deepseek-v4-million-context-implementation-2026-11-25.md)，记录报告、模型卡/config revision、固定源码、课程/博客以及 SGLang release/PR 的主张范围和未复现边界。
 
 ## 静态验收与遗留门禁
 

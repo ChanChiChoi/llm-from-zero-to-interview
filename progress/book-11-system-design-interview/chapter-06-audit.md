@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** Agent 和工作流的责任边界是否清楚；任务、步骤、尝试和工具版本由谁持有；暂停、重试和恢复时怎样避免重复副作用；权限是否绑定主体、资源、动作、环境、租户和当前策略；审批后是否重新授权；工具协议与业务授权是否分离；外部内容能否影响控制平面；隔离、秘密、预算、停止和审计是否由平台负责；成功率、成本和灰度门槛是否可复算、可观测。
-- **资料范围与日期：** 2026-11-05；定向核阅 MCP 2026-07-28 规范、A2A v1.0.1、OpenID AuthZEN Authorization API 1.0 及 COAZ-MCP 工作组草案，OWASP GenAI LLM Top 10 2026 与 OWASP Agentic Top 10 2026、RFC 9110 §9.2.2、AWS SDK retry behavior、Kubernetes Pod Security Standards、OpenTelemetry traces，并参照 ReAct、Toolformer、AgentBench、WebArena、SWE-bench 和 τ-bench 原始资料。新来源、阅读范围、版本事实和证据边界见[Agent 工具调用安全证据记录](../../research/agent-tool-calling-security-2026.md)。此扫描用于检查系统设计重要问题，不代表穷尽 Agent 研究、实现或部署实践。
+- **资料范围与日期：** 2026-11-05；定向核阅 MCP 2026-07-28 规范、A2A v1.0.1、OpenID AuthZEN Authorization API 1.0 及 COAZ-MCP 工作组草案，OWASP GenAI LLM Top 10 2026 与 OWASP Agentic Top 10 2026、RFC 9110 §9.2.2、AWS SDK retry behavior、Kubernetes Pod Security Standards、OpenTelemetry traces，并参照 ReAct、Toolformer、AgentBench、WebArena、SWE-bench 和 τ-bench 原始资料。新来源、阅读范围、版本事实和证据边界见[Agent 工具调用安全证据记录](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)。此扫描用于检查系统设计重要问题，不代表穷尽 Agent 研究、实现或部署实践。
 
 | 候选主题 | 处理位置 | 去向与边界 |
 | --- | --- | --- |

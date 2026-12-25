@@ -13,7 +13,7 @@
 ## 章级扫描与候选去向
 
 - **日期、问题与时间窗：** 2026-11-03；检查 2024—2026 的数据集元数据、provenance、lineage 事件和使用条件规范，以及文档框架、工程工具和 GDPR Article 17 法律入口。问题包括：新格式是否能补足现有 schema/manifest 表达；格式、血缘工具和权限/删除执行是否被混为一谈；治理示例能否区分训练候选排除与完整删除；本章是否应扩展到模型层遗忘或法律解释。
-- **资料类型与范围：** 阅读 Croissant 1.1 官方规范的 introduction、provenance、外部词汇和 data-use-conditions 部分及 MLCommons 发布说明；W3C PROV Overview；OpenLineage 1.55.0 文档的 About/Object Model；DVC 官方文档入口；Hugging Face Dataset Cards 官方说明；Datasheets for Datasets 与 Model Cards 论文摘要/版本信息；NIST AI RMF 官方页；EUR-Lex Article 17 文本索引。资料事实、版本和证据边界见 [`dataset-versioning-governance-evidence-2026-11-03.md`](../../research/dataset-versioning-governance-evidence-2026-11-03.md)。未作穷尽搜索。
+- **资料类型与范围：** 阅读 Croissant 1.1 官方规范的 introduction、provenance、外部词汇和 data-use-conditions 部分及 MLCommons 发布说明；W3C PROV Overview；OpenLineage 1.55.0 文档的 About/Object Model；DVC 官方文档入口；Hugging Face Dataset Cards 官方说明；Datasheets for Datasets 与 Model Cards 论文摘要/版本信息；NIST AI RMF 官方页；EUR-Lex Article 17 文本索引。资料事实、版本和证据边界见 [`dataset-versioning-governance-evidence-2026-11-03.md`](../../research/book-09-data-engineering/dataset-versioning-governance-evidence-2026-11-03.md)。未作穷尽搜索。
 
 | 候选方向 | 证据与评估 | 去向 |
 | --- | --- | --- |
@@ -44,6 +44,6 @@
 ## 配套同步与未关闭门禁
 
 - `PAPERS.md` 新增第九册第十一章入口，列出研究框架、Croissant 1.1、provenance 规范、工具文档、NIST 和 Article 17，并链接本审计和事实研究记录。
-- 新增 `research/dataset-versioning-governance-evidence-2026-11-03.md`，仅记录外部来源事实、版本、阅读范围及证据边界；本审计和候选去向只记于 `progress/`。
+- 新增 `research/book-09-data-engineering/dataset-versioning-governance-evidence-2026-11-03.md`，仅记录外部来源事实、版本、阅读范围及证据边界；本审计和候选去向只记于 `progress/`。
 - 更新第九册架构审计，标记第 1—11 章静态精修完成，下一章为第 12 章；本章职责和目录不变，因此不更新简介、目录、题库、术语、练习、项目或知识图谱。`plan.md` 未修改。
 - 未关闭：代码未运行；GitHub Mermaid/MathJax 渲染未验收；历史外链未全量巡检；第九册连续复读及最终门禁未完成。PDF 不更新。

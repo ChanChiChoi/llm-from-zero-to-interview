@@ -34,4 +34,4 @@
 
 - 章节号 11.0—11.18 连续；围栏成对；17 个数学块花括号配对；本地链接均存在；无行尾空白；`git diff --check` 通过。
 - 未运行测试、模型/API 调用、服务或 PDF 构建；未检查目标平台对公式的实际渲染。
-- 新发现与当前来源证据记录在 `research/book19-ch11-multimodal-evidence-current-sources-2026-12-04.md`。
+- 新发现与当前来源证据记录在 `research/book-19-practitioner-playbook/book19-ch11-multimodal-evidence-current-sources-2026-12-04.md`。

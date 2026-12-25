@@ -7,7 +7,7 @@
 
 - 全章重读，范围覆盖岗位分类、职位描述拆解、角色与交付物映射、公开材料边界、证据等级、准备优先级、案例、练习和来源说明。
 - 定向扫描问题：现有岗位分类是否被当前公开职位名称误导；是否把少量职位描述外推为统一技能要求；面试中 AI/其他工具许可是否明确提醒读者核实；核心公式是否有可复算例子；岗位判断是否能导航到后续准备章节。
-- 公开资料扫描日期为 2026-11-05。核阅 OpenAI Careers 的 Research Engineer 搜索页和 OpenAI Interview Guide；来源事实及其边界见 [`OpenAI 求职与面试公开资料证据记录`](../../research/openai-interview-guide-and-role-landscape-2026-11-05.md)。未据职位标题推断具体职责或技能，也未记录搜索结果数量。
+- 公开资料扫描日期为 2026-11-05。核阅 OpenAI Careers 的 Research Engineer 搜索页和 OpenAI Interview Guide；来源事实及其边界见 [`OpenAI 求职与面试公开资料证据记录`](../../research/book-12-career-interview-playbook/openai-interview-guide-and-role-landscape-2026-11-05.md)。未据职位标题推断具体职责或技能，也未记录搜索结果数量。
 - 原文列出的六条 Ashby 职位页已逐条检查：一条返回 404，其余由脚本渲染或访问限制无法可靠读取；因此删除了依赖这些旧职位页面的“共同技能”归纳和 Agent 岗详细职责断言，改用官方 Careers 搜索页作为带日期的标题快照。
 
 ## 候选主题与处置

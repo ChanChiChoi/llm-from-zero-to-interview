@@ -7,7 +7,7 @@
 
 - 完整阅读第二章《Tool Use 与 Function Calling：把动作变成可验证接口》，并按“模型提议如何经过宿主检查成为安全动作”检查主线、关键定义、输入/输出契约、失败恢复和读者练习。
 - 章级资料问题聚焦：公开 function-calling API 如何表达调用约束；严格 schema 的真实边界；动作选择、授权、确认、执行、恢复与结果污染指标是否使用一致的分母。
-- 2026-11-16 查阅 OpenAI Function Calling 与 Structured Outputs 官方动态文档，核对 tool_choice 的公开模式、严格 schema 字段约束、可选字段表示和 Responses/Chat Completions 的默认行为差异。来源、阅读日期和外推限制记于[Agent 基础概念与风险资料](../../research/agent-foundations-2026-11.md)。ReAct、Toolformer、Agents SDK 与 OWASP 的来源边界沿用同一研究记录。
+- 2026-11-16 查阅 OpenAI Function Calling 与 Structured Outputs 官方动态文档，核对 tool_choice 的公开模式、严格 schema 字段约束、可选字段表示和 Responses/Chat Completions 的默认行为差异。来源、阅读日期和外推限制记于[Agent 基础概念与风险资料](../../research/book-17-agent-tool-use/agent-foundations-2026-11.md)。ReAct、Toolformer、Agents SDK 与 OWASP 的来源边界沿用同一研究记录。
 - 本章只用官方文档说明 OpenAI 接口的具体行为；没有把这些参数约定推广成跨厂商通用协议。Toy 案例不访问真实服务，也不支持真实系统性能或安全性结论。
 
 ## 本章契约与读者路径

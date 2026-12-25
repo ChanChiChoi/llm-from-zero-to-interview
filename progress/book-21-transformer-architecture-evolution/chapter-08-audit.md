@@ -10,7 +10,7 @@
 
 ## 外部研究与主题去向
 
-检索日期为 2026-11-19，直接核对原论文、固定版本 PyTorch API/教程和课程材料。查询范围、来源标题、版本、阅读位置、支持范围与未验证边界见[因果训练目标、监督遮罩与生成前缀研究记录](../../research/causal-training-and-loss-masks-2026.md)。
+检索日期为 2026-11-19，直接核对原论文、固定版本 PyTorch API/教程和课程材料。查询范围、来源标题、版本、阅读位置、支持范围与未验证边界见[因果训练目标、监督遮罩与生成前缀研究记录](../../research/跨册专题/训练与优化/causal-training-and-loss-masks-2026.md)。
 
 | 主题 | 证据与限制 | 正文去向 |
 | --- | --- | --- |
@@ -28,7 +28,7 @@
 - 用 $j\le i$ 表示输入 query 位置的因果可见性，并写明该位置预测下一个 token；解释严格下三角和含对角线图示取决于行索引对齐，避免只按三角方向判断泄漏。
 - 把可见性、label/loss mask、padding、position ID 与 segment boundary 分开。独立样本 packing 才需要跨样本隔离，连续 stream 可保留跨文档条件；EOS 自身不建立 attention 边界，独立样本下还须检查 shift-label 跨界配对。
 - 移除自拟 `G_mask`/mask gate demo、任意聚合通过条件及未绑定版本的 kernel fast-path 判断。项目扩展改为声明数据语义、API 版本和 mask 极性，逐案报告违反边和标签/位置问题。
-- 同步[练习 31J—31K 与第 32 题](../../EXERCISES.md)、[面试题 31I—31J](../../INTERVIEW_BANK.md)、[项目说明](../../PROJECTS.md)、[术语表](../../GLOSSARY_EN_ZH.md)、[知识图谱](../../KNOWLEDGE_GRAPH.md)和[论文路线](../../PAPERS.md)。章节标题未变，目录无需改动。
+- 同步[练习 31J—31K 与第 32 题](../../配套资料/EXERCISES.md)、[面试题 31I—31J](../../配套资料/INTERVIEW_BANK.md)、[项目说明](../../配套资料/PROJECTS.md)、[术语表](../../配套资料/GLOSSARY_EN_ZH.md)、[知识图谱](../../配套资料/KNOWLEDGE_GRAPH.md)和[论文路线](../../配套资料/PAPERS.md)。章节标题未变，目录无需改动。
 
 ## 静态验收与遗留项
 

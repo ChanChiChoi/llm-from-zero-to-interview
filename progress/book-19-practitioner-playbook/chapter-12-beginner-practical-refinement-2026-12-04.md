@@ -10,7 +10,7 @@
 - 将高风险动作确认改为绑定主体、订单、金额、参数版本、幂等键和有效期的 C-18 确认快照。
 - 调整评估指标的讲解顺序：先用 R1、N1/N2、L1、F1、D1、A2/A3 和独立审计清单说明事件与分母，再给公式；明确训练记录覆盖为 0 不等于法律结论。
 - 增加面试回答路径，串联模型前置读取/写入/外传、权限快照、后端结果、lineage、止血和回归。
-- 更新 GDPR 官方文本、ISO/IEC 42001 页面、C2PA 2.5 规格链接，以及 NIST AI RMF 页面状态。来源事实和边界见 `research/book19-ch12-security-compliance-current-evidence-2026-12-04.md`。
+- 更新 GDPR 官方文本、ISO/IEC 42001 页面、C2PA 2.5 规格链接，以及 NIST AI RMF 页面状态。来源事实和边界见 `research/book-19-practitioner-playbook/book19-ch12-security-compliance-current-evidence-2026-12-04.md`。
 - 保留章节 12.0—12.20 结构；继续区分观察事实、工程控制结果、证据状态和需责任人判断的法律适用性。
 
 ## 校验

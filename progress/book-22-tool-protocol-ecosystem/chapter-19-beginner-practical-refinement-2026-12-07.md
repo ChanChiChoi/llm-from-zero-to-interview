@@ -15,7 +15,7 @@
 
 ## 研究依据
 
-- 研究记录：[MCP Server 合同与最小实现证据](../../research/book22-ch19-minimal-mcp-server-contract-practical-evidence-2026-12-07.md)。
+- 研究记录：[MCP Server 合同与最小实现证据](../../research/book-22-tool-protocol-ecosystem/book22-ch19-minimal-mcp-server-contract-practical-evidence-2026-12-07.md)。
 - 主要依据：MCP `2026-07-28` Server Tools/Resources/Prompts、Discovery、Pagination、Caching、Subscriptions、MRTR、stdio 与 Streamable HTTP 规范；TypeScript SDK v2.4.0 发布记录、Server 入门和错误/schema 文档；MCP Inspector 文档。
 - 重点核验：三种 primitive 的控制归属；Zod schema 导出与验证；当前 TypeScript SDK 对 Tool 失败和 Prompt/Resource 错误的不同映射；缓存范围与每请求权限；MRTR 的 ID/state 信任；stdio/HTTP 消息 framing、取消和开发工具环境要求。
 

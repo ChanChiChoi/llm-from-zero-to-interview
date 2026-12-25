@@ -282,7 +282,7 @@ C_{\mathrm{valid}} = \frac{C_{\mathrm{included}}}{N_{\mathrm{valid}}}
 
 ## 6.17 证据与教学边界
 
-Megatron-LM、InstructGPT、Constitutional AI、TRL、vLLM、MLPerf、OpenAI Evals、RAG 原始论文、Anthropic 工程文章和 OpenTelemetry 分别支持各自报告的研究流程、工具字段、评测规则、工程做法或 trace 语义；它们不共同定义一套通用资源档位。Anthropic 的性能与成本数字仅适用于其报告的系统和任务；TRL/vLLM 字段随版本变化，实施时须按目标版本复核。Google Cloud Well-Architected 只作为一家供应商的架构参考。章节中的企业知识助手是教学设定，不含生产数据。本轮未在真实集群运行 benchmark、负载测试或 Agent 工具；工作单、图和排查条件用于说明方法。完整研究范围和来源边界见[本章研究记录](../../research/book23-workload-profiles-2026-12-01.md)。
+Megatron-LM、InstructGPT、Constitutional AI、TRL、vLLM、MLPerf、OpenAI Evals、RAG 原始论文、Anthropic 工程文章和 OpenTelemetry 分别支持各自报告的研究流程、工具字段、评测规则、工程做法或 trace 语义；它们不共同定义一套通用资源档位。Anthropic 的性能与成本数字仅适用于其报告的系统和任务；TRL/vLLM 字段随版本变化，实施时须按目标版本复核。Google Cloud Well-Architected 只作为一家供应商的架构参考。章节中的企业知识助手是教学设定，不含生产数据。本轮未在真实集群运行 benchmark、负载测试或 Agent 工具；工作单、图和排查条件用于说明方法。完整研究范围和来源边界见[本章研究记录](../../research/book-23-ai-infra/book23-workload-profiles-2026-12-01.md)。
 
 ## 本章面试题
 

@@ -15,7 +15,7 @@
 3. **主机与 GPU 数据路径**连接 GPU 内存、CPU/NUMA、PCIe 和 NIC。
 4. **网络 fabric**通过网卡、链路和交换设备把数据送到其他节点。
 
-本章的命令和机制以 [NCCL 当前文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html)、[CUDA GPUDirect RDMA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/)、[NVIDIA Cumulus Linux 5.19 RoCE 文档](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 和 [InfiniBand Trade Association 概览](https://infinibandta.org/about-infiniband/)为据。公开云服务示例会注明厂商和边界；完整来源见[本章研究记录](../../research/book23-network-collectives-2026-12-01.md)。
+本章的命令和机制以 [NCCL 当前文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html)、[CUDA GPUDirect RDMA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/)、[NVIDIA Cumulus Linux 5.19 RoCE 文档](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 和 [InfiniBand Trade Association 概览](https://infinibandta.org/about-infiniband/)为据。公开云服务示例会注明厂商和边界；完整来源见[本章研究记录](../../research/book-23-ai-infra/book23-network-collectives-2026-12-01.md)。
 
 ## 8.1 为什么网络会成为关键路径
 
@@ -211,7 +211,7 @@ NCCL 网络诊断建议对不同 fabric 使用不同工具：InfiniBand 可查�
 
 ## 8.15 证据与教学边界
 
-AllReduce、AllGather、ReduceScatter、Broadcast 的定义以 [NCCL 2.32.3 Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)为准；Ring、Tree、CollNet、NVLS 和 PAT 的名称及选择行为以相应 [NCCL 版本文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)为准。RoCE 的配置示例仅适用于 [Cumulus Linux 5.19](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 等明确标出的产品版本；AWS EFA 的同区和 placement group 约束仅适用于其云服务。正文中的数字轨迹是教学演算，未声称真实网络性能。完整证据和边界见[本章研究记录补充](../../research/book23-network-collectives-2026-12-01.md)。
+AllReduce、AllGather、ReduceScatter、Broadcast 的定义以 [NCCL 2.32.3 Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)为准；Ring、Tree、CollNet、NVLS 和 PAT 的名称及选择行为以相应 [NCCL 版本文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)为准。RoCE 的配置示例仅适用于 [Cumulus Linux 5.19](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 等明确标出的产品版本；AWS EFA 的同区和 placement group 约束仅适用于其云服务。正文中的数字轨迹是教学演算，未声称真实网络性能。完整证据和边界见[本章研究记录补充](../../research/book-23-ai-infra/book23-network-collectives-2026-12-01.md)。
 
 ## 本章面试题
 

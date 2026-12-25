@@ -166,7 +166,7 @@ Google Agents CLI 的公开调试指南给出一条具体工作循环：重现�
 
 一次故障排查应留下三样东西：与用户目标对齐的运行时间线、对已确认/未知状态的诚实判断，以及能复核修复效果的回归案例。先找最早偏离，再分别修复执行路径、状态确认和检测缺口；不要用一个通过的测试、空白 trace 或“安全重试”标签替代实际状态证据。
 
-本章新增资料、访问日期、技术主张和未验证边界见[第十六章故障诊断研究记录](../../research/book20-ch16-harness-failure-diagnostics-2026-12-07.md)；更早的框架与事故响应资料见[Agent Harness 故障诊断、重试与运行证据记录](../../research/agent-harness-failure-diagnostics-evidence-2026-11-18.md)。关于系统设计回链[第十五章](15-agent-harness系统设计.md)，关于长任务 checkpoint 与恢复见[第十七章](17-long-running-agent与checkpoint.md)，关于 Harness 评估归因见[第十九章](19-harness-aware-evaluation.md)。
+本章新增资料、访问日期、技术主张和未验证边界见[第十六章故障诊断研究记录](../../research/book-20-agent-harness-runtime/book20-ch16-harness-failure-diagnostics-2026-12-07.md)；更早的框架与事故响应资料见[Agent Harness 故障诊断、重试与运行证据记录](../../research/跨册专题/智能体与工具/agent-harness-failure-diagnostics-evidence-2026-11-18.md)。关于系统设计回链[第十五章](15-agent-harness系统设计.md)，关于长任务 checkpoint 与恢复见[第十七章](17-long-running-agent与checkpoint.md)，关于 Harness 评估归因见[第十九章](19-harness-aware-evaluation.md)。
 
 ## 本章面试题
 

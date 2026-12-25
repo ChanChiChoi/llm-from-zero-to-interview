@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-核对 OWASP LLM03:2026、OWASP ASI02、OWASP Authorization 与 Transaction Authorization 指南、OpenAI Agent 工程指南、Anthropic Claude Code auto mode 文章，以及 Progent v3 原文和全文。来源支持范围与未支持推论记录于 `research/tool-risk-least-privilege-agent-actions-2026-12-07.md`。
+核对 OWASP LLM03:2026、OWASP ASI02、OWASP Authorization 与 Transaction Authorization 指南、OpenAI Agent 工程指南、Anthropic Claude Code auto mode 文章，以及 Progent v3 原文和全文。来源支持范围与未支持推论记录于 `research/book-22-tool-protocol-ecosystem/tool-risk-least-privilege-agent-actions-2026-12-07.md`。
 
 ## 修改内容
 

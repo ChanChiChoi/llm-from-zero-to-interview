@@ -15,7 +15,7 @@
 
 ## 研究依据
 
-2026-11-27 复核 OpenAI GPT-4 技术报告、EMNLP 2021 前馈层 key-value 论文、ROME 原论文、MEMIT 原论文和作者项目页。来源、支持主张及边界写入 `research/model-editing-unlearning-evidence-2026-11-03.md`。MEMIT 成千上万条编辑的结果只限定于论文所测 GPT-J 6B、GPT-NeoX 20B 与其任务设置。
+2026-11-27 复核 OpenAI GPT-4 技术报告、EMNLP 2021 前馈层 key-value 论文、ROME 原论文、MEMIT 原论文和作者项目页。来源、支持主张及边界写入 `research/book-08-ai-safety-alignment/model-editing-unlearning-evidence-2026-11-03.md`。MEMIT 成千上万条编辑的结果只限定于论文所测 GPT-J 6B、GPT-NeoX 20B 与其任务设置。
 
 ## 校验与遗留项
 

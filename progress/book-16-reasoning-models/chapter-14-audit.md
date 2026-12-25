@@ -6,7 +6,7 @@
 ## 范围与章级扫描
 
 - **范围：** 完整精修《第十四章 Thinking Levels》，围绕离散档位的产品合同、跨 provider 适配、质量成本评估、资源容量和模型 API 案例。对应正文位于[第十四章](../../book-16-reasoning-models/chapters/14-thinking-levels.md)。
-- **章级扫描：** 2026-11-13 定向阅读 Google Gemini Thinking、3.5 Flash-Lite model page、Thought signatures 和 Interactions API；xAI Reasoning、Grok 4.7 和 Multi Agent 文档；Qwen3-Omni 技术报告与官方 GitHub。研究问题包括：相同档位词在各 model ID/API surface 下具体控制什么；输出硬上限、usage 与思考状态如何呈现；Grok 4.20 的 effort 是否控制普通推理深度；Qwen3-Omni 的变体、帧率和首包延迟能否当作 thinking level。来源范围、日期和证据边界记录于[推理时计算与评估研究记录](../../research/test-time-compute-and-evaluation-2026.md)第 14 节。
+- **章级扫描：** 2026-11-13 定向阅读 Google Gemini Thinking、3.5 Flash-Lite model page、Thought signatures 和 Interactions API；xAI Reasoning、Grok 4.7 和 Multi Agent 文档；Qwen3-Omni 技术报告与官方 GitHub。研究问题包括：相同档位词在各 model ID/API surface 下具体控制什么；输出硬上限、usage 与思考状态如何呈现；Grok 4.20 的 effort 是否控制普通推理深度；Qwen3-Omni 的变体、帧率和首包延迟能否当作 thinking level。来源范围、日期和证据边界记录于[推理时计算与评估研究记录](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)第 14 节。
 - **候选主题去向：**
   - Gemini 3.8 Flash 与 3.5 Flash-Lite 的默认值和支持档位：纳入 §14.8.1，严格绑定 model ID；Interactions 的 max-output cutoff、usage 与 signature 回放同节说明，不外推到其他 API surface。
   - Grok 4.7 reasoning effort 与 encrypted state：纳入 §14.8.2，continuity state 回链第十五章。

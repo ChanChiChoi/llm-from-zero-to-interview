@@ -8,7 +8,7 @@
 
 - 正文：`book-23-ai-infra/chapters/50-安全治理-密钥-权限-数据合规-供应链和模型访问控制.md`
 - 契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/50-安全治理-密钥-权限-数据合规-供应链和模型访问控制.md`
-- 研究证据：`research/book23-security-governance-2026-12-02.md`
+- 研究证据：`research/book-23-ai-infra/book23-security-governance-2026-12-02.md`
 
 ## 修订要点
 

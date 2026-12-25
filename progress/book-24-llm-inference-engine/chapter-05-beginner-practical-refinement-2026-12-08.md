@@ -17,7 +17,7 @@
 
 ## 研究依据与边界
 
-- 新证据已追加到 research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md 的 2026-12-08 章节。
+- 新证据已追加到 research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md 的 2026-12-08 章节。
 - 本轮核对 vLLM 当前 benchmark 中 client TTFT、TPOT、ITL、客户端并发槽等待和逐请求服务端指标开销；NVIDIA Triton 2600 GenAI-Perf 的并发/请求速率负载选项；Google SRE 对测量窗口、请求人群、聚合和尾延迟的说明；PyTorch stable 对 allocated/reserved 及内存分析器可见范围的说明。
 - TPOT 公式仅代表引用的 vLLM benchmark 口径；输入/输出示例只作算术说明；单位成本式是本章用于解释成本分摊的教学定义。
 - 没有运行模型、GPU benchmark、压测或成本实验，正文不把方向性建议写成已验证的性能收益。

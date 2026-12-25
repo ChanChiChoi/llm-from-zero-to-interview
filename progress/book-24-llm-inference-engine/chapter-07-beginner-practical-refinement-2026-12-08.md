@@ -16,7 +16,7 @@
 
 ## 研究依据与边界
 
-- 新证据已追加到 research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md 的 2026-12-08 补充章节。
+- 新证据已追加到 research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md 的 2026-12-08 补充章节。
 - 核对 Hugging Face Tokenizer、CausalLM Model Outputs 和 Generation 文档，PyTorch eval/inference mode 文档，以及 minGPT 的逐 token 教学实现。
 - 本章实现假设是单条、未 padding 的 decoder-only 请求、单个 EOS ID 和可放在单一 device 的小模型；聊天模板、多 EOS、上下文管理和生产错误处理不在该代码范围。
 - 未安装或下载依赖与权重，未运行生成代码，也未比较 Transformers generate 输出、耗时或显存。

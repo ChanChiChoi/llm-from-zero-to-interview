@@ -8,14 +8,14 @@
 
 ## 研究与执行状态
 
-已核对 Google Deep Learning Tuning Playbook、NIST/SEMATECH 因子与区组设计指南，以及 Lightman 等人的 verifier 监督对照论文。新核验的事实及适用边界见[研究证据锚点](../../research/ablation-controlled-experiment-evidence-2026-11-27.md)。本轮不采信旧修改记录决定跳过章节或沿用结论；以当前正文、简介和目录的章节职责为契约。
+已核对 Google Deep Learning Tuning Playbook、NIST/SEMATECH 因子与区组设计指南，以及 Lightman 等人的 verifier 监督对照论文。新核验的事实及适用边界见[研究证据锚点](../../research/book-10-paper-reproduction-research/ablation-controlled-experiment-evidence-2026-11-27.md)。本轮不采信旧修改记录决定跳过章节或沿用结论；以当前正文、简介和目录的章节职责为契约。
 
 ## 修改与验收
 
 - 用同一 RAG reranker/verifier 比较贯穿开篇、变量角色、交互和预算决策，替换与后文无关的汽车类比；明确案例数值均为构造值。
 - 将反事实与平均差、二因素交互、0/1 回归、成本交互、单位成功 token、配对误差、功效样本量、质量约束和无依据回答率等数学表达改为先看具体输入或结果，再抽象成通用记号。
 - 区分离线同题回放与线上用户分组，说明配对比较能抵消的因素和未解决的生成/训练随机性；明确点估计的交互不等于已证明协同。
-- 补入 Google Tuning Playbook 的研究因素/待优化因素/固定因素区分，并在 reasoning/verifier 案例中引用 `Let's Verify Step by Step` 对大规模设置不可比、随后用较小受控 ablation 隔离监督方式的做法。证据范围与条件在[研究记录](../../research/ablation-controlled-experiment-evidence-2026-11-27.md)中说明；`PAPERS.md` 已加入两项入口。
+- 补入 Google Tuning Playbook 的研究因素/待优化因素/固定因素区分，并在 reasoning/verifier 案例中引用 `Let's Verify Step by Step` 对大规模设置不可比、随后用较小受控 ablation 隔离监督方式的做法。证据范围与条件在[研究记录](../../research/book-10-paper-reproduction-research/ablation-controlled-experiment-evidence-2026-11-27.md)中说明；`PAPERS.md` 已加入两项入口。
 - 章节原有标题层级和职责未变，改动直接写入原章节文件。
 
 ## 静态验收

@@ -14,7 +14,7 @@
 
 - **检索与核验日期：** 2026-11-03；基础概念使用奠基论文，近期扫描关注 2024—2026 年的上下文条件行为、alignment faking、模型体压力测试、反 scheming 训练及模拟 Agent 案例。
 - **核验问题：** 目标误泛化与 specification gaming 如何区分；能力保留的行为证据是否足以推断内部目标；受监督/未受监督行为差异可支持多强的结论；构造模型体和模拟 Agent 结果能否外推到生产发生率。
-- **阅读来源与证据：** Concrete Problems in AI Safety、Risks from Learned Optimization、两篇 Goal Misgeneralization 原始论文、InstructGPT、Learning to Summarize from Human Feedback、Constitutional AI、AI Safety via Debate，以及 ACL 2026 ICL emergent misalignment、Alignment Faking、Sleeper Agents、SchemeArena、Training Natural Schemers、Deliberative Alignment 和 Anthropic 2026 模拟案例。近期来源的版本、阅读位置、支持事实和边界集中记录于 `research/alignment-problem-and-oversight-conditional-behavior-2026-11-03.md`。
+- **阅读来源与证据：** Concrete Problems in AI Safety、Risks from Learned Optimization、两篇 Goal Misgeneralization 原始论文、InstructGPT、Learning to Summarize from Human Feedback、Constitutional AI、AI Safety via Debate，以及 ACL 2026 ICL emergent misalignment、Alignment Faking、Sleeper Agents、SchemeArena、Training Natural Schemers、Deliberative Alignment 和 Anthropic 2026 模拟案例。近期来源的版本、阅读位置、支持事实和边界集中记录于 `research/book-08-ai-safety-alignment/alignment-problem-and-oversight-conditional-behavior-2026-11-03.md`。
 
 ### 候选主题及去向
 

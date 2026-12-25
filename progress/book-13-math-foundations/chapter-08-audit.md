@@ -12,7 +12,7 @@
 
 - **日期与范围：** 2026-11-09；针对 GRPO 的组内 baseline、标准化优势、PPO 风格裁剪目标，以及该数学桥接和第十六册 reasoning/RLVR 主讲边界进行定向核验。
 - **问题：** 第八章已有 MDP、policy gradient、GAE 和 PPO，是否缺少从组内奖励到优势信号的可复算连接；公开论文的定义能否作为一般实现规范；什么内容应交给第十六册。
-- **来源：** Shao 等，DeepSeekMath arXiv:2402.03300v3，§§4.1.1–4.1.3；DeepSeek-AI，DeepSeek-R1 arXiv:2501.12948v2，§2.1、式（1）—（3）。已阅读两篇原始论文对应方法段与公式：[DeepSeekMath](https://arxiv.org/html/2402.03300v3)、[DeepSeek-R1 v2](https://arxiv.org/html/2501.12948v2)。定义和证据边界另见[策略优化研究记录](../../research/rlhf-preference-and-policy-optimization-2026.md)。
+- **来源：** Shao 等，DeepSeekMath arXiv:2402.03300v3，§§4.1.1–4.1.3；DeepSeek-AI，DeepSeek-R1 arXiv:2501.12948v2，§2.1、式（1）—（3）。已阅读两篇原始论文对应方法段与公式：[DeepSeekMath](https://arxiv.org/html/2402.03300v3)、[DeepSeek-R1 v2](https://arxiv.org/html/2501.12948v2)。定义和证据边界另见[策略优化研究记录](../../research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md)。
 
 | 候选内容 | 处理与位置 | 边界/理由 |
 | --- | --- | --- |
@@ -67,7 +67,7 @@
 ## sync_status
 
 - 已同步[第十三册简介](../../book-13-math-foundations/简介.md)与[目录](../../book-13-math-foundations/目录.md)第八章摘要及 GRPO 深入专题的第十六册交接。
-- §8.20 新增 GRPO 优势练习。`PAPERS.md` 已有 DeepSeekMath、DeepSeek-R1 和 GRPO 变体条目；术语表已有 GRPO 定义，因此未重复新增索引条目。研究事实仍记录在现有 `research/rlhf-preference-and-policy-optimization-2026.md`；精修决定只记在本进度记录和架构审计。
+- §8.20 新增 GRPO 优势练习。`PAPERS.md` 已有 DeepSeekMath、DeepSeek-R1 和 GRPO 变体条目；术语表已有 GRPO 定义，因此未重复新增索引条目。研究事实仍记录在现有 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md`；精修决定只记在本进度记录和架构审计。
 
 ## open_risks
 

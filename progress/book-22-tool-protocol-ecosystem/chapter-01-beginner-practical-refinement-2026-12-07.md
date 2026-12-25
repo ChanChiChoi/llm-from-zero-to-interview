@@ -8,7 +8,7 @@
 
 - 完整阅读有效章节设计与当前正文。原稿已有天气查询示例、四类对象和完整消息往返；保留其 1.1–1.4 章节中心。
 - 在 1.3 补充一张天气工具故障定位表：区分未产生调用请求、参数错误、未授权/未执行、结果未正确回到模型四类现象，并把修复细节留给后续章节。
-- 新增[研究记录](../../research/tool-use-object-boundaries-primary-evidence-2026-12-07.md)，核对 OpenAI、Gemini、Anthropic、MCP `2026-07-28`、A2A `v1.0.1` 与 Agent Skills 官方合同，区分供应商事实、协议边界和教学示例。
+- 新增[研究记录](../../research/book-22-tool-protocol-ecosystem/tool-use-object-boundaries-primary-evidence-2026-12-07.md)，核对 OpenAI、Gemini、Anthropic、MCP `2026-07-28`、A2A `v1.0.1` 与 Agent Skills 官方合同，区分供应商事实、协议边界和教学示例。
 
 ## 静态验收
 

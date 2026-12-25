@@ -33,7 +33,7 @@ vLLM 是研究这些问题的一个重要 serving engine 样本。本章从请�
 - [vLLM Automatic Prefix Caching](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)
 - [vLLM V1 Prefix Caching Design](https://docs.vllm.ai/en/stable/design/prefix_caching/)
 
-来源版本、可支持事实和未验证边界见[研究记录](../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。本章没有运行 vLLM、模型或 benchmark，也没有比较不同 runtime 的性能。
+来源版本、可支持事实和未验证边界见[研究记录](../../research/book-24-llm-inference-engine/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。本章没有运行 vLLM、模型或 benchmark，也没有比较不同 runtime 的性能。
 
 ## 16.1 为什么要从 MiniEngine 过渡到 vLLM
 

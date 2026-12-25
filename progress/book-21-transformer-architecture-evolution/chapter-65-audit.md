@@ -20,7 +20,7 @@
 
 ## 研究依据与证据边界
 
-本轮核对 Griffin arXiv v1、Jamba arXiv v2、Hymba arXiv v1、Hybrid Architectures for Language Models arXiv v3、Qwen3.8-Flash-Next 技术报告 v1 和 Kimi K3 技术报告 v2；课程讲义及 Jamba 团队博客仅作为讲解路径和结构图入口，不替代模型事实来源。各来源的实际阅读位置、支持/不支持的主张和实验边界见[研究记录](../../research/hybrid-sequence-paths-evidence-2026-11-24.md)。
+本轮核对 Griffin arXiv v1、Jamba arXiv v2、Hymba arXiv v1、Hybrid Architectures for Language Models arXiv v3、Qwen3.8-Flash-Next 技术报告 v1 和 Kimi K3 技术报告 v2；课程讲义及 Jamba 团队博客仅作为讲解路径和结构图入口，不替代模型事实来源。各来源的实际阅读位置、支持/不支持的主张和实验边界见[研究记录](../../research/book-21-transformer-architecture-evolution/hybrid-sequence-paths-evidence-2026-11-24.md)。
 
 正文将 local/global 限定为 attention 可见范围，将 recurrent state 限定为随 token 更新、没有逐 token 历史地址的表示路径。Jamba 比例、Qwen 训练阶段替换、Griffin 窗口任务、Hymba 的多组件整模结果和 Kimi K3 1M context 均绑定来源版本及条件；没有把任何一个模型成绩归因于单一模块或给出通用最优比例。
 
@@ -36,5 +36,5 @@
 
 - 正文：[第 65 章](../../book-21-transformer-architecture-evolution/chapters/65-hybrid-attention局部全局与递归状态.md)
 - 结构：[章节大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/65-Hybrid-Attention局部全局与递归状态.md)
-- 证据：[研究记录](../../research/hybrid-sequence-paths-evidence-2026-11-24.md)
-- 进度入口：[全套书精修交接](../全套书精修-2026-10.md)
+- 证据：[研究记录](../../research/book-21-transformer-architecture-evolution/hybrid-sequence-paths-evidence-2026-11-24.md)
+- 进度入口：[全套书精修交接](../全系审阅/全套书精修-2026-10.md)

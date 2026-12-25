@@ -11,7 +11,7 @@
 ## 章级扫描与候选去向
 
 - **日期与时间窗：** 2026-11-03；重点检查 2024—2026 年的多语言 teacher 评估、预训练改写比例与生成成本、样本正确性/过程验证、多样性和模型退化条件。扫描为定向检查，不声称穷尽。
-- **研究记录：** Polyglot Teachers 的版本、阅读位置、统计定义和边界见 [multilingual-synthetic-teacher-selection-2026.md](../../research/multilingual-synthetic-teacher-selection-2026.md)；计入生成成本的 rewriting scaling law 见 [scaling-laws-data-mixtures-2026.md](../../research/scaling-laws-data-mixtures-2026.md)。本审计只记录纳入决定与正文处理。
+- **研究记录：** Polyglot Teachers 的版本、阅读位置、统计定义和边界见 [multilingual-synthetic-teacher-selection-2026.md](../../research/book-09-data-engineering/multilingual-synthetic-teacher-selection-2026.md)；计入生成成本的 rewriting scaling law 见 [scaling-laws-data-mixtures-2026.md](../../research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md)。本审计只记录纳入决定与正文处理。
 
 | 候选方向 | 处置及理由 |
 | --- | --- |

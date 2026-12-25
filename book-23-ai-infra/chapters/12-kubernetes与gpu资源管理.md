@@ -17,7 +17,7 @@
 
 GPU 资源 API 和 NVIDIA 插件都在演进。阅读本章时，要把“上游 Kubernetes API 的状态”和“某个 GPU 驱动实际支持什么”分开。本章会标注版本和功能开关；部署前仍要对照目标集群、GPU Operator、驱动与容器运行时的版本。
 
-本章讲 GPU 资源如何申请、分配、共享和观察。硬件互联与网络放置见第 7、8 章；容器内 CUDA 和驱动边界见第 11 章；队列、公平性与优先级策略见第 13 章。本章的来源和本次版本复核见[研究记录](../../research/book23-kubernetes-gpu-resource-management-2026-12-02.md)。
+本章讲 GPU 资源如何申请、分配、共享和观察。硬件互联与网络放置见第 7、8 章；容器内 CUDA 和驱动边界见第 11 章；队列、公平性与优先级策略见第 13 章。本章的来源和本次版本复核见[研究记录](../../research/book-23-ai-infra/book23-kubernetes-gpu-resource-management-2026-12-02.md)。
 
 ## 12.1 Kubernetes 在 AI Infra 中的位置
 

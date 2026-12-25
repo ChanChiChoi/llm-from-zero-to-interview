@@ -8,7 +8,7 @@
 
 - 正文：`book-23-ai-infra/chapters/51-审计-日志留存-事故复盘和变更管理.md`
 - 契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/51-审计-日志留存-事故复盘和变更管理.md`
-- 研究证据：`research/book23-audit-retention-postmortem-change-2026-12-02.md`
+- 研究证据：`research/book-23-ai-infra/book23-audit-retention-postmortem-change-2026-12-02.md`
 
 ## 修订要点
 

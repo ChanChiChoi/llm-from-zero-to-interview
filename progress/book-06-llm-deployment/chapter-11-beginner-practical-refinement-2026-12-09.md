@@ -9,7 +9,7 @@
 - 保留章节主线和各节层级，将 §5.7 改成按“模型覆盖、开放式偏好、RAG 链路”选方法的表格，并用四步评估流程说明自动 judge、人工抽样和发布证据的关系；删去面向初学者不必先掌握的 PPI 推导算式与微型残差演算，保留少量人工样本需代表目标分布、校准要报告不确定性这一工程边界。
 - 将 §8.5 从论文样本数和实验百分比改为两类测试的职责对照，并用“安全与否 × 用户任务完成与否”的四种结果帮助读者检查 Agent 是否只靠拒绝所有请求达成表面安全。
 - 重写 §13 示例：改用八条 trace 汇总记录，保留 P50/P95/P99、TTFT/TPOT、错误率、质量覆盖、成本、攻击漏放/成功率及零事件上界；删除冗长的逐字段防御式校验和重复手算，把输出解释收束为四项发布判断。代码仍明确标为静态审阅、未运行，输出是手算预期。
-- 核对并更新 OpenTelemetry GenAI、vLLM 指标/benchmark 与 OWASP 2026 动态文档日期；研究方法与产品接口的证据边界见 `research/book-06-monitoring-evaluation-safety-2026-12-09.md`。
+- 核对并更新 OpenTelemetry GenAI、vLLM 指标/benchmark 与 OWASP 2026 动态文档日期；研究方法与产品接口的证据边界见 `research/book-06-llm-deployment/book-06-monitoring-evaluation-safety-2026-12-09.md`。
 
 ## 校验与边界
 

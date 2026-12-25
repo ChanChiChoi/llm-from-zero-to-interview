@@ -14,7 +14,7 @@
 - 在精确重复、近重复、污染命中、配比偏移、多语言平均、合成占比、切片保留率和 lineage 处，先给具体样本和口头计算，随后说明分母、适用范围和未知边界。
 - 将 2.14 指标汇总表改成可直接用于面试表达的口径描述，去掉重复的符号公式；保留 2.15 的具体数字演算与动作账本。
 - 将合成数据累积研究更新为 ICML 2025 正式论文，并区分替代、全量累积与固定规模取样三种工作流的不同结果。
-- 研究证据与边界见 [`book19-ch02-data-quality-current-evidence-2026-12-04.md`](../../../research/book19-ch02-data-quality-current-evidence-2026-12-04.md)。
+- 研究证据与边界见 [`book19-ch02-data-quality-current-evidence-2026-12-04.md`](../../research/book-19-practitioner-playbook/book19-ch02-data-quality-current-evidence-2026-12-04.md)。
 
 ## 静态验收与未完成项
 

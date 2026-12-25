@@ -10,7 +10,7 @@ MTP（Multi-Token Prediction，多 token 预测）这个名字常被用来指几
 
 第一件事不会自动带来后两件事。模型训练时用过 MTP，不代表当前 checkpoint 保留了可用预测头；checkpoint 有预测头，也不代表当前引擎和模型版本能正确接起来。本章沿一次请求解释这些关系，并讲清怎样检查候选是否值得用。
 
-本章依据原始 MTP 论文、DeepSeek-V3 技术报告、推测解码论文，以及 vLLM 当前使用文档与工程测量文章。版本和可外推边界见[本章研究记录](../../research/book24-mtp-inference-evidence-2026-12-09.md)。
+本章依据原始 MTP 论文、DeepSeek-V3 技术报告、推测解码论文，以及 vLLM 当前使用文档与工程测量文章。版本和可外推边界见[本章研究记录](../../research/book-24-llm-inference-engine/book24-mtp-inference-evidence-2026-12-09.md)。
 
 ## 61.1 自回归 decode 的串行依赖
 

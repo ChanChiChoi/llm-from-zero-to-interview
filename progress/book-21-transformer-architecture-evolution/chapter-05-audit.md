@@ -12,7 +12,7 @@
 
 ## 外部研究与主题去向
 
-2026-11-19 通过中英文论文题名、术语和课程检索词完成章级扫描。学科资料检索包含 Transformer/position-wise FFN、GLU/SwiGLU、Shazeer sparse MoE、GShard、Switch、Mixtral、DeepSeekMoE；教学组织检索查阅 Stanford MS&E 319 Autumn 2026 课程大纲与 Lecture 4 MoE 讲义。原文位置、检索词、版本、事实边界和未覆盖范围见[FFN/SwiGLU/MoE 证据记录](../../research/transformer-ffn-swiglu-moe-evidence-2026-11-19.md)。课程资料用于观察组织方式，不据此声称学习效果。
+2026-11-19 通过中英文论文题名、术语和课程检索词完成章级扫描。学科资料检索包含 Transformer/position-wise FFN、GLU/SwiGLU、Shazeer sparse MoE、GShard、Switch、Mixtral、DeepSeekMoE；教学组织检索查阅 Stanford MS&E 319 Autumn 2026 课程大纲与 Lecture 4 MoE 讲义。原文位置、检索词、版本、事实边界和未覆盖范围见[FFN/SwiGLU/MoE 证据记录](../../research/book-21-transformer-architecture-evolution/transformer-ffn-swiglu-moe-evidence-2026-11-19.md)。课程资料用于观察组织方式，不据此声称学习效果。
 
 | 外部主题 | 原文支持与读者需要 | 本章去向 |
 | --- | --- | --- |

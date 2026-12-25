@@ -10,7 +10,7 @@
 
 ## 章级扫描与候选去向
 
-- **范围与资料类型**：2026-11-02 定向扫描。围绕 TP/PP/EP 和组合并行、专家热点与冗余、请求级副本路由、跨节点 collective/all-to-all、KV 分片/迁移/故障恢复、P/D 解耦及 KV handoff 检索并阅读原始论文和官方文档。研究记录中的论文版本、阅读位置、来源支持事实和证据边界见 `research/inference-serving-metrics-and-disaggregation-2026.md`、`research/kv-cache-capacity-paging-and-compression-2026.md`；本章记录编辑去向，不复制研究笔记。
+- **范围与资料类型**：2026-11-02 定向扫描。围绕 TP/PP/EP 和组合并行、专家热点与冗余、请求级副本路由、跨节点 collective/all-to-all、KV 分片/迁移/故障恢复、P/D 解耦及 KV handoff 检索并阅读原始论文和官方文档。研究记录中的论文版本、阅读位置、来源支持事实和证据边界见 `research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md`、`research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`；本章记录编辑去向，不复制研究笔记。
 - **TP、PP、EP 与混合并行**：作为本章核心，分别解释张量/层/expert 的切分对象和通信路径；以矩阵、stage 时间、MoE 路由和 TP×DP×EP 例子建立可复算账本。vLLM 动态文档仅用于说明其访问日公开 backend/组合配置，不外推为其他 runtime 的共同实现。
 - **多副本与请求路由**：保留为水平容量和服务隔离主线。路由需估 token/队列/KV/locality 成本，并先执行容量、健康和租户硬门槛；不把专家重映射与副本级请求调度混为同一种均衡。
 - **跨节点通信、KV 所有权与故障恢复**：保留为部署闭环，连接逻辑 payload、实际通信测量、状态兼容、owner fencing、客户端流游标、重算/迁移及外部副作用幂等。平台级 fabric 设计和框架源码细节分别交第二十三、二十四册。

@@ -21,7 +21,7 @@
 
 ## 研究证据
 
-- 新增来源记录：[数据工程总览：来源证据](../../research/data-engineering-overview-evidence-2026-11-27.md)。复核 Chinchilla、phi-1、EMNLP 2025 合成数据、ICLR 2025 Data Mixing Laws、ACL 2026 数据排序、Hugging Face Dataset Cards，以及 ICML 2026 数据来源/训练识别论文。
+- 新增来源记录：[数据工程总览：来源证据](../../research/book-09-data-engineering/data-engineering-overview-evidence-2026-11-27.md)。复核 Chinchilla、phi-1、EMNLP 2025 合成数据、ICLR 2025 Data Mixing Laws、ACL 2026 数据排序、Hugging Face Dataset Cards，以及 ICML 2026 数据来源/训练识别论文。
 - 结论边界：规模、数据质量、混合比例和数据排序研究的结论均绑定论文数据、模型、预算和评估；公开 Dataset Card 不能代替内部血缘和用途审查；权重训练样本识别方法不等于完整 lineage。
 
 ## 验收

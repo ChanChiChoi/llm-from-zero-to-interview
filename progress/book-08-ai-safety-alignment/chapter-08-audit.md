@@ -13,7 +13,7 @@
 
 ## 章级扫描与候选处置
 
-检索日期 2026-11-03，重点窗口 2025—2026，并复核 CAA、Representation Engineering、ActAdd、Inference-Time Intervention 与拒答方向等基础来源。扫描问题：steering 是否会在完整生成中自我恢复；样本方向如何受主题/语气混杂和输入扰动影响；安全目标之间是否存在可测副作用；行为规格变细时可控性如何变化；几何/反馈控制是否形成独立长期主题；工具和治理框架能支持什么结论。新研究证据及版本见 `research/activation-steering-evidence-2026-11-03.md`。
+检索日期 2026-11-03，重点窗口 2025—2026，并复核 CAA、Representation Engineering、ActAdd、Inference-Time Intervention 与拒答方向等基础来源。扫描问题：steering 是否会在完整生成中自我恢复；样本方向如何受主题/语气混杂和输入扰动影响；安全目标之间是否存在可测副作用；行为规格变细时可控性如何变化；几何/反馈控制是否形成独立长期主题；工具和治理框架能支持什么结论。新研究证据及版本见 `research/跨册专题/综合研究/activation-steering-evidence-2026-11-03.md`。
 
 | 候选主题 | 来源信号与去向 | 决定 |
 | --- | --- | --- |

@@ -17,7 +17,7 @@
 - 把提交幂等、队列准入、资源可行性、Pod 放置、launcher 和 checkpoint 恢复串成同一条流程；特别说明队列准入不等于 Pod 已完成放置，固定 worker group 需要合适的 gang/co-scheduling 语义。
 - 以 step 2,800 的完整 checkpoint 和 step 3,000 的节点故障说明 worker group 重启、Attempt 重试、旧 Attempt 输出隔离及确定性错误不盲目重试。
 - 以表格说明队列/模块接口、checkpoint 输入、跨服务证据、系统选型和评审问题；保留有效批量的具体算例并说明适用假设，删除代码和公式围栏。
-- 本轮重新核对 Kubernetes Job、Kueue Admission 与 Workload-Aware Scheduling、Kubeflow Trainer Runtime、PyTorch torchrun 和 OpenTelemetry Context Propagation 官方文档。新事实、版本边界和平台设计推论已记入 `research/book23-training-platform-system-design-2026-12-02.md`。
+- 本轮重新核对 Kubernetes Job、Kueue Admission 与 Workload-Aware Scheduling、Kubeflow Trainer Runtime、PyTorch torchrun 和 OpenTelemetry Context Propagation 官方文档。新事实、版本边界和平台设计推论已记入 `research/book-23-ai-infra/book23-training-platform-system-design-2026-12-02.md`。
 
 ## 验收状态
 

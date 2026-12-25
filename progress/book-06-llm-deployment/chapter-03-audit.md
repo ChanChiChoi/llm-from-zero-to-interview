@@ -1,6 +1,6 @@
 # 第六册第 3 章《KV Cache 与内存管理》章级审计
 
-审计日期：2026-11-02。状态：完成章级定向扫描、正文精修、配套同步和静态门禁；未执行章节代码、测试、模型、benchmark 或 PDF。修改决定和状态留在 `progress/`；研究事实与来源证据见 `research/kv-cache-capacity-paging-and-compression-2026.md`。
+审计日期：2026-11-02。状态：完成章级定向扫描、正文精修、配套同步和静态门禁；未执行章节代码、测试、模型、benchmark 或 PDF。修改决定和状态留在 `progress/`；研究事实与来源证据见 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`。
 
 ## Scope 与章节职责
 
@@ -58,6 +58,6 @@
 - `简介.md` 与 `目录.md` 的第 3 章摘要已说明 active-cache 估算、reusable-prefix 工作集、分页、量化、淘汰和长上下文并发。
 - `GLOSSARY_EN_ZH.md` 新增 KV Cache Working Set；`KNOWLEDGE_GRAPH.md` 在 KV Capacity Admission → Paged Block Management → Prefix Cache Reuse 后加入该节点；`PAPERS.md` 绑定 PagedAttention v1、vAttention v3、KVSET v1、UltraQuant v3 和 Tessera v1。
 - `EXERCISES.md` 已有 80F 覆盖普通 prefix 与 Tessera 式跨请求 KV 复用、工作集容量和联合验收，本轮未重复新增练习。`INTERVIEW_BANK.md` 新增 31R，考查 active payload 与 prefix working set 的口径差异。
-- 研究来源、阅读位置与证据范围在 `research/kv-cache-capacity-paging-and-compression-2026.md`；研究文件只保存事实和证据，不记录本审计进度。
+- 研究来源、阅读位置与证据范围在 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`；研究文件只保存事实和证据，不记录本审计进度。
 - 未全量访问 33 个外链；TensorRT-LLM 页面为动态资料且 caveat 未绑定 manager/release。真实 runtime 的 cache allocator、显存池驻留方式、量化质量和性能仍须按目标模型、release、硬件和 workload 单独核验。§3.13 是静态教学代码，不构成本地复现。
 - 下一步：处理第六册第 4 章《解码策略与生成控制》。

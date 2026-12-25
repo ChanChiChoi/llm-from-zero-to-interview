@@ -14,7 +14,7 @@
 
 模型配置、3:1 消融、1.4T matched runs、5.7T 发布 checkpoint、长上下文结果及 cache/prefill/TPOT 读数依据 Kimi Team [Kimi Linear 原论文 v2](https://arxiv.org/html/2510.26692v2)。章节将三种证据分开：1.4T 同规模与训练设置对照支持报告内的组合方案比较，但 KDA、hybrid ratio 和 NoPE 等共同变化，不能作单因素归因；5.7T Kimi Linear 与 Moonlight 的 total parameters 不同，不能当作同总参数消融；Figure 7 的 batch-one prefill 曲线与 Figure 1(b) 依赖较大 batch 的 TPOT 主张不是同一测量口径。论文未给出完整生产硬件、runtime、kernel 与调度条件，正文不外推为线上加速保证。
 
-来源版本、阅读位置、数值和可支持范围见[Kimi Linear 模型级研究记录](../../research/kimi-linear-model-evidence-2026-11-25.md)。研究记录保存新发现及证据；本审计保存正文诊断、编辑决定、同步状态与未完成门禁。
+来源版本、阅读位置、数值和可支持范围见[Kimi Linear 模型级研究记录](../../research/book-21-transformer-architecture-evolution/kimi-linear-model-evidence-2026-11-25.md)。研究记录保存新发现及证据；本审计保存正文诊断、编辑决定、同步状态与未完成门禁。
 
 ## 正文、配套与验收
 

@@ -435,7 +435,7 @@ Scheduler 选出计划后，执行侧需要知道这个计划是否仍有效。�
 
 ## 52.31 研究证据记录
 
-- 本章的来源版本、证据边界和未验证事项见[研究记录](../../research/book24-scheduler-kv-prefix-preemption-evidence-2026-12-09.md)。
+- 本章的来源版本、证据边界和未验证事项见[研究记录](../../research/book-24-llm-inference-engine/book24-scheduler-kv-prefix-preemption-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

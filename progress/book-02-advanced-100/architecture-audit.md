@@ -52,9 +52,9 @@
 
 | 候选 | 证据入口及范围 | 书系关系与去向 | 架构结论 |
 | --- | --- | --- | --- |
-| 自适应 test-time compute 分配 | [Adaptive Test-Time Compute Allocation](../../research/test-time-compute-and-evaluation-2026.md)：预印本摘要及指定实验部分；模型、题集、预算和成本列均须按论文条件解释。 | 对应第 91 讲；若章级扫描确认缺少按题分预算的机制，再在既有讲次补入；推理模型专深转第十六册。 | 不新增章节。 |
-| 长篇文本中的 RAG/长上下文比较 | [SagaScale](../../research/rope-long-context-evaluation-2026.md)：预印本摘要和版本信息，结果限于小说任务、模型与协议。 | 对应第 77 讲，作为真实长文检索与全文上下文比较的候选；后续章级扫描决定是否补充。 | 不改变第七部分结构。 |
-| 统一多模态理解与生成评测 | [多模态系统与评测研究记录](../../research/multimodal-systems-and-evaluation-2026.md) 中的 MME-Unify、WorldSense、VideoMathQA：前者阅读摘要、§1、§2 和部分 §3；后两者仅读官方会议摘要。 | 对应第 123 讲；需要检查任务、输入输出及指标是否能作为互补切片说明，禁止把不同 benchmark 拼成统一排名。第十五册承担更深多模态评测。 | 保留现有评估单元，不按 benchmark 增讲。 |
+| 自适应 test-time compute 分配 | [Adaptive Test-Time Compute Allocation](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)：预印本摘要及指定实验部分；模型、题集、预算和成本列均须按论文条件解释。 | 对应第 91 讲；若章级扫描确认缺少按题分预算的机制，再在既有讲次补入；推理模型专深转第十六册。 | 不新增章节。 |
+| 长篇文本中的 RAG/长上下文比较 | [SagaScale](../../research/跨册专题/评测与安全/rope-long-context-evaluation-2026.md)：预印本摘要和版本信息，结果限于小说任务、模型与协议。 | 对应第 77 讲，作为真实长文检索与全文上下文比较的候选；后续章级扫描决定是否补充。 | 不改变第七部分结构。 |
+| 统一多模态理解与生成评测 | [多模态系统与评测研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md) 中的 MME-Unify、WorldSense、VideoMathQA：前者阅读摘要、§1、§2 和部分 §3；后两者仅读官方会议摘要。 | 对应第 123 讲；需要检查任务、输入输出及指标是否能作为互补切片说明，禁止把不同 benchmark 拼成统一排名。第十五册承担更深多模态评测。 | 保留现有评估单元，不按 benchmark 增讲。 |
 | 交互式视频生成/世界模型评估 | 同一研究记录中的 PlayWorld：预印本摘要和版本信息，结论限于其 Agent Player、场景和评估协议。 | 可在第 119 或 123 讲按“生成控制”与“交互评估”边界择一链接；具身闭环能力不由视频分数推断。第十五册第八章已有动作条件 world model、状态转移和机器人关系的深讲入口。 | 不增加世界模型或机器人主线。 |
 | 机器人 VLA 数据、benchmark 与 data engine | 同一研究记录中的 VLA survey：实际阅读摘要及 §6.1 部分段落；该来源是综述而非新受控实验。 | 其数据保真/采集成本和评估缺口作为书系范围信号；本册按简介保留排除。详细归属留待第十五册与相关 Agent/具身覆盖审视。 | 不把机器人 VLA、自动驾驶扩入本册。 |
 | Kimi Linear 等线性/混合架构 | [Kimi Linear](https://arxiv.org/abs/2510.26692) 仅检查过摘要入口，尚不足以形成方法和实验判断。 | 第 02 部分已有 SSM、混合路线、Log-Linear Attention、Gated DeltaNet-2；第二十一册已有 Kimi/KDA 专题入口（第 88 章）。第 23 讲章级扫描时核对是否需要一个指向专题册的交叉链接。 | 当前不据摘要新增内容或结构。 |
@@ -105,8 +105,8 @@
 
 | 候选 | 决定 | 适配理由与边界 |
 | --- | --- | --- |
-| 数据质量变量 Q 的 scaling-law 扩展 | 纳入第 4 讲，作为既有规模关系后的短扩展；不增讲 | 能说明数据量之外的拟合变量，但作者的 Q 与 gamma 绑定合成噪声、数据和任务；不把它写成任意语料的统一质量分。证据见 [研究记录](../../research/scaling-laws-data-mixtures-2026.md)。 |
-| AdaGC 逐张量自适应裁剪 | 纳入第 7 讲的稳定性比较，补机制、手算和作者指标定义；不增讲 | 能对照全局范数裁剪解释张量间尺度不同；收益和 spike score 限于论文所测模型、步数与并行设置。证据见 [研究记录](../../research/initialization-and-training-stability-2026.md)。 |
+| 数据质量变量 Q 的 scaling-law 扩展 | 纳入第 4 讲，作为既有规模关系后的短扩展；不增讲 | 能说明数据量之外的拟合变量，但作者的 Q 与 gamma 绑定合成噪声、数据和任务；不把它写成任意语料的统一质量分。证据见 [研究记录](../../research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md)。 |
+| AdaGC 逐张量自适应裁剪 | 纳入第 7 讲的稳定性比较，补机制、手算和作者指标定义；不增讲 | 能对照全局范数裁剪解释张量间尺度不同；收益和 spike score 限于论文所测模型、步数与并行设置。证据见 [研究记录](../../research/跨册专题/训练与优化/initialization-and-training-stability-2026.md)。 |
 | 其他 2026 梯度稳定化方法 | 本章不展开 | 本次只发现了名称/搜索摘要，未阅读可支持方法机制和边界的正文；算法比较更适合后续优化器或 Transformer 专题的定向扫描。 |
 
 扫描未发现改变本章边界或 10 讲次依赖关系的证据；不增删、拆合或重排讲次。简介、目录及章节摘要无需变更。
@@ -193,7 +193,7 @@
 
 ### 正文、公式、代码、链接与同步
 
-- **evidence**：新论文的版本、实际阅读范围、作者支持事实和边界见 [Transformer 架构研究记录](../../research/transformer-architecture-research-2026.md) 与 [离散扩散语言模型研究记录](../../research/discrete-diffusion-language-models-2026.md)。正文的性能描述均绑定作者模型/任务；MoA 只采用可读取的摘要支持，不扩展未读全文的实验细节。
+- **evidence**：新论文的版本、实际阅读范围、作者支持事实和边界见 [Transformer 架构研究记录](../../research/跨册专题/模型架构/transformer-architecture-research-2026.md) 与 [离散扩散语言模型研究记录](../../research/book-02-advanced-100/discrete-diffusion-language-models-2026.md)。正文的性能描述均绑定作者模型/任务；MoA 只采用可读取的摘要支持，不扩展未读全文的实验细节。
 - **example_status**：15 讲均有独立算例或状态轨迹；新增数字包括 PowLU 的 7.9B/600B token、124B/800B token 作者设置，Gated DeltaNet-2 的 1.3B/100B FineWeb-Edu 训练设置，以及 Log-Linear Attention 的 log₂(8192)=13 树深。它们分别是论文条件或结构演示，不是生产测量。
 - **formula_status**：复核全章公式的定义、shape、量纲及条件；新增的训练计算阶 O(T log T)、状态阶 O(log T) 与 log₂(8192)=13 树深例和论文算法相符。围栏配对、行内美元分隔符均平衡；未使用 PDF 验收。
 - **code_status**：15 个 Python 标准库代码块分别位于第 11—25 讲，涵盖 attention、attention/cache 账本、residual、norm、FFN 参数、RoPE、ALiBi、KV、MoE 路由/capacity、mask、标量 SSM、混合成本、尺寸和配置审计。静态阅读全部代码块；代码语句未改。本轮在 progress 中找不到旧“已验证（2026-10-07）”标签对应的命令、输入范围、实测输出与边界记录，故将 15 个标签统一改为“静态审阅，未运行（2026-10-29）”；没有运行示例或自动化测试。
@@ -255,7 +255,7 @@
 
 ### 正文、公式、代码、图表、链接与同步
 
-- **evidence**：跨语言 tokenizer inequity、Broken Tokens、zip2zip/zip2zip++ 与 Token Tax 的来源版本、实际阅读范围及界限见 [tokenization 与预训练评估研究记录](../../research/tokenization-and-pretraining-evaluation-2026.md)；最优数据 mixture、重复数据和 EMNLP 合成数据正式论文见 [scaling law 与数据配比研究记录](../../research/scaling-laws-data-mixtures-2026.md)；BeyondBench 与 NAACL 污染检测调查见 [评估设计研究记录](../../research/evaluation-design-uncertainty-and-contamination-2026.md)。
+- **evidence**：跨语言 tokenizer inequity、Broken Tokens、zip2zip/zip2zip++ 与 Token Tax 的来源版本、实际阅读范围及界限见 [tokenization 与预训练评估研究记录](../../research/跨册专题/模型架构/tokenization-and-pretraining-evaluation-2026.md)；最优数据 mixture、重复数据和 EMNLP 合成数据正式论文见 [scaling law 与数据配比研究记录](../../research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md)；BeyondBench 与 NAACL 污染检测调查见 [评估设计研究记录](../../research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md)。
 - **example_status**：15 讲均有例子；重点手算复核第 30 讲平方根温度归一化与曝光率、第 38 讲 `3000×0.25=750` token 和 `2048/3000≈68.3%` 覆盖。数值是教学输入，不与论文实测混写。
 - **formula_status**：检查公式围栏、变量定义与分母口径。新补的 $N,D,h$ 说明把 $h_j$ 定义为非负且和为 1 的领域 token 占比；token/word 与同内容 token count 分开。围栏栈无未闭合或不匹配；美元符号总数为偶数。未使用 PDF 检查公式。
 - **code_status**：全章 14 个独立可运行代码块，分布在第 26—39 讲（每讲一个），第 40 讲无 runnable code。代码语句、接口、依赖和预期输出未修改；progress 中找不到旧“已验证（2026-10-07）”标签的命令、输入范围、实测输出和边界记录，因此 14 个标签统一改为“静态审阅，未运行（2026-10-29）”。没有运行代码。
@@ -274,7 +274,7 @@
 
 ## chapter_scan：第四章《大规模训练系统进阶》
 
-审视日期：2026-10-29。已完整通读 10 个讲次（41—50），再按并行网格、激活卸载、FSDP 通信重叠、异步 RL 和故障恢复开展 2025—2026 年定向扫描。资料来自官方 API/发布说明、PyTorch DevLog、NVIDIA 框架指南和 arXiv 预印本；具体来源版本、阅读范围和证据边界见[分布式训练并行策略研究记录](../../research/distributed-training-parallelism-2026.md)。
+审视日期：2026-10-29。已完整通读 10 个讲次（41—50），再按并行网格、激活卸载、FSDP 通信重叠、异步 RL 和故障恢复开展 2025—2026 年定向扫描。资料来自官方 API/发布说明、PyTorch DevLog、NVIDIA 框架指南和 arXiv 预印本；具体来源版本、阅读范围和证据边界见[分布式训练并行策略研究记录](../../research/跨册专题/训练与优化/distributed-training-parallelism-2026.md)。
 
 ### 章级扫描与候选去向
 
@@ -331,7 +331,7 @@
 
 ### 章级扫描与候选去向
 
-来源版本、实际阅读范围和证据边界分别记于[指令微调与模板研究记录](../../research/instruction-tuning-data-and-templates-2026.md)、[DPO 与偏好目标研究记录](../../research/dpo-preference-objective-and-length-2026.md)、[RLHF 与策略优化研究记录](../../research/rlhf-preference-and-policy-optimization-2026.md)、[RM 评估研究记录](../../research/reward-model-evaluation-and-overoptimization-2026.md)及[幻觉、安全与评估研究记录](../../research/hallucination-evaluation-and-safety-2026.md)。研究记录只存来源事实；本表记录本章取舍。
+来源版本、实际阅读范围和证据边界分别记于[指令微调与模板研究记录](../../research/跨册专题/训练与优化/instruction-tuning-data-and-templates-2026.md)、[DPO 与偏好目标研究记录](../../research/跨册专题/综合研究/dpo-preference-objective-and-length-2026.md)、[RLHF 与策略优化研究记录](../../research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md)、[RM 评估研究记录](../../research/跨册专题/训练与优化/reward-model-evaluation-and-overoptimization-2026.md)及[幻觉、安全与评估研究记录](../../research/跨册专题/评测与安全/hallucination-evaluation-and-safety-2026.md)。研究记录只存来源事实；本表记录本章取舍。
 
 | 候选或缺口 | 决定与正文位置 | 依据、限制与跨册去向 |
 | --- | --- | --- |
@@ -389,7 +389,7 @@
 
 ## chapter_scan：第六章《推理、部署与服务进阶》
 
-审视日期：2026-10-29。已完整通读 `chapters/06-推理部署与服务进阶.md` 第 66—75 节及贯通案例；按模块 02—05 做章级扫描、正文修订、证据核对和配套同步。扫描聚焦 Prefill/Decode 指标、KV 容量与复用、动态调度、推测解码、量化、服务状态/观测、P/D 解耦、容量成本、可靠性和端云路由；技术事实的来源版本、实际阅读范围及边界见 [KV cache 研究记录](../../research/kv-cache-capacity-paging-and-compression-2026.md) 与 [推理服务指标和解耦研究记录](../../research/inference-serving-metrics-and-disaggregation-2026.md)。
+审视日期：2026-10-29。已完整通读 `chapters/06-推理部署与服务进阶.md` 第 66—75 节及贯通案例；按模块 02—05 做章级扫描、正文修订、证据核对和配套同步。扫描聚焦 Prefill/Decode 指标、KV 容量与复用、动态调度、推测解码、量化、服务状态/观测、P/D 解耦、容量成本、可靠性和端云路由；技术事实的来源版本、实际阅读范围及边界见 [KV cache 研究记录](../../research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md) 与 [推理服务指标和解耦研究记录](../../research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md)。
 
 ### 章级扫描与候选去向
 
@@ -458,7 +458,7 @@
 | MemoryCD 跨年、跨域历史个性化候选 | 本章暂不展开；来源入口、摘要级事实与限制保留在 research 记录 | 与本章已纳入的长期更新/撤回及行动使用评测存在覆盖交叉；摘要级信息不足以证明它对本章现有评测矩阵形成必要新轴，后续相关评估章可按需复查。 |
 | 额外 citation-guard 路线 | 不新增小节；保留现有第 81 节 claim/evidence 图、引用支持判定和分层误差归因 | 当前章节已经覆盖声明支持、版本、来源、judge 校准与失败定位；候选方案没有显示需要改变机制主线或独立占用讲次。 |
 
-未发现需要增讲、拆分、重排或改变本册边界的依据；保持第 76—86 节顺序及现有章节入口。技术事实、版本、实际阅读范围和来源证据边界见 [长上下文 Harness 与 Agent Memory 研究记录](../../research/long-context-harness-and-agent-memory-2026.md)。
+未发现需要增讲、拆分、重排或改变本册边界的依据；保持第 76—86 节顺序及现有章节入口。技术事实、版本、实际阅读范围和来源证据边界见 [长上下文 Harness 与 Agent Memory 研究记录](../../research/跨册专题/智能体与工具/long-context-harness-and-agent-memory-2026.md)。
 
 ### 逐节篇幅与例子
 
@@ -500,7 +500,7 @@
 
 ## chapter_scan：第八章《Reasoning 与 Test-Time Compute》
 
-审视日期：2026-10-29。已完整通读 chapters/08-reasoning与test-time-compute.md 第 87—96 节；按模块 02—05 复核本章主线、近年候选主题、来源证据、逐节篇幅/例子、公式/代码/图表/链接及配套同步。扫描聚焦 CoT 忠实性、轨迹安全、候选聚合与搜索、测试时计算分配、数学/代码训练数据和系统评估。新来源的版本、阅读范围与证据边界见 [推理时计算与评估研究记录](../../research/test-time-compute-and-evaluation-2026.md)。
+审视日期：2026-10-29。已完整通读 chapters/08-reasoning与test-time-compute.md 第 87—96 节；按模块 02—05 复核本章主线、近年候选主题、来源证据、逐节篇幅/例子、公式/代码/图表/链接及配套同步。扫描聚焦 CoT 忠实性、轨迹安全、候选聚合与搜索、测试时计算分配、数学/代码训练数据和系统评估。新来源的版本、阅读范围与证据边界见 [推理时计算与评估研究记录](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)。
 
 ### 章级扫描与候选去向
 
@@ -563,11 +563,11 @@
 | --- | --- | --- |
 | 97 Transformer 论文与现代架构分界 | 保留原讲次；从 RNN 的顺序依赖、attention 信息路径、掩码、多头、位置编码、二次 score 和 IO 代价建立机制链 | 原论文机器翻译结论与 GPT、RoPE、pre-norm、FlashAttention 等后续改造明确分开；手写向量只验证算术，不证明模型表征或指代能力。 |
 | 98 预训练模型到助手行为 | 保留“预训练—上下文学习—指令/偏好信号—产品系统”路线；将早期 GPT 资料入口改为可直接阅读的 OpenAI 原论文 PDF | GPT、GPT-2、GPT-3 与 InstructGPT 分别按其公开材料描述；ChatGPT 完整训练和线上策略未披露，正文不由产品行为反推内部步骤。 |
-| 99 训练计算与数据分配 | 保留 Kaplan/Chinchilla、联合幂律和 serving 目标的分界；核准 2026 ICLR 三个新增研究入口的正式标题 | 固定数据与重复训练、pass@k、数据质量干预属于不同研究约束；所报经验比例和拟合结论仅在论文实验/模型/任务范围有效。摘要范围和来源边界见 `research/scaling-laws-data-mixtures-2026.md`。 |
-| 100 DPO | 保留 reference-adjusted margin 推导、length/mask 约定、偏好环与跨 prompt 不可校准边界 | NeurIPS 2025 的 chosen/rejected 数据结论仅按论文所研究的偏好分布和任务引用；不写成 rejected 样本普遍无用。来源记录见 `research/dpo-preference-objective-and-length-2026.md`。 |
-| 101 LoRA | 保留训练状态账本、低秩表达限制、merge、adapter 冲突与初始化说明；将 LoFT 标为后续方法 | LoFT 的 moment projection 和效果只依官方摘要及论文模型/任务/预算；不是标准 LoRA 必须采用的实现。来源记录见 `research/sft-adaptation-loss-and-forgetting-2026.md`。 |
-| 102 FlashAttention | 保留 IO 与二次 FLOPs 区分、online softmax 递推、tile 和 decode/prefill 差异 | FlashAttention-4 指标绑定 B200/BF16、cuDNN 9.13/Triton 版本和 workload；全文阅读范围及 baseline 演进见 `research/flashattention-io-softmax-and-hardware-evolution-2026.md`。 |
-| 103 MoE | 保留 active 参数、capacity、hard assignment/soft probability、通信和 serving 成本的分层账本 | 多层调度预印本的三层方法及最高 TTFT/TPOT 降幅限于 arXiv v2 摘要和其系统实验；不能从 router 计数推出通用服务收益。见 `research/inference-serving-metrics-and-disaggregation-2026.md`。 |
+| 99 训练计算与数据分配 | 保留 Kaplan/Chinchilla、联合幂律和 serving 目标的分界；核准 2026 ICLR 三个新增研究入口的正式标题 | 固定数据与重复训练、pass@k、数据质量干预属于不同研究约束；所报经验比例和拟合结论仅在论文实验/模型/任务范围有效。摘要范围和来源边界见 `research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md`。 |
+| 100 DPO | 保留 reference-adjusted margin 推导、length/mask 约定、偏好环与跨 prompt 不可校准边界 | NeurIPS 2025 的 chosen/rejected 数据结论仅按论文所研究的偏好分布和任务引用；不写成 rejected 样本普遍无用。来源记录见 `research/跨册专题/综合研究/dpo-preference-objective-and-length-2026.md`。 |
+| 101 LoRA | 保留训练状态账本、低秩表达限制、merge、adapter 冲突与初始化说明；将 LoFT 标为后续方法 | LoFT 的 moment projection 和效果只依官方摘要及论文模型/任务/预算；不是标准 LoRA 必须采用的实现。来源记录见 `research/跨册专题/训练与优化/sft-adaptation-loss-and-forgetting-2026.md`。 |
+| 102 FlashAttention | 保留 IO 与二次 FLOPs 区分、online softmax 递推、tile 和 decode/prefill 差异 | FlashAttention-4 指标绑定 B200/BF16、cuDNN 9.13/Triton 版本和 workload；全文阅读范围及 baseline 演进见 `research/跨册专题/模型架构/flashattention-io-softmax-and-hardware-evolution-2026.md`。 |
+| 103 MoE | 保留 active 参数、capacity、hard assignment/soft probability、通信和 serving 成本的分层账本 | 多层调度预印本的三层方法及最高 TTFT/TPOT 降幅限于 arXiv v2 摘要和其系统实验；不能从 router 计数推出通用服务收益。见 `research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md`。 |
 | 104 开放研究设计 | 保留问题卡、竞争假设、task/cost 双指标、对照/消融、硬门槛和 Agent 权限边界 | 样本量、预算和方案得分均标为教学构造；已区分来源机制、作者报告和必须在目标系统实测的假设。 |
 
 上述候选均能在现有讲次中闭环，无依据增删、拆合或重排；本轮正文的技术范围保持不变，修改限于引用可追溯性、标题准确性与代码状态诚实性。
@@ -625,7 +625,7 @@
 | 多模态架构演进是否形成单一统一化路线 | 第 105 讲补 Qwen3-VL 作为交错多模态输入、独立视觉编码器/merger、DeepStack 与文本时间戳并存的模型特例 | 只支持 Qwen3-VL 技术报告中的架构描述，不据此推断所有模型。视觉 grounding 延续到第 113 讲；生成、语音和统一评估按目录交给第 11—13 部分。 |
 | VLA、机器人控制和长时程世界模型评测 | 不扩入本部分；保持图像/文档/视频理解与证据定位边界 | 需要动作、环境反馈、仿真或闭环控制的独立任务留给第十五册及第二轮书系范围规划；本册生成、语音和评估分别由后续部分承接。 |
 
-以上候选均可在原有 105—113 讲内闭环，不新增、拆分或重排讲次。新来源的实际阅读位置、版本及证据边界见 [多模态系统与音视频评测研究记录](../../research/multimodal-systems-and-evaluation-2026.md)。
+以上候选均可在原有 105—113 讲内闭环，不新增、拆分或重排讲次。新来源的实际阅读位置、版本及证据边界见 [多模态系统与音视频评测研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)。
 
 ### 逐讲篇幅与可复算例
 
@@ -664,7 +664,7 @@
 
 ## chapter_scan：第十一部分《图像与视频生成模型》
 
-审视日期：2026-10-29。已完整通读 `chapters/11-图像与视频生成模型.md` 第 114—119 讲；依据本次 `AGENTS.md` 指定的恢复流程核对 `写作规范/总纲.md` 和模块 02—05，完成章节主线、近期候选、来源证据、逐讲篇幅/例子、公式/代码/图表/链接及配套同步检查。扫描重点为连续生成路线的分类、CFG 参数约定、图像 token 成本、视频时空扩展、世界一致性评测及 Sora 公开信息的边界。新增来源事实、版本、阅读范围和限制见 [Flow Matching 与视频生成研究记录](../../research/flow-matching-and-video-generation-2026.md)；扩散 guidance 和 pinned Diffusers 来源见 `research/diffusion-generation-guidance-and-sampling-2026.md`。
+审视日期：2026-10-29。已完整通读 `chapters/11-图像与视频生成模型.md` 第 114—119 讲；依据本次 `AGENTS.md` 指定的恢复流程核对 `写作规范/总纲.md` 和模块 02—05，完成章节主线、近期候选、来源证据、逐讲篇幅/例子、公式/代码/图表/链接及配套同步检查。扫描重点为连续生成路线的分类、CFG 参数约定、图像 token 成本、视频时空扩展、世界一致性评测及 Sora 公开信息的边界。新增来源事实、版本、阅读范围和限制见 [Flow Matching 与视频生成研究记录](../../research/跨册专题/综合研究/flow-matching-and-video-generation-2026.md)；扩散 guidance 和 pinned Diffusers 来源见 `research/跨册专题/数据与实验/diffusion-generation-guidance-and-sampling-2026.md`。
 
 ### 章级扫描与候选去向
 
@@ -728,7 +728,7 @@
 | 端到端语音交互成本只有定性描述，且综合分未与代码定义对齐 | 第 122 讲补 token 数、理想 codec bitrate、序列 score-cell 代理、级联/端到端首音、barge-in 延迟和各类任务分数手算；综合公式已与 toy demo 权重和映射对齐 | 输入均为明确标注的教学值；score-cell 是平序列代理，码本数不必等于串行生成步数，toy 分数不是标准 benchmark。 |
 | 新候选是否值得新设讲次 | 保留三讲，不增删、拆分或重排；CTC/RNN-T 补到既有 ASR 主讲，业务评估与韵律分别并入对应指标讲 | 候选有明确机制和读者价值，但都可在既有职责内闭环。更深多模态统一评估仍交给第 13 部分；专门多模态评测由第十五册承担。 |
 
-来源版本、实际阅读位置、证据级别与未验证边界见[语音识别、音频生成与实时对话来源记录](../../research/speech-recognition-generation-and-realtime-2026.md)。
+来源版本、实际阅读位置、证据级别与未验证边界见[语音识别、音频生成与实时对话来源记录](../../research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md)。
 
 ### 逐讲篇幅与可复算例
 
@@ -772,7 +772,7 @@
 | 单一总分可能隐藏能力、证据和安全失败 | 保留现有按任务/风险切片与证据检查主线，在第 123 讲补手算 confusion matrix、grounding IoU、FID、CLIPScore cosine 与 attack/block/benign loss 示例 | 示例值来自后文六条合成 toy audit；手算数字与样例/代码输出对齐，不是模型结果或统计性安全保证。 |
 | 公开多模态评测候选是否要拆成单独讲次 | 不新增讲次；用 LVOmniBench 表示长时音视频理解，用 RVG-Bench 表示意图驱动的时间定位，并将 MME-Unify、WorldSense、VideoMathQA 等留在现有评估谱系 | 各 benchmark 的任务、数据、输入模态和评分不同，不拼接排名；研究范围留在第十三部分，深度专项评测交给第十五册。 |
 
-LVOmniBench 与 RVG-Bench 的版本、实际阅读位置、指标与测量边界已写入[多模态系统与评测研究记录](../../research/multimodal-systems-and-evaluation-2026.md)。其他册级候选范围见本文件前部的 `discovery_scan`。
+LVOmniBench 与 RVG-Bench 的版本、实际阅读位置、指标与测量边界已写入[多模态系统与评测研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)。其他册级候选范围见本文件前部的 `discovery_scan`。
 
 ### 逐讲篇幅与可复算例
 
@@ -849,7 +849,7 @@ LVOmniBench 与 RVG-Bench 的版本、实际阅读位置、指标与测量边界
 - **阅读范围**：完整复读 `chapters/08-reasoning与test-time-compute.md`（3,487 行）第 87—96 节，核对从 CoT、自一致性、ORM/PRM 与搜索，推进到 test-time budget、数学/代码训练、合成数据、评估和端到端 reasoning controller 的主线，并检查其与第七部分 Agent、下一部分论文研究方法的交接。
 - **连续性结论**：第七部分以长上下文、RAG、工具与 memory 解决信息取得和状态保存；第八部分转向资料已具备时的候选求解、验证及计算分配，开篇生成器/状态/验证器/控制器框架贯穿后续内容，结尾将可控求解链交给第九部分论文精读与开放研究。简介、目录和相邻章节入口一致，未发现阻断整册连贯性的结构问题。
 - **正文修订**：96.5 将 `verified: bool` 改为四态 `verification_status`。直接问候为 `not_required`，方程验证为 `passed`，库存不变量未满足为 `failed`；通过率只在两项实际检查任务中计算为 1/2，避免把未检查状态当作通过。数据结果 A=8、B=-2、总成本 7.5 不变。
-- **证据补录**：将本章新增研究发现的摘要范围、书目版本和适用边界写入 `research/test-time-compute-and-evaluation-2026.md`；PAPERS.md 已有相应入口，本轮不重复增列。未改章节结构或简介/目录。
+- **证据补录**：将本章新增研究发现的摘要范围、书目版本和适用边界写入 `research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`；PAPERS.md 已有相应入口，本轮不重复增列。未改章节结构或简介/目录。
 - **结果与遗留项**：完整连续复读完成；未运行示例代码、测试、模型、benchmark 或 PDF。章节 96.5 代码仍标记静态审阅；本章 Mermaid GitHub 页面渲染和旧外链全量检查仍待处理。
 - **下一步**：按目录继续复读 `chapters/09-论文精读与开放研究题.md`，核对研究方法部分与本章证据边界及全书学习路径的衔接。
 
@@ -887,6 +887,6 @@ LVOmniBench 与 RVG-Bench 的版本、实际阅读位置、指标与测量边界
 
 - **阅读范围**：完整复读 `chapters/13-多模态评估与开放研究.md` 第 123—124 讲（1,735 行），核对统一多模态评估、开放研究设计、第二册收束及与第三册项目实践的交接。
 - **连续性结论**：第 123 讲从感知与 grounding 的错误类型，拓展到文档、生成、视频、实时语音和 Agent 的评估边界；第 124 讲先给出共同实验骨架，再用同一组跨模态场景区分输入、融合、证据和动作风险，最后收束到长期记忆、原生交互、世界建模、工具安全和评估科学。与第十二部分、简介/目录、下一册实践路线一致，未发现阻断整册连贯性的结构问题。
-- **证据复核**：RVG-Bench 原论文复核支持本章的样本数、音频需求比例、模型数和协议内最高 mIoU，并明确限定其未评测小时级电影与长期记忆；详细来源及边界沿用 `research/multimodal-systems-and-evaluation-2026.md`。本轮未新增研究发现记录或改写正文。
+- **证据复核**：RVG-Bench 原论文复核支持本章的样本数、音频需求比例、模型数和协议内最高 mIoU，并明确限定其未评测小时级电影与长期记忆；详细来源及边界沿用 `research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md`。本轮未新增研究发现记录或改写正文。
 - **结果与遗留项**：连续复读完成，未新增正文修改；两个 Python 示例仍为静态审阅、未运行，本轮未执行代码、测试、模型、benchmark 或 PDF。第十三部分的本地静态检查见其章级扫描记录。第二册第 2—13 部分 Mermaid 的 GitHub 页面实际渲染及旧外链全量核验仍未关闭，故第二册不标记完成。
 - **下一步**：回收目标平台渲染和外链门禁；通过后按全书队列进入 book-03。全套 goal 保持 active。

@@ -14,7 +14,7 @@
 - Added practical tradeoffs and measurement plans for Chunked Prefill, Overlap Scheduling, Tensor Parallelism and attention backends.
 - Clearly marked structured output and tool/agent serving as capabilities not declared by the mini-sglang docs reviewed, while linking to full SGLang docs as a separate learning path.
 - Added cancellation/resource-cleanup questions, reproducible ablation exercises, project-description guidance and interviewer questions.
-- Added research evidence note: research/book24-mini-sglang-learning-route-evidence-2026-12-09.md.
+- Added research evidence note: research/book-24-llm-inference-engine/book24-mini-sglang-learning-route-evidence-2026-12-09.md.
 
 ## Sources reviewed
 

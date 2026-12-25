@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 用户可见的“完成”是否被误当成正文已保存；取消、失败和截断是否被塞进同一个终止状态；SSE 重连是否有可传递的事件 ID 和可重放语义；模型路由的不同量纲是否被直接相减；响应时延、上下文、路由和成本公式是否有可复算例子；首次出现的服务指标、协议、安全和容量术语是否便于独立阅读；协议与安全引用是否仍指向现行原始来源。
-- **资料范围与日期：** 2026-11-04 至 2026-11-05；定向核验 WHATWG HTML Living Standard 的 SSE 事件 ID 与重连行为、OpenAI 当前公开流式指南及 Responses streaming events reference、OWASP GenAI LLM Top 10 2026、NIST AI RMF 1.0 官方页面，以及 OpenTelemetry Observability Primer。WHATWG、OpenAI、OWASP、NIST 和 OpenTelemetry 的事实与证据边界记于[流式协议、安全与风险框架证据记录](../../research/chatgpt-service-streaming-security-evidence-2026-11-04.md)；WebSocket 使用 RFC 6455 协议定义。
+- **资料范围与日期：** 2026-11-04 至 2026-11-05；定向核验 WHATWG HTML Living Standard 的 SSE 事件 ID 与重连行为、OpenAI 当前公开流式指南及 Responses streaming events reference、OWASP GenAI LLM Top 10 2026、NIST AI RMF 1.0 官方页面，以及 OpenTelemetry Observability Primer。WHATWG、OpenAI、OWASP、NIST 和 OpenTelemetry 的事实与证据边界记于[流式协议、安全与风险框架证据记录](../../research/book-11-system-design-interview/chatgpt-service-streaming-security-evidence-2026-11-04.md)；WebSocket 使用 RFC 6455 协议定义。
 - **候选主题去向：** 不增章。把执行生命周期与持久化结果拆成正交状态字段；SSE 的 id 与应用序号一一对应，重连由服务端事件保留和授权策略完成；归一化质量、成本、延迟和风险后再做路由效用比较；把供应商事件名留在厂商资料示例中，白鹭事件明确作为应用层教学设计。推理阶段、KV Cache 与模型缓存的深入实现分别链接第四章和第十三章。OWASP 引用更新到 2026 版；原 OpenAI API 文档不可访问的旧说明已由当前官方指南和事件参考替换。以上内容仍服务于“从用户消息到可恢复响应”的同一系统设计案例。
 
 ## 主要修订

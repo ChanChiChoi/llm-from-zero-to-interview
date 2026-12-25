@@ -17,7 +17,7 @@
 - 明确区分拓扑关系、当前链路状态、P2P/GPUDirect 必要条件、NCCL microbenchmark 与真实应用表现；避免让任一证据替代其他层。
 - 用当前 NVIDIA SMI/DCGM、Kubernetes、NCCL、CUDA GPUDirect RDMA、Vera Rubin 和 Mission Control 文档核对命令语义与产品边界。
 - 用 Meta 2024 工程说明与 SIGCOMM 论文呈现 topology-aware rank mapping 的具体工程背景；明确 >30% 只属于 Meta 报告的特定资源碎片、路径固定与网络条件。
-- 2026-12-08 补充来源及其证据范围写入 `research/book23-gpu-cluster-topology-2026-12-01.md`。
+- 2026-12-08 补充来源及其证据范围写入 `research/book-23-ai-infra/book23-gpu-cluster-topology-2026-12-01.md`。
 
 ## 验收状态
 

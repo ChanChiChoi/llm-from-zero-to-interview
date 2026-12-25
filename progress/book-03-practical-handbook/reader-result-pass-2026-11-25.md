@@ -16,7 +16,7 @@
 - `chapters/01-pytorch基础实战.md`：重写 1.6.8 的收束方式。把六个训练组件放进“如何判断训练是否真的有效”的问题，列出 loss 不动、训练与验证结果分离、续训曲线变化、任务效果不变时的首轮核查路径；补充一段可在面试追问中使用的证据链，但避免把它写成背诵模板。
 - `chapters/18-论文评议与复现实战.md`：重写章节入口和 18.1 讲解意图，从团队评审是否采用 FlashAttention 的实际决策切入，要求读者把论文主张转成有条件的本地验证，不把论文阅读写成方法名词综述。
 - `chapters/17-开放问题与系统设计实战.md`：将需求澄清由问题字段记忆改成“降低企业问答成本”的实际访谈情境；补充由首 token 慢这一用户现象，沿排队、服务端首 token、prefill、客户端处理到 ITL/TPOT 的定位路线，说明观测信号只能缩小范围，不能独自证明根因。
-- 本轮查阅 PyTorch 官方训练/保存教程、Transformers 官方 benchmark 文档、FlashAttention 原论文和 vLLM 延迟基准/生产指标文档；新增知识证据写入 `research/book-03-practical-handbook-2026-11-25.md`。
+- 本轮查阅 PyTorch 官方训练/保存教程、Transformers 官方 benchmark 文档、FlashAttention 原论文和 vLLM 延迟基准/生产指标文档；新增知识证据写入 `research/book-03-practical-handbook/book-03-practical-handbook-2026-11-25.md`。
 
 ## 复核方法与待完成工作
 
@@ -34,4 +34,4 @@
 
 - 按本轮核心目标完成第三册 18 章、32 个正文文件的教学路径复核；判断依据是小白是否能沿具体任务读懂机制，能否把机制用于实现、排错、质量/成本取舍和有边界的面试表达。已具备这些路径的章节保留正文，不为增加改动量而重写。
 - 需要补强的部分直接改在原章节：第12章增加少步采样项目决策入口、DDPM 更新操作顺序及 Flow Matching 适用边界；第17章补充从“首 token 慢”信号到下一步检查；第18章把论文阅读改为 FlashAttention 工程决策主线和可复核实验计划，同时保留 02a 规定的方法分节。
-- 第三册 32 个正文文件的本地链接与代码围栏静态检查通过；`git diff --check` 通过。未运行代码示例或软件测试。联网依据更新在 `research/book-03-practical-handbook-2026-11-25.md`。旧 progress 记录未读取或用来决定范围。
+- 第三册 32 个正文文件的本地链接与代码围栏静态检查通过；`git diff --check` 通过。未运行代码示例或软件测试。联网依据更新在 `research/book-03-practical-handbook/book-03-practical-handbook-2026-11-25.md`。旧 progress 记录未读取或用来决定范围。

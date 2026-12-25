@@ -68,6 +68,6 @@
 
 ## sync_status 与 open_risks
 
-- **sync_status：** `PAPERS.md` 增补/固定 LLaVA v2、InstructBLIP v2、MiniGPT-4 v2、TextVQA v2、ChartQA v1 和 MM-SafetyBench v5；`EXERCISES.md` 第十五册 SFT demo 题补入 claim 支持、拒答召回、过度拒答及被拒样本分母；`INTERVIEW_BANK.md` 多模态 SFT 数据审计题同步相同指标口径；`GLOSSARY_EN_ZH.md` 补清 Evidence Support Rate、Refusal Recall 与 Refusal Accuracy 的分母说明。固定版本论文与框架接口的知识、证据范围和未验证边界补入既有 `research/instruction-tuning-data-and-templates-2026.md`，没有把修改流水写入研究记录。简介和目录的第五章职责摘要已复核，无需调整。
+- **sync_status：** `PAPERS.md` 增补/固定 LLaVA v2、InstructBLIP v2、MiniGPT-4 v2、TextVQA v2、ChartQA v1 和 MM-SafetyBench v5；`EXERCISES.md` 第十五册 SFT demo 题补入 claim 支持、拒答召回、过度拒答及被拒样本分母；`INTERVIEW_BANK.md` 多模态 SFT 数据审计题同步相同指标口径；`GLOSSARY_EN_ZH.md` 补清 Evidence Support Rate、Refusal Recall 与 Refusal Accuracy 的分母说明。固定版本论文与框架接口的知识、证据范围和未验证边界补入既有 `research/跨册专题/训练与优化/instruction-tuning-data-and-templates-2026.md`，没有把修改流水写入研究记录。简介和目录的第五章职责摘要已复核，无需调整。
 - **open_risks：** 未对真实图片、扫描文档、真实模型或训练后 checkpoint 做 OCR/grounding、幻觉、拒答/过度拒答或人类偏好验证；未验证目标 Processor、collator 和训练器组合；未测 GPU、吞吐、延迟或生产成本；未做全部外链 HTTP 检查或目标平台公式渲染。具体论文效果、模板行为和框架接口仍绑定其列明版本与任务条件。
 - **handoff：** 第十五册第一至第五章已按主路径完成整册复读。下一步继续[第六章《Diffusion 基础》](../../book-15-multimodal-generative-models/chapters/06-diffusion基础.md)整册复读，检查加噪、训练目标、反向过程和采样器的机制链与可复算推导；十四章骨架保持不变。

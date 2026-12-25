@@ -11,7 +11,7 @@
 - 用企业知识助手作为贯穿案例，把模型文本行为、服务端权限、RAG 信任边界和运营发布证据区分开。
 - 对齐 8.2.2、8.3.2、8.5–8.6、8.8.2、8.9.2、8.10.2、8.12.4、8.16.3、8.17.2、8.18.4、8.22.2 的解释顺序：先给场景或数值，再引出公式并解释它回答的问题。
 - 压缩 8.21 代码后的重复说明，但保留数据契约、统计单位、空分母、未知状态、严重度权重及局限。
-- 核对并更新 DPO、评估视图、提示注入 coverage、reward hacking、NIST、OWASP 和 AISI 的来源与适用边界。外部研究证据见 `research/book12-chapter08-alignment-safety-evidence-2026-12-01.md`。
+- 核对并更新 DPO、评估视图、提示注入 coverage、reward hacking、NIST、OWASP 和 AISI 的来源与适用边界。外部研究证据见 `research/book-12-career-interview-playbook/book12-chapter08-alignment-safety-evidence-2026-12-01.md`。
 
 ## 验收状态
 

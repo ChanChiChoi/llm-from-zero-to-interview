@@ -4,7 +4,7 @@
 
 ## scope 与 reader_path
 
-- **范围：** 完整复读第十三章正文（本轮文件 926 行），并核对本册简介、目录、架构审计、第十章评估/第十一章安全的接口及 `research/agent-environments-multi-agent-2026-11.md` 中的 OSWorld、AgentWorld 来源边界。保留既有文件路径 `13-agentworld模型与环境闭环.md`，把读者可见标题改为“Agent—环境闭环”。
+- **范围：** 完整复读第十三章正文（本轮文件 926 行），并核对本册简介、目录、架构审计、第十章评估/第十一章安全的接口及 `research/book-17-agent-tool-use/agent-environments-multi-agent-2026-11.md` 中的 OSWorld、AgentWorld 来源边界。保留既有文件路径 `13-agentworld模型与环境闭环.md`，把读者可见标题改为“Agent—环境闭环”。
 - **读者前置：** 已有 Agent 工具调用、反馈循环和计划的基本图景；第十、十一章提供通用评估与安全指标。第十三章属于进阶环境专题，正文仍解释所需的状态、action、observation、reset 和 verifier，不依赖读者记住前章公式。
 - **本章贡献：** 让读者能为代码、浏览器、数据库或业务工作流写出可复现环境契约；区分模型提议、执行器动作、环境状态与外部验收，并把不确定执行、部分成功、reset 失败和评测归因纳入报告。
 - **阅读路径：** 从“文本说完成”与“世界状态确实完成”的区别出发，定义策略、环境、Harness、状态/动作/观察；再用契约、事件账本、reset、沙箱、反馈和 verifier 建立闭环；随后比较模型/工具/环境、归因长任务并固定版本；最后由数字案例和 workspace demo 手算一次安全成功与外部状态验收。
@@ -22,7 +22,7 @@
 | OSWorld 1.0、OSWorld 2.0 论文 v2、OSWorld-V2 `osworld-v2.1` release | 保留不同论文/仓库版本入口；正文明确论文 2.0 的结果不能改标为 v2.1。 | OSWorld 2.0 的 108 个工作流及发布快照信息来自论文 v2 和官方 release；不混用各自结果。 |
 | AgentBench、WebArena、SWE-bench、BrowserGym、dm_env 与官方 Agent evals | 作为具体环境、接口或评估流程的资料入口，不扩成逐个 benchmark 综述。 | 分别绑定论文实验、官方接口文档或框架用途；外部状态 verifier、权限和 reset 仍需单独设计。 |
 
-- **来源记录：** OSWorld 2.0、OSWorld-V2、AgentWorld 和其他相关来源的版本、阅读位置、证据边界及待验证项记录于[Agent 环境、长任务与多 Agent 评估资料](../../research/agent-environments-multi-agent-2026-11.md)。本轮未把章节进度写入 `research/`。
+- **来源记录：** OSWorld 2.0、OSWorld-V2、AgentWorld 和其他相关来源的版本、阅读位置、证据边界及待验证项记录于[Agent 环境、长任务与多 Agent 评估资料](../../research/book-17-agent-tool-use/agent-environments-multi-agent-2026-11.md)。本轮未把章节进度写入 `research/`。
 - **结构判断：** 章节虽覆盖多个环境类型，但它们共同回答“如何让 Agent 的成功绑定到可复现状态和外部验收”，且由统一契约与闭环案例连接；本轮未发现需拆成互不相依章节的读者结果，也未因保持原章数删除核心主题。
 
 ## coverage_map

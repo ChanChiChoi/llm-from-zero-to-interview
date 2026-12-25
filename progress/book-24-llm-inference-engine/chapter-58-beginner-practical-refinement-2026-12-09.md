@@ -12,7 +12,7 @@
 
 ## 研究与证据
 
-- 本轮来源版本、可支持结论和未验证边界：[研究记录](../../research/book24-production-deployment-evidence-2026-12-09.md)。
+- 本轮来源版本、可支持结论和未验证边界：[研究记录](../../research/book-24-llm-inference-engine/book24-production-deployment-evidence-2026-12-09.md)。
 - 复核 Kubernetes probes、Deployment rolling update、Pod termination 与 workload management 文档；NVIDIA Container Toolkit、CUDA Compatibility、NCCL troubleshooting/diagnostics；vLLM stable online serving 与 production metrics 文档。
 - 未部署 Kubernetes GPU 集群；未验证 cold start、探针行为、warmup、模型制品完整性、滚动升级、Canary、回滚、GPU OOM 或 NCCL 故障恢复。
 

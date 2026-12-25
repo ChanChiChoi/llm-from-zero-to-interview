@@ -12,13 +12,13 @@
 
 ## 研究和交付
 
-新增研究证据记录：research/book23-ai-infra-trends-2026-12-02.md。主要核对 KServe 0.21 scale-to-zero 模式、Kubernetes DRA 状态、DistServe 论文、NVIDIA Dynamo v1.6.2 分离式 serving、ExecuTorch 边缘后端、OpenTelemetry GenAI 约定状态及内容采集边界、Google SRE toil 定义。
+新增研究证据记录：research/book-23-ai-infra/book23-ai-infra-trends-2026-12-02.md。主要核对 KServe 0.21 scale-to-zero 模式、Kubernetes DRA 状态、DistServe 论文、NVIDIA Dynamo v1.6.2 分离式 serving、ExecuTorch 边缘后端、OpenTelemetry GenAI 约定状态及内容采集边界、Google SRE toil 定义。
 
 更新文件：
 
 - book-23-ai-infra/chapters/60-ai-infra未来趋势-serverless-gpu-异构算力-边缘推理和自治运维.md
 - 写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/60-ai-infra未来趋势-serverless-gpu-异构算力-边缘推理和自治运维.md
-- research/book23-ai-infra-trends-2026-12-02.md
+- research/book-23-ai-infra/book23-ai-infra-trends-2026-12-02.md
 
 ## 核验与边界
 

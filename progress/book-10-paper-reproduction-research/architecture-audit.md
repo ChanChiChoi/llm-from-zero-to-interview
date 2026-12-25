@@ -56,7 +56,7 @@
 - **日期和时间窗：** 2026-11-03；重点查看 2024—2026 的 AI research agent、ML 研究工程、论文复现和自动化研究评估。
 - **扫描问题：** 第十册是否缺少对 AI 参与研究流程或自动化研究能力的稳定主线？相关证据是否足以增设独立章节，还是应作为研究判断的专题案例？现有推理、Agent、评估和报告内容是否已有承接？
 - **范围与方法：** 先根据简介、目录、章名和简明章节地图定位；为判断承接关系，定向查看第 4、6、8—10、12、13 章二级标题。阅读了 RE-Bench、PaperBench、ScienceAgentBench、AIRS-Bench 和 The AI Scientist 的原始论文/版本记录与限制段落；未把搜索摘要当作结论，也未进行穷尽检索。
-- **研究事实与来源：** 任务定义、实验条件和适用边界写入 [`ai-research-agent-evaluation-2026-11-03.md`](../../research/ai-research-agent-evaluation-2026-11-03.md)。
+- **研究事实与来源：** 任务定义、实验条件和适用边界写入 [`ai-research-agent-evaluation-2026-11-03.md`](../../research/book-10-paper-reproduction-research/ai-research-agent-evaluation-2026-11-03.md)。
 
 ### 候选主题及去向
 
@@ -89,7 +89,7 @@
 ## 同步状态与未决风险
 
 - 已更新 `book-10-paper-reproduction-research/简介.md` 和 `目录.md`；第一至第十三章正文完成章级静态精修，`PAPERS.md` 已增加研究方法、复现、架构、多模态、安全/可解释性和自动化研究论文来源。本轮未修改 PDF、总计划或项目根目录导航。
-- 册级研究来源与证据范围记录在 `research/ai-research-agent-evaluation-2026-11-03.md`；第一章新增事实与来源证据见 `research/research-methods-evidence-and-reproducibility-2026-11-03.md`；架构和章节修改决定只记录于本 `progress/` 目录。
+- 册级研究来源与证据范围记录在 `research/book-10-paper-reproduction-research/ai-research-agent-evaluation-2026-11-03.md`；第一章新增事实与来源证据见 `research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md`；架构和章节修改决定只记录于本 `progress/` 目录。
 - 第一章已完成章级扫描、精修、教学单元篇幅/案例、公式、引用和本地链接静态门禁；详见 [`chapter-01-audit.md`](chapter-01-audit.md)。章节 Mermaid 页面渲染和历史外链仍待最终门禁。简介中的第一章摘要仍准确，无需改写。
 - 第二章已完成章级扫描和静态精修；详见 [`chapter-02-audit.md`](chapter-02-audit.md)。其 Mermaid 源码、公式围栏、链接及篇幅完成静态检查；GitHub 页面渲染、历史外链复核和 Python demo 执行均未完成，代码按静态审阅状态标注。简介中的第二章摘要仍准确，无需改写。
 - 第三章已完成章级扫描和静态精修；详见 [`chapter-03-audit.md`](chapter-03-audit.md)。主线、贡献案例、反事实/消融、证据卡、场景账本和口头表达已修订；公式数例、教学单元篇幅、代码状态、围栏、外链入口和静态链接检查已记录。GitHub 页面渲染、历史外链全量复核及 Python demo 执行仍留待最终门禁，代码按静态审阅状态标注。简介摘要和目录中的问题/产物仍准确，无需同步。

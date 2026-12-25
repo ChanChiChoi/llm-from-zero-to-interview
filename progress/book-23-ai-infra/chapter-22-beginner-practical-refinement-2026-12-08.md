@@ -15,7 +15,7 @@
 - 说明容器 restart、Kubernetes Job retry、torchrun worker-group restart 与平台 attempt 各自重建的对象和状态责任；要求跨层计数可追溯并限制总体重跑预算，不设置通用次数或阈值。
 - 分开解释 CUDA allocator、容器/主机、共享/pinned memory 与框架外设备分配；说明 PyTorch allocated/reserved 与 snapshot 的范围，以及 `OOMKilled` 的证据意义。
 - 明确 NCCL timeout 可能是先发故障的次生现象，诊断先于盲目 tuning；节点隔离必须有设备/系统及相关任务证据，不因一次应用 OOM 隔离硬件。
-- 按模块 03 重新查证 PyTorch Elastic、NCCL 2.32.3、PyTorch stable CUDA memory、Kubernetes Pod/Job/OOM 文档；补入 AWS/NVIDIA EKS 上 LLaMA 3.1 8B FSDP、16 H100 的受控故障注入案例，并注明实验条件和外推边界。新增技术事实及边界已记入 `research/book23-training-fault-tolerance-2026-12-02.md`。
+- 按模块 03 重新查证 PyTorch Elastic、NCCL 2.32.3、PyTorch stable CUDA memory、Kubernetes Pod/Job/OOM 文档；补入 AWS/NVIDIA EKS 上 LLaMA 3.1 8B FSDP、16 H100 的受控故障注入案例，并注明实验条件和外推边界。新增技术事实及边界已记入 `research/book-23-ai-infra/book23-training-fault-tolerance-2026-12-02.md`。
 
 ## 验收状态
 

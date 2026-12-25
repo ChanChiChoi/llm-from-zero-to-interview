@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-本轮访问并复核 AISI 事件、alignment investigation、评估环境更新、GPT-6 Astra 模拟评估及 Anthropic 对 AISI 事件的官方材料；同时复核 Anthropic RSP v3、Google DeepMind FSF 更新、OpenAI Preparedness Framework v2 和 Frontier Governance Framework。来源版本、证据范围和外推边界已追加到 `research/red-teaming-dangerous-capability-evaluation-2026-11-03.md` 的 2026-11-27 节。
+本轮访问并复核 AISI 事件、alignment investigation、评估环境更新、GPT-6 Astra 模拟评估及 Anthropic 对 AISI 事件的官方材料；同时复核 Anthropic RSP v3、Google DeepMind FSF 更新、OpenAI Preparedness Framework v2 和 Frontier Governance Framework。来源版本、证据范围和外推边界已追加到 `research/跨册专题/评测与安全/red-teaming-dangerous-capability-evaluation-2026-11-03.md` 的 2026-11-27 节。
 
 ## 校验与遗留项
 

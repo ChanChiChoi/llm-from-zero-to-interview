@@ -18,7 +18,7 @@
 
 ## 研究与证据
 
-研究问题、实际阅读范围及主张边界见[GPT 谱系、Scaling 与 ICL 研究记录](../../research/gpt-lineage-scaling-icl-evidence-2026-11-23.md)。核对了 2018 GPT 论文、2019 GPT-2 技术报告、2020 GPT-3 论文、Kaplan 等人的 scaling 论文和 Chinchilla 论文；Stanford CS224N 讲义与 Stanford AI Lab 文章用于理解 ICL 与微调的教学对照及一种机制解释框架。证据支持限定在论文模型、数据、任务和评估设置；不能从损失趋势推出普遍任务能力，也不能把 Bayesian 解释当成 ICL 的统一定论。
+研究问题、实际阅读范围及主张边界见[GPT 谱系、Scaling 与 ICL 研究记录](../../research/book-21-transformer-architecture-evolution/gpt-lineage-scaling-icl-evidence-2026-11-23.md)。核对了 2018 GPT 论文、2019 GPT-2 技术报告、2020 GPT-3 论文、Kaplan 等人的 scaling 论文和 Chinchilla 论文；Stanford CS224N 讲义与 Stanford AI Lab 文章用于理解 ICL 与微调的教学对照及一种机制解释框架。证据支持限定在论文模型、数据、任务和评估设置；不能从损失趋势推出普遍任务能力，也不能把 Bayesian 解释当成 ICL 的统一定论。
 
 ## 同步与验收
 

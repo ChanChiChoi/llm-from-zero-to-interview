@@ -16,7 +16,7 @@
 
 ## 研究与验收
 
-- 本章研究证据见 [`research/book15-diffusion-practical-evidence-2026-12-02.md`](../../research/book15-diffusion-practical-evidence-2026-12-02.md)。论文与官方文档的结论均注明适用边界。
+- 本章研究证据见 [`research/book-15-multimodal-generative-models/book15-diffusion-practical-evidence-2026-12-02.md`](../../research/book-15-multimodal-generative-models/book15-diffusion-practical-evidence-2026-12-02.md)。论文与官方文档的结论均注明适用边界。
 - `git diff --check` 通过。
 - 静态检查确认 78 个标题与基线一致；120 个围栏标记成对，含 49 个数学块；本章没有本地 Markdown 链接。
 - 本轮未运行 demo 或测试。PDF dry-run 因环境缺少 `pandoc` 未能验证渲染；数学源码检查不等于 PDF 公式渲染验收。

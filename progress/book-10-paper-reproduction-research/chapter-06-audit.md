@@ -8,7 +8,7 @@
 
 - 完整通读本章 §§1—22，复核第五章审计、第十册架构审计和全局交接；保留章节职责与顺序，未拆章或改变第六章在方法主线中的位置。
 - 章级问题：怎样区分实验无效、证据不足、未达到实用效应和支持等效；如何报告配对 seed 与题目抽样的不确定性；零事件的分母能支持怎样的风险上界；多目标、成本和低频安全护栏如何影响决定；案例能否从分母、关键中间量和成本约束复算到下一步行动；报告和 artifact 是否足以追溯 run、数据、环境和失败原因。
-- 2026-11-04 定向阅读 Lakens 等效性检验教程、NIST 均值 t 区间说明、Hanley 与 Lippman-Hand 零事件原文；复核 NeurIPS 2026 Reviewer Guidelines 负结果段落和 PyTorch 2.15 随机性文档。阅读位置、来源支持和边界见 [`研究方法与复现证据记录`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md) §§9、18—20。扫描围绕本章范围进行，不是穷尽检索。
+- 2026-11-04 定向阅读 Lakens 等效性检验教程、NIST 均值 t 区间说明、Hanley 与 Lippman-Hand 零事件原文；复核 NeurIPS 2026 Reviewer Guidelines 负结果段落和 PyTorch 2.15 随机性文档。阅读位置、来源支持和边界见 [`研究方法与复现证据记录`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md) §§9、18—20。扫描围绕本章范围进行，不是穷尽检索。
 
 ## 候选主题与处置
 
@@ -67,7 +67,7 @@
 
 ## 研究与配套同步
 
-- 方法来源及证据边界新增到 [`研究方法与复现证据记录`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md) §§18—20；NeurIPS 2026 负结果评审边界沿用该记录 §9。该研究文件只保存事实和来源，不记本章修改过程。
+- 方法来源及证据边界新增到 [`研究方法与复现证据记录`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md) §§18—20；NeurIPS 2026 负结果评审边界沿用该记录 §9。该研究文件只保存事实和来源，不记本章修改过程。
 - `PAPERS.md`“研究方法与复现”增加 NIST 均值 t 区间、Lakens TOST 和 Hanley/Lippman-Hand rule of three 入口。PyTorch 2.15 入口已有，无需重复新增。
 - 未修改 `简介.md`、`目录.md`、`plan.md`、练习/题库等配套资料；当前章节职责与索引摘要仍准确。
 

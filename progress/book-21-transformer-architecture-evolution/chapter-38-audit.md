@@ -8,7 +8,7 @@
 
 ## 研究与内容
 
-研究问题是 RetNet 论文中的 retention、multi-scale retention 及 parallel/recurrent/chunkwise recurrent 三种计算形式，不把 Gated RetNet、视觉派生模型或后续架构并入基础定义。证据阅读位置与来源角色见[RetNet 研究记录](../../research/retnet-retention-parallel-recurrent-2026-11-23.md)。
+研究问题是 RetNet 论文中的 retention、multi-scale retention 及 parallel/recurrent/chunkwise recurrent 三种计算形式，不把 Gated RetNet、视觉派生模型或后续架构并入基础定义。证据阅读位置与来源角色见[RetNet 研究记录](../../research/book-21-transformer-architecture-evolution/retnet-retention-parallel-recurrent-2026-11-23.md)。
 
 正文根据原论文 §2.1 推导衰减矩阵、状态外积累积及 chunk 边界的输入/输出状态；根据 §2.2 分开解释固定 head decay、位置相位、Swish gate、逐头 GroupNorm 和 score normalization；根据 §2.3 呈现 RetNet 的 residual/FFN block。全章显式区分 retention score 与 softmax 概率，并说明固定状态只相对历史长度成立。
 

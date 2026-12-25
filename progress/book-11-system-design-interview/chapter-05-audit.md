@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 从文档来源到可见索引的版本和血缘是否闭合；解析、表格、chunk、embedding 和索引如何影响召回；不同尺度的检索结果如何融合；ACL、文档版本和新鲜度是否在召回和缓存中生效；证据是否足以支撑 claim 的范围、时态和数值强度；评估分母是否符合用户权限；如何分别测量检索注入和模型/工具的下游行为；离线、在线、重试、延迟和业务成功成本是否能复算；控制面、索引面和问答面的责任边界是否清楚。
-- **资料范围与日期：** 2026-11-05；结合既有 RAG 检索研究记录，核阅 RRF 原始论文与 Elasticsearch 官方文档、FORCEBENCH arXiv 论文、RAG-Safety-Bench ACL Anthology 论文、USENIX Security 2026 检索增强间接注入研究，以及 OWASP GenAI LLM Top 10 2026 官方入口。新来源、阅读位置、事实和边界见[RAG 检索与证据链来源记录](../../research/rag-retrieval-and-evidence-pipeline-2026.md)。该扫描用于检查本章是否遗漏影响系统设计的重要问题，不声称穷尽所有 RAG 研究或产品实现。
+- **资料范围与日期：** 2026-11-05；结合既有 RAG 检索研究记录，核阅 RRF 原始论文与 Elasticsearch 官方文档、FORCEBENCH arXiv 论文、RAG-Safety-Bench ACL Anthology 论文、USENIX Security 2026 检索增强间接注入研究，以及 OWASP GenAI LLM Top 10 2026 官方入口。新来源、阅读位置、事实和边界见[RAG 检索与证据链来源记录](../../research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md)。该扫描用于检查本章是否遗漏影响系统设计的重要问题，不声称穷尽所有 RAG 研究或产品实现。
 
 | 候选主题 | 处理位置 | 去向与边界 |
 | --- | --- | --- |

@@ -12,7 +12,7 @@
 
 ## 外部主题与来源对照
 
-事实、版本和来源边界见[Gemini Interactions 状态证据记录](../../research/gemini-interactions-state-evidence-2026-11-19.md)。检索范围是 2026-11-19 当时的 Google AI Studio 官方 overview、API v1 reference、Thinking/Streaming/Background 文档及 Google Gen AI SDK release history；未运行 SDK 或调用 endpoint。
+事实、版本和来源边界见[Gemini Interactions 状态证据记录](../../research/book-20-agent-harness-runtime/gemini-interactions-state-evidence-2026-11-19.md)。检索范围是 2026-11-19 当时的 Google AI Studio 官方 overview、API v1 reference、Thinking/Streaming/Background 文档及 Google Gen AI SDK release history；未运行 SDK 或调用 endpoint。
 
 | 外部主题 | 证据所支持的范围 | 读者结果与修订去向 |
 |---|---|---|

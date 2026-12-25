@@ -14,7 +14,7 @@
 
 ## 研究与校验
 
-- 当前 vLLM 官方文档确认 P/D 解耦仍为 experimental、功能本身不提升吞吐，NixlConnector 提供 fully async send/recv 示例；SGLang 官方当前文档说明默认 KV 预留时机和 `prefill_complete` 取舍。来源及边界见 `research/book-06-multi-gpu-deployment-2026-12-09.md`。
+- 当前 vLLM 官方文档确认 P/D 解耦仍为 experimental、功能本身不提升吞吐，NixlConnector 提供 fully async send/recv 示例；SGLang 官方当前文档说明默认 KV 预留时机和 `prefill_complete` 取舍。来源及边界见 `research/book-06-llm-deployment/book-06-multi-gpu-deployment-2026-12-09.md`。
 - `git diff --check -- book-06-llm-deployment/chapters/08-并行推理与多gpu服务.md` 通过。
 - 相比 Git HEAD，40 个 Markdown 标题全部保持一致；58 个代码围栏标记成对；本章相对链接静态检查未发现缺失目标。
 - 没有运行示例代码、测试或构建。算例按所列结构和均匀分片假设手算；公式渲染未做平台级视觉复核。实际 rank 显存、通信开销、负载性能、SGLang 版本与配置兼容仍需目标环境验证。

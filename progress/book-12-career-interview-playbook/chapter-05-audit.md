@@ -7,7 +7,7 @@
 
 - 全篇审阅《从概率到模型行为：ML 与 LLM 的基础》，覆盖 §§5.1—5.24：条件概率、最大似然、交叉熵、NLL/PPL/KL、优化与泛化、Transformer/attention、位置编码、归一化与 MLP、架构类型、tokenizer、训练阶段、幻觉、scaling、综合分析、练习和证据边界。
 - 章级扫描检查基础知识是否由定义推进到机制、手算例、比较条件和面试迁移；重点核对 loss 的目标位置与 reduction、PyTorch API 版本、缓存/位置/归一化数例、多语言 tokenizer 证据，以及 scaling 结论是否受实验条件约束。
-- 定向核验日期：2026-11-05。研究范围包括 PyTorch 2.15 `cross_entropy`/`kl_div` 的输入与归约语义，Transformer、AdamW、RoPE、RMSNorm、GQA、ALiBi、GPT/BERT/T5、SentencePiece/WordPiece、InstructGPT、DPO、Scaling Laws/Chinchilla 原始论文，以及多语言 tokenizer 研究。知识证据与适用边界分别保存在[交叉熵、最大似然与困惑度来源记录](../../research/cross-entropy-mle-and-perplexity-2026.md)和[tokenizer 设计与训练证据记录](../../research/tokenizer-design-and-training-evidence-2026.md)。
+- 定向核验日期：2026-11-05。研究范围包括 PyTorch 2.15 `cross_entropy`/`kl_div` 的输入与归约语义，Transformer、AdamW、RoPE、RMSNorm、GQA、ALiBi、GPT/BERT/T5、SentencePiece/WordPiece、InstructGPT、DPO、Scaling Laws/Chinchilla 原始论文，以及多语言 tokenizer 研究。知识证据与适用边界分别保存在[交叉熵、最大似然与困惑度来源记录](../../research/跨册专题/综合研究/cross-entropy-mle-and-perplexity-2026.md)和[tokenizer 设计与训练证据记录](../../research/跨册专题/模型架构/tokenizer-design-and-training-evidence-2026.md)。
 
 ## 候选主题与处置
 

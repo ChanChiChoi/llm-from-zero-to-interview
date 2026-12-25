@@ -9,7 +9,7 @@
 - 以临时故障码映射为贯穿例子，先建立“参数不变、prompt 提供规则”的直觉，再引出符号表达、微调对照、RAG 分工和机制证据。
 - 将“是否使用上下文”转为可复核的受控评测：映射反事实替换、规则冲突、示例排列、证据位置、多证据组合和 RAG 分段核查。
 - 将 ICL 机制解释限制在论文对应任务与模型范围，保留 attention 解释争议的双方证据。
-- 联网检索的发现与边界存放于 research/in-context-learning-explicit-evidence-practical-2026-12-07.md。
+- 联网检索的发现与边界存放于 research/book-21-transformer-architecture-evolution/in-context-learning-explicit-evidence-practical-2026-12-07.md。
 
 ## 内容调整
 

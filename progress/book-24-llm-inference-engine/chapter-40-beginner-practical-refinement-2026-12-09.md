@@ -16,6 +16,6 @@
 
 ## 研究与验证
 
-- 新建研究记录：research/book24-multilevel-kv-cache-evidence-2026-12-09.md。
+- 新建研究记录：research/book-24-llm-inference-engine/book24-multilevel-kv-cache-evidence-2026-12-09.md。
 - 参考 PagedAttention、vLLM v0.34.0 offloading 文档、vLLM Prefix Cache 与 security 文档、SGLang HiCache、LMCache 和 Transformers KV Cache 文档；来源版本、证据边界与未验证项见研究记录。
 - 仅进行静态文档检查：大纲锚点、代码围栏、链接和 diff 格式。未运行测试、服务或 benchmark；本章没有数学公式排版块。

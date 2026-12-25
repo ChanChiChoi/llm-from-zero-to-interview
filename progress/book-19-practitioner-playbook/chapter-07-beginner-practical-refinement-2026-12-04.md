@@ -27,7 +27,7 @@
 - 八条样本：baseline 5/8、candidate 4/8；差异 3 提升、4 退化、1 平局；两条 confirmed；六条 screened_clean 的差值合计 −3；人工/judge 相同类别三条；judge 非平局判断七条；候选被 judge 选中七条的长度差合计 755 tokens。
 - 四条 bootstrap 差异 `−1, 0, 0, +1` 的 256 种有序重采样频数与第 7、250 个 nearest-rank 次序统计量复核为 −0.75 与 +0.75。
 - 成本账本：baseline 总成本 9.5、5 条成功；candidate 19.7、4 条成功。candidate 每成功任务成本为 4.925，约为 baseline 的 2.59 倍；总成本比约 2.07 倍。延迟差合计 5,580 ms，八条平均增加 697.5 ms。
-- 外部来源和适用边界记录在[第七章评估研究证据](../../research/book19-ch07-evaluation-evidence-beginner-practical-2026-12-04.md)。全章所有教学账本均为构造样例，不是线上或本地实测。
+- 外部来源和适用边界记录在[第七章评估研究证据](../../research/book-19-practitioner-playbook/book19-ch07-evaluation-evidence-beginner-practical-2026-12-04.md)。全章所有教学账本均为构造样例，不是线上或本地实测。
 
 ## 验收与后续
 

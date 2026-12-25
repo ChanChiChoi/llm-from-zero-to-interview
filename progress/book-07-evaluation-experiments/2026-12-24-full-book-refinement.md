@@ -4,7 +4,7 @@
 
 按用户要求处理第七册《大模型评估、实验与科学方法》：先联网，再看总纲/目录与章节小节设计，复核章节中心思想与正文，最后补面试题。此前 2026-11-26 至 11-30 的逐章审计与 beginner-practical 记录保留在 progress/book-07-evaluation-experiments/；本轮在此基础上做全册结构统一、最新证据补充和正文扩写。
 
-1. **联网核查**：2026-12-24 检索并复核 2026 年评估方法资料，来源与边界见 research/book-07-evaluation-experiments-2026-12-24.md。
+1. **联网核查**：2026-12-24 检索并复核 2026 年评估方法资料，来源与边界见 research/book-07-evaluation-experiments/book-07-evaluation-experiments-2026-12-24.md。
    - 2026 临床推理评估协议中的 judge panel、加权 κ/ICC 预设门槛和自偏好检查写入第 4 章，并明确是该协议门槛而非通用标准。
    - ICLR 2026 BeyondBench 的算法生成 + SAT/CSP 验证 + token budget 适配写入第 5 章，明确题型/生成器/预算边界。
    - OpenAI MRCR（2/4/8 needle、4K—1M 桶、sequence ratio）写入第 7 章，并区分 OpenAI MRCR 与 DeepMind MRCR v2 的口径。

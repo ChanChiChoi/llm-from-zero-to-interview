@@ -28,7 +28,7 @@
 - 重写 §1–2 的内部讲解顺序，先展示两条候选回答，再区分 SFT 示范答案、成对偏好标签和 RLHF/DPO/KTO 数据接口；补齐 `SFT`、`prompt`、`rubric`、`chosen/rejected`、`reward model` 和 `reference model` 的首次白话说明。
 - 在 §3.1 先将示例记录落到可审计字段和版本血缘，再进入原有公式。未修改公式源码及公式所在段落；原有算法公式保留为对机制的总结，不把公式作为读者第一入口。
 - 在 §4 以同一记录说明 helpful、honest、harmless 的边界；在 §7 增加从笼统要求改写为可逐条核验标准的 rubric 表，并纳入 CoVal、RIFT 与 ICML 2026 preference measurement validity 的来源和适用范围；在 §8 加入质量与回答差异联合筛选案例及小规模消融建议。
-- 将新增研究事实写入 `research/preference-data-measurement-rubrics-selection-2026.md`；在 `PAPERS.md`、术语表和知识图谱补充相应入口。章节标题、层级和中心职责不变。
+- 将新增研究事实写入 `research/book-09-data-engineering/preference-data-measurement-rubrics-selection-2026.md`；在 `PAPERS.md`、术语表和知识图谱补充相应入口。章节标题、层级和中心职责不变。
 
 ## 验收与遗留项
 

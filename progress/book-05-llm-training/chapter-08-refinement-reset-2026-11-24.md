@@ -2,7 +2,7 @@
 
 日期：2026-11-24
 正文：`book-05-llm-training/chapters/08-显存优化与数值精度.md`
-研究证据：`research/memory-precision-refinement-evidence-2026-11-24.md`
+研究证据：`research/book-05-llm-training/memory-precision-refinement-evidence-2026-11-24.md`
 
 ## 本轮范围
 

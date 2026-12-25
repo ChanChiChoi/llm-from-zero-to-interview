@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-核对 OpenAI Function Calling strict 与最佳实践、Anthropic Strict tool use、Gemini Function Calling 的 API/产品差异、OWASP 输入校验与 API 对象级授权，以及 UMD CMSC389A 工具验证失败处理示例。资料和边界记录在 `research/tool-arguments-runtime-validation-business-rules-2026-12-07.md`。
+核对 OpenAI Function Calling strict 与最佳实践、Anthropic Strict tool use、Gemini Function Calling 的 API/产品差异、OWASP 输入校验与 API 对象级授权，以及 UMD CMSC389A 工具验证失败处理示例。资料和边界记录在 `research/book-22-tool-protocol-ecosystem/tool-arguments-runtime-validation-business-rules-2026-12-07.md`。
 
 预订时间竞争示例是业务工程解释：普通“查空闲”与最终提交之间可能发生状态变化，需让实际预订服务处理冲突。未据此声称任何具体供应商会自动提供事务、跨服务原子性或冲突恢复。
 

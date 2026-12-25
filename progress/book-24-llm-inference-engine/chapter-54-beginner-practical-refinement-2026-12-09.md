@@ -14,7 +14,7 @@
 
 ## 研究与证据
 
-- 本轮来源、版本和未验证项：[研究记录](../../research/book24-async-serving-architecture-evidence-2026-12-09.md)。
+- 本轮来源、版本和未验证项：[研究记录](../../research/book-24-llm-inference-engine/book24-async-serving-architecture-evidence-2026-12-09.md)。
 - 复核当前 vLLM V1 架构和 async scheduling、AsyncLLM admission/abort、Python asyncio Queue 有界与线程安全语义，并查看 SGLang server 组件结构。
 - 没有运行 serving engine、压测、GPU 调度或取消/慢客户端实验；没有验证 async scheduling 的具体吞吐收益、队列配置、IPC 成本或故障恢复。
 

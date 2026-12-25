@@ -14,7 +14,7 @@
 
 ## 研究依据与边界
 
-本轮定向核对 NeurIPS 2026 Paper Checklist、Code and Data Submission Guidelines 与 Call for Reproducibility，PyTorch 2.15 随机性文档、Codex pass@k 原论文，以及 DVC、Hugging Face Trainer 和 Pineau 等人的复现报告。各来源的适用范围、版本边界和不可外推点见[研究证据记录](../../research/reproduction-methods-evidence-anchors-2026-11-27.md)。例子中的准确率、token、资源、seed、候选数和差异值是构造输入，不是本地实验结果。
+本轮定向核对 NeurIPS 2026 Paper Checklist、Code and Data Submission Guidelines 与 Call for Reproducibility，PyTorch 2.15 随机性文档、Codex pass@k 原论文，以及 DVC、Hugging Face Trainer 和 Pineau 等人的复现报告。各来源的适用范围、版本边界和不可外推点见[研究证据记录](../../research/book-10-paper-reproduction-research/reproduction-methods-evidence-anchors-2026-11-27.md)。例子中的准确率、token、资源、seed、候选数和差异值是构造输入，不是本地实验结果。
 
 ## 静态验收
 

@@ -16,7 +16,7 @@
 
 - 复核 CUDA host/device 与 pinned/async copy 条件，NCCL 的 P2P 路径和 `nvidia-smi topo -p2p` 命令，DCGM 拓扑/链路状态边界，以及 Fabric Manager 对 NVLink/NVSwitch 的产品语境。
 - 补查 GPUDirect RDMA/GDS 的直连路径、兼容回退和平台条件；复核 Nsight Systems 的指标支持范围、`nvbandwidth`/NCCL-tests 的测量作用，以及 NCCL 文档中 CPU/NUMA affinity 对多卡任务的影响。
-- 2026-12-08 核验与证据边界补记入 `research/book23-bandwidth-paths-2026-12-01.md`。
+- 2026-12-08 核验与证据边界补记入 `research/book-23-ai-infra/book23-bandwidth-paths-2026-12-01.md`。
 
 ## 验收记录
 

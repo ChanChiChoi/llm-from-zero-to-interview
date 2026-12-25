@@ -11,7 +11,7 @@
 ## 研究依据
 
 - 本轮联网复核 Kubernetes Images、Kubernetes command/args、Kueue Admission、JSON Schema annotations/type 和 Git branch 文档。
-- 新知识与来源边界记在 research/book23-training-job-submission-2026-12-02.md 的 2026-12-08 补充节。Kubernetes/Kueue/JSON Schema/Git 来源分别支持对应项目语义；TrainingJob 字段、快照和幂等冲突属于平台设计。
+- 新知识与来源边界记在 research/book-23-ai-infra/book23-training-job-submission-2026-12-02.md 的 2026-12-08 补充节。Kubernetes/Kueue/JSON Schema/Git 来源分别支持对应项目语义；TrainingJob 字段、快照和幂等冲突属于平台设计。
 - 正文在 tag/digest、Schema default、Git branch、Kueue admission 和 command/args 处提供对应来源；不把提交校验通过说成资源已可用，也不声称 digest 固定宿主机环境。
 - 所有示例均为概念级教学输入，未声称在特定 API、集群或训练任务上运行。
 

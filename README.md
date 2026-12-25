@@ -17,7 +17,7 @@
 
 凡是针对书籍的架构审视、章节审阅、正文或配套资料修改、修改决定、完成状态、遗留问题和后续交接，统一且只写入 [`progress/`](progress/)。这些书籍进度与修改历史不得写入 `research/`、`plan.md`、`README.md` 或正文。
 
-[`research/`](research/) 只记录联网搜索发现的新知识点及其来源证据，包括来源、版本或日期、证据范围和未核验边界；不记录每册书或每章的精修进度、修改历史和审计日志。项目计划与长期写作规范总纲分别见 [`plan.md`](plan.md) 和 [`写作规范/总纲.md`](写作规范/总纲.md)。
+[研究资料导航](research/README.md) 只记录联网搜索发现的新知识点及其来源证据，包括来源、版本或日期、证据范围和未核验边界；不记录每册书或每章的精修进度、修改历史和审计日志。项目计划与长期写作规范总纲分别见 [`plan.md`](plan.md) 和 [`写作规范/总纲.md`](写作规范/总纲.md)。
 
 ## 书系总览
 
@@ -64,7 +64,7 @@
 | 第一次系统学习大模型面试 | [`book-01-core-30/目录.md`](book-01-core-30/目录.md) |
 | 已有基础，想冲刺高难度问题 | [`book-02-advanced-100/目录.md`](book-02-advanced-100/目录.md) |
 | 想做项目、写代码、准备简历作品 | [`book-03-practical-handbook/目录.md`](book-03-practical-handbook/目录.md) |
-| 概念太多，想随时查术语 | [`GLOSSARY_EN_ZH.md`](GLOSSARY_EN_ZH.md) 和 [`book-04-llm-encyclopedia/目录.md`](book-04-llm-encyclopedia/目录.md) |
+| 概念太多，想随时查术语 | [`配套资料/GLOSSARY_EN_ZH.md`](配套资料/GLOSSARY_EN_ZH.md) 和 [`book-04-llm-encyclopedia/目录.md`](book-04-llm-encyclopedia/目录.md) |
 | 想补数学 | [`book-13-math-foundations/目录.md`](book-13-math-foundations/目录.md) |
 | 想补 PyTorch 和训练代码 | [`book-14-pytorch-deep-learning-engineering/目录.md`](book-14-pytorch-deep-learning-engineering/目录.md) |
 | 想准备系统设计面试 | [`book-11-system-design-interview/目录.md`](book-11-system-design-interview/目录.md) |
@@ -79,64 +79,18 @@
 2. [`plan.md`](plan.md)：了解第一次计划、常态化全书精修和新模型更新的总计划与文件分工。
 3. [`ROADMAP.md`](ROADMAP.md)：选择 3 个月、6 个月或 12 个月学习路线。
 4. [`book-01-core-30/目录.md`](book-01-core-30/目录.md)：从核心 38 讲建立主干知识。
-5. [`INTERVIEW_BANK.md`](INTERVIEW_BANK.md)：配合每一讲做面试题训练。
-6. [`EXERCISES.md`](EXERCISES.md)：用练习检验自己是否真的掌握。
+5. [`配套资料/INTERVIEW_BANK.md`](配套资料/INTERVIEW_BANK.md)：配合每一讲做面试题训练。
+6. [`配套资料/EXERCISES.md`](配套资料/EXERCISES.md)：用练习检验自己是否真的掌握。
 7. [`book-02-advanced-100/目录.md`](book-02-advanced-100/目录.md)：进入进阶原理和前沿研究。
 8. [`book-03-practical-handbook/目录.md`](book-03-practical-handbook/目录.md)：把理论转成代码、实验和项目作品集。
 
 ## 如何生成 PDF
 
-项目提供 [`scripts/build_pdfs.py`](scripts/build_pdfs.py)，会按书籍目录和章节文件名顺序，把每本书合并生成 PDF，并保存到对应的 `book-*` 目录。
-
-先安装 `pandoc`、`xelatex`、中文 TeX 支持和中文字体（Debian/Ubuntu）：
-
-```bash
-sudo apt update
-sudo apt install pandoc texlive-xetex texlive-lang-chinese fonts-noto-cjk
-```
-
-在仓库根目录批量生成全部书籍：
-
-```bash
-python3 scripts/build_pdfs.py
-```
-
-只生成一本书：
-
-```bash
-python3 scripts/build_pdfs.py --book book-24-llm-inference-engine
-```
-
-生成前只查看将执行的命令：
-
-```bash
-python3 scripts/build_pdfs.py --dry-run
-```
-
-完整参数、字体替换、多个 `--book`、自定义输出文件名和常见问题见 [`docs/build-pdfs.md`](docs/build-pdfs.md)。
+按[构建指南](docs/build-pdfs.md)安装依赖，在仓库根目录运行 `python3 scripts/build_pdfs.py --dry-run` 预览命令。单册构建、批量生成与字体配置见同一指南。
 
 ## 配套训练文件
 
-除了 25 本书，本项目还包含一组纵向训练资料。
-
-| 文件 | 用途 |
-|---|---|
-| [`ROADMAP.md`](ROADMAP.md) | 3 个月、6 个月、12 个月学习路线图。 |
-| [`KNOWLEDGE_GRAPH.md`](KNOWLEDGE_GRAPH.md) | 大模型知识图谱，帮助理解概念依赖关系。 |
-| [`PROJECTS.md`](PROJECTS.md) | 项目路线与实战项目规划，用于形成简历作品集。 |
-| [`PAPERS.md`](PAPERS.md) | 论文阅读路线，帮助建立研究视角。 |
-| [`信息源收录.md`](信息源收录.md) | 论文检索、LLM 技术博客、GitHub 教程与实现仓库、模型厂商官方文档入口；作为资料发现导航，不替代具体证据。 |
-| [`INTERVIEW_BANK.md`](INTERVIEW_BANK.md) | 集中面试题库，用于自测和模拟面试。 |
-| [`EXERCISES.md`](EXERCISES.md) | 练习与阶段验收体系，检查是否真正掌握。 |
-| [`GLOSSARY_EN_ZH.md`](GLOSSARY_EN_ZH.md) | 中英文术语表，方便读论文和英文面试。 |
-| [`ENGLISH_INTERVIEW_TEMPLATES.md`](ENGLISH_INTERVIEW_TEMPLATES.md) | 英文面试表达模板。 |
-| [`AGENTS.md`](AGENTS.md) | 贡献者指南，说明目录结构、文件职责、校验命令和提交要求。 |
-| [`写作规范/总纲.md`](写作规范/总纲.md) | 长期写作规范总索引、恢复规则和模块导航。 |
-| [`写作规范/`](写作规范/) | 按主题拆分的完整写作细则；总纲按任务指引读取。 |
-| [`plan.md`](plan.md) | 项目总纲、总原则、第一次计划、两类常态化计划、审计方法和完成定义。 |
-| [`progress/`](progress/) | 所有书籍架构审视、逐章精修、修改历史、状态和交接记录的唯一存放位置。 |
-| [`research/`](research/) | 仅存联网搜索发现的新知识点及其来源证据，不存书籍精修进度或修改历史。 |
-| [`docs/build-pdfs.md`](docs/build-pdfs.md) | PDF 生成说明，包含依赖安装、批量生成、单本生成、字体设置和常见问题。 |
+按[学习路线](ROADMAP.md)安排进度，进入[配套资料](配套资料/README.md)查阅题库、练习、术语、论文和项目。贡献者请看[仓库指南](AGENTS.md)和[联网数据来源](写作规范/联网数据来源.md)。
 
 ## 配套项目的 Python 环境
 
@@ -152,17 +106,14 @@ Git 保存 `pyproject.toml` 和 `uv.lock`，不保存本地生成的 `.venv/`。
 
 ## 项目结构
 
+读者从[书系目录](BOOK_SERIES.md)和[配套资料](配套资料/README.md)开始。维护者先看[目录职责与归档规则](AGENTS.md#目录职责与归档规则)，再按[分册对照表](progress/README.md)查找交接与研究证据。
+
 ```text
 .
 ├── README.md
 ├── BOOK_SERIES.md
 ├── ROADMAP.md
-├── INTERVIEW_BANK.md
-├── EXERCISES.md
-├── PROJECTS.md
-├── PAPERS.md
-├── 信息源收录.md
-├── GLOSSARY_EN_ZH.md
+├── 配套资料/
 ├── AGENTS.md
 ├── 写作规范/
 │   ├── 00-恢复速读版.md
@@ -176,6 +127,8 @@ Git 保存 `pyproject.toml` 和 `uv.lock`，不保存本地生成的 `.venv/`。
 ├── plan.md
 ├── progress/
 ├── research/
+├── ideas/
+├── data/
 ├── scripts/
 ├── docs/
 ├── book-01-core-30/
@@ -191,7 +144,7 @@ Git 保存 `pyproject.toml` 和 `uv.lock`，不保存本地生成的 `.venv/`。
 ├── book-25-vertical-post-training/
 ├── projects-25-vertical-post-training/
 │   └── customer-support-workflow/ # 第 25 册当前主线
-└── book-llm-engineer/
+└── projects-26-message-driven-memory-system/
 ```
 
 ## 学习方法

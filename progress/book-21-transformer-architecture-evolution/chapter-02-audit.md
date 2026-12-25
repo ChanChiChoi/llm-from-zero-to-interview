@@ -37,7 +37,7 @@
 6. 收窄 mask、RAG、Lost in the Middle 与复杂度内容，并添加到第 3、8、10、11、13、20 章的本地入口；删除重复的模型清单和未经证据支持的长上下文原因罗列。
 7. 删除自拟 `C_route`、`R_future`、`C_row`、entropy gain、`R_interp`、`G_routing` 等路由审计公式及 0 依赖 demo。其目标标签、阈值和“解释支持”来自作者任意设定；entropy 增量不能单独作为训练稳定性指标；人为设置一个中间位置 Key 分数也不能复现 Lost in the Middle 的模型任务结果。
 8. 保留现有单头 PyTorch 类代码但不改可执行语句；补充输入/输出 shape、softmax 维度、causal mask 作用和适用边界，并如实标为“静态审阅，未运行”。练习改为复走 mask 和 Value 改变时输出的影响，不再依赖已删除 demo，也不提前要求实现完整多头模块。
-9. 新的 attention 定义、Bahdanau/BERT 和 head pruning 来源事实已补入 [attention 来源证据记录](../../research/attention-mechanism-and-interpretation-2026.md)；章节结构、修改理由与交接仅记录在本文件。
+9. 新的 attention 定义、Bahdanau/BERT 和 head pruning 来源事实已补入 [attention 来源证据记录](../../research/跨册专题/模型架构/attention-mechanism-and-interpretation-2026.md)；章节结构、修改理由与交接仅记录在本文件。
 
 ## 本地验收与剩余项
 

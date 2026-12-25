@@ -161,7 +161,7 @@ HBM、PCIe、NVLink、NVSwitch 和 GPUDirect 是路径或能力的线索，不�
 
 ## 4.12 证据与教学边界
 
-CUDA、NCCL、DCGM、Nsight Systems 和 nvidia-smi 资料用于说明 NVIDIA 平台的编程抽象、路径查询与观测能力，不外推为所有加速器的实现或指标支持。Micron HBM3E 资料只作 HBM 产品实例；NVLink/NVSwitch 资料受具体代际与拓扑限制；GPUDirect RDMA/GDS 只在支持的硬件、驱动、软件和存储/网络配置下讨论。本章案例是教学设定，没有在目标 GPU 集群上实测吞吐或链路数值。来源、版本和未验证边界见[本章研究记录](../../research/book23-bandwidth-paths-2026-12-01.md)。
+CUDA、NCCL、DCGM、Nsight Systems 和 nvidia-smi 资料用于说明 NVIDIA 平台的编程抽象、路径查询与观测能力，不外推为所有加速器的实现或指标支持。Micron HBM3E 资料只作 HBM 产品实例；NVLink/NVSwitch 资料受具体代际与拓扑限制；GPUDirect RDMA/GDS 只在支持的硬件、驱动、软件和存储/网络配置下讨论。本章案例是教学设定，没有在目标 GPU 集群上实测吞吐或链路数值。来源、版本和未验证边界见[本章研究记录](../../research/book-23-ai-infra/book23-bandwidth-paths-2026-12-01.md)。
 
 ## 本章面试题
 

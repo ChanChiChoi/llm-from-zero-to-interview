@@ -20,7 +20,7 @@
 
 ## 研究入口与预定验收
 
-- 已读既有 benchmark 研究入口：`research/book07-benchmark-design-evidence-2026-11-26.md`。
+- 已读既有 benchmark 研究入口：`research/book-07-evaluation-experiments/book07-benchmark-design-evidence-2026-11-26.md`。
 - 本轮新增研究核验：Anthropic 的评测构建实践、LiveBench 官网当前版本、OpenAI 官方 Evals 弃用时间表；详见完成后建立的本轮研究记录。
 - 完成后检查标题层级、MathJax、内部链接、代码围栏及 `git diff --check`；不运行章节代码或测试。PDF dry-run 只有在工具可用时才运行。
 
@@ -37,7 +37,7 @@
 - 标题层级及现有小节职责保持不变；全文 29 个 Markdown 链接的本地目标均存在，18 个 fenced-code/math 标记成对，行内数学分隔符为偶数；目标文件 `git diff --check` 通过。
 - 人工核对权重示例：$0.70\times0.90+0.25\times0.80+0.05\times0.50=0.855$；准确率、pass@k、recall@5、micro/macro 示例均按其分母与案例复核。
 - 本地 PDF dry-run 在此前本会话中因缺少 Pandoc 无法启动；本轮新公式尚未在 GitHub 或 PDF 视觉渲染确认。公式视觉门禁仍待可用的目标渲染器验证，未声称通过。
-- 本轮新增资料来源和适用边界记在 `research/book07-benchmark-design-practical-evidence-2026-11-30.md`；旧研究记录只作参考入口，没有作为跳章依据。
+- 本轮新增资料来源和适用边界记在 `research/book-07-evaluation-experiments/book07-benchmark-design-practical-evidence-2026-11-30.md`；旧研究记录只作参考入口，没有作为跳章依据。
 
 ## 状态与下一步
 

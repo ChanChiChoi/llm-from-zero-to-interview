@@ -15,7 +15,7 @@
 
 ## 研究依据
 
-新增来源笔记：[data-engineering-dedup-contamination-evidence-2026-11-30.md](../../research/data-engineering-dedup-contamination-evidence-2026-11-30.md)。核对了 NeurIPS 2025 重复数据研究、2026 子文段去重预印本、DCQ 与 MIA 研究、ICLR 2026 Self-Critique 和检测脆弱性研究、EMNLP 2026 LaRA，以及 ICML 2025 benchmark 刷新策略评估。研究数字限定于原文数据、模型、训练预算和评测条件。
+新增来源笔记：[data-engineering-dedup-contamination-evidence-2026-11-30.md](../../research/book-09-data-engineering/data-engineering-dedup-contamination-evidence-2026-11-30.md)。核对了 NeurIPS 2025 重复数据研究、2026 子文段去重预印本、DCQ 与 MIA 研究、ICLR 2026 Self-Critique 和检测脆弱性研究、EMNLP 2026 LaRA，以及 ICML 2025 benchmark 刷新策略评估。研究数字限定于原文数据、模型、训练预算和评测条件。
 
 ## 静态验收
 

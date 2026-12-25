@@ -15,7 +15,7 @@
 
 ## 研究证据
 
-本章事实、来源版本及边界记在 [checkpoint-evaluation-experiment-management-evidence-2026-11-24.md](../../research/checkpoint-evaluation-experiment-management-evidence-2026-11-24.md)。本轮核对 PyTorch 2.15 DCP/API 与异步保存教程、PyTorch `torch.load` 和可复现性文档、Hugging Face PPL/Trainer 文档、HELM、lm-eval v3、Dror et al.、Oren et al. 与 ConStat 一手来源。
+本章事实、来源版本及边界记在 [checkpoint-evaluation-experiment-management-evidence-2026-11-24.md](../../research/book-05-llm-training/checkpoint-evaluation-experiment-management-evidence-2026-11-24.md)。本轮核对 PyTorch 2.15 DCP/API 与异步保存教程、PyTorch `torch.load` 和可复现性文档、Hugging Face PPL/Trainer 文档、HELM、lm-eval v3、Dror et al.、Oren et al. 与 ConStat 一手来源。
 
 ## 静态验收与遗留
 

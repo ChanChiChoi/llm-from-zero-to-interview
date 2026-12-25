@@ -18,12 +18,12 @@
 - 复核 ICML 2025 Diverging Preferences 摘要，将标注分歧处理为待调查信号，不外推论文的分歧构成。
 - 核对 Data Cascades 高风险 AI 访谈研究，以及 Settles 主动学习综述；分别用于说明数据问题可能沿下游累积和主动选样的基本概念，未把报告观察写成项目阈值。
 - 复查 NIST Privacy Framework 当前页面，至 2026-12-01，1.1 页面仍显示为 Initial Public Draft，正文标注日期边界。
-- 来源和限制详见 research/book11-chapter11-data-annotation-platform-system-structure-evidence-2026-12-01.md。
+- 来源和限制详见 research/book-11-system-design-interview/book11-chapter11-data-annotation-platform-system-structure-evidence-2026-12-01.md。
 
 ## 交付与验收
 
 - 正文：book-11-system-design-interview/chapters/11-设计数据标注平台.md
-- 本章研究证据：research/book11-chapter11-data-annotation-platform-system-structure-evidence-2026-12-01.md
+- 本章研究证据：research/book-11-system-design-interview/book11-chapter11-data-annotation-platform-system-structure-evidence-2026-12-01.md
 - 正文共 755 行，保留 11.0–11.20 主节；检查 22 个 Markdown 链接，未发现失效本地链接；20 行围栏标记成对，数学定界符源码成对，无行尾空白。
 - git diff --check 通过。
 - Python 示例静态审阅，未运行；未执行自动化测试。

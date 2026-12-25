@@ -16,7 +16,7 @@
 
 - 核对 OpenID Foundation 的 Authorization API Final Specification、AuthZEN 工作组规格状态、ARAP Draft 1、COAZ-MCP Draft 1。
 - 核对 OWASP ACS docs 首页、FAQ、conformance 页面、GitHub 0.1.5 release 和 CHANGELOG；不同官方页面的版本文本不一致，按 release/changelog/schema namespace 分开记载。
-- 一手来源和差异说明记入 `research/agent-authorization-interoperability-standards-2026-11-03.md`。
+- 一手来源和差异说明记入 `research/跨册专题/智能体与工具/agent-authorization-interoperability-standards-2026-11-03.md`。
 
 ## 验收范围
 

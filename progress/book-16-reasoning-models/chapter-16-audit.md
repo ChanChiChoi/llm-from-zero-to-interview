@@ -9,7 +9,7 @@
 - **章级扫描：** 2026-11-13 阅读 ACL Anthology 的 PaCoRe、ParaThinker 论文摘要和元数据，以及 arXiv 的 Language Agent Tree Search、Multiagent Debate 摘要；对照已有 Self-Consistency、Tree of Thoughts、test-time compute 研究记录。扫描问题为：并行工作具体增加什么计算/信息；相同解码 token 预算与 wall-clock 收益如何区分；协调、验证和错误相关性怎样进入成本与质量判断。
 - **候选主题去向：**
   - Self-consistency、debate、LATS、PaCoRe、ParaThinker：纳入 §16.2 作机制层次对照，区分最终答案采样、候选交互、状态空间搜索、跨轮并行消息协调和单架构并行路径。
-  - PaCoRe 与 ParaThinker 的 2026 结果：正文只引用论文摘要明确给出的作者结果并注明 benchmark、模型、预算和实现边界；摘要缺少完整对齐条件时不做跨系统排名。证据记录见[推理时计算与评估研究记录 §9](../../research/test-time-compute-and-evaluation-2026.md)。
+  - PaCoRe 与 ParaThinker 的 2026 结果：正文只引用论文摘要明确给出的作者结果并注明 benchmark、模型、预算和实现边界；摘要缺少完整对齐条件时不做跨系统排名。证据记录见[推理时计算与评估研究记录 §9](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)。
   - Worker artifact、revision 和冲突：保留与并行候选归因、去重、验证直接相关的最小 contract。
   - 取消、外部副作用、长程状态持久化、通用工具权限/runtime：收窄到边界提示；详尽工作流交第十七册与第二十册，工具事件状态机交第十九章。
   - Amdahl、预算账本和边际扩张条件：保留为并行设计的计算分析工具；明确不是具体服务性能预测。

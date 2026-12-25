@@ -8,7 +8,7 @@
 - 保留章节设计中的 42.0 至 42.34 共 35 个锚点，按请求路径、收益与成本、适用场景、反模式、替代方案、落地和面试回答逐步解释。
 - 用分阶段表述解释 TTFT、TPOT/inter-token latency、PD 资源池、KV 传输和 Decode 准入；避免以公式作为开篇。
 - 增加同条件对照实验、资源成本、反压、失败清理、租户治理、灰度和停止条件等实操内容。
-- 增加研究证据记录：`research/book24-pd-disaggregation-tradeoffs-evidence-2026-12-09.md`。
+- 增加研究证据记录：`research/book-24-llm-inference-engine/book24-pd-disaggregation-tradeoffs-evidence-2026-12-09.md`。
 
 ## 研究与结论边界
 

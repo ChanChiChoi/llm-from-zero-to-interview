@@ -10,7 +10,7 @@
 
 ## 研究依据
 
-本轮复核 ICLR 2026 分区式人类监督正式会议页、Debate 监督者 arXiv v1、Findings of EMNLP 2026 judge 论文正式会议页。研究证据边界及适用条件已记入 `research/scalable-oversight-and-human-ai-supervision-2026-11-03.md`。§4.6 指标为本章操作化教学方案，并未将其说成文献公认标准；锚点数值是合成值。
+本轮复核 ICLR 2026 分区式人类监督正式会议页、Debate 监督者 arXiv v1、Findings of EMNLP 2026 judge 论文正式会议页。研究证据边界及适用条件已记入 `research/跨册专题/综合研究/scalable-oversight-and-human-ai-supervision-2026-11-03.md`。§4.6 指标为本章操作化教学方案，并未将其说成文献公认标准；锚点数值是合成值。
 
 ## 校验与遗留项
 

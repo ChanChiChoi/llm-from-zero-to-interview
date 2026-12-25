@@ -13,7 +13,7 @@
 - 在 ANLS 讲解中解释编辑距离、阈值与多参考答案聚合，并用“参考答案 12、回答 The total is 12”的手算说明：包含正确字段的长句仍可能因格式与字符串判分而得零分。
 - 在长上下文位置测试中明确分两步控制变量：先固定背景材料只移动证据位置，再固定任务和位置更换背景材料；按长度、位置、背景和任务切片报告，并引用一项 2026 年预印本作为来源受限的研究证据。
 - 在综合 demo 中增加一条合成事故复盘样本：把 PDF 中的回滚启动、录音中的审批、监控中的恢复阈值放进同一 UTC 时间线；明确“批准不等于执行”、时间先后不能单独证明根因，并给出字段化输出、规则校验、人工复核和回归集的后续处理。
-- 重新核对 VQA 官方评分代码、Pix2Struct 的 ANLS 公开实现、DocInsights 2026 论文、NIST WER 方案、TorchMetrics CER 文档、Google IoU 词汇表和 ActivityNet tIoU 评估代码。页面版本、具体主张和适用边界记入[研究证据记录](../../research/book07-multimodal-longcontext-evaluation-evidence-2026-11-26.md)。
+- 重新核对 VQA 官方评分代码、Pix2Struct 的 ANLS 公开实现、DocInsights 2026 论文、NIST WER 方案、TorchMetrics CER 文档、Google IoU 词汇表和 ActivityNet tIoU 评估代码。页面版本、具体主张和适用边界记入[研究证据记录](../../research/book-07-evaluation-experiments/book07-multimodal-longcontext-evaluation-evidence-2026-11-26.md)。
 
 ## 静态检查与遗留
 

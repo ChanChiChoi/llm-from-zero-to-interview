@@ -12,7 +12,7 @@
 
 ## 依据
 
-详见 [本章研究记录](../../research/book23-continuous-batching-scheduler-2026-12-02.md)，来源包括 ORCA 和 PagedAttention 论文、vLLM scheduler/preemption 文档、NVIDIA TensorRT-LLM backend 文档及 SGLang 官方调优说明。
+详见 [本章研究记录](../../research/book-23-ai-infra/book23-continuous-batching-scheduler-2026-12-02.md)，来源包括 ORCA 和 PagedAttention 论文、vLLM scheduler/preemption 文档、NVIDIA TensorRT-LLM backend 文档及 SGLang 官方调优说明。
 
 ## 验收
 

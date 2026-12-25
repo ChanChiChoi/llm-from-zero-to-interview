@@ -403,7 +403,7 @@ worker A 有匹配 prefix，worker B 当前接收请求。列出在复用之前�
 
 ## 56.26 研究证据记录
 
-- 本轮来源版本、可支持的结论和未验证边界见[研究记录](../../research/book24-tp-pp-distributed-kv-evidence-2026-12-09.md)。
+- 本轮来源版本、可支持的结论和未验证边界见[研究记录](../../research/book-24-llm-inference-engine/book24-tp-pp-distributed-kv-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

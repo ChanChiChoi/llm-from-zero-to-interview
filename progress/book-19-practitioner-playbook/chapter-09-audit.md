@@ -11,7 +11,7 @@
 
 ## 章级扫描与候选去向
 
-检索/核验日期：2026-11-17。问题：RAG 中哪些数据处理、召回与排序、生成证据、授权、版本传播和安全行为会造成“答案流畅但不可采纳”？范围包括原始 RAG 论文、检索指标与 Ragas 定义、图检索实现、引用强度、安全条件、间接提示注入、BM25 实现及当前 Retrieval API。事实和边界记录于[检索与证据链来源记录](../../research/rag-retrieval-and-evidence-pipeline-2026.md)及[产品与评估来源记录](../../research/rag-product-and-evaluation-sources-2026-11.md)。
+检索/核验日期：2026-11-17。问题：RAG 中哪些数据处理、召回与排序、生成证据、授权、版本传播和安全行为会造成“答案流畅但不可采纳”？范围包括原始 RAG 论文、检索指标与 Ragas 定义、图检索实现、引用强度、安全条件、间接提示注入、BM25 实现及当前 Retrieval API。事实和边界记录于[检索与证据链来源记录](../../research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md)及[产品与评估来源记录](../../research/跨册专题/评测与安全/rag-product-and-evaluation-sources-2026-11.md)。
 
 | 候选主题 | 去向与判断 |
 | --- | --- |
@@ -43,7 +43,7 @@
 
 ## 同步、链接与未决事项
 
-- **sync_status**：更新[练习 129A](../../EXERCISES.md)，要求区分 unknown/not_applicable、只计算已核验权限泄露率，并禁止无依据的通用 score/release decision。未改面试题库：现有 RAG 问题已覆盖检索、证据、权限、指标、拒答和故障归因；练习 137 已要求比较 Recall@k、MRR、nDCG 和无 gold 样本。目录第九章摘要仍与章内容一致；正文补入第三册第七章项目六篇及第十七册第六章的延伸链接。
+- **sync_status**：更新[练习 129A](../../配套资料/EXERCISES.md)，要求区分 unknown/not_applicable、只计算已核验权限泄露率，并禁止无依据的通用 score/release decision。未改面试题库：现有 RAG 问题已覆盖检索、证据、权限、指标、拒答和故障归因；练习 137 已要求比较 Recall@k、MRR、nDCG 和无 gold 样本。目录第九章摘要仍与章内容一致；正文补入第三册第七章项目六篇及第十七册第六章的延伸链接。
 - **link_status**：章节、章审计、架构审计、目录、两份研究记录和全局进度共检查 321 个本地 Markdown 链接目标，缺失 0。包含整个 `EXERCISES.md` 的宽范围扫描另发现 12 个指向其他旧研究材料的缺失目标；本轮修改的 129A 没有新增链接，未触碰这些无关条目。`git diff --check` 通过。外部来源均保留具体论文、官方文档或固定版本入口；未做外链全量可达性检查。
 - **open_risks**：toy 数据的六条样本不能估算生产召回、尾延迟或风险率；未进行目标用户试读、GitHub MathJax 渲染或外链全量可达性检查。OpenAI Retrieval 页面、Ragas 文档和 GraphRAG 仓库均会变更，应按部署时版本复核。GraphRAG 的全局问答适配仍需目标语料实验；NLI/LLM judge 不能替代事实核验。
 - **下一入口**：第十章《Agent 落地坑》。从本章交出的请求身份、可见证据、引用支持、权限/版本、拒答、成本和延迟记录开始，检查 Agent 的计划、工具动作、外部状态、授权和恢复；避免把 RAG 的“证据可用”当成 Agent 动作“已授权、已完成”。

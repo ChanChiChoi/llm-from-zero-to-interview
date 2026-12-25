@@ -8,7 +8,7 @@
 
 - 按上下文恢复要求，已从头到尾重读《写作规范/总纲.md》，并完整加载 00、01、02a、03、05 和《联网数据来源》。按 02a 修正模式完整阅读《设计视频生成服务》正文 937 行，并读取 2026-11-05 历史章节审计。旧正文精修结果仅作为现状，不视为有效 02a 大纲。
 - 复读第十一册当前总纲和全册架构审计，以及本轮第四、第七章结构审计；正式目录与分章大纲文件仍缺失。本轮在研究结果基础上比较了异步视频资产任务、实时语音和推理平台的初步边界，但不提前确定最终跨章职责。
-- 本轮主题研究见 [`research/book11-chapter09-video-generation-system-structure-evidence-2026-12-01.md`](../../research/book11-chapter09-video-generation-system-structure-evidence-2026-12-01.md)。资料包括 Google Cloud 异步 Veo operation 文档、AWS/Synthesia 与 NVIDIA 视频推理工程报告、2026 生成/评估论文及 C2PA 2.5 规范；产品和硬件结果、论文 benchmark 仅支持其来源条件。
+- 本轮主题研究见 [`research/book-11-system-design-interview/book11-chapter09-video-generation-system-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter09-video-generation-system-structure-evidence-2026-12-01.md)。资料包括 Google Cloud 异步 Veo operation 文档、AWS/Synthesia 与 NVIDIA 视频推理工程报告、2026 生成/评估论文及 C2PA 2.5 规范；产品和硬件结果、论文 benchmark 仅支持其来源条件。
 
 ## 现稿覆盖与结构观察
 

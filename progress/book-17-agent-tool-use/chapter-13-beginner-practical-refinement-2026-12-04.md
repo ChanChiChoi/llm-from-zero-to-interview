@@ -14,7 +14,7 @@
 - 统一 observation、事件账本和环境复现记录中的案例编号，清理旧合同、政策和快照日期，避免跨章节案例冲突。
 - 把 Gymnasium 的 `reset`、`step`、`terminated`、`truncated` 讲成可评测的环境行为；补充模拟任务 reset 隔离要求和 U-13 超时恢复 checkpoint 例子。
 - 核对 OSWorld 2.0 论文结果与仓库当前推荐的 OSWorld-V2 `osworld-v2.1` 分属不同版本口径；补入 OpenAI trace/eval 与 LangGraph unknown/idempotency 的官方说明及证据边界。
-- 追加联网资料证据到 `research/book17-ch13-agent-environment-loop-evidence-2026-12-04.md`。
+- 追加联网资料证据到 `research/book-17-agent-tool-use/book17-ch13-agent-environment-loop-evidence-2026-12-04.md`。
 - Demo 仅更新静态审阅日期；没有运行代码，也没有改动 demo 实现。
 
 ## 静态核对

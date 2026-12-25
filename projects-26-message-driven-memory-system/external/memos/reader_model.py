@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from transformers import AutoTokenizer
 from chonkie.tokenizer import AutoTokenizer as ChonkieTokenizer
 
-from native_replay import memos
+import memos
 from memos.configs.mem_reader import MultiModalStructMemReaderConfig
 from memos.mem_reader.multi_modal_struct import MultiModalStructMemReader
 from memos.mem_reader.simple_struct import EmbedderFactory, LLMFactory

@@ -40,7 +40,7 @@
 
 ## Evidence、示例与呈现状态
 
-- **evidence：** 2026-11-18 打开 OWASP Path Traversal Prevention、Linux 6.15 pathname lookup、Git apply、Git diff 和 gitignore 官方页面。路径建议、Linux 内部 lookup 标志和 Git 命令语义及适用边界追加到[Agent 工具调用与安全研究记录](../../research/agent-tool-calling-security-2026.md)。没有把来源文档描述成某个本地 Agent 的实现事实。
+- **evidence：** 2026-11-18 打开 OWASP Path Traversal Prevention、Linux 6.15 pathname lookup、Git apply、Git diff 和 gitignore 官方页面。路径建议、Linux 内部 lookup 标志和 Git 命令语义及适用边界追加到[Agent 工具调用与安全研究记录](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)。没有把来源文档描述成某个本地 Agent 的实现事实。
 - **example_status：** 显示名案例明确为独立教学构造，不与第一至四章的认证任务轨迹共用。rev 编号、文件内容、$4/5$ 测试回执和用户后续编辑均为假设值；rev-17 的两个搜索命中、rev-18 的 None 分支、rev-19 的窄 patch 和 rev-20 的回滚冲突形成完整状态链。$4/5$ 不表示本地执行结果，失败保留为未解决，不报告任务验证通过。
 - **code_status：** 5.1 和 5.12 的 Python 代码是展示文件状态的片段，正文已标明未运行；搜索输出、YAML、patch 与事件账本是说明性示例。本轮未运行代码、测试、模型、API 或 benchmark。
 - **formula_status：** 删除原聚合质量分数和 G_fileedit gate。2026-11-19 连续复读时重新界定 stale-write 拦截率的事件单位和版本比较时点：账本中的过期 patch 与过期 rollback 都属于 stale-write attempt，均被拦截，因此全类口径为 $2/2$；按 patch、rollback 切片时各为 $1/1$。合成回执中的测试失败率是 $4/5$。以上均为假设账本数据，不设通用阈值。

@@ -26,7 +26,7 @@
 | Agent、harness、环境和轨迹联合评估 | 第一章提示完整系统结果不等于裸模型能力；轨迹与综合决策交第 11、12、15 章，Agent 方法和 runtime/harness 实现分别由第 17、20 册承接。 |
 | 托管评估平台生命周期 | 作为会变化的工具案例注明官方页面时间表；不让单一产品状态决定评估方法或书册骨架。 |
 
-来源的实际范围、证据级别及未验证边界记录在 `research/evaluation-design-uncertainty-and-contamination-2026.md`、`research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md` 和相关 Agent trace 研究笔记；章节职责和修改结论只记录于本进度目录。
+来源的实际范围、证据级别及未验证边界记录在 `research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md`、`research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md` 和相关 Agent trace 研究笔记；章节职责和修改结论只记录于本进度目录。
 
 ## 公式、代码、链接与静态门禁
 

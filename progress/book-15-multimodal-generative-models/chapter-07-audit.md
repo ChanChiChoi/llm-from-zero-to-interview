@@ -31,7 +31,7 @@
 
 **扫描结论：** 候选主题均可落入现有“系统组件—条件/控制—模型路线—评估/安全”教学链，不改变本册职责或章间关系。T2I-CompBench++ 作为后续不同版本，不与原会议版混称；DALL·E 3 系统卡不是生成架构说明。
 
-来源事实、固定版本、阅读位置和证据边界单独保存在[文生图系统研究记录](../../research/text-to-image-systems-control-and-evaluation-2026-11.md)；C2PA 的已有规范核验记录见[来源凭证研究记录](../../research/c2pa-provenance-validation-2026.md)。本审计只保存书籍取舍和工作状态。
+来源事实、固定版本、阅读位置和证据边界单独保存在[文生图系统研究记录](../../research/book-15-multimodal-generative-models/text-to-image-systems-control-and-evaluation-2026-11.md)；C2PA 的已有规范核验记录见[来源凭证研究记录](../../research/跨册专题/综合研究/c2pa-provenance-validation-2026.md)。本审计只保存书籍取舍和工作状态。
 
 ## 教学链、篇幅与数值例子
 

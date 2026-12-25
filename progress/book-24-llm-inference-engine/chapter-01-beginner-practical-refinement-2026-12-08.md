@@ -16,7 +16,7 @@
 - 用职责表映射 API/input、scheduler、worker、KV、sampler、遥测，并区分 engine 与 gateway、跨副本路由和租户治理。
 - 用长 prompt 与短请求竞争解释 continuous batching 和 chunked prefill 的动机；区分 prefill/decode 作为计算阶段与某个版本 scheduler 的实际实现。引用 TNG 工程观察时标明它是特定工作负载，不外推其性能数字。
 - 以客户端时间点演示 TTFT 与 ITL，并说明 TPOT 是请求级平均；解释客户端 TTFT 还包含排队、前端和网络部分，以及重复提示词可能被 prefix cache 命中。
-- 重新核对 vLLM 当前架构、V1 调度、Benchmark CLI/metrics，SGLang 当前文档与论文版本，PagedAttention 论文及 TNG 并发请求工程文章。来源和边界已补入 `research/book24-serving-engine-overview-evidence-2026-12-01.md`。
+- 重新核对 vLLM 当前架构、V1 调度、Benchmark CLI/metrics，SGLang 当前文档与论文版本，PagedAttention 论文及 TNG 并发请求工程文章。来源和边界已补入 `research/book-24-llm-inference-engine/book24-serving-engine-overview-evidence-2026-12-01.md`。
 
 ## 验收状态
 

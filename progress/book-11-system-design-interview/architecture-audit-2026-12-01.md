@@ -10,7 +10,7 @@
 - 按当前仓库要求，先完整重读 `写作规范/总纲.md`，并加载 00、01、02a、03、05 和《联网数据来源》。本轮停在 01 定位阶段，未将 02/04 的正文与呈现规范用于正文修改。
 - 对照 `BOOK_SERIES.md`、`ROADMAP.md`、第十册交接、第十一册旧册级审计，以及当前第十一册 `简介.md` 和 `目录.md`。
 - 第十一册旧审计记录 2026-11-04 至 11-05 的册级审视、14 章静态精修和连续复读，但写作规范目录中没有本册的有效 `总纲.md`、`目录.md` 或分章大纲文件。旧审计的完成状态是历史工作记录，不足以替代当前规范要求的设计交付。
-- 2026-12-01 对系统设计面试组织方式、AI 架构质量属性、Agent 系统状态/权限/trace/恢复，以及异构推理系统边界做了册级研究；来源发现和证据边界单独记于 [`research/llm-system-design-architecture-evidence-2026-12-01.md`](../../research/llm-system-design-architecture-evidence-2026-12-01.md)。
+- 2026-12-01 对系统设计面试组织方式、AI 架构质量属性、Agent 系统状态/权限/trace/恢复，以及异构推理系统边界做了册级研究；来源发现和证据边界单独记于 [`research/book-11-system-design-interview/llm-system-design-architecture-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/llm-system-design-architecture-evidence-2026-12-01.md)。
 
 ## 定位复核与决定
 

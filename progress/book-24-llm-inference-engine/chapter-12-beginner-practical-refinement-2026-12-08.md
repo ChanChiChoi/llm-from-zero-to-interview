@@ -20,7 +20,7 @@
 - 浏览 USENIX Orca 论文页，核对 iteration-level scheduling 的定义；未引用论文特定实验数字作为通用收益。
 - 浏览 vLLM stable 架构、scheduler API 和调优文档，核对当前 token-budget 调度、KV cache 协同、配置类别与 chunked prefill 的版本化实例。
 - 阅读公开 LLM/VLM serving 课程讲义，用于核对请求生命周期讲解路线；不把讲义性能模型当作普遍引擎事实。
-- 新发现、支持范围和未验证边界已写入 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“请求队列、迭代级调度与准入取舍”一节。
+- 新发现、支持范围和未验证边界已写入 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“请求队列、迭代级调度与准入取舍”一节。
 
 ## 校验与遗留项
 

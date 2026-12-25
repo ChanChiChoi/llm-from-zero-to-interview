@@ -4,7 +4,7 @@
 
 设想你拿到一个 DSpark checkpoint，准备接到现有推理服务。第一步不是把模型名贴进启动命令，而是回答三个问题：哪个模型负责最终决定输出？DSpark artifact 和它如何配对？当前 engine 是否支持这组模型、硬件和采样模式？
 
-本章按接入顺序讲 artifact 身份、target 核验、状态管理、启动检查、性能评估和回退。DSpark 论文、训练仓库和模型卡分别回答方法、训练/评估入口和特定 artifact 使用方式，不能互相替代。[来源与适用边界见研究记录](../../research/book24-dspark-serving-evidence-2026-12-09.md)。
+本章按接入顺序讲 artifact 身份、target 核验、状态管理、启动检查、性能评估和回退。DSpark 论文、训练仓库和模型卡分别回答方法、训练/评估入口和特定 artifact 使用方式，不能互相替代。[来源与适用边界见研究记录](../../research/book-24-llm-inference-engine/book24-dspark-serving-evidence-2026-12-09.md)。
 
 ## 64.1 区分 base model、DSpark 与 engine
 

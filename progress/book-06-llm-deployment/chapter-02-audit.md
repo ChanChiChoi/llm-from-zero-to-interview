@@ -11,12 +11,12 @@
 ## 章级扫描与内容去向
 
 - **扫描日期与范围**：2026-11-02；聚焦首 token 的阶段归属、TTFT/TPOT/ITL 的采样边界、roofline 的解释范围、压测到达模型和容量决策。核对 2023—2026 serving 论文、固定版本 runtime benchmark 文档及官方 profiler 文档；不是对推理服务研究的穷尽检索。
-- **Prefill 与首 token**：Sarathi-Serve 和 Splitwise 描述 prompt computation/prefill 产生首个输出 token，后续 token 才进入 decode。正文删除“首 token 通常还要一次完整 decode 前向”的错误描述，改为常见 decoder-only 路径从最后 prompt 位置 logits 采样首 token，并注明 runtime span/采样计时边界可能不同。证据范围见 [推理阶段与指标研究记录](../../research/inference-serving-metrics-and-disaggregation-2026.md)。
+- **Prefill 与首 token**：Sarathi-Serve 和 Splitwise 描述 prompt computation/prefill 产生首个输出 token，后续 token 才进入 decode。正文删除“首 token 通常还要一次完整 decode 前向”的错误描述，改为常见 decoder-only 路径从最后 prompt 位置 logits 采样首 token，并注明 runtime span/采样计时边界可能不同。证据范围见 [推理阶段与指标研究记录](../../research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md)。
 - **TPOT 与 ITL**：vLLM v0.32.0 固定版 CLI 分别说明客户端 TTFT、成功请求内的相邻输出事件 ITL、按请求计算的 (E2E - TTFT)/(output_tokens - 1) TPOT，以及各自的聚合方式。正文区分事件间隔、请求等权平均和响应完成尾部，并说明多 token 单事件、单 token 请求和尾部时间的处理必须跟随具体工具定义。
 - **来源分歧**：TensorRT-LLM 动态 benchmark guide 对 TPOT request-average 的文字说明，与其 ITL 聚合公式中的输出 token 分母和“相邻间隔”样本数存在表述歧义。未把该公式作为通用定义，也未在章节中引用为已确定口径；分歧和待核验边界留在上述 research 记录。
 - **Roofline 与 profiler**：保留 kernel/明确阶段级 roofline 估算，不据其断言整个服务瓶颈；补充 Nsight Compute 的采集开销会随指标、section、kernel 数和架构变化，profile 诊断与 headline benchmark 分开。
 - **workload 和容量**：在压测步骤中要求保留输入/输出长度联合分布、到达时间和 burst 结构；P95 只是摘要。并发曲线写成一种可能测量结果，容量案例将 70% 利用率目标与一台故障冗余明确列为策略输入，不写成通用常数。以上扩写均纳入本章已有推理测量—压测—容量主线，不新增章节。
-- **研究记录**：首 token 阶段边界、vLLM v0.32.0 指标、TensorRT-LLM 文档歧义及 Nsight roofline/overhead 的来源、版本、阅读位置和证据边界已写入 [research 记录](../../research/inference-serving-metrics-and-disaggregation-2026.md)。
+- **研究记录**：首 token 阶段边界、vLLM v0.32.0 指标、TensorRT-LLM 文档歧义及 Nsight roofline/overhead 的来源、版本、阅读位置和证据边界已写入 [research 记录](../../research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md)。
 
 ## 教学链与篇幅
 

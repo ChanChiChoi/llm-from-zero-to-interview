@@ -14,7 +14,7 @@
 
 ## 研究与证据
 
-- 本轮来源、版本、支持范围和未验证项：[研究记录](../../research/book24-scheduler-kv-prefix-preemption-evidence-2026-12-09.md)。
+- 本轮来源、版本、支持范围和未验证项：[研究记录](../../research/book-24-llm-inference-engine/book24-scheduler-kv-prefix-preemption-evidence-2026-12-09.md)。
 - 复核了当前 vLLM V1 架构和调优文档，使用 Orca 论文说明 iteration-level scheduling 的动机，并参考 vLLM 工程文章和 v0.32.0 课程轨迹讲解调度与 block 行为。
 - 没有运行 serving engine、GPU forward 或压力实验；延迟、吞吐、抢占成本及缓存收益未在本地验证。
 

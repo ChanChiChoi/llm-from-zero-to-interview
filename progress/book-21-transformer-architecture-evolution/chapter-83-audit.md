@@ -10,7 +10,7 @@
 
 ## 研究与设计
 
-本轮研究以 Qwen Team 的 arXiv v1 报告、Qwen 官方仓库，以及 Hugging Face 模型卡/config 固定 revision `812d96e10a0dd82b69d749e68693698cf6c36daa` 为主；Muon 作者文章、Stanford CS336 Spring 2026 attention-alternatives/MoE 材料与相关 N-gram 论文用于理解讲法和方法背景。来源支持范围与未验证边界见[Qwen3.8-Flash-Next 架构证据记录](../../research/qwen38-flash-next-architecture-evidence-2026-11-25.md)。
+本轮研究以 Qwen Team 的 arXiv v1 报告、Qwen 官方仓库，以及 Hugging Face 模型卡/config 固定 revision `812d96e10a0dd82b69d749e68693698cf6c36daa` 为主；Muon 作者文章、Stanford CS336 Spring 2026 attention-alternatives/MoE 材料与相关 N-gram 论文用于理解讲法和方法背景。来源支持范围与未验证边界见[Qwen3.8-Flash-Next 架构证据记录](../../research/book-21-transformer-architecture-evolution/qwen38-flash-next-architecture-evidence-2026-11-25.md)。
 
 已新增[第 83 章完整结构大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/83-Qwen3.8-Flash-Next-QSA-Gated-Residual与N-gram.md)，并同步读者目录与设计目录的标题层级。正文已围绕该大纲重写，覆盖模型身份、GDN/QSA、QSA 训练与评估、GR、N-gram、Muon、资源账本、窄范围的 MTP index reuse、面试验证问题和来源边界；Qwen3.5 只作 GDN+Gated Attention 背景。
 

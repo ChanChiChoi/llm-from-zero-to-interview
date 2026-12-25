@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 从 QPS 推出输入、输出 token 速率后，容量估算是否保留负载组合、SLO 和 N−1 条件；prefill 与 decode 的资源差异如何引出 continuous batching、chunked prefill 和解耦；KV Cache 公式是否区分完整逻辑状态、并行 rank 本地容量与服务池副本；论文系统收益是否限定实验边界；本章怎样与第六册部署、第十三章路由/缓存、第二十三册平台工程及第二十四册 runtime 实现分工。
-- **资料范围与日期：** 2026-11-05，定向阅读 Orca、PagedAttention、FlashAttention、Sarathi-Serve、DistServe、Mooncake、Speculative Decoding 原论文和 2026 年投机解码、prefill 调度预印本；核阅 vLLM APC/量化、Kubernetes Device Plugins/HPA 官方文档。具体新知识、版本、来源支持范围与限制见[推理服务证据记录](../../research/llm-inference-serving-evidence-2026-11-05.md)。研究用于核对机制和适用边界，不是对所有推理框架或生产集群的穷尽调查。
+- **资料范围与日期：** 2026-11-05，定向阅读 Orca、PagedAttention、FlashAttention、Sarathi-Serve、DistServe、Mooncake、Speculative Decoding 原论文和 2026 年投机解码、prefill 调度预印本；核阅 vLLM APC/量化、Kubernetes Device Plugins/HPA 官方文档。具体新知识、版本、来源支持范围与限制见[推理服务证据记录](../../research/跨册专题/系统与部署/llm-inference-serving-evidence-2026-11-05.md)。研究用于核对机制和适用边界，不是对所有推理框架或生产集群的穷尽调查。
 - **扫描候选去向：** 不新增章节。调度算法和 P/D 解耦留在既有 §4.9、§4.11；请求级质量/成本路由及缓存键、失效和策略闭环交第十三章；推理优化基础与部署实施交第六册；runtime 和 allocator 实现交第二十四册；集群平台交第二十三册。
 
 | 候选主题 | 处理位置 | 去向理由与证据边界 |

@@ -23,7 +23,7 @@
 - [SGLang OpenAI-Compatible APIs](https://docs.sglang.io/docs/basic_usage/openai_api.md)：面向普通客户端的服务接口。
 - [Radix Cache 与淘汰策略](https://docs.sglang.io/docs/advanced_features/radix_eviction_policy.md)：缓存空间不足时如何回收前缀。
 
-官方文档会持续更新。这里引用的当前接口按 2026-12-09 可见文档核对；具体部署要查使用版本对应的文档。本章不把研究论文中的加速结果写成通用性能承诺。[本章研究证据记录](../../research/book24-sglang-problem-framing-evidence-2026-12-09.md)
+官方文档会持续更新。这里引用的当前接口按 2026-12-09 可见文档核对；具体部署要查使用版本对应的文档。本章不把研究论文中的加速结果写成通用性能承诺。[本章研究证据记录](../../research/book-24-llm-inference-engine/book24-sglang-problem-framing-evidence-2026-12-09.md)
 
 ## 26.1 本章目标
 

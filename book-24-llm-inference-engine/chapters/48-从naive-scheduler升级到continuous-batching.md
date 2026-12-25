@@ -449,7 +449,7 @@ Prefill-first、Decode-first 和有界 Prefill 各有取舍。使用哪个策略
 
 ## 48.28 研究证据记录
 
-本章的来源版本、支持范围和未验证边界见[continuous batching 研究记录](../../research/book24-continuous-batching-evidence-2026-12-09.md)。其中引用 Orca 用于说明 iteration-level scheduling 的系统动机，vLLM 文档用于展示一个随版本变化的实际策略示例；本章未运行本地 benchmark。
+本章的来源版本、支持范围和未验证边界见[continuous batching 研究记录](../../research/book-24-llm-inference-engine/book24-continuous-batching-evidence-2026-12-09.md)。其中引用 Orca 用于说明 iteration-level scheduling 的系统动机，vLLM 文档用于展示一个随版本变化的实际策略示例；本章未运行本地 benchmark。
 
 ## 本章面试题
 

@@ -19,7 +19,7 @@
 
 ## 研究依据与证据边界
 
-事实核验使用 Haviv 等人的 EMNLP 2022 论文、Wang 等人的 ACL 2024 论文、Dawes 等人的 2026 arXiv v1 预印本以及 Kimi K3 v2 技术报告。具体来源版本、阅读位置、教学材料和限制见[NoPE 研究记录](../../research/nope-order-information-evidence-2026-11-24.md)。
+事实核验使用 Haviv 等人的 EMNLP 2022 论文、Wang 等人的 ACL 2024 论文、Dawes 等人的 2026 arXiv v1 预印本以及 Kimi K3 v2 技术报告。具体来源版本、阅读位置、教学材料和限制见[NoPE 研究记录](../../research/book-21-transformer-architecture-evolution/nope-order-information-evidence-2026-11-24.md)。
 
 正文把 causal mask 的前缀结构和隐式位置 probing 分开叙述；把混合模型的 residual-stream recency 机制标成 2026 预印本中特定架构的解释；将 Kimi K3 的位置职责绑定技术报告 v2。报告中的 1M 窗口同时涉及长上下文数据和渐进训练，不据此单独归因 NoPE。
 
@@ -35,6 +35,5 @@
 
 正文：`book-21-transformer-architecture-evolution/chapters/64-nope与隐式顺序.md`
 结构大纲：`写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/64-NoPE显式位置路径与隐式顺序.md`
-研究记录：`research/nope-order-information-evidence-2026-11-24.md`
-进度入口：`progress/全套书精修-2026-10.md`
-
+研究记录：`research/book-21-transformer-architecture-evolution/nope-order-information-evidence-2026-11-24.md`
+进度入口：`progress/全系审阅/全套书精修-2026-10.md`

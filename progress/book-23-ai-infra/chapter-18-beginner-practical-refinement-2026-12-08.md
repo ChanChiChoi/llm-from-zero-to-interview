@@ -10,7 +10,7 @@
 
 - 按恢复速读入口加载任务规范，并完整对照写作规范模块 02 的教学锚点、模块 02a 的第 18 章契约、模块 03 的正文研究要求和模块 05 的交付验收要求。
 - 保持章节契约的 18.0–18.14 标题锚点及“角色与拓扑 → 工具边界 → 平台集成 → 故障恢复”范围。
-- 重新查证 PyTorch `torchrun`、DeepSpeed、Megatron Core、Ray Train 和 NCCL 官方资料；证据和版本边界追加至 `research/book23-distributed-training-launchers-2026-12-02.md`。
+- 重新查证 PyTorch `torchrun`、DeepSpeed、Megatron Core、Ray Train 和 NCCL 官方资料；证据和版本边界追加至 `research/book-23-ai-infra/book23-distributed-training-launchers-2026-12-02.md`。
 
 ## 正文调整
 

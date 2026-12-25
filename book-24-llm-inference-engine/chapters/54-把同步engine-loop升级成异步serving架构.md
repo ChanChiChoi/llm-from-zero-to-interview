@@ -333,7 +333,7 @@ Asyncio Queue 适合在协程之间传递消息，但官方文档明确它不是
 
 ## 54.22 研究证据记录
 
-- 本章来源版本、适用范围与未验证事项见[研究记录](../../research/book24-async-serving-architecture-evidence-2026-12-09.md)。
+- 本章来源版本、适用范围与未验证事项见[研究记录](../../research/book-24-llm-inference-engine/book24-async-serving-architecture-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

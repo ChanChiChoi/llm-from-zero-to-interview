@@ -13,7 +13,7 @@
 ## 研究与资料索引
 
 - 于 2026-11-30 复核 [Terminal-Bench 官方更新页](https://www.tbench.ai/news)及 [4.1 发布说明](https://www.tbench.ai/news/terminal-bench-4-1)。截至复核日，官方更新页将 2026-11-09 发布的 4.1 列为最新版本。发布说明称使用已保存的 4.0 产物重评，162 条 trial 分数变化、28 条归类为测量差异并保留原值，35 个 Agent 的聚合结果仍在之前 4.0 的 95% 置信区间内。官方说明中的变化比例与所列总试次数有算术不一致，本轮只记录计数，不引用该比例。
-- 正文资料入口新增 4.1 判定器更新链接；将本轮来源事实与边界写入 `research/book07-specialized-frontier-eval-evidence-2026-11-26.md`，并在 `PAPERS.md` 的 Frontier 工作流 Agent 评测处增加检索入口。
+- 正文资料入口新增 4.1 判定器更新链接；将本轮来源事实与边界写入 `research/book-07-evaluation-experiments/book07-specialized-frontier-eval-evidence-2026-11-26.md`，并在 `PAPERS.md` 的 Frontier 工作流 Agent 评测处增加检索入口。
 
 ## 静态验收与边界
 

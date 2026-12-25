@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 新增证据记录：[Scaling 与训练论文的预算、质量和系统证据](../../research/scaling-training-budget-quality-systems-evidence-2026-12-01.md)。
+- 新增证据记录：[Scaling 与训练论文的预算、质量和系统证据](../../research/book-10-paper-reproduction-research/scaling-training-budget-quality-systems-evidence-2026-12-01.md)。
 - 核对 Kaplan 与 Chinchilla 原始研究的实验对象和预算结论，限定固定 compute 结果的外推边界。
 - 核对 Beyond Chinchilla 对推理请求规模的成本模型和 test-time compute 随任务难度变化的研究。
 - 核对 2025—2026 数据配比、数据质量和合成数据研究，并保留语料、质量代理、训练预算等适用边界。
@@ -34,4 +34,3 @@
 ## 后续
 
 按书内顺序继续精修第十册第九章《Alignment 与 Preference Optimization 论文线》，重新阅读正文、契约和相关规范，并按当前写作规范研究其主张和证据边界。
-

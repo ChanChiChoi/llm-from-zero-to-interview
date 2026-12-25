@@ -6,7 +6,7 @@
 
 按用户“先联网，然后看总纲、目录、章节中心思想、正文，最后加面试题；如大章节划分的小章节不合理可以改”的要求，并遵守写作规范模块 02 的正文要求（对象/动作/真实因果、锚点、工程与失败、公式服务机制、不把正文写成问答堆叠），本轮执行：
 
-1. **联网核查**：检索 PyTorch 2.10/2.12 发布说明、TRL v1.20/chat templates、PEFT LoRA 文档、vLLM 调度/APC/抢占、Anthropic Contextual Retrieval、Late Chunking、MCP 2026-07-28 基础协议与授权、OpenAI function calling strict/schema、Qwen3-VL、Whisper large-v3-turbo/faster-whisper、2026 LLM-judge 跨领域研究等；来源与边界写入 research/book-03-practical-handbook-2026-12-24.md。
+1. **联网核查**：检索 PyTorch 2.10/2.12 发布说明、TRL v1.20/chat templates、PEFT LoRA 文档、vLLM 调度/APC/抢占、Anthropic Contextual Retrieval、Late Chunking、MCP 2026-07-28 基础协议与授权、OpenAI function calling strict/schema、Qwen3-VL、Whisper large-v3-turbo/faster-whisper、2026 LLM-judge 跨领域研究等；来源与边界写入 research/book-03-practical-handbook/book-03-practical-handbook-2026-12-24.md。
 2. **总纲**：原设计目录缺总纲；新建 总纲.md，明确书册定位、目标读者、11 项读者结果、18 章/32 文件内容版图、每部分写作/实操/面试要求、知识主线、跨册分工、叙述风格与资料基础；设计目录加总纲入口并删除“未处理 01”的旧描述。
 3. **目录与章节小节**：确认 18 主题章与 32 个连续文件（上/中/下或一/二/三/四）的主线合理，未拆并主题；统一长文件 H1 标记；删除第 4 章突兀的“4.2（续）/4.6（续）”二级标题、让子节回到 4.2/4.6；把第 10 章“实验运行后”独立为 10.3，原 10.2.7—10.2.12 顺移为 10.3.1—10.3.6；全书 32 个文件的 H3 统一为“章.节.小节”连续编号（530 个编号 H3，校验连续），保留 39 个 H4 实操步骤；设计大纲 18 份与正文标题同步，新增 8.1.7 MCP 条目与 10.3 条目。
 4. **中心思想与正文**：

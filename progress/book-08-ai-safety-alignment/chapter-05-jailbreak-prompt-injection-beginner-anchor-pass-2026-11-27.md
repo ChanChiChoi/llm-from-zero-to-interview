@@ -14,7 +14,7 @@
 
 ## 研究依据
 
-本轮重新核对 ATOM、StepJack、INFUSE 和 MemSecBench 的原始 arXiv HTML 版本；研究事实、版本和外推边界追加在 `research/safety-and-prompt-injection-evaluation-2026-11-03.md` 的 2026-11-27 复核节。相关比例仍限于论文各自的模型、harness、样本和判定口径，不作为生产风险率。
+本轮重新核对 ATOM、StepJack、INFUSE 和 MemSecBench 的原始 arXiv HTML 版本；研究事实、版本和外推边界追加在 `research/跨册专题/评测与安全/safety-and-prompt-injection-evaluation-2026-11-03.md` 的 2026-11-27 复核节。相关比例仍限于论文各自的模型、harness、样本和判定口径，不作为生产风险率。
 
 ## 校验与遗留项
 

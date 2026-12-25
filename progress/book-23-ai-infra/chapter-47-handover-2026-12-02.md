@@ -8,7 +8,7 @@
 
 - 正文：`book-23-ai-infra/chapters/47-slo-sla-错误预算和生产值班体系.md`
 - 契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/47-slo-sla-错误预算和生产值班体系.md`
-- 研究记录：`research/book23-slo-error-budget-oncall-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-slo-error-budget-oncall-2026-12-02.md`
 
 ## 修订要点
 

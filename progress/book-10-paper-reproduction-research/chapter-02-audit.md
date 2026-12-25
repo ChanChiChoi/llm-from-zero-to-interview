@@ -12,7 +12,7 @@
 
 - **日期与范围：** 2026-11-03；核验论文阅读方法、机器学习报告清单，以及本章已有 LoRA、DPO、FlashAttention 技术案例。来源覆盖 Keshav 2007 原文、LoRA v2、DPO v3、FlashAttention 原论文、REFORMS v2 和 NeurIPS 2026 官方指南；非穷尽搜索。
 - **扫描问题：** 三遍法是否准确归属且易操作；是否需要将正式报告清单纳入阅读工具；方法公式是否变量明确、可复算；实验与成本指标是否避免混合量纲；章节中的 claim ledger、一页卡片、案例和 demo 是否重复。
-- **资料类型与阅读：** 作者论文/原始技术论文、arXiv 固定版本、NeurIPS 官方 Paper Checklist 与 2026 Main Track Handbook。检查了 Keshav 对三遍及第三遍虚拟重建的描述；REFORMS 的范围、32 个问题与配套指南；LoRA 低秩矩阵定义；DPO 序列级偏好目标；FlashAttention 的 exact attention、IO 分析和存储结论。事实与来源范围补入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md)，不在其中记录章节修改历史。
+- **资料类型与阅读：** 作者论文/原始技术论文、arXiv 固定版本、NeurIPS 官方 Paper Checklist 与 2026 Main Track Handbook。检查了 Keshav 对三遍及第三遍虚拟重建的描述；REFORMS 的范围、32 个问题与配套指南；LoRA 低秩矩阵定义；DPO 序列级偏好目标；FlashAttention 的 exact attention、IO 分析和存储结论。事实与来源范围补入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md)，不在其中记录章节修改历史。
 
 | 候选资料或问题 | 来源证据与边界 | 处置 |
 | --- | --- | --- |

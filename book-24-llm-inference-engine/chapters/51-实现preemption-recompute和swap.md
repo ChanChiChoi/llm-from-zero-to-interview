@@ -448,7 +448,7 @@ Recompute 保留 prompt 和已生成 output token 的逻辑历史，释放 GPU K
 
 ## 51.32 研究证据记录
 
-- 本轮资料、版本边界和未验证事项见[研究记录](../../research/book24-preemption-recompute-swap-evidence-2026-12-09.md)。
+- 本轮资料、版本边界和未验证事项见[研究记录](../../research/book-24-llm-inference-engine/book24-preemption-recompute-swap-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

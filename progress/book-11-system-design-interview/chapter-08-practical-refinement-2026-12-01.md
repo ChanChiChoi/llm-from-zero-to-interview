@@ -21,7 +21,7 @@
 ## 交付文件
 
 - 正文：book-11-system-design-interview/chapters/08-设计实时语音助手.md
-- 本章研究证据：research/book11-chapter08-realtime-voice-system-structure-evidence-2026-12-01.md
+- 本章研究证据：research/book-11-system-design-interview/book11-chapter08-realtime-voice-system-structure-evidence-2026-12-01.md
 
 ## 验收与边界
 

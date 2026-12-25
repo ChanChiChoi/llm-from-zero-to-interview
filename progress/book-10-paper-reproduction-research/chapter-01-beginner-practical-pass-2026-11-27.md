@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-本轮核对了 Keshav 三遍阅读建议、AI 论文复现研究、机器学习复现术语分类综述，以及 NeurIPS 当前 checklist 和代码/数据指南。各项来源及其适用边界见[研究记录](../../research/research-methods-practical-teaching-anchors-2026-11-27.md)。正文继续区分作者建议、特定样本的观察和会议当前规则。
+本轮核对了 Keshav 三遍阅读建议、AI 论文复现研究、机器学习复现术语分类综述，以及 NeurIPS 当前 checklist 和代码/数据指南。各项来源及其适用边界见[研究记录](../../research/book-10-paper-reproduction-research/research-methods-practical-teaching-anchors-2026-11-27.md)。正文继续区分作者建议、特定样本的观察和会议当前规则。
 
 ## 静态验收状态
 

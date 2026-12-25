@@ -12,7 +12,7 @@
 ## chapter_scan 与 evidence
 
 - **日期、问题和范围：** 2026-11-16。检查原章延迟、准确性、可控性、结构化输出、解释、引用、拒答、风格、交互、引导、恢复、信任校准、个性化、体验指标、失败模式、映射流程、模型 benchmark 边界及长评估 demo。
-- **来源检索：** OpenAI 官方延迟指南区分 TTFT 与包含检索、工具、重试和渲染的端到端延迟，并建议对代表性流量比较 p50/p95；Structured Outputs 文档支持在供应商支持范围内约束 JSON Schema，但拒答、截断和语义正确仍需应用处理；Google SRE 资料定义 SLI/SLO 并讨论尾延迟；HEART 论文提出 Goals–Signals–Metrics 和任务成功等体验类别；OpenAI Evals 文档截至 2026-11-16 显示该平台已转只读并计划 2026-11-30 关闭。来源事实和边界记于[产品体验研究记录](../../research/product-experience-sources-2026-11.md)，HEART 与 Evals 的相关状态亦见[发现与评估研究记录](../../research/product-discovery-evaluation-sources-2026-11.md)。
+- **来源检索：** OpenAI 官方延迟指南区分 TTFT 与包含检索、工具、重试和渲染的端到端延迟，并建议对代表性流量比较 p50/p95；Structured Outputs 文档支持在供应商支持范围内约束 JSON Schema，但拒答、截断和语义正确仍需应用处理；Google SRE 资料定义 SLI/SLO 并讨论尾延迟；HEART 论文提出 Goals–Signals–Metrics 和任务成功等体验类别；OpenAI Evals 文档截至 2026-11-16 显示该平台已转只读并计划 2026-11-30 关闭。来源事实和边界记于[产品体验研究记录](../../research/book-18-product-business-commercialization/product-experience-sources-2026-11.md)，HEART 与 Evals 的相关状态亦见[发现与评估研究记录](../../research/book-18-product-business-commercialization/product-discovery-evaluation-sources-2026-11.md)。
 - **候选与处理：** 体验合同、任务结果、等待、来源、结构化格式、可控性、拒答、信任、交互、恢复、个性化和指标均保留并重组；Agent 动作授权与副作用交第七章/第十七册，运行 SLO 和发布反馈交第十章，数据与法规治理交第九章，成本与单位经济交第四章。
 - **来源边界：** OpenAI 文档是供应商 API 合同，不证明目标系统达到对应质量；HEART 是分类框架，不是必选指标清单；Google SRE 服务目标不是用户任务成功的替代项；NIST 框架不代替安全验收或法律意见。
 

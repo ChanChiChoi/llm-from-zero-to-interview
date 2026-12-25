@@ -9,7 +9,7 @@
 - 在 §8.5 增加 AISI Inspect Sandboxing Toolkit 的实施入口，说明推理与工具执行隔离、Docker Compose/Kubernetes/Proxmox 插件和工具/主机/网络三个隔离维度；明确工具包不是安全认证。
 - 更新 Anthropic Responsible Scaling Policy 从 v3.0 到当前公开 v3.4，注明生效日期和自动化研发阈值、风险报告流程的修订；同步更新资料入口。
 - 补充 AISI 在 100 个模拟网络安全情境中的后续分析，并说明其模型、任务、模拟环境和评测意识边界，避免把特定情境阶段结果解释成线上风险率。
-- 将来源事实与适用边界记入 `research/red-teaming-sandbox-and-policy-updates-2026-11-30.md`，配套导航更新在 `PAPERS.md`。
+- 将来源事实与适用边界记入 `research/book-08-ai-safety-alignment/red-teaming-sandbox-and-policy-updates-2026-11-30.md`，配套导航更新在 `PAPERS.md`。
 
 ## 静态验收与限制
 

@@ -22,7 +22,7 @@
 
 ## 研究与编辑状态
 
-已重新查阅 OpenAI Function Calling 与 GPT Actions 文档、MCP 2026-07-28 架构和服务器能力页、A2A 固定版本规范、Agent Skills 格式规范、Anthropic workflow/agent 工程文章及 Microsoft Copilot Connector 文档。证据与适用边界另记于 `research/book22-ch47-tool-protocol-capability-shapes-evidence-2026-12-08.md`。
+已重新查阅 OpenAI Function Calling 与 GPT Actions 文档、MCP 2026-07-28 架构和服务器能力页、A2A 固定版本规范、Agent Skills 格式规范、Anthropic workflow/agent 工程文章及 Microsoft Copilot Connector 文档。证据与适用边界另记于 `research/book-22-tool-protocol-ecosystem/book22-ch47-tool-protocol-capability-shapes-evidence-2026-12-08.md`。
 
 当前状态：正文重写与验收进行中。
 

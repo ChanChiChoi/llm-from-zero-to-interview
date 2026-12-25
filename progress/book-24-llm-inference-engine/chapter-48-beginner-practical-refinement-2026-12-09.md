@@ -12,7 +12,7 @@
 - Explained the difference between a fixed request batch and reconsidering batch membership at iteration boundaries.
 - Reframed decode-first, prefill-first and bounded prefill as policy choices; documented version-specific behavior and avoided prescribing a universal token budget.
 - Added state transitions, Scheduler input/output, Request progress, KV/admission constraints, a teaching scheduling flow, logs, test scenarios, metrics and failure cases.
-- Added research evidence: research/book24-continuous-batching-evidence-2026-12-09.md.
+- Added research evidence: research/book-24-llm-inference-engine/book24-continuous-batching-evidence-2026-12-09.md.
 
 ## Sources reviewed
 

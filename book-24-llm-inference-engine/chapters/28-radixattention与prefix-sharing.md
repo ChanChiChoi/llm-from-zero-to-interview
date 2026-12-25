@@ -15,7 +15,7 @@
 - [SGLang Session-aware Radix Cache](https://docs.sglang.io/docs/advanced_features/session_radix_cache.md)
 - [vLLM Automatic Prefix Caching 文档](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)
 - [NeurIPS 2024 SGLang 论文](https://proceedings.neurips.cc/paper_files/paper/2024/hash/724be4472168f31ba1c9ac630f15dec8-Abstract-Conference.html)
-- [本章研究证据和版本边界](../../research/book24-radixattention-prefix-sharing-evidence-2026-12-09.md)
+- [本章研究证据和版本边界](../../research/book-24-llm-inference-engine/book24-radixattention-prefix-sharing-evidence-2026-12-09.md)
 
 在线文档于 2026-12-09 核对。它们会持续更新，参数和具体缓存行为应对照实际部署版本确认。
 

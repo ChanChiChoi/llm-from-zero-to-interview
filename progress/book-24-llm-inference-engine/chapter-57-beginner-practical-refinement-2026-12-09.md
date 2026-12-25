@@ -12,7 +12,7 @@
 
 ## 研究与证据
 
-- 本轮来源版本、可支持结论和未验证边界：[研究记录](../../research/book24-openai-compatible-api-sse-auth-rate-limit-evidence-2026-12-09.md)。
+- 本轮来源版本、可支持结论和未验证边界：[研究记录](../../research/book-24-llm-inference-engine/book24-openai-compatible-api-sse-auth-rate-limit-evidence-2026-12-09.md)。
 - 复核 OpenAI Chat Completions API Reference、OpenAI streaming/error/rate-limit guides、WHATWG SSE 标准、RFC 9110 和 RFC 6750。
 - 未部署 API server、反向代理、分布式限流器或账务服务；未实测断连取消、流式重连、配额并发、usage 对账或幂等语义。正文给出的状态和处理方式是教学实现建议，需在具体服务契约中明确。
 

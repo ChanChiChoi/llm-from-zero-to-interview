@@ -16,7 +16,7 @@
 
 ## 证据记录
 
-- 本轮检索与来源边界见[数学判断与工程锚点研究记录](../../research/book13-math-judgement-practical-anchors-2026-12-02.md)。它覆盖 next-token loss 与 PyTorch loss 口径、优化器、注意力、LoRA/PPO/DPO、配对 bootstrap 和一项工程团队评测案例。
+- 本轮检索与来源边界见[数学判断与工程锚点研究记录](../../research/book-13-math-foundations/book13-math-judgement-practical-anchors-2026-12-02.md)。它覆盖 next-token loss 与 PyTorch loss 口径、优化器、注意力、LoRA/PPO/DPO、配对 bootstrap 和一项工程团队评测案例。
 - 本章对课程材料只借鉴机制解释入口，对论文只陈述方法定义及作者指定实验，对工程博客只复述其团队报告的工作流，不外推为普遍效果。
 
 ## 检查与待办

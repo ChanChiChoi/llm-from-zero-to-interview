@@ -27,7 +27,7 @@
 
 ## 研究证据
 
-外部规范、SDK 边界、benchmark 结论和合成锚点限制见[本章研究证据](../../research/book17-ch11-agent-security-evidence-2026-12-04.md)。
+外部规范、SDK 边界、benchmark 结论和合成锚点限制见[本章研究证据](../../research/book-17-agent-tool-use/book17-ch11-agent-security-evidence-2026-12-04.md)。
 
 ## 静态验收与边界
 

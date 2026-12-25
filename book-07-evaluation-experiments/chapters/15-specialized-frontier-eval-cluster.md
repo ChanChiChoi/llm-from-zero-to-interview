@@ -1287,8 +1287,8 @@ decision=hold_for_high_severity_review
 
 以下资料提供公开任务、环境和方法入口。它们支持任务设计或作者报告的实验，不能
 自动证明某个新模型在其他 harness、版本和生产流量下可靠。近期方法与版本核对见
-[本章研究记录](../../research/book07-specialized-frontier-eval-evidence-2026-11-26.md)；
-更早的任务簇深度比较见[专题综述](../../research/specialized-frontier-eval-cluster-depth-review-2026-10-27.md)。
+[本章研究记录](../../research/book-07-evaluation-experiments/book07-specialized-frontier-eval-evidence-2026-11-26.md)；
+更早的任务簇深度比较见[专题综述](../../research/跨册专题/评测与安全/specialized-frontier-eval-cluster-depth-review-2026-10-27.md)。
 
 ### 15.26.1 软件工程与终端
 

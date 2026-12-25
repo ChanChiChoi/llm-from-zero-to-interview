@@ -8,7 +8,7 @@
 
 - 完整审阅本章 24 个连续一级主题，保留第十册“通用研究方法—主题论文线—综合判断”的章节职责。章级问题是：偏好优化论文采用了什么反馈信号和目标，数据分布如何限制算法效果，训练分数与用户结果如何区分，评估协议能否识别长度、judge、拒答和 verifier 偏差，以及结论能否迁移到安全系统或 reasoning 任务。
 - 定向扫描重点覆盖 2024—2026 年 direct preference 方法与训练数据、静态/on-policy 数据选择、AI/人类监督、LLM-as-judge 一致性、推理与可验证奖励、奖励投机和标注噪声。核阅相关论文的机制、摘要/实验和限制段落；扫描不是对所有 alignment 或 RLVR 论文的穷尽检索。
-- 新研究事实、版本和证据范围见[偏好优化研究记录](../../research/rlhf-preference-and-policy-optimization-2026.md)、[DPO 目标与长度口径记录](../../research/dpo-preference-objective-and-length-2026.md)及[可扩展监督与人类—AI监督记录](../../research/scalable-oversight-and-human-ai-supervision-2026-11-03.md)。研究资料保存论文证据；本文件记录候选处置、正文决定和验收状态。
+- 新研究事实、版本和证据范围见[偏好优化研究记录](../../research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md)、[DPO 目标与长度口径记录](../../research/跨册专题/综合研究/dpo-preference-objective-and-length-2026.md)及[可扩展监督与人类—AI监督记录](../../research/跨册专题/综合研究/scalable-oversight-and-human-ai-supervision-2026-11-03.md)。研究资料保存论文证据；本文件记录候选处置、正文决定和验收状态。
 
 ## 候选主题与处置
 

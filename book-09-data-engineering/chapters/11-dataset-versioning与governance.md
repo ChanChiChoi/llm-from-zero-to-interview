@@ -254,7 +254,7 @@ NIST AI RMF 提供组织化管理 AI 风险的自愿框架。NIST 页面在本�
 - [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework)：自愿风险管理框架；页面状态会更新。
 - [GDPR Article 17](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/)：删除权法律原文入口，适用条件和例外需由责任人判断。
 
-这些来源说明标准、研究框架、文档建议或法律文本如何表达问题，不证明某个本地数据版本已经合规、完整或正确。工程门禁仍要靠实际对象、运行日志、抽样复核和责任人的决定支撑。更多来源核对记录见[本章研究证据](../../research/dataset-versioning-governance-operational-evidence-2026-12-01.md)。
+这些来源说明标准、研究框架、文档建议或法律文本如何表达问题，不证明某个本地数据版本已经合规、完整或正确。工程门禁仍要靠实际对象、运行日志、抽样复核和责任人的决定支撑。更多来源核对记录见[本章研究证据](../../research/book-09-data-engineering/dataset-versioning-governance-operational-evidence-2026-12-01.md)。
 
 ## 11.15 结语：治理让训练输入可以被追问
 

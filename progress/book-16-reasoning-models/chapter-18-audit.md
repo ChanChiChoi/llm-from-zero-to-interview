@@ -6,7 +6,7 @@
 ## 范围与章级扫描
 
 - **范围：** 解释控制器如何根据当前任务证据、风险、预算与容量决定继续生成、检索、验证、转交或停止；和第七章策略/质量—成本曲线、第十三章资源计量分开。provider API 只作为有日期的接口合同例子，不解释隐藏推理算法。
-- **章级扫描：** 2026-11-13 围绕选择性预测、人工转交、模型级联、条件计算、provider effort/API 更新、取消恢复、动态升级容量和路由公平性定向阅读原始论文及官方 API 文档。论文证据与来源边界详见[推理时计算与评估研究记录](../../research/test-time-compute-and-evaluation-2026.md)的“选择性预测、转交、级联与自适应计算论文”及 provider 合同章节；GPT-6 与 Opus 5.5 合同分别见[OpenAI API 合同记录](../../research/openai-gpt-6-astra-api-contract-2026.md)和[Claude Opus 5.5 来源记录](../../research/model-update-2026-09/claude-opus-5.5-source-notes.md)。
+- **章级扫描：** 2026-11-13 围绕选择性预测、人工转交、模型级联、条件计算、provider effort/API 更新、取消恢复、动态升级容量和路由公平性定向阅读原始论文及官方 API 文档。论文证据与来源边界详见[推理时计算与评估研究记录](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)的“选择性预测、转交、级联与自适应计算论文”及 provider 合同章节；GPT-6 与 Opus 5.5 合同分别见[OpenAI API 合同记录](../../research/跨册专题/综合研究/openai-gpt-6-astra-api-contract-2026.md)和[Claude Opus 5.5 来源记录](../../research/model-update-2026-09/claude-opus-5.5-source-notes.md)。
 - **候选主题去向：**
   - 难度、风险、可验证性分开建模；资源向量、边际效用、升级触发、停止、租约、容量、公平性、评估与审计器：作为动态控制主线纳入 §18.1—18.18。工具授权、人工审批、预算和任务状态各自独立，不用增加推理量替代证据或权限。
   - SelectiveNet 与 Predict Responsibly：作为选择性预测和向下游决策者转交的研究依据纳入 §18.6；分别限定在论文的 risk-coverage 学习设定及模拟决策场景，不推成现代 LLM API 的已校准置信度。

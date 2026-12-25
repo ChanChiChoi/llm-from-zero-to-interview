@@ -18,7 +18,7 @@
 
 ## 研究与验证
 
-新证据记录：`research/book12-chapter10-system-design-interview-evidence-2026-12-01.md`。Evals、Agents、Agent evals 和 OpenTelemetry 时效性页面于 2026-12-02 复核。论文与厂商/标准页面的支持范围已写入研究记录；教学负载与计算值不冒充线上观测。
+新证据记录：`research/book-12-career-interview-playbook/book12-chapter10-system-design-interview-evidence-2026-12-01.md`。Evals、Agents、Agent evals 和 OpenTelemetry 时效性页面于 2026-12-02 复核。论文与厂商/标准页面的支持范围已写入研究记录；教学负载与计算值不冒充线上观测。
 
 完成的静态检查：
 

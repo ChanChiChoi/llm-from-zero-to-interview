@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-- 研究证据：[Agent Skills 格式与渐进披露](../../research/book22-ch34-agent-skills-format-progressive-disclosure-evidence-2026-12-08.md)。
+- 研究证据：[Agent Skills 格式与渐进披露](../../research/book-22-tool-protocol-ecosystem/book22-ch34-agent-skills-format-progressive-disclosure-evidence-2026-12-08.md)。
 - 核验 Agent Skills 在线规范、评估指南、作者最佳实践和官方参考库；Anthropic 工程文章；OpenAI API Skills 文档。
 - 将格式规范、作者建议、参考工具、宿主产品行为和评估流程分别表述。
 

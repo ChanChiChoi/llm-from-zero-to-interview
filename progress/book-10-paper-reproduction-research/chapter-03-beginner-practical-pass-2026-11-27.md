@@ -15,7 +15,7 @@
 
 ## 研究依据与边界
 
-本轮复核了 NeurIPS 2026 主会与 Evaluations & Datasets 评审指南、ICLR 2026 Reviewer Guide，以及 LoRA、DPO、FlashAttention 原论文。评审指南只代表相应会期与赛道；原论文只支持其方法、实验设置和对应结果，不自动证明当前产品收益或任意环境的泛化。教学构造数字与来源范围见[研究锚点记录](../../research/research-methods-practical-teaching-anchors-2026-11-27.md)。相关论文和指南链接已在正文对应段落保留。
+本轮复核了 NeurIPS 2026 主会与 Evaluations & Datasets 评审指南、ICLR 2026 Reviewer Guide，以及 LoRA、DPO、FlashAttention 原论文。评审指南只代表相应会期与赛道；原论文只支持其方法、实验设置和对应结果，不自动证明当前产品收益或任意环境的泛化。教学构造数字与来源范围见[研究锚点记录](../../research/book-10-paper-reproduction-research/research-methods-practical-teaching-anchors-2026-11-27.md)。相关论文和指南链接已在正文对应段落保留。
 
 ## 静态验收
 

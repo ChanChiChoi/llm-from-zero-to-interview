@@ -8,7 +8,7 @@
 - 将 API / 输入处理 / engine / scheduler / KV 管理 / 执行 / 输出组织为职责图景，并说明实际类名和进程边界会随入口与版本变化。
 - 用一个 prompt 为 10 tokens、最多生成 4 tokens、block size 为 4 的请求轨迹串起等待、prefill、首 token、decode、扩展 block 和清理。
 - 补充 stop string 反馈、streaming 事件、请求取消和阶段化观测的工程说明；vLLM v0.32.0 的输出处理与指标细节仅作为版本化例证。
-- 研究事实及边界见 `research/book24-request-scheduling-flow-evidence-2026-12-08.md`。
+- 研究事实及边界见 `research/book-24-llm-inference-engine/book24-request-scheduling-flow-evidence-2026-12-08.md`。
 
 ## 静态核对
 

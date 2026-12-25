@@ -15,7 +15,7 @@
 - 复核 CUDA 编程抽象与物理实现边界、Google TPU 产品家族结构、Intel NPU 产品语境和 AMD ROCm 软件栈。
 - 复核 Nsight Compute Roofline 与 Compute Triage 对 kernel 分析、代表性负载、测量设置和绝对运行时间的要求。
 - 复核 PyTorch benchmark 的 CUDA 同步与 warmup 注意事项、MLPerf Inference 的情景/指标/质量目标和系统元数据，以及 Hugging Face 对训练显存组成的解释。
-- 补充证据及版本边界记入 `research/book23-accelerators-2026-12-01.md`。来源支持什么、不支持什么已写入该研究记录；没有声称目标情境经过实测。
+- 补充证据及版本边界记入 `research/book-23-ai-infra/book23-accelerators-2026-12-01.md`。来源支持什么、不支持什么已写入该研究记录；没有声称目标情境经过实测。
 
 ## 验收记录
 

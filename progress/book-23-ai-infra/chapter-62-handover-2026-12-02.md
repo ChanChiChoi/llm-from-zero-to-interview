@@ -4,7 +4,7 @@
 
 - 重写 book-23-ai-infra/chapters/62-kv-state-resource-model.md，将原稿重复的32节合并为14节，区分活跃状态、可复用缓存、临时执行状态和固定运行空间。
 - 新增章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/62-kv-state-resource-model.md。
-- 新增 research/book23-kv-state-resource-model-2026-12-02.md，记录当前 vLLM/Transformers/SGLang 实现资料、论文和课程资料及各自边界。
+- 新增 research/book-23-ai-infra/book23-kv-state-resource-model-2026-12-02.md，记录当前 vLLM/Transformers/SGLang 实现资料、论文和课程资料及各自边界。
 - 修正显式 KV 页数与逻辑/物理记账，补充混合架构、前缀共享、安全域、淘汰/抢占/重算/offloading 和状态迁移边界。
 
 ## 校验
@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-研究记录见 research/book23-kv-state-resource-model-2026-12-02.md。主要来源包括 PagedAttention SOSP 2023、SGLang NeurIPS 2024、Mamba 和 DeepSeek-V2 论文、NDSS 2025 多租户缓存研究，以及 2026-12-02 检索的 vLLM stable 与 Transformers v5.15.0 文档。实现行为按来源版本限定。
+研究记录见 research/book-23-ai-infra/book23-kv-state-resource-model-2026-12-02.md。主要来源包括 PagedAttention SOSP 2023、SGLang NeurIPS 2024、Mamba 和 DeepSeek-V2 论文、NDSS 2025 多租户缓存研究，以及 2026-12-02 检索的 vLLM stable 与 Transformers v5.15.0 文档。实现行为按来源版本限定。
 
 ## 后续
 

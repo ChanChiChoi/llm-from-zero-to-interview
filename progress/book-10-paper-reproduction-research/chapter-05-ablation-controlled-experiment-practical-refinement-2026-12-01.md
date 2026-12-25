@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 新增证据记录：[消融与受控实验的设计证据](../../research/ablation-controlled-experiment-evidence-2026-12-01.md)。
+- 新增证据记录：[消融与受控实验的设计证据](../../research/book-10-paper-reproduction-research/ablation-controlled-experiment-evidence-2026-12-01.md)。
 - 核对 Google Tuning Playbook 对研究因素、待优化参数和固定参数的区分及指南前提。
 - 核对 NIST 区组、全因子、分数因子 aliasing 和 foldover 的原始统计方法说明。
 - 核对 Hagmann 等人关于 ML 训练与数据变异的推断可复现性研究，并限定其统计方法适用范围。

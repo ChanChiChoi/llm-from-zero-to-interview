@@ -21,7 +21,7 @@
 
 ## 证据与校验
 
-- 新的官方文档/源码发现记录：research/book24-mini-sglang-source-learning-evidence-2026-12-09.md。
+- 新的官方文档/源码发现记录：research/book-24-llm-inference-engine/book24-mini-sglang-source-learning-evidence-2026-12-09.md。
 - 本轮依据 mini-SGLang 官方 README、structures.md、features.md、Radix cache 与 scheduler cache 源码，以及 SGLang structured output/tool parser 官方文档；证据均为 source-backed。
 - 未本地安装、启动或 benchmark。main 为可变分支，正文提醒读者固定本地 commit 并重新核验。
 - 完成后执行 heading/outline anchor、代码围栏、反引号、数学定界符、空白和本地相对链接静态检查；不运行测试、PDF 构建或服务。

@@ -13,7 +13,7 @@
 
 ## 研究证据
 
-- 本轮新检索的 API 语义、教学材料和工程实践记录在[Module 注册和状态语义核验](../../research/book14-module-registration-practical-anchors-2026-12-02.md)。PyTorch 2.15 官方文档支持模块注册、持久 buffer、state dict 浅拷贝、`eval`/梯度边界、设备迁移、DDP 和 compile 约束；官方保存加载教程及 Lightning checkpoint 指南用于区分模型权重保存和训练状态恢复。
+- 本轮新检索的 API 语义、教学材料和工程实践记录在[Module 注册和状态语义核验](../../research/book-14-pytorch-deep-learning-engineering/book14-module-registration-practical-anchors-2026-12-02.md)。PyTorch 2.15 官方文档支持模块注册、持久 buffer、state dict 浅拷贝、`eval`/梯度边界、设备迁移、DDP 和 compile 约束；官方保存加载教程及 Lightning checkpoint 指南用于区分模型权重保存和训练状态恢复。
 - 对 bias/LayerNorm 不衰减的表述补查了 PyTorch AdamW 参数组语义和 Transformers `Trainer` 当前源码：前者不按名称自动分组，后者体现一种框架配方。正文说明其非通用规则，并要求核对项目实际参数组；源码跟随可变 `main` 分支，读者需按安装版本确认。
 - 所有数值及模型结构属于教学构造。compile 性能、checkpoint 恢复完整性和分布式行为不能由示例代替目标系统验证。
 

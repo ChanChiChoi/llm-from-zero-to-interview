@@ -10,7 +10,7 @@
 
 - 对照恢复入口、写作规范模块 02 教学锚点、模块 02a 第 21 章契约、模块 03 正文研究要求，以及 checkpoint 相关技术呈现/验收要求。
 - 保持 21.0–21.14 锚点，沿保存目标、触发、同步/异步、完整提交、格式兼容、保留、抢占和恢复演练展开。
-- 重新查证 PyTorch DCP/异步保存、DeepSpeed checkpoint/Universal Checkpointing、Kubernetes 抢占与容器终止、Amazon S3 生命周期官方文档。研究来源和未验证边界追加到 `research/book23-checkpoint-strategy-2026-12-02.md`。
+- 重新查证 PyTorch DCP/异步保存、DeepSpeed checkpoint/Universal Checkpointing、Kubernetes 抢占与容器终止、Amazon S3 生命周期官方文档。研究来源和未验证边界追加到 `research/book-23-ai-infra/book23-checkpoint-strategy-2026-12-02.md`。
 
 ## 正文调整
 

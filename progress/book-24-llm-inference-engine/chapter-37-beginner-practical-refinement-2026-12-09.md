@@ -11,7 +11,7 @@
 - 把 Decode 预留时机、bootstrap 部署形态、push/pull、首 token 归属和异构 KV layout 明确为依赖实现/版本的设计选择。
 - 加入状态和 metadata 表、失败清理路径、阶段指标、容量/反压检查、评审表、面试回答与实践练习；不使用公式开篇。
 - 保留原 H1、全部 44 个章节锚点及章节先后顺序；直接替换正文，没有新增精修稿目录。
-- 当前实现事实和研究证据边界记录于 `research/book24-pd-system-architecture-evidence-2026-12-09.md`。
+- 当前实现事实和研究证据边界记录于 `research/book-24-llm-inference-engine/book24-pd-system-architecture-evidence-2026-12-09.md`。
 
 ## 校验
 

@@ -9,7 +9,7 @@
 - 本轮在上下文恢复后，从头到尾重读《写作规范/总纲.md》，并完整加载恢复路由、01、02a、03、05 和《联网数据来源》；按 02a 修正模式读取当前书册总纲、简介、目录、第一章结构交接、第二章旧审计和第二章正文。
 - 第二章正文共 1,336 行，按连续区间从第 1 行读至第 1,336 行。内容包括产品范围、响应/持久化状态、会话与分支数据模型、API/幂等、请求生命周期、上下文预算与记忆、SSE/WebSocket、断线与取消、路由/推理/KV 与前缀缓存、安全、删除与数据用途、反馈/评估、观测、过载/降级、容量、成本、版本发布、完整案例、故障演练、取舍和练习。
 - 当前书册设计目录仅有总纲，尚无规范化的现行目录或第二章 02a 大纲。现行正文标题和 2026-11-05 旧审计只用于理解实际覆盖，不视为已确认的新大纲。
-- 本轮外部结构与协议研究单独记录于 [`research/book11-chapter02-chat-service-structure-evidence-2026-12-01.md`](../../research/book11-chapter02-chat-service-structure-evidence-2026-12-01.md)。
+- 本轮外部结构与协议研究单独记录于 [`research/book-11-system-design-interview/book11-chapter02-chat-service-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter02-chat-service-structure-evidence-2026-12-01.md)。
 
 ## 现有覆盖地图
 

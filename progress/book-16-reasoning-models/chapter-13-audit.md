@@ -7,7 +7,7 @@
 
 - 完整通读并精修[第十三章《Reasoning Effort 与推理预算》](../../book-16-reasoning-models/chapters/13-reasoning-effort与推理预算.md)。本章主责是请求级控制字段、资源单位、硬上限、实际消耗与成本账本；第七章继续承担策略类别和质量—成本曲线，第十八章承担在线反馈与动态分配。
 - 章级扫描问题：effort、采样随机性、显式 thinking budget、总输出上限和 wall-clock deadline 如何区分；不同 provider 的字段是否能共用同一算力单位；请求预算上限与实际成本如何分别记录；reasoning token 不可见时怎样报告。
-- 2026-11-13 定向核对 OpenAI Reasoning、Anthropic Effort/Extended thinking 和 Google Gemini thinking 官方 API 文档。资料记录在[test-time compute 与评估研究记录](../../research/test-time-compute-and-evaluation-2026.md)第 13 节；该记录保存来源阅读范围、字段差异和证据边界，本章只保留读者需要的官方入口。
+- 2026-11-13 定向核对 OpenAI Reasoning、Anthropic Effort/Extended thinking 和 Google Gemini thinking 官方 API 文档。资料记录在[test-time compute 与评估研究记录](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)第 13 节；该记录保存来源阅读范围、字段差异和证据边界，本章只保留读者需要的官方入口。
 - 候选主题去向：provider 字段合同与输出上限职责比较纳入 §13.2、§13.4；token、工具、验证、恢复、时间和副作用资源进入预算向量及账本；真实 token/GPU 换算、供应商支持矩阵与 API 实测不作跨 provider 泛化。动态控制状态机和迟滞不在本章重复主讲，交由第十八章；推理时计算策略与边际收益回链第七章。
 
 ## 篇幅、例子与呈现（length_status / example_status / visual_status）

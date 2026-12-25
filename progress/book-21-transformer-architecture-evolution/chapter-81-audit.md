@@ -12,7 +12,7 @@
 
 正文以官方 1017 checkpoint 为当前公开模型对象，结构机制与报告数字仍绑定 2026-09 报告及对应固定 revision。两代固定配置仅支持本章结构字段相符，不证明权重、训练数据、后训练和 serving runtime 完全相同。官方 1017 benchmark 只作为指定任务/harness 下的发布方整体结果，不归因到单个架构组件。backbone、Engram、激活参数、global KV 字节和上下文长度分开表述，未对 HF 自动参数统计与模型卡口径自行求和。
 
-详细技术发现、固定链接、教学来源和未决证据边界见[研究记录](../../research/deepseek-v4.1-flash-architecture-evidence-2026-11-25.md)。有效章节设计见[完整大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/81-DeepSeek-V4.1-Flash-CED-CSA2与缓存重算.md)。
+详细技术发现、固定链接、教学来源和未决证据边界见[研究记录](../../research/book-21-transformer-architecture-evolution/deepseek-v4.1-flash-architecture-evidence-2026-11-25.md)。有效章节设计见[完整大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/81-DeepSeek-V4.1-Flash-CED-CSA2与缓存重算.md)。
 
 ## 同步与验收
 

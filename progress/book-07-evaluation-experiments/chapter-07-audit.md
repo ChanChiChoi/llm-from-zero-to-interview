@@ -11,7 +11,7 @@
 
 ## 章级扫描与候选去向
 
-扫描日期：2026-11-03；问题：多模态和长视频评测是否需要更精确地说明答案聚合、字符串指标、长视频开放题判分及其 verifier 校准？公开 benchmark 的数值能支持哪些协议内结论，哪些细节应留给相邻章节？资料范围包括 VQA 官方评测实现、2026 DocVQA/ANLS 协议敏感性研究、LVOmniBench 与 LongShOTBench v2 的论文版本；新核验事实、阅读范围、版本和证据限制见 `research/multimodal-longcontext-evaluation-protocols-2026-11-03.md`，LVOmniBench 既有来源记录见 `research/multimodal-systems-and-evaluation-2026.md`。
+扫描日期：2026-11-03；问题：多模态和长视频评测是否需要更精确地说明答案聚合、字符串指标、长视频开放题判分及其 verifier 校准？公开 benchmark 的数值能支持哪些协议内结论，哪些细节应留给相邻章节？资料范围包括 VQA 官方评测实现、2026 DocVQA/ANLS 协议敏感性研究、LVOmniBench 与 LongShOTBench v2 的论文版本；新核验事实、阅读范围、版本和证据限制见 `research/跨册专题/评测与安全/multimodal-longcontext-evaluation-protocols-2026-11-03.md`，LVOmniBench 既有来源记录见 `research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md`。
 
 | 候选方向 | 处理位置 | 决定及理由 |
 | --- | --- | --- |

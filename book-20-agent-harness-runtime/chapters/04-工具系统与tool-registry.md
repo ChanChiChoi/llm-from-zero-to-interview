@@ -8,7 +8,7 @@
 
 本章讲工具目录及其运行时治理入口。这里的“运行时”指 Agent 正在处理任务、接收模型请求并调度工具的程序部分。不展开文件编辑器的并发实现、命令沙箱的具体隔离配置，也不讲 MCP、A2A 的完整协议语义：文件与 patch 机制见第五章，终端隔离见第六章，权限模型见第八章，协议语义见第二十二册。本章中的 Tool Registry（工具目录，以下也简称 Registry）是用于分析系统职责的逻辑概念；真实产品可以把工具目录、策略和执行器分布在不同服务中。
 
-资料依据包括 OpenAI 的 [Function Calling 文档](https://developers.openai.com/api/docs/guides/function-calling) 与 [Agents SDK 工具文档](https://openai.github.io/openai-agents-python/tools/)，以及固定版本的 [MCP 2026-07-28 Tools 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)。这些来源分别支持特定 API 或协议版本中的工具调用往返、工具定义、schema 和错误语义；不能据此推出所有 Agent 都采用相同字段或执行路径。通用安全边界见[工具注册、调用往返与结果边界研究记录](../../research/agent-tool-calling-security-2026.md)，本次核对的当前版本事实和适用范围见[第 4 章工具目录与调用合同研究记录](../../research/book20-ch04-tool-registry-current-evidence-2026-12-07.md)。
+资料依据包括 OpenAI 的 [Function Calling 文档](https://developers.openai.com/api/docs/guides/function-calling) 与 [Agents SDK 工具文档](https://openai.github.io/openai-agents-python/tools/)，以及固定版本的 [MCP 2026-07-28 Tools 规范](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)。这些来源分别支持特定 API 或协议版本中的工具调用往返、工具定义、schema 和错误语义；不能据此推出所有 Agent 都采用相同字段或执行路径。通用安全边界见[工具注册、调用往返与结果边界研究记录](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)，本次核对的当前版本事实和适用范围见[第 4 章工具目录与调用合同研究记录](../../research/book-20-agent-harness-runtime/book20-ch04-tool-registry-current-evidence-2026-12-07.md)。
 
 ## 4.1 一条工具请求怎样变成真实动作
 

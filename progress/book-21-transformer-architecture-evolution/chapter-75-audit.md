@@ -14,7 +14,7 @@
 
 核心机制、公式、消融和 Kimi Linear 实验依据 Kimi Team [Attention Residuals 原论文](https://arxiv.org/pdf/2603.15031)。Full 复杂度、Block 两阶段 online softmax、pipeline cache 及 <4%/<2% 开销均按论文设置表述。Kimi K3 [技术报告 v2](https://arxiv.org/html/2607.24653v2)与[固定 Hugging Face config revision](https://huggingface.co/moonshotai/Kimi-K3/blob/2496450e92e425c886db095102a52a6682ca3970/config.json)只支持其模型实例的 8 个块、“12-layer size”、partial final block、独立 embedding 来源和 `attn_res_block_size=12`；K3 全模型 benchmark 不作为 AttnRes 单因素对照。AMD MI355X/TokenSpeed 文章只用于说明特定 kernel 设计与资源压力。Low-Rank、RD 与 Multi-Stream AttnRes 的作者结果分别绑定各自预印本模型、训练预算和评测协议，不跨论文排名。
 
-来源角色、版本、阅读位置和未验证边界见[AttnRes 研究记录](../../research/attention-residuals-evidence-2026-11-24.md)。研究记录仅存机制与来源证据；本文件记录修改决定、执行状态和剩余门禁。
+来源角色、版本、阅读位置和未验证边界见[AttnRes 研究记录](../../research/book-21-transformer-architecture-evolution/attention-residuals-evidence-2026-11-24.md)。研究记录仅存机制与来源证据；本文件记录修改决定、执行状态和剩余门禁。
 
 ## 正文、配套与验收
 

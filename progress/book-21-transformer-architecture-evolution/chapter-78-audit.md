@@ -10,7 +10,7 @@
 
 ## 研究依据
 
-核心方法依据为 ICML 2026/PMLR 306 出版信息与 mHC 公开全文 arXiv v2；HC 原始论文用于前序方法定义。参数化、矩阵性质、n=4 训练设置、Table 2 I/O 口径、27B 指标和 Figure 7 增益均记录在[本章研究记录](../../research/mhc-manifold-constrained-hyper-connections-2026-11-25.md)。研究同时使用了 Ivo Verhoeven 和 Jieqiang Wei 的机制讲解，以及 UC Berkeley Fall 2026 课程第 10 讲；教学组织取其残差路径、增益诊断和系统 I/O 的串接方式，技术事实以论文复核。mHC-lite 与 2026-11-20 提交的 cmHC 仅按预印本作者主张作为后续边界，不视为已独立复现。
+核心方法依据为 ICML 2026/PMLR 306 出版信息与 mHC 公开全文 arXiv v2；HC 原始论文用于前序方法定义。参数化、矩阵性质、n=4 训练设置、Table 2 I/O 口径、27B 指标和 Figure 7 增益均记录在[本章研究记录](../../research/book-21-transformer-architecture-evolution/mhc-manifold-constrained-hyper-connections-2026-11-25.md)。研究同时使用了 Ivo Verhoeven 和 Jieqiang Wei 的机制讲解，以及 UC Berkeley Fall 2026 课程第 10 讲；教学组织取其残差路径、增益诊断和系统 I/O 的串接方式，技术事实以论文复核。mHC-lite 与 2026-11-20 提交的 cmHC 仅按预印本作者主张作为后续边界，不视为已独立复现。
 
 ## 本轮改动
 

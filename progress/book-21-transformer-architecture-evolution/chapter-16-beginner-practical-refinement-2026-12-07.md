@@ -16,7 +16,7 @@
 ## 文件
 
 - 正文：`book-21-transformer-architecture-evolution/chapters/16-Decoder-only与通用LLM.md`
-- 研究证据：`research/decoder-only-general-llm-practical-evidence-2026-12-07.md`
+- 研究证据：`research/book-21-transformer-architecture-evolution/decoder-only-general-llm-practical-evidence-2026-12-07.md`
 - 本记录：`progress/book-21-transformer-architecture-evolution/chapter-16-beginner-practical-refinement-2026-12-07.md`
 
 ## 验收状态

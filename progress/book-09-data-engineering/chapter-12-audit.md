@@ -11,7 +11,7 @@
 ## 章级扫描与候选去向
 
 - **日期、问题与时间窗：** 2026-11-03；聚焦 2024—2026 的数据中心对照实验、公开训练工件、学习式行为来源标签和 LLM 数据来源综述。检查本章三个回归案例是否有清楚的实验控制边界、训练数据版本能否连到运行轨迹、模型自身生成的来源说明是否被误当成对象级 lineage 或因果证据。
-- **资料类型与范围：** 阅读 DataComp-LM v4 的摘要、benchmark 设计、数据构造和限制；OLMo v4 的训练数据与发布工件段落；DebugLM v2 的训练/评测方法和效用结果；并检查一篇 2026 数据来源综述的摘要与引言。版本、阅读位置及来源事实边界见 [`data-engineering-regression-and-provenance-2026-11-03.md`](../../research/data-engineering-regression-and-provenance-2026-11-03.md)。扫描不是穷尽证明。
+- **资料类型与范围：** 阅读 DataComp-LM v4 的摘要、benchmark 设计、数据构造和限制；OLMo v4 的训练数据与发布工件段落；DebugLM v2 的训练/评测方法和效用结果；并检查一篇 2026 数据来源综述的摘要与引言。版本、阅读位置及来源事实边界见 [`data-engineering-regression-and-provenance-2026-11-03.md`](../../research/跨册专题/数据与实验/data-engineering-regression-and-provenance-2026-11-03.md)。扫描不是穷尽证明。
 
 | 候选方向 | 证据与评估 | 去向 |
 | --- | --- | --- |
@@ -42,7 +42,7 @@
 
 ## 配套同步与未关闭门禁
 
-- `PAPERS.md` 新增第九册第十二章来源入口；新研究事实和版本边界写入 [`data-engineering-regression-and-provenance-2026-11-03.md`](../../research/data-engineering-regression-and-provenance-2026-11-03.md)，本审计只记录研究范围、修改决定和状态。
+- `PAPERS.md` 新增第九册第十二章来源入口；新研究事实和版本边界写入 [`data-engineering-regression-and-provenance-2026-11-03.md`](../../research/跨册专题/数据与实验/data-engineering-regression-and-provenance-2026-11-03.md)，本审计只记录研究范围、修改决定和状态。
 - 第十二章职责、标题和顺序未变，简介与目录已有准确摘要和导航，无需同步；第五、十、十一章新增本地交叉链接，分别指向配比、归因/估值、版本与 lineage 主讲位置。`plan.md` 未修改。
 - `git diff --check` 通过。未运行代码、测试、模型、benchmark 或 PDF。
 - 未关闭门禁：代码动态验证；GitHub Mermaid / MathJax 渲染；历史外链全量复核；第九册连续复读及最终整册门禁。

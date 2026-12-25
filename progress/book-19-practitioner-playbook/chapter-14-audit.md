@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-扫描与来源核验日期：2026-11-17。扫描问题：如何让失败实验和生产事故产生能被其他工程师复核的事实、因果证据和行动项，而不是把记录完整度变成“事故已解决”的自动结论？新核验来源事实及适用边界记于[实验、事故复盘与污染检测来源记录](../../research/experiment-incident-review-evidence-2026-11-17.md)。
+扫描与来源核验日期：2026-11-17。扫描问题：如何让失败实验和生产事故产生能被其他工程师复核的事实、因果证据和行动项，而不是把记录完整度变成“事故已解决”的自动结论？新核验来源事实及适用边界记于[实验、事故复盘与污染检测来源记录](../../research/book-19-practitioner-playbook/experiment-incident-review-evidence-2026-11-17.md)。
 
 | 候选主题 | 去向与判断 |
 | --- | --- |
@@ -45,7 +45,7 @@
 
 ## 同步、链接与未决事项
 
-- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十四章摘要、[架构审计](architecture-audit.md)状态及第十五章交接、[练习 53](../../EXERCISES.md)，并修订 `INTERVIEW_BANK.md` 2C 的复盘回答框架。
+- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十四章摘要、[架构审计](architecture-audit.md)状态及第十五章交接、[练习 53](../../配套资料/EXERCISES.md)，并修订 `INTERVIEW_BANK.md` 2C 的复盘回答框架。
 - **link_status**：本章 14 个 Markdown 链接均为外部资料链接；本章、目录、架构审计、章审计和来源记录中检查 53 个本地链接目标，缺失 0。练习 53 与面试题 2C 的修订未新增本地链接。
 - **static_QA**：14.1—14.19 连续；16 个 `math` 围栏、32 个反引号围栏标记成对；6 个波浪线围栏标记成对；公式花括号平衡。无 `$$`、Python 代码围栏、旧 `overall_decision` / `repair_required` / 固定 0.8 或 0.25 总门槛、自动 retrospective gate。`git diff --check` 通过。
 - **open_risks**：未做页面 MathJax 渲染、外链全量可达性检查或目标读者试读；DORA 与 NIST 状态会随官方页面更新，未来复用时需重新核对。共享 EXERCISES/INTERVIEW_BANK 的扩展链接扫描发现 23 个未解析的 model-update/research 目标，均位于其他题目；本轮修订的练习 53 与面试题 2C 不含本地链接，相关共享资料链接留待对应专题清理。研究论文的检测结果不能替代具体模型训练数据审计。

@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-核对 MCP 2026-07-28 Tools specification、官方 MCP Registry 关于公开/私有范围和 Preview 状态的文档、OpenAI Tool Search 指南、Anthropic Define tools 指南。协议字段、发布者与服务运行边界、企业自定义元数据的适用范围记录在 `research/tool-registry-capability-descriptions-2026-12-07.md`。
+核对 MCP 2026-07-28 Tools specification、官方 MCP Registry 关于公开/私有范围和 Preview 状态的文档、OpenAI Tool Search 指南、Anthropic Define tools 指南。协议字段、发布者与服务运行边界、企业自定义元数据的适用范围记录在 `research/book-22-tool-protocol-ecosystem/tool-registry-capability-descriptions-2026-12-07.md`。
 
 ## 修改内容
 

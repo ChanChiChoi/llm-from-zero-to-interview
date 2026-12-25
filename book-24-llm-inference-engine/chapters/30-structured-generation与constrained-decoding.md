@@ -13,7 +13,7 @@
 - [SGLang Frontend Language 教程](https://docs.sglang.io/docs/references/frontend/frontend_tutorial.md)
 - [XGrammar Constrained Decoding 说明](https://github.com/mlc-ai/xgrammar/blob/main/docs/start/constrained_decoding.md)
 - [XGrammar 论文](https://arxiv.org/abs/2411.15100)
-- [本章研究证据和版本边界](../../research/book24-structured-generation-evidence-2026-12-09.md)
+- [本章研究证据和版本边界](../../research/book-24-llm-inference-engine/book24-structured-generation-evidence-2026-12-09.md)
 
 在线文档于 2026-12-09 核对。接口字段、grammar backend 支持范围和实现细节要按实际部署版本确认。
 

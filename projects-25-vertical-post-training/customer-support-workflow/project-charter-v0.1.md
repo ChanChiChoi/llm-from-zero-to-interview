@@ -81,4 +81,4 @@
 - 条件式 `raw_action_event` 角色标记基线在 dev 上得到 accuracy `83.33%`、macro-F1 `0.8030`，只预测已经筛为 `take_action` 的决策行中的全局 30 类记录动作；它不评价菜单合法、流程状态、动作参数、next-step 串联或整段任务成功。报告：[基线 JSON](reports/action-event-baseline.json)、[错例复盘](reports/action-event-error-review.md)。
 - 当前有 9 条合成挑战样本、17 条候选参考记录；审核状态为 pending，train/dev/heldout 资格均关闭。详见[审核登记表](challenge-drafts/review-register.md)和[政策轨道评估草案](challenge-drafts/policy-track-assessment.md)。
 - 现有 10 条动作状态边候选均未批准，不能作为自动建议规则；见[状态边审核登记表](reports/action-state-edge-review-register.json)。
-- 第25册[后训练实操覆盖台账](../../progress/book-25-posttraining-practice-coverage-2026-12-08.md)当前列出 57 项；全部仍待真实实践。第一章的职责是建立合同与门，不把数据审计误算成模型后训练完成。
+- 第25册[后训练实操覆盖台账](../../progress/book-25-vertical-post-training/book-25-posttraining-practice-coverage-2026-12-08.md)当前列出 57 项；全部仍待真实实践。第一章的职责是建立合同与门，不把数据审计误算成模型后训练完成。

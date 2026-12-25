@@ -15,7 +15,7 @@
 - [SGLang Production Metrics](https://docs.sglang.io/docs/references/production_metrics.md)
 - [SGLang Structured Outputs](https://docs.sglang.io/docs/advanced_features/structured_outputs.md)
 - [SGLang Scheduler 当前实现](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/managers/scheduler.py)与[调度策略实现](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/managers/schedule_policy.py)
-- [本章研究证据和版本边界](../../research/book24-sglang-scheduler-evidence-2026-12-09.md)
+- [本章研究证据和版本边界](../../research/book-24-llm-inference-engine/book24-sglang-scheduler-evidence-2026-12-09.md)
 
 在线文档于 2026-12-09 核对。参数名、默认值、策略列表和指标口径都应以目标部署版本为准。
 

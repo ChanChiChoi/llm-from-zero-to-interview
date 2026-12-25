@@ -26,4 +26,4 @@
 
 - 后续检查章节标题顺序、代码围栏、公式括号、行尾空白、相对链接和 `git diff --check`。
 - 未运行测试、Agent 服务、工具执行或 PDF 构建；未检查 GitHub/PDF 的公式实际渲染。
-- 本记录只记录本轮书稿修改状态；研究来源和其证据边界另见 `research/book19-ch10-agent-execution-current-evidence-2026-12-04.md`。
+- 本记录只记录本轮书稿修改状态；研究来源和其证据边界另见 `research/book-19-practitioner-playbook/book19-ch10-agent-execution-current-evidence-2026-12-04.md`。

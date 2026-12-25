@@ -16,7 +16,7 @@
 
 ## 研究与静态核对
 
-- 新增研究证据见 research/book-06-kv-cache-management-2026-12-09.md。
+- 新增研究证据见 research/book-06-llm-deployment/book-06-kv-cache-management-2026-12-09.md。
 - 与原文件对照，69 个 Markdown 标题锚点完全保留，80 个围栏数量为偶数。
 - 执行 git diff --check，通过。
 - 审核 demo 输入和预期输出的公式关系；未运行代码、测试、benchmark 或 GPU 压测，也未构建 PDF。

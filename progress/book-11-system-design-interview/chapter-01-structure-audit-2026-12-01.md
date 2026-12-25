@@ -9,7 +9,7 @@
 - 完整重读本轮适用的规范总纲，以及 00、01、02a、03、05 和《联网数据来源》；读取第十一册当前总纲、简介、目录、第一章正文及 2026-11-04 的旧章审计。
 - 第一章正文共 1,398 行，按连续区间从头至尾读取；正文覆盖需求/范围、指标、容量、模型资源、控制与数据平面、请求生命周期、RAG、Agent、可靠性、观测与评估、安全、成本/路由/缓存、方案取舍、综合案例、面试表达和练习。
 - 当前规范设计目录中，第一章之前没有正式 02a 大纲；本轮不把现有 1.0—1.19 标题或旧章审计描述当作有效大纲。
-- 本轮外部主题与组织研究见 [`research/book11-chapter01-system-design-method-evidence-2026-12-01.md`](../../research/book11-chapter01-system-design-method-evidence-2026-12-01.md)。
+- 本轮外部主题与组织研究见 [`research/book-11-system-design-interview/book11-chapter01-system-design-method-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter01-system-design-method-evidence-2026-12-01.md)。
 
 ## 结构发现
 

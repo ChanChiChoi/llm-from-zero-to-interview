@@ -8,7 +8,7 @@
 
 ## 研究证据
 
-- 本轮 API 语义、loss ignore/reduction 口径、模型内部 label shift 示例及性能测量边界记录在[数据加载实践核验](../../research/book14-dataset-dataloader-practical-anchors-2026-12-02.md)。接口事实以 PyTorch 2.15 版本文档为准；Transformers GPT-2 内部 shift 只作一个具体实现的例子，不推广为通用 PyTorch 约定。
+- 本轮 API 语义、loss ignore/reduction 口径、模型内部 label shift 示例及性能测量边界记录在[数据加载实践核验](../../research/book-14-pytorch-deep-learning-engineering/book14-dataset-dataloader-practical-anchors-2026-12-02.md)。接口事实以 PyTorch 2.15 版本文档为准；Transformers GPT-2 内部 shift 只作一个具体实现的例子，不推广为通用 PyTorch 约定。
 - 新增的交叉熵说明区分普通有效 token 平均和启用 class weight 后按目标类别权重归一化；全忽略目标 batch 被标为需要显式跳过或报错。
 - length bucket 的 padding ratio 被限定为槽位占用指标，不直接等于实际 FLOPs 或 wall-clock 收益；性能参数要求目标数据、硬件和版本下测量。
 

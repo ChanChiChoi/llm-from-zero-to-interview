@@ -330,7 +330,7 @@ tiny-llm 当前课程从模型组件和单请求生成开始，接着优化 KV �
 
 ## 45.26 研究证据记录
 
-课程版本、官方来源和未验证边界见[研究记录](../../research/book24-tinyllm-learning-route-evidence-2026-12-09.md)。
+课程版本、官方来源和未验证边界见[研究记录](../../research/book-24-llm-inference-engine/book24-tinyllm-learning-route-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

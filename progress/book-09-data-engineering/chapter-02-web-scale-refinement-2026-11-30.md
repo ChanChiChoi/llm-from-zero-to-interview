@@ -16,7 +16,7 @@
 - 补充 429/503 与 Retry-After 的有限重试解释；快照目录状态复核至 2026-11-30。
 - 调整采集指标讲解顺序，先用 10 次请求、8 个准入 URL、6 个受支持 HTML 和 4 个工件讲清分母，再给出公式；统一修正公式相关行内数学定界。
 - 示例代码标注为静态审阅、未运行；增加中文阅读提示和 `HTMLParser.close()`，并说明教学版正文识别和载荷摘要的限制。
-- 新增 [Web 采集重试与 HTML 解析证据](../../research/web-scale-retry-and-html-parser-evidence-2026-11-30.md)，记录 Common Crawl 目录、RFC 6585/9110、Python 3.12 文档及其证据边界。
+- 新增 [Web 采集重试与 HTML 解析证据](../../research/book-09-data-engineering/web-scale-retry-and-html-parser-evidence-2026-11-30.md)，记录 Common Crawl 目录、RFC 6585/9110、Python 3.12 文档及其证据边界。
 
 ## 校验与遗留项
 

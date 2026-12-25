@@ -14,7 +14,7 @@
 - 贯穿使用澄明制度问答案例，让读者从具体问题顺着文档版本、权限过滤、检索、证据组装、答案核验和引用复现走完一条链。
 - 把原来先讲抽象定义或公式的部分改为流程、表格、手算账本和故障定位。保留面试需要的估算与指标解释，未保留数学公式块。
 - 明确检索后权限过滤必须发生在不应访问文本的 reranker/模型之前，并区分内部检索候选与下游文本暴露边界。
-- 补充了 hybrid search、Azure 过滤模式、prompt injection、ARES 与 RAGTruth 研究范围和证据边界，来源及适用限制写入 research/book11-chapter05-rag-system-structure-evidence-2026-12-01.md。
+- 补充了 hybrid search、Azure 过滤模式、prompt injection、ARES 与 RAGTruth 研究范围和证据边界，来源及适用限制写入 research/book-11-system-design-interview/book11-chapter05-rag-system-structure-evidence-2026-12-01.md。
 
 ## 静态检查
 

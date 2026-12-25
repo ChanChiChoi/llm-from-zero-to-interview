@@ -10,7 +10,7 @@
 
 - 对照恢复入口、写作规范模块 02 教学锚点、模块 02a 第 20 章契约和模块 03 正文研究要求。
 - 保持 20.0–20.14 标题锚点和“关联键—信号边界—生命周期—诊断—治理”的范围。
-- 重新核对 OpenTelemetry signals/logs/metrics/context propagation、Prometheus metric types、Kubernetes Job、PyTorch Profiler 和 MLflow Tracking 官方资料。来源及证据边界追加于 `research/book23-training-observability-2026-12-02.md`。
+- 重新核对 OpenTelemetry signals/logs/metrics/context propagation、Prometheus metric types、Kubernetes Job、PyTorch Profiler 和 MLflow Tracking 官方资料。来源及证据边界追加于 `research/book-23-ai-infra/book23-training-observability-2026-12-02.md`。
 
 ## 正文调整
 

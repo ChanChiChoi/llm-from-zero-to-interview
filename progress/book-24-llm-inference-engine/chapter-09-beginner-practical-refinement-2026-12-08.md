@@ -17,7 +17,7 @@
 
 ## 研究证据与边界
 
-- 新证据已追加到 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“KV Cache 的状态、接口与容量”部分。
+- 新证据已追加到 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“KV Cache 的状态、接口与容量”部分。
 - 核对 Transformers v4.57.1 cache、mask 与 cache position 文档；vLLM 当前 KV cache interface；PagedAttention 论文；Hugging Face nanoVLM 与教学型 inference-server 实现记录。
 - 版本化 API 用于说明示例的调用假设；模型类、padding、batch、位置编码与 cache 布局仍需按实际版本复核。论文实验没有外推为通用性能收益。
 - 未运行 Transformers 代码、模型推理、GPU 显存测量、吞吐或并发实验；代码块均为静态审阅，未执行。显存例子是按张量维度进行的教学算术。

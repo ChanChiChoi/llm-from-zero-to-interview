@@ -42,7 +42,7 @@
 - **code_status：** 两个 Python 代码块已于 2026-11-06 在 Python 3.12.9、PyTorch 2.12.0+cpu 环境验证。`causal_lm_loss` 的 shift/mask 构造例输出约 `0.287682`，并检查短序列、全忽略目标、标签 dtype 和 logits rank；`weighted_loss_mean` 验证 token 加权 1.5、等批次均值 2.0、零 token batch，以及长度不符、全零 token、非有限 loss、负数和布尔计数边界。结果与正文定义相符；这不是 DDP 多进程验证，也不代表 PyTorch 2.15 环境。
 - **diagram_status：** 本章无 Mermaid 图；packing 边界和训练状态关系以文字、表格与数值轨迹解释。章节级视觉方案已检查，未发现必须新增图才能理解的关系。
 - **link_status：** 53 个 Markdown 链接均为外部目标，无本地目标断链；NIST 方法页与 PyTorch 2.15 关键 API 页面已定向读取。未在本轮逐一探测全部历史外链可达性。
-- **sync_status：** 章节顺序、标题与目录契约未变，无需修改简介、目录或相邻章入口。NIST Wilson 来源与事实边界补入[统计推断与 LLM 评测来源记录](../../research/statistical-inference-llm-evaluation-2026-11-03.md)；章内修改历史只记录在本 `progress/` 审计和全局交接。无需增加 `PAPERS.md` 条目。
+- **sync_status：** 章节顺序、标题与目录契约未变，无需修改简介、目录或相邻章入口。NIST Wilson 来源与事实边界补入[统计推断与 LLM 评测来源记录](../../research/跨册专题/评测与安全/statistical-inference-llm-evaluation-2026-11-03.md)；章内修改历史只记录在本 `progress/` 审计和全局交接。无需增加 `PAPERS.md` 条目。
 
 ## 遗留风险与交接
 

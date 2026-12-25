@@ -9,7 +9,7 @@
 - 保留章内标题层级和中心主题；将 §14 收束成四项可追踪检查：租户过滤、上下文预算、引用 ID 是否存在、工具参数/角色/写权限门槛，并以小表、精简代码和手算预期输出组合解释。
 - 移除 demo 中人为 rerank 加分和预设延迟账本，明确词项数不等于模型 token、ID 存在不等于 claim 获得证据支持、toy tenant 过滤不等于完整 ACL、工具门槛不等于事务已提交。
 - 更新 §9.4 的 OpenAI Programmatic Tool Calling 描述：区分 Responses API 显式启用与 Agents API 当前默认启用并管理循环，补充模型支持检查；访问日期改为 2026-12-09。
-- 相关 OpenAI 官方来源的访问日期已更新；源证据和适用边界见 `research/book-06-rag-agent-deployment-2026-12-09.md`。
+- 相关 OpenAI 官方来源的访问日期已更新；源证据和适用边界见 `research/book-06-llm-deployment/book-06-rag-agent-deployment-2026-12-09.md`。
 
 ## 校验与未完成事项
 

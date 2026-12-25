@@ -16,7 +16,7 @@
 
 ## 研究证据
 
-- 本轮检索记录见[PyTorch 张量语义核验](../../research/book14-tensor-anchor-research-2026-12-02.md)，来源包括 PyTorch 2.15 官方 cross entropy、Linear、matmul/bmm、broadcast、views、device 和 buffer 文档。
+- 本轮检索记录见[PyTorch 张量语义核验](../../research/book-14-pytorch-deep-learning-engineering/book14-tensor-anchor-research-2026-12-02.md)，来源包括 PyTorch 2.15 官方 cross entropy、Linear、matmul/bmm、broadcast、views、device 和 buffer 文档。
 - 官方文档支持 API 形状、设备、存储视图和状态字典的语义；吞吐、显存、混合精度和特定模型的行为仍需目标环境复测。章节中的 token ID 和维度为教学构造。
 
 ## 检查与边界

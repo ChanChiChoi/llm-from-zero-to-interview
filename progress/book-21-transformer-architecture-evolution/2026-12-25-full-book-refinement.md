@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第二十一册《Transformer 架构详解、升级变种与未来架构演进》：先联网核查，复核总纲/目录、95 章结构、中心思想与正文，最后补面试题。本轮在已有逐章审查/refinement 基础上统一 95 章标题编号、重建设计目录、扩写偏薄小节、补每章 10 题并新增 2026 线性注意力状态压缩研究边界。
 
-1. **联网复核**：2026-12-25 检索并核对 arXiv:2602.04852v3（On State Reduction in Linear Attention）与 arXiv:2603.15569（Mamba-3）摘要，记录见 research/book-21-transformer-architecture-evolution-2026-12-25.md。将状态秩/结构化剪枝研究写入第 71 章 71.4.2，保留模型规模/任务/困惑度/内核边界；第 50 章既有 Mamba-3 引用保持条件。检索到的二次综述只作线索，不把其中二手数字写入正文。
+1. **联网复核**：2026-12-25 检索并核对 arXiv:2602.04852v3（On State Reduction in Linear Attention）与 arXiv:2603.15569（Mamba-3）摘要，记录见 research/book-21-transformer-architecture-evolution/book-21-transformer-architecture-evolution-2026-12-25.md。将状态秩/结构化剪枝研究写入第 71 章 71.4.2，保留模型规模/任务/困惑度/内核边界；第 50 章既有 Mamba-3 引用保持条件。检索到的二次综述只作线索，不把其中二手数字写入正文。
 2. **总纲与目录**：
    - 更新 写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/总纲.md，补六段章节组织、950 题与证据/风格要求；重建设计目录.md（95 章索引）与 95 份章节大纲（共 97 个设计文件，旧版 80 份异名大纲清理）。
    - 简介.md、目录.md 补“每章末 10 道面试题（95 章共 950 题）”与覆盖说明。

@@ -11,7 +11,7 @@
 - 重写第 11.3 节容量计算，让读者按 FAQ、RAG、Agent 三类请求依次算单次模型占槽时间、每秒输入输出需求、任务并发与模型活跃序列，再找瓶颈、估副本、算 GPU 和检查 N+1。
 - 补清端到端延迟分解与各阶段 P99 的区别、TTFT/TPOT 的测量边界、业务任务并发与模型 runtime 活跃序列的区别，以及 KV 字节数换算为 GB/GiB 的口径。
 - 在本章结尾增加企业知识助手系统设计的面试回答路径，让读者能按需求、链路、容量、故障和发布证据组织答案。
-- 在 `research/book06-serving-deployment-evidence-2026-11-18.md` 增加第 19 节，记录 SRE、OpenTelemetry、Prometheus、Kubernetes Inference Extension、KServe/HPA 和 AWS 的当前工程证据与适用边界。
+- 在 `research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md` 增加第 19 节，记录 SRE、OpenTelemetry、Prometheus、Kubernetes Inference Extension、KServe/HPA 和 AWS 的当前工程证据与适用边界。
 
 ## 静态检查
 

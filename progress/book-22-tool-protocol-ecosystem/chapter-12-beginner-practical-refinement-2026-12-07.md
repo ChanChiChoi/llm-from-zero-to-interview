@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-核对 OpenID Connect Core、RFC 9700、RFC 8707、RFC 8693、Microsoft Entra OBO、MCP 2026-07-28 Authorization 与 Security Best Practices、AuthZEN Authorization API 1.0、AWS Cognito Agent token exchange 实践和 OWASP Authorization Patterns。来源、支持范围与不支持的推论记录于 `research/tool-identity-authorization-delegation-2026-12-07.md`。
+核对 OpenID Connect Core、RFC 9700、RFC 8707、RFC 8693、Microsoft Entra OBO、MCP 2026-07-28 Authorization 与 Security Best Practices、AuthZEN Authorization API 1.0、AWS Cognito Agent token exchange 实践和 OWASP Authorization Patterns。来源、支持范围与不支持的推论记录于 `research/book-22-tool-protocol-ecosystem/tool-identity-authorization-delegation-2026-12-07.md`。
 
 ## 修改内容
 

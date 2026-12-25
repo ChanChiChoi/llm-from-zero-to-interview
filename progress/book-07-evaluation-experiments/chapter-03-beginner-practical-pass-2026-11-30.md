@@ -12,7 +12,7 @@
 
 ## 研究入口与重写方向
 
-- 已读上游研究入口：`research/book07-human-eval-evidence-2026-11-26.md`。本轮另外核验 OpenAI 官方评估实践/弃用文档、Anthropic 新安全评测实践、ICLR 2026 HUMAINE 摘要和偏好删点敏感性研究；来源与边界记于完成后新增的本轮 research 记录。
+- 已读上游研究入口：`research/book-07-evaluation-experiments/book07-human-eval-evidence-2026-11-26.md`。本轮另外核验 OpenAI 官方评估实践/弃用文档、Anthropic 新安全评测实践、ICLR 2026 HUMAINE 摘要和偏好删点敏感性研究；来源与边界记于完成后新增的本轮 research 记录。
 - 在开篇补足具体候选回答，并复用第 2 章退款主场景；保留其他例子时，明确其只说明局部机制。
 - 让第 12 节完整展示同一任务的分维度绝对评分、pairwise 票、切片回退和发布门槛。让“更短但正确”与“更长但错用旧证据”之间的冲突可见。
 - 保留评分尺度、pairwise、Elo/Bradley--Terry 和估计概念；先用工作流程和可复算例子讲用途，详细检验/区间推断引向第 10 章。简化无执行落点的样本量推导，改为需求—pilot—预算—正式规划的工程步骤。
@@ -23,7 +23,7 @@
 - 已完成：通读完整章节与本册当前章节约定、阅读既有 research、完成本轮联网核验及问题诊断。
 - 已完成正文重写：围绕同一条签收 $35$ 天、当前政策 $30$ 天、旧政策 $45$ 天的退款问答，连接任务契约、匿名成对比较、绝对 rubric、评审分歧、切片结果和发布判断；保留本章完整职责与标题层级。
 - 已完成机制补足：Elo 从具体分差演算预期得分和更新幅度，Bradley--Terry 明确相对强度参数；简单一致率和 Cohen kappa 先给直观例子再写公式；样本量改为业务决策、pilot、预算和第十章统计计算的工程路径。
-- 已更新证据：新增 research/book07-human-eval-practical-evidence-2026-11-30.md；刷新 OpenAI Evals 状态到 2026-11-30，并加入 Anthropic 安全评测校准、HUMAINE 人群差异和 ICLR 偏好删点敏感性证据及边界。
+- 已更新证据：新增 research/book-07-evaluation-experiments/book07-human-eval-practical-evidence-2026-11-30.md；刷新 OpenAI Evals 状态到 2026-11-30，并加入 Anthropic 安全评测校准、HUMAINE 人群差异和 ICLR 偏好删点敏感性证据及边界。
 - 静态校验通过：git diff --check；Markdown 围栏成对、12 个 math 块完整，18 个二级章节标题与 75 个三级标题存在，270 个行内美元定界符为偶数，章节内本地链接无失效目标；未发现双反斜杠转义残留或 operatorname。
 - 手工复核：Elo 示例约 $0.36$ 的预期得分和约 $20.5$ 分更新方向一致；win rate、加权切片 $0.535$、总体组权重 $0.46$、人工成本 $80$ 小时及 demo 输出口径一致。示例代码只做静态审阅，未运行。
 - 待完成门禁：公式的目标平台视觉渲染尚未确认；本地没有 pandoc/xelatex，也未查看实际 GitHub 页面，因此不能标记公式渲染通过。该项应在目标平台可预览时逐式补验。

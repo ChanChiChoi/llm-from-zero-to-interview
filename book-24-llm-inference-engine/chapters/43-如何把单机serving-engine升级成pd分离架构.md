@@ -636,7 +636,7 @@ PD 分离里可以先在完整 Prefill 结束后传 KV。这种方式交接边�
 
 ## 43.31 研究证据记录
 
-版本、第一手来源和边界见[研究记录](../../research/book24-single-engine-pd-migration-evidence-2026-12-09.md)。
+版本、第一手来源和边界见[研究记录](../../research/book-24-llm-inference-engine/book24-single-engine-pd-migration-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

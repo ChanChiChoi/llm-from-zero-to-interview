@@ -14,7 +14,7 @@
 - 保留 2.1–2.18 既有章节层级，重写正文组织与表达。
 - 新增数值执行轨迹、形状跟踪和长上下文位置验收任务。
 - 保留 attention 权重解释争议、mask 边界、FlashAttention 成本边界和原论文假设条件。
-- 本轮证据记录：research/attention-self-attention-practical-teaching-evidence-2026-12-07.md
+- 本轮证据记录：research/book-21-transformer-architecture-evolution/attention-self-attention-practical-teaching-evidence-2026-12-07.md
 
 ## 验收与限制
 
@@ -22,4 +22,3 @@
 - 公式源码、代码围栏、链接目标、章节编号及补丁空白已作静态检查；代码静态审阅，未运行。
 - 未运行测试、模型 API、PDF 构建或 benchmark。
 - 公式需在实际阅读平台逐式确认渲染；本轮没有目标平台的视觉渲染证据，因此渲染门禁仍待完成。
-

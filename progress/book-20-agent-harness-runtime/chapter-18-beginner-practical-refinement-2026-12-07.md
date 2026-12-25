@@ -8,7 +8,7 @@
 - 直接重写原章节正文，保留上下文折叠主题，并从长任务输入过长的实际问题开始讲。
 - 用 task-42 的用户限制、版本绑定 CI 结果和回执未知的审查动作贯穿材料分类、摘要、验证与恢复；把上下文、会话历史、checkpoint、Trace、工作区和 Artifact 用日常语言区分。
 - 将原来的多层分类和较长研究结果压缩为新手可执行的交接步骤、四种材料处理方式、输入预算算例、交接摘要、恢复查询清单和面试回答模板。
-- 复核 Anthropic Messages API 压缩、OpenAI Agents SDK session 与 token counting 的当前文档；更新研究边界。证据与当前支持范围见 research/book20-ch18-context-folding-evidence-2026-12-07.md。
+- 复核 Anthropic Messages API 压缩、OpenAI Agents SDK session 与 token counting 的当前文档；更新研究边界。证据与当前支持范围见 research/book-20-agent-harness-runtime/book20-ch18-context-folding-evidence-2026-12-07.md。
 
 ## 静态检查与边界
 

@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-- 研究记录：[MCP 授权与安全边界证据](../../research/book22-ch23-mcp-auth-security-boundaries-evidence-2026-12-07.md)。
+- 研究记录：[MCP 授权与安全边界证据](../../research/book-22-tool-protocol-ecosystem/book22-ch23-mcp-auth-security-boundaries-evidence-2026-12-07.md)。
 - 核对 MCP `2026-07-28` Authorization、Authorization Security Considerations、Streamable HTTP、Roots 规范及 MCP Security Best Practices/Local Server Security，并核对 RFC 8707。
 - 重点确认 HTTP 与 stdio 的授权适用范围、资源受众、DCR 状态、confused deputy 的条件组合、SSRF、Origin、参数镜像和本地进程权限边界。
 

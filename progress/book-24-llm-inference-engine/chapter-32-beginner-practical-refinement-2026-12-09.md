@@ -1,7 +1,7 @@
 # 第 32 章面向初学者与实战面试精修记录（2026-12-09）
 
 - 正文文件：book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md
-- 研究记录：research/book24-multi-turn-tool-agent-serving-evidence-2026-12-09.md
+- 研究记录：research/book-24-llm-inference-engine/book24-multi-turn-tool-agent-serving-evidence-2026-12-09.md
 - 处理方式：直接替换原章节正文；没有新增精修稿目录或另存章节。
 - 本次没有读取旧 progress 来决定跳过内容。
 

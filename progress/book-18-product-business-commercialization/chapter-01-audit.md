@@ -13,7 +13,7 @@
 
 - **日期、问题和范围：** 2026-11-16。检查章节作为全书入口是否提前承担过多 ROI、场景选择、体验、可靠性和运营细讲；核对所列 Evals、延迟优化、Google SRE 与 NIST 资料入口，以及相关来源是否区分供应商文档、可靠性实践和风险管理框架。
 - **候选与处理：** 场景筛选完整流程交第二章；能力/体验指标交第三章；ROI 与成本分类交第四章；企业、RAG、Agent、多模态和隐私治理分别交第五至九章；上线、反馈和变更交第十章；本章保留“任务—证据—试点”总览及一项算例。
-- **来源核验：** OpenAI Evals 和延迟优化链接均能打开，但只支持供应商文档/接口工程范围；Google SRE 原监控链接已返回 404，改为当前 `monitoring-distributed-systems` 正式章节，并补充 SLO 章节；NIST 页面说明 AI RMF 1.0 为自愿使用、截至本轮仍在修订，并列出 2024 GenAI Profile。研究事实记录于[产品化监管与风险框架资料](../../research/productization-regulatory-sources-2026-11.md)。
+- **来源核验：** OpenAI Evals 和延迟优化链接均能打开，但只支持供应商文档/接口工程范围；Google SRE 原监控链接已返回 404，改为当前 `monitoring-distributed-systems` 正式章节，并补充 SLO 章节；NIST 页面说明 AI RMF 1.0 为自愿使用、截至本轮仍在修订，并列出 2024 GenAI Profile。研究事实记录于[产品化监管与风险框架资料](../../research/book-18-product-business-commercialization/productization-regulatory-sources-2026-11.md)。
 
 ## architecture_decisions 与 coverage_map
 
@@ -53,4 +53,4 @@
 ## 资料状态补记（2026-11-16）
 
 - OpenAI Evals 官方页面目前说明该平台已转为只读并计划于 2026-11-30 关闭。已在第一章资料范围段落标注这一日期快照，并区分任务/样本/判据等通用评估方法与特定供应商平台。
-- 该平台状态的来源、阅读日期和适用边界记录于[产品发现与评估研究记录](../../research/product-discovery-evaluation-sources-2026-11.md)。本次只更新资料状态说明，不改变第一章内容范围、案例、代码、公式或导航。
+- 该平台状态的来源、阅读日期和适用边界记录于[产品发现与评估研究记录](../../research/book-18-product-business-commercialization/product-discovery-evaluation-sources-2026-11.md)。本次只更新资料状态说明，不改变第一章内容范围、案例、代码、公式或导航。

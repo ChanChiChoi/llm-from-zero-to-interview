@@ -28,7 +28,7 @@
 - 讲清单步分解中的全词表 conditional reverse-KL 梯度与后续 sampled-return surrogate；强调日志里的局部 KL 和 surrogate 不是精确计算出的整条序列 KL。
 - 使用相同获准 response-SFT adapter 初始化，比较 GKD reverse-KL、MiniLLM student-only sampling（alpha=0）和 teacher-mixed sampling（alpha=0.2）；固定 prompt IDs、seed、更新数、生成长度与同一 dev/盲评 rubric。
 - 记录 teacher-mixed token 采样、局部 `q(token)/mixture(token)` 重要性权重、future-return 长度归一化、policy-ratio clipping、rollout 长度/重复、EOS、工具调用/结构行为、安全/过拒绝、耗时和 peak memory。teacher-mix 0.2 来自论文设置，仅为候选起点。
-- 说明 MiniLLM 单卡适配的边界：TRL 实验 trainer 已移除且存在历史实现缺陷；本地 runner 不使用该依赖，采用完整前缀双模型 forward 生成，因此吞吐较低；不加论文可选预训练语料 LM regularizer，不做多轮 replay。通过[研究证据](../../../research/book25-ch23-minillm-evidence-2026-12-17.md)记录版本、原始实现和未复现边界。
+- 说明 MiniLLM 单卡适配的边界：TRL 实验 trainer 已移除且存在历史实现缺陷；本地 runner 不使用该依赖，采用完整前缀双模型 forward 生成，因此吞吐较低；不加论文可选预训练语料 LM regularizer，不做多轮 replay。通过[研究证据](../../../research/book-25-vertical-post-training/book25-ch23-minillm-evidence-2026-12-17.md)记录版本、原始实现和未复现边界。
 - 依据实际 rollout 是否重复/短答、loss/局部 KL 与行为评分差异，决定是否补 plain-text regularizer、做 teacher-mix/长度归一化消融、拆分小节或增章；当前组织仍是工作地图。
 
 ## 23.5 多教师 on-policy 蒸馏：把领域 RL 教师合到同一个学生

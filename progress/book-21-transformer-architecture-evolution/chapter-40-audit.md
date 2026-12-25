@@ -8,7 +8,7 @@
 
 ## 研究与内容
 
-研究范围是 Mega、GSS、H3 原始论文对算子的定义、组合位置及实验依据；详细来源版本、阅读位置和结论边界见[研究记录](../../research/early-hybrid-sequence-models-2026-11-23.md)。以 Mega v3、GSS v3、H3 camera-ready v3 为结构与结果依据；H3 作者团队博客用于理解其合成任务和教学路径，Hyena 原论文仅用于说明 operator-level 谱系关系。
+研究范围是 Mega、GSS、H3 原始论文对算子的定义、组合位置及实验依据；详细来源版本、阅读位置和结论边界见[研究记录](../../research/book-21-transformer-architecture-evolution/early-hybrid-sequence-models-2026-11-23.md)。以 Mega v3、GSS v3、H3 camera-ready v3 为结构与结果依据；H3 作者团队博客用于理解其合成任务和教学路径，Hyena 原论文仅用于说明 operator-level 谱系关系。
 
 正文按论文定义修正 Mega：多维 damped EMA 输出影响 query/key、reset/update gate 和候选表征，attention value 来自原输入，update gate 在候选结果与原输入之间插值；Mega-chunk 的注意力分块为 $O(Lc)$，EMA 提供压缩后的跨块上下文。GSS 依次投影两路、仅由窄流经过 DSS、再与另一流逐点相乘，不将其误写为 token-dependent $A/B/C$。H3 依次用 shift SSM 保存前序 key 对齐，用 key/value 乘法建立关联，由 diagonal SSM 延续并从 query 读取；多头外积写入与单头简化公式相互对应。
 

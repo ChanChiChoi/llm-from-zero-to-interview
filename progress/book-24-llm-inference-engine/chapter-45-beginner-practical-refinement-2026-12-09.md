@@ -10,7 +10,7 @@
 - 按一次生成路径讲解 Attention、RoPE、GQA、RMSNorm/MLP、Generate、Sampling、KV Cache、量化、批处理和分页 KV。
 - 纠正旧文的公式先行与过时周次；区分权重量化、KV Cache、FlashAttention、Continuous Batching、Chunked Prefill 和 Paged Attention 的作用。
 - 加入固定版本、对照测量、指标边界、改造练习、简历和面试表达。
-- 新建研究记录：`research/book24-tinyllm-learning-route-evidence-2026-12-09.md`。
+- 新建研究记录：`research/book-24-llm-inference-engine/book24-tinyllm-learning-route-evidence-2026-12-09.md`。
 
 ## 研究与结论边界
 

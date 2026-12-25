@@ -965,7 +965,7 @@ Arena 只覆盖平台上的用户群体、提示分布、投票习惯和模型�
 16. [OpenAI API deprecations](https://developers.openai.com/api/docs/deprecations)：截至 2026-11-30，官方弃用表将 Evals dashboard、API 和 graders for eval workflows 列为 read-only，并推荐迁移到 Promptfoo。此处记录的是产品状态，后续使用应重新查官方页面。
 17. [Anthropic, Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)：任务、重复试次、评分器、交互轨迹和环境最终状态等工程概念；厂商实践建议需在目标系统中验证。
 
-来源范围、核验内容和不能外推的边界见[第七册 Human Eval 证据记录](../../research/book07-human-eval-evidence-2026-11-26.md)及[本轮补充证据记录](../../research/book07-human-eval-practical-evidence-2026-11-30.md)。
+来源范围、核验内容和不能外推的边界见[第七册 Human Eval 证据记录](../../research/book-07-evaluation-experiments/book07-human-eval-evidence-2026-11-26.md)及[本轮补充证据记录](../../research/book-07-evaluation-experiments/book07-human-eval-practical-evidence-2026-11-30.md)。
 
 ## 3.18 结语：人工判断的价值在于可解释
 

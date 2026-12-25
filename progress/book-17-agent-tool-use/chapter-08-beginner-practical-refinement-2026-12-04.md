@@ -28,11 +28,11 @@
 
 ## 研究记录
 
-本轮外部事实、官方工具接口、Playwright 动作检查、OWASP 提示注入资料和 benchmark 版本边界记录在 research/book17-ch08-browser-computer-use-evidence-2026-12-04.md。所有账单、月份、记录数和文件都明确为合成教学数据。
+本轮外部事实、官方工具接口、Playwright 动作检查、OWASP 提示注入资料和 benchmark 版本边界记录在 research/book-17-agent-tool-use/book17-ch08-browser-computer-use-evidence-2026-12-04.md。所有账单、月份、记录数和文件都明确为合成教学数据。
 
 ## 静态验收与未完成项
 
-- git diff --check -- book-17-agent-tool-use/chapters/08-browser与computer-use-agent.md research/book17-ch08-browser-computer-use-evidence-2026-12-04.md：通过。
+- git diff --check -- book-17-agent-tool-use/chapters/08-browser与computer-use-agent.md research/book-17-agent-tool-use/book17-ch08-browser-computer-use-evidence-2026-12-04.md：通过。
 - 章节编号 0、8.1—8.23 均保留；14 个波浪线围栏标记成对闭合。
 - 3 个本地 Markdown 链接目标均存在。
 - 公式源码与解释静态复核；未在 GitHub/PDF 等目标平台确认公式渲染。

@@ -13,13 +13,13 @@
 
 | 候选/来源 | 处理决定与边界 |
 | --- | --- |
-| 频率与长度感知的子文段去重，arXiv:2608.03089v1 | 纳入 §4.9，说明重复检测与副本保留预算可分开，并报告 FineWeb-Edu 与代码网页结果。保留 Hy-MT2-30B-A3B、36,000 步、约 294.9B token、各自基准数和 tokenizer 条件；不把结果扩展成通用去重收益。来源证据见 [`frequency-and-length-aware-subdocument-deduplication-2026.md`](../../research/frequency-and-length-aware-subdocument-deduplication-2026.md)。 |
+| 频率与长度感知的子文段去重，arXiv:2608.03089v1 | 纳入 §4.9，说明重复检测与副本保留预算可分开，并报告 FineWeb-Edu 与代码网页结果。保留 Hy-MT2-30B-A3B、36,000 步、约 294.9B token、各自基准数和 tokenizer 条件；不把结果扩展成通用去重收益。来源证据见 [`frequency-and-length-aware-subdocument-deduplication-2026.md`](../../research/book-09-data-engineering/frequency-and-length-aware-subdocument-deduplication-2026.md)。 |
 | NAACL 2025 检测假设综述 | 纳入 §4.12，区分成员推断与可访问训练语料上的内容重叠检索。仅说明论文测试的三类直接样本级假设在指定预训练语料上的表现，不外推到所有污染检测。 |
 | ICLR 2026 Self-Critique 与 Fragility | 保留已有方法比较，回核正式论文；限定模型、任务、训练步骤和受控污染构造。Self-Critique 主表 AUC `0.70/0.64` 与作者标注的 `19%` 提升得到 Table 2 支持；Fragility 的 `10K` DeepMath、`156` 步及部分检测器接近随机的说明绑定 Qwen 主实验和作者设置。 |
 | EMNLP 2026 LaRA | 纳入 §4.12，作为依赖逐层内部激活的表示级信号；记录每个模型 30 个训练成员题与 30 个 AIME 2026 非成员题的受控构造。结论限于论文的三个开源 RL 推理模型、数学任务和比较基线。 |
-| USENIX 2019 The Secret Sharer 与 USENIX 2021 训练数据提取 | 在 §§4.14—4.15 补齐 exposure 的排名定义，并明确它与教学代码的固定查询复现率不是同一指标；说明 GPT-2 的黑盒提取实验是特定攻击/语料证据，“一份训练文档”不等于字符串在该文档中只出现一次。来源事实分别记录于 [`language-model-memorization-2026.md`](../../research/language-model-memorization-2026.md)。 |
+| USENIX 2019 The Secret Sharer 与 USENIX 2021 训练数据提取 | 在 §§4.14—4.15 补齐 exposure 的排名定义，并明确它与教学代码的固定查询复现率不是同一指标；说明 GPT-2 的黑盒提取实验是特定攻击/语料证据，“一份训练文档”不等于字符串在该文档中只出现一次。来源事实分别记录于 [`language-model-memorization-2026.md`](../../research/跨册专题/综合研究/language-model-memorization-2026.md)。 |
 
-研究证据及其边界分别记录于以上研究笔记和 [`evaluation-design-uncertainty-and-contamination-2026.md`](../../research/evaluation-design-uncertainty-and-contamination-2026.md)；本审计仅记录本章的纳入、边界与修改决定。
+研究证据及其边界分别记录于以上研究笔记和 [`evaluation-design-uncertainty-and-contamination-2026.md`](../../research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md)；本审计仅记录本章的纳入、边界与修改决定。
 
 ## 篇幅、例子与正文修改
 

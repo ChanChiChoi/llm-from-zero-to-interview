@@ -14,7 +14,7 @@
 - 将 benchmark 结论限定到来源论文中的模型、样本与评分协议。修正 LongShOTBench 的来源标题，并把人工校准结论限制在该 benchmark 和抽样协议内。
 - 增加 benchmark 切分时按部署边界分组留出的实践说明；病理 WSI 数据泄漏率只作为该领域研究案例，不外推到其他任务。
 - 修订 DocInsights 描述，去掉当前可见 ACL 页面摘要无法核验的样本量数字；保留论文摘要明确支持的 Qwen2.5-VL-3B、评测后缀与 ANLS 结果。
-- 未修改章节代码块；新增来源和证据边界记录见 research/book12-chapter09-multimodal-research-evidence-2026-12-01.md。
+- 未修改章节代码块；新增来源和证据边界记录见 research/book-12-career-interview-playbook/book12-chapter09-multimodal-research-evidence-2026-12-01.md。
 
 ## 验收状态
 

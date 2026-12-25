@@ -13,7 +13,7 @@
 - 把 Causal LM loss 的 label shift、prompt mask 和有效分母用小例子先讲清，再给参考代码。
 - 增加 loss spike 面试追问路径、口头回答和练习，串起异常范围、现场证据、可证伪检查、临时缓解、根因修复与回归。
 - 更正 ACL 2024 序列组成论文标题并收紧结论范围；细化 PyTorch DCP 的兼容性边界；更新 DeepSpeed 在线文档版本和访问日期。
-- 新增的外部知识证据记录在 `research/book12-chapter06-training-interview-evidence-2026-12-01.md`。
+- 新增的外部知识证据记录在 `research/book-12-career-interview-playbook/book12-chapter06-training-interview-evidence-2026-12-01.md`。
 
 ## 验收状态
 

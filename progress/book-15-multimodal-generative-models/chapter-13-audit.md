@@ -61,7 +61,7 @@
 
 - 更新简介中的第十三章摘要；目录核对后保持不变。
 - PAPERS.md 补充六条统一多模态路线入口；GLOSSARY_EN_ZH.md 增加 Encoder-Free Multimodal Route；INTERVIEW_BANK.md 第 49 题细化统一序列、共同嵌入和不同生成目标；KNOWLEDGE_GRAPH.md 增加 encoder-free 声明核验路径。
-- research/multimodal-systems-and-evaluation-2026.md 新增 ImageBind v2 的分模态 encoder、projection head 与共同 embedding 证据及边界；Qwen3.5-Omni 与其他路线复用既有来源记录。审计和纳入决定仅在 progress/。
+- research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md 新增 ImageBind v2 的分模态 encoder、projection head 与共同 embedding 证据及边界；Qwen3.5-Omni 与其他路线复用既有来源记录。审计和纳入决定仅在 progress/。
 - 仍未做 GitHub Mermaid/MathJax 实际页面渲染和全部外链 HTTP crawl；本地结构、链接目标、公式和代码已检查。
 - 保留的证据边界：所有数值都是构造示例；实验反事实计划不等于运行结果；公开报告只支持指定版本与披露范围。整册连续复读已读完 §§13.0–13.18，并对照第十章架构地图、第十一章评估/安全和第十四章请求预算职责；未发现新增结构问题。将正文中的 OWASP 引用从 2025 版更新为 2026 正式条目，以保持当前版本和第十一章一致；本章代码未变，沿用已有可追溯验证记录。
 

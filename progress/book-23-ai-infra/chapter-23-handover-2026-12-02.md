@@ -12,7 +12,7 @@
 - 补充 iterable 多进程数据重复、map-style DistributedSampler 的尾部语义、流式 shuffle 的近似性、reader 恢复的版本边界。
 - 增加 manifest 结构示例、慢 step 证据链、面试回答框架和设计练习。
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/23-训练数据供给-流式读取-缓存-shuffle和数据局部性.md
-- 研究记录：research/book23-training-data-supply-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-training-data-supply-2026-12-02.md
 
 ## 来源
 

@@ -13,8 +13,8 @@
 
 扫描日期为 2026-11-02。围绕 70B 权重/KV/并发账本、TTFT 与调度、分页式 KV 管理、INT4 质量与硬件条件、RAG 证据预算、检索文本与工具权限边界、prompt/cache 退化诊断、事故复盘和目标 runtime 动态文档进行定向核验。
 
-- **PagedAttention 与 vAttention**：更新到 SOSP 2023 与 ASPLOS 2025 正式论文入口；正文只比较 KV 管理层、内存映射、kernel/平台依赖与作者特定评测，不将不同配置结果组成横向排名。版本、实验对象和结论边界记于 `research/kv-cache-capacity-paging-and-compression-2026.md`。
-- **事件响应与复盘**：纳入 NIST SP 800-61 Rev. 3 的正式来源，限定其用于识别安全事件处置要求，不把性能事故复盘等同于网络安全事件响应。发布日期、取代关系和适用边界记于 `research/ai-safety-governance-standards-2026.md`。
+- **PagedAttention 与 vAttention**：更新到 SOSP 2023 与 ASPLOS 2025 正式论文入口；正文只比较 KV 管理层、内存映射、kernel/平台依赖与作者特定评测，不将不同配置结果组成横向排名。版本、实验对象和结论边界记于 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`。
+- **事件响应与复盘**：纳入 NIST SP 800-61 Rev. 3 的正式来源，限定其用于识别安全事件处置要求，不把性能事故复盘等同于网络安全事件响应。发布日期、取代关系和适用边界记于 `research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md`。
 - **动态 serving/API 文档**：更新 vLLM metrics、online serving、automatic prefix caching 链接，OpenAI production/latency 文档链接及 Transformers v5.17.0 固定版本入口；这些资料说明各自文档/API 的接口或建议，不能单独证明目标服务的性能、安全性或兼容性。
 - **未扩成独立主线**：本章的容量规划、TTFT 分解、RAG 证据和 Agent 授权分别已有第 2、3、6、7、9、10、11—13 章作为主讲或前置。本轮通过案例和链接加强应用，不新增重复的算法/架构主题；其他出现的动态 runtime 能力仍需按目标版本复核。
 
@@ -44,7 +44,7 @@
 - §13 代码标记为“静态审阅，未运行（2026-11-02）”，输出标记为“手算预期输出（未执行）”。可执行验证条件有一行调整；没有运行章节代码或测试，也没有把静态审阅称为已验证。
 - 全文 36 个围栏标记配成 18 对，其中 12 个 math block；math 花括号平衡，行内美元标记在非代码区域没有未配对项。未命中 `\operatorname`、尖括号公式下标、`\(`/`\)`、正文维护路径、旧“可复现输出”/“最小可运行”字样或“小白”。
 - 53 个 Markdown 链接中 21 个本地目标全部存在、32 个外链未逐条在线复核；关键论文、官方文档已定向核验。Mermaid 不适用：本章使用过程文字、账本和案例，没有 Mermaid 图块待渲染。
-- **配套同步**：`PAPERS.md` 增补 PagedAttention/vAttention 正式论文入口及生产可靠性、复盘与 NIST SP 800-61 Rev. 3 来源边界；两份对应的研究证据与访问日期分别记在 `research/kv-cache-capacity-paging-and-compression-2026.md` 和 `research/ai-safety-governance-standards-2026.md`。`EXERCISES.md` 已有本章专节，覆盖副本/N+1、方案比较、prompt/cache 事故和无责复盘；`INTERVIEW_BANK.md` 已有对应容量与事故复盘题；术语表已有 TTFT、PagedAttention、复盘/门禁术语；知识图谱已有 Serving、TTFT/KV 和 Incident Triage/Postmortem 子链，本轮不重复添加孤立题项或概念。
+- **配套同步**：`PAPERS.md` 增补 PagedAttention/vAttention 正式论文入口及生产可靠性、复盘与 NIST SP 800-61 Rev. 3 来源边界；两份对应的研究证据与访问日期分别记在 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md` 和 `research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md`。`EXERCISES.md` 已有本章专节，覆盖副本/N+1、方案比较、prompt/cache 事故和无责复盘；`INTERVIEW_BANK.md` 已有对应容量与事故复盘题；术语表已有 TTFT、PagedAttention、复盘/门禁术语；知识图谱已有 Serving、TTFT/KV 和 Incident Triage/Postmortem 子链，本轮不重复添加孤立题项或概念。
 - `git diff --check` 通过。没有运行章节代码、测试、模型、benchmark 或 PDF。
 
 ## 遗留风险与交接

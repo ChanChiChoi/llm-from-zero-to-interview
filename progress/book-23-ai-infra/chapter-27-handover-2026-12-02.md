@@ -13,7 +13,7 @@
 - 更新 TGI 官方 maintenance mode 状态并标注日期，说明 runtime 支持矩阵需要按部署版本复核。
 - 增加模型兼容、API 语义、分布式、quantization、fair benchmark、平台集成与自研投入判断。
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/27-模型服务运行时-triton-vllm-tgi-sglang与自研runtime.md
-- 研究记录：research/book23-model-serving-runtime-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-model-serving-runtime-2026-12-02.md
 
 ## 来源
 

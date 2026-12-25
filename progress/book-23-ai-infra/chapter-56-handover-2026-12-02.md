@@ -11,7 +11,7 @@
 
 - 正文：book-23-ai-infra/chapters/56-设计一个大模型评估与实验平台.md
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/56-设计一个大模型评估与实验平台.md
-- 研究记录：research/book23-evaluation-experiment-platform-design-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-evaluation-experiment-platform-design-2026-12-02.md
 
 ## 研究依据与边界
 

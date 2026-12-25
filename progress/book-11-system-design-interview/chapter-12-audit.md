@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 如何把安全目标拆成可验证主张；风险分类、检测信号和策略动作如何分离；误报、漏报、上下文注入和真实工具副作用如何分别评估；人工复核、申诉、策略发布和审计状态由谁拥有；审核链路过载或故障时如何保留高影响动作边界；如何将事故和人工判断回流到版本化回归集。
-- **资料范围与日期：** 2026-11-05。核阅 NIST AI 100-2e2025、OWASP GenAI LLM Top 10 2026、OWASP Agentic Top 10 2026、OWASP GenAI Red Teaming Manual 1.0 资源页及新近提交的提示注入 taxonomy 预印本。研究来源、版本、阅读范围和证据边界见[安全审核系统与对抗评估证据记录](../../research/safety-review-system-evidence-2026-11-05.md)。这不是安全产品或法规要求的穷尽调查；Red Teaming Manual PDF 下载超时，仅使用正式资源页摘要。
+- **资料范围与日期：** 2026-11-05。核阅 NIST AI 100-2e2025、OWASP GenAI LLM Top 10 2026、OWASP Agentic Top 10 2026、OWASP GenAI Red Teaming Manual 1.0 资源页及新近提交的提示注入 taxonomy 预印本。研究来源、版本、阅读范围和证据边界见[安全审核系统与对抗评估证据记录](../../research/跨册专题/评测与安全/safety-review-system-evidence-2026-11-05.md)。这不是安全产品或法规要求的穷尽调查；Red Teaming Manual PDF 下载超时，仅使用正式资源页摘要。
 
 | 候选方向 | 处理位置 | 去向与理由 |
 | --- | --- | --- |

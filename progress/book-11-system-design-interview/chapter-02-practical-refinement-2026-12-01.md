@@ -25,7 +25,7 @@
 - 重新检查首用术语，补充 token、finish_reason、trace_id、prefill 和 decode 的直白定义。
 - 文本围栏只承载教学 API、事件和分支示意，不承诺为可运行代码；章节无数学公式。
 
-本轮协议与机制证据补查见 [research/book11-chapter02-chat-service-structure-evidence-2026-12-01.md](../../research/book11-chapter02-chat-service-structure-evidence-2026-12-01.md)。
+本轮协议与机制证据补查见 [research/book-11-system-design-interview/book11-chapter02-chat-service-structure-evidence-2026-12-01.md](../../research/book-11-system-design-interview/book11-chapter02-chat-service-structure-evidence-2026-12-01.md)。
 
 ## 验收与未完成项
 

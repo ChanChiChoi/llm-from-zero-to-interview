@@ -8,7 +8,7 @@
 
 - 重写 `book-21-transformer-architecture-evolution/chapters/22-Dense与MoE训练服务trade-off.md`。先区分总参数、激活参数、权重驻留和实测结果，再沿训练 step、expert 通信、prefill/decode 服务过程解释成本，最后给出按任务、质量目标和 SLO 对齐比较的评审顺序。
 - 以标注为教学示例的 expert 收件量说明长尾等待和 padding；将论文的 MegaBlocks、DeepSeek-V3、Megatron-Core、DuoServe-MoE 与 METRO 数据限定在各自模型、设备、负载和基线下。
-- 新增[研究记录](../../research/dense-moe-training-serving-cost-evidence-2026-12-07.md)，分别记录论文事实和教学组织推断。
+- 新增[研究记录](../../research/book-21-transformer-architecture-evolution/dense-moe-training-serving-cost-evidence-2026-12-07.md)，分别记录论文事实和教学组织推断。
 
 ## 静态验收
 

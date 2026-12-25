@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-本轮核对 OpenAI Function Calling 与 Using tools、Anthropic Tool reference/Handle tool calls、Gemini Function Calling、MCP 2026-07-28 Tools 规范、RFC 9110 §9.2.2、AWS Builders’ Library 和 IETF `Idempotency-Key` Datatracker 状态。证据与边界记录于 `research/tool-call-contract-execution-and-idempotent-retry-2026-12-07.md`。
+本轮核对 OpenAI Function Calling 与 Using tools、Anthropic Tool reference/Handle tool calls、Gemini Function Calling、MCP 2026-07-28 Tools 规范、RFC 9110 §9.2.2、AWS Builders’ Library 和 IETF `Idempotency-Key` Datatracker 状态。证据与边界记录于 `research/book-22-tool-protocol-ecosystem/tool-call-contract-execution-and-idempotent-retry-2026-12-07.md`。
 
 ## 修改内容
 

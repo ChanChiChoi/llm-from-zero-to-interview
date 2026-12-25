@@ -38,7 +38,7 @@
 ## evidence
 
 - 正文主要 API 语义固定到 PyTorch 2.15，链接在章节 §1.22 和对应结论附近，覆盖 Tensor Attributes、tensor/as_tensor、Linear、broadcasting、matmul/mm/bmm/einsum、Tensor Views/view/reshape/expand/contiguous 与 cross_entropy。
-- 新核验事实及实际阅读位置、适用边界写入[PyTorch 训练组件 API 边界研究记录](../../research/pytorch-training-api-boundaries-2026.md)；此处只记录本章审阅决定和进度。
+- 新核验事实及实际阅读位置、适用边界写入[PyTorch 训练组件 API 边界研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)；此处只记录本章审阅决定和进度。
 - API 文档支持接口语义，不支持吞吐或硬件表现结论；PyTorch 2.12.0+cpu 的两个边界结果仅记为 local-demo/observation，不外推到 PyTorch 2.15、CUDA 或 fused attention。
 
 ## example_status

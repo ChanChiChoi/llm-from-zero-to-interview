@@ -8,7 +8,7 @@
 
 拓扑可以从一台主机里的 GPU、CPU、网卡和 NVMe 逐步扩大到多机网络、机柜互联、管理网络和供电冷却。本章只解释这些路径怎样影响作业放置和验证；InfiniBand、RoCE、以太网和集合通信的细节放在下一章。
 
-下面会用 `nvidia-smi`、DCGM、NCCL Tests 和 Kubernetes Topology Manager 举例。它们各自回答不同问题：拓扑查询告诉你设备相对位置，链路状态告诉你某一时刻的连接情况，通信基准检查特定通信负载，真实任务测量才回答应用有没有变快。资料和适用边界见[本章研究记录](../../research/book23-gpu-cluster-topology-2026-12-01.md)。
+下面会用 `nvidia-smi`、DCGM、NCCL Tests 和 Kubernetes Topology Manager 举例。它们各自回答不同问题：拓扑查询告诉你设备相对位置，链路状态告诉你某一时刻的连接情况，通信基准检查特定通信负载，真实任务测量才回答应用有没有变快。资料和适用边界见[本章研究记录](../../research/book-23-ai-infra/book23-gpu-cluster-topology-2026-12-01.md)。
 
 ## 7.1 集群架构不等于 GPU 数量
 
@@ -226,7 +226,7 @@ Kubernetes Topology Manager 位于 kubelet 一侧，协调本节点的 CPU 与�
 
 ## 7.15 证据与教学边界
 
-本章的设备路径和命令语义以 [NVIDIA SMI](https://docs.nvidia.com/deploy/nvidia-smi/index.html)、[DCGM](https://docs.nvidia.com/datacenter/dcgm/latest/learn/core-services/topology-and-links.html) 和 [NCCL](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html) 当前文档为准；工具输出不能单独证明应用性能。GPUDirect RDMA 的条件按其 [CUDA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/)限定。Kubernetes Topology Manager 只说明节点内对齐职责。Vera Rubin NVL72、NVLink 分区、DSX 网络域和 Meta 集群案例均是各自产品或系统的具体实例，不能直接外推成通用硬件规格、性能数据或唯一调度方案。新增来源与边界记录在[研究记录补充](../../research/book23-gpu-cluster-topology-2026-12-01.md)。
+本章的设备路径和命令语义以 [NVIDIA SMI](https://docs.nvidia.com/deploy/nvidia-smi/index.html)、[DCGM](https://docs.nvidia.com/datacenter/dcgm/latest/learn/core-services/topology-and-links.html) 和 [NCCL](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting.html) 当前文档为准；工具输出不能单独证明应用性能。GPUDirect RDMA 的条件按其 [CUDA 文档](https://docs.nvidia.com/cuda/gpudirect-rdma/)限定。Kubernetes Topology Manager 只说明节点内对齐职责。Vera Rubin NVL72、NVLink 分区、DSX 网络域和 Meta 集群案例均是各自产品或系统的具体实例，不能直接外推成通用硬件规格、性能数据或唯一调度方案。新增来源与边界记录在[研究记录补充](../../research/book-23-ai-infra/book23-gpu-cluster-topology-2026-12-01.md)。
 
 ## 本章面试题
 

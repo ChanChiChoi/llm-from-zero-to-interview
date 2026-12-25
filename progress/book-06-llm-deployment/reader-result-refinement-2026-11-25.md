@@ -27,7 +27,7 @@
 - Hugging Face Transformers 官方 [chat template 文档](https://huggingface.co/docs/transformers/en/chat_templating)：模板需匹配模型训练时使用的消息格式；不据此声称固定质量损失数值。
 - vLLM 官方 [`vllm bench serve` 文档](https://docs.vllm.ai/en/stable/cli/bench/serve/)：在线 serving 吞吐压测可设置请求形状/数据集；合成测试不代替真实 trace。
 - Google SRE [Service Level Objectives](https://sre.google/sre-book/service-level-objectives/)：SLO 是由服务指标衡量的目标值/范围；将服务指标目标与问答质量和安全验收条件区分表述。
-- 新增证据及边界已记入 `research/book06-serving-deployment-evidence-2026-11-18.md`。
+- 新增证据及边界已记入 `research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md`。
 
 ### 当前验证状态
 
@@ -108,7 +108,7 @@
 
 ### 当前验证状态
 
-- git diff --check -- book-06-llm-deployment/chapters/04-解码策略与生成控制.md research/book06-serving-deployment-evidence-2026-11-18.md：通过。
+- git diff --check -- book-06-llm-deployment/chapters/04-解码策略与生成控制.md research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md：通过。
 - 第 4 章与 research 文件的 Markdown 围栏、现有本地文件链接静态检查：通过。
 - 束搜索轨迹、截断策略比较与工具候选重归一化的教学数值已按本章假设核算；整章公式源码/语义逐式检查及目标平台公式渲染仍待全册收尾。本地静态检查不能替代 GitHub/PDF 视觉验收。
 - 没有运行代码 demo 或测试。
@@ -136,7 +136,7 @@
 
 ### 当前验证状态
 
-- `git diff --check -- book-06-llm-deployment/chapters/05-推理引擎.md research/book06-serving-deployment-evidence-2026-11-18.md`：通过。
+- `git diff --check -- book-06-llm-deployment/chapters/05-推理引擎.md research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md`：通过。
 - 第 5 章波浪线代码/公式围栏数为 28（偶数），本地链接 1 个且目标存在；所改工作负载、时间线和 TPOT 算例已手工核算。
 - 全章公式源码/语义复核与目标平台/PDF 公式渲染仍待第六册收尾门禁；静态检查不替代 PDF 视觉验收。未运行代码 demo 或测试。
 
@@ -196,7 +196,7 @@
 
 ### 当前验证状态
 
-- `git diff --check -- book-06-llm-deployment/chapters/07-量化与模型压缩.md research/book06-serving-deployment-evidence-2026-11-18.md`：通过。
+- `git diff --check -- book-06-llm-deployment/chapters/07-量化与模型压缩.md research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md`：通过。
 - 第 7 章 `~~~` 围栏 44 行、反引号围栏 4 行，均为偶数；本地 Markdown 链接目标全部存在；与原稿相比未改动标题结构。
 - 手工复核 GPTQ 两输入输出轨迹、SmoothQuant 尺度与通道幅值、KL loss、KIVI 比例、vLLM AUC 相对下降，以及第 17 节 7B 权重和 16 请求 KV 账本。代码 demo 和测试没有运行。
 - PDF/目标平台公式视觉渲染及逐式全册收尾门禁仍待第六册正文收尾时统一执行；静态检查不冒充渲染通过。
@@ -274,7 +274,7 @@
 
 ### 当前验证状态
 
-- git diff --check -- book-06-llm-deployment/chapters/10-多模态部署.md research/book06-serving-deployment-evidence-2026-11-18.md：通过。
+- git diff --check -- book-06-llm-deployment/chapters/10-多模态部署.md research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md：通过。
 - 章节原有 73 行标题与 HEAD 完全一致；波浪线围栏 80 行、反引号围栏 6 行，均成对；章节无本地 Markdown 文件链接；旧式 math 围栏不存在。
 - 本轮算例手工复核：OCR 队列 8×0.25=2、利用率 80%；patch 网格 57×75=4,275；上下文 2,176+1,920+1,024=5,120，精简文字证据后为 4,096；KV Cache 512 MiB；OCR precision 27/29、recall/exact match 27/30、F1 约 91.5%、证据可定位 24/27；ASR WER 3%、RTF 0.30；TTS 三路简单平均 RTF 0.83；视频账本 27×256=6,912、相对 120×256=30,720 少约 77.5%；容量流水账 1,168 ms 对 986 ms；首声服务器约 1,340 ms、预缓冲后约 1,540 ms；100 个发票任务中的合成有效完成率 86%；混合工作量示例 31.2 单位。
 - 本章所有公式的源码/数学语义逐式复核仍随全册收尾门禁处理；PDF/目标平台公式视觉渲染未检查。代码 demo 与测试未运行。

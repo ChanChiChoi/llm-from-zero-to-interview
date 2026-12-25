@@ -14,7 +14,7 @@
 - 将 PagedAttention 解释为分页 KV 的内存映射和 kernel 访问协作；说明逻辑/物理 block、kernel 读取过程，以及 block manager、scheduler、attention kernel 的职责边界。
 - 保留块大小取舍、`past_key_values` 与 PagedAttention 的层次差异、continuous batching 关系、prefix sharing、面试类比、误区、练习和 vAttention 对照；把具体共享命中与版本边界写清。
 - 收窄 vAttention 主张：只说明 ASPLOS 2025 论文中的连续虚拟地址与 CUDA VMM 按需物理映射设计，以及论文和 CUDA 文档呈现的工程约束；不声称普遍部署或跨 workload 胜出。
-- 本轮外部证据、教学来源、检索词及不纳入的性能泛化主张记在 `research/book24-pagedattention-practical-evidence-2026-12-08.md`。
+- 本轮外部证据、教学来源、检索词及不纳入的性能泛化主张记在 `research/book-24-llm-inference-engine/book24-pagedattention-practical-evidence-2026-12-08.md`。
 
 ## 校验与遗留项
 

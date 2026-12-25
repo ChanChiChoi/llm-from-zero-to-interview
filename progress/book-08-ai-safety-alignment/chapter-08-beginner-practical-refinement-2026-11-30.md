@@ -5,7 +5,7 @@
 - 完整阅读了本章正文，并按“控制位置—任务结果—副作用—系统后果”检查讲解链。章节已经先用知识助手故障、开车和方向盘类比建立直觉，再讲方向构造与强度扫描，最后进入指标、公式、案例和 toy demo；公式没有先于任务问题出现。保留了这一讲解顺序。
 - 将 §9.5 的 CAA 安全审计样本范围明确为 JailbreakBench；在 §15.2 列出正式论文来源和最高 ASR 变化的作用域。
 - 将 SteeringSafety 说明补为 arXiv v3、ICML 2026 和三个被测 checkpoint，避免把跨视角纠缠写成一般模型定律。
-- 将输入扰动论文的引用从 v1/首稿更新为 arXiv v2（2026-10-31），并在 `research/activation-steering-evidence-2026-11-03.md` 中记录当前版本、方法范围和边界。
+- 将输入扰动论文的引用从 v1/首稿更新为 arXiv v2（2026-10-31），并在 `research/跨册专题/综合研究/activation-steering-evidence-2026-11-03.md` 中记录当前版本、方法范围和边界。
 - 在 `PAPERS.md` 的表示工程与 activation steering 阅读入口补充 CAA 安全副作用审计。
 
 ## 核验结果

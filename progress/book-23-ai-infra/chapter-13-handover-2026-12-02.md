@@ -5,7 +5,7 @@
 - 状态：正文与章节大纲已重写；本轮完成静态核对。
 - 正文：`book-23-ai-infra/chapters/13-训练任务调度-队列-优先级-抢占-公平性和配额.md`
 - 章节大纲：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/13-训练任务调度-队列-优先级-抢占-公平性和配额.md`
-- 研究记录：`research/book23-training-scheduling-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-training-scheduling-2026-12-02.md`
 
 ## 本轮处理
 

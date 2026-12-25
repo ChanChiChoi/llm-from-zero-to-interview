@@ -11,7 +11,7 @@
 ## 研究与阅读
 
 - 已完整回读第八章正文、代码 demo、练习和小结，并核对本册目录的第八章契约。
-- 本章生成、表示和评估事实复核既有研究记录，并检索核对 WBench、PVBench 与 V-JEPA 2 官方研究页；来源与边界见 [`book15-ch08-video-world-model-practical-evidence-2026-12-02.md`](../../research/book15-ch08-video-world-model-practical-evidence-2026-12-02.md)。
+- 本章生成、表示和评估事实复核既有研究记录，并检索核对 WBench、PVBench 与 V-JEPA 2 官方研究页；来源与边界见 [`book15-ch08-video-world-model-practical-evidence-2026-12-02.md`](../../research/book-15-multimodal-generative-models/book15-ch08-video-world-model-practical-evidence-2026-12-02.md)。
 - 代码 demo 属于正文示例，禁止运行；公式及示例只做静态源码和算术一致性检查。
 
 ## 完成交付

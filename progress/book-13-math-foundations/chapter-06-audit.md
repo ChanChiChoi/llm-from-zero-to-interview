@@ -14,7 +14,7 @@
 
 - **检索日期与时间窗：** 2026-11-09；以统计学习稳定概念为基础，核查 2018–2026 年记忆、重复、语义近重复、推理后训练检测和榜单污染证据。
 - **扫描问题：** 过参数化的单调复杂度直觉是否需要限定；记忆与可迁移结构如何形成可测对照；重复样本如何改变经验风险权重；exact/近重复检测能支持什么污染结论；RL 后训练是否会改变检测信号；污染对绝对分数和相对排序的影响是否相同。
-- **资料类型：** 统计学习教材、官方 API 文档、原始论文/会议论文、2026 预印本及论文作者配套代码仓库。事实、版本、实际阅读范围和边界集中见[泛化、数据重复与污染证据记录](../../research/generalization-and-benchmark-contamination-evidence-2026-11-09.md)和[评估设计与污染检测证据记录](../../research/evaluation-design-uncertainty-and-contamination-2026.md)。
+- **资料类型：** 统计学习教材、官方 API 文档、原始论文/会议论文、2026 预印本及论文作者配套代码仓库。事实、版本、实际阅读范围和边界集中见[泛化、数据重复与污染证据记录](../../research/跨册专题/评测与安全/generalization-and-benchmark-contamination-evidence-2026-11-09.md)和[评估设计与污染检测证据记录](../../research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md)。
 
 | 候选主题 | 证据和去向 | 处理理由与边界 |
 | --- | --- | --- |
@@ -69,7 +69,7 @@
 ## link_status
 
 - 章节有 3 个本地跨章链接，目标均存在：第四章优化器与 AdamW 主讲、第七册第五章污染检测与可信评估、第十三册第九章评估统计与显著性。目录 20 个本地章节链接均有效。
-- 研究来源入口集中于[本章研究证据记录](../../research/generalization-and-benchmark-contamination-evidence-2026-11-09.md)及现有评估设计证据记录。未在本轮逐个探测所有外链 HTTP 状态，也未验证未发布工作区的 GitHub 展示。
+- 研究来源入口集中于[本章研究证据记录](../../research/跨册专题/评测与安全/generalization-and-benchmark-contamination-evidence-2026-11-09.md)及现有评估设计证据记录。未在本轮逐个探测所有外链 HTTP 状态，也未验证未发布工作区的 GitHub 展示。
 
 ## sync_status
 

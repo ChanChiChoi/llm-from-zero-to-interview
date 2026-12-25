@@ -14,7 +14,7 @@
 
 - §14.22 更新案例时间说明：官方 xAI/Anthropic 发布页复核到 2026-11-30，动态第三方页面仍保留其正文标注的具体查阅日。
 - 将 §14.22.3 改为 Fable 5.1→5.2 版本审计：加入 Anthropic 发布表报告的 OSWorld 2.1 offline-set partial `89.3%/83.5%`，说明表格按各模型最高可用 effort（除非另注）且默认开启 safeguards；与 5.1 System Card 中 OSWorld 2.0 partial/strict `77.9%/41.7%` 分开，不计算跨 revision 的版本提升率。明确新值仍是发布方结果，不是独立复现。
-- 在 `research/book07-frontier-model-claim-evidence-2026-11-26.md` 保存 2026-11-30 官方发布页复核范围、事实和边界；在 `PAPERS.md` 单列 Fable 5.2 入口并回链研究记录。
+- 在 `research/book-07-evaluation-experiments/book07-frontier-model-claim-evidence-2026-11-26.md` 保存 2026-11-30 官方发布页复核范围、事实和边界；在 `PAPERS.md` 单列 Fable 5.2 入口并回链研究记录。
 - 一手来源：[Anthropic Fable/Mythos 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)（2026-11-09）；页面方法脚注指向其 [System Card](https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf)。发布页支持其报告表格和说明；未从 PDF 读取器提取新方法细节。xAI Grok 4.7 发布页与 API 页面于 2026-11-30 复核；Opus 5.5 发布页仍标 2026-09-22。没有刷新 DataCurve/Artificial Analysis 动态数据，正文仍把其读数限制在 2026-11-26/27 页面快照。
 
 ## 静态验收与边界

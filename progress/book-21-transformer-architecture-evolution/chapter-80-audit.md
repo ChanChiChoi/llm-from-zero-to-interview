@@ -14,7 +14,7 @@
 
 技术报告 v2 支持 196B/11B backbone、含 MTP-3 的 198B/13B 表格、45 层构成、S3F1 起始顺序、窗口/头数、MTP 偏移与训练安排、30B-A3B 消融和 gate 定义。固定 Hugging Face config revision 支持 layer_types、层数、最大序列长度和 MTP 层数。模型卡另列 196.81B（196B backbone + 0.81B Head），并报告吞吐和 BrowseComp with/without Context Manager；这一参数范围与技术报告统计没有完全对账，本文保留差异。当前公开 vLLM recipe 配置一层 MTP 和一个 speculative token；模型卡仍说明 full MTP3 未可用。两者是公开文档状态，不是本地 runtime 测试。Chen 等 speculative sampling 论文支撑通用验证与残差校正机制，不把其 Chinchilla 加速数字移用于 Step 3.5。
 
-完整检索词、来源版本、阅读位置、来源支持范围和未验证项见[第 80 章研究记录](../../research/step-3-5-flash-s3f1-mtp-evidence-2026-11-25.md)。
+完整检索词、来源版本、阅读位置、来源支持范围和未验证项见[第 80 章研究记录](../../research/book-21-transformer-architecture-evolution/step-3-5-flash-s3f1-mtp-evidence-2026-11-25.md)。
 
 ## 本轮改动
 

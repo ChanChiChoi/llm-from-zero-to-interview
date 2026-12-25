@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-本轮重新核对 ACL Anthology 的 LLM Forensics 发表页、DAME arXiv v2、NeurIPS 2025 feature explanation 论文页、ICLR 2026 formal interpretability 论文页和 SAEBench arXiv v4。主要版本与证据作用域已追加至 `research/mechanistic-interpretability-evidence-2026-11-03.md` 的 2026-11-27 复核节。
+本轮重新核对 ACL Anthology 的 LLM Forensics 发表页、DAME arXiv v2、NeurIPS 2025 feature explanation 论文页、ICLR 2026 formal interpretability 论文页和 SAEBench arXiv v4。主要版本与证据作用域已追加至 `research/跨册专题/综合研究/mechanistic-interpretability-evidence-2026-11-03.md` 的 2026-11-27 复核节。
 
 ## 校验与遗留项
 

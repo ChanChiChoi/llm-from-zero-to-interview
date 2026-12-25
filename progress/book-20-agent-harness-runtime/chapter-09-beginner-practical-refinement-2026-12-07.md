@@ -29,7 +29,7 @@
 
 ## 研究资料
 
-- 新建 `research/book20-ch09-trace-observability-current-evidence-2026-12-07.md`，记录 OpenTelemetry 当前概念、Metrics 与 Sampling 合同、W3C Trace Context、GenAI 约定成熟度、OpenAI SDK 数据路径、Anthropic 工程报告与 OWASP Logging 建议及适用边界。
+- 新建 `research/book-20-agent-harness-runtime/book20-ch09-trace-observability-current-evidence-2026-12-07.md`，记录 OpenTelemetry 当前概念、Metrics 与 Sampling 合同、W3C Trace Context、GenAI 约定成熟度、OpenAI SDK 数据路径、Anthropic 工程报告与 OWASP Logging 建议及适用边界。
 - 产品与标准事实按核对日期写入，供应商自述明确标为作者经验；本章时间线和指标样例仍标注为教学构造。
 
 ## 验收与遗留

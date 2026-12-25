@@ -18,7 +18,7 @@
 ## evidence
 
 - benchmark 定位引用 HELM、BIG-bench、MMLU、GPQA、LiveCodeBench、SWE-bench 的固定论文版本，并提示任务单位、benchmark 快照、测试与 harness 不同，结果不能直接合并排序；lm-evaluation-harness 和 OpenAI Evals 仓库只作为实现入口。
-- 复核评估集饱和、污染检测脆弱性、污染方法综述、deep research 检索时泄漏、judge 位置偏差、开放 rubric 评分风险和可复现评估研究。新发现的 GEM 2026 综述及 Search-Time Contamination 证据和阅读边界记录在[评估设计研究记录](../../research/evaluation-design-uncertainty-and-contamination-2026.md)。
+- 复核评估集饱和、污染检测脆弱性、污染方法综述、deep research 检索时泄漏、judge 位置偏差、开放 rubric 评分风险和可复现评估研究。新发现的 GEM 2026 综述及 Search-Time Contamination 证据和阅读边界记录在[评估设计研究记录](../../research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md)。
 - GEM 综述和 Search-Time Contamination 本轮仅读官方论文摘要/元数据，正文不比较其方法效应量，也将约 4% 限定为论文所测设置。评估集饱和结果来自预印本且是观察性关联，不解释为因果；ICLR 污染检测结果限定于作者模型、污染构造和后训练设置；judge 偏差限定在对应 judge、候选顺序和任务。
 - 论文、官方基准/代码入口、动态产品说明和教学构造在正文中分开说明；章节没有全量外部链接可达性扫描。
 

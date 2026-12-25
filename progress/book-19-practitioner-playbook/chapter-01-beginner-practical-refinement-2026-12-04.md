@@ -14,7 +14,7 @@
 - 在 1.10 和 1.17 区分仍可查看的 Agent trace 与已于 2026-11-30 关闭的 Evals dashboard trace grading 工作流，并更新当前重复评估迁移说明。
 - 补明 OpenTelemetry 生产环境可将内容放在独立受控存储、span 保留引用的建议，并保留 SDK 与本地治理需验证的边界。
 - 将 NIST AI RMF 状态核对日期更新为 2026-12-04，说明 1.0 正在修订且框架用于自愿风险管理。
-- 研究来源与适用边界见 [`book19-ch01-troubleshooting-evidence-current-sources-2026-12-04.md`](../../../research/book19-ch01-troubleshooting-evidence-current-sources-2026-12-04.md)。
+- 研究来源与适用边界见 [`book19-ch01-troubleshooting-evidence-current-sources-2026-12-04.md`](../../research/book-19-practitioner-playbook/book19-ch01-troubleshooting-evidence-current-sources-2026-12-04.md)。
 
 ## 静态验收与未完成项
 

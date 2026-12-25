@@ -18,7 +18,7 @@
 - 在首次出现处补充 benchmark、HELM、LLM judge、Agent、JSON、system prompt、Shadow、canary 等必要解释。
 - 按模块 04 改为数学定界符的范围、比例、次数、准确率、百分比、$p_{95}$、时延和成本值；移除 OpenAI Evals API 指引（页面目前显示计划于 2026-11-30 停止服务），改引 Airbnb 工程实践文章。未更动第 11 节代码。
 
-新增研究证据：`research/book07-evaluation-overview-practical-evidence-2026-11-30.md`。已有 HELM、SWE-bench 和 judge 位置偏差材料仍按此前研究记录支持，本轮未重查这些未改变的主张。
+新增研究证据：`research/book-07-evaluation-experiments/book07-evaluation-overview-practical-evidence-2026-11-30.md`。已有 HELM、SWE-bench 和 judge 位置偏差材料仍按此前研究记录支持，本轮未重查这些未改变的主张。
 
 ## 验收状态
 

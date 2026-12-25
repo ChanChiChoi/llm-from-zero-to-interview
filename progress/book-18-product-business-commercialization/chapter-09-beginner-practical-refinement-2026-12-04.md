@@ -17,7 +17,7 @@
 - 将两个行内删除比例从 `\\(...\\)` 改为规范要求的 `$...$` 源格式；公式语义及数值未改。
 - 继续保留合同助手主例、数据生命周期流程和删除对象清单，使用法规表、控制检查清单与面试答法组合讲解，未改变章节定位。
 
-研究依据与适用边界记录见 [`book18-ch09-privacy-governance-current-sources-2026-12-04.md`](../../../research/book18-ch09-privacy-governance-current-sources-2026-12-04.md)。
+研究依据与适用边界记录见 [`book18-ch09-privacy-governance-current-sources-2026-12-04.md`](../../research/book-18-product-business-commercialization/book18-ch09-privacy-governance-current-sources-2026-12-04.md)。
 
 ## 静态验收与未完成项
 

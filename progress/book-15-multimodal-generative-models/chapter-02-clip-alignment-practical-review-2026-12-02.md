@@ -16,7 +16,7 @@
 - 检索指标先从“前 K 条里是否出现相关结果”和“相关结果排在第几位”解释 Recall@K 与 MRR，再给定义。
 - 维度、温度、batch、prompt ensemble 和指标算例中的变量尽量按逐步计算或短列表说明，减少同一句里连续堆叠公式。
 
-没有改动两个代码块，也没有运行代码或测试。CLIP 目标、固定代码 revision 与 prompt 证据的来源和适用边界见[研究笔记](../../research/book15-clip-alignment-mechanism-and-prompt-evidence-2026-12-02.md)。
+没有改动两个代码块，也没有运行代码或测试。CLIP 目标、固定代码 revision 与 prompt 证据的来源和适用边界见[研究笔记](../../research/book-15-multimodal-generative-models/book15-clip-alignment-mechanism-and-prompt-evidence-2026-12-02.md)。
 
 ## 静态核验与限制
 

@@ -21,7 +21,7 @@
 | LoRA、DPO、RULER 例子 | LoRA v2 的指定模型/任务结果；DPO v3 的偏好建模假设及情感控制、摘要、单轮对话比较；RULER v3 的可配置任务及多 needle、多跳、聚合任务。 | 紧邻相关结论添加原始来源，限缩其适用设置；不外推成普遍方法排名或长上下文总体能力。 |
 | AI research agent / 自动化研究 | 属于册级扫描保留的第十三章候选，不是本章研究方法总览的必要展开；相关 benchmark 的任务和分数不等价。 | 本章不扩成新专题；按架构审计留给第十三章定向扫描。 |
 
-新核验事实、来源版本、阅读范围和证据边界只记录于 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md)。候选纳入方式和本章修改决定仅记录于本进度文件。
+新核验事实、来源版本、阅读范围和证据边界只记录于 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md)。候选纳入方式和本章修改决定仅记录于本进度文件。
 
 ## 修改决定与结果
 

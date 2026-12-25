@@ -19,7 +19,7 @@
 
 ## 研究记录
 
-第6章正文主张的来源版本、证据范围与不可外推边界见 [优化器与学习率策略精修证据](../../research/optimizer-schedule-refinement-evidence-2026-11-24.md)。本轮记录只保存任务状态与修改摘要；研究事实留在 `research/`。
+第6章正文主张的来源版本、证据范围与不可外推边界见 [优化器与学习率策略精修证据](../../research/book-05-llm-training/optimizer-schedule-refinement-evidence-2026-11-24.md)。本轮记录只保存任务状态与修改摘要；研究事实留在 `research/`。
 
 ## 验收与限制
 

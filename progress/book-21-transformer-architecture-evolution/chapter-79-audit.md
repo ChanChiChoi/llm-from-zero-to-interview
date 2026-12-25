@@ -12,7 +12,7 @@
 
 Mistral 官方发布、模型文档与固定模型卡/config revision 支持发布主张、公开上下文及结构字段；Transformers 引入 Mistral4 的固定实现支持指定实现中的 MLA cache 与共享专家数据流。EAGLE ICML/PMLR 原论文与 EAGLE-3 论文用于区分方法代际、树验证和校正规则；Stanford 课程讲义与 NVIDIA 技术文章用于教学解释。NVIDIA Transformer Engine 2.19 只定义通用 NVFP4 层级格式；Mistral 固定 NVFP4 model-card revision 支持制品来源描述，但没有完整逐层 recipe。
 
-模型发布文章写 6B active 及含 embedding/output 时 8B，模型卡和产品页写约 6.5B activated/token；差异未由可见资料对账。模型卡/产品页标称 256K，固定配置的位置字段为 1,048,576；字段本身不证明 1M 有效上下文。详细来源、revision、推导和边界见[第 79 章研究记录](../../research/mistral-small-4-eagle-nvfp4-2026-11-25.md)。
+模型发布文章写 6B active 及含 embedding/output 时 8B，模型卡和产品页写约 6.5B activated/token；差异未由可见资料对账。模型卡/产品页标称 256K，固定配置的位置字段为 1,048,576；字段本身不证明 1M 有效上下文。详细来源、revision、推导和边界见[第 79 章研究记录](../../research/book-21-transformer-architecture-evolution/mistral-small-4-eagle-nvfp4-2026-11-25.md)。
 
 ## 本轮改动
 
@@ -31,4 +31,3 @@ Mistral 官方发布、模型文档与固定模型卡/config revision 支持发�
 - GitHub MathJax 页面未实际查看，公式视觉验收仍待完成；模型制品未下载，EAGLE/NVFP4 联合运行、接受率和量化质量均未实测。外链终审、目标读者试读及第二十一册连续复读仍属于全册门禁。
 
 下一章为第 80 章《Step 3.5 Flash：MTP-3、滑动窗口和 11B 激活参数》。第二十一册第 1—79 章已完成首轮正文审阅与修订，第 80—95 章共 16 章待精修；全套书精修 goal 继续 active。
-

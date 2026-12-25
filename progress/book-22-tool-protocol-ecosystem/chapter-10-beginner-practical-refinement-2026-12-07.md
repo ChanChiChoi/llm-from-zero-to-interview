@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-本轮联网核对 OpenAI Tool Search、Anthropic Tool Search、MCP 2026-07-28 Tools 规范和 OpenAI Evaluation best practices。新证据及支持边界见 `research/capability-discovery-visible-tool-set-2026-12-07.md`。
+本轮联网核对 OpenAI Tool Search、Anthropic Tool Search、MCP 2026-07-28 Tools 规范和 OpenAI Evaluation best practices。新证据及支持边界见 `research/book-22-tool-protocol-ecosystem/capability-discovery-visible-tool-set-2026-12-07.md`。
 
 ## 修改内容
 

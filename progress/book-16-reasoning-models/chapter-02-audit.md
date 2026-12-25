@@ -19,7 +19,7 @@
 | 搜索、self-consistency、verifier、process supervision 与 Tree-of-Thought | 本章只作为 CoT 相邻机制与交接，不重复主讲；分别链接第三至第六章。预算路由保留在任务选择层，test-time scaling 和动态预算策略交第七、十三、十八章。 |
 | 轨迹暴露与安全检查 | 引用 Hidden Thoughts Are Not Secret 与 TRACE 的限定性结果；不外推闭源服务风险率或生产检测器效果，治理交第八册。 |
 
-章级核查复用的来源证据已记在[test-time compute 与评估研究记录](../../research/test-time-compute-and-evaluation-2026.md)和[泛化与 benchmark contamination 研究记录](../../research/generalization-and-benchmark-contamination-evidence-2026-11-09.md)。本轮没有把审计状态或写作修改过程写入 `research/`。
+章级核查复用的来源证据已记在[test-time compute 与评估研究记录](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)和[泛化与 benchmark contamination 研究记录](../../research/跨册专题/评测与安全/generalization-and-benchmark-contamination-evidence-2026-11-09.md)。本轮没有把审计状态或写作修改过程写入 `research/`。
 
 ## 正文修改
 

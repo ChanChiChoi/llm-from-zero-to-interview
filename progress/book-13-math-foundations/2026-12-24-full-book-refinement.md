@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第十三册《大模型数学基础》：先联网核查最新资料，复核总纲/目录与章节小节设计，再检查各章中心思想与正文，最后补面试题。此前 2026-12-02 的逐章审计与 practical refinement 记录保留在 progress/book-13-math-foundations/；本轮在此基础上补全设计目录、修复章节结构、扩写薄节并新增每章面试题。
 
-1. **联网核查**：2026-12-24 检索/核对最新数学与 LLM 实证资料，来源与边界见 research/book-13-math-foundations-2026-12-24.md。
+1. **联网核查**：2026-12-24 检索/核对最新数学与 LLM 实证资料，来源与边界见 research/book-13-math-foundations/book-13-math-foundations-2026-12-24.md。
    - ACL 2026 论文 Tan et al.《Scaling Behaviors of LLM Reinforcement Learning Post-Training》报告数学推理 RL 后训练在 Qwen2.5（0.5B–72B）/Llama 3（1B–70B）、GRPO 等设置下的可预测幂律、学习效率饱和与数据量/重用规律；写入第 8 章 8.19.4 与 8.21，限定为特定数学推理/算法/数据/评测条件，不外推所有 RL/Agent/安全或训练配方。
    - 2026 arXiv:2610.28937 关于推理时模型偏移下 conformal prediction 的交换性/覆盖问题（量化模式/温度等部署配置变化破坏匹配校准覆盖；最大阈值/潜状态路由对冲）写入第 7 章 7.14.3 与 7.20，标注通过检索摘要/索引阅读、未独立核对全文，覆盖保证不是所有部署配置通用。
    - 正文已有 2026 来源（ICLR 2026 语义校准/表示压缩/污染检测/Noisy but Valid、ACL 2026 TRIVIA+、LoRA-α 预印本/ICML 2026 等）在本轮保留原有条件与日期；检索中的二手宣传/未核对录取与公式数字未写入正文。

@@ -5,7 +5,7 @@
 ## 修改文件
 
 - 正文：`book-05-llm-training/chapters/12-多模态训练.md`
-- 研究证据：`research/multimodal-training-refinement-evidence-2026-11-24.md`
+- 研究证据：`research/book-05-llm-training/multimodal-training-refinement-evidence-2026-11-24.md`
 
 ## 精修内容
 
@@ -19,7 +19,7 @@
 
 - 对照第十二章契约核对章节骨架，未发现缺少的主体标题。
 - Markdown 静态检查：围栏配对正常、行内 `$` 分隔符为偶数、本地链接目标缺失 0、尾随空白 0。
-- `git diff --check -- book-05-llm-training/chapters/12-多模态训练.md research/multimodal-training-refinement-evidence-2026-11-24.md` 通过。
+- `git diff --check -- book-05-llm-training/chapters/12-多模态训练.md research/book-05-llm-training/multimodal-training-refinement-evidence-2026-11-24.md` 通过。
 - 未运行代码示例、模型训练、测试或 PDF 构建。
 
 ## 待续

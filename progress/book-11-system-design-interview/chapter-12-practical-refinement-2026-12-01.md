@@ -10,7 +10,7 @@
 - 将风险信号、策略决定和业务执行事实分开解释；强调工具服务独立校验权限、确认、幂等和 UNKNOWN 状态。
 - 用表格、状态图、时序回放、容量估算、严重度指标例子和 Python 审计片段组合教学；指标和公式放在具体样例之后。
 - 新增 12.21 面试回答步骤，覆盖澄清边界、请求链路、状态、验证证据和工程取舍。
-- 本章事实与来源边界记录在 `research/book11-chapter12-safety-review-system-structure-evidence-2026-12-01.md`。
+- 本章事实与来源边界记录在 `research/book-11-system-design-interview/book11-chapter12-safety-review-system-structure-evidence-2026-12-01.md`。
 
 ## 核验
 
@@ -23,4 +23,3 @@
 ## 后续
 
 - 继续精修第 11 册第 13 章及之后章节；按章节设计和正文确定范围，不以旧 progress 记录决定跳过章节。
-

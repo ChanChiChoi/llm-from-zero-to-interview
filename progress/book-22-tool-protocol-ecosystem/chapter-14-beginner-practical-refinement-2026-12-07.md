@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-核对 OpenTelemetry trace data model、sampling 与 GenAI Execute Tool convention，W3C Trace Context、OWASP Logging Cheat Sheet、OpenAI Evaluate agent workflows，以及 UC Berkeley 分布式系统 record/replay 技术报告。来源与适用边界记录于 `research/tool-call-tracing-audit-privacy-and-evaluation-2026-12-07.md`。
+核对 OpenTelemetry trace data model、sampling 与 GenAI Execute Tool convention，W3C Trace Context、OWASP Logging Cheat Sheet、OpenAI Evaluate agent workflows，以及 UC Berkeley 分布式系统 record/replay 技术报告。来源与适用边界记录于 `research/book-22-tool-protocol-ecosystem/tool-call-tracing-audit-privacy-and-evaluation-2026-12-07.md`。
 
 ## 修改内容
 

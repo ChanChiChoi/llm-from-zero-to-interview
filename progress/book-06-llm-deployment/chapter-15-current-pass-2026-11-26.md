@@ -10,7 +10,7 @@
 - 在异常值/研究方法部分增加三条实验路线地图：MR-GPTQ 对应 block 内旋转与误差补偿，Four Over Six 对应近饱和值的候选 scale，OAS/MBS 对应 E8M0 scale 粒度；同时提醒这些不是互换配方或自动诊断结论。
 - 增加 NVIDIA Qwen3.6 W4A16/W4A4 案例，说明低位权重可能因 BF16 激活与解包回退而变慢，并记录具体 shape/并发边界。
 - 增加 QAD 输出长度与 token 上限命中数据，提示任务分数不变时仍需核对输出 token、停止行为与长度上限。
-- 新增来源证据记录：[FP4 部署证据核对](../../research/book06-fp4-deployment-evidence-2026-11-26.md)。
+- 新增来源证据记录：[FP4 部署证据核对](../../research/book-06-llm-deployment/book06-fp4-deployment-evidence-2026-11-26.md)。
 
 ## 验收边界
 

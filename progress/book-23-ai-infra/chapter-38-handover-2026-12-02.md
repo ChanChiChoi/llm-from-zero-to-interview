@@ -6,7 +6,7 @@
 
 - 正文：`book-23-ai-infra/chapters/38-模型仓库-权重-tokenizer-配置-adapter和量化版本.md`
 - 大纲：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/38-模型仓库-权重-tokenizer-配置-adapter和量化版本.md`
-- 研究：`research/book23-model-registry-artifact-compatibility-2026-12-02.md`
+- 研究：`research/book-23-ai-infra/book23-model-registry-artifact-compatibility-2026-12-02.md`
 
 ## 编辑判断
 

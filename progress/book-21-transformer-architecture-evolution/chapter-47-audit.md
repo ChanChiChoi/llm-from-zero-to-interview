@@ -21,7 +21,7 @@
 
 ## 研究与证据
 
-新知识、原文阅读位置及证据边界见[MoE、SSM 与 Attention 组合架构研究记录](../../research/moe-ssm-attention-composition-2026-11-23.md)。依据 Jamba ICLR 2025 正式论文核对 block 配置、MoE-MLP 插入位置以及 1.3B/250B-token、7B/50B-token 消融；AI21 发布方文章只作为架构图讲解入口。依据 BlackMamba 原始预印本核对 Mamba+routed-MLP 结构及作者报告的参数/训练设置。依据 Routing Mamba NeurIPS 2025 正式论文核对共享路由、Mamba 投影与 Samba 对照；约 23% FLOPs 差值限定在 421M/1.0B 对 511M、SlimPajama 20B tokens、8×A100、4K 验证及单次 4K forward 口径。未将异构论文分数合并为排名。
+新知识、原文阅读位置及证据边界见[MoE、SSM 与 Attention 组合架构研究记录](../../research/book-21-transformer-architecture-evolution/moe-ssm-attention-composition-2026-11-23.md)。依据 Jamba ICLR 2025 正式论文核对 block 配置、MoE-MLP 插入位置以及 1.3B/250B-token、7B/50B-token 消融；AI21 发布方文章只作为架构图讲解入口。依据 BlackMamba 原始预印本核对 Mamba+routed-MLP 结构及作者报告的参数/训练设置。依据 Routing Mamba NeurIPS 2025 正式论文核对共享路由、Mamba 投影与 Samba 对照；约 23% FLOPs 差值限定在 421M/1.0B 对 511M、SlimPajama 20B tokens、8×A100、4K 验证及单次 4K forward 口径。未将异构论文分数合并为排名。
 
 未运行本地模型、代码、API、kernel 或 benchmark；未重建或更新 PDF。
 

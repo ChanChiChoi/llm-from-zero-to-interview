@@ -19,7 +19,7 @@
 - 核对 Hugging Face Streamer 当前文档、WHATWG SSE 标准、Python Queue 文档和 OpenAI streaming API 文档。
 - 核对 vLLM v0.18.1 async engine 对请求输出队列和断连 abort 的实现示例，以及 v0.21.0 disconnect cancellation helper。
 - 阅读 Fireworks 公开 SSE 工程复盘与 LLM/VLM serving 课程讲义，补充代理缓冲、idle timeout、慢消费者与取消路径的实践讲解；案例只在报告条件内使用。
-- 证据边界与未验证项已记入 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“token streaming、SSE、取消与 backpressure”一节。
+- 证据边界与未验证项已记入 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“token streaming、SSE、取消与 backpressure”一节。
 
 ## 校验与遗留项
 

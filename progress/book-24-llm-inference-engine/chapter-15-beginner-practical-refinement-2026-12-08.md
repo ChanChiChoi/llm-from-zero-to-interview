@@ -16,7 +16,7 @@
 - 解释 PyTorch allocated/reserved/peak 与 engine KV cache 指标的不同；给出标准稠密 K/V 的理想化显存估算和明确限制，不把估算当作实际 benchmark 或准入保证。
 - 加入固定并发、固定请求率、Poisson、突发和阶梯 workload 的问题差异；以官方 benchmark/tool 定义作为实例，未把某一种压测方式当成行业默认。
 - 把结果分析组织成“观测—候选原因—下一项验证”，指出 MiniEngine 限制是结构推断，不是本地实测结论。
-- 研究证据、来源版本和未验证边界记录在 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“LLM serving 指标、workload 与显存观测”节。
+- 研究证据、来源版本和未验证边界记录在 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“LLM serving 指标、workload 与显存观测”节。
 
 ## 校验与遗留项
 

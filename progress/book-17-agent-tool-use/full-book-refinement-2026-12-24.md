@@ -49,7 +49,7 @@
 
 ## 研究依据
 
-- 本轮书册级联网检索（2026-12-24）：Agent 评估综述（arXiv:2507.21504、arXiv:2503.16416）、提示注入综述线索、多步 Agent 静默失败工程博客、Agent 面试/面经主题线索；记录见 `research/book17-full-book-refinement-2026-12-24.md`。
+- 本轮书册级联网检索（2026-12-24）：Agent 评估综述（arXiv:2507.21504、arXiv:2503.16416）、提示注入综述线索、多步 Agent 静默失败工程博客、Agent 面试/面经主题线索；记录见 `research/book-17-agent-tool-use/book17-full-book-refinement-2026-12-24.md`。
 - 正文引用沿用并核对各章现有公开论文、官方文档、benchmark 与工程资料链接（Kimi K3/K3.1 Pro 资料、OpenAI Agents/Model Spec、OWASP、SWE-bench、WebArena、OSWorld、GraphRAG、Memory 相关论文等）；外部来源的支持范围与限制已在正文各章标注。
 - 本轮未重新逐个抓取全部外链页面；外链可访问性保留为后续门禁。未运行任何代码/demo/benchmark，未加载模型权重，未构建 PDF。
 
@@ -58,7 +58,7 @@
 - 15 章正文与 15 份设计大纲标题逐章一致（脚本比对通过；7 章大小写已同步）。
 - 本地 Markdown 链接目标全量检查：第17册目录/简介/15章与设计目录均无缺失本地目标。
 - 各章代码围栏 ``` 与 `~~~` 数量均为偶数（成对）；行内数学分隔符 `$` 未转义计数均为偶数；Mermaid/JSON/YAML/text 围栏保留。
-- `git diff --check -- book-17-agent-tool-use 写作规范/.../book-17-agent-tool-use progress/book-17-agent-tool-use research/book17-full-book-refinement-2026-12-24.md` 通过。
+- `git diff --check -- book-17-agent-tool-use 写作规范/.../book-17-agent-tool-use progress/book-17-agent-tool-use research/book-17-agent-tool-use/book17-full-book-refinement-2026-12-24.md` 通过。
 - 未做 GitHub/MathJax/Mermaid 目标平台实际渲染视觉检查；公式与图表渲染门禁未完成。未运行 PDF 构建。
 
 ## 遗留与风险
@@ -84,7 +84,7 @@
 ### 本轮方向调整
 
 1. 重新按“生产级 Agent 工程 + 面试”定位阅读简介/目录/总纲，明确每章需要“机制 + 研究数据/案例 + 失败边界 + 取舍 + 更多面试题”。
-2. 联网核验最新知识并写入 research/book17-deepening-2026-12-24.md：Anthropic context engineering / context editing / memory tool / long-running harness / writing tools for agents / multi-agent research / building effective agents；Claude Code context management 文档；MAST (arXiv:2503.13657)；CaMeL (arXiv:2503.18813)；AgentDojo (arXiv:2406.13352)；τ-bench (arXiv:2406.12045)；SWE-bench Verified/Pro 与 Terminal-Bench 2.0 统计；OSWorld/WebArena/AgentBench；OpenTelemetry GenAI 约定；Context Rot/NoLiMa 及 Compaction 研究（预印本）等；并核对了本仓库已有 2026 研究记录（context folding、long-running checkpoint、model-harness attribution、agent memory landscape 等）。
+2. 联网核验最新知识并写入 research/book-17-agent-tool-use/book17-deepening-2026-12-24.md：Anthropic context engineering / context editing / memory tool / long-running harness / writing tools for agents / multi-agent research / building effective agents；Claude Code context management 文档；MAST (arXiv:2503.13657)；CaMeL (arXiv:2503.18813)；AgentDojo (arXiv:2406.13352)；τ-bench (arXiv:2406.12045)；SWE-bench Verified/Pro 与 Terminal-Bench 2.0 统计；OSWorld/WebArena/AgentBench；OpenTelemetry GenAI 约定；Context Rot/NoLiMa 及 Compaction 研究（预印本）等；并核对了本仓库已有 2026 研究记录（context folding、long-running checkpoint、model-harness attribution、agent memory landscape 等）。
 3. 反推总纲/目录：确认在原有 15 章基础上新增两章——
    - 第 16 章 Context Engineering 与长任务（上下文预算、compaction/context editing、工具结果/子代理隔离、跨 session 续跑、评估/反模式）；
    - 第 17 章 Agent 可观测性与可靠性工程（静默失败/复合错误、trace/span/事件账本、超时/重试/幂等、outbox/补偿、租约/fencing、durable execution、预算/成本、发布/回归/线上监控/事故响应）。

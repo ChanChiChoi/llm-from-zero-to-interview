@@ -14,7 +14,7 @@
 
 ## 研究与证据
 
-- 本轮来源版本、支持范围和未验证事项：[研究记录](../../research/book24-multiworker-router-evidence-2026-12-09.md)。
+- 本轮来源版本、支持范围和未验证事项：[研究记录](../../research/book-24-llm-inference-engine/book24-multiworker-router-evidence-2026-12-09.md)。
 - 复核 vLLM 并行与 DP load balancing 文档、SGLang sgl-router policies/admission/retry 说明、NVIDIA Dynamo cache-aware routing 文档。
 - 未部署多 GPU/多 worker；未比较 round-robin、power-of-two、cache-aware 或 sticky 策略；未验证负载快照滞后、失败恢复、实际 retry、安全性或任何吞吐与延迟收益。
 

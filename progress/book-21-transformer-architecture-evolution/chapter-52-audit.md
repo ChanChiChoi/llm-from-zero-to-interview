@@ -11,7 +11,7 @@
 - Hoffmann 等人的原始论文支撑固定训练 FLOPs 下最小化预训练 loss、400 多个较小训练拟合前沿、Chinchilla/Gopher 相近报告预算案例及该大规模验证点有限等说明。正文将 $D/N\approx20$ 限定为实验估计的记忆点，没有把它写成跨模型与数据集定律。
 - 同一论文附录支撑 dense $6ND$ 作为近似账本及详细 FLOPs 对照。正文区分 token exposure、唯一数据和上下文长度，并指出长序列 attention、重计算、通信、设备利用率及 MoE 路由会超出简化口径。
 - PaLM 原始论文支撑模型/数据规模、Pathways 与 TPU v4 训练系统，以及 model-FLOPs utilization 和 hardware-FLOPs utilization 的两种口径；后者计入 rematerialization FLOPs。正文明确 PaLM 并非 Chinchilla 的同预算单变量对照。
-- NeurIPS 2024 复现研究和 JMLR 2025 数据受限研究分别支撑 scaling 拟合对 FLOPs 计数/训练协议的敏感性，以及唯一数据受限时重复 exposure 的边际价值变化。来源位置、日期和支持边界见[研究记录](../../research/chinchilla-palm-compute-optimal-evidence-2026-11-23.md)。
+- NeurIPS 2024 复现研究和 JMLR 2025 数据受限研究分别支撑 scaling 拟合对 FLOPs 计数/训练协议的敏感性，以及唯一数据受限时重复 exposure 的边际价值变化。来源位置、日期和支持边界见[研究记录](../../research/book-21-transformer-architecture-evolution/chinchilla-palm-compute-optimal-evidence-2026-11-23.md)。
 
 ## 正文和同步
 

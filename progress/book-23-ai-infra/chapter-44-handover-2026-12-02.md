@@ -8,7 +8,7 @@
 
 - 正文：book-23-ai-infra/chapters/44-ai-infra可观测性总览-metrics-logs-traces-events.md
 - 新建章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/44-ai-infra可观测性总览-metrics-logs-traces-events.md
-- 研究记录：research/book23-observability-overview-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-observability-overview-2026-12-02.md
 
 ## 精修内容
 
@@ -30,4 +30,3 @@
 ## 后续顺序
 
 继续第45章训练故障定位。完成第23册全部正文、6个 guide、简介、目录和必要导航之前，不得开始第24册。本次未读取旧 progress 记录。
-

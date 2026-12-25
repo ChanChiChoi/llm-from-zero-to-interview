@@ -56,8 +56,8 @@
 ## 册级扫描（discovery_scan）
 
 - **检索时间：** 2026-11-06；主题范围为近年 reasoning/RL 后训练是否使数学基础书的稳定章节骨架需要扩展，以及是否存在适合第八章的数学桥接内容。
-- **资料类型：** 原始论文/技术报告及其明确实验设置；并复核仓库已有 `research/rlhf-preference-and-policy-optimization-2026.md` 和第十六册、第二册相关入口。未将搜索摘要或一个模型结果当作通用理论结论。
-- **GRPO 数学：** DeepSeekMath arXiv:2402.03300v3 §4.1.1 将 GRPO 描述为 PPO 变体，省略独立 critic/value model，用同一问题的一组回答得分估计 baseline；DeepSeek-R1 arXiv:2501.12948 §2.2.1 公开组内标准化 advantage、policy ratio、clipping 和 reference KL 的算法目标。证据入口和边界见[RLHF 与策略优化来源记录](../../research/rlhf-preference-and-policy-optimization-2026.md)。候选去向：不单独增章，建议第八章章级审视时补一个规模受控的数学解释/手算例子并与第十六册完整 GRPO/RLVR 章节交叉链接；确认前标记为候选，不视为已修改正文。
+- **资料类型：** 原始论文/技术报告及其明确实验设置；并复核仓库已有 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md` 和第十六册、第二册相关入口。未将搜索摘要或一个模型结果当作通用理论结论。
+- **GRPO 数学：** DeepSeekMath arXiv:2402.03300v3 §4.1.1 将 GRPO 描述为 PPO 变体，省略独立 critic/value model，用同一问题的一组回答得分估计 baseline；DeepSeek-R1 arXiv:2501.12948 §2.2.1 公开组内标准化 advantage、policy ratio、clipping 和 reference KL 的算法目标。证据入口和边界见[RLHF 与策略优化来源记录](../../research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md)。候选去向：不单独增章，建议第八章章级审视时补一个规模受控的数学解释/手算例子并与第十六册完整 GRPO/RLVR 章节交叉链接；确认前标记为候选，不视为已修改正文。
 - **RL 后训练缩放：** Tan et al., arXiv:2509.25300 在 Qwen2.5 的数学推理 GRPO 设置研究模型、计算、数据和重复采样规模，提出经验拟合并报告数据受限时高质量数据复用的结果。详见同一研究记录。证据为预印本中受特定模型、实现、奖励、损失与任务约束的作者实验；不构成跨模型家族的通用 scaling law。候选去向：不增加第十三册独立章或稳定数学主线；若第六/八章内容确实需要实例，可作为带条件的研究案例，训练扩展讨论优先交第二册/第五册/第十六册。
 - **扫描结论：** 当前十章已覆盖稳定的线性代数、概率、信息、优化、学习理论、不确定性、强化学习与评估统计主干。近期算法变化增加了第八章数学桥接需求，但全套 reasoning/RLVR 机制已有第十六册承接；没有证据要求改变册级边界、增删章节或重排主线。
 

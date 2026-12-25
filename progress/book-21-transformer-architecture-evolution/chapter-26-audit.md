@@ -10,7 +10,7 @@
 
 ## 研究范围与证据
 
-章级知识与结构研究记录见[块稀疏 Attention 布局与动态路由研究记录](../../research/block-sparse-attention-layout-and-routing-2026-11-20.md)。本章把 token mask 与执行 tile 分开，使用 PyTorch `BlockMask` 文档和 cuDNN BSA 文档核对块布局与选中集合的归一化；用 MInference、NSA 说明推理时动态生成索引与原生训练稀疏架构的差别；用 PISA 预印本核对 router 本身可能仍有显著复杂度；用 AB-Sparse 的预印本观察不同 head 对 block granularity 的异质性。所有论文速度和准确率主张只绑定对应模型、设备、任务和实现，不外推为普遍结论。
+章级知识与结构研究记录见[块稀疏 Attention 布局与动态路由研究记录](../../research/book-21-transformer-architecture-evolution/block-sparse-attention-layout-and-routing-2026-11-20.md)。本章把 token mask 与执行 tile 分开，使用 PyTorch `BlockMask` 文档和 cuDNN BSA 文档核对块布局与选中集合的归一化；用 MInference、NSA 说明推理时动态生成索引与原生训练稀疏架构的差别；用 PISA 预印本核对 router 本身可能仍有显著复杂度；用 AB-Sparse 的预印本观察不同 head 对 block granularity 的异质性。所有论文速度和准确率主张只绑定对应模型、设备、任务和实现，不外推为普遍结论。
 
 教学组织参考 Stanford MS&E 319 Lecture 5 的 indexer/Top-K/main-attention 分步讲法，以及 CUHK CSC6203 Lecture 3 的 pattern 图示。第十九章与第八十九章已经承担 pattern 概念与 GLM-5 DSA 细节，本章不复写其来源摘要或配置。
 
@@ -22,7 +22,7 @@
 
 ## 同步、校验与遗留门禁
 
-- 同步第二十一册目录的大纲入口、`EXERCISES.md` 练习 31AE、`INTERVIEW_BANK.md` 面试题 31AB、`GLOSSARY_EN_ZH.md` 的 Block-sparse Attention 术语、`KNOWLEDGE_GRAPH.md` 稀疏执行链，以及 `PAPERS.md` 中 MInference、AB-Sparse、PISA 条目。新的证据和适用边界见[研究记录](../../research/block-sparse-attention-layout-and-routing-2026-11-20.md)。
+- 同步第二十一册目录的大纲入口、`EXERCISES.md` 练习 31AE、`INTERVIEW_BANK.md` 面试题 31AB、`GLOSSARY_EN_ZH.md` 的 Block-sparse Attention 术语、`KNOWLEDGE_GRAPH.md` 稀疏执行链，以及 `PAPERS.md` 中 MInference、AB-Sparse、PISA 条目。新的证据和适用边界见[研究记录](../../research/book-21-transformer-architecture-evolution/block-sparse-attention-layout-and-routing-2026-11-20.md)。
 - 静态检查：正文 H2 26.1—26.6 连续；两处顶格 `math` 围栏配对，复核块级存在性条件与选中集合 softmax 分母；本章没有代码围栏或 Mermaid；相邻章节链接及大纲、审计、研究记录链接目标存在；练习 31AE、面试题 31AB 与术语条目唯一；`git diff --check` 通过。
 - GitHub MathJax 页面尚未实际打开，故两处公式的源码与含义已检查，但**公式渲染验收未完成**。PDF 不属于本轮任务。目标读者试读、外链逐条终审和第二十一册连续复读留待全册门禁。
 - 未运行测试、示例代码、模型、API、kernel、benchmark 或 PDF 构建。全书精修继续进行，下一章为第二十一册第二十七章《Longformer、BigBird、Reformer 等长序列路线》。

@@ -9,7 +9,7 @@
 ## 文件
 
 - 直接替换：`book-22-tool-protocol-ecosystem/chapters/43-工具结果来源追踪与引用.md`
-- 研究证据：`research/book22-ch43-tool-result-provenance-citations-evidence-2026-12-08.md`
+- 研究证据：`research/book-22-tool-protocol-ecosystem/book22-ch43-tool-result-provenance-citations-evidence-2026-12-08.md`
 
 ## 主要改动
 

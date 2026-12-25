@@ -12,7 +12,7 @@
 - 删除虚构的 design gate、覆盖率公式和长篇 Python audit demo。
 - 新增控制面/数据面图、任务画像与 SLO、请求生命周期、基于目标 runtime 压测的容量估算、路由/准入/缓存、多租户隔离、观测与故障场景。
 - 新建章节契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/35-推理平台系统设计面试题.md`。
-- 研究记录：`research/book23-inference-platform-design-interview-2026-12-02.md`。
+- 研究记录：`research/book-23-ai-infra/book23-inference-platform-design-interview-2026-12-02.md`。
 - 静态检查通过：正文 295 行、13 个外部链接、1 个 Mermaid 围栏；契约标题匹配，数学/代码分隔符成对，无尾随空格。
 
 ## 研究与边界

@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 研究证据：[能力封装对象与术语边界](../../research/book22-ch33-capability-packaging-terms-evidence-2026-12-08.md)。
+- 研究证据：[能力封装对象与术语边界](../../research/book-22-tool-protocol-ecosystem/book22-ch33-capability-packaging-terms-evidence-2026-12-08.md)。
 - 核验 MCP `2026-07-28` Specification、Agent Skills 格式、OpenAI API Skills/GPT Actions/Plugin 官方文档、Microsoft 365 Copilot Connectors 文档及 MCP .NET SDK v2 传输示例。
 - 将开放协议要求、文件格式保证、产品实现和 SDK 示例分别表述。
 

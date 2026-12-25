@@ -11,7 +11,7 @@
 - 删除固定流量阶梯、未经上下文校准的统计/审核门槛和合成 Python 发布审计器。
 - 重组发布对象、版本身份、离线契约校验、滚动更新/canary/A/B 的差异、稳定 assignment、实验污染与 SRM、样本质量、停止规则、端到端回滚和请求级审计证据。
 - 新建章节契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/34-灰度发布-ab测试-回滚和模型版本管理.md`。
-- 研究记录：`research/book23-model-release-experiments-2026-12-02.md`。
+- 研究记录：`research/book-23-ai-infra/book23-model-release-experiments-2026-12-02.md`。
 - 静态检查通过：契约标题匹配；正文 289 行、17 个外部链接；数学分隔符、代码标记成对；无尾随空格；目标文件的 `git diff --check` 无问题。
 
 ## 研究与边界

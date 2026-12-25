@@ -20,7 +20,7 @@
 
 ## 证据与边界
 
-PyTorch 2.15、TRL v1.19.0、DPO 与 InstructGPT 原论文，以及偏好/reward 研究已联网核验。来源、版本及适用边界记录在[本章研究证据](../../research/book19-ch06-posttraining-behavior-beginner-practical-2026-12-04.md)。所有样例均为教学构造；未运行训练、评估或代码，也未作线上效果判断。
+PyTorch 2.15、TRL v1.19.0、DPO 与 InstructGPT 原论文，以及偏好/reward 研究已联网核验。来源、版本及适用边界记录在[本章研究证据](../../research/book-19-practitioner-playbook/book19-ch06-posttraining-behavior-beginner-practical-2026-12-04.md)。所有样例均为教学构造；未运行训练、评估或代码，也未作线上效果判断。
 
 ## 验收与后续
 

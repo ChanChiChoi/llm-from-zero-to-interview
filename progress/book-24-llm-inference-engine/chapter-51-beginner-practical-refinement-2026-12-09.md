@@ -14,7 +14,7 @@
 
 ## 研究与证据
 
-- 本轮资料、版本边界、支持范围及未验证事项：[研究记录](../../research/book24-preemption-recompute-swap-evidence-2026-12-09.md)。
+- 本轮资料、版本边界、支持范围及未验证事项：[研究记录](../../research/book-24-llm-inference-engine/book24-preemption-recompute-swap-evidence-2026-12-09.md)。
 - 复核了 vLLM 当前 Optimization and Tuning 与 V1 metrics 设计说明；参考以 vLLM v0.32.0 为路线的 LLM and VLM course 状态轨迹；结合既有 PagedAttention 与 KV block manager 研究资料。
 - 没有运行引擎、迁移 KV、做 CPU/GPU copy 或压测；延迟、吞吐和 recompute/swap 的现场成本均未在本地验证。
 
@@ -28,4 +28,3 @@
 ## 后续
 
 继续按章节顺序进入第五十二章；此记录只确认第五十一章的正文修改，不代表第二十四册或后续书册完成。
-

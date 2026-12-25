@@ -9,7 +9,7 @@
 
 - 正文：book-23-ai-infra/chapters/08-网络基础-infiniband-roce-以太网和集合通信.md
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/08-网络基础-infiniband-roce-以太网和集合通信.md
-- 研究记录：research/book23-network-collectives-2026-12-01.md
+- 研究记录：research/book-23-ai-infra/book23-network-collectives-2026-12-01.md
 
 ## 修订要点
 
@@ -22,7 +22,7 @@
 
 ## 研究来源与限制
 
-来源和边界记于 research/book23-network-collectives-2026-12-01.md，包括 IBTA、NVIDIA NCCL 2.32.3、CUDA GPUDirect RDMA 13.5、NVIDIA Cumulus Linux RoCE 文档、Megatron Core 与 PyTorch FSDP 官方文档。带宽、配置和收益均要求目标集群实测；不得从单一产品文档推导所有供应商的配置规范。
+来源和边界记于 research/book-23-ai-infra/book23-network-collectives-2026-12-01.md，包括 IBTA、NVIDIA NCCL 2.32.3、CUDA GPUDirect RDMA 13.5、NVIDIA Cumulus Linux RoCE 文档、Megatron Core 与 PyTorch FSDP 官方文档。带宽、配置和收益均要求目标集群实测；不得从单一产品文档推导所有供应商的配置规范。
 
 ## 验收与下一步
 

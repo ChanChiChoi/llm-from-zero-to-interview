@@ -1326,7 +1326,7 @@ monitor 当作线上依据。
 
 ### 7.15.1 机制与 circuits
 
-- [Verbalizable Representations Form a Global Workspace in Language Models](https://transformer-circuits.pub/2026/workspace/index.html)：用 Jacobian lens 研究 Claude 指定 checkpoint 的可读出中间表示及其任务相关因果作用；报告是特定模型和实验任务的机制证据，不是完整思维读取、安全监控能力或意识证明。方法和边界见[研究记录](../../research/mechanistic-interpretability-global-workspace-evidence-2026-11-30.md)。
+- [Verbalizable Representations Form a Global Workspace in Language Models](https://transformer-circuits.pub/2026/workspace/index.html)：用 Jacobian lens 研究 Claude 指定 checkpoint 的可读出中间表示及其任务相关因果作用；报告是特定模型和实验任务的机制证据，不是完整思维读取、安全监控能力或意识证明。方法和边界见[研究记录](../../research/book-08-ai-safety-alignment/mechanistic-interpretability-global-workspace-evidence-2026-11-30.md)。
 - [Circuits](https://distill.pub/2020/circuits/)：Distill 的视觉模型 circuits 系列，说明从神经元、特征到局部算法的逆向工程思路；结论作用域是所分析的模型和任务。
 - [A Mathematical Framework for Transformer Circuits](https://transformer-circuits.pub/2021/framework/index.html)：给出 Transformer 电路的数学分析框架和 QK/OV 视角；它是分析工具，不是对所有 Transformer 实现的完整证明。
 - [Interpretability in the Wild: A Circuit for Indirect Object Identification in GPT-2 Small](https://arxiv.org/abs/2211.00593)：展示在 GPT-2 Small 上分析 IOI circuit 的案例；规模、任务和组件结论不能直接移植到其他模型。

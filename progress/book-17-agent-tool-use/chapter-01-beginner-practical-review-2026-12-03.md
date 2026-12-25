@@ -14,7 +14,7 @@
 
 ## 研究依据
 
-RAG 的代表性原始研究及其范围记入 [第一章研究证据](../../research/book17-ch01-agent-overview-evidence-2026-12-03.md)。其他章节内引用的 ReAct、Toolformer、MRKL、NIST、OWASP 和 SDK 资料仅按它们各自支持的公开研究或接口范围使用，不把单个框架写成行业统一标准。
+RAG 的代表性原始研究及其范围记入 [第一章研究证据](../../research/book-17-agent-tool-use/book17-ch01-agent-overview-evidence-2026-12-03.md)。其他章节内引用的 ReAct、Toolformer、MRKL、NIST、OWASP 和 SDK 资料仅按它们各自支持的公开研究或接口范围使用，不把单个框架写成行业统一标准。
 
 ## 静态核对
 

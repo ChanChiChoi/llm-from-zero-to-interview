@@ -24,7 +24,7 @@
 
 ## 研究依据
 
-本轮在 2026-11-30 定向复查 OpenAI API deprecations、Working with evals、`openai/evals` README、Anthropic《Demystifying evals for AI agents》、MLflow Regression Testing/Evaluation Datasets 及 OpenTelemetry `gen_ai.evaluation.result`。公开页面的支持范围、实际阅读内容和边界已追加到 `research/book07-evaluation-system-engineering-evidence-2026-11-26.md`。
+本轮在 2026-11-30 定向复查 OpenAI API deprecations、Working with evals、`openai/evals` README、Anthropic《Demystifying evals for AI agents》、MLflow Regression Testing/Evaluation Datasets 及 OpenTelemetry `gen_ai.evaluation.result`。公开页面的支持范围、实际阅读内容和边界已追加到 `research/book-07-evaluation-experiments/book07-evaluation-system-engineering-evidence-2026-11-26.md`。
 
 关键边界：OpenAI 的页面说明官方计划，不能代表具体账号当天已完成关闭或完全不可用；Promptfoo 只是弃用页列出的迁移路径，不是本章对所有团队的工具选型结论。Anthropic 的 Agent eval 定义用于讲清 task、attempt、trace、outcome 之间的关联，不据此要求记录未公开的内部思维过程。MLflow 与 OpenTelemetry 资料用于说明工作流和字段，不证明样本代表性、grader 有效或评估结论正确。
 

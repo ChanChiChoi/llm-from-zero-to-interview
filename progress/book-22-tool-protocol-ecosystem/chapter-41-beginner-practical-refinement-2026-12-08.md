@@ -20,7 +20,7 @@
 
 ## 研究依据
 
-- 研究证据：[能力组合生命周期与撤销](../../research/book22-ch41-cross-layer-capability-lifecycle-revocation-evidence-2026-12-08.md)。
+- 研究证据：[能力组合生命周期与撤销](../../research/book-22-tool-protocol-ecosystem/book22-ch41-cross-layer-capability-lifecycle-revocation-evidence-2026-12-08.md)。
 - 核验 Agent Skills 文件边界、MCP 工具列表/缓存/订阅、OAuth token 撤销及 ChatGPT 动态工具与快照机制。
 
 ## 验收

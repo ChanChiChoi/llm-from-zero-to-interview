@@ -19,7 +19,7 @@
 
 ## 研究与证据
 
-新发现、原文阅读位置及边界见[多模态 Mamba 架构研究记录](../../research/multimodal-mamba-architectures-2026-11-23.md)。依据 Cobra、VL-Mamba、Shaking Up VLMs、Q-Mamba、AlignMamba、VAMBA、TimeViper 与 mmMamba 的论文/正式出版页核验结构、实验范围和结果限制；研究者/作者报告只用于辅助理解讲解路径。EMNLP 2024 对照中的 captioning、VQA、reading comprehension、grounding 和合成检索表现限于其匹配的模型与训练设置。VAMBA 的帧数比较和 TimeViper 的吞吐结果分别绑定论文中帧分辨率、token 化、模型、batch、输入输出长度及硬件，不归因于 Mamba 单一因素。
+新发现、原文阅读位置及边界见[多模态 Mamba 架构研究记录](../../research/book-21-transformer-architecture-evolution/multimodal-mamba-architectures-2026-11-23.md)。依据 Cobra、VL-Mamba、Shaking Up VLMs、Q-Mamba、AlignMamba、VAMBA、TimeViper 与 mmMamba 的论文/正式出版页核验结构、实验范围和结果限制；研究者/作者报告只用于辅助理解讲解路径。EMNLP 2024 对照中的 captioning、VQA、reading comprehension、grounding 和合成检索表现限于其匹配的模型与训练设置。VAMBA 的帧数比较和 TimeViper 的吞吐结果分别绑定论文中帧分辨率、token 化、模型、batch、输入输出长度及硬件，不归因于 Mamba 单一因素。
 
 ## 同步与验收
 

@@ -27,7 +27,7 @@
 
 ## 研究依据
 
-本轮联网证据和适用范围写入 [第十一章研究记录](../../research/book16-ch11-reasoning-safety-evidence-2026-12-03.md)。重点核对了 CoT 可监控性与忠实性的近期预印本，以及 OWASP 2026 的提示注入、工具误用和 Agent 安全指南、NIST AI RMF Measure/Manage 指引。正文没有把特定任务的论文结果或指南写成目标系统已经安全的证据。
+本轮联网证据和适用范围写入 [第十一章研究记录](../../research/book-16-reasoning-models/book16-ch11-reasoning-safety-evidence-2026-12-03.md)。重点核对了 CoT 可监控性与忠实性的近期预印本，以及 OWASP 2026 的提示注入、工具误用和 Agent 安全指南、NIST AI RMF Measure/Manage 指引。正文没有把特定任务的论文结果或指南写成目标系统已经安全的证据。
 
 ## 校验与未完成项
 

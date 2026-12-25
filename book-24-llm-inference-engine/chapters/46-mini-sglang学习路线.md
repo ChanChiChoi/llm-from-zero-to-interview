@@ -386,7 +386,7 @@ Radix Cache 关注共享前缀的 KV 复用，PagedAttention 关注 KV 的分块
 
 ## 46.25 研究证据记录
 
-本章依据的官方资料、检索日期、支持的事实和适用边界见[mini-sglang 学习路线研究证据](../../research/book24-mini-sglang-learning-route-evidence-2026-12-09.md)。该记录用于保留本章采用的项目版本边界和来源，不代表本文已经运行这些 benchmark。
+本章依据的官方资料、检索日期、支持的事实和适用边界见[mini-sglang 学习路线研究证据](../../research/book-24-llm-inference-engine/book24-mini-sglang-learning-route-evidence-2026-12-09.md)。该记录用于保留本章采用的项目版本边界和来源，不代表本文已经运行这些 benchmark。
 
 ## 本章面试题
 

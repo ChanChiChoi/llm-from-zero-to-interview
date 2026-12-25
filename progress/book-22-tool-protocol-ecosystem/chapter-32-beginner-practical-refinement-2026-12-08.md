@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-- 研究证据：[A2A Binding 与服务实现边界](../../research/book22-ch32-a2a-binding-service-boundary-evidence-2026-12-08.md)。
+- 研究证据：[A2A Binding 与服务实现边界](../../research/book-22-tool-protocol-ecosystem/book22-ch32-a2a-binding-service-boundary-evidence-2026-12-08.md)。
 - 依据固定版 A2A v1.0.1 规范、固定版 Protobuf、官方 Python Agent Executor/Start Server 教程与官方 Integration Testing Kit README。
 - 区分规范合同、Python SDK 实现例子、官方 SDK 测试工具说明，以及本次未实际运行的测试。
 

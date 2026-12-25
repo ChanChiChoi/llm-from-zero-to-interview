@@ -11,7 +11,7 @@
 
 ## 章级扫描与候选去向
 
-检索/核验日期：2026-11-17。问题：如何从当前分布式训练 API 准确定位 rank 失步、collective hang、负载倾斜和恢复偏差；哪些监控量能直接比较，哪些必须绑定共同窗口、loss contract 或运行策略？范围：PyTorch 2.15 DDP、分布式调试、NCCL 环境变量、FSDP、Distributed Checkpoint 与 torchrun 文档；PyTorch 2.15 发布说明；NVIDIA NCCL troubleshooting；ZeRO 原论文；GPipe 原论文。证据快照与未验证边界记入[分布式训练系统 API 与平台边界](../../research/distributed-training-systems-2026.md)及[分布式训练并行研究记录](../../research/distributed-training-parallelism-2026.md)。
+检索/核验日期：2026-11-17。问题：如何从当前分布式训练 API 准确定位 rank 失步、collective hang、负载倾斜和恢复偏差；哪些监控量能直接比较，哪些必须绑定共同窗口、loss contract 或运行策略？范围：PyTorch 2.15 DDP、分布式调试、NCCL 环境变量、FSDP、Distributed Checkpoint 与 torchrun 文档；PyTorch 2.15 发布说明；NVIDIA NCCL troubleshooting；ZeRO 原论文；GPipe 原论文。证据快照与未验证边界记入[分布式训练系统 API 与平台边界](../../research/跨册专题/训练与优化/distributed-training-systems-2026.md)及[分布式训练并行研究记录](../../research/跨册专题/训练与优化/distributed-training-parallelism-2026.md)。
 
 | 候选知识 | 去向与判断 |
 | --- | --- |
@@ -35,7 +35,7 @@
 
 ## 证据与例子状态
 
-- **evidence**：PyTorch 2.15 DDP design/debug、NCCL 环境变量、FSDP1/FSDP2、Distributed Checkpoint、torchrun 官方版本文档及 2.15 发布说明；NVIDIA NCCL Troubleshooting；ZeRO 原论文和 GPipe 原论文。官方材料只支持对应版本的公开接口与机制，不证明目标集群性能或特定事故根因。来源事实、日期和范围见[研究记录](../../research/distributed-training-systems-2026.md)与[并行研究记录](../../research/distributed-training-parallelism-2026.md)。
+- **evidence**：PyTorch 2.15 DDP design/debug、NCCL 环境变量、FSDP1/FSDP2、Distributed Checkpoint、torchrun 官方版本文档及 2.15 发布说明；NVIDIA NCCL Troubleshooting；ZeRO 原论文和 GPipe 原论文。官方材料只支持对应版本的公开接口与机制，不证明目标集群性能或特定事故根因。来源事实、日期和范围见[研究记录](../../research/跨册专题/训练与优化/distributed-training-systems-2026.md)与[并行研究记录](../../research/跨册专题/训练与优化/distributed-training-parallelism-2026.md)。
 - **example_status**：四 rank toy 快照中输入 token 不均衡 4，step 不齐（rank2 为 121，其余为 122），rank1 collective 首个位置不匹配；step-time straggler 比率约 1.903，rank3 comm/step 为 0.392；checkpoint coverage 为 3/4，另有 `rank4.bin`；resume LR 差值为 0.0001；`P=4,M=2` 的理想 bubble 为 0.6。均为手算/构造输入，不代表生产阈值或结果。
 - **code_status**：5.16 已重写，状态为“静态审阅，未运行”；只依赖 Python 标准库。未运行代码、测试、模型、API 或 benchmark。此状态不能证明章节代码已经执行。
 - **formula_status**：分别定义 input-token imbalance、straggler、communication ratio、checkpoint coverage、resume 向量差和理想化 pipeline bubble；复核主要算例。静态检查到 15 个 math block，花括号均配对；未发现禁用公式写法或未配对行内 `$`。未做 GitHub MathJax 实际渲染。

@@ -17,7 +17,7 @@
 
 ## 研究与证据
 
-- 本轮核对的证据与版本边界单独记录在 `research/tokenizer-protocol-refinement-evidence-2026-11-24.md`。
+- 本轮核对的证据与版本边界单独记录在 `research/book-05-llm-training/tokenizer-protocol-refinement-evidence-2026-11-24.md`。
 - 核对 SentencePiece 官方 normalization 文档、ACL 2026 输入表示研究、FOCUS、两篇 2026 词表扩展研究、Hugging Face 当前 tokenizer API 与 Transformers v5.4.0 chat template 文档，以及 NeMo Framework 25.02/25.04 packing 指南。
 - 研究结果均限定在论文模型、语种、数据、训练配方或软件版本；未将模型间相关性、参考设备速度估算或某一 tokenizer 的默认规则推广为通用结论。
 

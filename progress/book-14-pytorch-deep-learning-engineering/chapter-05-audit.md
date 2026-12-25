@@ -4,7 +4,7 @@
 
 ## Scope 与章节决定
 
-- 完整复读《训练循环工程》§§0–5.23，并按章级问题检索 PyTorch 2.15 官方 API 文档及 Python 3.12 标准库文档；研究资料见[PyTorch API 边界记录](../../research/pytorch-training-api-boundaries-2026.md)。本章十章骨架不变。
+- 完整复读《训练循环工程》§§0–5.23，并按章级问题检索 PyTorch 2.15 官方 API 文档及 Python 3.12 标准库文档；研究资料见[PyTorch API 边界记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)。本章十章骨架不变。
 - 核心问题是怎样让 loss 的统计分母、参数更新次数、验证指标和恢复状态采用同一训练约定。正文保持三条连续教学链：训练 step 与参数更新；验证、检查点与恢复；可复现诊断与端到端训练循环。
 - 章级扫描重点核对：`zero_grad(set_to_none=True)` 与全零梯度的区别；scheduler 的调用和恢复顺序；全局梯度范数与非有限检查；shift 后有效目标数及 class-weight reduction 分母；`eval()` 与 inference mode 的边界；`weights_only=True`、随机状态和数据游标；原子替换的文件系统边界。
 - 扫描未发现需要新增独立主题或改变本册边界的候选。将有证据的 API 边界并入 §§5.2、5.6–5.14；AMP、GradScaler、DDP collective 和多文件 checkpoint 仅保留边界与后续章节入口。

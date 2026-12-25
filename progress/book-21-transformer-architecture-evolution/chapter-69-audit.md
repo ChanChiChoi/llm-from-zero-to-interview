@@ -14,7 +14,7 @@
 
 ## 研究、实施与验收
 
-研究证据入口：[混合架构中的显式 KV 路径研究记录](../../research/explicit-kv-hybrid-architecture-evidence-2026-11-24.md)。QSA 的报告说明 query 级稀疏选择与 attention 计算，但没有在该节规定主 KV 的驻留/淘汰策略，因此正文不由 sparse read 推断主 KV payload 一定减少。
+研究证据入口：[混合架构中的显式 KV 路径研究记录](../../research/book-21-transformer-architecture-evolution/explicit-kv-hybrid-architecture-evidence-2026-11-24.md)。QSA 的报告说明 query 级稀疏选择与 attention 计算，但没有在该节规定主 KV 的驻留/淘汰策略，因此正文不由 sparse read 推断主 KV payload 一定减少。
 
 - 正文按四个主题组重写：层与状态表示、混合路径组织、普通 KV 逐层 payload、质量/资源证据。加入按层状态表、批内逐层求和公式及同形状教学算例；将普通 KV 与窗口、latent、递归 state、逻辑 payload 与设备显存分开。
 - 同步第 69 章大纲、第二十一册读者目录与设计目录、练习 31CB、面试题 31CC、`PAPERS.md` 第 66 项和 `KNOWLEDGE_GRAPH.md`。术语表已有 GDN/QSA 条目，未重复添加。

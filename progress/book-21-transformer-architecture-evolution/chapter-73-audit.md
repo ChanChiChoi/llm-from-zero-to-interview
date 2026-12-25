@@ -14,7 +14,7 @@
 
 ## 研究依据与边界
 
-机制和主实验依据 Qiu 等人的 [Gated Attention for Large Language Models（NeurIPS 2025 正式版）](https://papers.neurips.cc/paper_files/paper/2025/file/904e89bb4e632e75fb47f093b620b257-Paper-Conference.pdf)。Raschka 的文章用于教学解释，Qwen3-Next 固定 revision 用于核对层布局；SinkProbe v2 的短序列实验与 Kimi K3 诊断分开看待，Spectral Spikes v1 的局部梯度分析限于其固定 attention weights/upstream gradients 条件。详细来源、版本、阅读位置、证据强度和不支持的外推见[Gated Attention 输出门研究记录](../../research/gated-attention-output-gating-evidence-2026-11-24.md)。
+机制和主实验依据 Qiu 等人的 [Gated Attention for Large Language Models（NeurIPS 2025 正式版）](https://papers.neurips.cc/paper_files/paper/2025/file/904e89bb4e632e75fb47f093b620b257-Paper-Conference.pdf)。Raschka 的文章用于教学解释，Qwen3-Next 固定 revision 用于核对层布局；SinkProbe v2 的短序列实验与 Kimi K3 诊断分开看待，Spectral Spikes v1 的局部梯度分析限于其固定 attention weights/upstream gradients 条件。详细来源、版本、阅读位置、证据强度和不支持的外推见[Gated Attention 输出门研究记录](../../research/book-21-transformer-architecture-evolution/gated-attention-output-gating-evidence-2026-11-24.md)。
 
 ## 正文、配套与验收
 

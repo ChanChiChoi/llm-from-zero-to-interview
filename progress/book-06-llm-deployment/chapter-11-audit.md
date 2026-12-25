@@ -13,11 +13,11 @@
 
 扫描日期为 2026-11-02。围绕“怎样区分服务成功、任务成功与安全”“流式生成的延迟和吞吐如何定义”“在线 judge、抽样和统计区间能否支撑发布”“prompt 与工具轨迹如何保护隐私”“低 ASR 是否等于安全且有用”定向查阅官方语义约定、框架文档、原始论文和已有书系主讲；新增知识来源证据仅写入 `research/`。
 
-- **OpenTelemetry GenAI conventions**：采用 2026-11-02 动态 `main` 文档复核；正文说明完整指令/输入/输出默认不采集、内容捕获需 opt-in，外部内容引用仍需应用自己的授权、保留与链接保护。记录在 `research/project-tooling-and-observability-2026.md`。语义约定不替业务定义任务成功，也不自动脱敏或删除。
-- **vLLM serving metrics 与 TPOT**：正文把 TPOT 限定到 `O_i>1` 的请求级定义，短输出记 N/A 并报告排除数；实现可能对零/单 token 使用不同遥测约定。具体 v0.32.0 与动态指标文档差异见 `research/inference-serving-metrics-and-disaggregation-2026.md`；第六册第 2 章继续承担统一测量口径。
+- **OpenTelemetry GenAI conventions**：采用 2026-11-02 动态 `main` 文档复核；正文说明完整指令/输入/输出默认不采集、内容捕获需 opt-in，外部内容引用仍需应用自己的授权、保留与链接保护。记录在 `research/跨册专题/综合研究/project-tooling-and-observability-2026.md`。语义约定不替业务定义任务成功，也不自动脱敏或删除。
+- **vLLM serving metrics 与 TPOT**：正文把 TPOT 限定到 `O_i>1` 的请求级定义，短输出记 N/A 并报告排除数；实现可能对零/单 token 使用不同遥测约定。具体 v0.32.0 与动态指标文档差异见 `research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md`；第六册第 2 章继续承担统一测量口径。
 - **离线/在线质量评估**：保留 HELM、MT-Bench/Chatbot Arena、RAGAS、ARES 的不同职责和失败边界；增加成对比较与 PPI 手算，说明目标分布、人工残差、区间和抽样单位。全面统计设计链接第七册。
-- **安全评估与 AgentDojo**：保留 HarmBench 与 AgentDojo 的文本行为/状态化工具差异；新增 arXiv v1《Ignored, Not Refused》作为联合安全—效用评估案例。其四格比例限定于 11 个小型开放权重 Agent、静态注入合成 benchmark 和其工具脚手架，不推广为生产安全率；来源和阅读范围在 `research/agent-tool-calling-security-2026.md`。
-- **Prompt injection / jailbreak 分类**：记录 OWASP 2026 taxonomy 将 jailbreak 置于 direct prompt injection 子类、当前术语表又分别解释输入边界和安全绕过目标的差异；正文建议按来源/信任边界与攻击目标多轴标记，不要求单一互斥标签。来源证据在 `research/ai-safety-governance-standards-2026.md`。
+- **安全评估与 AgentDojo**：保留 HarmBench 与 AgentDojo 的文本行为/状态化工具差异；新增 arXiv v1《Ignored, Not Refused》作为联合安全—效用评估案例。其四格比例限定于 11 个小型开放权重 Agent、静态注入合成 benchmark 和其工具脚手架，不推广为生产安全率；来源和阅读范围在 `research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md`。
+- **Prompt injection / jailbreak 分类**：记录 OWASP 2026 taxonomy 将 jailbreak 置于 direct prompt injection 子类、当前术语表又分别解释输入边界和安全绕过目标的差异；正文建议按来源/信任边界与攻击目标多轴标记，不要求单一互斥标签。来源证据在 `research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md`。
 - **候选处置**：上述内容都能加强既有服务运行主线，无需增章、移动或删节。质量统计方法、Agent 安全全套威胁模型和平台级遥测配置保持跨册主讲边界。
 
 ## 篇幅与教学链

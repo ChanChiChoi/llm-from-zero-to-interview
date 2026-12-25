@@ -16,7 +16,7 @@
 
 ## 研究依据与证据边界
 
-核心定义依据 DeepSeek-AI [DeepSeek-V4 技术报告 v1](https://arxiv.org/html/2606.19348v1)，重点核对 §2.3.1—§2.3.4、公式 9—26 及 §3.5.1。Stanford MS&E 319 [Lecture 5 notes](https://web.stanford.edu/class/msande319/lectures/lecture-5-notes.pdf) 用于检查逐特征加权 pooling、因果完成与压缩/选择拆分的教学解释；独立研究笔记用于交叉理解，不作为方法定义的一手来源。检索词、版本、阅读位置、来源角色和未验证边界见[CSA/HCA 机制研究记录](../../research/csa-hca-mechanism-evidence-2026-11-24.md)。
+核心定义依据 DeepSeek-AI [DeepSeek-V4 技术报告 v1](https://arxiv.org/html/2606.19348v1)，重点核对 §2.3.1—§2.3.4、公式 9—26 及 §3.5.1。Stanford MS&E 319 [Lecture 5 notes](https://web.stanford.edu/class/msande319/lectures/lecture-5-notes.pdf) 用于检查逐特征加权 pooling、因果完成与压缩/选择拆分的教学解释；独立研究笔记用于交叉理解，不作为方法定义的一手来源。检索词、版本、阅读位置、来源角色和未验证边界见[CSA/HCA 机制研究记录](../../research/book-21-transformer-architecture-evolution/csa-hca-mechanism-evidence-2026-11-24.md)。
 
 正文区分压缩条目与原 token KV，说明 CSA top-k 选择的是压缩条目而非原始 token 或“正确证据”；HCA 的 dense 操作范围是已完成的压缩条目。CSA 同时有表示压缩损失与索引漏选风险，HCA 没有 top-k 漏选但使用更粗的块表示。局部窗口补充近期细节，不恢复任意远端 token 的原始 KV。条目数量仅用于解释候选规模，不等于实际 FLOPs、显存字节数或延迟；V4 具体配置和性能数字留给第 77 章。
 

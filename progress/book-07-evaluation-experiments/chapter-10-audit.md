@@ -7,7 +7,7 @@
 
 - 全文审阅 `book-07-evaluation-experiments/chapters/10-统计显著性与实验设计.md`。保留单篇结构和递进主线：估计目标与分析单位 → 描述统计与假设检验 → 区间和重采样 → MDE/功效 → 多重比较 → CUPED → 消融与因果边界 → 可复核性和报告证据链。没有新增或迁移章节。
 - 本章承接第 9 章线上实验中的估计量、序贯观察和聚类问题，为第 11 章错误分析、第 13 章长上下文评测和第 15 章专业任务簇提供统计比较、样本规划和证据边界。
-- 章级扫描日期为 2026-11-03。聚焦题目抽样与生成重复运行的不同不确定性、带噪 LLM judge 标签的统计认证、样本复杂度报告的适用条件，以及 bootstrap、MDE、多重比较、协变量调整和消融的手算教学缺口。新来源版本、实际阅读范围、支持事实和证据边界见 `research/statistical-inference-llm-evaluation-2026-11-03.md`。
+- 章级扫描日期为 2026-11-03。聚焦题目抽样与生成重复运行的不同不确定性、带噪 LLM judge 标签的统计认证、样本复杂度报告的适用条件，以及 bootstrap、MDE、多重比较、协变量调整和消融的手算教学缺口。新来源版本、实际阅读范围、支持事实和证据边界见 `research/跨册专题/评测与安全/statistical-inference-llm-evaluation-2026-11-03.md`。
 
 ## chapter_scan 与候选去向
 
@@ -49,7 +49,7 @@
 
 ## evidence
 
-- 新来源版本、实际阅读范围和限制见 `research/statistical-inference-llm-evaluation-2026-11-03.md`。该记录覆盖 ICLR 2026 *Noisy but Valid*、arXiv:2410.03492 v2 与 TMLS AI Research 2026 技术报告。
+- 新来源版本、实际阅读范围和限制见 `research/跨册专题/评测与安全/statistical-inference-llm-evaluation-2026-11-03.md`。该记录覆盖 ICLR 2026 *Noisy but Valid*、arXiv:2410.03492 v2 与 TMLS AI Research 2026 技术报告。
 - 正文中的 noisy-judge 结论限于二元失败率认证和论文的人工校准、judge 误差与抽样假设；Turing 研究只说明特定任务/模型/API 的运行波动；TMLS MDE 数字没有迁入正文。
 - 新论文结论与引文分别放在 §2.5、§4.2 和 §16；`PAPERS.md` 中更新统计方法来源并链接研究记录。玩具算例统一声明为合成输入。
 

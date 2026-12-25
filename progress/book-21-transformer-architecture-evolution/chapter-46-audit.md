@@ -20,7 +20,7 @@
 
 ## 研究与证据
 
-新知识和原文阅读位置见[Memory-Augmented Transformer 架构研究记录](../../research/memory-augmented-transformer-architectures-2026-11-23.md)。依据 Memorizing Transformer 原论文核对非可微 K/V 记忆、近似 kNN、局部/记忆注意力门控、文档顺序处理和 staleness；依据 NeurIPS 2023 LongMem 论文核对冻结编码器与 SideNet 的解耦；依据 ICML 2024 Larimar 正式论文核对潜在情景记忆和一次写入；依据 2026-10 MemT-1.0 预印本核对动态状态、hyper memory、GDN-2 更新与测量口径。
+新知识和原文阅读位置见[Memory-Augmented Transformer 架构研究记录](../../research/book-21-transformer-architecture-evolution/memory-augmented-transformer-architectures-2026-11-23.md)。依据 Memorizing Transformer 原论文核对非可微 K/V 记忆、近似 kNN、局部/记忆注意力门控、文档顺序处理和 staleness；依据 NeurIPS 2023 LongMem 论文核对冻结编码器与 SideNet 的解耦；依据 ICML 2024 Larimar 正式论文核对潜在情景记忆和一次写入；依据 2026-10 MemT-1.0 预印本核对动态状态、hyper memory、GDN-2 更新与测量口径。
 
 同时查看 Stanford CS277 Lecture 15、Hugo Cisneros 的 Memorizing Transformer notes，以及 Michael Brenndoerfer 的可视化解释文章，用于发现机制讲解路径和常见误区。教学材料不替代论文事实核验；可视化文章中对 attention 容量的宽泛解释和简化代码未被当作通用结论。未运行本地模型、代码、API 或 benchmark。
 

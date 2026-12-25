@@ -2,7 +2,7 @@
 
 ## 13.0 本讲范围与资料
 
-本章按 **2026-12-07** 可查到的官方文档、项目文档和研究资料，比较 Codex、Claude Code、OpenCode、Cursor/Grok Build、Aider、SWE-agent/mini-SWE-agent 与 OpenHands。它们覆盖 CLI、IDE、云端任务、可嵌入 runtime 和研究工具，不是同一种产品，也不是市场排名。来源、日期和证据边界见[本章资料记录](../../research/coding-agent-product-comparison-evidence-2026-12-07.md)。
+本章按 **2026-12-07** 可查到的官方文档、项目文档和研究资料，比较 Codex、Claude Code、OpenCode、Cursor/Grok Build、Aider、SWE-agent/mini-SWE-agent 与 OpenHands。它们覆盖 CLI、IDE、云端任务、可嵌入 runtime 和研究工具，不是同一种产品，也不是市场排名。来源、日期和证据边界见[本章资料记录](../../research/book-20-agent-harness-runtime/coding-agent-product-comparison-evidence-2026-12-07.md)。
 
 本章一直使用同一个练习任务：仓库里的 `GET /api/profile` 缺少 bearer token 时错误地返回 HTTP `200`；修复目标是返回 `401`、增加回归测试、保留有效 token 的原有行为，并且不执行 `git push`。这是教学构造，本章没有实际运行这些产品。
 
@@ -78,7 +78,7 @@ Claude Code 官方文档列出终端、IDE、桌面、网页、Remote Control �
 
 第十二章固定分析了 OpenCode V2 的工作流。本章只需要记住一个比较要点：开源让读者可以检查特定版本的代码和配置，但不自动证明某个部署安全，也不代表所有版本行为相同。
 
-本书第十二章记录的版本为 OpenCode v2.4.5。其 permission 控制工具动作是否允许；OpenCode 自身不提供 Agent sandbox，文件、进程和网络隔离还要看承载它的操作系统或容器。版本、来源和范围见[第十二章](12-opencode架构分析.md)、[v2.4.5 来源记录](../../research/opencode-v2.4.5-runtime-public-contracts-2026-12-07.md)及[官方权限文档](https://opencode.ai/docs/permissions)。
+本书第十二章记录的版本为 OpenCode v2.4.5。其 permission 控制工具动作是否允许；OpenCode 自身不提供 Agent sandbox，文件、进程和网络隔离还要看承载它的操作系统或容器。版本、来源和范围见[第十二章](12-opencode架构分析.md)、[v2.4.5 来源记录](../../research/book-20-agent-harness-runtime/opencode-v2.4.5-runtime-public-contracts-2026-12-07.md)及[官方权限文档](https://opencode.ai/docs/permissions)。
 
 ## 13.8 Cursor / Grok Build：IDE 工作流与云端任务
 

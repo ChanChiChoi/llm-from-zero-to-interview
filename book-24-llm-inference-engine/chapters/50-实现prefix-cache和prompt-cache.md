@@ -481,7 +481,7 @@ Prefix cache 是建在 KV cache 之上的精确状态复用：它让新请求共
 
 ## 50.37 研究证据记录
 
-- 本轮来源、版本、支持范围和未验证边界见[研究记录](../../research/book24-prefix-cache-evidence-2026-12-09.md)。
+- 本轮来源、版本、支持范围和未验证边界见[研究记录](../../research/book-24-llm-inference-engine/book24-prefix-cache-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

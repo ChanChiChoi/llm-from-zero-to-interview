@@ -8,7 +8,7 @@
 
 ## 研究与内容
 
-来源阅读位置和证据边界见[RWKV 状态与训练形态研究记录](../../research/rwkv-state-training-evolution-2026-11-23.md)。依据 RWKV-4 原始论文 §3.1—3.3、附录 D，保留逐通道 key/decay/bonus 归一化式、numerator/denominator 递归、受辅助指数重标度的数值状态，以及 time-parallel 投影和 WKV 扫描依赖。依据 COLM 2024 Eagle/Finch 论文区分 v5 的每头矩阵状态/固定衰减和 v6 的输入依赖 token shift/decay；依据 COLM 2025 RWKV-7 论文说明广义 delta 状态更新、移除 key、ICL rate 和 replacement key。作者讲解文和 CUHK Fall 2025 讲义用于核对教学组织；官方 wiki/作者页面仅支持截至 2026-11-23 对 RWKV-8 的实验性资料描述。
+来源阅读位置和证据边界见[RWKV 状态与训练形态研究记录](../../research/book-21-transformer-architecture-evolution/rwkv-state-training-evolution-2026-11-23.md)。依据 RWKV-4 原始论文 §3.1—3.3、附录 D，保留逐通道 key/decay/bonus 归一化式、numerator/denominator 递归、受辅助指数重标度的数值状态，以及 time-parallel 投影和 WKV 扫描依赖。依据 COLM 2024 Eagle/Finch 论文区分 v5 的每头矩阵状态/固定衰减和 v6 的输入依赖 token shift/decay；依据 COLM 2025 RWKV-7 论文说明广义 delta 状态更新、移除 key、ICL rate 和 replacement key。作者讲解文和 CUHK Fall 2025 讲义用于核对教学组织；官方 wiki/作者页面仅支持截至 2026-11-23 对 RWKV-8 的实验性资料描述。
 
 正文不从固定状态维度推出泛化检索必然失败或成功，不把并行训练说成位置彼此独立，也不把 RWKV-7 的形式化语言结果扩展为一般语言模型性能主张。删去通用服务生命周期、状态恢复演练和玩具代码；具体跨架构选型及检索系统由既有章节承接。
 

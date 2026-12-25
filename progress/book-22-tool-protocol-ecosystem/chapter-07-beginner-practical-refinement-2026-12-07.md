@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-核对 OpenAI Error codes / Rate limits / SDK retry behavior，Anthropic `tool_result.is_error`，Gemini Interaction 与 `function_result` 的错误区分，RFC 9110 幂等和 RFC 6585 429，AWS 的退避与幂等实践，以及 IETF draft-09 当前状态。人工审批示例核对 OpenAI Agents SDK 文档。来源证据和适用边界见 `research/tool-failure-recovery-retries-human-handoff-2026-12-07.md`。
+核对 OpenAI Error codes / Rate limits / SDK retry behavior，Anthropic `tool_result.is_error`，Gemini Interaction 与 `function_result` 的错误区分，RFC 9110 幂等和 RFC 6585 429，AWS 的退避与幂等实践，以及 IETF draft-09 当前状态。人工审批示例核对 OpenAI Agents SDK 文档。来源证据和适用边界见 `research/book-22-tool-protocol-ecosystem/tool-failure-recovery-retries-human-handoff-2026-12-07.md`。
 
 ## 修改内容
 

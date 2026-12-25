@@ -36,7 +36,7 @@
 
 ## 第八十三章处理记录（2026-11-25）
 
-旧正文中指向 Qwen3.8-Max 审计脚本、Qwen3.5-397B-A17B source note 和两份 Qwen3.6 source note 的失效链接，随第八十三章范围收敛一并移出；没有创建空白 source note 或脚本来维持旧引用。当前正文改用 Qwen Team arXiv v1、固定 revision 模型卡/config，以及 Muon 作者材料等可回查来源；新增研究证据见[Qwen3.8-Flash-Next 架构记录](../../research/qwen38-flash-next-architecture-evidence-2026-11-25.md)。此项只更新该章，98 份文件的历史全册扫描结果仍待末轮重扫。
+旧正文中指向 Qwen3.8-Max 审计脚本、Qwen3.5-397B-A17B source note 和两份 Qwen3.6 source note 的失效链接，随第八十三章范围收敛一并移出；没有创建空白 source note 或脚本来维持旧引用。当前正文改用 Qwen Team arXiv v1、固定 revision 模型卡/config，以及 Muon 作者材料等可回查来源；新增研究证据见[Qwen3.8-Flash-Next 架构记录](../../research/book-21-transformer-architecture-evolution/qwen38-flash-next-architecture-evidence-2026-11-25.md)。此项只更新该章，98 份文件的历史全册扫描结果仍待末轮重扫。
 
 ## 第八十四章处理记录（2026-11-25）
 
@@ -44,7 +44,7 @@
 
 ## 第八十五章处理记录（2026-11-25）
 
-第八十五章旧正文已更名并重写；旧表中的旧文件名及 `deepseek-v4-flash-vision-source-notes.md`、`deepseek-v4-source-notes.md` 记录保留为 11 月 19 日扫描快照。当前正文依赖[新建的 Vision-Exp 身份与架构证据记录](../../research/deepseek-v4-flash-vision-exp-model-identity-evidence-2026-11-25.md)和第 81 章 V4.1-Flash 架构记录，没有引用缺失的旧 note。当前章节、大纲、两份目录、第四册条目和 PAPERS 条目共 17 个本地链接已静态解析，目标均存在；全册其他缺失目标的基线和范围仍待末轮复扫，不在本条中修复无关目标。
+第八十五章旧正文已更名并重写；旧表中的旧文件名及 `deepseek-v4-flash-vision-source-notes.md`、`deepseek-v4-source-notes.md` 记录保留为 11 月 19 日扫描快照。当前正文依赖[新建的 Vision-Exp 身份与架构证据记录](../../research/book-21-transformer-architecture-evolution/deepseek-v4-flash-vision-exp-model-identity-evidence-2026-11-25.md)和第 81 章 V4.1-Flash 架构记录，没有引用缺失的旧 note。当前章节、大纲、两份目录、第四册条目和 PAPERS 条目共 17 个本地链接已静态解析，目标均存在；全册其他缺失目标的基线和范围仍待末轮复扫，不在本条中修复无关目标。
 
 ## 第八十七章处理记录（2026-11-25）
 

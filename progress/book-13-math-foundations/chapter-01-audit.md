@@ -13,12 +13,12 @@
 ## chapter_scan
 
 - **时间与问题：** 2026-11-06。围绕“线性代数基础是否足以解释 Transformer 表示、attention shape、低秩更新和向量检索”“MHA/MQA/GQA 的 KV cache 结构是否遗漏了重要的低秩表示”“第一章和第五章是否重复完整讲解”进行定向扫描。
-- **资料范围：** Transformer 与 LoRA 原始论文、GQA 原始论文、DeepSeek-V2 技术报告、MIT 线性代数课程、NumPy/PyTorch/scikit-learn 数值计算文档、Faiss 索引选择指南；并复核仓库已有 `research/transformer-architecture-research-2026.md`。搜索摘要只用于定位，正文结构与公式以原论文、官方材料和现有研究记录为依据。
+- **资料范围：** Transformer 与 LoRA 原始论文、GQA 原始论文、DeepSeek-V2 技术报告、MIT 线性代数课程、NumPy/PyTorch/scikit-learn 数值计算文档、Faiss 索引选择指南；并复核仓库已有 `research/跨册专题/模型架构/transformer-architecture-research-2026.md`。搜索摘要只用于定位，正文结构与公式以原论文、官方材料和现有研究记录为依据。
 - **候选与去向：**
 
 | 候选 | 证据及章节适配 | 决定 |
 | --- | --- | --- |
-| MHA/MQA/GQA 到 MLA 的 KV 表示 | DeepSeek-V2 §2.1.2–2.1.4 描述低秩 KV 联合压缩、额外位置 key 和作者配置；与本章矩阵投影、shape 和 cache 元素数直接相关。证据和限制见 [Transformer 架构研究记录](../../research/transformer-architecture-research-2026.md)。 | 纳入 §1.4.6：比较每 token、每层的 cache 元素数，给出明示为结构算例的数值推算；模型效果和 serving 性能不作普遍外推。深度演进交第二十一册第四章。 |
+| MHA/MQA/GQA 到 MLA 的 KV 表示 | DeepSeek-V2 §2.1.2–2.1.4 描述低秩 KV 联合压缩、额外位置 key 和作者配置；与本章矩阵投影、shape 和 cache 元素数直接相关。证据和限制见 [Transformer 架构研究记录](../../research/跨册专题/模型架构/transformer-architecture-research-2026.md)。 | 纳入 §1.4.6：比较每 token、每层的 cache 元素数，给出明示为结构算例的数值推算；模型效果和 serving 性能不作普遍外推。深度演进交第二十一册第四章。 |
 | 2026 LRKV | arXiv 论文提出共享 KV 基础投影加每 head 低秩残差，给出 cache 元素数公式和 128M–6.3B 实验。 | 本章不扩展为新 attention 架构讲次。该方法涉及训练架构、cache 与评测，来源事实已补入研究记录；留待第二十一册架构审视决定正文去向。 |
 | 2026 MLRA | ICLR 2026 论文研究 MLA latent 分片和 4 路 tensor parallel decode，实验集中在论文所列模型、GPU、kernel 和并行设置。 | 本章不展开分布式 decode 机制；来源事实已补入研究记录，留待第二十一册架构审视。 |
 | 第一章与第五章的 SVD/PCA/LoRA 重叠 | 第五章已有 SVD 形状和几何、截断误差、PCA、LoRA 参数化/初始化/目标模块/秩选择及 QLoRA 的系统主讲。 | 已收束第一章 §§1.7–1.8：保留理解矩阵变换与低秩更新所需的入口、参数形状和参数量例子；完整误差推导、初始化、秩选择和 QLoRA 链接第五章。 |
@@ -85,7 +85,7 @@
 
 - 已更新第十三册简介的第一章摘要及与第二十一册的职责交接；目录中的问题/依赖/产出描述仍与章节一致，无需改动。
 - `PAPERS.md` 已有 DeepSeek-V2/MLA 来源，`GLOSSARY_EN_ZH.md` 已有 MLA 术语；现有配套已能承接，未重复添加。
-- `research/transformer-architecture-research-2026.md` 新增 LRKV 与 MLRA 的机制、来源和边界；书内修改决定和本章状态仅记录于 `progress/`。
+- `research/跨册专题/模型架构/transformer-architecture-research-2026.md` 新增 LRKV 与 MLRA 的机制、来源和边界；书内修改决定和本章状态仅记录于 `progress/`。
 
 ## open_risks
 

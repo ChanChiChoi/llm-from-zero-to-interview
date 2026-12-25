@@ -23,7 +23,7 @@
 
 - 重新核对 Croissant 1.1、W3C PROV、OpenLineage 1.55.0、DVC 当前 User Guide、NIST AI RMF 状态、Datasheets/Model Cards 原论文版本及 GDPR Article 17/19 原文入口。
 - OpenLineage 文档将实际运行的 RunEvent 与设计时 JobEvent/DatasetEvent 分开；Croissant 与 PROV 提供元数据/血缘表达方式，均不能单独证明字段真实、授权正确或访问/删除机制实际执行。
-- 新发现的来源事实、阅读范围和边界记录在 [`2026-11-27 数据集治理工程记录证据`](../../research/dataset-governance-practical-teaching-evidence-2026-11-27.md)。`PAPERS.md` 的第九册第十一章入口已链接本记录和新研究记录。
+- 新发现的来源事实、阅读范围和边界记录在 [`2026-11-27 数据集治理工程记录证据`](../../research/book-09-data-engineering/dataset-governance-practical-teaching-evidence-2026-11-27.md)。`PAPERS.md` 的第九册第十一章入口已链接本记录和新研究记录。
 
 ## 静态验收与未关闭项
 

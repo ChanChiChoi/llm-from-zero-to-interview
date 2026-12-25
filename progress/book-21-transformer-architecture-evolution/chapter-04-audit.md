@@ -19,7 +19,7 @@
 - **MLA：** [DeepSeek-V2](https://arxiv.org/html/2405.04434v5)，阅读 §§2.1.1–2.1.4、附录 C、D.1–D.2。缓存单位含 K/V latent 和位置相关 RoPE Key；作者报告的缓存/质量结果绑定模型规模、激活参数和 benchmark。摘要中的完整模型吞吐不作为 MLA 单因素因果证据。
 - **MHA 转 MLA：** [MHA2MLA](https://aclanthology.org/2025.acl-long.1597/)，阅读 §§1–4、Llama2-7B LongBench 表和附录。论文使用 partial-RoPE、联合 SVD 和微调；结果不是零样本替换或通用转换保证。
 - **公开课程组织样本：** Stanford CME295 2025 Lecture 2 slides/syllabus 以 query-group 数展示 MQA、GQA、MHA；University of Edinburgh 2026-10 Model Inference Systems 讲义将 cache 容量、GQA、MLA、kernel 和 serving 系统分层。课程资料仅证明其教学组织，不证明学习效果或唯一最佳顺序。
-- 事实摘要、原文阅读位置与详细边界见[本章 MQA/GQA/MLA 研究记录](../../research/mha-mqa-gqa-mla-evidence-2026-11-19.md)。
+- 事实摘要、原文阅读位置与详细边界见[本章 MQA/GQA/MLA 研究记录](../../research/book-21-transformer-architecture-evolution/mha-mqa-gqa-mla-evidence-2026-11-19.md)。
 
 ## 主题去向与修改决定
 

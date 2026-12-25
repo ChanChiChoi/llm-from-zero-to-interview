@@ -7,7 +7,7 @@
 - 完整复读《混合精度与显存优化》§§0–6.20，围绕 AMP dtype/scaler 一致性、FP16/BF16 范围、累积窗口、checkpoint 重算、optimizer/activation 显存账本、CUDA allocator 统计和分阶段 OOM 诊断定向核验；保留十章骨架。
 - 主要修正原 AMP 模板中 `autocast` 固定 FP16、scaler 和分支开关各自漂移的问题；补齐 `window_size`、`is_window_end` 的片段边界；更正有效 batch 重复乘 micro-batch 样本数的公式；厘清 BF16 autocast 不必启用 GradScaler、AMP skipped update 与真实 `global_step`/scheduler 的对应关系。
 - 章级候选：FlashAttention IO-aware tiling 与 full attention 显存关系并入 §6.1/6.9 作为估算边界，不新增 kernel 教学单元；FP8、ZeRO/FSDP、TP/SP、CUDA allocator 内部和 Nsight 仍按章节契约留给分布式/性能专题。此次扫描未发现改变书册边界或新增独立主题的证据。
-- 证据来源为 PyTorch 2.15 AMP、AMP examples、checkpoint、CUDA memory/API 官方文档及 FlashAttention 原论文；来源事实、版本与证据边界见[PyTorch API 边界研究记录](../../research/pytorch-training-api-boundaries-2026.md)。
+- 证据来源为 PyTorch 2.15 AMP、AMP examples、checkpoint、CUDA memory/API 官方文档及 FlashAttention 原论文；来源事实、版本与证据边界见[PyTorch API 边界研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)。
 
 ## Length status
 

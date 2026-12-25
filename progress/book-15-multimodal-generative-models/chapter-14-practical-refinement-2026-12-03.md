@@ -10,7 +10,7 @@
 
 ## 研究状态
 
-已核对 Transformers 5.22.1 多模态模板、Qwen3-VL v2、Qwen3-Omni v1、Qwen3.5-Omni v2、Alibaba Qwen3.7 Plus 与 Context Cache 当前托管文档、以及 LVOmniBench v1。动态能力按版本、region、scope 和测量配置限定；研究事实及证据边界见 [`research/book15-ch14-native-multimodal-budget-evidence-2026-12-03.md`](../../research/book15-ch14-native-multimodal-budget-evidence-2026-12-03.md)。
+已核对 Transformers 5.22.1 多模态模板、Qwen3-VL v2、Qwen3-Omni v1、Qwen3.5-Omni v2、Alibaba Qwen3.7 Plus 与 Context Cache 当前托管文档、以及 LVOmniBench v1。动态能力按版本、region、scope 和测量配置限定；研究事实及证据边界见 [`research/book-15-multimodal-generative-models/book15-ch14-native-multimodal-budget-evidence-2026-12-03.md`](../../research/book-15-multimodal-generative-models/book15-ch14-native-multimodal-budget-evidence-2026-12-03.md)。
 
 ## 正文调整与验收
 

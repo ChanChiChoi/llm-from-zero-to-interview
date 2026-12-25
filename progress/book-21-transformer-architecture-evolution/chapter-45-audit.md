@@ -23,7 +23,7 @@
 
 ## 研究与证据
 
-新知识及直接来源位置见[检索增强架构研究记录](../../research/retrieval-augmented-architecture-evidence-2026-11-23.md)。依据 Lewis 等人的 RAG 原文区分 RAG-Sequence/Token 的潜在文档粒度；依据 REALM 与 RETRO 原文说明预训练耦合和 chunked cross-attention；依据 Self-RAG 原文说明 retrieval/reflection token；依据 ALCE 与 ARES 说明答案正确性、上下文忠实度、问题相关性和引用支持属于不同评估维度。引用和结果均限于各论文模型、任务、数据和评审协议。
+新知识及直接来源位置见[检索增强架构研究记录](../../research/book-21-transformer-architecture-evolution/retrieval-augmented-architecture-evidence-2026-11-23.md)。依据 Lewis 等人的 RAG 原文区分 RAG-Sequence/Token 的潜在文档粒度；依据 REALM 与 RETRO 原文说明预训练耦合和 chunked cross-attention；依据 Self-RAG 原文说明 retrieval/reflection token；依据 ALCE 与 ARES 说明答案正确性、上下文忠实度、问题相关性和引用支持属于不同评估维度。引用和结果均限于各论文模型、任务、数据和评审协议。
 
 同时查阅马里兰大学 Fall 2026 的 RAG/Agentic Search 课程讲义与 Eugene Yan 等人的 RAG 工程文章，用于核对“语料索引—问题检索—上下文组织—生成”的解释路线及常见上下文断点；它们作为教学/实践入口，不充当普遍效果证据。未运行本地检索实验、代码、模型、API 或 benchmark。
 

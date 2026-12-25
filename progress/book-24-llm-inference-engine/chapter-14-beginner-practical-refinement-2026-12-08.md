@@ -14,7 +14,7 @@
 - 用 Pydantic 字段、`queue.Queue`、`BoundedSemaphore`、`concurrent.futures.Future` 和异步响应生成器说明 HTTP/engine 接口。显式区分 body 字节数限制、prompt token/context 限制与服务 admission。
 - 修正旧稿中 handler 阻塞等待、后台循环无异常通知、超时直接改 engine 请求状态、单看 waiting queue 长度、SSE 流已经开始后仍试图返回 HTTP 错误等易误导点。
 - 将 503 临时服务容量不足与 429 用户/租户速率限制分开；注明 SSE 的应用事件契约不等于通用 SSE 格式，也不自动等于 OpenAI-compatible 协议。
-- 研究来源、版本范围与边界记录在 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“HTTP API、engine bridge、SSE 响应与过载语义”节。
+- 研究来源、版本范围与边界记录在 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“HTTP API、engine bridge、SSE 响应与过载语义”节。
 
 ## 校验与遗留项
 

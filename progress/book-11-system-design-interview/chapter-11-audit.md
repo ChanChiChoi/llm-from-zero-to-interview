@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 如何把原始样本变成有用途、规范、质量证据和权限边界的数据产品；标注任务、原始 vote、质检/仲裁、数据集 revision 与删除清理分别由谁拥有状态；如何识别标注分歧、模型建议引入的偏差、抽样偏差和一致性指标的局限；如何让训练、评估及安全数据的版本、来源和删除影响可追溯。
-- **资料范围与日期：** 2026-11-05。核阅 Data Statements for NLP、Diverging Preferences（仅 PMLR 正式页面摘要与书目信息）、Croissant 1.1、W3C PROV-O、NIST Privacy Framework 1.0/1.1 状态页、scikit-learn Cohen's kappa 文档，并复核主动学习、Presidio、Data Cascades 和数据集版本治理的现有来源。扫描聚焦数据说明、分歧、质量测量、来源与删除边界，不是标注平台产品或法律合规的穷尽调查。来源事实、版本、实际阅读范围和证据边界见[数据标注平台与标注证据记录](../../research/annotation-platform-evidence-2026-11-05.md)及本章 §11.19 的引用。
+- **资料范围与日期：** 2026-11-05。核阅 Data Statements for NLP、Diverging Preferences（仅 PMLR 正式页面摘要与书目信息）、Croissant 1.1、W3C PROV-O、NIST Privacy Framework 1.0/1.1 状态页、scikit-learn Cohen's kappa 文档，并复核主动学习、Presidio、Data Cascades 和数据集版本治理的现有来源。扫描聚焦数据说明、分歧、质量测量、来源与删除边界，不是标注平台产品或法律合规的穷尽调查。来源事实、版本、实际阅读范围和证据边界见[数据标注平台与标注证据记录](../../research/book-11-system-design-interview/annotation-platform-evidence-2026-11-05.md)及本章 §11.19 的引用。
 
 | 候选方向 | 处理位置 | 去向与理由 |
 | --- | --- | --- |

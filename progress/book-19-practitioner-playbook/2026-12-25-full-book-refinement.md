@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第十九册《资深大模型工程师实战宝典》：先联网核查，复核总纲/目录、章节结构、中心思想与正文，最后补面试题。本轮在原有 15 章正文与逐章 progress 基础上新建设计目录、统一 H1/H3编号、扩写偏薄小节并新增每章 10 题。
 
-1. **联网复核**：2026-12-25 复核 OpenTelemetry GenAI 语义约定迁移到独立仓库、开发 schema URL 与 OTEL_SEMCONV_STABILITY_OPT_IN 机制，写入第 1 章 1.10；并汇总本册第 2—12 章已有 2026 研究/官方来源条件边界，见 research/book-19-practitioner-playbook-2026-12-25.md。
+1. **联网复核**：2026-12-25 复核 OpenTelemetry GenAI 语义约定迁移到独立仓库、开发 schema URL 与 OTEL_SEMCONV_STABILITY_OPT_IN 机制，写入第 1 章 1.10；并汇总本册第 2—12 章已有 2026 研究/官方来源条件边界，见 research/book-19-practitioner-playbook/book-19-practitioner-playbook-2026-12-25.md。
    - 未把预印本/供应商数字外推为目标系统结论；保留第 2/3/6/7/8/9/10/11 章 2026 论文与官方文档的模型/数据/硬件/版本边界。
 2. **总纲与目录**：
    - 新建 写作规范/全套书不同册的章节大纲结构/book-19-practitioner-playbook/：总纲.md、目录.md 与 15 份章节大纲（17 个文件）。

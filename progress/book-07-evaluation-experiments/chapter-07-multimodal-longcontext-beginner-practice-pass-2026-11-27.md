@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-本轮联网核对了 NIST OpenASR20 的 WER 分母及替换/删除/插入口径、TorchMetrics 的 CER 口径、Google ML Glossary 对 IoU 的图示解释、COCO 的多 IoU 阈值评估做法，以及 ActivityNet 官方评估脚本中的多个 tIoU 阈值。来源事实、使用范围和边界记在 [多模态与长上下文评估证据记录](../../research/book07-multimodal-longcontext-evaluation-evidence-2026-11-26.md)。
+本轮联网核对了 NIST OpenASR20 的 WER 分母及替换/删除/插入口径、TorchMetrics 的 CER 口径、Google ML Glossary 对 IoU 的图示解释、COCO 的多 IoU 阈值评估做法，以及 ActivityNet 官方评估脚本中的多个 tIoU 阈值。来源事实、使用范围和边界记在 [多模态与长上下文评估证据记录](../../research/book-07-evaluation-experiments/book07-multimodal-longcontext-evaluation-evidence-2026-11-26.md)。
 
 ## 校验与遗留
 

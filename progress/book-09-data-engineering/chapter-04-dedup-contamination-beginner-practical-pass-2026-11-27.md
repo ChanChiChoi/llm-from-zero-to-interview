@@ -22,7 +22,7 @@
 
 ## 研究依据
 
-- 本轮对污染检测方法使用 ACL Anthology、ICLR 官方会议页和 EMNLP 论文页核对；方法描述和适用边界已有研究记录，详见 [`评测设计与不确定性证据`](../../research/evaluation-design-uncertainty-and-contamination-2026.md)、[`第七册污染检测证据`](../../research/book07-contamination-trust-evidence-2026-11-26.md) 与 [`语言模型记忆研究`](../../research/language-model-memorization-2026.md)。去重/重复训练结果的边界见 [`scaling law 与 data mixture 来源证据`](../../research/scaling-laws-data-mixtures-2026.md) 和 [`频率与长度感知子文段去重证据`](../../research/frequency-and-length-aware-subdocument-deduplication-2026.md)。
+- 本轮对污染检测方法使用 ACL Anthology、ICLR 官方会议页和 EMNLP 论文页核对；方法描述和适用边界已有研究记录，详见 [`评测设计与不确定性证据`](../../research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md)、[`第七册污染检测证据`](../../research/book-07-evaluation-experiments/book07-contamination-trust-evidence-2026-11-26.md) 与 [`语言模型记忆研究`](../../research/跨册专题/综合研究/language-model-memorization-2026.md)。去重/重复训练结果的边界见 [`scaling law 与 data mixture 来源证据`](../../research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md) 和 [`频率与长度感知子文段去重证据`](../../research/book-09-data-engineering/frequency-and-length-aware-subdocument-deduplication-2026.md)。
 - 正文中的数值样例均为教学用合成数据，不是生产效果、污染率或模型测量结果。
 
 ## 静态验收与遗留边界

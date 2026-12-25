@@ -9,7 +9,7 @@
 
 - 正文：book-23-ai-infra/chapters/09-存储体系-本地盘-共享文件系统-对象存储和数据湖.md
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/09-存储体系-本地盘-共享文件系统-对象存储和数据湖.md
-- 研究记录：research/book23-storage-systems-2026-12-01.md
+- 研究记录：research/book-23-ai-infra/book23-storage-systems-2026-12-01.md
 
 ## 修订要点
 
@@ -22,7 +22,7 @@
 
 ## 研究来源与限制
 
-来源和证据边界记于 research/book23-storage-systems-2026-12-01.md，包括 AWS S3、AWS FSx for Lustre、NVIDIA GPUDirect Storage、Apache Parquet 和 Apache Iceberg 官方文档。产品服务语义和性能数字不推广至其他服务；分片、缓存和直接 I/O 收益要求在目标任务中实测。
+来源和证据边界记于 research/book-23-ai-infra/book23-storage-systems-2026-12-01.md，包括 AWS S3、AWS FSx for Lustre、NVIDIA GPUDirect Storage、Apache Parquet 和 Apache Iceberg 官方文档。产品服务语义和性能数字不推广至其他服务；分片、缓存和直接 I/O 收益要求在目标任务中实测。
 
 ## 验收与下一步
 

@@ -23,7 +23,7 @@
 
 ## 证据与验收
 
-- 当前 OpenAI/Anthropic 接口证据见 [`research/book16-ch01-provider-reasoning-controls-evidence-2026-12-03.md`](../../research/book16-ch01-provider-reasoning-controls-evidence-2026-12-03.md)；相关基础方法和论文边界见 [`research/test-time-compute-and-evaluation-2026.md`](../../research/test-time-compute-and-evaluation-2026.md)。
+- 当前 OpenAI/Anthropic 接口证据见 [`research/book-16-reasoning-models/book16-ch01-provider-reasoning-controls-evidence-2026-12-03.md`](../../research/book-16-reasoning-models/book16-ch01-provider-reasoning-controls-evidence-2026-12-03.md)；相关基础方法和论文边界见 [`research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)。
 - 与修改前比较：101个标题行一致；29个围栏块逐字节一致；23个本地 Markdown 链接均解析到现有文件；围栏行和行内 `$` 数量平衡；`git diff --check` 通过。
 - 未运行章节代码或测试程序。
 - 公式的目标 PDF 视觉渲染未验收：当前环境没有 Pandoc，先前构建 dry-run 因找不到 `pandoc` 失败；需在具备 Pandoc 和中文 TeX 字体的环境完成渲染检查。

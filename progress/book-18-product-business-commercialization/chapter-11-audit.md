@@ -14,7 +14,7 @@
 
 - 本章为跨章综合案例，无新增法律或模型性能主张。引用既有章级研究记录和官方资料：OpenAI Evals 生命周期截至 2026-11-16、Google SRE SLI/SLO 方法、NIST AI 600-1 自愿 Profile、OWASP GenAI LLM Top 10 2026。
 - OpenAI Evals 日期按官方文档状态快照说明，不将单一平台流程说成评估方法标准；4.0 秒 P95 和试点成本/任务数均是本章本地教学假设。
-- 相关事实及证据边界已在[产品体验与上线运营来源记录](../../research/product-experience-sources-2026-11.md)、[产品需求发现与评估来源记录](../../research/product-discovery-evaluation-sources-2026-11.md)和[产品监管资料记录](../../research/productization-regulatory-sources-2026-11.md)留有来源入口；研究文件只保存来源事实，不记本章修改进度。
+- 相关事实及证据边界已在[产品体验与上线运营来源记录](../../research/book-18-product-business-commercialization/product-experience-sources-2026-11.md)、[产品需求发现与评估来源记录](../../research/book-18-product-business-commercialization/product-discovery-evaluation-sources-2026-11.md)和[产品监管资料记录](../../research/book-18-product-business-commercialization/productization-regulatory-sources-2026-11.md)留有来源入口；研究文件只保存来源事实，不记本章修改进度。
 
 ## Coverage map
 

@@ -14,7 +14,7 @@
 
 - **日期与范围：** 2026-11-12；围绕 thought 搜索、候选状态、beam / best-first / A* / MCTS/UCT、环境反馈、剪枝和搜索评估定向复核。检查窗口覆盖经典搜索论文、ToT/LATS 原始论文及 2025—2026 test-time scaling 分类和并行推理来源。
 - **核验来源：** ToT arXiv v2；LATS arXiv v3；Hart、Nilsson 与 Raphael 的 A* 原始论文 DOI；Kocsis 与 Szepesvári 的 UCT 原始论文 DOI；Browne 等人的 MCTS 综述 DOI；AlphaZero arXiv v1；Self-Consistency arXiv v4；Let's Verify Step by Step arXiv v1；Hariri 等人的 test-time scaling 分类 arXiv v2。正文将原论文实验结论限定于对应模型、任务和预算条件。
-- **候选主题及去向：** 2026 年 inference-regime 分类将完整候选聚合与前缀搜索分别称为 leaf-level 与 prefix-level scaling；正文用一段连接 Self-Consistency、Search 与第七章，说明该分类是描述预算施加位置而非互斥算法。PaCoRe、ParaThinker 等并行推理工作已在既有 `research/test-time-compute-and-evaluation-2026.md` 中记录；本章不展开多路径协调，交给第十六章。Snell 与 adaptive allocation 研究交给第七/十八章分析。未发现需要变更第十六册骨架或增设独立章节的候选。
+- **候选主题及去向：** 2026 年 inference-regime 分类将完整候选聚合与前缀搜索分别称为 leaf-level 与 prefix-level scaling；正文用一段连接 Self-Consistency、Search 与第七章，说明该分类是描述预算施加位置而非互斥算法。PaCoRe、ParaThinker 等并行推理工作已在既有 `research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md` 中记录；本章不展开多路径协调，交给第十六章。Snell 与 adaptive allocation 研究交给第七/十八章分析。未发现需要变更第十六册骨架或增设独立章节的候选。
 - **资料纠错：** 原资料索引将 arXiv:2007.14554 标成 MCTS review；该标识实际对应量子多假设检验。已删除错链，改为 Browne 等人的 *A Survey of Monte Carlo Tree Search Methods* DOI，并补充 UCT 与 A* 原始来源；修正 AlphaZero 论文题名及 LATS 版本号。
 
 ## length_status

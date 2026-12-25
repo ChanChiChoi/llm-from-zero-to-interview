@@ -13,12 +13,12 @@
 - 单成功任务成本先以 BF16/FP8 两个假设成本和成功率对照，再呈现期望成本近似。
 - 更新 vLLM 当前 per-head 校准与跳层接口边界、Transformer Engine 2.21.0 FP8 scaling 文档、SGLang 当前 NVFP4 硬件和功能限制；显式记录 SGLang 页面 E4M3 最大值与 OCP OFP8 的数值差异，避免仅凭格式名推断运行时类型。
 - 增加 AscMLA 预印本及其报告结果的来源边界，并在本章小结附上面试回答框架。
-- 在 `research/book06-serving-deployment-evidence-2026-11-18.md` 增加第 22 节，记录动态 runtime 文档与 AscMLA 证据、版本和适用限制。
+- 在 `research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md` 增加第 22 节，记录动态 runtime 文档与 AscMLA 证据、版本和适用限制。
 - 教学 Python 示例只做静态审阅，未运行；代码状态日期更新至 2026-11-26。
 
 ## 静态检查
 
-- `git diff --check -- book-06-llm-deployment/chapters/16-fp8-kv-cache.md research/book06-serving-deployment-evidence-2026-11-18.md`：通过。
+- `git diff --check -- book-06-llm-deployment/chapters/16-fp8-kv-cache.md research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md`：通过。
 - 与原文件比较，52 个标题均保留。
 - `~~~` 围栏 36 行，成 18 对；行内数学定界符数量为偶数。
 - 本地 Markdown 链接 56 个，未发现缺失目标。

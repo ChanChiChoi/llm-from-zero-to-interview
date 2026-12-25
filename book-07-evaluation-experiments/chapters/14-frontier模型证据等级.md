@@ -1182,7 +1182,7 @@ harness、判分器、运行次数和资源预算是否可比，并用相同协�
 [Anthropic Fable 5.1 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-1)、
 [System Card](https://www.anthropic.com/claude-fable-5-1-mythos-5-1-system-card)、
 [DeepSWE v1.1 页面](https://deepswe.datacurve.ai/)回答的是不同问题：产品配置、发布
-方评测和第三方运行情况。逐项核实后再写结论；本章[研究记录](../../research/book07-frontier-model-claim-evidence-2026-11-26.md)列出查阅范围与边界。
+方评测和第三方运行情况。逐项核实后再写结论；本章[研究记录](../../research/book-07-evaluation-experiments/book07-frontier-model-claim-evidence-2026-11-26.md)列出查阅范围与边界。
 
 ## 14.23 本章小结
 

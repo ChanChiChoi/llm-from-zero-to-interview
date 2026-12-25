@@ -35,7 +35,7 @@
 
 ## 正文改动与验收状态
 
-- 事实来源记录：`research/agent-runtime-and-harness-source-scan-2026-11-17.md` 增补 Agent SDK loop、tool execution pipeline、approval pause/resume 及 OpenCode permission/sandbox 范围；正文仅将其用于具体实现例和边界说明。
+- 事实来源记录：`research/book-20-agent-harness-runtime/agent-runtime-and-harness-source-scan-2026-11-17.md` 增补 Agent SDK loop、tool execution pipeline、approval pause/resume 及 OpenCode permission/sandbox 范围；正文仅将其用于具体实现例和边界说明。
 - `example_status`：全章复用一个教学构造场景：工作区有 `docs/guide.md` 既有改动，认证用例预期 401 但得到 200。轨迹逐步呈现工作区快照、文件读取、越界写入被拒、目标 patch、退出码 1 的失败观察、第二次修改、退出码 0 与 diff 验收；再区分当前 task state 和历史 trace。所有结果均明确标为合成示例，不表示真实仓库执行。
 - `code_status`：原可执行 Python 审计脚本已移除；只保留明确标注为非执行伪代码的循环，未声称执行验证。当前章节没有读者需要运行的代码承诺，因此无需运行代码。
 - `formula_status`：移除 9 个固定比例阈值构成的上线 gate 及总公式。本章的工程机制不需要数学公式；评估段落用有明确样本范围和分母的 `2/3` 玩具例子展示报告口径，并说明不能外推或合成普遍 gate。

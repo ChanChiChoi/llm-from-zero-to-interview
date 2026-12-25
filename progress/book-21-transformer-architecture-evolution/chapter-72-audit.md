@@ -14,7 +14,7 @@
 
 ## 研究依据与边界
 
-方法和数字依据 Huo 与 Li 的 [Periodic and Harmonic Periodic RoPE 论文 arXiv v2](https://arxiv.org/html/2605.27980v2)；有关 NoPE、局部/全局结构与教学解释的来源及其支持边界，见[周期性 RoPE 与局部/全局位置路径研究记录](../../research/periodic-rope-local-global-position-evidence-2026-11-24.md)。论文结果绑定八层 MiniWin、指定训练长度和至 16k 的评测；边界移动诊断支持旋转一致性的机制判断，不替代更广泛的任务评测或独立复现。
+方法和数字依据 Huo 与 Li 的 [Periodic and Harmonic Periodic RoPE 论文 arXiv v2](https://arxiv.org/html/2605.27980v2)；有关 NoPE、局部/全局结构与教学解释的来源及其支持边界，见[周期性 RoPE 与局部/全局位置路径研究记录](../../research/book-21-transformer-architecture-evolution/periodic-rope-local-global-position-evidence-2026-11-24.md)。论文结果绑定八层 MiniWin、指定训练长度和至 16k 的评测；边界移动诊断支持旋转一致性的机制判断，不替代更广泛的任务评测或独立复现。
 
 ## 正文、配套与验收
 

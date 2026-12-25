@@ -15,7 +15,7 @@
 
 ## 研究与依据
 
-- 新证据及来源、版本、实验边界单独记录于 `research/data-engineering-curation-evidence-2026-11-24.md`。
+- 新证据及来源、版本、实验边界单独记录于 `research/book-05-llm-training/data-engineering-curation-evidence-2026-11-24.md`。
 - 核对 DataComp-LM NeurIPS 2024 表19、当前 arXiv HTML 与 DCLM 官方仓库的 v1/v2 聚合指标说明；核对 FineWeb v2 的 MinHash/FineWeb-Edu 参数，Dolma PII 处理分母，DoReMi 正式论文的目标式与逐 token clipping，2026 CQF v4 论文和 Leverage Score Sampling v1 表格；补查 FineWeb 作者团队工程说明、Ai2 Dolma 工程文章及官方 Toolkit 文档。
 - 新近论文的结果均按作者实验报告使用，不写成本地复现或通用规律；未发现需要改变本章范围或跨册分工的研究结果。
 

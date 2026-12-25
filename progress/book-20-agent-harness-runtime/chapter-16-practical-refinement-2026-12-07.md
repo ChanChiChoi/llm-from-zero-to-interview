@@ -10,7 +10,7 @@
 - 新增带版本前置条件的文件写入做法，并将它转成回归：版本未变则写入；版本变化则拒绝、重读和合并。
 - 更新 Agents Python SDK guardrail 的当前范围，明确内置 ShellTool/ApplyPatchTool 不受 FunctionTool guardrail 管线自动保护。
 - 更新 Trace 延迟导出、失败批次、ADK 日志、模型调用 timeout、错误遥测与环境模拟等说明，并补齐术语解释。
-- 本轮检索证据和未验证边界见 research/book20-ch16-harness-failure-diagnostics-2026-12-07.md。
+- 本轮检索证据和未验证边界见 research/book-20-agent-harness-runtime/book20-ch16-harness-failure-diagnostics-2026-12-07.md。
 
 ## 静态检查
 

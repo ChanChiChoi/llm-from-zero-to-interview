@@ -4,7 +4,7 @@
 **更新日期：** 2026-12-21  
 **修订原因：** 用户明确要求把垂域模型按面向全球公众开放来设计。v0.1 的“只给人工客服做内部建议”不能继续充当唯一产品主线。  
 **前版：** [项目合同 v0.1](project-charter-v0.1.md)保留为历史的内部坐席建议轨合同。  
-**研究依据：** [公开用户范围与安全风险证据](../../research/book25-public-consumer-scope-evidence-2026-12-21.md)。
+**研究依据：** [公开用户范围与安全风险证据](../../research/book-25-vertical-post-training/book25-public-consumer-scope-evidence-2026-12-21.md)。
 
 ## 1. 当前产品任务
 

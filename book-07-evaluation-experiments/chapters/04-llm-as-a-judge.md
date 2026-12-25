@@ -798,7 +798,7 @@ judge prompt/rubric 也是模型配置，在同一批 gold 上反复挑选会让
 18. [RuVerBench](https://aclanthology.org/2026.emnlp-main.2192/)：在 Deep Research 与 Agentic Coding rubric 验证任务中研究 judge 噪声、批量评分和多数票收益。
 19. [Judging LLM-as-a-Judge: Concerning Rubric Artifacts](https://aclanthology.org/2026.emnlp-main.2612/)：研究 rubric 文本泄漏评分线索以及反事实答案或标准未能稳定改变判断的问题；结论绑定论文任务和实验设置。
 
-来源阅读范围、版本和证据边界见[第七册 LLM-as-a-Judge 研究证据](../../research/book07-llm-judge-practical-evidence-2026-11-30.md)。
+来源阅读范围、版本和证据边界见[第七册 LLM-as-a-Judge 研究证据](../../research/book-07-evaluation-experiments/book07-llm-judge-practical-evidence-2026-11-30.md)。
 
 ## 4.19 结语：先验证评估器，再相信分数
 

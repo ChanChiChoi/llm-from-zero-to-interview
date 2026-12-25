@@ -29,7 +29,7 @@
 
 - 关键来源固定到 GSM8K arXiv v2、MATH arXiv v2、`Let's Verify Step by Step` arXiv v1、DeepSeekMath arXiv v3、OpenWebMath arXiv v1、AlphaGeometry Nature DOI、FLAMES Findings of EMNLP 2025 和 MathDebugger EMNLP 2026；来源索引及正文引用均提供读者入口。
 - 论文结果按各自数据集、模型、预算和评测设置表述。特别区分题目有效性、答案正确性、步骤有效性、verifier 通过和训练集污染；没有把数据集规模或单一 benchmark 表现解释为通用数学能力。
-- OpenWebMath、AlphaGeometry 的来源范围、实际阅读位置与证据限制已记入[数学与领域数据来源记录](../../research/specialized-code-math-domain-data-2026.md)。章节审计和修改历史只记录于本目录。
+- OpenWebMath、AlphaGeometry 的来源范围、实际阅读位置与证据限制已记入[数学与领域数据来源记录](../../research/跨册专题/数据与实验/specialized-code-math-domain-data-2026.md)。章节审计和修改历史只记录于本目录。
 
 ## example_status
 

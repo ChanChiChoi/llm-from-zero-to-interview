@@ -8,7 +8,7 @@
 
 ## 研究与内容
 
-证据和来源阅读位置记录在[SSM 与 Transformer 比较研究记录](../../research/ssm-transformer-replacement-evidence-2026-11-23.md)。正文保留约 8B Mamba/Mamba-2/Transformer 对照中 1.1T 与 3.5T 的任务差异，并明确 3.5T 纯模型比较没有训练 Mamba；指出 MMLU 格式变化会改变结果。将复制/电话簿困难与函数/Markov ICL 正面结果并置，避免把 ICL、复制和 retrieval 合成一个能力标签。对 Mamba-3 限定到论文的 1.5B、2K cloze retrieval 实验；把 Mamba-2-Hybrid 结果标为 hybrid，并将生成速度说明为特定条件下的单 token 时间预测。
+证据和来源阅读位置记录在[SSM 与 Transformer 比较研究记录](../../research/book-21-transformer-architecture-evolution/ssm-transformer-replacement-evidence-2026-11-23.md)。正文保留约 8B Mamba/Mamba-2/Transformer 对照中 1.1T 与 3.5T 的任务差异，并明确 3.5T 纯模型比较没有训练 Mamba；指出 MMLU 格式变化会改变结果。将复制/电话簿困难与函数/Markov ICL 正面结果并置，避免把 ICL、复制和 retrieval 合成一个能力标签。对 Mamba-3 限定到论文的 1.5B、2K cloze retrieval 实验；把 Mamba-2-Hybrid 结果标为 hybrid，并将生成速度说明为特定条件下的单 token 时间预测。
 
 章节与第 34 章的任务级 Mamba 能力分析衔接，但不复写其完整 MQAR/ICL 研究；不重讲第四十二章的普遍架构选择，不写第四十三章的 hybrid 组件安排或 serving 接口。
 

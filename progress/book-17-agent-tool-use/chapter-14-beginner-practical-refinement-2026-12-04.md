@@ -15,7 +15,7 @@
 - 静态检查 demo 的来源独立性判断，把只比较来源组和上游组数量改为检查一对一映射。demo 未运行，输出仍按文中注明的静态推演处理。
 - 将 summary 调整到章节末尾并顺延编号；更新 demo 静态审阅日期，替换示例中的旧日期型 metric ID。
 - 复核 Kimi 与 Grok 当前官方页面：把 K2.6 数字限定为 2026-04-20 发布材料，说明核验日 Kimi 帮助中心所述当前 Swarm 由 K3 驱动；将 Grok 动态文档改为 2026-12-04 可见的 alias、4/16 配置与 `-0309` beta 模型页。
-- 联网来源及证据边界写入 `research/book17-ch14-agent-swarm-current-evidence-2026-12-04.md`。
+- 联网来源及证据边界写入 `research/book-17-agent-tool-use/book17-ch14-agent-swarm-current-evidence-2026-12-04.md`。
 
 ## 静态核对
 

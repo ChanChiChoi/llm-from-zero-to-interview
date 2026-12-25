@@ -6,7 +6,7 @@
 
 EAGLE 不是“给 target 随便加几个预测头”就能工作的通用插件。它有与 target 配套的候选模块，并依赖 target 暴露的特征和推理引擎实现。本文沿同一棵候选树讲完整流程；论文用于解释方法，当前运行能力要按固定 release 和 checkpoint 核对。
 
-本章依据 EAGLE、EAGLE-2、EAGLE-3 论文，以及 vLLM 当前文档和工程测量。旧稿引用的 arXiv 2306.08007 指向另一篇论文；正确的 EAGLE 原论文入口是 [ICML 2024 论文页](https://proceedings.mlr.press/v235/li24bt.html)。其他来源和适用边界见[本章研究记录](../../research/book24-eagle-eagle3-evidence-2026-12-09.md)。
+本章依据 EAGLE、EAGLE-2、EAGLE-3 论文，以及 vLLM 当前文档和工程测量。旧稿引用的 arXiv 2306.08007 指向另一篇论文；正确的 EAGLE 原论文入口是 [ICML 2024 论文页](https://proceedings.mlr.press/v235/li24bt.html)。其他来源和适用边界见[本章研究记录](../../research/book-24-llm-inference-engine/book24-eagle-eagle3-evidence-2026-12-09.md)。
 
 ## 62.1 推测解码的公共流程
 

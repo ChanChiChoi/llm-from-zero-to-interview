@@ -11,7 +11,7 @@
 ## 章级扫描与候选去向
 
 - **扫描日期与范围：** 2026-11-03；聚焦 2024—2026 的 data mixture、质量与领域联合选择、多语言配比、动态优化和有限数据重复。核阅正式会议论文页/PDF、ACL Anthology、arXiv 正文及综述；本次不是穷尽搜索。
-- **证据记录：** 研究事实、来源版本、实际阅读位置和适用边界分别记于 [`scaling-laws-data-mixtures-2026.md`](../../research/scaling-laws-data-mixtures-2026.md) 与 [`pretraining-data-selection-and-diversity-2026.md`](../../research/pretraining-data-selection-and-diversity-2026.md)。本审计记录章节纳入决定，不复制研究事实清单。
+- **证据记录：** 研究事实、来源版本、实际阅读位置和适用边界分别记于 [`scaling-laws-data-mixtures-2026.md`](../../research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md) 与 [`pretraining-data-selection-and-diversity-2026.md`](../../research/跨册专题/训练与优化/pretraining-data-selection-and-diversity-2026.md)。本审计记录章节纳入决定，不复制研究事实清单。
 
 | 候选方向 | 纳入与边界 |
 | --- | --- |

@@ -20,7 +20,7 @@
 ## 交付文件
 
 - 正文：book-11-system-design-interview/chapters/09-设计视频生成服务.md
-- 本章研究证据：research/book11-chapter09-video-generation-system-structure-evidence-2026-12-01.md
+- 本章研究证据：research/book-11-system-design-interview/book11-chapter09-video-generation-system-structure-evidence-2026-12-01.md
 
 ## 验收与边界
 

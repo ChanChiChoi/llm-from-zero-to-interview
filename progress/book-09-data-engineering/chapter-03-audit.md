@@ -18,7 +18,7 @@
 ## 章级研究扫描
 
 - **日期与问题：** 2026-11-03；检查分类器质量分的目标依赖、多语言/低资源切片的评分与阈值迁移、质量与毒性筛选的能力权衡、PII 工具的检测边界，以及质量信号与训练配比的交接。
-- **范围与资料：** 核阅 CQF arXiv v4/ICML 2026、JQL EMNLP 2025、Meta-rater ACL 2025、两篇 2026 arXiv 跨语言质量分类预印本、《A Pretrainer’s Guide to Training Data》NAACL 2024、Presidio 官方文档及 QuaDMix 预印本；原始来源、阅读位置、实验设置和证据限制见 [`pretraining-data-selection-and-diversity-2026.md`](../../research/pretraining-data-selection-and-diversity-2026.md)。本轮未做穷尽式领域搜索。
+- **范围与资料：** 核阅 CQF arXiv v4/ICML 2026、JQL EMNLP 2025、Meta-rater ACL 2025、两篇 2026 arXiv 跨语言质量分类预印本、《A Pretrainer’s Guide to Training Data》NAACL 2024、Presidio 官方文档及 QuaDMix 预印本；原始来源、阅读位置、实验设置和证据限制见 [`pretraining-data-selection-and-diversity-2026.md`](../../research/跨册专题/训练与优化/pretraining-data-selection-and-diversity-2026.md)。本轮未做穷尽式领域搜索。
 
 | 候选主题 | 证据与现有位置 | 去向与理由 |
 | --- | --- | --- |

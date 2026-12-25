@@ -14,7 +14,7 @@
 - **检索日期：** 2026-11-16。
 - **问题：** RAG 产品资料链路需管理哪些状态；怎样区分常见 RAG 指标及自动评估的证据边界；当前官方检索接口、安全风险指南和评估平台有哪些时效变化。
 - **范围：** Lewis 等 RAG 论文、OpenAI Retrieval 和 Evals/生命周期官方文档、RAGAS 论文与 Ragas 当前指标文档、OWASP GenAI LLM Top 10 2026 及提示注入说明。没有评估任何特定企业知识库、模型配置、供应商合同、生产 SLO 或真实客户数据。
-- **事实和版本证据：** 新知识和来源证据记在[RAG 产品与评估研究记录](../../research/rag-product-and-evaluation-sources-2026-11.md)。OpenAI Evals 在 2026-10-31 已转只读并计划 2026-11-30 关闭；OWASP 当前资源页列出 2026 版；Ragas 官方当前文档区分排序型 Context Precision 与 claim-level Faithfulness。正文只把这些事实写成带日期/版本的入口。
+- **事实和版本证据：** 新知识和来源证据记在[RAG 产品与评估研究记录](../../research/跨册专题/评测与安全/rag-product-and-evaluation-sources-2026-11.md)。OpenAI Evals 在 2026-10-31 已转只读并计划 2026-11-30 关闭；OWASP 当前资源页列出 2026 版；Ragas 官方当前文档区分排序型 Context Precision 与 claim-level Faithfulness。正文只把这些事实写成带日期/版本的入口。
 - **未解决边界：** 自动评估结果依赖评估器、提示与样本，仍需按本地任务人工校准；向量/混合检索与默认分块的具体效果必须用目标语料测量。
 
 ## 旧内容覆盖与处理
@@ -46,6 +46,6 @@
 ## 同步与待办
 
 - 已同步简介/目录第六章摘要，更新架构审计章状态、OpenAI Evals 后续范围与下一入口。
-- 已新增本审计和[研究来源记录](../../research/rag-product-and-evaluation-sources-2026-11.md)。同步 `EXERCISES.md` 第 27—28 题，将要求从固定 audit score/代码 demo 改为有分母的分层评估表和手算 trace；第 23—24 题也改为企业证据表，移除旧综合分与 Python demo 要求。更新 `INTERVIEW_BANK.md` 第 33 题，将应拒答样本的拒答召回率与可回答样本的误拒答率分开；第 34、34B 题区分候选排序型 Context Precision、简单上下文相关片段占比、引用准确/覆盖、权限泄漏、过期证据、拒答、延迟和成本；扩充术语表中的 RAG Product Gate 释义。`PAPERS.md` 已有 Lewis RAG 与 RAGAS 入口，本轮不重复增加；题库和知识图谱无须调整。
+- 已新增本审计和[研究来源记录](../../research/跨册专题/评测与安全/rag-product-and-evaluation-sources-2026-11.md)。同步 `EXERCISES.md` 第 27—28 题，将要求从固定 audit score/代码 demo 改为有分母的分层评估表和手算 trace；第 23—24 题也改为企业证据表，移除旧综合分与 Python demo 要求。更新 `INTERVIEW_BANK.md` 第 33 题，将应拒答样本的拒答召回率与可回答样本的误拒答率分开；第 34、34B 题区分候选排序型 Context Precision、简单上下文相关片段占比、引用准确/覆盖、权限泄漏、过期证据、拒答、延迟和成本；扩充术语表中的 RAG Product Gate 释义。`PAPERS.md` 已有 Lewis RAG 与 RAGAS 入口，本轮不重复增加；题库和知识图谱无须调整。
 - 静态复核：本章 6.1—6.14 连续；2 个 math 围栏成对、无代码围栏；21 个 Markdown 链接含 4 个本地目标且均存在。第五、六章、简介/目录、审计、全局交接和研究记录合计检查 317 个链接（272 个本地目标，缺失 0）；无禁用公式写法或尾随空白；`git diff --check` 通过。未运行旧 demo、代码或测试。页面公式渲染、外链长期可达性和全册连续复读仍在后续终验。
 - 下一入口为第七章《Agent 产品落地》。

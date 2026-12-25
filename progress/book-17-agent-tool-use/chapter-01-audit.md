@@ -38,7 +38,7 @@
 - 问题：Agent 的工作定义与早期研究边界；工具调用是否足以构成多步 Agent；模块化系统的作用；当前 SDK 的公开 Agent 抽象；通用 GenAI 风险资料能支持哪些安全结论。
 - 时间范围/资料类型：2022—2026；原始论文/预印本、官方 SDK 文档、NIST 风险管理资料、OWASP 风险分类。
 - 候选与去向：ReAct 用于说明交错 reasoning/action 的研究案例；Toolformer 说明模型学习 API 选择/参数/结果使用的特定训练路线；MRKL 说明模块化神经—符号系统视角；OpenAI Agents SDK 仅作公开概念入口；NIST/OWASP 用于风险分类入口，不作为产品验收或具体威胁模型。没有将论文实验外推为通用能力或安全保证。
-- 来源、版本、读到的位置和证据边界见[Agent 基础概念与风险资料](../../research/agent-foundations-2026-11.md)。全书册级扫描见[架构审视](architecture-audit.md)和[Agent 环境、多 Agent 评估资料](../../research/agent-environments-multi-agent-2026-11.md)。
+- 来源、版本、读到的位置和证据边界见[Agent 基础概念与风险资料](../../research/book-17-agent-tool-use/agent-foundations-2026-11.md)。全书册级扫描见[架构审视](architecture-audit.md)和[Agent 环境、多 Agent 评估资料](../../research/book-17-agent-tool-use/agent-environments-multi-agent-2026-11.md)。
 
 ## 修改与验收状态
 

@@ -22,7 +22,7 @@
 | 重复 judge 调用的不确定性和比较难度 | The Coin Flip Judge? 报告近似质量匹配问题上的重复翻转；Pair Difficulty Matters 分析按 rank gap 条件化的排序指标 | 纳入 §§9.3、9.5；重复次数估计受 29 题样本限制；排序差距结论受两类英语教育文本和人类 gold 构造限制。 |
 | rubric-only 可预测性及答案/标准反事实 | Judging LLM-as-a-Judge: Concerning Rubric Artifacts 的 HealthBench 等受控实验 | 保留 §7.8 的 rubric-only 基线与答案/标准反事实审计；不宣称已识别通用因果机制。 |
 
-来源版本、实际阅读范围和证据边界见 `research/llm-judge-protocol-reliability-and-resolution-2026-11-03.md`。候选都能落入既有章节主线；没有发现需要增章或改变与相邻书册分工的方向。
+来源版本、实际阅读范围和证据边界见 `research/跨册专题/综合研究/llm-judge-protocol-reliability-and-resolution-2026-11-03.md`。候选都能落入既有章节主线；没有发现需要增章或改变与相邻书册分工的方向。
 
 ## 正文修改与讲解门禁
 
@@ -45,7 +45,7 @@
 ## 配套同步、风险与交接
 
 - 已同步 `PAPERS.md`（两项新论文，编号 39—40）、`GLOSSARY_EN_ZH.md`（criteria transfer、档位/维度位置偏差、人工分数量尺校准）、`KNOWLEDGE_GRAPH.md`（rubric 锁定、证据化打分和校准链）、`EXERCISES.md`（rubric 顺序审计任务）及 `INTERVIEW_BANK.md`（judge 组合、顺序偏差和保留集校准）。没有结构变化，简介和目录无需更新。
-- 随第 5 章精修，在本章 §7.3 补充 preference leakage 的生成器—judge 关系并互链到第 5 章 §3.7；新来源的阅读范围和证据边界记于 `research/evaluation-design-uncertainty-and-contamination-2026.md` 与第 5 章审计。
+- 随第 5 章精修，在本章 §7.3 补充 preference leakage 的生成器—judge 关系并互链到第 5 章 §3.7；新来源的阅读范围和证据边界记于 `research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md` 与第 5 章审计。
 - 本章论文分数、翻转比例和重复次数均绑定来源中明确列出的模型、rubric、数据和拆分；不得用于替代项目自己的人工校准与 holdout。未完成项是历史外链逐项复查和实际环境中的运行验证；本轮没有改动代码，代码继续如实标为静态审阅、未运行。
 - **逐章审阅：** 第 1—15 章均已完成定向扫描、精修和逐章静态门禁。整册连续复读已按序核到第 4 章；下一步复读第 5 章《污染检测与可信评估》。第七册连续复读和最终门禁仍待完成。
 

@@ -5,7 +5,7 @@
 - 直接重写原章节：[22-openai-compatible-api边界.md](../../book-20-agent-harness-runtime/chapters/22-openai-compatible-api边界.md)，用从 OpenAI SDK 切换到 Anthropic 兼容层的具体任务贯穿正文。
 - 把“兼容”拆成地址认证、请求/响应字段、应用实际行为三项；用官方当前合同说明角色消息重排、strict 和 reasoning_effort 被忽略、文件/音频报错，以及 DeepSeek Responses 无状态和流式结束约定。
 - 依据写作规范 02 的锚点组合最小接入代码、字段差异表、工具往返、具体验证矩阵和面试回答；压低学术论文和多供应商功能目录的比重，保留迁移时要做的工程验证。
-- 最新官方合同和适用边界记录在 [research/openai-compatible-api-evidence-2026-12-07.md](../../research/openai-compatible-api-evidence-2026-12-07.md)。
+- 最新官方合同和适用边界记录在 [research/book-20-agent-harness-runtime/openai-compatible-api-evidence-2026-12-07.md](../../research/book-20-agent-harness-runtime/openai-compatible-api-evidence-2026-12-07.md)。
 
 ## 静态检查
 

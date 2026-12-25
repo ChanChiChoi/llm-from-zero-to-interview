@@ -20,7 +20,7 @@
 - 供应商：OpenAI 企业数据页面截至检索日对默认训练使用及合资格保留控制的公开说明。明确作为供应商自述，不外推到客户本地日志、评估、连接器或其他供应商。
 - 方法/风险分类：NIST AI RMF、Privacy Framework、AI 600-1、OWASP LLM 风险分类；区分自愿框架/威胁分类与法律义务。
 - 2026 年《互联网信息服务管理办法》材料仅核实到 2026-07-03 再次公开征求意见的草案通知；截至检索日未在本轮资料中确认其后是否公布正式文本，因此正文将其标为草案并要求上线时复核，不将草案条文表述为现行义务。
-- 新法规事实、来源 URL、证据范围与未核验边界记入[产品化监管资料研究记录](../../research/productization-regulatory-sources-2026-11.md)；该研究记录不含本章审阅流程或修改决定。
+- 新法规事实、来源 URL、证据范围与未核验边界记入[产品化监管资料研究记录](../../research/book-18-product-business-commercialization/productization-regulatory-sources-2026-11.md)；该研究记录不含本章审阅流程或修改决定。
 
 ## Coverage map 与旧知识去向
 

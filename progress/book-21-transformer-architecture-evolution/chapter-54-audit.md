@@ -12,7 +12,7 @@
 - Llama 2 论文支持 $2\mathrm{k}$ 到 $4\mathrm{k}$ 的上下文扩展、较大模型使用 GQA 和 $70\mathrm{B}$ 发布模型；这些变化与数据和训练变化并行，正文不把总结果归因于单一部件。
 - Llama 3 技术报告、Meta Llama 3.1 发布说明分别支持稠密 Transformer、GQA 与 $128\mathrm{k}$ 上下文等版本信息；正文明确区分 Llama 3 与 Llama 3.1 的模型范围。
 - Meta 当前模型目录与 Llama 4 模型卡支持 Llama 3.2/3.3 分支范围，以及 Scout/Maverick 的 MoE、early fusion、专家数、总/激活参数和 context 字段。context 数字按官方披露处理，不外推为任务级可靠性或成本保证。
-- 来源类型、阅读位置和支持边界见[研究记录](../../research/llama-family-architecture-evidence-2026-11-24.md)。
+- 来源类型、阅读位置和支持边界见[研究记录](../../research/book-21-transformer-architecture-evolution/llama-family-architecture-evidence-2026-11-24.md)。
 
 ## 正文和同步
 

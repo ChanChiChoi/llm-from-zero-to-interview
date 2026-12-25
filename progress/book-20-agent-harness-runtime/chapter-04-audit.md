@@ -42,7 +42,7 @@
 
 ## Evidence、示例与呈现状态
 
-- **evidence：** 2026-11-18 复核 OpenAI Function Calling、Agents SDK tools 和 MCP 2026-07-28 server/tools 官方页面。细节和适用边界追加至[Agent 工具调用与安全研究记录](../../research/agent-tool-calling-security-2026.md)。动态 API 结论绑定访问日期和对应产品；MCP 结论绑定 2026-07-28 规范快照。
+- **evidence：** 2026-11-18 复核 OpenAI Function Calling、Agents SDK tools 和 MCP 2026-07-28 server/tools 官方页面。细节和适用边界追加至[Agent 工具调用与安全研究记录](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)。动态 API 结论绑定访问日期和对应产品；MCP 结论绑定 2026-07-28 规范快照。
 - **example_status：** 4.9 以独立教学分支展示模型针对 r17 生成补丁、用户并发将文件改至 r18、执行器返回 conflict 且不写入、重读并重新授权后写成 r19、测试退出码 1、再改至 r20 并通过指定测试。版本与结果为教学构造，不是仓库或产品日志；明确目标测试通过不等于完整任务验收。
 - **code_status：** 删除旧的可执行 Python Registry auditor。本章不承诺读者运行代码；JSON Schema、YAML 和终端结果均为说明性片段，未声称已验证。未运行代码、测试、模型、API 或 benchmark。
 - **formula_status：** 删除字段覆盖率集合和 G_toolreg 聚合 gate。2026-11-19 连续复读时补齐 schema 拒绝率与执行器内部错误率的变量定义及分母阶段：分别统计进入 schema 校验的提议、实际派发调用；零分母报告 N/A，未知工具名、解析/策略/用户拒绝不跨阶段混计。20 次合成账本中全部提议均到达 schema 校验，因此仍为 `2/20`；执行器内部错误率为 `2/15`。不设合格阈值。

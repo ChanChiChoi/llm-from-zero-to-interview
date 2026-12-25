@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 任务状态是否把运行、重复 checkpoint、周期评估和模型发布误画为单一路径；状态由哪个组件持有；弹性训练在 worker 故障后究竟是进程续跑还是整个 worker group 重启；不同框架的 checkpoint 能力能否跨 topology/版本外推；资源调度是否能从 GPU 数量推到 topology 与时间；章节是否有可复算的训练量、GPU 小时和成本账本；本章与第五册训练机制、第二十三册平台工程及第四章推理平台是否分工明确。
-- **资料范围与日期：** 2026-11-05，定向核验 PyTorch Distributed、FSDP、Distributed Checkpoint 与 torchrun 2.15 官方文档，DeepSpeed 0.19.10 Model Checkpointing、MLflow Tracking 和 NCCL 官方文档；并沿用本章 Megatron-LM、ZeRO 的原论文入口。事实版本、来源类型和不外推边界记于[训练平台 checkpoint 与弹性恢复证据记录](../../research/training-platform-checkpoint-elastic-evidence-2026-11-05.md)。
+- **资料范围与日期：** 2026-11-05，定向核验 PyTorch Distributed、FSDP、Distributed Checkpoint 与 torchrun 2.15 官方文档，DeepSpeed 0.19.10 Model Checkpointing、MLflow Tracking 和 NCCL 官方文档；并沿用本章 Megatron-LM、ZeRO 的原论文入口。事实版本、来源类型和不外推边界记于[训练平台 checkpoint 与弹性恢复证据记录](../../research/跨册专题/训练与优化/training-platform-checkpoint-elastic-evidence-2026-11-05.md)。
 - **候选主题去向：** 不新增章节。训练任务、运行尝试、checkpoint、评估运行和模型发布拆成独立状态对象；PyTorch DCP 的 load-time reshard 及 torchrun 的 worker-group restart 按明确版本作为实现示例；容量和成本用同一组 SFT 假设输入复算；训练理论交第五册，平台工程交第二十三册，在线 serving 交下一章。
 
 | 候选问题 | 本章处理 | 纳入或排除理由 |

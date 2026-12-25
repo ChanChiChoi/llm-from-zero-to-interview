@@ -24,7 +24,7 @@
 
 ## 研究核验与正文决定
 
-知识点、原文阅读位置、版本和证据边界见[RoPE 长上下文扩展研究记录](../../research/rope-context-extension-2026-11-20.md)。主要取舍如下：
+知识点、原文阅读位置、版本和证据边界见[RoPE 长上下文扩展研究记录](../../research/book-21-transformer-architecture-evolution/rope-context-extension-2026-11-20.md)。主要取舍如下：
 
 - 保留一条 PI 位置映射公式；正文先定义训练长度、目标长度和位置，再用扩展例子解释映射后的坐标。PI 的 2K→32K、微调步数等数据限定为论文的 LLaMA 实验。
 - 将 NTK-aware 标为社区启发式，将 Dynamic NTK 标为随当前序列长度变化的位置规则；不因名称含 NTK 而声称它由严格 NTK 定理推出。YaRN 依 ICLR 2024 正式论文解释为 NTK-by-parts 频率插值与 attention logit 温度缩放组合，并把效率数字限制在论文配置。

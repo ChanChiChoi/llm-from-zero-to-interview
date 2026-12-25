@@ -16,7 +16,7 @@
 
 ## 研究与来源
 
-本轮正文证据及推理边界记录在 `research/position-encoding-beginner-practical-evidence-2026-12-07.md`。本轮在线核对了 Transformer 原论文、Shaw 相对位置、T5、RoFormer、ALiBi、Position Interpolation、YaRN 和 NoPE/casual-mask 研究。
+本轮正文证据及推理边界记录在 `research/book-21-transformer-architecture-evolution/position-encoding-beginner-practical-evidence-2026-12-07.md`。本轮在线核对了 Transformer 原论文、Shaw 相对位置、T5、RoFormer、ALiBi、Position Interpolation、YaRN 和 NoPE/casual-mask 研究。
 
 ## 验收状态
 

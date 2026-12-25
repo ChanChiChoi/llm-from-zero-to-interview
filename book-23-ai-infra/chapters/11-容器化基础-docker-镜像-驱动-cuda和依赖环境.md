@@ -15,7 +15,7 @@
 3. 遇到 CUDA 或扩展报错时，按层收集证据，而不是先把所有依赖升级一遍。
 4. 记录一次任务真正运行的镜像和主机环境，让团队之后能对照、回滚和复查。
 
-本章聚焦 Docker、GPU 容器运行时、依赖、供应链和复现。Kubernetes 怎样分配 GPU 留给下一章；NCCL 怎样使用网卡和 RDMA 回到网络章节。本章核对的框架版本和资料来源见[研究记录](../../research/book23-container-environments-2026-12-02.md)。
+本章聚焦 Docker、GPU 容器运行时、依赖、供应链和复现。Kubernetes 怎样分配 GPU 留给下一章；NCCL 怎样使用网卡和 RDMA 回到网络章节。本章核对的框架版本和资料来源见[研究记录](../../research/book-23-ai-infra/book23-container-environments-2026-12-02.md)。
 
 ## 11.1 镜像、容器、仓库与运行时
 

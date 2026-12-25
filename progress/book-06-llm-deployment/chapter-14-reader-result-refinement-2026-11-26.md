@@ -15,7 +15,7 @@
 - 在 §8.2 用同一组 8 QPS 工作负载区分 40 个未完成 job 与 6 条 runtime 活跃序列，并补充平均估算与突发峰值回放的边界；移除 §8.4 中重复的容量例子。
 - 在 §7.3 与 §11.2 用通过质量/安全门槛的任务数计算成功任务成本；§11.1 先手算请求 token 费用，§11.3 再演示复用输入带来的 token 账单敏感性及未计成本。
 - 在公式解释中统一数学变量为数学定界符；更新静态诊断代码块的复核日期为 2026-11-26，仍标明未运行。
-- 在 `research/book06-serving-deployment-evidence-2026-11-18.md` 增加第 20 节，记录 PagedAttention、vAttention、KIVI、GPTQ/AWQ/SmoothQuant、Google SRE 与 NIST SP 800-61 Rev. 3 的主张范围和证据边界。
+- 在 `research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md` 增加第 20 节，记录 PagedAttention、vAttention、KIVI、GPTQ/AWQ/SmoothQuant、Google SRE 与 NIST SP 800-61 Rev. 3 的主张范围和证据边界。
 
 ## 静态检查
 

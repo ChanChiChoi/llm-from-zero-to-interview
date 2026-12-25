@@ -21,7 +21,7 @@
 
 ## 研究记录
 
-外部方法、文档和证据边界记录于 `research/book17-ch06-agentic-rag-evidence-2026-12-03.md`。其中发布 ID、延迟、缓存命中率、trace 与 canary 数据均为本章自行构造的教学设定，不来自实际事故、实验或论文。
+外部方法、文档和证据边界记录于 `research/book-17-agent-tool-use/book17-ch06-agentic-rag-evidence-2026-12-03.md`。其中发布 ID、延迟、缓存命中率、trace 与 canary 数据均为本章自行构造的教学设定，不来自实际事故、实验或论文。
 
 ## 验收与未完成项
 

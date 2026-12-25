@@ -24,7 +24,7 @@
 - 32 层、8 KV 头、头维度 128、K/V 元素各 2 字节：每 token 131,072 bytes =128 KiB；1,000 token 约 125 MiB。
 - 10 和 130 token 两请求分别分配 128 和 256 个 token 槽位；共使用 140/384，空位占已分配容量约 63.5%。
 - prompt 示例 6,000/4,000=1.5 倍，即增长 50%；缓存示例 500/9,320≈5.4%；KV 75/80 GiB≈94%；成本 15/4=3.75 点/成功任务。
-- 外部证据与版本范围记录在[第八章推理服务性能证据](../../research/book19-ch08-inference-serving-performance-evidence-2026-12-04.md)。正文账本是构造教学数据，不是线上或本地实测。
+- 外部证据与版本范围记录在[第八章推理服务性能证据](../../research/book-19-practitioner-playbook/book19-ch08-inference-serving-performance-evidence-2026-12-04.md)。正文账本是构造教学数据，不是线上或本地实测。
 
 ## 验收与后续
 

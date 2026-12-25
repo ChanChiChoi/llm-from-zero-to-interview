@@ -6,7 +6,7 @@
 
 ## 本轮修改
 
-1. **联网复核**：核对 OpenTelemetry 官方页面与 open-telemetry/semantic-conventions-genai 仓库（2026-12-25），确认 GenAI 语义约定已从核心仓库迁移到独立仓库，包含 GenAI 客户端、MCP 与 provider 约定，使用开发 schema URL 与 OTEL_SEMCONV_STABILITY_OPT_IN 版本迁移机制。记录见 research/book17-otel-genai-2026-12-25.md。
+1. **联网复核**：核对 OpenTelemetry 官方页面与 open-telemetry/semantic-conventions-genai 仓库（2026-12-25），确认 GenAI 语义约定已从核心仓库迁移到独立仓库，包含 GenAI 客户端、MCP 与 provider 约定，使用开发 schema URL 与 OTEL_SEMCONV_STABILITY_OPT_IN 版本迁移机制。记录见 research/book-17-agent-tool-use/book17-otel-genai-2026-12-25.md。
    - 更新第 3 章 3.7、第 14 章 14.9、第 17 章 17.2 的 OTel 表述，避免把旧 Development 状态或字段名当成稳定标准；第 17 章延伸阅读补独立仓库链接。
 2. **结构/中心思想复核**：检查 17 章 ## 标题与 17 份设计大纲逐章一致（无缺失/多余标题）；确认第 16/17 章与第 1—15 章主线及跨册分工仍成立；每章面试题 15—18 道、总 272 道，题号连续且均有回答要点；将第 12 章 12.10 标题统一为“本章面试题与模拟追问”，同步设计大纲标题。未发现需要增删、拆并或改序的章节。
 3. **正文薄节**：按 <260 字符扫描，仅第 1 章 1.5.1/1.5.2/1.5.3 三个 H3 偏薄；补入任务状态/记忆/轨迹区分例子、资源向量示例和多 Agent 成本小账，保持与第 3/5/14/16 章衔接。

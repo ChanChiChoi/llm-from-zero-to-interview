@@ -10,7 +10,7 @@
 
 ## 研究入口
 
-本轮来源核验与证据边界见 [论文贡献判断研究记录](../../research/contribution-evaluation-practical-evidence-2026-12-01.md)。本记录不复述外部研究事实。
+本轮来源核验与证据边界见 [论文贡献判断研究记录](../../research/book-10-paper-reproduction-research/contribution-evaluation-practical-evidence-2026-12-01.md)。本记录不复述外部研究事实。
 
 ## 本轮修改
 

@@ -15,7 +15,7 @@
 - 说明 vLLM V1 文档中的 API Server、Engine Core、scheduler、KV manager 和 GPU Worker 职责；对 token-budget loop、chunked prefill、抢占和重算行为明确标注版本边界。
 - 串起请求接入、prefix cache 检查、block 分配、模型执行、输出、完成清理的路径；提醒缓存命中取决于 token/block 前缀与驻留状态，不由文本语义相似保证。
 - 增加面向面试和选型的讨论路径：engine 与企业平台边界、runtime 对比条件、源码阅读顺序、常见误区与追问。
-- 来源、检索时间和不可外推边界记在 `research/book24-vllm-scheduler-kv-evidence-2026-12-02.md` 的“2026-12-08 补充”节。
+- 来源、检索时间和不可外推边界记在 `research/book-24-llm-inference-engine/book24-vllm-scheduler-kv-evidence-2026-12-02.md` 的“2026-12-08 补充”节。
 
 ## 校验与遗留项
 

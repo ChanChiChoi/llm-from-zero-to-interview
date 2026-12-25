@@ -397,7 +397,7 @@ PPO、RLOO、REINFORCE++ 和 REINFORCE++-baseline 分别记录已实践证据、
 - RLOO 独立依赖：[requirements-rloo.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-rloo.txt)
 - REINFORCE++ / baseline 单卡入口：[train_reinforce_pp.py](../../projects-25-vertical-post-training/customer-support-workflow/scripts/train_reinforce_pp.py)
 - REINFORCE++ / baseline 独立依赖：[requirements-reinforce-pp.txt](../../projects-25-vertical-post-training/customer-support-workflow/requirements-reinforce-pp.txt)
-- 官方资料整理：[第14章研究记录](../../research/book25-ch14-ppo-rlhf-evidence-2026-12-09.md)
-- REINFORCE++ 定义和实现边界：[REINFORCE++ 研究记录](../../research/book25-ch14-reinforcepp-evidence-2026-12-09.md)
+- 官方资料整理：[第14章研究记录](../../research/book-25-vertical-post-training/book25-ch14-ppo-rlhf-evidence-2026-12-09.md)
+- REINFORCE++ 定义和实现边界：[REINFORCE++ 研究记录](../../research/book-25-vertical-post-training/book25-ch14-reinforcepp-evidence-2026-12-09.md)
 
 PPO、RLOO、REINFORCE++ 与 baseline 脚本均尚未在目标容器运行。目前没有数据准入、模型产物、reward/policy 更新结果或业务比较结论。

@@ -13,7 +13,7 @@
 ## chapter_scan 与 evidence
 
 - **日期、问题和范围：** 2026-11-16。扫描原稿的 ROI/成本收益定义、token/GPU/RAG/Agent/人工审核/工程与运维成本、人工节省/效率/质量/收入/风险收益、收入归因、单位经济、ROI 模板、BCR、投资回收期、盈亏平衡、微分敏感性、硬编码门槛、优化建议、ROI 复盘和定价/包装/支付意愿缺口。
-- **来源类型和问题：** 官方 OpenAI API Pricing、Batch、Prompt Caching 与 Cost Optimization 文档，用于核实计费项目与缓存/异步处理限制；FinOps Foundation Unit Economics，用于核对成本单位、完整成本、成本分摊和指标定义；NIST AI 600-1，用于限定风险可能性与后果的情境依赖；Wertenbroch & Skiera 2002 原始研究，用于核对支付意愿测量依赖方法和购买情境。读到的事实、访问日期、适用范围和未验证边界见[产品经济、计费与支付意愿研究记录](../../research/product-economics-pricing-sources-2026-11.md)。
+- **来源类型和问题：** 官方 OpenAI API Pricing、Batch、Prompt Caching 与 Cost Optimization 文档，用于核实计费项目与缓存/异步处理限制；FinOps Foundation Unit Economics，用于核对成本单位、完整成本、成本分摊和指标定义；NIST AI 600-1，用于限定风险可能性与后果的情境依赖；Wertenbroch & Skiera 2002 原始研究，用于核对支付意愿测量依赖方法和购买情境。读到的事实、访问日期、适用范围和未验证边界见[产品经济、计费与支付意愿研究记录](../../research/book-18-product-business-commercialization/product-economics-pricing-sources-2026-11.md)。
 - **候选与去向：** token/API 成本、GPU 容量、RAG 索引与查询、Agent 多步执行、人审、数据与运维均留在本章；模型工程机制交相邻技术册。效率、质量、收入和风险收益保留，但要求先建基线、给出货币化来源并排查重复计价。定价/包装加入窄范围入口，完整用户问题与场景证据回链第二章；体验指标回链第三章；企业身份、审计、服务成本和运营细节留给第五至十章。
 - **证据边界：** OpenAI 页面是单一供应商的可变接口/计费合同，不推出跨供应商价格结论；缓存命中不保证发生且费用依模型和缓存设置；批处理有异步等待条件。FinOps 页面不是会计标准或统一 ROI 阈值。NIST 不为本产品提供概率/损失参数。WTP 论文研究低价消费品，不能证明企业 AI 客户的购买行为。
 

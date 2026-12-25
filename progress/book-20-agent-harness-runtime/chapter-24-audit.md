@@ -11,7 +11,7 @@
 ## 研究范围与组织参考
 
 - 外部主题：Messages API typed blocks 与工具往返、`between_tools` 和 effort、thinking-block 回放/模型兼容/前缀/账号绑定、forced tool-choice 约束、HTTP 200 refusal、类别化默认 fallback、实际模型追踪、发布方评测与 monitorability 证据。
-- 主要一手材料：Anthropic Sonnet 5.5 What's New、Thinking、Preserved thinking、Prefix checks、Prompting Claude Sonnet 5.5、Tool use、Refusals and fallback、Transparency Hub；来源卡和支持范围见[研究记录](../../research/model-update-2026-09/claude-sonnet-5.5-source-notes.md)。Monitorability 结论来自 Guan et al. 的 PMLR 2026 论文及[安全评测研究记录](../../research/ai-safety-alignment-architecture-scan-2026-11-03.md)。
+- 主要一手材料：Anthropic Sonnet 5.5 What's New、Thinking、Preserved thinking、Prefix checks、Prompting Claude Sonnet 5.5、Tool use、Refusals and fallback、Transparency Hub；来源卡和支持范围见[研究记录](../../research/model-update-2026-09/claude-sonnet-5.5-source-notes.md)。Monitorability 结论来自 Guan et al. 的 PMLR 2026 论文及[安全评测研究记录](../../research/跨册专题/模型架构/ai-safety-alignment-architecture-scan-2026-11-03.md)。
 - 组织参考：Diátaxis 将教程、操作指南、技术参考和解释对应到不同读者需要；这里借用其读者任务区分，用一条工具轨迹解释机制，再呈现版本条件和路由，不把框架建议当成学习效果证据。
 - 证据边界：API 文档描述公开合同，不证明每个托管 provider 的实测行为。当前 Platform 前缀指南称 Sonnet 5.5 的未显式配置行为“可能 400”，官方 Cookbook 仍按 2026-08-31 账号创建时间说明默认值；正文和来源记录保留这一官方文档差异，不推广统一日期阈值。没有调用真实 endpoint、SDK、benchmark 或模型。
 
@@ -40,7 +40,7 @@
 
 ## 配套同步
 
-- 更新第二十册[目录摘要](../../book-20-agent-harness-runtime/目录.md)、[书系入口说明](../../BOOK_SERIES.md)、[知识图谱](../../KNOWLEDGE_GRAPH.md)与[架构审计](architecture-audit.md)。
+- 更新第二十册[目录摘要](../../book-20-agent-harness-runtime/目录.md)、[书系入口说明](../../BOOK_SERIES.md)、[知识图谱](../../配套资料/KNOWLEDGE_GRAPH.md)与[架构审计](architecture-audit.md)。
 - 更新练习 35ES 和面试题 40AH；改正旧练习、面试答法与知识图谱中关于固定账号创建日期阈值的表述，并保留来源分歧。
 - 研究事实和来源边界记入 `research/model-update-2026-09/claude-sonnet-5.5-source-notes.md`；章节范围、删改去向和进度只记在本 `progress/` 文件。
 

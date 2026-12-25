@@ -12,7 +12,7 @@
 
 - **扫描日期与窗口：** 2026-11-12；集中核对 ASR 流式条件、语义关键字段、长 prompt/长文/场景 TTS、实时对话测量端点和音频注入。复用现有原始论文、官方规范和 `research/` 来源记录，不追求穷尽模型、API 或音频产品。
 - **问题：** CTC/RNN-T 的训练目标是否被误写为流式保证；encoder-decoder 流式是否有具体实现证据；普通 WER 是否能覆盖业务语义错误；说话人相似度是否替代韵律评估；音乐/环境音、TTS 和语音对话指标是否混成同一排名；ARIA 单输出流是否被误称 full-duplex；模型首 token/首包是否被误作客户端首音；第三方音频是否被当作用户授权。
-- **资料类型：** 原始研究论文和技术报告、benchmark/harness 论文、ITU-R 音质评测规范、C2PA 技术规范及现有版本化官方接口记录。新发现事实与阅读范围只写在[语音研究记录](../../research/speech-recognition-generation-and-realtime-2026.md)；本表记录章节决策。
+- **资料类型：** 原始研究论文和技术报告、benchmark/harness 论文、ITU-R 音质评测规范、C2PA 技术规范及现有版本化官方接口记录。新发现事实与阅读范围只写在[语音研究记录](../../research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md)；本表记录章节决策。
 
 | 候选主题 | 正文处理 | 去向理由与边界 |
 | --- | --- | --- |
@@ -64,7 +64,7 @@
 
 ## sync_status 与 open_risks
 
-- **research：** 在[语音识别、音频生成与实时对话研究记录](../../research/speech-recognition-generation-and-realtime-2026.md)复用既有 Whisper、CTC/RNN-T、Qwen3-ASR、mu-bench、Qwen3-TTS、LP-TTS、ARIA、vLLM-Omni 等证据；新增 SwanBench-Speech、DRAMA-Eval、AudioHijack、ITU-R BS.1534-3 与 FAD 的来源事实、版本、阅读范围和边界。该文件不记录本章审阅过程。
+- **research：** 在[语音识别、音频生成与实时对话研究记录](../../research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md)复用既有 Whisper、CTC/RNN-T、Qwen3-ASR、mu-bench、Qwen3-TTS、LP-TTS、ARIA、vLLM-Omni 等证据；新增 SwanBench-Speech、DRAMA-Eval、AudioHijack、ITU-R BS.1534-3 与 FAD 的来源事实、版本、阅读范围和边界。该文件不记录本章审阅过程。
 - **配套资料：** `PAPERS.md` 增加本章 benchmark、流式系统、MUSHRA 与 FAD 入口；`EXERCISES.md` 增加第十五册第九章九道配套练习；`GLOSSARY_EN_ZH.md` 同步 TTFP、长文/实时 benchmark、音频注入、MUSHRA 与 FAD；`INTERVIEW_BANK.md` 第 45 题对齐多指标与客户端时钟；`KNOWLEDGE_GRAPH.md` 补充 ASR、TTS、实时语音、安全和音频评估证据链。简介、目录复核后无需改动。
 - **未决风险：** 没有本地真实音频/模型运行、人工听测、目标服务端到端 TTFA、生产授权系统验证或音频注入实测；benchmark 自动评估器和发布方延迟数字仍受各自条件限制。外链和目标平台渲染尚未全量验证，记录为范围限制而非已通过项。
 - **handoff：** 第九章正文门禁通过。第十五册架构审计应更新为前九章完成、剩余五章待审；下一步进入第十章《统一多模态模型》，检查 unified/native/end-to-end/encoder-free 层次及与第九章音视频流式架构的交接。全套书精修 goal 继续 active，不更新 PDF 或 `plan.md`。

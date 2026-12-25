@@ -32,7 +32,7 @@
 
 - 固定版本来源包括 HumanEval arXiv v2、AlphaCode v1、CodeRL v2、Self-Debugging v2、APPS v3、MBPP v1、SWE-bench v3；新近来源包括 CodePRM ACL 2025、StepCodeReasoner ICML 2026、RLPF arXiv v1 和 SWE-Proof arXiv v2。
 - Docker 使用官方 Engine security 文档；Python AST 引用 Python 3.12 官方文档。原始研究、官方接口/安全文档和教学构造分开呈现。
-- 新近执行反馈、过程奖励、性能奖励和形式 oracle 来源的阅读范围、来源类型及具体证据边界记录在[代码执行反馈研究记录](../../research/code-execution-feedback-and-formal-oracles-2026-11-12.md)；SWE-bench 版本维护沿用既有 reasoning/code 评估研究记录。
+- 新近执行反馈、过程奖励、性能奖励和形式 oracle 来源的阅读范围、来源类型及具体证据边界记录在[代码执行反馈研究记录](../../research/book-16-reasoning-models/code-execution-feedback-and-formal-oracles-2026-11-12.md)；SWE-bench 版本维护沿用既有 reasoning/code 评估研究记录。
 
 ## example_status
 

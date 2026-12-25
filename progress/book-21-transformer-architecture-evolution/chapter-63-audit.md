@@ -16,7 +16,7 @@
 
 ## 证据与同步
 
-依据 DeepSeek-V2 v5 §2.1.2–2.1.3、Kimi K3 v2 §2.1–2.1.2/Eq. 7 和 Moonshot 官方固定 HF config revision 核对 MLA latent、projection absorption、decoupled RoPE、NoPE、output gate 与版本参数。证据版本、定位和边界见[研究记录](../../research/kimi-gated-mla-evidence-2026-11-24.md)。
+依据 DeepSeek-V2 v5 §2.1.2–2.1.3、Kimi K3 v2 §2.1–2.1.2/Eq. 7 和 Moonshot 官方固定 HF config revision 核对 MLA latent、projection absorption、decoupled RoPE、NoPE、output gate 与版本参数。证据版本、定位和边界见[研究记录](../../research/book-21-transformer-architecture-evolution/kimi-gated-mla-evidence-2026-11-24.md)。
 
 新增完整章节结构大纲，同步正文、第二十一册 reader TOC 与设计 TOC、练习 31BV、面试题 31BW、`PAPERS.md` 第 60 项和 `KNOWLEDGE_GRAPH.md`。术语表已有 Gated MLA 条目，没有重复添加。
 

@@ -12,7 +12,7 @@
 
 ## 研究状态
 
-已核对 CLIP、DDPM、classifier-free guidance、World Models、BLIP-2、Flamingo、Latent Diffusion、Whisper、Chameleon、Unified-IO 2、ViT、LLaVA、ControlNet、Gemini 和 C2PA 2.5 的一手资料。逐项支持范围、教学算例边界和未公开模型的未知项已记入 [`research/book15-ch12-multimodal-interview-evidence-2026-12-03.md`](../../research/book15-ch12-multimodal-interview-evidence-2026-12-03.md)。
+已核对 CLIP、DDPM、classifier-free guidance、World Models、BLIP-2、Flamingo、Latent Diffusion、Whisper、Chameleon、Unified-IO 2、ViT、LLaVA、ControlNet、Gemini 和 C2PA 2.5 的一手资料。逐项支持范围、教学算例边界和未公开模型的未知项已记入 [`research/book-15-multimodal-generative-models/book15-ch12-multimodal-interview-evidence-2026-12-03.md`](../../research/book-15-multimodal-generative-models/book15-ch12-multimodal-interview-evidence-2026-12-03.md)。
 
 ## 正文调整与验收
 

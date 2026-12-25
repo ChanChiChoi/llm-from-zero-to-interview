@@ -15,7 +15,7 @@
 - 解释目录列表、搜索、分页游标、截断标志、文件版本指纹、patch 改动块、依赖锁定文件、生成文件、数据库迁移、符号链接和 submodule 等术语。
 - 增加基础 Git 工作区检查命令，讲清工作树、暂存区和 HEAD 的关系，并说明 `git diff`、`git diff --cached`、`git diff HEAD` 各自比较的状态；提醒检查未跟踪文件。
 - 保留核心执行边界：搜索结果不证明全仓库唯一，patch 检查通过不证明行为正确，版本冲突应停止写入，回滚也是新的写操作，测试证据不等于任务验收。
-- 核对当前 OWASP、Linux 内核和 Git 官方资料；新事实和适用边界写入 `research/book20-ch05-workspace-editing-current-evidence-2026-12-07.md`。
+- 核对当前 OWASP、Linux 内核和 Git 官方资料；新事实和适用边界写入 `research/book-20-agent-harness-runtime/book20-ch05-workspace-editing-current-evidence-2026-12-07.md`。
 
 ## 验收状态
 

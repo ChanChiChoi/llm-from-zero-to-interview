@@ -14,7 +14,7 @@
 
 ## 研究证据
 
-- 本轮联网复核 AuthZEN Authorization API 1.0、ARAP Draft 1、COAZ-MCP 工作组草案及 OWASP ACS 官方版本和符合性页面。公开状态和证据边界已更新至 `research/agent-authorization-interoperability-standards-2026-11-03.md` 的 `2026-11-27 官方状态复核`。
+- 本轮联网复核 AuthZEN Authorization API 1.0、ARAP Draft 1、COAZ-MCP 工作组草案及 OWASP ACS 官方版本和符合性页面。公开状态和证据边界已更新至 `research/跨册专题/智能体与工具/agent-authorization-interoperability-standards-2026-11-03.md` 的 `2026-11-27 官方状态复核`。
 - 章节对协议状态的表述按 2026-11-27 官方页面核验：AuthZEN API 1.0 为 Final；当前访问申请草案页面称 ARAP Draft 1；COAZ-MCP 仍为工作组草案；ACS 页面显示 v0.1.5 / spec v0.1.0，profile 是自我声明，不能当作独立验证事实。
 - 研究来源支持标准状态、公开接口和草案流程；不证明任何具体企业的策略配置或 Agent 执行安全。章节中的风险权重与阈值仍明确是合成教学策略，不从标准中外推。
 

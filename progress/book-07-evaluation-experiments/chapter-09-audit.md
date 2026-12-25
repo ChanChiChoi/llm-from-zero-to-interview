@@ -6,7 +6,7 @@
 ## scope
 
 - 全文审阅 `book-07-evaluation-experiments/chapters/09-在线实验与ab-test.md`。保留原单篇结构和章节边界；主线仍从端到端线上价值、实验契约、随机化与曝光诊断，推进到指标/护栏、灰度回滚、统计陷阱、实验闭环和证据报告。第 9 章继续连接离线评估与线上流量，并为第 10 章统计设计、第 12 章系统落地提供问题入口。
-- 章级扫描日期为 2026-11-03，聚焦：生成式 AI 现场研究中随机化设计与真实使用的差异；ITT、依从与工具变量估计的边界；连续查看/自适应分配；网络干扰、switchback 和 carryover；以及比例、延迟、重复观测和聚类对估计量的影响。核读论文、平台材料及其证据限制见 `research/online-experimentation-evidence-2026-11-03.md`。
+- 章级扫描日期为 2026-11-03，聚焦：生成式 AI 现场研究中随机化设计与真实使用的差异；ITT、依从与工具变量估计的边界；连续查看/自适应分配；网络干扰、switchback 和 carryover；以及比例、延迟、重复观测和聚类对估计量的影响。核读论文、平台材料及其证据限制见 `research/跨册专题/数据与实验/online-experimentation-evidence-2026-11-03.md`。
 
 ## chapter_scan 与候选去向
 
@@ -36,7 +36,7 @@
 
 ## evidence
 
-- 新核验知识及来源版本、阅读范围、证据边界见 `research/online-experimentation-evidence-2026-11-03.md`。覆盖三类生成式 AI 现场研究、CUPED、always-valid inference、SRM、网络干扰、switchback/carryover 与 *Let Them Peek*。
+- 新核验知识及来源版本、阅读范围、证据边界见 `research/跨册专题/数据与实验/online-experimentation-evidence-2026-11-03.md`。覆盖三类生成式 AI 现场研究、CUPED、always-valid inference、SRM、网络干扰、switchback/carryover 与 *Let Them Peek*。
 - 对 QJE 分阶段部署、CUPED 特定实验方差降幅、switchback 的 carryover 假设以及预印本/ workshop 的平台和模拟结果，均保留原研究条件；没有将论文数字解释为普遍收益、通用安全保证或生产性能预测。
 
 ## example_status

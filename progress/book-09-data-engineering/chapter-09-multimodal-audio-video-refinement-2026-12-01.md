@@ -20,7 +20,7 @@
 
 ## 研究证据
 
-- 新增：多模态媒体对齐研究证据（research/multimodal-media-alignment-data-evidence-2026-12-01.md）
+- 新增：多模态媒体对齐研究证据（research/book-09-data-engineering/multimodal-media-alignment-data-evidence-2026-12-01.md）
 - 来源包括 CLIP、Whisper、DataComp、HAVEN v1 和 Kairos v1 正式论文页面；没有下载媒体或复现实验。
 
 ## 静态验收
@@ -30,4 +30,3 @@
 - 修正末尾空行后，git diff --check 通过。
 - python3 scripts/build_pdfs.py --dry-run --book book-09-data-engineering 未能完成：环境找不到 Pandoc。
 - 没有运行自动化测试或示例代码。
-

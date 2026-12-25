@@ -21,7 +21,7 @@
 ## 研究与验收
 
 - 依据 GPT-3、Chinchilla、phi-1、EMNLP 2025 合成数据研究、ICLR 2025 Data Mixing Laws、ACL 2026 数据组织研究及 Hugging Face Dataset Cards 文档核对正文中的相关结论和边界。
-- 研究证据及 2026-11-30 来源复核已记入 research/data-engineering-overview-evidence-2026-11-27.md；该文件只保存研究来源和证据边界。
+- 研究证据及 2026-11-30 来源复核已记入 research/book-09-data-engineering/data-engineering-overview-evidence-2026-11-27.md；该文件只保存研究来源和证据边界。
 - 静态验收：git diff --check 通过；12 个 Markdown 围栏成对；Mermaid 开围栏存在；本章相对链接均可定位。
 - 未运行示例代码、测试或 PDF 构建。
 

@@ -11,7 +11,7 @@
 - 补充 beginner-first 的首次术语说明，包括 benchmark、private holdout、baseline、Prompt、token、RAG、Agent、API、trace、SFT、n-gram、DCQ、GRPO、CoT、TTFT、TPOT、P50/P99、KV Cache、prefill/decode、dry-run、JSON 和 CI。
 - 保留并澄清污染检测研究的边界，拆开两篇 ICLR 2026 论文各自的后训练场景，避免把不同结论合并成“检测器普遍失效”。
 - 更新 DORA 与 NIST 的当前引用日期，补充一段资深工程项目面试场景的复盘回答。
-- 当前研究发现和来源另存于 research/book19-ch14-recap-incident-current-evidence-2026-12-07.md。
+- 当前研究发现和来源另存于 research/book-19-practitioner-playbook/book19-ch14-recap-incident-current-evidence-2026-12-07.md。
 
 ## 静态验收
 

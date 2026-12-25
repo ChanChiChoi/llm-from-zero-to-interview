@@ -14,7 +14,7 @@
 2. 在 6.2 收窄 vAttention decode 对比的归因：注明论文中 FA2_vAttention 与 FA2_Paged 的 decode 结果大致持平，避免读者把相对 vLLM 的最高吞吐比单独归因于虚拟内存管理。
 3. 在静态诊断代码之前加入跟读路线：按同一份设计记录追踪缺失项、覆盖、资源计算、成本敏感性和决策字段，连接代码输入、输出与后续手算说明。
 
-本轮核验所得证据写入 [`book06-prefix-routing-vattention-evidence-2026-11-26.md`](../../research/book06-prefix-routing-vattention-evidence-2026-11-26.md)。
+本轮核验所得证据写入 [`book06-prefix-routing-vattention-evidence-2026-11-26.md`](../../research/book-06-llm-deployment/book06-prefix-routing-vattention-evidence-2026-11-26.md)。
 
 ## 校验与遗留项
 

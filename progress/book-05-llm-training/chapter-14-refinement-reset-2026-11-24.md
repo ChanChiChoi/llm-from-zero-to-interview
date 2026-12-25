@@ -4,7 +4,7 @@
 
 - 按用户本轮要求，从本册既定章节顺序精修；不以已有 `progress/` 记录作为导航或判断依据。
 - 本章完整对照契约 `写作规范/全套书不同册的章节大纲结构/book-05-llm-training/14-训练系统综合设计与故障诊断.md`；本章中心保持为“以目标、时间线和证据闭环综合设计与诊断训练系统”。
-- 查证本章涉及的数据 mixture、loss spike、per-domain loss 和 contamination 代表研究。证据事实及适用边界见 `research/integrated-training-design-diagnostics-evidence-2026-11-24.md`。
+- 查证本章涉及的数据 mixture、loss spike、per-domain loss 和 contamination 代表研究。证据事实及适用边界见 `research/book-05-llm-training/integrated-training-design-diagnostics-evidence-2026-11-24.md`。
 
 ## 本次修改
 
@@ -30,4 +30,4 @@
 
 ## 交接
 
-第十四章正文、研究依据和本次精修记录分别写在 `book-05-llm-training/chapters/14-训练系统综合设计与故障诊断.md`、`research/integrated-training-design-diagnostics-evidence-2026-11-24.md` 和本记录中。继续本次任务时以本章正文和规范为准，不回读旧进度记录；本书的整体完成状态应由本轮实际精修范围核对后再汇总。
+第十四章正文、研究依据和本次精修记录分别写在 `book-05-llm-training/chapters/14-训练系统综合设计与故障诊断.md`、`research/book-05-llm-training/integrated-training-design-diagnostics-evidence-2026-11-24.md` 和本记录中。继续本次任务时以本章正文和规范为准，不回读旧进度记录；本书的整体完成状态应由本轮实际精修范围核对后再汇总。

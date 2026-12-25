@@ -3,7 +3,7 @@
 ## 修改文件
 
 - 正文：`book-21-transformer-architecture-evolution/chapters/18-RoPE与长上下文位置外推.md`
-- 研究依据：`research/rope-long-context-extension-practical-evidence-2026-12-07.md`
+- 研究依据：`research/book-21-transformer-architecture-evolution/rope-long-context-extension-practical-evidence-2026-12-07.md`
 
 ## 修改方向
 

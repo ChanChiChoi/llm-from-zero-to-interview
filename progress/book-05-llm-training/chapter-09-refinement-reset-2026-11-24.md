@@ -11,7 +11,7 @@
 - AdaGC score 明确为此前 1,000 个值滚动均值的十标准差判据；列出论文 v3 的模型、步数与 score，并指出 Mixtral 表中“52 次/36,000 步/0.0144%”相互不一致，按计数计算为 0.1444%。保留原文表列数值并标明差异。
 - 明确 AdaGC 论文的逐张量范数归约在 TP 组内进行，不能将其实现等同为任意 DP/TP/PP 配置的全局裁剪。
 - 补充 PyTorch DDP `no_sync()` 对同步边界的影响，以及 forward 必须置于 context 内的限制。
-- 新增研究证据与来源版本记录：[training-stability-debug-refinement-evidence-2026-11-24.md](../../research/training-stability-debug-refinement-evidence-2026-11-24.md)。
+- 新增研究证据与来源版本记录：[training-stability-debug-refinement-evidence-2026-11-24.md](../../research/book-05-llm-training/training-stability-debug-refinement-evidence-2026-11-24.md)。
 
 ## 静态验收
 

@@ -17,7 +17,7 @@
 
 - 在 §3.1 以六条现有 demo 记录开场，先展示保留、拒绝、隔离的证据与理由，再引出来源/蒸馏标签、SFT/KD 目标、质量代理分、独立硬门禁和批次比例；保留原有公式及手算数值，并说明评分不能代替授权、隐私、正确性与污染门禁。
 - 统一来源字段示例为 `natural` / `synthetic`，与 §18.1 demo 数据结构一致；明确一条样本可以同时是 synthetic 与 distilled，修正审计表的阅读顺序与报告口径。
-- 在 teacher 选择、student-centered 蒸馏、数据血缘风险、合成数据迭代和评估集质量处补充 AgoraBench、SCoRe、Nature hidden-trait transfer、ServiceNow AutoSynthData 与 SynAE 的实战含义和适用边界；来源证据及版本/日期记录在 `research/synthetic-data-distillation-practical-evidence-2026.md`。
+- 在 teacher 选择、student-centered 蒸馏、数据血缘风险、合成数据迭代和评估集质量处补充 AgoraBench、SCoRe、Nature hidden-trait transfer、ServiceNow AutoSynthData 与 SynAE 的实战含义和适用边界；来源证据及版本/日期记录在 `research/book-09-data-engineering/synthetic-data-distillation-practical-evidence-2026.md`。
 - 将新增论文链接补入本章参考文献、`PAPERS.md`，并更新术语表和知识图谱。
 - 保留原章节结构和主线；以已有端到端 demo 作为样本锚点，不扩写成新的理论综述。
 

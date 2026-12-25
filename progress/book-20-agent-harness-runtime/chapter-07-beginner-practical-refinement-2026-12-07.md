@@ -22,7 +22,7 @@
 - 以版本变更解释摘要过期，用 README 的提示注入内容说明信任标记与执行权限的职责不同。
 - 重写指标部分的阅读顺序：先用直白问题说明工程师要核对什么，再定义比例并手算预算、必需信息覆盖、相关内容、约束保留和过期摘要。摘要事实支持率因示例未做来源抽样而明确保持未计算。
 - 更新 Anthropic Messages API 压缩资料核对日期和两类压缩描述；补入当前 OpenAI token 计数、SDK session 输入回调与 session ID 信任边界的证据来源。
-- 外部事实、来源和适用边界记录于[第 7 章上下文管理当前资料与适用边界](../../research/book20-ch07-context-management-current-evidence-2026-12-07.md)。
+- 外部事实、来源和适用边界记录于[第 7 章上下文管理当前资料与适用边界](../../research/book-20-agent-harness-runtime/book20-ch07-context-management-current-evidence-2026-12-07.md)。
 
 ## 验收状态
 

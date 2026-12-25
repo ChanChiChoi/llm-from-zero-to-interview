@@ -20,7 +20,7 @@
 
 ## 研究与证据
 
-检索问题、关键词、论文/教材阅读位置、离散化假设、卷积核与时间尺度证据见[SSM 基础研究记录](../../research/state-space-model-foundations-2026-11-23.md)。以 S4 原论文的连续、递归和卷积定义为主证据，以 HiPPO 原论文界定多项式投影边界；Dive into Deep Learning 和 2024 年 Notre Dame 课程讲义只用于核对 ZOH/Euler 推导和教学组织。正文说明 S4 采用双线性变换，没有把 ZOH 写成普遍实现。
+检索问题、关键词、论文/教材阅读位置、离散化假设、卷积核与时间尺度证据见[SSM 基础研究记录](../../research/book-21-transformer-architecture-evolution/state-space-model-foundations-2026-11-23.md)。以 S4 原论文的连续、递归和卷积定义为主证据，以 HiPPO 原论文界定多项式投影边界；Dive into Deep Learning 和 2024 年 Notre Dame 课程讲义只用于核对 ZOH/Euler 推导和教学组织。正文说明 S4 采用双线性变换，没有把 ZOH 写成普遍实现。
 
 ## 正文决定与同步
 

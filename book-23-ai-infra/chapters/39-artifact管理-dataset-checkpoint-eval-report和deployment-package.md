@@ -8,7 +8,7 @@
 
 本章围绕不同产物共用的身份、manifest、存储、完整性、血缘、权限和生命周期展开。依据包括 MLflow 对大体积 artifact 与 run 元数据存储的划分、OCI 对内容 descriptor 和 manifest 的定义、Amazon S3 的对象 checksum 语义、PyTorch Distributed Checkpoint 的训练状态保存边界，以及 OpenLineage 的作业、运行和数据集对象模型。
 
-这些是具体实现或规范入口，不构成唯一的 artifact 协议。版本和后端语义会变化。本章提炼平台设计问题及证据边界，链接和适用限制见[本章研究记录](../../research/book23-artifact-management-2026-12-02.md)。
+这些是具体实现或规范入口，不构成唯一的 artifact 协议。版本和后端语义会变化。本章提炼平台设计问题及证据边界，链接和适用限制见[本章研究记录](../../research/book-23-ai-infra/book23-artifact-management-2026-12-02.md)。
 
 读完本章后，读者应能区分逻辑对象、具体版本、内容 digest、存储 URI 和可变 alias；为不同类型产物设计可消费的 manifest；说明校验、来源真实性、访问授权和血缘各自能证明什么；依据依赖与治理约束设计归档和删除流程。
 

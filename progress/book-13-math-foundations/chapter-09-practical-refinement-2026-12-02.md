@@ -17,7 +17,7 @@
 - 更新 Noisy but Valid 引用为 ICLR 2026 会议论文；保留 Theorem 5.1 的样本量相关余项和近似边界，并区分论文摘要概括与正文定理条件。
 - 对齐发布案例、正文决策规则和代码：全量发布门槛要求 bootstrap 区间下界超过最小实际收益；案例的区间下界为 +1 个百分点、门槛为 +2 个百分点，因此只允许把受控观察描述为风险监测阶段，不表述为全量收益已达标。
 - 更新代码门槛并移除旧版本运行输出。代码标记为“静态审阅，未运行”；本轮没有执行 Python、代码示例或测试。
-- 新增/复核来源记录见 research/book13-statistical-evaluation-evidence-2026-12-02.md。
+- 新增/复核来源记录见 research/book-13-math-foundations/book13-statistical-evaluation-evidence-2026-12-02.md。
 
 ## 校验与未完成项
 

@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 新增证据记录：[Transformer 与架构论文的工作负载及资源证据](../../research/transformer-architecture-workload-tradeoffs-evidence-2026-12-01.md)。
+- 新增证据记录：[Transformer 与架构论文的工作负载及资源证据](../../research/book-10-paper-reproduction-research/transformer-architecture-workload-tradeoffs-evidence-2026-12-01.md)。
 - 重新核对 Transformer 原始论文与 FlashAttention 对 attention 计算和数据搬运的区别。
 - 核对 RoPE、ALiBi、GQA 与 DeepSeek-V2 原文；分别限定位置外推、KV head 共享、MLA 和系统级比较的适用范围。
 - 核对 Switch Transformers 对稀疏专家、路由与通信的说明。
@@ -34,4 +34,3 @@
 ## 后续
 
 按书内顺序继续精修第十册第八章《Scaling 与训练论文线》，按当前写作规范重新研究其事实主张和证据边界。
-

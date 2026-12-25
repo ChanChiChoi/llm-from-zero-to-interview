@@ -18,7 +18,7 @@
 - 区分镜像 digest、Cosign 签名身份、SLSA provenance 和漏洞扫描的证据范围；避免将其中任何一项写成完整安全结论。
 - 补足 Pod Security、Secret API 静态加密、挂载卷加密、NetworkPolicy 和 Kubernetes API 审计的实现边界；将数据分类、例外审批、保留期和事件响应责任留给组织策略。
 - 以外联异常为练习情境，串起任务止损、凭据撤销、产物暂停、跨服务取证和恢复验证；面试回答围绕“访问依据、实际访问、产物与责任、验证证据、失效边界”组织。
-- 本轮重新核对 Kubernetes RBAC、ServiceAccount、Images、Pod Security、NetworkPolicy、Secrets、静态加密和 Auditing 官方文档，以及 Cosign 与 SLSA 1.2。更新的事实和适用边界已写入 `research/book23-training-platform-security-2026-12-02.md`。
+- 本轮重新核对 Kubernetes RBAC、ServiceAccount、Images、Pod Security、NetworkPolicy、Secrets、静态加密和 Auditing 官方文档，以及 Cosign 与 SLSA 1.2。更新的事实和适用边界已写入 `research/book-23-ai-infra/book23-training-platform-security-2026-12-02.md`。
 
 ## 验收状态
 

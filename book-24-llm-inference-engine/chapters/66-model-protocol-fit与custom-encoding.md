@@ -4,7 +4,7 @@
 
 一个新模型在服务端启动成功，curl 也收到 HTTP 200，这能证明它接对了吗？不能。服务可能把用户消息套成了错误模板、漏掉生成起始标记、把工具调用当普通文本，或者在流式响应里漏发 usage。
 
-Model protocol fit 可以先理解为“整条请求链路是否说同一种协议语言”：模型、tokenizer/processor、runtime 和 API 都要对输入、状态和输出有一致解释。本章按真实请求经过的顺序检查这些边界，不把“兼容”当成只看一个开关的结论。来源与版本边界见[研究记录](../../research/book24-model-protocol-fit-evidence-2026-12-09.md)。
+Model protocol fit 可以先理解为“整条请求链路是否说同一种协议语言”：模型、tokenizer/processor、runtime 和 API 都要对输入、状态和输出有一致解释。本章按真实请求经过的顺序检查这些边界，不把“兼容”当成只看一个开关的结论。来源与版本边界见[研究记录](../../research/book-24-llm-inference-engine/book24-model-protocol-fit-evidence-2026-12-09.md)。
 
 ## 66.1 Model protocol fit 的问题
 

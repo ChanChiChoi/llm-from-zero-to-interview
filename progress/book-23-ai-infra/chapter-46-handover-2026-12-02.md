@@ -8,7 +8,7 @@
 
 - 正文：`book-23-ai-infra/chapters/46-推理故障定位-ttft-tpot-吞吐下降和错误率上升.md`
 - 契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/46-推理故障定位-ttft-tpot-吞吐下降和错误率上升.md`
-- 研究记录：`research/book23-inference-fault-diagnosis-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-inference-fault-diagnosis-2026-12-02.md`
 
 ## 修订要点
 

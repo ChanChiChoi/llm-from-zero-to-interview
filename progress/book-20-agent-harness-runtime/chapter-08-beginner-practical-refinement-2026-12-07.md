@@ -30,7 +30,7 @@
 
 ## 研究资料
 
-- 新建 `research/book20-ch08-permissions-sandbox-current-evidence-2026-12-07.md`，记录 OWASP 风险目录和 Agent 安全建议、Git 配置行为、交易授权原则、Claude Code 沙箱合同以及 SSRF/OpenAI 托管环境资料及其适用边界。
+- 新建 `research/book-20-agent-harness-runtime/book20-ch08-permissions-sandbox-current-evidence-2026-12-07.md`，记录 OWASP 风险目录和 Agent 安全建议、Git 配置行为、交易授权原则、Claude Code 沙箱合同以及 SSRF/OpenAI 托管环境资料及其适用边界。
 - 新增事实均按官方或维护方资料核对；正文教学账本和任务过程明确标为合成示例，没有声称真实运行或生产测量。
 
 ## 验收与遗留

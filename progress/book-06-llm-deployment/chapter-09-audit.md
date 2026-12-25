@@ -11,15 +11,15 @@
 
 ## 章级扫描与候选去向
 
-- **范围与资料类型**：2026-11-02 围绕企业知识更新与删除、embedding/index 迁移、向量检索服务容量和 ACL、deadline/fallback、prompt payload、工具副作用恢复、Agent 状态审计及发布门槛，核对论文、官方 API/项目资料和既有书系主讲内容。研究事实及来源边界见 `research/rag-retrieval-and-evidence-pipeline-2026.md`、`research/agent-tool-calling-security-2026.md`；本记录只写本章处置。
+- **范围与资料类型**：2026-11-02 围绕企业知识更新与删除、embedding/index 迁移、向量检索服务容量和 ACL、deadline/fallback、prompt payload、工具副作用恢复、Agent 状态审计及发布门槛，核对论文、官方 API/项目资料和既有书系主讲内容。研究事实及来源边界见 `research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md`、`research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md`；本记录只写本章处置。
 - **文档 artifact、source watermark 和 revision 发布**：纳入 §§2、7，解释隔离、manifest、增量追平、删除 tombstone 与回滚安全；chunk 算法和文档解析方法链接第三册，不另设算法主讲。
 - **Embedding 双版本迁移与容量背压**：纳入 §3，以 query/document 合同、影子双查、在线/离线隔离、限流和排空账本说明迁移；向量几何、相似度和检索算法链接第二、三册。
 - **向量服务容量、读写可见性、删除和权限**：纳入 §4，以 payload 下界、分片 deadline、故障域、偏斜和 ACL 作为服务边界；ANN 结构和索引算法不在本章重复。
 - **Hybrid retrieval、reranker、请求 deadline 与退化**：纳入 §5 的 profile、trace、预算、排队和安全 fallback；dense/sparse、RRF、reranking 和证据评估定义链接第三册，第七册承担评估设计与不确定性。
 - **完整 payload 预算、证据来源与回放**：纳入 §6，覆盖 token 预算、版本 manifest、权限过滤、隐私留存和多轮累计成本；上下文选择方法链接第二、三、二十二册。
 - **Agent 工具、安全、状态并发和可观测性**：纳入 §§8—12，沿提案、校验、授权、执行、事件提交、恢复和 trace 推进。通用协议、规划与安全机制分别转第十七、二十、二十二册。
-- **Programmatic Tool Calling 与检索注入研究**：PTC 只作为 §9.4 的特定 OpenAI API/runtime 选型案例，并限定到官方文档访问日；USENIX Security 2026 检索可达性结果作为 §11.2 的威胁模型例证，未外推为一般攻击率。对应来源和边界写在 `research/agent-tool-calling-security-2026.md`。
-- **GraphRAG、RAGAS/ARES、AgentDojo 等候选**：保留来源入口和针对性边界；GraphRAG 索引研究状态见 §16 及 `research/rag-retrieval-and-evidence-pipeline-2026.md`；算法/评估/安全 benchmark 不在部署章扩成第二主讲。
+- **Programmatic Tool Calling 与检索注入研究**：PTC 只作为 §9.4 的特定 OpenAI API/runtime 选型案例，并限定到官方文档访问日；USENIX Security 2026 检索可达性结果作为 §11.2 的威胁模型例证，未外推为一般攻击率。对应来源和边界写在 `research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md`。
+- **GraphRAG、RAGAS/ARES、AgentDojo 等候选**：保留来源入口和针对性边界；GraphRAG 索引研究状态见 §16 及 `research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md`；算法/评估/安全 benchmark 不在部署章扩成第二主讲。
 - **骨架结论**：扫描候选均能纳入既有部署链或有更完整的相邻册主讲位置，没有发现需要新增独立章节的长期主线。
 
 ## 篇幅、数例与代码状态
@@ -55,7 +55,7 @@ Agent 数例包含 $0.07 累计预算、版本 12 的并发写冲突、一次 82
 
 - **链接状态**：41 个 Markdown 链接；14 个相对本地文件目标均存在，且没有本地 fragment；27 个外链未逐条在线可达性复查。动态 API 与项目材料的证据边界已按研究记录限定。
 - **配套同步**：第六册 `简介.md` 和 `目录.md` 的第 9 章短摘要已更新。`EXERCISES.md` 增加文档门禁/watermark、embedding 迁移队列和 canary 回滚练习；`INTERVIEW_BANK.md` 增加 revision 迁移、灰度安全门槛和 commit_unknown 重试问题；`GLOSSARY_EN_ZH.md` 补入 Source Watermark、Index Revision 和 Prompt Payload Manifest。知识图谱与论文索引已有相关主讲/来源入口，本轮未重复添加。
-- **研究记录**：GraphRAG 仓库访问日状态补入 `research/rag-retrieval-and-evidence-pipeline-2026.md`；PTC API 边界与 USENIX Security 2026 检索注入研究的来源范围补入 `research/agent-tool-calling-security-2026.md`。这些文件只记公开知识与证据边界，不记章节审阅过程。
+- **研究记录**：GraphRAG 仓库访问日状态补入 `research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md`；PTC API 边界与 USENIX Security 2026 检索注入研究的来源范围补入 `research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md`。这些文件只记公开知识与证据边界，不记章节审阅过程。
 - **静态门禁**：目录/正文的本地链接目标存在；54 个代码、数学和示意围栏标记成 27 对；公式括号与禁用记号检查通过；章节正文 `progress/`、TODO、待办、修改轮次和审计残留搜索无命中；`git diff --check` 通过。外链未全量在线复核。
 
 ## 遗留边界与交接

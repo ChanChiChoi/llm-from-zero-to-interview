@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | “支持 1M”混合了接口、模型计算、训练、任务成功和生产可用性 | §§13.1—13.3、13.10—13.12 | 保留五种支持层次和请求生命周期；用输入完整性、证据检索、推理、引用归因、运行预算分别定位失败，不用 HTTP 200 或接口上限代替任务能力。 |
 | 长上下文论文容易按年份堆列，机制路线和评测结果也容易混为一谈 | §§13.4—13.8、13.9 | 按位置表示、训练覆盖、注意力/缓存资源和任务测量职责解释不同路线；架构名称仅作为解释变量。 |
-| benchmark 表的 NoLiMa 仍用旧版统计，代表套件未覆盖系统/harness 质量—成本 | §13.9.2、§13.20.2 | 更新为 NoLiMa v3 的 13 个模型/11 个低于半基线结果；新增 LongHarness Bench v1 及其质量—成本证据，明确它评估模型与 harness 的组合，不是 1M 通用能力测试。候选来源和证据边界见 `research/long-context-evaluation-and-effective-capability-2026-11-03.md`。 |
+| benchmark 表的 NoLiMa 仍用旧版统计，代表套件未覆盖系统/harness 质量—成本 | §13.9.2、§13.20.2 | 更新为 NoLiMa v3 的 13 个模型/11 个低于半基线结果；新增 LongHarness Bench v1 及其质量—成本证据，明确它评估模型与 harness 的组合，不是 1M 通用能力测试。候选来源和证据边界见 `research/跨册专题/评测与安全/long-context-evaluation-and-effective-capability-2026-11-03.md`。 |
 | 数据集版本、长度单位或滚动仓库链接可能让读者误作同尺度排名 | §§13.9.2、13.20.2 与 `PAPERS.md` | NoLiMa、RULER、LongBench v1/v2、LongBench Pro、LongHarness 固定到本次核对的版本；保留 LongBench v2 的 words 单位；MRCR v2 直链到 README，并说明 `master` 会变化、复现时须固定 revision。 |
 | 标准全注意力复杂度没有区分单层与全模型成本 | §13.8.4 | 写成单层近似式，并说明模型级计算量还要近似乘以层数；明确 FlashAttention 改善数据移动和峰值显存不等同于把全注意力数学依赖改成线性。 |
 | 成功数为零时的单位成功成本被防除零分母掩盖 | §§13.8.5、13.11.5、13.18 | 明确零成功时单位成功成本未定义；示例公式中的 `max(1,N_success)` 只用于演示防除零，不能把总成本称为单位成本。 |
@@ -48,7 +48,7 @@
 
 ## evidence 与呈现状态
 
-- 版本、阅读范围、论文/README 支持的事实和适用边界见 `research/long-context-evaluation-and-effective-capability-2026-11-03.md`；LongHarness 的详细任务说明也见 `research/long-context-harness-and-agent-memory-2026.md`。
+- 版本、阅读范围、论文/README 支持的事实和适用边界见 `research/跨册专题/评测与安全/long-context-evaluation-and-effective-capability-2026-11-03.md`；LongHarness 的详细任务说明也见 `research/跨册专题/智能体与工具/long-context-harness-and-agent-memory-2026.md`。
 - 公式状态：KV cache 数值例与整机预算逐步代入；标准全注意力的成本式注明单层范围和层数因子；全章 math 花括号平衡为 134/134，无 `\operatorname`。
 - 代码状态：唯一 Python 诊断块位于现 §13.18，标为“静态审阅，未运行（2026-11-03）”。可执行语句未改动；仅补状态、静态输出标签与逐步讲解并调整位置。未运行代码、测试、模型、benchmark 或 PDF。
 - 链接和围栏：42 个 Markdown 链接，其中 6 个本地链接均存在；54 个围栏标记配成 27 对（24 math、2 text、1 Python）；未发现 `progress/` 或 `research/` 维护路径残留。历史外链未逐项全量巡检；本次新加/更新的长上下文论文与 MRCR README 指向已核对的来源版本。全章无 Mermaid 图。

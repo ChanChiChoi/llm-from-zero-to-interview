@@ -9,7 +9,7 @@
 - 用退换货助手和重复业务规则做主例子，依次解释共享前缀、prefill 收益、树结构、最长前缀匹配、split/insert、KV 生命周期、调度影响和排障。
 - 把算法伪代码和长串抽象序列改为简短路径图、职责表、故障现象和验证步骤，突出可操作的工程判断。
 - 根据当前官方资料校正口径：匹配粒度受 page size/backend 限制；vLLM APC 同样提供前缀 KV 复用，比较以实现和工作负载为准；SGLang 淘汰候选受可回收叶子与运行请求保护约束；session 引用是软保护；多模态需要检查媒体身份。
-- 新增研究证据记录：`research/book24-radixattention-prefix-sharing-evidence-2026-12-09.md`。
+- 新增研究证据记录：`research/book-24-llm-inference-engine/book24-radixattention-prefix-sharing-evidence-2026-12-09.md`。
 
 ## 验收
 

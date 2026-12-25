@@ -16,7 +16,7 @@
 
 ## 研究与证据
 
-- 本轮联网复核 QJE、Management Science/INFORMS、Nature Medicine 的现场研究页面，以及 Microsoft Research ExP 的实验前日志和实验期间护栏实践。来源支持的任务、样本、主结果及外推边界已记入 [`research/online-experimentation-evidence-2026-11-03.md`](../../research/online-experimentation-evidence-2026-11-03.md) 的 2026-11-30 补充段。
+- 本轮联网复核 QJE、Management Science/INFORMS、Nature Medicine 的现场研究页面，以及 Microsoft Research ExP 的实验前日志和实验期间护栏实践。来源支持的任务、样本、主结果及外推边界已记入 [`research/跨册专题/数据与实验/online-experimentation-evidence-2026-11-03.md`](../../research/跨册专题/数据与实验/online-experimentation-evidence-2026-11-03.md) 的 2026-11-30 补充段。
 - 这些研究用于说明“线上结果取决于任务、团队、期限与分配单位”，不作为本章合成案例的收益预测。
 
 ## 静态验收与遗留项

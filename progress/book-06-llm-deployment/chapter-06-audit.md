@@ -20,7 +20,7 @@
 - **SGLang scheduler**：访问日（2026-11-02）官方 Server Arguments 显示默认 FCFS；priority 默认高整数先，可反转；priority preemption threshold、是否允许 priority preemption、KV 满时的 length/priority retraction 是不同控制。动态页面不替代部署 release/revision 核验。
 - **Agentix**：不纳入本章完整讲解，路由第 9 章；它把程序依赖与多次 LLM call 放进 program-level scheduler 上下文，而本章中心是单请求和单轮资源调度。
 - **Raincheck**：不纳入本章完整讲解，路由第 10 章；它研究多模态 deferred prefill、信息恢复与后续轮次质量/时延的权衡，不等同于一般文本调度。
-- 新发现的论文/官方文档知识与来源证据、阅读位置和边界已记录于 `research/inference-serving-metrics-and-disaggregation-2026.md`；本审计只记录候选去向、章节决定和正文修改。
+- 新发现的论文/官方文档知识与来源证据、阅读位置和边界已记录于 `research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md`；本审计只记录候选去向、章节决定和正文修改。
 
 ## 篇幅、例子与代码状态
 

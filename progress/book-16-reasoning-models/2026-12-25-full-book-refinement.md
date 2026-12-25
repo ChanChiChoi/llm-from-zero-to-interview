@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第十六册《Reasoning Model 专题》：先联网核查最新资料，复核总纲/目录与章节小节设计，检查各章中心思想与正文，最后补面试题。本轮在原有 20 章正文、2026-11/12 已有资料与进度基础上，补建设计目录、统一章节 H1/编号、扩写薄节、补充 2026 研究段落并新增每章面试题。
 
-1. **联网核查**：2026-12-25 通过 arXiv 摘要/官方页面核对三项 2026 研究并汇总正文已有 2026 来源，详见 research/book-16-reasoning-models-2026-12-25.md。
+1. **联网核查**：2026-12-25 通过 arXiv 摘要/官方页面核对三项 2026 研究并汇总正文已有 2026 来源，详见 research/book-16-reasoning-models/book-16-reasoning-models-2026-12-25.md。
    - 《Reasoning Models Will Sometimes Lie About Their Reasoning》(arXiv:2601.07663v4, 2026) 写入第 2 章 2.7.5、第 11 章 11.6.3；区分承认线索、承认使用与细粒度忠实性，标注特定模型/提示/预印本边界。
    - 《Prune as You Generate: Online Rollout Pruning for Faster and Better RLVR》(arXiv:2603.24840v1, 2026) 写入第 7 章 7.10.1、第 17 章 17.9；保留 Qwen-3/LLaMA-3.2 1B—8B、GRPO/DAPO 与加速/增益条件。
    - 《Performance Foundations of Parallel & Distributed Reasoning Language Models》(arXiv:2608.27046v1, 2026) 写入第 16 章 16.2；作为并行分类与 work-depth 系统分析，不当作目标集群性能承诺。

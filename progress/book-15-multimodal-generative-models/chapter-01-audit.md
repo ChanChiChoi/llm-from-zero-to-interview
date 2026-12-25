@@ -21,12 +21,12 @@
 | 候选 | 证据及处置 |
 | --- | --- |
 | 统一模型是否必然没有专用 encoder | Qwen Team，[Qwen3.5-Omni Technical Report v2](https://arxiv.org/abs/2604.15804v2)，访问日 2026-11-11；核读摘要、架构概述与表 1、§2.5 及相邻的延迟口径。报告列出 AuT、SigLIP2、Thinker/Talker、MTP、Code2Wav，并说明 ARIA 的文本/语音单流交错。正文以此作为一个有版本的反例，明确统一交互可与模态专用编码器共存；深入路线仍交第十三章。来源支持发布方描述的架构，不证明外部 API 或本地推理行为。 |
-| Flow Matching 与音频 codec LM 的路线说明 | 使用[Flow Matching 论文](https://arxiv.org/abs/2210.02747)及既有[研究记录](../../research/flow-matching-and-video-generation-2026.md)的定义和路径边界；使用[AudioLM 论文](https://arxiv.org/abs/2209.03143)摘要所述分层离散音频表示。将“采样路径可优化”改成“拟合所选概率路径上的速度场”，将 codec LM 行限于音频，并在表内引用来源。 |
+| Flow Matching 与音频 codec LM 的路线说明 | 使用[Flow Matching 论文](https://arxiv.org/abs/2210.02747)及既有[研究记录](../../research/跨册专题/综合研究/flow-matching-and-video-generation-2026.md)的定义和路径边界；使用[AudioLM 论文](https://arxiv.org/abs/2209.03143)摘要所述分层离散音频表示。将“采样路径可优化”改成“拟合所选概率路径上的速度场”，将 codec LM 行限于音频，并在表内引用来源。 |
 | 多模态观测转为真实控制 | 本册契约将机器人/VLA 闭环列为范围外。正文只保留任务分类和“理解不等于执行”判断；把工具权限、computer-use 与 agent 环境闭环链接至第十七册，把系统设计链接至第十一册。第八章视频/world-model 机制不再暗示真实控制可靠性。 |
 | token 预算跨模型可直接比较 | 处理器、分辨率、裁剪、时间采样、音频编码与特殊标记都会改变长度。正文将 patch/frame 计算标为教学 token 等价数，把真实请求账本留给第十四章。 |
 | 核心架构和公式证据 | CLIP、ViT、LLaVA、Flamingo、DDPM 等代表机制在对应正文位置加论文链接；连接器、扩散、采样、相似度、attention 成本和延迟公式均加入可复算小例子。 |
 
-本次未发现要求改动 14 章骨架的新主题。Qwen3.5-Omni 的来源和证据边界已存在于[多模态系统研究记录](../../research/multimodal-systems-and-evaluation-2026.md)；Flow Matching 与音频 codec LM 也有既有来源记录，因此研究资料未重复记审阅进度。
+本次未发现要求改动 14 章骨架的新主题。Qwen3.5-Omni 的来源和证据边界已存在于[多模态系统研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)；Flow Matching 与音频 codec LM 也有既有来源记录，因此研究资料未重复记审阅进度。
 
 ## 修改与教学链
 

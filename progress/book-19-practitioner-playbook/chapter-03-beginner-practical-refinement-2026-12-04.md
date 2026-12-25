@@ -14,7 +14,7 @@
 - 将 3.10 多模态映射率公式改成从媒体请求、模板、索引、特征到截断的证据表。
 - 把 3.13 的多个覆盖率公式合并成排障表，说明观察对象、适用条件和无样本/空分母处理。
 - 将 3.14 四类故障改成“现象—证据—原因—验证”表，保留最小复现和回归路径。
-- 更新 Transformers/TRL 固定版本文档和源码入口；具体版本行为的证据边界见 [`research/book19-ch03-tokenizer-format-evidence-2026-12-04.md`](../../research/book19-ch03-tokenizer-format-evidence-2026-12-04.md)。
+- 更新 Transformers/TRL 固定版本文档和源码入口；具体版本行为的证据边界见 [`research/book-19-practitioner-playbook/book19-ch03-tokenizer-format-evidence-2026-12-04.md`](../../research/book-19-practitioner-playbook/book19-ch03-tokenizer-format-evidence-2026-12-04.md)。
 
 ## 静态验收
 

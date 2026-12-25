@@ -10,7 +10,7 @@
 
 ## 研究与证据
 
-问题、检索日期、论文版本、读取位置和来源边界见[Mamba 硬件感知扫描与效率证据研究记录](../../research/mamba-hardware-aware-scan-and-benchmarks-2026-11-23.md)。以 Gu 与 Dao 的 Mamba 原论文 arXiv v2 `3.3.2、Appendix D、`4.5 和 Appendix E.5 核对 $(B,L,D,N)$ 状态展开、融合/scan/SRAM 路径、反向重计算、A100 scan 微基准、端到端 batch decode 和完整训练显存。FlashAttention 原论文 v2 只用于说明 exact attention 的 IO-aware tiling；Stanford CS277 和 DAU AIDT Lab 讲义只用于检查内存层级与实验分层的教学表达，不作为性能证据。正文数字均保留硬件、模型、batch、长度、精度和 baseline 条件；未从论文结果推导当前服务或跨 GPU 的普遍速度优势。
+问题、检索日期、论文版本、读取位置和来源边界见[Mamba 硬件感知扫描与效率证据研究记录](../../research/book-21-transformer-architecture-evolution/mamba-hardware-aware-scan-and-benchmarks-2026-11-23.md)。以 Gu 与 Dao 的 Mamba 原论文 arXiv v2 `3.3.2、Appendix D、`4.5 和 Appendix E.5 核对 $(B,L,D,N)$ 状态展开、融合/scan/SRAM 路径、反向重计算、A100 scan 微基准、端到端 batch decode 和完整训练显存。FlashAttention 原论文 v2 只用于说明 exact attention 的 IO-aware tiling；Stanford CS277 和 DAU AIDT Lab 讲义只用于检查内存层级与实验分层的教学表达，不作为性能证据。正文数字均保留硬件、模型、batch、长度、精度和 baseline 条件；未从论文结果推导当前服务或跨 GPU 的普遍速度优势。
 
 ## 正文决定与同步
 

@@ -14,7 +14,7 @@
 
 ## 研究与规范产物
 
-- `research/book-02-multimodal-evaluation-and-voice-safety-2026-11-25.md`：记录 ViT score-cell 计数推导、OpenAI Custom Voices 流程，以及 Qwen3-Omni、LVOmniBench、RVG-Bench 的公开结果和边界；这些来源支持新增/核对的陈述，不作跨版本或线上性能外推。
+- `research/book-02-advanced-100/book-02-multimodal-evaluation-and-voice-safety-2026-11-25.md`：记录 ViT score-cell 计数推导、OpenAI Custom Voices 流程，以及 Qwen3-Omni、LVOmniBench、RVG-Bench 的公开结果和边界；这些来源支持新增/核对的陈述，不作跨版本或线上性能外推。
 - `写作规范/全套书不同册的章节大纲结构/book-02-advanced-100/`：新增 02a 目录和 13 份章节契约，映射 1—124 讲的职责与先后依赖；未新增 01 书册定位文件，未改变讲次编号或原正文边界。
 
 ## 验收与后续

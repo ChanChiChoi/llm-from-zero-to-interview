@@ -14,7 +14,7 @@
 - 4.13 将 rank 差异公式改为两个 rank 的手算例子，同时保留默认 DDP reducer 下全局 token mean 的缩放推理与假设。
 - 4.16 将重复的公式指标定义改成日志字段、分母口径和 unknown 处理方法。
 - 缩短 4.17 审计代码，保留硬失败、运行策略、未知状态和 per-rank 分母对照；代码明确未运行。4.18 补充资深工程师面试时可复述的排障顺序。
-- 重新核对 PyTorch 2.15、Transformers Trainer 公开接口以及 Adam/有限精度 spike 论文；事实边界见 [`research/book19-ch04-training-stability-evidence-2026-12-04.md`](../../research/book19-ch04-training-stability-evidence-2026-12-04.md)。
+- 重新核对 PyTorch 2.15、Transformers Trainer 公开接口以及 Adam/有限精度 spike 论文；事实边界见 [`research/book-19-practitioner-playbook/book19-ch04-training-stability-evidence-2026-12-04.md`](../../research/book-19-practitioner-playbook/book19-ch04-training-stability-evidence-2026-12-04.md)。
 
 ## 静态验收
 

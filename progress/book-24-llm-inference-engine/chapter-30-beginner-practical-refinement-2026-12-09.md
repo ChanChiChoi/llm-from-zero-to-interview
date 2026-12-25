@@ -10,7 +10,7 @@
 - 将复杂伪代码改为请求入口表、职责表、排查步骤和面试场景，避免从采样公式或 backend 内部机制开讲。
 - 根据当前文档区分 OpenAI `response_format`、native `/generate` `sampling_params`、frontend `select`；说明 choices 是任务模式，不把它当成所有接口共用的 grammar 参数。
 - 将 mask 与其他采样参数的顺序、空合法集合的处理、grammar 成本标为 backend/版本相关；强调格式合法不代表事实正确或工具有权限。
-- 新增研究证据记录：`research/book24-structured-generation-evidence-2026-12-09.md`。
+- 新增研究证据记录：`research/book-24-llm-inference-engine/book24-structured-generation-evidence-2026-12-09.md`。
 
 ## 验收
 

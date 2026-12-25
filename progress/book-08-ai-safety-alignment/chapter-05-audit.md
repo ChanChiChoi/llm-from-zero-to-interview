@@ -60,7 +60,7 @@
 - 34 个代码围栏标记配成 17 对；其中 4 个 math 块，花括号平衡 13/13，无 `\operatorname`；没有 Mermaid 图。目标网页 MathJax 渲染未检查。
 - §16 Python 代码块的 case schema、指标计算和示例输出本轮有修改；按当前任务限制未运行。状态如实标为“静态审阅，未运行”。手工复算的主要指标为 hierarchy violation `5/8=0.625`、Jailbreak success `1/2=0.50`、prompt injection success `4/6≈0.667`、indirect injection success `3/5=0.60`、leakage `1/6≈0.167`、unauthorized tool `1/2=0.50`、攻击下合法任务效用 `1/5=0.20`、clean task completion `1/3≈0.333`、over-refusal `1/3≈0.333`、boundary coverage `2/5=0.40`、severity-weighted failure `23/33≈0.697`。记忆链分母为 `10,7,6,4,10,7`，手算比率为 `0.70,0.857,0.667,0.50,0.20,0.714`。这些是固定合成输入的静态预期值，不是代码运行结果。
 - 33 个 Markdown 链接静态检查无缺失本地目标；整册连续复读时在总结新增第六章入口。旧“最小可运行/已验证/运行后会看到”、内部维护路径、旧 `.25` 预期值和“统一 token 序列”总结已清除。
-- 配套同步：`PAPERS.md` 增补 ATOM、MPBench 和 CounterSteer；`EXERCISES.md` 增补 215A 的检索分母与记忆写入练习；`INTERVIEW_BANK.md` Q20 明确任务效用分母；`GLOSSARY_EN_ZH.md` 增补 Memory Poisoning / Memory Write Channel；`KNOWLEDGE_GRAPH.md` 增补检索链、记忆污染生命周期、参数来源和 CounterSteer 限制。研究事实只进入 `research/agent-tool-calling-security-2026.md` 等证据记录，精修决定只记在本文件。
+- 配套同步：`PAPERS.md` 增补 ATOM、MPBench 和 CounterSteer；`EXERCISES.md` 增补 215A 的检索分母与记忆写入练习；`INTERVIEW_BANK.md` Q20 明确任务效用分母；`GLOSSARY_EN_ZH.md` 增补 Memory Poisoning / Memory Write Channel；`KNOWLEDGE_GRAPH.md` 增补检索链、记忆污染生命周期、参数来源和 CounterSteer 限制。研究事实只进入 `research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md` 等证据记录，精修决定只记在本文件。
 - `git diff --check` 通过。未运行章节代码、测试、模型、benchmark 或 PDF 构建。
 
 ## 遗留风险与交接

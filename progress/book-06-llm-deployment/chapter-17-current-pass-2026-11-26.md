@@ -17,7 +17,7 @@
 
 ## 证据和检查
 
-- 外部证据与适用边界记录在[研究证据](../../research/book06-native-int4-deployment-evidence-2026-11-26.md)。
+- 外部证据与适用边界记录在[研究证据](../../research/book-06-llm-deployment/book06-native-int4-deployment-evidence-2026-11-26.md)。
 - `git diff --check` 通过。
 - Markdown 静态核对：73 个标题；56 个围栏标记且数量成对；识别到 22 个 Markdown 链接，所有相对 `.md` 链接目标存在。
 - 未运行代码示例或模型基准；未构建 PDF；未做读者试读。

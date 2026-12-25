@@ -17,7 +17,7 @@
 
 ## 证据与验收
 
-- 论文、官方 API 文档和初学者课程组织参考见 [`research/book16-ch02-chain-of-thought-evidence-2026-12-03.md`](../../research/book16-ch02-chain-of-thought-evidence-2026-12-03.md)；FACT-E、Hidden Thoughts 与 TRACE 的详细证据仍见 [`research/test-time-compute-and-evaluation-2026.md`](../../research/test-time-compute-and-evaluation-2026.md)。
+- 论文、官方 API 文档和初学者课程组织参考见 [`research/book-16-reasoning-models/book16-ch02-chain-of-thought-evidence-2026-12-03.md`](../../research/book-16-reasoning-models/book16-ch02-chain-of-thought-evidence-2026-12-03.md)；FACT-E、Hidden Thoughts 与 TRACE 的详细证据仍见 [`research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)。
 - 与 HEAD 比较：103 行标题层级一致；1 个 Python 代码块逐字节一致；48 行波浪号围栏配对；13 个数学围栏；94 个行内数学 `$` 定界符成对；5 个本地链接均有效；`git diff --check` 通过。
 - 手工核对本章公式的定义、对应机制与示例算术；新教学数字均标明为假设/教学示例。原有 Python 示例未运行，原有“已验证（2026-11-12）”标注作为历史记录保留，不代表本轮重新验证。
 - 公式的 PDF 视觉渲染仍未验收：当前环境缺 Pandoc，之前的构建 dry-run 已因找不到 `pandoc` 失败。GitHub 实际页面也未查看；不能将源码检查记作渲染通过。

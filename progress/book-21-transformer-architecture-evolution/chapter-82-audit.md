@@ -10,7 +10,7 @@
 
 ## 研究与证据边界
 
-主要来源为 IFM 作者报告 arXiv:2611.21003v1、36B 与 3.7B 官方模型卡/固定配置、36B 固定实现 revision，以及 Uno 原论文 arXiv:2609.04010v1。模型参数分别按 total、backbone 与 active backbone 口径呈现；实现结论限定到固定 revision，训练/效果数字标为作者报告，KV 数字标为结构推算。来源版本、支持范围和未支持外推见[K2-Horizon 研究记录](../../research/k2-horizon-architecture-and-uno-evidence-2026-11-25.md)。
+主要来源为 IFM 作者报告 arXiv:2611.21003v1、36B 与 3.7B 官方模型卡/固定配置、36B 固定实现 revision，以及 Uno 原论文 arXiv:2609.04010v1。模型参数分别按 total、backbone 与 active backbone 口径呈现；实现结论限定到固定 revision，训练/效果数字标为作者报告，KV 数字标为结构推算。来源版本、支持范围和未支持外推见[K2-Horizon 研究记录](../../research/book-21-transformer-architecture-evolution/k2-horizon-architecture-and-uno-evidence-2026-11-25.md)。
 
 ## 修改与同步
 

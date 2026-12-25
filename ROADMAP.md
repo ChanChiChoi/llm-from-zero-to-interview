@@ -14,7 +14,7 @@
 4. 第四册到第十九册：正文第一版已完成，适合系统补齐百科索引、训练、部署、评估、安全、数据、论文、系统设计、求职、数学、PyTorch、多模态、Reasoning、Agent、产品落地和实战坑。
 5. 第二十册到第二十四册：正文第一版已完成，适合补齐 Agent Harness、Transformer 架构演进、工具协议生态、AI Infra 和推理框架专题；其中第二十四册现有 60 章已完成阶段性精修，可优先作为推理框架专题阅读版本。
 6. 第二十五册 `book-25-vertical-post-training/`：围绕多轮客服流程建议项目，以 ABCD 作为可复现起点；根据数据审计、基线错误、难例对照和服务演练修订后续章节，训练是否必要由项目证据决定。
-7. `book-llm-engineer/`：补充篇第一版已完成，适合作为大模型工程师面试和职业表达的延伸材料。
+7. [第十二册](book-12-career-interview-playbook/目录.md)准备求职与面试，[第十九册](book-19-practitioner-playbook/目录.md)练习入职交接与技术决策。
 
 ## 3 个月冲刺路线
 
@@ -50,11 +50,11 @@
 1. 第一优先级：继续推进尚未收口章节的常态化全书精修；第二十四册现有第 1-60 章已完成阶段性精修，可进入总体验收和目录/索引一致性检查；第二十五册按项目主线继续写作并落地可运行项目。
 2. 第二优先级：补充 demo 级 Python 代码，优先覆盖 cross entropy、attention、sampling、KV Cache、RAG、Agent 工具调用和推理调度等高频知识点。
 3. 第三优先级：联网校验高时效主题，重点包括优化器、后训练算法、推理框架、Agent 协议、多模态、Reasoning、AI Infra 和架构演进。
-4. 第四优先级：同步更新第四册百科、`INTERVIEW_BANK.md`、`EXERCISES.md`、`PROJECTS.md`、`PAPERS.md`、`GLOSSARY_EN_ZH.md`、`KNOWLEDGE_GRAPH.md`；编辑决定和执行状态记入 [`progress/`](progress/)，新知识点及来源证据记入 `research/`。
+4. 第四优先级：同步更新第四册百科、`配套资料/INTERVIEW_BANK.md`、`配套资料/EXERCISES.md`、`配套资料/PROJECTS.md`、`配套资料/PAPERS.md`、`配套资料/GLOSSARY_EN_ZH.md`、`配套资料/KNOWLEDGE_GRAPH.md`；编辑决定和执行状态记入 [`progress/`](progress/)，新知识点及来源证据记入 `research/`。
 
 ## 新模型专题插入路线
 
-完成第一册 Transformer 和 KV Cache 基础后，可阅读第二十一册第 75-78 章：先学 AttnRes 与残差流，再学 KDA 递归状态，随后学 CSA/HCA 压缩注意力和 mHC 稳定化。配合 `PAPERS.md`、`INTERVIEW_BANK.md`、`EXERCISES.md` 与 `PROJECTS.md` 完成论文、代码、面试和实验闭环。
+完成第一册 Transformer 和 KV Cache 基础后，可阅读第二十一册第 75-78 章：先学 AttnRes 与残差流，再学 KDA 递归状态，随后学 CSA/HCA 压缩注意力和 mHC 稳定化。配合 `配套资料/PAPERS.md`、`配套资料/INTERVIEW_BANK.md`、`配套资料/EXERCISES.md` 与 `配套资料/PROJECTS.md` 完成论文、代码、面试和实验闭环。
 
 接着阅读第二十一册第 79-80 章、第六册第 18 章、第十六册第 20 章和第十七册第 15 章：前两章训练 Mistral Small 4 的统一推理模式、MoE、EAGLE/NVFP4，以及 Step 3.5 Flash 的 MTP-3、滑动窗口/全注意力和 Context Manager；第六册训练长上下文、reasoning effort、工具宿主和单位成功成本的预算意识；第十六册训练可执行长任务、verifier 门禁、奖励捷径和 `thinking.type` 协议迁移；第十七册训练 Kimi K3 的发布证据分层、思考状态 manifest、harness-aware evaluation 和 fallback 审计。对这些模型的参数量、训练架构、完整配置及未公开机制，始终回到 `research/model-update-2026-09/` 的证据等级记录。
 
@@ -98,3 +98,28 @@ Claude Opus 5.5 专题路线：先读 [`claude-opus-5.5-source-notes.md`](resear
 GPT-6 Sol 专题路线：先读 [`gpt-6-sol-source-notes.md`](research/model-update-2026-09/gpt-6-sol-source-notes.md)，固定 AA canonical slug、`max` 配置和 DataCurve 精确行缺失；再用第六册计算 1.05M/922K/128K 的长上下文、272K whole-request threshold、cache read/write、Batch/Flex、Fast mode 和工具成本。用第十六册比较 `standard/pro` mode 与 `none`--`max` effort，练习 `configuration_update`、reasoning token、incomplete response 和任务预算；用第十七/二十册建立 Responses typed items、Agents API/SDK/Responses 所有权、tool search、permission、executor、verifier 和 opaque compaction replay；用第二十四册记录 schema token、prefix/cache、compaction、TTFT/TPOT、重试和单位成功成本。模型页与通用 runtime 文档不证明参数、架构或训练 recipe，因此不新增重复 Transformer 章节，也不迁移其他 GPT 的 Agent 成绩。
 
 GPT-6 Luna 专题路线：先读 [`gpt-6-luna-source-notes.md`](research/model-update-2026-09/gpt-6-luna-source-notes.md)，固定 AA canonical slug、`max` 配置、2026-09-22 release 和 DataCurve 精确行缺失；再用第六册比较 Luna/Sol 的 1.05M/922K/128K、2026-05-18 cutoff、272K whole-request threshold、`$0.10/$0.50` 价格、Batch/Flex、Fast mode 和工具成本。用第十六册比较 GPT-6 family 的 `standard/pro` mode、`none`--`max` effort、`configuration_update`、reasoning token 和 incomplete response；用第十七/二十册建立 tool capability、permission、executor、verifier、Agents API/SDK/Responses 所有权和 opaque compaction replay；用第二十四册记录 schema token、prefix/cache、TTFT/TPOT、重试和单位成功成本。Luna 没有公开独立架构/训练 recipe，且 DataCurve 无精确 Agent 行，因此不新增重复 Transformer 章节，也不迁移 Sol/Astra/GPT-5.6 的成绩。
+
+## 推荐学习顺序
+
+1. 先学第一册，建立完整主线。
+2. 同步查第四册，用作概念词典。
+3. 用第十三册补数学短板。
+4. 用第十四册补 PyTorch 和工程实现短板。
+5. 学第三册，把理论转成代码和项目。
+6. 学第五册，补齐训练全流程和训练 debug 能力。
+7. 学第六册，补齐部署、推理服务和生产系统能力。
+8. 学第七册，建立评估和实验方法能力。
+9. 学第九册，深入理解数据工程和数据智能。
+10. 学第八册，补齐 safety、alignment 和模型行为控制。
+11. 学第十五册、第十六册、第十七册，深入多模态、reasoning 和 Agent 专题。
+12. 学第二十一册，系统补齐 Transformer 深度、Mamba/SSM 等后 Transformer 架构和未来架构判断能力。
+13. 学第十册，训练论文精读、复现和研究能力。
+14. 学第十一册，集中训练系统设计面试。
+15. 学第十二册，打磨简历、项目表达和完整面试策略。
+16. 用第十八册理解大模型产品化和真实落地。
+17. 用第十九册补齐真实工作中的坑、事故、排查路径和资深表达。
+18. 用第二十册补齐 harness、coding agent runtime、Claude Code/OpenCode/Codex 架构分析和 evaluation harness 工程能力。
+19. 用第二十二册补齐 function calling、MCP、A2A、Skill、插件系统和工具协议生态能力。
+20. 用第二十三册补齐 AI Infra、GPU 集群、训练平台、推理平台、可观测性和成本治理能力。
+21. 用第二十四册补齐推理框架、serving engine、vLLM/SGLang 架构和 PD 分离能力。
+22. 最后回到第二册，补齐研究深度和前沿视野。

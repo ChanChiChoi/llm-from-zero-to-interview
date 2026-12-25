@@ -12,7 +12,7 @@
 
 ## 逐章扫描与来源
 
-- **扫描日期和范围**：2026-11-16。核对 Google SRE 在线手册中监控、有效排障、事件管理、事后复盘章节；核对当前 OpenAI Agent 工作流评估指南；复查已有 OpenTelemetry GenAI 语义约定与 NIST AI RMF 来源记录。Google SRE 事实和边界写入[故障排查与事故证据来源](../../research/troubleshooting-and-incident-evidence-2026-11.md)；OpenAI Agent Evals 记于[Agent 轨迹诊断与线上评估来源](../../research/agent-trace-diagnosis-and-online-evaluation-2026.md)；OpenTelemetry 与 NIST 状态记于[项目工具与可观测性来源](../../research/project-tooling-and-observability-2026.md)及[企业 LLM 安全与治理来源](../../research/enterprise-llm-security-and-governance-sources-2026-11.md)。
+- **扫描日期和范围**：2026-11-16。核对 Google SRE 在线手册中监控、有效排障、事件管理、事后复盘章节；核对当前 OpenAI Agent 工作流评估指南；复查已有 OpenTelemetry GenAI 语义约定与 NIST AI RMF 来源记录。Google SRE 事实和边界写入[故障排查与事故证据来源](../../research/book-19-practitioner-playbook/troubleshooting-and-incident-evidence-2026-11.md)；OpenAI Agent Evals 记于[Agent 轨迹诊断与线上评估来源](../../research/跨册专题/智能体与工具/agent-trace-diagnosis-and-online-evaluation-2026.md)；OpenTelemetry 与 NIST 状态记于[项目工具与可观测性来源](../../research/跨册专题/综合研究/project-tooling-and-observability-2026.md)及[企业 LLM 安全与治理来源](../../research/跨册专题/评测与安全/enterprise-llm-security-and-governance-sources-2026-11.md)。
 - **候选主题及去向**：SRE 的症状/原因区分、假设测试、止损和系统复盘纳入通用主线；Agent trace 与固定评测数据集的先后关系留在 trace 段落，标明是动态供应商指南；GenAI trace 内容采集的敏感性用于日志最小化段落，注明语义约定不自动执行权限/保留；NIST AI RMF 仅作自愿框架及状态边界提示。此章没有足够证据或读者必要性新增专题，不扩章；每个领域的专门机制由相应章节扫描。
 - **证据等级及限制**：Google SRE 手册支持其公开描述的可靠性实践，不证明 LLM 任务质量、权限或因果结论；OpenAI 文档说明自家平台的评估入口，不是独立方法学证据；OpenTelemetry `main` 是动态语义约定，应用须核对固定规范/SDK 版本及配置；NIST 当前状态属于访问日期快照。没有把供应商/框架文档写成目标系统已通过验证的证据。
 

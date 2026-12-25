@@ -42,7 +42,7 @@
 4. 把表示子空间写成投影后的低维坐标表示，明确不保证正交、互不重叠或稳定语义分工。用 pattern、单头屏蔽、全网联合剪枝、任务/种子变化及当前方法说明证据边界。
 5. 删除将 head 数增加直接等同于 KV cache 上升的错误结论。用常规缓存账本说明固定 $D=Hd_h$ 时 K/V 总宽度不变；MQA/GQA/MLA 的成本和机制交给第四章、第十一章。
 6. 删除作者自创的 QK/OV 命中率、冗余率、阈值门禁和标准库模拟代码；将章节及全局练习从运行 demo 改为比较 pattern、干预和剪枝证据。
-7. 将新的剪枝/稳定性来源事实及证据边界写入[注意力研究记录](../../research/attention-mechanism-and-interpretation-2026.md)，将阅读入口补入 `PAPERS.md`；同步修订 `EXERCISES.md`、`INTERVIEW_BANK.md` 和 `GLOSSARY_EN_ZH.md` 中依赖已删 demo/旧表述的条目。简介和目录不含逐章摘要，本轮无需修改。
+7. 将新的剪枝/稳定性来源事实及证据边界写入[注意力研究记录](../../research/跨册专题/模型架构/attention-mechanism-and-interpretation-2026.md)，将阅读入口补入 `PAPERS.md`；同步修订 `EXERCISES.md`、`INTERVIEW_BANK.md` 和 `GLOSSARY_EN_ZH.md` 中依赖已删 demo/旧表述的条目。简介和目录不含逐章摘要，本轮无需修改。
 
 ## 本地验收与剩余项
 

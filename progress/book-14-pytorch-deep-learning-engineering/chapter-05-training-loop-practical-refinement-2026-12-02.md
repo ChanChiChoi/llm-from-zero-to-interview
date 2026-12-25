@@ -25,7 +25,7 @@
 
 ## 研究与证据
 
-新增研究入口：[训练循环讲解与机制证据](../../research/book14-training-loop-practical-anchors-2026-12-02.md)。本轮核对 PyTorch 2.15 的 CrossEntropyLoss、clip_grad_norm_、optimizer/scheduler 与 checkpoint 文档，并查阅 Hugging Face Transformers 团队关于变长 token 梯度累积的第一方复盘。数字例子均明确为教学构造，不推演真实训练性能或泛化收益。
+新增研究入口：[训练循环讲解与机制证据](../../research/book-14-pytorch-deep-learning-engineering/book14-training-loop-practical-anchors-2026-12-02.md)。本轮核对 PyTorch 2.15 的 CrossEntropyLoss、clip_grad_norm_、optimizer/scheduler 与 checkpoint 文档，并查阅 Hugging Face Transformers 团队关于变长 token 梯度累积的第一方复盘。数字例子均明确为教学构造，不推演真实训练性能或泛化收益。
 
 ## 验收与未完成项
 

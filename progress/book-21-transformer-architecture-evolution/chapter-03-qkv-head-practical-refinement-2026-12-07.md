@@ -15,7 +15,7 @@
 ## 本轮证据与交付
 
 - 原章节：book-21-transformer-architecture-evolution/chapters/03-qkv-attention-head与表示子空间.md
-- 证据记录：research/transformer-multihead-head-practical-evidence-2026-12-07.md
+- 证据记录：research/book-21-transformer-architecture-evolution/transformer-multihead-head-practical-evidence-2026-12-07.md
 - 核心来源：Transformer 原论文 §3.2.2；Stanford CS224N 多头结构讲解；Harvard Annotated Transformer；Clark 等人的 BERT head pattern 研究；Michel 等人的 NeurIPS 2019 剪枝实验；NeurIPS 2025 causal head gating 研究。
 - 本章未新增可执行代码；教学场景与矩阵形状均标明为示意，不代表真实模型 head 角色或实测表现。
 
@@ -26,4 +26,3 @@
 - 7 个 Markdown 链接中 3 个本地链接均可达；未发现行尾空格。
 - 未运行测试、benchmark、模型 API 或 PDF 构建。
 - 公式源码已静态检查，但未在 GitHub 页面或 PDF 目标平台逐式视觉确认，公式渲染门禁仍待完成。
-

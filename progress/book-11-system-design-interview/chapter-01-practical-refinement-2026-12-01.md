@@ -21,7 +21,7 @@
 - 增加过载、权限撤销、GPU 池故障等面试追问，要求读者随约束变化修正方案，并能讲清收益、代价、失败和验证。
 - 正文现约 448 行，没有数学公式或代码围栏；参考资料在对应的机制说明处就近链接。
 
-正文事实与工程边界补查见 [research/book11-chapter01-system-design-method-evidence-2026-12-01.md](../../research/book11-chapter01-system-design-method-evidence-2026-12-01.md)。
+正文事实与工程边界补查见 [research/book-11-system-design-interview/book11-chapter01-system-design-method-evidence-2026-12-01.md](../../research/book-11-system-design-interview/book11-chapter01-system-design-method-evidence-2026-12-01.md)。
 
 ## 验收与未完成项
 

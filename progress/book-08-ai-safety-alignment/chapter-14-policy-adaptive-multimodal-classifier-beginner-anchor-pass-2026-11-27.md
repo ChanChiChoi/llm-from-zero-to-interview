@@ -19,7 +19,7 @@
 
 ## 研究证据
 
-- 2026-11-27 复核 Mistral Shieldstral 官方模型卡、产品目录、模型生命周期说明和技术报告 v2；公开字段及实验数字边界写入 `research/policy-adaptive-multimodal-safety-classification-2026-11-03.md`。
+- 2026-11-27 复核 Mistral Shieldstral 官方模型卡、产品目录、模型生命周期说明和技术报告 v2；公开字段及实验数字边界写入 `research/跨册专题/评测与安全/policy-adaptive-multimodal-safety-classification-2026-11-03.md`。
 - 技术资料支持作者模型卡、产品字段和论文实验设置，不构成企业系统的安全认证或显存并发保证。
 
 ## 静态检查与限制

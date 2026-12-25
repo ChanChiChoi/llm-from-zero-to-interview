@@ -15,7 +15,7 @@
 
 - **检索日期与时间窗：** 2026-11-03；重点核对 2025—2026 法规实施材料、公开模型/系统卡和机构风险框架，并复核已有治理文档方法。
 - **问题与范围：** Model Card 与 System Card 的责任边界是否清楚；发布声明是否带模型、数据、harness、分母和不确定性；审批和风险覆盖是否能被硬约束抵销；版本变化、事故和法规角色是否触发文档更新；本章是否需要新增技术主线。来源包括欧盟委员会法规指南/FAQ/Code、EUR-Lex、NIST、机构公开框架、Anthropic System Card 与发布页。扫描不是穷尽证明。
-- **事实、版本、来源阅读位置与证据边界：** 新核验的政策及模型发布事实记录在 `research/ai-governance-documentation-evidence-2026-11-03.md`；Opus 5 System Card 修订和评测证据记录在 `research/model-update-2026-09/claude-opus-5-source-notes.md`。研究文件不记录本章审阅决定。
+- **事实、版本、来源阅读位置与证据边界：** 新核验的政策及模型发布事实记录在 `research/跨册专题/综合研究/ai-governance-documentation-evidence-2026-11-03.md`；Opus 5 System Card 修订和评测证据记录在 `research/model-update-2026-09/claude-opus-5-source-notes.md`。研究文件不记录本章审阅决定。
 
 | 候选主题 | 去向 | 决定与边界 |
 | --- | --- | --- |

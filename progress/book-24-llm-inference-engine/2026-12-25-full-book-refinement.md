@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第二十四册《大模型推理框架与 Serving Engine 实战》：先联网核查，复核总纲/目录、章节结构、中心思想与正文，最后补面试题。本轮基于已有 66 章正文和 2026-12-01 至 12-09 逐章精修/证据记录，完成标题编号规范化、设计目录重建、2026 SGLang PD 文档复核、薄节扩写与每章 10 题。
 
-1. **联网复核**：2026-12-25 访问 SGLang PD 分离文档，记录传输后端（mooncake/mooncake_tcp/nixl/mori/ascend）、decode KV 分配策略 early/prefill_complete 的语义与不支持配置/版本一致要求，写入 research/book-24-llm-inference-engine-2026-12-25.md 与第 37 章 37.10，注明文档非通用吞吐提升与版本边界。
+1. **联网复核**：2026-12-25 访问 SGLang PD 分离文档，记录传输后端（mooncake/mooncake_tcp/nixl/mori/ascend）、decode KV 分配策略 early/prefill_complete 的语义与不支持配置/版本一致要求，写入 research/book-24-llm-inference-engine/book-24-llm-inference-engine-2026-12-25.md 与第 37 章 37.10，注明文档非通用吞吐提升与版本边界。
 2. **总纲与目录**：
    - 重建 写作规范/全套书不同册的章节大纲结构/book-24-llm-inference-engine/目录.md（66 章 H2/H3 索引、660 题与版本边界），总纲补八部分/面试题/证据说明；66 份章节大纲逐章按现行正文重新生成（含总纲/目录共 68 文件）。
    - 简介.md、目录.md 补“每章末 10 道面试题（66 章共 660 题）”与覆盖说明。

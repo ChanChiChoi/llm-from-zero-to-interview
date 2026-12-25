@@ -14,7 +14,7 @@
 - 用 A/B 请求轨迹解释 prefill 分配、decode 扩展、请求失败/取消清理、block 内偏移以及 scheduler 与容量池的协作。
 - 区分普通释放、prefix-cache eviction、CPU/远端 offload 与 preemption/recompute；vLLM `RECOMPUTE` 明确限定到检索时 v0.32.0 V1 文档。
 - 增加 manager pool 与 GPU 总显存的指标边界、排查路径、block table 与 cache 生命周期安全检查；引用 2026 年 KVGuard 预印本时注明预印本证据等级。
-- 本轮研究事实、检索词、版本和未外推项记录在 `research/book24-kv-block-manager-evidence-2026-12-08.md`。
+- 本轮研究事实、检索词、版本和未外推项记录在 `research/book-24-llm-inference-engine/book24-kv-block-manager-evidence-2026-12-08.md`。
 
 ## 校验与遗留项
 

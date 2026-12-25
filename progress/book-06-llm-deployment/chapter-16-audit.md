@@ -14,10 +14,10 @@
 - **OCP E4M3/E5M2 与 FNUZ**：纳入 §§3.1—3.3，区分编码范围/特殊值与 scale 选择和维护；OCP 格式不被写成 KV runtime 契约。Per-tensor、per-head、per-block 的容量/误差/元数据取舍均保留实现条件。
 - **KIVI 与 KVQuant**：保留于 §4 的方法对照，说明 K/V 的量化轴、outlier、校准和流式写入约束；二者的低 bit 论文实验不被外推成 FP8 serving 默认值或性能保证。
 - **FP8 cache 生命周期与 allocator**：纳入 §§5—6。第 3 章所有权仍负责物理页、池和工作集；本章解释 payload 与 scale 绑定、prefix sharing、copy-on-write、swap/restore、speculative rollback 和 page schema 兼容。新增 §5.5 合成轨迹，明确数值解释和状态生命周期的分工。
-- **vLLM 2026 FP8 KV/attention 报告**：纳入 §8.4，并在 `research/kv-cache-capacity-paging-and-compression-2026.md` 新增来源记录。正文说明 FlashAttention 3 路径同时在 FP8 域执行 QK/score-value attention，不能把实验解释成纯 KV 存储消融；把 128K NIAH 的 91%/13%/89% 绑定 H100、Llama-3.1-8B 和特定累加路径；明确报告的**质量评测**使用未校准 per-tensor `scale=1.0`，不外推为 calibrated scale 结论。补入报告 ITL 拟合的手算 break-even，并区分 ITL slope、TTFT 和并发吞吐。
+- **vLLM 2026 FP8 KV/attention 报告**：纳入 §8.4，并在 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md` 新增来源记录。正文说明 FlashAttention 3 路径同时在 FP8 域执行 QK/score-value attention，不能把实验解释成纯 KV 存储消融；把 128K NIAH 的 91%/13%/89% 绑定 H100、Llama-3.1-8B 和特定累加路径；明确报告的**质量评测**使用未校准 per-tensor `scale=1.0`，不外推为 calibrated scale 结论。补入报告 ITL 拟合的手算 break-even，并区分 ITL slope、TTFT 和并发吞吐。
 - **vLLM v0.32.0 与其它当前接口**：per-head scale、未校准默认 scale 和敏感层跳过均绑定 v0.32.0 官方文档；LLM Compressor 仍为动态页面，正文标明访问日期并提示部署时锁定 release/backend/hardware。TensorRT-LLM 文档用于说明不同 cache dtype 配置入口，不外推到其他 runtime。
 - **低于 8 bit 的 cache 方案**：UltraQuant、TurboQuant 等留在第 3/7 章和研究索引；本章不增加低 bit 方法综述，以免冲淡 FP8 在线状态和数值路径的中心问题。
-- 没有新增、删除或重排顶层章节；所有纳入/排除的来源事实和证据边界只写入 `research/kv-cache-capacity-paging-and-compression-2026.md`，正文修改决定和审阅状态只记在本文件。
+- 没有新增、删除或重排顶层章节；所有纳入/排除的来源事实和证据边界只写入 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`，正文修改决定和审阅状态只记在本文件。
 
 ## 正文修改与篇幅门禁
 
@@ -49,7 +49,7 @@
 
 ## 配套同步与遗留风险
 
-- 更新 `research/kv-cache-capacity-paging-and-compression-2026.md` 的 vLLM v0.32 文档事实边界，并增加 2026-04-22 FP8 KV/attention 报告及 ITL/吞吐/质量口径。
+- 更新 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md` 的 vLLM v0.32 文档事实边界，并增加 2026-04-22 FP8 KV/attention 报告及 ITL/吞吐/质量口径。
 - 更新 `EXERCISES.md` 第六册第十六章：修复原研究入口链接，并加入 40 GiB pool 容量上界与 break-even 手算。更新 `INTERVIEW_BANK.md` 对 v0.32.0 的固定引用，加入约 7K break-even 和共享 page scale 变更问题；更新 `PAPERS.md` 的版本链接和能力边界；`KNOWLEDGE_GRAPH.md` 增加 FP8 KV 数值—状态—发布链。`GLOSSARY_EN_ZH.md` 已有 FP8 KV、OFP8、FNUZ 和 two-level accumulation 定义，无需重复新增词条。
 - 现有简介/目录的第 16 章摘要和阅读路径已经说明 KV 状态、分页、容量、质量与回滚，未重复改写。
 - **遗留风险**：vLLM/LLM Compressor/TensorRT-LLM 文档和支持矩阵会变化；部署前需固定 target release、backend、GPU、scale/calibration 与请求分布。2026 报告是团队工程验证，不是跨 runtime 独立 benchmark；没有目标 GPU 上的质量、延迟、吞吐、显存峰值或迁移实验。35 个外链没有全量逐条复核，教学 8% overhead 与任务分数不代表生产数据。

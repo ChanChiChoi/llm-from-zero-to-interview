@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-扫描与来源核验日期：2026-11-17。扫描问题：技术沟通怎样保留真实任务和证据，又让各角色知道边界、未知、选择理由、决定责任和下一步？新的技术写作来源事实单独记录于[技术沟通与决策记录来源](../../research/technical-communication-sources-2026-11-17.md)；本章复用的 Google SRE、DORA 与 NIST 状态见[实验、事故复盘与污染检测来源记录](../../research/experiment-incident-review-evidence-2026-11-17.md)。
+扫描与来源核验日期：2026-11-17。扫描问题：技术沟通怎样保留真实任务和证据，又让各角色知道边界、未知、选择理由、决定责任和下一步？新的技术写作来源事实单独记录于[技术沟通与决策记录来源](../../research/book-19-practitioner-playbook/technical-communication-sources-2026-11-17.md)；本章复用的 Google SRE、DORA 与 NIST 状态见[实验、事故复盘与污染检测来源记录](../../research/book-19-practitioner-playbook/experiment-incident-review-evidence-2026-11-17.md)。
 
 | 候选主题 | 去向与判断 |
 | --- | --- |
@@ -45,7 +45,7 @@
 
 ## 同步、链接与未决事项
 
-- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十五章摘要和[架构审计](architecture-audit.md)章节状态/整册交接；重写[练习 55—56](../../EXERCISES.md)以逐题审证据、不做 interview gate；更新 `INTERVIEW_BANK.md` 2D 的项目表达框架；新增技术沟通来源记录。
+- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十五章摘要和[架构审计](architecture-audit.md)章节状态/整册交接；重写[练习 55—56](../../配套资料/EXERCISES.md)以逐题审证据、不做 interview gate；更新 `INTERVIEW_BANK.md` 2D 的项目表达框架；新增技术沟通来源记录。
 - **link_status**：章节内 Markdown 链接均指向外部官方资料；本章、目录、架构审计、章审计和研究记录中检查的本地链接目标均存在。随后对共享 `EXERCISES.md` 与 `INTERVIEW_BANK.md` 做了本地目标扫描，缺失 0；已将面试题中的 CheckList、GPT-5.6、Qwen3.6、Kimi K3、DeepSeek V4.1 和 Gemini 4 Argon 死链改指到现存证据条目或章节，并删除不存在的 GPT-5.6 toy 脚本执行声明。
 - **static_QA**：15.1—15.17 连续；7 个 `math` 块和 14 个反引号围栏标记配对；6 个波浪线围栏标记配对；公式花括号平衡。无 `$$`、Python 围栏、旧 `overall_decision`、`repair_required`、`ready_for_review` 或自动 readiness gate。全局 `git diff --check` 通过。
 - **open_risks**：未做页面 MathJax 渲染、外链全量可达性检查或目标读者试读；全仓仍有其他书册与 `PAPERS.md`/`PROJECTS.md` 中指向缺失研究笔记、脚本的引用，留给相关书册精修处理。示例仅用于表达审查，不是正式绩效或招聘评分。

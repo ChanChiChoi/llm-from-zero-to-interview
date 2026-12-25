@@ -13,7 +13,7 @@
 
 ## 章级扫描与结构决定
 
-2026-11-19 通过 web search/open 定向查阅 Git 官方手册、Pro Git、MIT Missing Semester 2026 Git 课程、OpenAI Agents API 预热环境文档、OpenAI Codex Cloud 文档，以及 StagedWorkspace、Workspace-Bench、SWE-Touch、Tracking State Footprints 和 OpenHands 原文。详细来源版本、实际阅读范围和证据边界见[研究记录](../../research/persistent-workspaces-and-agent-state-evidence-2026-11-19.md)。
+2026-11-19 通过 web search/open 定向查阅 Git 官方手册、Pro Git、MIT Missing Semester 2026 Git 课程、OpenAI Agents API 预热环境文档、OpenAI Codex Cloud 文档，以及 StagedWorkspace、Workspace-Bench、SWE-Touch、Tracking State Footprints 和 OpenHands 原文。详细来源版本、实际阅读范围和证据边界见[研究记录](../../research/book-20-agent-harness-runtime/persistent-workspaces-and-agent-state-evidence-2026-11-19.md)。
 
 外部主题对照：
 
@@ -43,7 +43,7 @@
 
 - 重写[第二十一章正文](../../book-20-agent-harness-runtime/chapters/21-persistent-workspace与状态边界.md)，从 30 个重复/混合主题重组为 8 节主线。
 - 更新[第二十册目录](../../book-20-agent-harness-runtime/目录.md)和[架构审计](architecture-audit.md)：第 21 章完成，下一章为第 22 章。
-- 新增[练习 35EP](../../EXERCISES.md)与[面试题 40AE](../../INTERVIEW_BANK.md)，避免复制旧稿中的多项重复问答。
+- 新增[练习 35EP](../../配套资料/EXERCISES.md)与[面试题 40AE](../../配套资料/INTERVIEW_BANK.md)，避免复制旧稿中的多项重复问答。
 
 ## 公式、代码、图表与验收
 

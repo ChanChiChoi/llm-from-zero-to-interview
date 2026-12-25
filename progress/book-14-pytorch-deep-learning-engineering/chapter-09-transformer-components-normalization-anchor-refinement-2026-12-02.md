@@ -5,7 +5,7 @@
 - 完整阅读第九章正文。章节已建立 decoder-only Transformer 全局数据流，并持续使用 shape contract、数值走查、错误模式、审计 demo 和 prefill/decode 对照；这些结构与当前写作方向匹配，保留主线和已确定范围。
 - 在 LayerNorm / RMSNorm 处将 `[3,4]` 小向量的计算提前到通用公式之前，让读者先看到中心化和尺度变化，再归纳公式。删除原本延后到代码之后的重复数值例子，并保留 epsilon、方差口径、checkpoint 兼容与实现边界。
 - 在 scaled dot-product attention 公式之前补充 query 查找、key 匹配、value 取值的操作说明，再给出对应 shape 和公式；已有因果 mask 数值走查继续承担逐步演算。
-- 创建 `research/book14-normalization-practical-explanation-2026-12-02.md`，记录 PyTorch 2.15 LayerNorm / RMSNorm API 语义与例子边界。
+- 创建 `research/book-14-pytorch-deep-learning-engineering/book14-normalization-practical-explanation-2026-12-02.md`，记录 PyTorch 2.15 LayerNorm / RMSNorm API 语义与例子边界。
 
 ## 验收记录
 

@@ -17,7 +17,7 @@
 - 4.3 用“查询订单→核验退款资格→提交申请”展示真实数据依赖，禁止用模型猜测的中间数据推进后续调用。
 - 4.4 以两笔只读订单查询作为并行例子，区分数据依赖、共享状态、副作用和业务顺序；明确并行响应不是事务。
 - 4.5 用业务阶段说明候选工具可由应用逐步缩小，但工具可见性不等于授权；Gemini 约 20–30 个工具的提示严格标注为供应商特定建议。
-- 研究记录及其边界见 `research/tool-choice-and-call-orchestration-practical-evidence-2026-12-07.md`。
+- 研究记录及其边界见 `research/book-22-tool-protocol-ecosystem/tool-choice-and-call-orchestration-practical-evidence-2026-12-07.md`。
 
 ## 验收
 

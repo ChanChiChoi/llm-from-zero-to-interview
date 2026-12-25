@@ -56,7 +56,7 @@
 - **检索日期与时间窗：** 2026-11-04；重点核验 2024—2026 的推理拆分与 KV 调度、Kubernetes 模型路由、Agent runtime 状态/工具边界、评估平台生命周期及生成式 AI 系统审视维度。
 - **问题：** 现有十四个题型是否缺少一条能提升全册的独立系统设计主线；哪些变化应该改变章节边界，哪些仅需要进入已有题型的章级更新；系统设计面试如何保持技术深度书与生产平台书的分工。
 - **方法与范围：** 先读简介、目录、章节名、`BOOK_SERIES.md`、`ROADMAP.md` 和相邻书简介/目录；未通读第十一册正文。阅读 DistServe、Mooncake、TaiChi 原论文及 NVIDIA Dynamo、Kubernetes Gateway API Inference Extension、OpenAI Agents SDK、OpenAI Evals 和 AWS Generative AI Lens 官方资料。扫描针对架构边界，不是对系统设计面试题或系统实现的穷尽调查。
-- **事实与来源：** 不同聚合/拆分架构的适用条件、网关接口迁移、Agent state ownership、Evals 产品生命周期和来源适用边界记于 [`大模型系统设计架构证据记录`](../../research/llm-system-design-architecture-evidence-2026-11-04.md)。
+- **事实与来源：** 不同聚合/拆分架构的适用条件、网关接口迁移、Agent state ownership、Evals 产品生命周期和来源适用边界记于 [`大模型系统设计架构证据记录`](../../research/跨册专题/模型架构/llm-system-design-architecture-evidence-2026-11-04.md)。
 
 ### 候选方向与去向
 
@@ -87,7 +87,7 @@
 ## 未决风险与工作交接
 
 - 第一至十四章已完成章级扫描、静态精修和本地源码门禁；逐章审计记录为 `chapter-01-audit.md` 至 `chapter-14-audit.md`。最终页面渲染、外链全量巡检和本册连续复读仍未完成。
-- 第五章明确数据版本、检索权限、证据支持、更新水位与三平面组件边界；dense/sparse 机制、项目实现、数据治理、评估和 prompt injection 分别链接到第二、三、九、七、八册。新增研究事实与证据边界见[RAG 检索与证据链来源记录](../../research/rag-retrieval-and-evidence-pipeline-2026.md)；简介和目录摘要仍覆盖本章的摄取、检索、证据与答案链路。
+- 第五章明确数据版本、检索权限、证据支持、更新水位与三平面组件边界；dense/sparse 机制、项目实现、数据治理、评估和 prompt injection 分别链接到第二、三、九、七、八册。新增研究事实与证据边界见[RAG 检索与证据链来源记录](../../research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md)；简介和目录摘要仍覆盖本章的摄取、检索、证据与答案链路。
 - 第三章把任务、运行尝试、checkpoint、评估和模型发布拆成独立状态，并补入数据版本、训练内存、checkpoint 频率和 SFT 资源/成本算例；PyTorch DCP 及 torchrun 的恢复行为已按 2.15 文档限定，完整事实边界见第三章审计与对应 research 记录。Mermaid 页面渲染和历史外链全量巡检仍待最终门禁。
 - 第二章把执行状态与持久化状态拆成独立字段，并补入响应时延、上下文预算、路由效用及成本的可复算例子；SSE 事件 ID 与重连游标语义已按 WHATWG 更新，安全风险资料更新至 OWASP 2026。源码静态门禁通过；GitHub Mermaid/MathJax 页面渲染和历史外链全量巡检待本册最终门禁。
 - 第 4 章负责推理资源组织、服务池容量和实例调度；第 13 章主讲请求级模型选择、路由策略与缓存复用资格，两章边界和第二十四册 KV/Prefix Cache 深讲入口已在[第十三章审计](chapter-13-audit.md)记录。第 6 章已明确 Agent 平台与第十七、二十、二十二册的职责交接，详见[第六章审计](chapter-06-audit.md)。第 10 与第 11 章仍需核对评估运行和标注供给链。
@@ -100,7 +100,7 @@
 
 - 完成第七章《设计多模态助手》全章通读、章级扫描、静态精修和本地静态门禁，保留 7.0—7.23 编号。补全原始媒体/派生产物、来源版本、权限、删除与可复查证据之间的系统链路；新增与第九、十五册及本册第六、八、九章的直接入口。
 - 修改内容覆盖文件接入校验、CLIP/Flamingo/BLIP-2/LLaVA/Qwen3-VL 架构路线、OCR 与文档/图表解析、ASR、异步状态、上下文预算与证据选择、注入风险、删除传播、评估、失败降级和发布回滚。核心可复算例包括：16px patch 下 1024×768 图像约 3,072 个原始 patch；WER 1/4=25%；16,000 单位预算示例占用 13,800，再加入 3,000 后超限 800；候选证据分数 0.72 与 0.665；1,000 个请求的链式条件成功率 812/1,000=81.2%；单次任务成本 0.85 元超过 0.80 元上限 0.05 元；发票 10,000+800 与 OCR 10,300 相差 500 元并触发人工复核。数值明确标为教学假设。
-- 定向核阅 PureDocBench v2、MMPIBench、OWASP LLM01:2025 和 OWASP File Upload Cheat Sheet；来源事实、版本及边界见[多模态文档评测与注入来源证据记录](../../research/multimodal-document-evaluation-and-injection-2026.md)。PureDocBench 的 1,475 页/三轨配对和 Real 相对 Clean 的 11.61 分差只支持该数据集与协议下的观察。MMPIBench 的 92/720 attempted 汇总包含 8 次 completed、72 次 partial 和 12 次未完成尝试；统计项不能相加，其 mock sandbox、重复覆盖和提示差异限制外推。OWASP 上传建议不构成具体解析器或沙箱的安全证明。以上候选均并入现有章节与 `PAPERS.md`，未改变书册骨架。
+- 定向核阅 PureDocBench v2、MMPIBench、OWASP LLM01:2025 和 OWASP File Upload Cheat Sheet；来源事实、版本及边界见[多模态文档评测与注入来源证据记录](../../research/跨册专题/评测与安全/multimodal-document-evaluation-and-injection-2026.md)。PureDocBench 的 1,475 页/三轨配对和 Real 相对 Clean 的 11.61 分差只支持该数据集与协议下的观察。MMPIBench 的 92/720 attempted 汇总包含 8 次 completed、72 次 partial 和 12 次未完成尝试；统计项不能相加，其 mock sandbox、重复覆盖和提示差异限制外推。OWASP 上传建议不构成具体解析器或沙箱的安全证明。以上候选均并入现有章节与 `PAPERS.md`，未改变书册骨架。
 - 四个连续核心教学单元解释性汉字计数为 §§7.0—7.3 **2,188**、§§7.4—7.7 **2,738**、§§7.8—7.13 **2,815**、§§7.14—7.20 **3,204**，均超过核心单元 1,800 字下限；§7.21 为证据矩阵，§7.22 为练习，§7.23 为收束，不承担新的完整主讲。
 - 静态门禁：H2 7.0—7.23 连续，共 24 个；H3 82 个；24 个围栏块配对（17 math、2 Mermaid、2 JSON、3 text）；公式花括号逐块平衡，无 `\\operatorname`，2 个正文未转义美元分隔符配对；43 个 Markdown 链接中的 12 个本地目标全部存在，31 个外链未做全章可达性巡检。两个 Mermaid 图经源码人工检查，GitHub 页面渲染待第十一册最终门禁。无可执行章节代码；未运行代码、测试、模型、benchmark 或 PDF 构建/更新。
 - `PAPERS.md` 多模态第 18 项补充 MMPIBench，新增 PureDocBench v2 与 OWASP 上传指南入口；新增 research 记录仅保存来源事实与证据边界；本审计和架构/全局进度记录保存修改与状态。简介和目录无需更改；未更新 `plan.md` 或 PDF。完成本条记录后运行 `git diff --check`。
@@ -110,7 +110,7 @@
 
 - 完成第十三章章级扫描和静态精修，保留 13.0—13.15 编号；候选主题均并入现有章，不改变册级边界。审计、篇幅、示例、代码/公式/图表、链接与剩余门禁见[第十三章审计](chapter-13-audit.md)。
 - 复核第四章与第十三章的职责边界：第四章讲资源池、容量和实例调度；第十三章讲请求级路由与缓存复用资格；第二十四册继续主讲 KV/Prefix Cache 运行时机制。章节内已增加可导航链接。
-- 章节来源新增语义缓存错误预算、多租户 KV 缓存侧信道与 vLLM `cache_salt` 边界；事实、日期、配置和未外推范围见[在线推理成本与路由来源记录](../../research/llm-inference-cost-and-routing-2026.md)。`PAPERS.md` 已增加对应入口。
+- 章节来源新增语义缓存错误预算、多租户 KV 缓存侧信道与 vLLM `cache_salt` 边界；事实、日期、配置和未外推范围见[在线推理成本与路由来源记录](../../research/跨册专题/系统与部署/llm-inference-cost-and-routing-2026.md)。`PAPERS.md` 已增加对应入口。
 - 第一至十三章已完成章级静态精修，第十四章待处理；本册最终页面渲染、外链全量巡检和连续复读仍未完成。全套书精修 goal 保持 active，PDF 不更新。
 
 ## 接续状态：2026-11-05（第十一册第十四章完成静态精修）

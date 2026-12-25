@@ -18,7 +18,7 @@
 ## 研究依据
 
 - 本轮复核 NIST/SEMATECH 工程统计手册对统计/实际意义与 bootstrap 边界的说明；Microsoft Research 关于租户级随机化及 CUPED 的工程实践；ICLR 2026 *Noisy but Valid* 会议论文版本；以及 2026 年 LLM benchmark 有限总体主动采样预印本。
-- 新来源、方法要点和外推边界记入 [`research/book07-statistical-inference-practical-evidence-2026-11-30.md`](../../research/book07-statistical-inference-practical-evidence-2026-11-30.md)。主动采样论文报告的查询效率最高约提升 5 倍，绑定论文的 benchmark 与假设，没有放进面向初学者的正文主线。
+- 新来源、方法要点和外推边界记入 [`research/book-07-evaluation-experiments/book07-statistical-inference-practical-evidence-2026-11-30.md`](../../research/book-07-evaluation-experiments/book07-statistical-inference-practical-evidence-2026-11-30.md)。主动采样论文报告的查询效率最高约提升 5 倍，绑定论文的 benchmark 与假设，没有放进面向初学者的正文主线。
 
 ## 静态验收与遗留项
 

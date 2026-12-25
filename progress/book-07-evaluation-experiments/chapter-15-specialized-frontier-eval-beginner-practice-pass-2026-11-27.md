@@ -5,7 +5,7 @@
 - 直接修改 `book-07-evaluation-experiments/chapters/15-specialized-frontier-eval-cluster.md`，保留本章评测簇主题和章节结构。
 - 在报告模板后补入代码 Agent 试点流程：从任务范围和风险切片、可检查成功状态、评测器小试跑、受控比较，到失败归因和灰度回退。示例同时给出面试沟通顺序，帮助读者把术语落到工程动作。
 - 补充 Terminal-Bench 2.0 到 2.1 的修订案例，并把后续版本演进作为“评测器、依赖与资源条件会改变结果”的工程证据。为章节资料区加入官方版本说明及本章本轮研究记录链接。
-- 在 `research/book07-specialized-frontier-eval-evidence-2026-11-26.md` 追加 2026-11-27 版本核对，只记录来源事实和证据边界。
+- 在 `research/book-07-evaluation-experiments/book07-specialized-frontier-eval-evidence-2026-11-26.md` 追加 2026-11-27 版本核对，只记录来源事实和证据边界。
 
 ## 依据与取舍
 

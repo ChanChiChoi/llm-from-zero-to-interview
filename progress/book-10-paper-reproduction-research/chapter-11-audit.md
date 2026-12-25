@@ -14,7 +14,7 @@
 
 定向扫描覆盖视觉语言连接器及 grounding、图像生成质量与控制、扩散/flow 目标和采样、视频时空建模、长时音视频理解、交互式视频世界模型及 Sora 公开信息/产品生命周期。阅读原始论文、固定版本预印本或官方会议摘要/服务页面，并优先在现有 research 记录中复用已核验事实；扫描不是对全部多模态模型和 benchmark 的穷尽检索。
 
-证据边界见 [`flow-matching-and-video-generation-2026.md`](../../research/flow-matching-and-video-generation-2026.md)、[`diffusion-generation-guidance-and-sampling-2026.md`](../../research/diffusion-generation-guidance-and-sampling-2026.md)、[`multimodal-systems-and-evaluation-2026.md`](../../research/multimodal-systems-and-evaluation-2026.md)、[`multimodal-longcontext-evaluation-protocols-2026-11-03.md`](../../research/multimodal-longcontext-evaluation-protocols-2026-11-03.md)、[`video-generation-world-modeling-and-sora-lifecycle-2026.md`](../../research/video-generation-world-modeling-and-sora-lifecycle-2026.md) 和 [`speech-recognition-generation-and-realtime-2026.md`](../../research/speech-recognition-generation-and-realtime-2026.md)。
+证据边界见 [`flow-matching-and-video-generation-2026.md`](../../research/跨册专题/综合研究/flow-matching-and-video-generation-2026.md)、[`diffusion-generation-guidance-and-sampling-2026.md`](../../research/跨册专题/数据与实验/diffusion-generation-guidance-and-sampling-2026.md)、[`multimodal-systems-and-evaluation-2026.md`](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)、[`multimodal-longcontext-evaluation-protocols-2026-11-03.md`](../../research/跨册专题/评测与安全/multimodal-longcontext-evaluation-protocols-2026-11-03.md)、[`video-generation-world-modeling-and-sora-lifecycle-2026.md`](../../research/跨册专题/综合研究/video-generation-world-modeling-and-sora-lifecycle-2026.md) 和 [`speech-recognition-generation-and-realtime-2026.md`](../../research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md)。
 
 | 候选主题 | 证据和适配判断 | 正文去向 |
 | --- | --- | --- |

@@ -15,4 +15,4 @@
 - 与基线相比，全部 35 个章节标题保持一致。
 - Markdown 代码围栏数量平衡，`git diff --check` 通过。
 - Python 示例静态审阅，未运行；未运行测试、构建或 benchmark。
-- 研究来源与边界记录在 `research/book-06-quantization-runtime-paths-2026-12-09.md`。
+- 研究来源与边界记录在 `research/book-06-llm-deployment/book-06-quantization-runtime-paths-2026-12-09.md`。

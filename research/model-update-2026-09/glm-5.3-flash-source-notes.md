@@ -42,7 +42,7 @@
 ### mHC 次序
 
 - [mHC 原论文 arXiv HTML v2](https://arxiv.org/html/2512.24880v2)定义 residual mixing 的非负、行/列和约束。Sinkhorn 从指数化 logits 开始；论文 Eq. 9 写作先列归一化、再行归一化，采用 20 轮作为实验实践值。有限迭代不能称为严格双随机约束。
-- Flash 的配置列 `mhc=true`、`hc_mult=4`、`hc_sinkhorn_iters=20`，但没有因此公开 Flash 对 mHC 的独立 ablation 或因果提升。矩阵级保证、残差项与整层边界详见[第 78 章 mHC 研究记录](mhc-manifold-constrained-hyper-connections-2026-11-25.md)。
+- Flash 的配置列 `mhc=true`、`hc_mult=4`、`hc_sinkhorn_iters=20`，但没有因此公开 Flash 对 mHC 的独立 ablation 或因果提升。矩阵级保证、残差项与整层边界详见[第 78 章 mHC 研究记录](../book-21-transformer-architecture-evolution/mhc-manifold-constrained-hyper-connections-2026-11-25.md)。
 
 ### 多模态与视觉闭环
 

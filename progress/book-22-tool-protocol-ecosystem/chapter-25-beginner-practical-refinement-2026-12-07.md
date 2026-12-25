@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 研究记录：[A2A 协议边界证据](../../research/book22-ch25-a2a-protocol-boundary-evidence-2026-12-07.md)。
+- 研究记录：[A2A 协议边界证据](../../research/book-22-tool-protocol-ecosystem/book22-ch25-a2a-protocol-boundary-evidence-2026-12-07.md)。
 - 核对 A2A v1.0.1 规范、Core Concepts、Life of a Task、Agent Discovery、Enterprise Features 和 A2A/MCP 官方比较材料。
 - 重点核对 `protocolVersion` 示例、标准 bindings、Agent Card 与黑盒视角、Message/Task/Part/Artifact、认证和 Server 授权责任，以及协议状态的语义边界。
 

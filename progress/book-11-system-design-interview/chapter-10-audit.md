@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 如何把评估主张绑定到模型/应用完整目标、固定数据与协议；如何区分 generation、评分和平台故障的分母；如何组合自动/人工 grader、任务环境、统计不确定性与发布门槛；如何把离线评估、安全审计和线上反馈落到可复现的服务与成本预算。
-- **资料范围与日期：** 2026-11-05。核阅 LLM 裁判 rubric 伪线索研究、τ²-Bench 原论文、NIST AI 600-1 及 Inspect AI 官方 Tasks/Scoring 文档；同时复核章节现有 HELM、τ-bench、SWE-bench、NIST AI RMF、SciPy 与 OpenTelemetry 入口。该扫描聚焦评估流程、裁判有效性、Agent 任务状态和风险测量，不是对模型 benchmark 或评估框架的穷尽调查。来源事实与限制见[评估平台与裁判可靠性来源记录](../../research/evaluation-platform-evidence-2026-11-05.md)。
+- **资料范围与日期：** 2026-11-05。核阅 LLM 裁判 rubric 伪线索研究、τ²-Bench 原论文、NIST AI 600-1 及 Inspect AI 官方 Tasks/Scoring 文档；同时复核章节现有 HELM、τ-bench、SWE-bench、NIST AI RMF、SciPy 与 OpenTelemetry 入口。该扫描聚焦评估流程、裁判有效性、Agent 任务状态和风险测量，不是对模型 benchmark 或评估框架的穷尽调查。来源事实与限制见[评估平台与裁判可靠性来源记录](../../research/跨册专题/评测与安全/evaluation-platform-evidence-2026-11-05.md)。
 
 | 候选方向 | 处理位置 | 去向与理由 |
 | --- | --- | --- |

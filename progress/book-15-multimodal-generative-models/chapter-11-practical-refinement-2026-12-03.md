@@ -10,7 +10,7 @@
 
 ## 研究与适用边界
 
-- 本轮核对 VQA 官方评分说明与实现、ChartQA v1、NIST AI 600-1、OWASP GenAI LLM01:2026、C2PA 2.5，以及 MMPIBench、图像提示注入和 AudioHijack 研究。来源、结论范围及数字适用边界见 [`book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md`](../../research/book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md)。
+- 本轮核对 VQA 官方评分说明与实现、ChartQA v1、NIST AI 600-1、OWASP GenAI LLM01:2026、C2PA 2.5，以及 MMPIBench、图像提示注入和 AudioHijack 研究。来源、结论范围及数字适用边界见 [`book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md`](../../research/book-15-multimodal-generative-models/book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md)。
 - 公开 benchmark 和论文攻击结果绑定其模型、数据、载体、工具与协议，未作为任意产品的可靠率或发生率；NIST 是风险治理参考，不认证具体部署；C2PA 验证不判断媒体中的事实是否真实。
 
 ## 写作与静态验收
@@ -20,4 +20,4 @@
 - 将视频生成例子去重；修正练习题的行内公式转义；明确文档定位框采用统一页面坐标系；C2PA 描述改为“关联来源与修改记录”，避免暗示凭证只能嵌入媒体。
 - `git diff --check` 通过；88 项标题行未变；32 个 Markdown 围栏块配对；26 个块公式的括号、左右定界符和环境配对通过；行内美元定界检查通过；43 个相对链接无断链。
 - 唯一 Python 示例与精修前逐字一致，未运行。未构建 PDF，公式的最终渲染效果尚未核验。
-- 研究证据见 [`book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md`](../../research/book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md)。下一步按第十二章现行目录契约继续精修；书系目标继续向第二十四册推进。
+- 研究证据见 [`book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md`](../../research/book-15-multimodal-generative-models/book15-ch11-multimodal-eval-safety-evidence-2026-12-03.md)。下一步按第十二章现行目录契约继续精修；书系目标继续向第二十四册推进。

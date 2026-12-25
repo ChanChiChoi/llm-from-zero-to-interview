@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 端到端延迟分解是否覆盖 Agent 的工具等待和多轮模型调用；TTFT、TPOT、分位数与 SLI/SLO/SLA 是否有清楚定义；现有 Prefill/Decode 调度说明是否涵盖聚合、分离与混合资源布局；短篇 RAG、Agent、评估、安全和路由说明是否清楚标出本章概览边界及完整主讲入口。
-- **资料范围与日期：** 2026-11-04；定向阅读 DistServe v3（2024-06-06）、Mooncake v5（2026-10-08）、TaiChi v1（2025-08-04）原论文的摘要、架构/机制与结果边界；阅读 Google SRE《Service Level Objectives》关于 SLI/SLO/SLA、请求集合与聚合口径的说明。论文版本、来源类型和证据边界记于[系统设计架构证据记录](../../research/llm-system-design-architecture-evidence-2026-11-04.md)。
+- **资料范围与日期：** 2026-11-04；定向阅读 DistServe v3（2024-06-06）、Mooncake v5（2026-10-08）、TaiChi v1（2025-08-04）原论文的摘要、架构/机制与结果边界；阅读 Google SRE《Service Level Objectives》关于 SLI/SLO/SLA、请求集合与聚合口径的说明。论文版本、来源类型和证据边界记于[系统设计架构证据记录](../../research/跨册专题/模型架构/llm-system-design-architecture-evidence-2026-11-04.md)。
 - **候选去向：** 不增章。将 Prefill/Decode 聚合、分离和混合布局比较并入 1.5.4，明确 TTFT/TPOT、KV 交接、网络与调度成本的决策变量；不把任一论文结果写成生产普遍规律。将 SLI/SLO/SLA 和分位数口径并入 1.3。RAG、Agent、评估、安全以及路由/缓存段落保留为统一方法中的设计示例，已分别链接到第五、六、十、十二、十三章的完整主讲入口；推理资源与调度交接到第四章。
 
 ## 主要修订

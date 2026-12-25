@@ -13,7 +13,7 @@
 - 以合同页的区域证据为贯穿线，连接像素预处理、CNN/ViT patch、位置、全局与局部表示、压缩、分辨率和下游评估。
 - 把“全局检索好不等于小字 OCR 或区域定位好”作为贯穿判断，用原图裁剪、位置映射和任务分母解释工程边界。
 - 复杂机制先给图片/patch 过程和可复算尺寸，再给卷积、attention 或位置公式；模型实现与论文结论保持版本边界。
-- 新增证据映射见 [第三章研究记录](../../research/book15-vision-encoder-practical-evidence-2026-12-02.md)。
+- 新增证据映射见 [第三章研究记录](../../research/book-15-multimodal-generative-models/book15-vision-encoder-practical-evidence-2026-12-02.md)。
 
 ## 第四章：VLM 架构
 
@@ -22,7 +22,7 @@
 - 以同一份三页合同问答对照 prefix projector、cross-attention、Q-Former 和 Perceiver resampler，解释信息如何到达语言模型、每条路线保留什么以及哪里可能丢失。
 - 把 shape、query 读取、页面 mask、上下文长度、缓存、label mask、训练阶段和反事实排查接在具体工程动作之后；玩具权重和成本数字明确不是实测。
 - 调整 prefix 因果上下文的公式与说明，写为从位置 1 到位置 t 的上下文，强调可见范围由因果 mask 决定。
-- 新增证据映射见 [第四章研究记录](../../research/book15-vlm-architecture-practical-evidence-2026-12-02.md)。
+- 新增证据映射见 [第四章研究记录](../../research/book-15-multimodal-generative-models/book15-vlm-architecture-practical-evidence-2026-12-02.md)。
 
 ## 验收状态与边界
 

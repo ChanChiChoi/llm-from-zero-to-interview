@@ -8,11 +8,11 @@
 
 ## 研究依据与编辑决定
 
-- [Mistral 7B 原论文](../../research/mistral-mixtral-architecture-evidence-2026-11-24.md)支持 GQA/SWA、Table 1 中的 K/V head/window/context 字段及作者报告的 benchmark 结论。正文不把窗口大小、context 字段、理论传播跨度和任务有效上下文混为一谈。
+- [Mistral 7B 原论文](../../research/book-21-transformer-architecture-evolution/mistral-mixtral-architecture-evidence-2026-11-24.md)支持 GQA/SWA、Table 1 中的 K/V head/window/context 字段及作者报告的 benchmark 结论。正文不把窗口大小、context 字段、理论传播跨度和任务有效上下文混为一谈。
 - Mixtral 论文和 Mistral 官方发布页分别支持每层 8 个 FFN experts、每 token top-2、$32\mathrm{k}$ 训练上下文，以及约 $47\mathrm{B}/13\mathrm{B}$ 和更精确的 $46.7\mathrm{B}/12.9\mathrm{B}$ 参数口径。正文明确总权重和激活计算的区别，并保留路由、通信、设备负载成本。
 - 修正 Mixtral 结果表述：摘要为总体概括，正文逐项表格存在差异；不写成每个指标、每个比较对象都胜出。比较与单模块因果归因分开。
 - Mixtral 权重发布于 2023-12-11，论文发表于 2024-01；时间线统一反映这两个日期。模型使用 Apache 2.0 权重许可，不等同于训练语料和 recipe 全部公开。
-- 研究问题、检索词、来源阅读位置与支持边界见[研究记录](../../research/mistral-mixtral-architecture-evidence-2026-11-24.md)。
+- 研究问题、检索词、来源阅读位置与支持边界见[研究记录](../../research/book-21-transformer-architecture-evolution/mistral-mixtral-architecture-evidence-2026-11-24.md)。
 
 ## 正文和同步
 

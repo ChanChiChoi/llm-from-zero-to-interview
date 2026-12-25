@@ -24,7 +24,7 @@
 
 ## 研究证据
 
-外部事实、研究结果和教学合成数据边界见[本章研究证据](../../research/book17-ch10-agent-evaluation-evidence-2026-12-04.md)。
+外部事实、研究结果和教学合成数据边界见[本章研究证据](../../research/book-17-agent-tool-use/book17-ch10-agent-evaluation-evidence-2026-12-04.md)。
 
 ## 静态验收与边界
 

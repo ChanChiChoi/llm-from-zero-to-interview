@@ -51,7 +51,7 @@
 - **问题：** 近期评估研究是否出现现有骨架没有承接的重要问题链？模型评估是否仍以静态单一分数为中心？Agent/harness、长上下文、judge 偏差和动态评测是否需要独立主章？新平台生命周期会否改变方法教学的稳定性？
 - **范围与资料：** 2025—2026 的同行评审论文、arXiv 预印本、官方开发者文档和研究机构页面；核对 benchmark 饱和、LLM judge、污染和长上下文、Agent/harness 组合、轨迹归因、动态多智能体任务。只用简介、目录、章名和专题章节标题判断覆盖，不通读章节正文。
 - **时效性复核：** 2026-11-03 再读 OpenAI 官方 Evals 指南和弃用页，文档仍列出 2026-10-31 转只读、2026-11-30 计划关闭及新建评测考虑 Datasets 的时间表；本次没有登录账户验证项目状态。
-- **来源记录：** 新来源的版本、实际阅读范围、支持事实和局限见 `research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`；托管 Evals 生命周期复核见 `research/evaluation-design-uncertainty-and-contamination-2026.md`。
+- **来源记录：** 新来源的版本、实际阅读范围、支持事实和局限见 `research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`；托管 Evals 生命周期复核见 `research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md`。
 
 ### 候选主题与去向
 

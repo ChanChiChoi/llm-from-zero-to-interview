@@ -12,7 +12,7 @@
 
 ## 章级外部扫描与候选去向
 
-检索与阅读日期：2026-11-18。范围限定为 Agent/harness 评估、模型与 harness 的统计交互、运行可靠性、trace 归因、成本/多 Agent 预算、harness 演化过拟合和相关课程组织。通过 web search 搜索论文题名与交叉设计关键词，并直接阅读固定版本论文、课程原始页面及 OpenAI 官方文档；未以既有 41 个小节作为检索清单。实际检索和来源证据保存在[Model–Harness 交互与归因研究记录](../../research/model-harness-interaction-attribution-2026-11-18.md)。
+检索与阅读日期：2026-11-18。范围限定为 Agent/harness 评估、模型与 harness 的统计交互、运行可靠性、trace 归因、成本/多 Agent 预算、harness 演化过拟合和相关课程组织。通过 web search 搜索论文题名与交叉设计关键词，并直接阅读固定版本论文、课程原始页面及 OpenAI 官方文档；未以既有 41 个小节作为检索清单。实际检索和来源证据保存在[Model–Harness 交互与归因研究记录](../../research/book-20-agent-harness-runtime/model-harness-interaction-attribution-2026-11-18.md)。
 
 | 外部主题 | 直接证据与边界 | 本章安排 |
 |---|---|---|
@@ -38,7 +38,7 @@
 | 19.7、19.14、19.18、19.23、19.25：Trace、回放和失败分析 | 原则合并到 19.6；Trace/Artifact schema 和回放系统回链第九、十章。 |
 | 19.8、19.24：代码 Agent 评测表与 artifact 验收 | verifier 与 artifact 归第十章；保留本章的层次区分与版本绑定。 |
 | 19.9—19.10：失败归因和常见误区 | 重组进 19.2—19.6，删除泛化清单式重复。 |
-| 19.11：面试回答与练习 | 更新为[练习 35EN](../../EXERCISES.md)和[面试题 40AC](../../INTERVIEW_BANK.md)。 |
+| 19.11：面试回答与练习 | 更新为[练习 35EN](../../配套资料/EXERCISES.md)和[面试题 40AC](../../配套资料/INTERVIEW_BANK.md)。 |
 | 19.12—19.13、19.16—19.18、19.21：配置版本、Model×Harness×Environment、指标/矩阵和失败数据 | 按 reader question 重组至 19.1—19.6；删去不能定义分母或误作独立变量的自拟聚合指标。 |
 | 19.19、19.22：retry worked example 与重试成本 | 收束为 19.7 的预算原则；不沿用缺乏配置和统计条件的“单位价值”总指标。 |
 | 19.20、19.26、19.28—19.29：发布条件、反事实、回归包和阶段判断 | 报告所需材料写入 19.10；第十章继续主讲回归夹具。本章不保留固定发布 gate。 |
@@ -49,7 +49,7 @@
 
 | 原小节 | 去向与决定 |
 |---|---|
-| 19.30 Grok 4.20 multi-agent | 一般性全系统成本比较改由 19.7 和 Do More Agents 研究例说明；xAI 当前 API/runtime 事实回到[Agent swarm runtime 来源记录](../../research/agent-swarm-runtime-evidence-2026-11.md)，不在通用评估章节重复 beta/Responses API 合同。 |
+| 19.30 Grok 4.20 multi-agent | 一般性全系统成本比较改由 19.7 和 Do More Agents 研究例说明；xAI 当前 API/runtime 事实回到[Agent swarm runtime 来源记录](../../research/跨册专题/智能体与工具/agent-swarm-runtime-evidence-2026-11.md)，不在通用评估章节重复 beta/Responses API 合同。 |
 | 19.31 Gemini 3.8 Flash / Interactions | provider state 合同交本册第 23 章；上下文折叠交第 18 章。删除以 Gemini 发布参数组成的长 manifest 案例。 |
 | 19.32 GLM-5.1 长周期任务 | 反馈与独立验收的一般原则归入 19.5—19.6；仓库无该小节所引的 GLM-5.1 source note，发布数字和机制主张未在本章保留。 |
 | 19.33 Claude Sonnet 5 System Card | System Card 的发布方评测放入本册第 24 章相关 provider 合同，并与已存在的 [Claude Sonnet 5.5 来源记录](../../research/model-update-2026-09/claude-sonnet-5.5-source-notes.md)保持准确版本，不把 Sonnet 5 和 5.5 混称。 |

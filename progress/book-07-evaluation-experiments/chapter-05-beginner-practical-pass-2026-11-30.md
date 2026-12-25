@@ -20,7 +20,7 @@
 
 ## 静态检查
 
-- git diff --check -- book-07-evaluation-experiments/chapters/05-污染检测与可信评估.md research/book07-contamination-trust-evidence-2026-11-26.md：通过。
+- git diff --check -- book-07-evaluation-experiments/chapters/05-污染检测与可信评估.md research/book-07-evaluation-experiments/book07-contamination-trust-evidence-2026-11-26.md：通过。
 - Markdown 围栏：32 个标记，成对闭合；标题层级保留 14 个 H2 和 51 个 H3。
 - 围栏外行内数学的美元分隔符为 70 个，成对；圆括号式 MathJax 分隔符各 11 个，成对。
 - 本地 Markdown 链接 30 个，缺失 0 个；未发现双反斜杠或 \operatorname。

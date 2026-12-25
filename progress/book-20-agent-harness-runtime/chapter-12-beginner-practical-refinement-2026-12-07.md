@@ -13,7 +13,7 @@
 - 将版本固定到检索时最新正式发布 v2.4.5（release commit 891bb1b），并按当前官方文档重核配置、权限、policy、工具、Agents、MCP、Web/SDK/API、Snapshot 和 Compaction 合同。
 - 按官方当前文档校正工具策略判断顺序：Agent 权限与已保存批准之后仍可能被组织 tool policy 硬拒绝。
 - 补充 Cloudflare 公开的 CI 代码审查工程案例，明确其为特定系统和一个月自报数据，且案例早于 OpenCode V2，不作为 V2.4.5 API 合同或普遍效果。
-- 本轮产品事实和工程案例来源记录在 [OpenCode v2.4.5 研究记录](../../research/opencode-v2.4.5-runtime-public-contracts-2026-12-07.md)。
+- 本轮产品事实和工程案例来源记录在 [OpenCode v2.4.5 研究记录](../../research/book-20-agent-harness-runtime/opencode-v2.4.5-runtime-public-contracts-2026-12-07.md)。
 
 ## 未覆盖范围与下一步
 

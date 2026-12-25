@@ -16,7 +16,7 @@
 
 ## 研究核验与正文决定
 
-来源版本、实际阅读范围和证据边界见[Attention kernel 与分页 KV 研究记录](../../research/attention-kernel-and-paged-kv-evidence-2026-11-20.md)。正文采用的主要判断：
+来源版本、实际阅读范围和证据边界见[Attention kernel 与分页 KV 研究记录](../../research/book-21-transformer-architecture-evolution/attention-kernel-and-paged-kv-evidence-2026-11-20.md)。正文采用的主要判断：
 
 - FlashAttention 的 dense exact 路径改变 tile 计算与 HBM/片上存储之间的数据移动，不删除允许的 query-key pairs；浮点次序变化不承诺逐位一致。详细 online softmax 推导回链第十章。
 - FA2 的 work partition、FA3 的 Hopper 异步数据/计算流水与低精度路径、FA4 的 Blackwell 特定流水分别按论文设备、shape、dtype 与 baseline 限定。FA4 的 cuDNN 对照版本变化也写明，未外推为当前通用排名。

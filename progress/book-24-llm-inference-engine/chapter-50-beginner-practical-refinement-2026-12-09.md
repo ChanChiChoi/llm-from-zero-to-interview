@@ -18,7 +18,7 @@
 
 ## 研究与证据
 
-- 本轮联网资料、来源版本、支持范围和未验证边界：[研究记录](../../research/book24-prefix-cache-evidence-2026-12-09.md)。
+- 本轮联网资料、来源版本、支持范围和未验证边界：[研究记录](../../research/book-24-llm-inference-engine/book24-prefix-cache-evidence-2026-12-09.md)。
 - 参考本轮有效的 vLLM stable 设计/使用文档、vLLM v0.34.0 KV cache manager、vLLM 工程团队系统讲解、SGLang RadixAttention 论文、公开课程 notes、OpenAI prompt caching 文档和 Redis semantic cache 文档。
 - 研究记录区分框架事实、产品行为、教学来源与论文时点；未把搜索到的系统性能数字写成通用效果承诺。
 
@@ -32,4 +32,3 @@
 ## 后续
 
 下一章按顺序进入第五十一章，继续沿用初学者优先、状态可追踪、面试可讨论的精修目标。此记录只描述第五十章，不代表第二十四册或后续书册已完成。
-

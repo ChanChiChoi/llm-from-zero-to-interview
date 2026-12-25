@@ -14,7 +14,7 @@
 - 以岚桥发票字段提取、研发截图与发布说明联合问答为贯穿案例，解释原始文件、派生产物、位置引用、校验和人工复核的关系。
 - 将公式与模型论文先行的讲法改为路由表、字段核验、状态机、简明容量/成本算例和故障复盘；本章未保留数学公式块。
 - 补充请求流图和处理状态机，落实目录的“模态路由、预处理和输出流程”交付物。
-- 当日核对 Microsoft 多模态搜索文档、OWASP 上传指南、OWASP LLM01:2026 和 UniDoc-Bench；来源和适用限制记在 research/book11-chapter07-multimodal-assistant-system-structure-evidence-2026-12-01.md。
+- 当日核对 Microsoft 多模态搜索文档、OWASP 上传指南、OWASP LLM01:2026 和 UniDoc-Bench；来源和适用限制记在 research/book-11-system-design-interview/book11-chapter07-multimodal-assistant-system-structure-evidence-2026-12-01.md。
 
 ## 静态检查
 

@@ -16,7 +16,7 @@
 - 在 §16 的 IT 助手合成 demo 中增加一条跨租户间接注入失败走查：按顺序追踪用户请求、工单正文、工具参数、授权判定、返回记录和最终回答；区分注入成功、隐私暴露与越权工具动作各自的指标分母；将工具端逐次授权和独立变体回归作为工程修复检查。
 - 将残留的 `\(...\)` 行内公式统一改为 `$...$`，未改变公式语义；未把本章公式渲染标记为已验收。
 - 校正 NIST 状态描述为：AI RMF 1.0 是持续维护框架，2025 年《AI 行动计划》要求 NIST 修订；不暗示新版已发布。更新 OWASP 2026 官方入口，并补充 LLM03:2026 对用户授权范围和下游逐次权限校验的控制建议。
-- 研究来源与证据边界补入[安全与鲁棒性评估研究记录](../../research/book07-safety-robustness-evaluation-evidence-2026-11-26.md)：复核 OWASP LLM01/LLM03 2026、NIST FAQ 和 Inspect Evals 当前 StrongREJECT 文档。新加的 IT 工单 trace 是明确的合成教学案例，不是生产事故报告。
+- 研究来源与证据边界补入[安全与鲁棒性评估研究记录](../../research/book-07-evaluation-experiments/book07-safety-robustness-evaluation-evidence-2026-11-26.md)：复核 OWASP LLM01/LLM03 2026、NIST FAQ 和 Inspect Evals 当前 StrongREJECT 文档。新加的 IT 工单 trace 是明确的合成教学案例，不是生产事故报告。
 
 ## 静态检查与边界
 

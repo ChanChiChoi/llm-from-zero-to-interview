@@ -18,7 +18,7 @@
 
 ## 研究证据
 
-- 新增：research/dataset-versioning-governance-operational-evidence-2026-12-01.md
+- 新增：research/book-09-data-engineering/dataset-versioning-governance-operational-evidence-2026-12-01.md
 - 本轮核对 MLCommons Croissant 1.1、W3C PROV、OpenLineage、NIST 和 EUR-Lex 官方页，以及 Datasheets for Datasets、Model Cards 正式论文页面。
 
 ## 静态验收

@@ -10,7 +10,7 @@
 - 将原稿中分散的指标清单、固定阈值、虚构审计门和大型 Python demo 改为围绕工作负载画像、SLO 容量、控制器、启动时延、供给、缩容和多租户协作的完整讲解。
 - 增加明确标注为教学设定的容量演算；解释 QPS、token 负载、TTFT/TPOT/ITL、队列、GPU/KV 与 ready-to-route 容量的关系。
 - 纳入 Kubernetes HPA、KEDA、Knative、vLLM、Triton、SRE、Kubernetes 1.37 scale-to-zero、Pod draining 的版本和证据边界。
-- 新研究证据见 research/book23-inference-autoscaling-2026-12-02.md。
+- 新研究证据见 research/book-23-ai-infra/book23-inference-autoscaling-2026-12-02.md。
 
 ## 校验与遗留项
 

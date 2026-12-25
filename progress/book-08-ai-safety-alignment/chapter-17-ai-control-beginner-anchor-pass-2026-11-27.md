@@ -18,7 +18,7 @@
 
 ## 研究证据
 
-- 新增来源记录：[AI Control 与监控性：来源证据](../../research/ai-control-monitorability-evidence-2026-11-27.md)。复核 ICML 2026《Monitoring Monitorability》、OpenAI 2026-10-20 补充指标说明、ICML 2024 AI Control 论文及 SHADE-Arena 控制协议论文正文。
+- 新增来源记录：[AI Control 与监控性：来源证据](../../research/book-08-ai-safety-alignment/ai-control-monitorability-evidence-2026-11-27.md)。复核 ICML 2026《Monitoring Monitorability》、OpenAI 2026-10-20 补充指标说明、ICML 2024 AI Control 论文及 SHADE-Arena 控制协议论文正文。
 - 研究边界：指标仅适用于其评测标签、数据、任务配对、协议和重试假设；合成数字只是解释分母的手算样例；不能推出线上事故概率或实际副作用已被拦截。
 
 ## 验收

@@ -14,7 +14,7 @@
 - **Blackwell 等，*Towards Reproducible LLM Evaluation*，arXiv:2410.03492v2：** 阅读摘要、实验与限制。两个方位推理 benchmark 分别含 100、5,760 个问题；研究比较六组当时的模型/API 设置，重复运行最多 30 次。temperature=0 与固定 seed 在多数但非全部被测设置中减少了波动。正文将其作为特定配置下的解码随机性证据，不外推当前模型方差或目标用户总体分数。
 - **PyTorch 2.15 Reproducibility 官方文档：** 核对相同 seed 无法保证跨 release、commit、平台及 CPU/GPU 完全可复现；正文用它支撑“训练运行与环境复现应独立记录”，不把种子视作消除随机性的保证。
 - **Chen 等，*Noisy but Valid*，arXiv:2601.20913v1 / ICLR 2026：** 阅读认证定义、judge 建模、算法、Type-I error theorem、实验和限制。正文纳入 TPR/FPR 校准与方差修正阈值的简化二元失败率示例，并按 Theorem 5.1 保留 $\zeta+O(n_J^{-1/2}+n_{M_1}^{-1/2}+n_{M_0}^{-1/2})$ 近似余项；没有把论文结论压成严格、普适的 $\leq\zeta$ 精确有限样本保证。论文的 i.i.d. 抽样、judge 误差模型、主观 ground truth、极小校准集、稀有失败和 calibration peeking 限制均写入正文边界。
-- **其他候选：** SciPy 1.18 bootstrap 文档核对 percentile/basic/BCa、配对抽样语义；statsmodels 0.15 McNemar 文档核对 exact 二项与大样本卡方分支。CUPED 与 always-valid inference 作为方差降低和连续查看的延伸入口，不把其特定平台结果当作通用预期。对应研究事实和限制已在现有 `research/online-experimentation-evidence-2026-11-03.md` 记录。
+- **其他候选：** SciPy 1.18 bootstrap 文档核对 percentile/basic/BCa、配对抽样语义；statsmodels 0.15 McNemar 文档核对 exact 二项与大样本卡方分支。CUPED 与 always-valid inference 作为方差降低和连续查看的延伸入口，不把其特定平台结果当作通用预期。对应研究事实和限制已在现有 `research/跨册专题/数据与实验/online-experimentation-evidence-2026-11-03.md` 记录。
 - **纳入/不纳入：** 纳入方差层次、同题多次生成的层级单位、judge 校准例子和有限样本余项；没有展开 PPI、序贯检验算法或生产 A/B 平台实现，因为本章目标是建立推断接口，第七册已有实验设计主讲，深入方法超出本章数学桥接需要。完整定位和修改去向记于本审计，不写入 `research/`。
 
 ## length_status
@@ -65,7 +65,7 @@
 ## sync_status
 
 - 第十三册简介第九章摘要和目录地图已同步方差来源、judge 校准与发布判断。
-- `PAPERS.md` 的 Noisy but Valid 条目补入实际 Type-I error 余项，避免将正态近似结果写成精确的 $\zeta$ 控制；`research/statistical-inference-llm-evaluation-2026-11-03.md` 同步记录 Theorem 5.1 的精确边界。在线实验延伸来源已存在于 `research/online-experimentation-evidence-2026-11-03.md`。
+- `PAPERS.md` 的 Noisy but Valid 条目补入实际 Type-I error 余项，避免将正态近似结果写成精确的 $\zeta$ 控制；`research/跨册专题/评测与安全/statistical-inference-llm-evaluation-2026-11-03.md` 同步记录 Theorem 5.1 的精确边界。在线实验延伸来源已存在于 `research/跨册专题/数据与实验/online-experimentation-evidence-2026-11-03.md`。
 - 新增第七册第十章跨册链接。没有添加 glossary 条目：TPR/FPR、bootstrap、McNemar、FWER/FDR 等已有入口或在正文首次解释已足够；练习、PDF 均未作其他同步。
 
 ## open_risks

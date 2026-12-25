@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第九册《大模型数据工程与数据智能》：先联网，复核总纲/目录与章节小节设计，再检查各章中心思想与正文，最后补面试题。此前 2026-11-27 至 12-01 的逐章审计、beginner-practical 和 refinement 记录保留在 progress/book-09-data-engineering/；本轮在此基础上做全册结构统一、正文薄节扩写、2026 资料汇总和面试题补齐。
 
-1. **联网核查**：2026-12-24 尝试检索最新数据工程研究，WebSearch 接口返回 503；本轮未引入未经核对的新数字。正文中已在前序章节精修引用的 2026 年资料（Data Mixing Laws/Demystifying Data Organization、ICML 2026 provenance/identification、CQF 与跨语言质量分类器预印本、子文段去重、ICLR 2026 Self-Critique/污染检测脆弱性、LaRA、MathDebugger、医学记忆研究、AutoSynthData、HAVEN、Kairos、DebugLM 等）在 research/book-09-data-engineering-2026-12-24.md 统一列出出处、日期和适用边界。
+1. **联网核查**：2026-12-24 尝试检索最新数据工程研究，WebSearch 接口返回 503；本轮未引入未经核对的新数字。正文中已在前序章节精修引用的 2026 年资料（Data Mixing Laws/Demystifying Data Organization、ICML 2026 provenance/identification、CQF 与跨语言质量分类器预印本、子文段去重、ICLR 2026 Self-Critique/污染检测脆弱性、LaRA、MathDebugger、医学记忆研究、AutoSynthData、HAVEN、Kairos、DebugLM 等）在 research/book-09-data-engineering/book-09-data-engineering-2026-12-24.md 统一列出出处、日期和适用边界。
 2. **总纲与目录**：原设计目录缺少第九册总纲与章节大纲；新建 写作规范/全套书不同册的章节大纲结构/book-09-data-engineering/：总纲.md、目录.md 和 12 份章节大纲。简介.md 与 目录.md 补“每章末附 8 道面试题（共 96 题）”。
 3. **章节中心思想与小节拆分**：
    - 保留 12 章主题与“总览—采集—清洗—去重污染—配比—专项数据（代码/数学/领域、合成/蒸馏、偏好/安全、多模态）—归因估值—版本治理—综合诊断”的主线，未发现需要新增、拆并或改序的章节。

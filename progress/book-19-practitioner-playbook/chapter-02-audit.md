@@ -12,7 +12,7 @@
 
 ## 逐章扫描与来源
 
-- **扫描日期和范围**：2026-11-16—17。定向核对 GPT-3 数据重叠分析、去重研究、C4 过滤影响、The Pile/FineWeb/DataComp-LM 数据构造与评估、ICLR 2026 推理模型污染检测、合成数据递归替代与累积混合、Datasheets、GitHub Secret Scanning 当前文档及 DebugLM 正式论文。来源事实与版本记在[数据工程与来源追踪证据](../../research/data-engineering-regression-and-provenance-2026-11-03.md)和[代码、数学与领域数据来源证据](../../research/specialized-code-math-domain-data-2026.md)。
+- **扫描日期和范围**：2026-11-16—17。定向核对 GPT-3 数据重叠分析、去重研究、C4 过滤影响、The Pile/FineWeb/DataComp-LM 数据构造与评估、ICLR 2026 推理模型污染检测、合成数据递归替代与累积混合、Datasheets、GitHub Secret Scanning 当前文档及 DebugLM 正式论文。来源事实与版本记在[数据工程与来源追踪证据](../../research/跨册专题/数据与实验/data-engineering-regression-and-provenance-2026-11-03.md)和[代码、数学与领域数据来源证据](../../research/跨册专题/数据与实验/specialized-code-math-domain-data-2026.md)。
 - **候选主题及去向**：重复与近重复保留为训练权重/信息量问题，并加入 Jaccard 手算；基准污染保留证据分层，补充重叠误报及 GRPO 后检测信号可隐藏的特定研究；C4 过滤偏差作为单一语料案例纳入网页过滤；多语言宏/微平均给出算例；GitHub 扫描边界纳入代码风险；合成数据递归替代与累积混合分开表述；DebugLM 的模型行为来源标签明确区别于记录级工程 lineage；Datasheets 说明为文档框架，不作使用权证明。
 - **不纳入/不扩章理由**：新证据细化的是本章既有的数据/评估事故路径，没有显示需要增加独立知识领域。许可判定仍依组织与适用法规处理；不在本章把未知许可自动改成违法或许可通过。研究数字受其模型、语料、训练流程和评估协议限制。
 - **来源范围限制**：C4 的群体过滤影响不能推广到所有网页过滤器；DataComp-LM 的配比和筛选结果不构成通用最优规则；ICLR 2026 发现针对论文中的污染构造、模型和检测器；递归合成研究与累积混合预印本有不同流程；GitHub Secret Scanning 的支持模式和配置不是派生训练对象的完整审计；DebugLM 的输出标签不证明实际工程暴露或因果贡献。

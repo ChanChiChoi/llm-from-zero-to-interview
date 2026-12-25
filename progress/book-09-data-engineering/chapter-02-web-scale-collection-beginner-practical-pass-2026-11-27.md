@@ -19,7 +19,7 @@
 
 ## 研究证据
 
-- 新增来源记录：[Web-scale 采集快照与归档格式证据](../../research/web-scale-collection-snapshot-and-format-evidence-2026-11-27.md)。核对了 Common Crawl 官方快照目录、格式介绍及 IETF RFC 9309。
+- 新增来源记录：[Web-scale 采集快照与归档格式证据](../../research/book-09-data-engineering/web-scale-collection-snapshot-and-format-evidence-2026-11-27.md)。核对了 Common Crawl 官方快照目录、格式介绍及 IETF RFC 9309。
 - 本次新增的动态事实仅是目录首项与其 crawl 时间窗口；格式事实来自 Common Crawl 官方文档；robots 边界由 IETF 标准支持。
 - 证据不覆盖数据集训练许可、具体法域法律结论、页面质量或实际语料完整性；章节仍要求单独进行来源、用途和隐私审查。
 

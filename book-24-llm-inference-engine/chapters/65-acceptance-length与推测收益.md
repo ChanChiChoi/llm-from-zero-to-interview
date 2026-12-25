@@ -4,7 +4,7 @@
 
 线上看板上写着“acceptance rate 提高了”，这是不是说明服务一定变快？还不能下结论。先问清它统计的是 draft 提议里的多少 token 被接受、每轮平均推进多少 token，还是实际提交给用户多少 token。三个指标名字很像，分子和分母可能不同。
 
-本章先从一轮候选的数字例子入手，再把接受统计和延迟、吞吐、显存及请求分布连起来。vLLM 文档是一个具体实现样例，不是跨 runtime 的统一定义；详细来源与版本边界见[研究记录](../../research/book24-acceptance-length-metrics-evidence-2026-12-09.md)。
+本章先从一轮候选的数字例子入手，再把接受统计和延迟、吞吐、显存及请求分布连起来。vLLM 文档是一个具体实现样例，不是跨 runtime 的统一定义；详细来源与版本边界见[研究记录](../../research/book-24-llm-inference-engine/book24-acceptance-length-metrics-evidence-2026-12-09.md)。
 
 ## 65.1 先定义候选与接受长度
 

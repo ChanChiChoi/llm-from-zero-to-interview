@@ -8,7 +8,7 @@
 
 - 完整阅读本章，保留 18 个连续一级主题。章级问题是：Scaling 论文中的参数、数据、计算、训练阶段和系统结果分别估计什么；预算与指标如何定义；拟合是否经过 held-out 验证；损失、下游能力和系统吞吐是否被混为同一结果；论文结论能外推到哪些模型、数据、硬件和部署目标。
 - 本轮定向扫描 2024—2026 年推理需求对训练规模选择、数据配比/质量、合成改写成本、test-time compute、迟发 loss spike 和万卡训练扩展。核阅相关原始论文、正式会议论文或固定版本预印本的实验设置、结果及限制段落；范围并非对所有 scaling 研究的穷尽检索。
-- 新研究事实和证据边界分别保存在 [`scaling-laws-data-mixtures-2026.md`](../../research/scaling-laws-data-mixtures-2026.md)、[`training-cost-and-resource-planning-2026.md`](../../research/training-cost-and-resource-planning-2026.md)、[`training-stability-and-debug-2026.md`](../../research/training-stability-and-debug-2026.md) 和 [`test-time-compute-and-evaluation-2026.md`](../../research/test-time-compute-and-evaluation-2026.md)。本章修改理由、候选去向和验收状态仅记于本 `progress/` 目录。
+- 新研究事实和证据边界分别保存在 [`scaling-laws-data-mixtures-2026.md`](../../research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md)、[`training-cost-and-resource-planning-2026.md`](../../research/跨册专题/训练与优化/training-cost-and-resource-planning-2026.md)、[`training-stability-and-debug-2026.md`](../../research/跨册专题/训练与优化/training-stability-and-debug-2026.md) 和 [`test-time-compute-and-evaluation-2026.md`](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)。本章修改理由、候选去向和验收状态仅记于本 `progress/` 目录。
 
 ## 候选主题与处置
 

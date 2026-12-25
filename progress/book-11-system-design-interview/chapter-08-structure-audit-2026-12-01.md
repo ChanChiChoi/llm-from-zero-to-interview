@@ -8,7 +8,7 @@
 
 - 按上下文恢复要求，已从头到尾重读《写作规范/总纲.md》，并完整加载 00、01、02a、03、05 和《联网数据来源》。按 02a 修正模式完整阅读《设计实时语音助手》正文 954 行，并复读 2026-11-05 历史章节审计；旧正文精修结果仅作为现状，不视为有效 02a 大纲。
 - 第十一册当前 01 总纲及全册架构审计已复读。第十一册尚无有效 `目录.md` 与分章大纲文件；本轮不把正文的 8.0—8.21 章节安排升级为设计结论。
-- 本轮结构研究与外部证据见 [`research/book11-chapter08-realtime-voice-system-structure-evidence-2026-12-01.md`](../../research/book11-chapter08-realtime-voice-system-structure-evidence-2026-12-01.md)。本轮核对了 OpenAI 与 Google Cloud 当前官方 API 文档、OpenAI 低延迟语音工程文章、三份 2026 年实时语音/流式 ASR 预印本，以及 Stanford CS224G 2026 工作坊讲义。API、论文 benchmark 和课程组织材料各自只支持记录中注明的范围。
+- 本轮结构研究与外部证据见 [`research/book-11-system-design-interview/book11-chapter08-realtime-voice-system-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter08-realtime-voice-system-structure-evidence-2026-12-01.md)。本轮核对了 OpenAI 与 Google Cloud 当前官方 API 文档、OpenAI 低延迟语音工程文章、三份 2026 年实时语音/流式 ASR 预印本，以及 Stanford CS224G 2026 工作坊讲义。API、论文 benchmark 和课程组织材料各自只支持记录中注明的范围。
 
 ## 现稿覆盖与结构观察
 

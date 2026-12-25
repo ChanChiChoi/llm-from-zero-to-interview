@@ -19,7 +19,7 @@
 
 ## 研究依据
 
-- 研究证据：[能力包来源、依赖与分发研究](../../research/book22-ch38-capability-package-source-dependency-distribution-evidence-2026-12-08.md)。
+- 研究证据：[能力包来源、依赖与分发研究](../../research/book-22-tool-protocol-ecosystem/book22-ch38-capability-package-source-dependency-distribution-evidence-2026-12-08.md)。
 - 核验 Agent Skills、Claude Code Plugin、OpenAI Plugin 和 Microsoft 365 Plugin 的清单、依赖、市场来源、版本、验证及更新文档。
 - 厂商行为均标注为具体产品示例，不归纳成跨平台标准。
 

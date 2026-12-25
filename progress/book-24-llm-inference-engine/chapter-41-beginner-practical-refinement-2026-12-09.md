@@ -14,6 +14,6 @@
 
 ## 研究与验证
 
-- 新建研究记录：research/book24-cross-node-serving-network-evidence-2026-12-09.md。
+- 新建研究记录：research/book-24-llm-inference-engine/book24-cross-node-serving-network-evidence-2026-12-09.md。
 - 参考 vLLM parallelism/DP/metrics 文档、NCCL 2.32.3 文档、DistServe OSDI 2024、Mooncake 与 SGLang PD 文档；版本、证据边界和未验证项见研究记录。
 - 仅进行静态 Markdown 检查：锚点、代码围栏、链接与 diff 格式。未运行 NCCL/RDMA/GPU 测试或 benchmark。

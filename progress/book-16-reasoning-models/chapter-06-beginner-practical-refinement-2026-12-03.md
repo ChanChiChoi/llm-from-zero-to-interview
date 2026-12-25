@@ -16,7 +16,7 @@
 - 补充 ToT、LATS、UCT、MCTS 教学讲义和公开实现证据，限定论文结果及实现配置的外推范围。
 - Python demo 代码未改动；正文继续明确它仅演示预置候选上的选择分数，不是完整 MCTS，也未在本轮执行。
 
-研究证据见[本章研究记录](../../research/book16-ch06-search-tree-evidence-2026-12-03.md)。
+研究证据见[本章研究记录](../../research/book-16-reasoning-models/book16-ch06-search-tree-evidence-2026-12-03.md)。
 
 ## 静态验收与限制
 

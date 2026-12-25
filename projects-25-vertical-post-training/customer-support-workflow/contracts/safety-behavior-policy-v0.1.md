@@ -23,4 +23,4 @@
 
 提示词只能表达行为目标，不能单独构成数据权限、动作权限或输出验证边界。项目现新增 [`advisor_policy_layer.py`](../scripts/advisor_policy_layer.py) 作为本地规则式输入/输出分流草案：只检查少数明确词面模式，命中时转人工或抑制草稿；它不是模型分类器，也不能替代服务端 schema、授权菜单、业务状态核验、人工确认和失败回退。规则与挑战样本尚待审核，服务尚未启动或评估，当前没有误拦截、漏拦截或绕过数据。
 
-OWASP 的 2026 LLM Top 10 将 prompt injection、敏感信息披露、过度代理权限和不安全输出处理等分别列为应用风险；其 prompt-injection 说明覆盖直接输入、检索内容、工具输出和持久记忆等入口。NIST AI RMF GenAI Profile 是跨行业、自愿使用的风险管理参考。两者支持建立风险分类与人机监督，但都没有替本项目规定零售政策、验收阈值或认证结论。见[研究记录](../../../research/book25-ch03-task-behavior-contract-evidence-2026-12-08.md)。
+OWASP 的 2026 LLM Top 10 将 prompt injection、敏感信息披露、过度代理权限和不安全输出处理等分别列为应用风险；其 prompt-injection 说明覆盖直接输入、检索内容、工具输出和持久记忆等入口。NIST AI RMF GenAI Profile 是跨行业、自愿使用的风险管理参考。两者支持建立风险分类与人机监督，但都没有替本项目规定零售政策、验收阈值或认证结论。见[研究记录](../../../research/book-25-vertical-post-training/book25-ch03-task-behavior-contract-evidence-2026-12-08.md)。

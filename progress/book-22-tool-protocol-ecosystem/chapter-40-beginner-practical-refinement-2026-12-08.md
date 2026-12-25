@@ -19,7 +19,7 @@
 
 ## 研究依据
 
-- 研究证据：[Skill 工作流与质量评估](../../research/book22-ch40-skill-workflow-quality-evaluation-evidence-2026-12-08.md)。
+- 研究证据：[Skill 工作流与质量评估](../../research/book-22-tool-protocol-ecosystem/book22-ch40-skill-workflow-quality-evaluation-evidence-2026-12-08.md)。
 - 核验 Agent Skills 的规范、最佳实践、描述优化和评估闭环；Anthropic agent eval 方法；SkillsBench v4、SkillJuror 与 NVIDIA SkillEvaluator 当前状态。
 - 研究结果按具体任务集和配置限定，没有将论文总体增益写成团队项目的预期。
 

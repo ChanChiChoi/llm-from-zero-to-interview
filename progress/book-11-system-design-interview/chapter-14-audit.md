@@ -50,7 +50,7 @@
 
 ## 证据、公式、图表与代码
 
-- 章级核验围绕现有案例主题，补足请求/成功任务分母、容量预算和缓存安全边界；OWASP GenAI LLM Top 10 2026 与 Agentic Applications 2026 只作为风险分类入口。来源事实、版本和发布日期元数据边界已在 [`安全审核系统证据记录`](../../research/safety-review-system-evidence-2026-11-05.md) 中记录；本章没有引入需要新建 research 条目的独立研究事实。
+- 章级核验围绕现有案例主题，补足请求/成功任务分母、容量预算和缓存安全边界；OWASP GenAI LLM Top 10 2026 与 Agentic Applications 2026 只作为风险分类入口。来源事实、版本和发布日期元数据边界已在 [`安全审核系统证据记录`](../../research/跨册专题/评测与安全/safety-review-system-evidence-2026-11-05.md) 中记录；本章没有引入需要新建 research 条目的独立研究事实。
 - 共 13 个二级标题（§§14.0—14.12 连续）、72 个三级标题；44 个 `~~~` 围栏块配对：29 个 math、1 个 Mermaid、5 个 JSON、9 个 text。公式花括号静态平衡；无 `\operatorname`；正文行内美元符号为一组配对。
 - Mermaid 图源码已人工静态检查；GitHub 页面渲染尚未确认。算例所需公式均提供变量和输入、逐步代入及结果解释。
 - 全章无可执行代码，因此代码验证状态为不适用；未运行章节代码、测试、模型、benchmark 或 PDF 构建。

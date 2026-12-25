@@ -12,7 +12,7 @@
 ## 研究与阅读
 
 - 已完整回读第九章正文、代码 demo、练习、小结和本册目录中的章节契约。
-- 已核对 InteractionBench、Qwen3-ASR 和 Qwen3.5-Omni 的公开论文摘要及版本/计时边界；相关证据与既有音频研究记录见 [`book15-ch09-speech-audio-practical-evidence-2026-12-02.md`](../../research/book15-ch09-speech-audio-practical-evidence-2026-12-02.md)。
+- 已核对 InteractionBench、Qwen3-ASR 和 Qwen3.5-Omni 的公开论文摘要及版本/计时边界；相关证据与既有音频研究记录见 [`book15-ch09-speech-audio-practical-evidence-2026-12-02.md`](../../research/book-15-multimodal-generative-models/book15-ch09-speech-audio-practical-evidence-2026-12-02.md)。
 - 代码 demo 不运行；公式、例子、代码块及文档链接只做静态检查。
 
 ## 当前状态

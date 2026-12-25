@@ -15,7 +15,7 @@
 ## 文件
 
 - 正文：`book-21-transformer-architecture-evolution/chapters/17-LLaMA-GPT-Mistral架构对比.md`
-- 研究证据：`research/llama-gpt-mistral-architecture-reading-evidence-2026-12-07.md`
+- 研究证据：`research/book-21-transformer-architecture-evolution/llama-gpt-mistral-architecture-reading-evidence-2026-12-07.md`
 - 本记录：`progress/book-21-transformer-architecture-evolution/chapter-17-beginner-practical-refinement-2026-12-07.md`
 
 ## 验收状态

@@ -6,7 +6,7 @@
 
 - 正文：`book-23-ai-infra/chapters/37-数据版本管理-数据血缘和数据质量监控.md`
 - 大纲：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/37-数据版本管理-数据血缘和数据质量监控.md`
-- 研究：`research/book23-dataset-version-lineage-quality-2026-12-02.md`
+- 研究：`research/book-23-ai-infra/book23-dataset-version-lineage-quality-2026-12-02.md`
 
 ## 编辑判断
 
@@ -19,7 +19,7 @@
 
 - 正文共 325 行；大纲和正文的标题层级逐项匹配；Markdown 围栏、末尾换行、尾随空格和链接格式通过静态检查；`git diff --check` 通过。
 - 本章没有数学公式或可执行代码；Mermaid 图完成源码检查，未在 GitHub 页面实际渲染。按用户要求未构建或检查 PDF；未运行测试或代码。
-- 研究依据包括 Apache Iceberg、W3C PROV、OpenLineage 1.55.0、Great Expectations、TensorFlow Data Validation，以及 Meta 的公开 lineage 工程文章；具体来源、结论和限制见 `research/book23-dataset-version-lineage-quality-2026-12-02.md`。
+- 研究依据包括 Apache Iceberg、W3C PROV、OpenLineage 1.55.0、Great Expectations、TensorFlow Data Validation，以及 Meta 的公开 lineage 工程文章；具体来源、结论和限制见 `research/book-23-ai-infra/book23-dataset-version-lineage-quality-2026-12-02.md`。
 
 ## 顺序状态
 

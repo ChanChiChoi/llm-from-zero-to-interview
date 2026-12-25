@@ -16,7 +16,7 @@
 
 ## 研究证据
 
-- API 语义和证据边界记录在[Autograd 官方文档核验](../../research/book14-autograd-practical-anchors-2026-12-02.md)，来源仅采用 PyTorch 2.15 官方文档。
+- API 语义和证据边界记录在[Autograd 官方文档核验](../../research/book-14-pytorch-deep-learning-engineering/book14-autograd-practical-anchors-2026-12-02.md)，来源仅采用 PyTorch 2.15 官方文档。
 - 章节中关于 `backward` 的标量/向量输入、叶子 `.grad` 累积、动态图重建、`no_grad` 与 `inference_mode` 差异、原地操作检测、checkpoint 参数边界和 DDP `.grad` 路径均可从对应官方资料核查。
 - 数值更新和单/双样本结果是手算教学构造；性能、显存与目标训练效果不能从这些例子推断。
 

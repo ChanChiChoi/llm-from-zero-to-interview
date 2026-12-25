@@ -23,7 +23,7 @@
 
 ## 研究证据
 
-- 新增来源记录：[数据清洗、质量过滤与风险分流证据](../../research/data-cleaning-quality-filtering-evidence-2026-11-27.md)。本轮核对 ICML 2026 CQF v4、EMNLP 2025 JQL、跨语言质量分类预印本、ACL 2025 Meta-rater、QuaDMix、NAACL 2024 预训练过滤研究、Dolma 文档/作者实践、NVIDIA 工程流程和 Presidio 官方 FAQ。
+- 新增来源记录：[数据清洗、质量过滤与风险分流证据](../../research/book-09-data-engineering/data-cleaning-quality-filtering-evidence-2026-11-27.md)。本轮核对 ICML 2026 CQF v4、EMNLP 2025 JQL、跨语言质量分类预印本、ACL 2025 Meta-rater、QuaDMix、NAACL 2024 预训练过滤研究、Dolma 文档/作者实践、NVIDIA 工程流程和 Presidio 官方 FAQ。
 - CQF 与其他质量评分均限定为目标/参考集相关的排序信号；多语言覆盖、proxy 训练、厂商流程或工具功能不代表在本项目复现，也不代表统一阈值、通用收益或安全保证。
 
 ## 静态验收与遗留边界

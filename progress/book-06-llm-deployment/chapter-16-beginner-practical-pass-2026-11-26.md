@@ -12,7 +12,7 @@
 - 在 K 误差部分补足 query/key/value 的直白关系说明；将 page 生命周期的大段叙述改成一条状态轨迹表，并保留 scale 变化导致旧码值翻倍的手算例子。
 - 简化容量/质量门禁示例，移除与主线无关的输入类型校验；保留显存估算、逐任务质量底线和选择性回退，并按手算结果更新预期输出。代码未运行。
 - 给 ITL、TPOT、logits 和累加误差补充必要解释；把路由表改为实验起点；修复章节内多处损坏的交叉引用表达，并简化小结公式语言。
-- 新增来源证据记录：[低精度 KV Cache 证据核对](../../research/book06-kv-cache-fp8-fp4-evidence-2026-11-26.md)。
+- 新增来源证据记录：[低精度 KV Cache 证据核对](../../research/book-06-llm-deployment/book06-kv-cache-fp8-fp4-evidence-2026-11-26.md)。
 
 ## 验收边界
 

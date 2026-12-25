@@ -10,7 +10,7 @@
 - 在单位成功成本、有效长度、证据召回/精确、答案准确率和引用支持率公式前补上可手算的工作例子，并说明分母为零、不可回答题和无输出时的处理边界。
 - 用研究助手的单证据与跨报告任务说明“相同长度不代表相同能力”，并用可解释的质量、延迟和成本门槛说明有效长度只对指定任务与配置成立。
 - 在 benchmark 梯子中补入 EverMemBench-S 的证据访问与端到端问答分开评测做法，明确 326M-token 是检索语料规模，不是模型原生 326M-token 输入。
-- 在 `research/book07-long-context-benchmark-evidence-2026-11-26.md` 补入对应论文来源、查阅范围与证据边界。
+- 在 `research/book-07-evaluation-experiments/book07-long-context-benchmark-evidence-2026-11-26.md` 补入对应论文来源、查阅范围与证据边界。
 
 ## 静态验收
 

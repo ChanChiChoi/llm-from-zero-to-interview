@@ -10,7 +10,7 @@
 
 ## 研究与证据
 
-研究问题、搜索范围、论文版本、原文阅读位置及来源边界见[Mamba 选择性状态更新与 Selective Scan 研究记录](../../research/mamba-selective-state-and-scan-2026-11-23.md)。正文以 Gu 与 Dao 的 Mamba 原论文 arXiv v2 为机制与实验主来源，核对 ZOH 离散化、输入依赖的 $\Delta,B,C$、Algorithm 2 张量形状、仿射 scan、Mamba block 和 selective-copying/induction-head 任务。Minjia Zhang 2024 课程讲义只用于检查讲解组织，不作为实验事实来源。未从合成任务推出任意历史精确检索、通用 ICL 能力、普遍语言任务胜负或线上硬件速度。
+研究问题、搜索范围、论文版本、原文阅读位置及来源边界见[Mamba 选择性状态更新与 Selective Scan 研究记录](../../research/book-21-transformer-architecture-evolution/mamba-selective-state-and-scan-2026-11-23.md)。正文以 Gu 与 Dao 的 Mamba 原论文 arXiv v2 为机制与实验主来源，核对 ZOH 离散化、输入依赖的 $\Delta,B,C$、Algorithm 2 张量形状、仿射 scan、Mamba block 和 selective-copying/induction-head 任务。Minjia Zhang 2024 课程讲义只用于检查讲解组织，不作为实验事实来源。未从合成任务推出任意历史精确检索、通用 ICL 能力、普遍语言任务胜负或线上硬件速度。
 
 ## 正文决定与同步
 

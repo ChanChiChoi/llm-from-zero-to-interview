@@ -9,7 +9,7 @@
 - 将抽象的“岗位优化问题”改成目标、限制、责任三问；保留八类岗位分类，但把深入段落改为面试官可能追问的内容。
 - 将匹配度分数与按权重分配时间的公式改成可直接填写的岗位证据表、0—4 级证据说明和 40 小时准备任务表。
 - 把评估差值、部署成本、Little 定律、Agent 串联成功和数据混合等公式都安排在具体例子之后；保留每个算例的假设和适用边界。
-- 重新核对 OpenAI 官方 Careers 动态职位页、具体 Post-Training 职位页和 Interview Guide；将职位样本核验日期更新为 2026-12-01。来源与边界写于 `research/book12-chapter01-role-evidence-and-current-openai-postings-2026-12-01.md`。
+- 重新核对 OpenAI 官方 Careers 动态职位页、具体 Post-Training 职位页和 Interview Guide；将职位样本核验日期更新为 2026-12-01。来源与边界写于 `research/book-12-career-interview-playbook/book12-chapter01-role-evidence-and-current-openai-postings-2026-12-01.md`。
 
 ## 核验
 

@@ -11,7 +11,7 @@
 
 ## 外部研究与主题去向
 
-2026-11-19 按位置表示、相对位置、RoPE 扩展、NoPE 和课程/教材组织检索并阅读原始论文、官方课程/教材材料。检索词、来源版本、阅读位置、主张支持范围和限制见[位置表示与上下文扩展研究记录](../../research/embedding-and-position-representations-2026.md)。
+2026-11-19 按位置表示、相对位置、RoPE 扩展、NoPE 和课程/教材组织检索并阅读原始论文、官方课程/教材材料。检索词、来源版本、阅读位置、主张支持范围和限制见[位置表示与上下文扩展研究记录](../../research/跨册专题/模型架构/embedding-and-position-representations-2026.md)。
 
 | 外部主题 | 来源支持的结论与限制 | 本章处理 |
 | --- | --- | --- |
@@ -31,7 +31,7 @@
 - 区分 Shaw 的 key/value 相对向量与 T5 的标量 bias；补全 Shaw value-side 相对项。将 Transformer-XL、ALiBi、PI/YaRN 的结果限定于原论文方法和实验条件。
 - 补齐 RoPE 的二维旋转推理和同相对距离小例子，并指出推理只覆盖位置旋转对单次 QK 点积的影响。区分可计算位置、位置距离编码和有效长上下文任务能力。
 - 移除作者工作流、来源清单式正文、Python 位置审计 demo、任意 `Position Encoding Gate` 及缓存/packed sequence 的重复工程讲解。本章不承诺编码或程序复现，因此不保留代码。
-- 同步[目录](../../book-21-transformer-architecture-evolution/目录.md)、[练习 31H—31I](../../EXERCISES.md)、[面试题 31G](../../INTERVIEW_BANK.md)、[论文路线](../../PAPERS.md)、[项目说明](../../PROJECTS.md)、[术语表](../../GLOSSARY_EN_ZH.md)和[知识图谱](../../KNOWLEDGE_GRAPH.md)。目录标题与正文一致；练习改为 RoPE/ALiBi 手算及 position ID 边界分析；清除位置编码 gate 依赖。
+- 同步[目录](../../book-21-transformer-architecture-evolution/目录.md)、[练习 31H—31I](../../配套资料/EXERCISES.md)、[面试题 31G](../../配套资料/INTERVIEW_BANK.md)、[论文路线](../../配套资料/PAPERS.md)、[项目说明](../../配套资料/PROJECTS.md)、[术语表](../../配套资料/GLOSSARY_EN_ZH.md)和[知识图谱](../../配套资料/KNOWLEDGE_GRAPH.md)。目录标题与正文一致；练习改为 RoPE/ALiBi 手算及 position ID 边界分析；清除位置编码 gate 依赖。
 
 ## 验收与遗留风险
 

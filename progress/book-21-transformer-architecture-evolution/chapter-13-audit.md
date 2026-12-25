@@ -10,7 +10,7 @@
 
 ## 外部研究、课程组织与证据边界
 
-新增论文事实、版本、阅读范围和证据限制记在[长上下文评测与有效能力来源记录](../../research/long-context-evaluation-and-effective-capability-2026-11-03.md)。本章的 Lost in the Middle 结果回到 Liu 等人的 arXiv v3 原文；LURCH 和 CRE 均按所引 arXiv v1 阅读，未把预印本相关性写成因果规律或通用门槛。
+新增论文事实、版本、阅读范围和证据限制记在[长上下文评测与有效能力来源记录](../../research/跨册专题/评测与安全/long-context-evaluation-and-effective-capability-2026-11-03.md)。本章的 Lost in the Middle 结果回到 Liu 等人的 arXiv v3 原文；LURCH 和 CRE 均按所引 arXiv v1 阅读，未把预印本相关性写成因果规律或通用门槛。
 
 | 外部主题 | 证据与读者结果 | 本章决定 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@
 - 删除重复第七册长上下文 benchmark 清单与评估程序、教学检索代码、自拟成功率/长距增益/grounding/replay 指标、统一评分阈值和泛化门禁。保留的诊断问题仅帮助拆分输入完整性、证据定位、对象绑定和答案支持，不充当通过标准。
 - 将全量 attention 描述为 token 间存在计算交互路径，不把它等同于证据已被找到或答案由其正确支持。把递归/状态空间路线的状态传递放到第 14、42 章，不以单项任务分数判断架构优劣。
 - 修订 LURCH、CRE 的措辞，保留样本范围、预印本状态和标注/API 限制；Lost in the Middle 引用固定到 arXiv v3。
-- 同步[练习 106、113、6J](../../EXERCISES.md)、[面试题 49F 及长上下文问答](../../INTERVIEW_BANK.md)、[架构比较与 Attention 信息路径项目](../../PROJECTS.md)、[论文索引](../../PAPERS.md)、[术语表](../../GLOSSARY_EN_ZH.md)和[知识图谱](../../KNOWLEDGE_GRAPH.md)。练习 54B 同步改为手算 attention 与证据反事实，删除任意 route score/gate；该题同时对应第 2 章的信息路径结果。
+- 同步[练习 106、113、6J](../../配套资料/EXERCISES.md)、[面试题 49F 及长上下文问答](../../配套资料/INTERVIEW_BANK.md)、[架构比较与 Attention 信息路径项目](../../配套资料/PROJECTS.md)、[论文索引](../../配套资料/PAPERS.md)、[术语表](../../配套资料/GLOSSARY_EN_ZH.md)和[知识图谱](../../配套资料/KNOWLEDGE_GRAPH.md)。练习 54B 同步改为手算 attention 与证据反事实，删除任意 route score/gate；该题同时对应第 2 章的信息路径结果。
 
 ## 静态验收与遗留项
 

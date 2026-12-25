@@ -10,7 +10,7 @@
 
 ## chapter_scan
 
-- 扫描日期：2026-11-12。围绕预算分配、候选覆盖与最终选择、inference-regime 分类、自适应路由和多维成本展开章级定向检查；复核研究记录 `research/test-time-compute-and-evaluation-2026.md` 的来源范围与未验证边界，并直接核对 arXiv 固定版本元数据/摘要。
+- 扫描日期：2026-11-12。围绕预算分配、候选覆盖与最终选择、inference-regime 分类、自适应路由和多维成本展开章级定向检查；复核研究记录 `research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md` 的来源范围与未验证边界，并直接核对 arXiv 固定版本元数据/摘要。
 - 候选主题及去向：
 
 | 候选 | 证据与范围 | 决定 |

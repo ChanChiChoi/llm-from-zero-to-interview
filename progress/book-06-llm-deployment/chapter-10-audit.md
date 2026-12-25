@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-- **范围与资料类型**：2026-11-02 围绕视觉预算、OCR 与 OCR-free 边界、流式识别/合成、视频采样和视觉 token 剪枝、异步多阶段 serving、评估分母和图像内指令注入核对原始论文、作者技术报告、官方 runtime/API 文档与既有书系主讲。来源事实和证据边界分别记录于 `research/multimodal-systems-and-evaluation-2026.md`、`research/speech-recognition-generation-and-realtime-2026.md`；本记录只写章节处置。
+- **范围与资料类型**：2026-11-02 围绕视觉预算、OCR 与 OCR-free 边界、流式识别/合成、视频采样和视觉 token 剪枝、异步多阶段 serving、评估分母和图像内指令注入核对原始论文、作者技术报告、官方 runtime/API 文档与既有书系主讲。来源事实和证据边界分别记录于 `research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md`、`research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md`；本记录只写章节处置。
 - **视觉输入、动态分辨率与预算**：保留 §2 的 processor、patch/token、上下文和缓存账本，明确教学 patch 网格不等于真实模型 processor 输出；不同 resize、tiling、动态分辨率按质量、token cap 和尾部成本决策，不宣称通用 resize 规则。
 - **显式 OCR 与 OCR-free 文档模型**：§3 将两条路线放入部署对照，重点是字段/坐标证据、空样本分母、低置信度升级和可回放 artifact。Donut 的证据避免 OCR 级联成本并不意味着可跳过字段证据、schema 或业务校验。
 - **流式 ASR 与 TTS**：§4—5 保留稳定片段、partial 修订、WER/CER/RTF、chunk/padding/endpointing、TTFA/播放缓冲及打断取消。Riva 配置仅作具体 Conformer 配置示例；Qwen3.5-Omni 的 ARIA 作为作者对其流式结构和动机的说明，不写成所有 TTS 的通用因果规律。
@@ -60,7 +60,7 @@ TTS 手算分离 350 ms TTFA、200 ms 客户端预缓冲、5 秒音频/2.5 秒�
 - **正文链接**：静态解析到 39 个 Markdown 链接，均为外链；本地目标缺失数为 0。外链没有逐条在线可达性复核。论文和动态官方文档的适用范围在正文及研究记录中绑定模型、版本、硬件或访问日。
 - **简介/目录**：更新第六册 `简介.md`、`目录.md` 第 10 章短摘要，突出 OCR 证据、语音流、视频剪枝和容量发布链。
 - **练习/题库**：`EXERCISES.md` 的第六册第十章新增容量需求/峰值积压题和字段 precision/recall/F1 及超时分母题；已有图像 patch、视频预算、Riva chunk、级联/原生语音和多阶段 handoff 练习继续保留。`INTERVIEW_BANK.md` 已有 EVS/VidCom2、Riva 与 vLLM-Omni 问题，本轮不重复增加。
-- **论文索引**：修正 `PAPERS.md` 中 Qwen3.5-Omni v2 日期为 2026-04-21，并将指向不存在的专题笔记的链接改为现有语音研究记录；同样修正 `EXERCISES.md` 的失效来源笔记入口。相关 ARIA、vLLM-Omni 与 Riva 证据保存在 `research/speech-recognition-generation-and-realtime-2026.md`，视频剪枝/Video-MME-v2/图像注入证据保存在 `research/multimodal-systems-and-evaluation-2026.md`。
+- **论文索引**：修正 `PAPERS.md` 中 Qwen3.5-Omni v2 日期为 2026-04-21，并将指向不存在的专题笔记的链接改为现有语音研究记录；同样修正 `EXERCISES.md` 的失效来源笔记入口。相关 ARIA、vLLM-Omni 与 Riva 证据保存在 `research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md`，视频剪枝/Video-MME-v2/图像注入证据保存在 `research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md`。
 - **其他配套**：`GLOSSARY_EN_ZH.md` 已有 Visual Token Budget、TTFA、RTFx、ARIA、EVS、VidCom2 和 Video-MME-v2；`INTERVIEW_BANK.md`、`KNOWLEDGE_GRAPH.md`、`PAPERS.md` 已有相关架构和部署链入口，无需再造重复词条或节点。
 - **静态门禁**：`git diff --check` 通过；围栏、行内数学分隔、数学花括号及禁用写法检查通过；章节未发现本地链接目标需要解析；修复的研究笔记入口指向现存文件。章节代码、测试、模型、benchmark、PDF 和目标硬件运行均未执行。
 

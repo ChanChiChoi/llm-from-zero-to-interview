@@ -15,7 +15,7 @@
 - **扫描日期和范围**：2026-11-17。定向核对 BPE/SentencePiece 与 tokenizer 评估、Transformer v5.17 chat template/tokenizer 文档、TRL v0.29 SFT 字段、Transformers v5.17 固定 collator 与 GPT-2 实现、OpenAI 当前 Function Calling/Structured Outputs 文档、LLaVA/BLIP-2 原论文、PyTorch checkpoint 教程、RFC 3629 和 ACL 2026 tokenizer 研究。
 - **候选主题与去向**：将 SentencePiece 从算法并列项改为可实现 BPE/Unigram 的工具；将 token 数限定为长度/成本诊断而非普遍性能指标；区分消息结束、轮次结束和工具交接；补上 attention mask、loss mask、causal shift 三者职责；将 assistant-only loss 的目标位置绑定训练合同；按模型规定的媒体映射检查 placeholder/features；为结构化输出补 schema 与业务规则边界。
 - **固定实现案例**：Transformers v5.17 collator 的 `mlm=False` 路径按 `pad_token_id` 相等屏蔽 labels；同版 GPT-2 文档说明模型头内部 shift labels。此证据只支持对应固定版本和路径，不推广到所有框架/模型。共用 PAD/EOS 是否屏蔽真实 EOS 取决于实际 collator 与 mask 来源。
-- **研究去向**：tokenizer、UTF-8、LLaVA/BLIP-2 与 ACL 2026 事实记入[Tokenizer 与聊天输入协议研究记录](../../research/tokenization-input-contract-2026.md)；训练标签、collator 行为与版本边界记入[因果 LM 训练与聊天模板研究记录](../../research/causal-lm-training-and-chat-template-contracts-2026.md)；OpenAI Structured Outputs 的动态 API 边界记入[工具调用与安全来源记录](../../research/agent-tool-calling-security-2026.md)。本审计只记录纳入决定和正文修改。
+- **研究去向**：tokenizer、UTF-8、LLaVA/BLIP-2 与 ACL 2026 事实记入[Tokenizer 与聊天输入协议研究记录](../../research/跨册专题/模型架构/tokenization-input-contract-2026.md)；训练标签、collator 行为与版本边界记入[因果 LM 训练与聊天模板研究记录](../../research/跨册专题/训练与优化/causal-lm-training-and-chat-template-contracts-2026.md)；OpenAI Structured Outputs 的动态 API 边界记入[工具调用与安全来源记录](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)。本审计只记录纳入决定和正文修改。
 - **不纳入/不扩章理由**：新证据修正原章节已有的 token 统计、训练标签和媒体对齐边界，没有发现需要新增独立主题或改变章序。模型/tokenizer 算法推导回链第二册，训练数据字段与扩词表方法回链第五册；本章聚焦故障定位。
 - **证据边界**：ACL 2026 研究结论限于论文覆盖的模型、语言和任务；HF/TRL 与 OpenAI 文档绑定各自版本/API；LLaVA/BLIP-2 只是两种架构示例；玩具 tokenizer 和一对一媒体关系不代表真实模型协议。
 

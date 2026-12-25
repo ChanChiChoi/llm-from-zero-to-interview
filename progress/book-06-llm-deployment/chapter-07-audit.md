@@ -20,7 +20,7 @@
 - **TensorRT-LLM KV cache compression**：在 §9.2 区分 active KV 量化、NVFP4 cold-page 编码和 TriAttention token retention。访问日 2026-11-02 的动态官方文档把 cold-page 的 Host/Disk 迁移与返回 GPU 后的 runtime dtype、TriAttention 离线校准、PyTorch backend/KVCM V2/SM100 系列条件分别说明；这些是当前条件化能力，不推广为其他 runtime 的通用行为。
 - **统一量化评估**：正文及参考资料更新到 arXiv v4（页面标记 2026-10-21 修订并被 Pattern Recognition 接收），用于解释变换、误差补偿、粒度、scale 精度与 MXFP4/NVFP4 结果的实验边界。
 - **蒸馏与剪枝**：保留为压缩主题的支持性分支，突出“改变 student/权重结构”与“改变数值表示”的差异，链接到第二十一册小模型与结构改造主线及第五册 on-policy 蒸馏；不在本章展开训练 recipe，也不把稀疏率当作 kernel 加速。
-- 新发现论文/文档的版本、实际阅读范围、结论支持范围与未核验边界仅记入 `research/weight-quantization-formats-and-ptq-2026.md`、`research/kv-cache-capacity-paging-and-compression-2026.md`；本记录只记候选去向、编辑决定和剩余任务。
+- 新发现论文/文档的版本、实际阅读范围、结论支持范围与未核验边界仅记入 `research/跨册专题/系统与部署/weight-quantization-formats-and-ptq-2026.md`、`research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`；本记录只记候选去向、编辑决定和剩余任务。
 
 ## 篇幅、例子与代码状态
 

@@ -17,7 +17,7 @@
 
 ## 研究记录
 
-原始论文、官方基准页面、证据等级与适用边界记录在 [`research/training-resource-planning-evidence-2026-11-24.md`](../../research/training-resource-planning-evidence-2026-11-24.md)。
+原始论文、官方基准页面、证据等级与适用边界记录在 [`research/book-05-llm-training/training-resource-planning-evidence-2026-11-24.md`](../../research/book-05-llm-training/training-resource-planning-evidence-2026-11-24.md)。
 
 ## 验收
 

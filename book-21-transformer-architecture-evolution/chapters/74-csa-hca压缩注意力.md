@@ -196,7 +196,7 @@ CSA 有两个连续的误差来源：压缩器可能将区分 query 所需的特
 
 DeepSeek-V4 报告的百万 token 效率来自具体模型的 CSA/HCA 层配置、shared-KV 与低秩路径、位置处理、滑动窗口、精度和实现共同作用。报告给出的 FLOPs/KV 比率须保留指定模型及 baseline，不能单独归因于 CSA 或 HCA 的 pooling 算子，也不保证其他任务或硬件有相同结果。第 77 章按公开版本展开这些具体证据。
 
-研究版本和证据边界见[CSA/HCA 机制研究记录](../../research/csa-hca-mechanism-evidence-2026-11-24.md)。
+研究版本和证据边界见[CSA/HCA 机制研究记录](../../research/book-21-transformer-architecture-evolution/csa-hca-mechanism-evidence-2026-11-24.md)。
 
 ## 本章面试题
 

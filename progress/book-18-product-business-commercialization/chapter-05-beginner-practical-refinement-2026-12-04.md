@@ -10,7 +10,7 @@
 
 - 原文围绕客服 Copilot 逐条说明服务端授权、数据版本、可逆/不可逆动作、审计轨迹、角色责任和逐步放量，最后用 8 项授权样例、离线引用、日志完整性和 p95 共同做暂停决定；整体符合平铺直叙、实战和工程判断目标，不需要重排。
 - 在贯穿案例后增加一段面试回答，解释为何 8/8 权限样例通过仍不能扩大，以及过期引用、审计字段缺失和超出预设延迟目标如何分别形成阻断。
-- 按官方当前页面将 NIST AI RMF 修订状态和 OWASP 2026 指南状态更新为 2026-12-04 快照。来源与适用边界见[研究记录](../../research/book18-ch05-enterprise-security-current-guidance-2026-12-04.md)。
+- 按官方当前页面将 NIST AI RMF 修订状态和 OWASP 2026 指南状态更新为 2026-12-04 快照。来源与适用边界见[研究记录](../../research/book-18-product-business-commercialization/book18-ch05-enterprise-security-current-guidance-2026-12-04.md)。
 - 未发现独立本章 02a 设计文件；未改变章节职责、标题或编号。
 
 ## 静态核对与未完成项

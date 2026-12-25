@@ -17,8 +17,8 @@
 检索日期：2026-11-18。问题：主流 Coding Agent 的公开入口、Agent/平台层次、执行位置、权限与状态合同如何变化；比较产品时应怎样界定单位和证据边界？
 
 - 产品材料使用官方/维护者文档：Codex CLI、Cloud、sandbox 与 ChatGPT/Codex surfaces；Claude Code platforms、permissions、sandbox 与 checkpointing；OpenCode V2 文档及固定 revision（承接第十二章研究）；Cursor Agent 与 Cloud Agents；Aider repo map、chat modes、commands 与 edit formats；SWE-agent/mini-SWE-agent 文档；OpenHands Agent Canvas、ACP agents、architecture 与 runtime。
-- 评估材料使用 SWE-agent ACI 论文 v3、coding benchmark position paper v2、固定任务 scaffold 预印本，以及 OpenAI SWE-bench Verified 说明。各项来源支持的事实、来源日期、阅读范围、证据等级和边界集中记录在[本章公开合同与评估证据](../../research/coding-agent-product-comparison-evidence-2026-11-18.md)。
-- 组织经验复用[软件架构案例章组织样本](../../research/software-architecture-case-study-organization-2026-11-18.md)。它支持用任务追踪对象交互的案例组织方式，不证明任何一种教学顺序带来普遍学习效果。
+- 评估材料使用 SWE-agent ACI 论文 v3、coding benchmark position paper v2、固定任务 scaffold 预印本，以及 OpenAI SWE-bench Verified 说明。各项来源支持的事实、来源日期、阅读范围、证据等级和边界集中记录在[本章公开合同与评估证据](../../research/book-20-agent-harness-runtime/coding-agent-product-comparison-evidence-2026-11-18.md)。
+- 组织经验复用[软件架构案例章组织样本](../../research/book-20-agent-harness-runtime/software-architecture-case-study-organization-2026-11-18.md)。它支持用任务追踪对象交互的案例组织方式，不证明任何一种教学顺序带来普遍学习效果。
 - 未运行 Codex、Claude Code、OpenCode、Cursor、Aider、SWE-agent、mini-SWE-agent 或 OpenHands；未复现实验或产品 benchmark。
 
 候选主题与去向：

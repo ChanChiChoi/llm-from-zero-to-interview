@@ -18,7 +18,7 @@
 
 | 候选 | 证据和适配 | 决定 |
 | --- | --- | --- |
-| 采样式语义答案校准 | ICLR 2026 论文用语义归并函数 B 将多次生成归入类别，再检查最高类别频率与准确性；实验绑定 5-shot、temperature=1、特定模型/数据和归并器，TruthfulQA 是作者报告的例外。 | 在 §2.12.3 加入边界案例，明确不等于单次 token confidence 或事实概率；来源和边界写入 [语义校准研究记录](../../research/llm-semantic-calibration-2026.md)，论文索引和术语表增加入口。 |
+| 采样式语义答案校准 | ICLR 2026 论文用语义归并函数 B 将多次生成归入类别，再检查最高类别频率与准确性；实验绑定 5-shot、temperature=1、特定模型/数据和归并器，TruthfulQA 是作者报告的例外。 | 在 §2.12.3 加入边界案例，明确不等于单次 token confidence 或事实概率；来源和边界写入 [语义校准研究记录](../../research/book-13-math-foundations/llm-semantic-calibration-2026.md)，论文索引和术语表增加入口。 |
 | 熵、交叉熵、KL 与 PPL | 第三章负责信息论定义、推导、编码解释和训练联系；第二章需建立 NLL/条件概率接口。 | 第二章保留必要关系和构造数例，并链接第三章；不复制第三章的完整主讲。 |
 | 偏好优化 DPO | 第三章从信息论和 reference 视角完整讲解，第八章负责强化学习数学中的偏好目标。 | 第二章只把序列 log-probability margin 作为概率应用桥梁，用数例说明读法，链接第三章 §3.10 与第八章 §8.12。 |
 | 校准与选择性预测 | 第七章承担贝叶斯和不确定性的完整决策分析；本章提供定义、指标和输入单位。 | 保留 ECE、Brier、coverage/risk 的计算入口，交第七章展开，并添加本地链接。 |
@@ -80,7 +80,7 @@
 ## sync_status
 
 - 第十三册简介和目录已能准确概括概率章节职责，无需更改章节摘要或顺序。
-- PAPERS.md 增加 ICLR 2026 语义校准论文；GLOSSARY_EN_ZH.md 增加 Semantic Answer Calibration；新发现的来源证据写入 research/llm-semantic-calibration-2026.md。
+- PAPERS.md 增加 ICLR 2026 语义校准论文；GLOSSARY_EN_ZH.md 增加 Semantic Answer Calibration；新发现的来源证据写入 research/book-13-math-foundations/llm-semantic-calibration-2026.md。
 - 第十三册架构审计明确第二章与第三章熵/CE/KL/PPL、与第七章校准、与第八章 DPO 的层级；本章修改决定只写入此 progress/ 记录。
 
 ## open_risks

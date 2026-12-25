@@ -16,7 +16,7 @@
 ## 文件
 
 - 正文：`book-21-transformer-architecture-evolution/chapters/14-Transformer归纳偏置与状态记忆.md`
-- 研究证据：`research/transformer-inductive-bias-state-memory-practical-evidence-2026-12-07.md`
+- 研究证据：`research/book-21-transformer-architecture-evolution/transformer-inductive-bias-state-memory-practical-evidence-2026-12-07.md`
 - 本记录：`progress/book-21-transformer-architecture-evolution/chapter-14-beginner-practical-refinement-2026-12-07.md`
 
 ## 验收状态

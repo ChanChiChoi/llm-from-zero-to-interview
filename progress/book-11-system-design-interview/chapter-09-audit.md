@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 时长、帧率和空间分辨率怎样转成 GPU 与存储预算；任务、运行 attempt 和资产的状态由谁持有；队列与 worker 怎样估算等待、并发、取消和恢复；审核、来源声明和删除怎样控制资产可见性；质量、安全、成本应怎样构成可复核的发布判断。
-- **资料范围与日期：** 2026-11-05。核阅 VBench-2.0 v2、PVBench v1、KeyFrame-Compass v1、C2PA 2.5 官方技术规范和 Kubernetes GPU 调度文档；范围聚焦视频生成评估、来源验证与 GPU 作业边界，并非穷尽生成模型、内容安全或 GPU 调度研究。论文和规范来源事实与限制分别见[视频生成评估来源记录](../../research/video-generation-evaluation-2026.md)和[C2PA 来源验证记录](../../research/c2pa-provenance-validation-2026.md)。
+- **资料范围与日期：** 2026-11-05。核阅 VBench-2.0 v2、PVBench v1、KeyFrame-Compass v1、C2PA 2.5 官方技术规范和 Kubernetes GPU 调度文档；范围聚焦视频生成评估、来源验证与 GPU 作业边界，并非穷尽生成模型、内容安全或 GPU 调度研究。论文和规范来源事实与限制分别见[视频生成评估来源记录](../../research/跨册专题/评测与安全/video-generation-evaluation-2026.md)和[C2PA 来源验证记录](../../research/跨册专题/综合研究/c2pa-provenance-validation-2026.md)。
 
 | 候选方向 | 处理位置 | 去向与理由 |
 | --- | --- | --- |

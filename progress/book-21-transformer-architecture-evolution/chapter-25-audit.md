@@ -16,7 +16,7 @@
 
 ## 研究与事实核验
 
-新增[Performer/FAVOR+ 正值正交随机特征研究记录](../../research/performer-favor-plus-random-features-2026-11-20.md)。核对 Choromanski 等人的 ICLR 2021 原论文 arXiv v4 摘要、§2.1—2.4、Theorems 1—4、§4.1—4.3、Figure 4/5 与 Appendix B.1—B.3；Google Research 官方出版页确认 ICLR 2021 oral，作者博客和 Teddy Koker 教学文章用于比较讲解顺序，Rahimi–Recht NeurIPS 2007 记录用于限定一般随机 Fourier 特征的背景范围。
+新增[Performer/FAVOR+ 正值正交随机特征研究记录](../../research/book-21-transformer-architecture-evolution/performer-favor-plus-random-features-2026-11-20.md)。核对 Choromanski 等人的 ICLR 2021 原论文 arXiv v4 摘要、§2.1—2.4、Theorems 1—4、§4.1—4.3、Figure 4/5 与 Appendix B.1—B.3；Google Research 官方出版页确认 ICLR 2021 oral，作者博客和 Teddy Koker 教学文章用于比较讲解顺序，Rahimi–Recht NeurIPS 2007 记录用于限定一般随机 Fourier 特征的背景范围。
 
 正文统一使用列向量和 $d_k$ 缩放口径；以高斯矩母函数导出 PRF，无偏性限定为对随机方向取期望。解释 ORF 方向而非特征向量的正交性、$m\le d_k$ 的基础构造条件和 $m>d_k$ 的分块方式。区分 Theorem 2 的正值 ORF kernel estimator MSE 比较与 Theorem 4 的有 query/key 范数上界的三角 ORF attention-matrix 收敛结论；不把任一结论扩为归一化输出误差或通用任务质量保证。实验数字只保留 Figure 4 的 $L=4096,d=16$、$m$ 扫描及 15 组归一化随机矩阵输入条件；多层实验按原论文模型与数据集限定。
 

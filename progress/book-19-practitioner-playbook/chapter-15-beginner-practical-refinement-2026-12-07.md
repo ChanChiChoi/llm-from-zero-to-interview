@@ -27,7 +27,7 @@
 - Google SRE Incident Management Guide：事故协调、沟通、操作角色；用户影响更新；复盘与行动项。
 - DORA 当前指标指南：五项交付指标、单服务上下文及避免统一指标目标的限制。
 - NIST 官方 AI RMF 页面与 AI 600-1 页面：AI RMF 1.0 的修订/自愿使用状态与生成式 AI Profile 发布信息。
-- 详细来源与主张边界见 `research/book19-ch15-technical-communication-evidence-2026-12-07.md`。
+- 详细来源与主张边界见 `research/book-19-practitioner-playbook/book19-ch15-technical-communication-evidence-2026-12-07.md`。
 
 ## 校验与遗留
 

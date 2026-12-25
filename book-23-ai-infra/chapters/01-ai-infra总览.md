@@ -100,7 +100,7 @@ AI Infra、MLOps、LLMOps 和 Platform Engineering 的范围会因团队和产�
 
 ## 1.8 研究证据记录
 
-本章的来源版本、证据边界和未验证项见[研究记录](../../research/book23-ai-infra-foundations-2026-12-01.md)。
+本章的来源版本、证据边界和未验证项见[研究记录](../../research/book-23-ai-infra/book23-ai-infra-foundations-2026-12-01.md)。
 
 ## 本章面试题
 

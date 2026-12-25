@@ -12,7 +12,7 @@
 - 移除固定 SLO、统一覆盖率公式、大型伪审计 demo 和硬编码通过阈值。
 - 结合固定规模与弹性训练解释 gang、world size、rank、checkpoint 和数据恢复的相互影响。
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/25-训练平台系统设计面试题.md
-- 研究记录：research/book23-training-platform-system-design-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-training-platform-system-design-2026-12-02.md
 
 ## 来源
 

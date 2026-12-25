@@ -11,7 +11,7 @@
 
 ## 定向扫描与候选去向
 
-扫描日期为 2026-11-02。围绕“供应商账单如何表示缓存和 reasoning 用量”“本地 KV 复用能说明什么物理收益”“路由成本/质量目标会不会掩盖难题”“推测解码何时值得”“显存容量和任务成功成本如何连接”“自动扩缩容的指标控制能表达哪些 LLM 约束”查阅了原始论文及 OpenAI、vLLM、Kubernetes 官方动态文档。来源事实及边界只记录于 `research/llm-inference-cost-and-routing-2026.md`。
+扫描日期为 2026-11-02。围绕“供应商账单如何表示缓存和 reasoning 用量”“本地 KV 复用能说明什么物理收益”“路由成本/质量目标会不会掩盖难题”“推测解码何时值得”“显存容量和任务成功成本如何连接”“自动扩缩容的指标控制能表达哪些 LLM 约束”查阅了原始论文及 OpenAI、vLLM、Kubernetes 官方动态文档。来源事实及边界只记录于 `research/跨册专题/系统与部署/llm-inference-cost-and-routing-2026.md`。
 
 - **账单 usage 与物理资源**：将 `P_in` 定义为输入总量，cache read/write 是输入子集；visible/reasoning output 是账单 output 的可见/不可见子集，不能重复加总。加入 OpenAI reasoning/token counting 及 prompt cache 文档作为访问日模型合同示例；不推导其他 provider 的字段、价格或 rate limit。
 - **路由评估**：纳入 2026-10-02 arXiv v1《Dynamic LLM Routers are Often Misguided》，用于提醒难度盲区、输出长度反转和来源匹配偏差；以匹配成本随机路由基线、难度分层与来源内表现补充评测。结论严格限于作者的单轮英文 benchmark，不写成所有生产路由器无效。
@@ -52,6 +52,6 @@
 ## 配套同步与交接
 
 - 更新第六册 `简介.md`、`目录.md` 第 12 章摘要；`EXERCISES.md` 增加 API cache read/write 与 reasoning 计费映射、路由评估基线和缓存账单练习；`INTERVIEW_BANK.md` 新增路由评测陷阱题。
-- `PAPERS.md` 加入 2026 路由预印本及其边界；`GLOSSARY_EN_ZH.md` 补充 cache read/write tokens；`KNOWLEDGE_GRAPH.md` 连接资源账本、供应商缓存与本地 KV、路由评测和硬门禁。研究事实与来源边界只写入 `research/llm-inference-cost-and-routing-2026.md`。
+- `PAPERS.md` 加入 2026 路由预印本及其边界；`GLOSSARY_EN_ZH.md` 补充 cache read/write tokens；`KNOWLEDGE_GRAPH.md` 连接资源账本、供应商缓存与本地 KV、路由评测和硬门禁。研究事实与来源边界只写入 `research/跨册专题/系统与部署/llm-inference-cost-and-routing-2026.md`。
 - **遗留风险**：API 价格/usage 与 `main/latest` runtime 文档会变化，复用前需按目标模型/API/revision 复核；新路由研究为 arXiv v1，不能推广到多轮或生产流量；cache/量化/speculation 的真实收益仍需目标 workload、GPU 和 SLO 测量；42 个外链未全量复查。
 - **下一步入口**：处理第六册第 13 章《生产系统设计》，再继续第 14—18 章；之后做整册连续复读和最终门禁。全套书修书 goal 保持 active。

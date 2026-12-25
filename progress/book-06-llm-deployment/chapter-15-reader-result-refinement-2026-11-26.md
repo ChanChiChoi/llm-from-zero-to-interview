@@ -15,7 +15,7 @@
 - 将 Transformer Engine 与 Model Optimizer 的兼容信息更新至 2026-11-26 查看时的页面；明确 TE 2.21.0 对不同 compute capability 的 NVFP4 支持边界。
 - 更新 Four Over Six 的库默认值说明；说明 OAS/MBS 论文变体使用 1×16 局部组和 1×128 macro block，与 OCP 原生 MXFP4 的 1×32 block 格式不同，并把论文结果限制在对应实现与评测条件内。
 - 数学变量改用数学定界符；代码未改为“已运行”，只将静态复核日期更新至 2026-11-26。
-- 在 `research/book06-serving-deployment-evidence-2026-11-18.md` 增加第 21 节，保存 OCP、Transformer Engine、Model Optimizer、Four Over Six、OAS/MBS、MR-GPTQ、NVFP4 pretraining 与 scale learning 的证据和适用边界。
+- 在 `research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md` 增加第 21 节，保存 OCP、Transformer Engine、Model Optimizer、Four Over Six、OAS/MBS、MR-GPTQ、NVFP4 pretraining 与 scale learning 的证据和适用边界。
 
 ## 静态检查
 

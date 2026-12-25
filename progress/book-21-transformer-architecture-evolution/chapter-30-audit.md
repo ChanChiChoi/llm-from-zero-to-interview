@@ -10,7 +10,7 @@
 
 ## 研究与证据
 
-研究问题、检索词、原论文阅读位置、教学性材料和证据边界见[序列架构信息流研究记录](../../research/sequence-architecture-information-flow-comparison-2026-11-23.md)。Transformer 原论文 §4/Table 1 支持将逐层计算、串行操作数和长程路径分别比较；TCN 原论文支持因果卷积与 dilation 的感受野机制，但其实验胜负只绑定作者设置；S4 原论文支持固定 LTI 的递归—卷积等价，不泛化到输入依赖更新。Dive into Deep Learning、The Annotated Transformer 与 The Annotated S4 用作讲解路径核对，没有引入普遍速度或任务能力结论。
+研究问题、检索词、原论文阅读位置、教学性材料和证据边界见[序列架构信息流研究记录](../../research/book-21-transformer-architecture-evolution/sequence-architecture-information-flow-comparison-2026-11-23.md)。Transformer 原论文 §4/Table 1 支持将逐层计算、串行操作数和长程路径分别比较；TCN 原论文支持因果卷积与 dilation 的感受野机制，但其实验胜负只绑定作者设置；S4 原论文支持固定 LTI 的递归—卷积等价，不泛化到输入依赖更新。Dive into Deep Learning、The Annotated Transformer 与 The Annotated S4 用作讲解路径核对，没有引入普遍速度或任务能力结论。
 
 ## 正文决定与同步
 

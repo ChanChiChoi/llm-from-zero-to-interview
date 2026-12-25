@@ -10,7 +10,7 @@
 
 ## 外部研究与证据边界
 
-来源、版本、实际阅读位置和适用限制记录在[ICL 与上下文内检索来源证据](../../research/in-context-learning-and-context-retrieval-2026-11-20.md)。本章综合 GPT-3 zero/one/few-shot 评测、Min 等人对 demonstrations 的分类/多选实验、ICL 的 induction-head/潜在任务/算法模拟解释、prompt 顺序敏感性、长上下文位置结果、RAG 原始架构，以及 attention 权重解释性争论。课程材料 Stanford CS224U 2023 和 CME295 Fall 2025 用于定义与教学路线，不当作普遍效果证据。
+来源、版本、实际阅读位置和适用限制记录在[ICL 与上下文内检索来源证据](../../research/book-21-transformer-architecture-evolution/in-context-learning-and-context-retrieval-2026-11-20.md)。本章综合 GPT-3 zero/one/few-shot 评测、Min 等人对 demonstrations 的分类/多选实验、ICL 的 induction-head/潜在任务/算法模拟解释、prompt 顺序敏感性、长上下文位置结果、RAG 原始架构，以及 attention 权重解释性争论。课程材料 Stanford CS224U 2023 和 CME295 Fall 2025 用于定义与教学路线，不当作普遍效果证据。
 
 关键限定：few-shot 标签不证明任务对训练数据真正新；Min 等人的随机标签发现限于其分类和多选设置；ICL 机制研究各自依赖小模型、受控假设或合成任务；顺序和位置效应限于原研究模型与任务；attention 权重不自动构成忠实解释，但相关结论也不能概括所有 Transformer 电路。RAG 的检索和生成阶段应分开评价。
 
@@ -20,7 +20,7 @@
 - 增加 attention 加权汇总公式，并定义 query/key/value、可见位置、head 维度、归一化权重和加权输出；明确可见路径不保证证据被正确定位、绑定或使用。引用 Jain 与 Wallace、Wiegreffe 与 Pinter 时同时注明其任务范围及对解释定义/测试的争论。
 - 将 induction heads、潜在任务推断和类梯度下降解释分别绑定到原研究的模型与实验条件；不把某个解释写成 ICL 的通用内部算法。将 Lost in the Middle 的位置细节回链第 13 章。
 - 移除无来源的检索命中率、冲突率、位置风险阈值和 ICL 通用门禁；正文改为受控映射、顺序和证据位置对照，不承诺一个合成查找题代表长文档能力。
-- 同步[面试题 31O](../../INTERVIEW_BANK.md)、[练习 31R 与 54C](../../EXERCISES.md)、[ICL Context Dependence Brief](../../PROJECTS.md)、[术语表](../../GLOSSARY_EN_ZH.md)和[知识图谱](../../KNOWLEDGE_GRAPH.md)，移除对应的 toy 相似度/伪指标表达。
+- 同步[面试题 31O](../../配套资料/INTERVIEW_BANK.md)、[练习 31R 与 54C](../../配套资料/EXERCISES.md)、[ICL Context Dependence Brief](../../配套资料/PROJECTS.md)、[术语表](../../配套资料/GLOSSARY_EN_ZH.md)和[知识图谱](../../配套资料/KNOWLEDGE_GRAPH.md)，移除对应的 toy 相似度/伪指标表达。
 
 ## 静态检查与遗留项
 

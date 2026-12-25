@@ -10,7 +10,7 @@
 
 ## 外部研究与主题去向
 
-检索日期为 2026-11-19。原始论文、同行评审会议页及公开课程样本的检索词、版本、阅读位置、证据等级和支持边界见[并行性、表达力与 Scaling 研究记录](../../research/transformer-parallelism-expressivity-scaling-2026-11-19.md)。
+检索日期为 2026-11-19。原始论文、同行评审会议页及公开课程样本的检索词、版本、阅读位置、证据等级和支持边界见[并行性、表达力与 Scaling 研究记录](../../research/book-21-transformer-architecture-evolution/transformer-parallelism-expressivity-scaling-2026-11-19.md)。
 
 | 外部主题 | 证据及限制 | 正文处理 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 - 修正表达力范围：保留动态信息路由作为最小回顾；说明连接路径不保证有效读取，定理存在性不保证训练效率；并列对比 Yun、Hahn、Chiang/Cholak 的函数域、长度、模型约束和评价指标。
 - 将 Scaling Law 限定为 held-out cross-entropy 的条件性经验拟合；把 Chinchilla 定义为指定训练计算目标下的参数/token 联合规划。增加 2026 QualityPajama 结果作为数据干预会改变特定拟合曲线的例子，并保留其摘要级证据限制。
 - 将 GPT-3 的 ICL 机制、PaLM 的系统规模细节、广泛的架构优劣、重复访谈题、练习和自拟并行/Scaling Python demo 移出正文；分别指向第 12 章、系统/数据相关主讲位置和配套资料。删除无证据的 tokens-per-parameter 阈值、toy loss、serving pressure 与综合 scaling gate。
-- 同步[练习 31L—31M](../../EXERCISES.md)、[面试题 31K—31L](../../INTERVIEW_BANK.md)、[项目要求](../../PROJECTS.md)、[术语表](../../GLOSSARY_EN_ZH.md)、[知识图谱](../../KNOWLEDGE_GRAPH.md)和[论文路线](../../PAPERS.md)。章节编号未变，目录无需调整。
+- 同步[练习 31L—31M](../../配套资料/EXERCISES.md)、[面试题 31K—31L](../../配套资料/INTERVIEW_BANK.md)、[项目要求](../../配套资料/PROJECTS.md)、[术语表](../../配套资料/GLOSSARY_EN_ZH.md)、[知识图谱](../../配套资料/KNOWLEDGE_GRAPH.md)和[论文路线](../../配套资料/PAPERS.md)。章节编号未变，目录无需调整。
 
 ## 静态验收与遗留项
 

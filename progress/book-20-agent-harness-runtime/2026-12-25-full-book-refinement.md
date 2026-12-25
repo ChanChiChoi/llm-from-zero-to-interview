@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第二十册《Agent Harness 与 Coding Agent Runtime》：在 2026-12-07 逐章审查/refinement 基础上新建总纲/目录/24 章大纲、统一 H1 与章内编号、扩写薄节、补每章 10 题面试题，并联网复核 2026-12 可观测性资料。
 
-1. **联网复核**：2026-12-25 复核 OpenTelemetry GenAI 语义约定迁移到独立仓库 semantic-conventions-genai、开发 schema URL 与 OTEL_SEMCONV_STABILITY_OPT_IN 版本迁移机制，写入第 9 章可观测性段落；汇总本册既有 2026 框架/产品/API 来源边界，见 research/book-20-agent-harness-runtime-2026-12-25.md。
+1. **联网复核**：2026-12-25 复核 OpenTelemetry GenAI 语义约定迁移到独立仓库 semantic-conventions-genai、开发 schema URL 与 OTEL_SEMCONV_STABILITY_OPT_IN 版本迁移机制，写入第 9 章可观测性段落；汇总本册既有 2026 框架/产品/API 来源边界，见 research/book-20-agent-harness-runtime/book-20-agent-harness-runtime-2026-12-25.md。
 2. **总纲与目录**：
    - 新建 写作规范/全套书不同册的章节大纲结构/book-20-agent-harness-runtime/：总纲.md、目录.md 与 24 份章节大纲（26 个文件）。
    - 简介.md、目录.md 补“每章末 10 道面试题（24 章共 240 题）”及覆盖说明。

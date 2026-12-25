@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-本轮事实和讲法来源记录在 [第五章研究证据](../../research/book15-multimodal-instruction-tuning-practical-evidence-2026-12-02.md)。采用论文和官方项目核对模型特定训练事实；用 Transformers/TRL 官方文档核对模板、mask 和 VLM 数据接口；用官方工程教程及课程讲义观察逐步讲解和训练数据构造方式。没有把单一 LLaVA 配方写成通用 recipe。
+本轮事实和讲法来源记录在 [第五章研究证据](../../research/book-15-multimodal-generative-models/book15-multimodal-instruction-tuning-practical-evidence-2026-12-02.md)。采用论文和官方项目核对模型特定训练事实；用 Transformers/TRL 官方文档核对模板、mask 和 VLM 数据接口；用官方工程教程及课程讲义观察逐步讲解和训练数据构造方式。没有把单一 LLaVA 配方写成通用 recipe。
 
 ## 当前状态
 
@@ -34,4 +34,4 @@
 - `git diff --check` 覆盖章节、研究证据和本交接记录，已通过。
 - 静态扫描确认 37 对代码围栏、14 个 math 围栏、行内 `$` 成对，所有本地 Markdown 链接目标存在。没有执行章节示例代码。
 - PDF dry-run 本轮先前尝试因环境缺少 `pandoc` 未能启动；PDF 排版和公式渲染未验证。
-- 章节主体和研究证据分别见[正文](../../book-15-multimodal-generative-models/chapters/05-多模态instruction-tuning.md)与[研究记录](../../research/book15-multimodal-instruction-tuning-practical-evidence-2026-12-02.md)。本记录只交接当前修改事实，不用于判断其他章节是否跳过。
+- 章节主体和研究证据分别见[正文](../../book-15-multimodal-generative-models/chapters/05-多模态instruction-tuning.md)与[研究记录](../../research/book-15-multimodal-generative-models/book15-multimodal-instruction-tuning-practical-evidence-2026-12-02.md)。本记录只交接当前修改事实，不用于判断其他章节是否跳过。

@@ -19,7 +19,7 @@
 | 候选 | 来源与适配 | 决定 |
 | --- | --- | --- |
 | 链式法则和梯度如何从 loss 到参数 | PyTorch 2.15 autograd 文档说明反向模式沿前向操作图应用链式法则；该册负责数学入口，第十四册负责计算图与 API | 纳入一层线性单元的手算，按参数坐标解释梯度形状；完整工程实现链接第十四册第二章 |
-| AMSGrad 的理论和实现差异 | Reddi 等人的原始论文 Algorithm 2 维护未校正二阶矩运行最大值并在凸在线优化假设下给出 regret bound；PyTorch 2.15 AdamW 文档先取运行最大值、再执行 Adam 式偏差修正 | 纳入边界说明，区分论文算法、PyTorch 实现和各自理论范围；修正错误地指向 SAM 论文的 arXiv URL；证据写入[优化器来源记录](../../research/adam-adamw-and-learning-rate-schedules-2026.md) |
+| AMSGrad 的理论和实现差异 | Reddi 等人的原始论文 Algorithm 2 维护未校正二阶矩运行最大值并在凸在线优化假设下给出 regret bound；PyTorch 2.15 AdamW 文档先取运行最大值、再执行 Adam 式偏差修正 | 纳入边界说明，区分论文算法、PyTorch 实现和各自理论范围；修正错误地指向 SAM 论文的 arXiv URL；证据写入[优化器来源记录](../../research/跨册专题/综合研究/adam-adamw-and-learning-rate-schedules-2026.md) |
 | 梯度裁剪及 AMP/累积顺序 | Pascanu 等人支持 RNN 梯度范数裁剪的研究出处；PyTorch 2.15 AMP 示例支持先完成累积、unscale 后 clip/step 的 API 用法 | 纳入全局范数可复算例子及 micro-batch 顺序差异；不写成通用阈值建议 |
 | 大 batch 线性学习率缩放 | Goyal 等人的实验限于 ResNet-50/ImageNet、batch 8192、线性缩放和 warmup | 作为带边界的候选启发保留，明确不外推为 LLM token batch 的定律 |
 | sharpness 与平坦性 | Dinh 等人构造函数保持不变但参数空间 sharpness 可变化的重参数化例子 | 纳入参数化边界，不把局部曲率直接当成泛化结论 |
@@ -85,7 +85,7 @@
 
 - 更新第十三册[简介](../../book-13-math-foundations/简介.md)第四章摘要和[目录](../../book-13-math-foundations/目录.md)章级问题/能力描述。
 - `PAPERS.md` 的 Adam/AdamW 阅读入口增加 AMSGrad 原论文及适用边界；`GLOSSARY_EN_ZH.md` 增加 AMSGrad 术语。
-- [优化器来源记录](../../research/adam-adamw-and-learning-rate-schedules-2026.md)新增 AMSGrad 原论文与 PyTorch 2.15 变体事实；[PyTorch API 边界记录](../../research/pytorch-training-api-boundaries-2026.md)新增 2.15 autograd 机制及证据边界。
+- [优化器来源记录](../../research/跨册专题/综合研究/adam-adamw-and-learning-rate-schedules-2026.md)新增 AMSGrad 原论文与 PyTorch 2.15 变体事实；[PyTorch API 边界记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)新增 2.15 autograd 机制及证据边界。
 - `INTERVIEW_BANK.md` 现有 optimizer、chain rule、clipping 和 checkpoint 题目均能覆盖这些基础概念，本轮无需另复制章节答案；未改 `plan.md`、README、PDF。
 
 ## final_path_reread

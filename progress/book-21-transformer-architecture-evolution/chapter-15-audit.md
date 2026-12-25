@@ -11,7 +11,7 @@
 
 ## 研究发现与去向
 
-来源、查阅位置、版本、搜索范围和证据边界见[流式、在线与低延迟研究记录](../../research/transformer-streaming-online-latency-2026-11-20.md)。本轮主题扫描确认以下主线：
+来源、查阅位置、版本、搜索范围和证据边界见[流式、在线与低延迟研究记录](../../research/book-21-transformer-architecture-evolution/transformer-streaming-online-latency-2026-11-20.md)。本轮主题扫描确认以下主线：
 
 | 主题 | 证据支持范围 | 正文处理 |
 | --- | --- | --- |

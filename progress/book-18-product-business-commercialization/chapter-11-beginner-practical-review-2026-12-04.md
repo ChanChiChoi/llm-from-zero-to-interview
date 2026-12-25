@@ -12,7 +12,7 @@
 
 - 更新 11.13 资料入口，链接到官方 Evals 迁移指南与弃用记录。
 - 其他章节结构、任务数字和案例结论均保留；当前读者路径通过同一合同助手案例、决策表、运行证据和试点账本完成连接。
-- 相关官方平台时效研究记录见 [`book18-ch10-online-operations-evidence-2026-12-04.md`](../../../research/book18-ch10-online-operations-evidence-2026-12-04.md)。
+- 相关官方平台时效研究记录见 [`book18-ch10-online-operations-evidence-2026-12-04.md`](../../research/book-18-product-business-commercialization/book18-ch10-online-operations-evidence-2026-12-04.md)。
 
 ## 静态验收与未完成项
 

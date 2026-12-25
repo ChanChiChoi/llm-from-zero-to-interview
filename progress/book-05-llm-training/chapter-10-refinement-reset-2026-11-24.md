@@ -23,7 +23,7 @@
 
 - 已对 PyTorch 2.15 DCP、异步保存、随机性说明，以及 Hugging Face 的 fixed-length PPL 文档进行一手资料核验。
 - 已对 HELM、lm-eval 可复现评测、Dror NLP 显著性检验、Oren benchmark contamination 和 ConStat 原始论文核验其定义、数字与适用边界。
-- 具体版本、来源类型、支持的主张和不能外推的边界见 `research/checkpoint-evaluation-experiment-management-evidence-2026-11-24.md`。
+- 具体版本、来源类型、支持的主张和不能外推的边界见 `research/book-05-llm-training/checkpoint-evaluation-experiment-management-evidence-2026-11-24.md`。
 
 ## 预定编辑与审阅边界
 

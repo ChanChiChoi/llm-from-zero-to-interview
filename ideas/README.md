@@ -1,6 +1,6 @@
 # 新书灵感：第 25 册起
 
-这里收集现有 24 册之外，未来可以新增的书籍选题。册号仅用于讨论和排序，不表示已决定扩册。每个候选书单独成文件，便于后续增删、比较和扩写；分册文件索引见文末。
+第 25 册已成书稿，当前范围见[正式简介](../book-25-vertical-post-training/简介.md)；第 26 册已有[配套工程](../projects-26-message-driven-memory-system/)。这里保留早期设想和后续候选选题，册号不代表交付承诺。
 
 ## 本项目新增书的方向与本次讨论共识
 
@@ -47,7 +47,7 @@
 
 - [第 25 册：从零构建垂直领域大模型后训练系统](25-vertical-post-training.md)
 - [第 26 册：从零构建消息驱动的长期记忆系统](26-message-driven-memory-system/26-message-driven-memory-system.md)
-- [第 26 册研究子目录](26-message-driven-memory-system/README.md)
+- [第 26 册立项与问题地图](26-message-driven-memory-system/README.md)
 - [第 27 册：从零构建工业级 Agent 应用系统——MCP、Agent 与 Harness](27-industrial-agent-system.md)
 - [第 28 册：具身智能与物理世界基础模型——World Models、VLA 与自主系统](28-embodied-ai-world-models-vla.md)
 - [第 29 册：大模型持续学习——新知识、新任务与能力保持](29-continual-learning.md)

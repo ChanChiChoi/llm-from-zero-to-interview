@@ -5,7 +5,7 @@
 - 直接替换 `book-24-llm-inference-engine/chapters/66-model-protocol-fit与custom-encoding.md`，保留大纲 66.0–66.13 全部正文锚点。
 - 以“服务返回 HTTP 200 仍可能协议错配”的请求场景开篇，按消息编码、tokenizer/template、custom encoding、多模态 processor、API event、tool policy、cache、回放、发布和回滚顺序讲解。
 - 用 Transformers 模板调用代码、DeepSeek-V4 专用 encoding 实例、vLLM endpoint 支持边界和 Golden request 表组合讲解，移除仅停留在分类名词的说明。
-- 新增 `research/book24-model-protocol-fit-evidence-2026-12-09.md`，记录官方 Transformers、vLLM 与模型卡证据及适用范围。
+- 新增 `research/book-24-llm-inference-engine/book24-model-protocol-fit-evidence-2026-12-09.md`，记录官方 Transformers、vLLM 与模型卡证据及适用范围。
 
 ## 静态核对
 

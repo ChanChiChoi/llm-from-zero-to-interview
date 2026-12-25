@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-检索日期：2026-11-18。问题：跨框架和管理型 Runtime 中，应用、Harness、执行环境、任务状态、artifact 与外部副作用由谁拥有；生产 Agent 架构指南和系统设计教学样本如何组织这些边界？检查了 OpenAI Agents API 架构/session/environment 文档、Google ADK state/event/artifact 文档、LangGraph persistence/fault-tolerance 文档、AWS Agentic AI Lens、Microsoft Azure 编排与治理指南，以及既有 AOSA 软件架构案例组织样本。新知识与来源限制见[Agent Harness 系统设计外部资料记录](../../research/agent-harness-system-design-evidence-2026-11-18.md)。课程页搜索摘要因正文请求返回 502 未作为关键证据。
+检索日期：2026-11-18。问题：跨框架和管理型 Runtime 中，应用、Harness、执行环境、任务状态、artifact 与外部副作用由谁拥有；生产 Agent 架构指南和系统设计教学样本如何组织这些边界？检查了 OpenAI Agents API 架构/session/environment 文档、Google ADK state/event/artifact 文档、LangGraph persistence/fault-tolerance 文档、AWS Agentic AI Lens、Microsoft Azure 编排与治理指南，以及既有 AOSA 软件架构案例组织样本。新知识与来源限制见[Agent Harness 系统设计外部资料记录](../../research/book-20-agent-harness-runtime/agent-harness-system-design-evidence-2026-11-18.md)。课程页搜索摘要因正文请求返回 502 未作为关键证据。
 
 | 外部主题 | 读者结果 | 正文去向 | 证据及边界 |
 |---|---|---|---|

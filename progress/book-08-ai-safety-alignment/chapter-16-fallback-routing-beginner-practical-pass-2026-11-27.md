@@ -16,7 +16,7 @@
 
 ## 研究证据
 
-- 2026-11-27 复核 [Google SRE Handling Overload](https://sre.google/sre-book/handling-overload/)、[RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2)、[OpenAI Agents SDK Models](https://openai.github.io/openai-agents-python/models/)、[LangGraph Fault Tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance)、[Anthropic Fable 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)及 [Refusals and fallback API 文档](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)。知识事实和证据边界补入 `research/agent-harness-failure-diagnostics-evidence-2026-11-18.md` 的 `2026-11-27 官方文档复核`。
+- 2026-11-27 复核 [Google SRE Handling Overload](https://sre.google/sre-book/handling-overload/)、[RFC 9110 §9.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2)、[OpenAI Agents SDK Models](https://openai.github.io/openai-agents-python/models/)、[LangGraph Fault Tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance)、[Anthropic Fable 5.2 发布页](https://www.anthropic.com/claude-fable-and-mythos-5-2)及 [Refusals and fallback API 文档](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)。知识事实和证据边界补入 `research/跨册专题/智能体与工具/agent-harness-failure-diagnostics-evidence-2026-11-18.md` 的 `2026-11-27 官方文档复核`。
 - 框架文档支持各自运行合同，Google SRE 数值只代表其服务案例，RFC 只定义 HTTP 方法语义。Anthropic 的产品路由与 beta API server-side fallback 不可混为同一合同；这些来源都不证明本地 fallback 已安全。
 
 ## 静态验收与限制

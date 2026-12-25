@@ -6,7 +6,7 @@
 
 - 正文：book-23-ai-infra/chapters/39-artifact管理-dataset-checkpoint-eval-report和deployment-package.md
 - 大纲：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/39-artifact管理-dataset-checkpoint-eval-report和deployment-package.md
-- 研究：research/book23-artifact-management-2026-12-02.md
+- 研究：research/book-23-ai-infra/book23-artifact-management-2026-12-02.md
 
 ## 编辑判断
 

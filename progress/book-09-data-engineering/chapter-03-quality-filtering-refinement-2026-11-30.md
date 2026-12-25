@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-新增来源笔记：[data-engineering-quality-filtering-evidence-2026-11-30.md](../../research/data-engineering-quality-filtering-evidence-2026-11-30.md)。核对了 CQF 2026 预印本、EMNLP 2025 JQL、NAACL 2024 训练数据过滤研究、C4 语料案例研究，以及 Dolma Toolkit 和 Presidio 官方文档。论文结论均限定在原论文的数据、模型、任务与评测范围内。
+新增来源笔记：[data-engineering-quality-filtering-evidence-2026-11-30.md](../../research/book-09-data-engineering/data-engineering-quality-filtering-evidence-2026-11-30.md)。核对了 CQF 2026 预印本、EMNLP 2025 JQL、NAACL 2024 训练数据过滤研究、C4 语料案例研究，以及 Dolma Toolkit 和 Presidio 官方文档。论文结论均限定在原论文的数据、模型、任务与评测范围内。
 
 ## 静态验收
 

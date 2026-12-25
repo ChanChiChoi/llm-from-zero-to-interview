@@ -8,7 +8,7 @@
 - 以 A/B/C 请求流转展开：固定 batch 的等待问题、每轮重新调度、token 与 KV 双预算、资源检查和状态提交。
 - 用 block size 4、token budget 5 的手工账本解释分块 prefill 与 decode 同轮安排。明确这是按增量申请 KV block 的教学假设，实际系统的预留时机可能不同。
 - 增加 prefill 与 decode 的延迟权衡、队列公平性、TTFT/TPOT 排查和面试回答；没有把某个框架或版本的策略泛化为行业统一做法。
-- 本章依据 2026-12-08 的一手研究与 vLLM v0.32.0 官方文档完成研究，证据及边界记录见 `research/book24-continuous-batching-evidence-2026-12-08.md`。
+- 本章依据 2026-12-08 的一手研究与 vLLM v0.32.0 官方文档完成研究，证据及边界记录见 `research/book-24-llm-inference-engine/book24-continuous-batching-evidence-2026-12-08.md`。
 
 ## 静态核对
 

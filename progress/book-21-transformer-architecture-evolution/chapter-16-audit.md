@@ -16,7 +16,7 @@
 
 ## 研究与结构决定
 
-本章已确认的[结构大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/16-Decoder-only与通用LLM.md)及[研究记录](../../research/decoder-only-general-llm-2026-11-20.md)列出职责、外部主题和证据边界。综合 T5、Wang 等、UL2、GPT-3 和 2025 年 encoder-decoder/decoder-only 比较研究，结构与目标须分轴讲；decoder-only 主流可解释为生成任务接口与训练/使用路径匹配、并在规模化模型上展示广泛任务能力，但这些来源没有完全因果隔离架构、数据、计算和微调贡献。T5 和后续比较提供不同任务/训练设置下的 encoder-decoder 反例。
+本章已确认的[结构大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/16-Decoder-only与通用LLM.md)及[研究记录](../../research/book-21-transformer-architecture-evolution/decoder-only-general-llm-2026-11-20.md)列出职责、外部主题和证据边界。综合 T5、Wang 等、UL2、GPT-3 和 2025 年 encoder-decoder/decoder-only 比较研究，结构与目标须分轴讲；decoder-only 主流可解释为生成任务接口与训练/使用路径匹配、并在规模化模型上展示广泛任务能力，但这些来源没有完全因果隔离架构、数据、计算和微调贡献。T5 和后续比较提供不同任务/训练设置下的 encoder-decoder 反例。
 
 按章节契约将原稿重组为六节：
 

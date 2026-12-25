@@ -14,7 +14,7 @@
 - 以“查支付服务异常并创建 P2 工单，禁止重启生产、禁止读取用户明细”为贯穿案例，让读者沿着工具选择、参数校验、授权、审批、外部执行、unknown 恢复和最终验收走完一次任务。
 - 将公式先行的讲法改为状态表、动作步骤、具体算例和故障路径；保留容量、比例、成本和错误率的面试级手算，未保留数学公式块。
 - 明确模型提出候选动作，执行器与策略服务负责验证和授权；把模型输出、审批事件、工具副作用、任务状态和审计记录区分开。
-- 本次新增核对 Microsoft Agent Framework 工作流/executor、Temporal Activity 和 OWASP Agentic Applications 2026 内容，技术发现与来源边界已记在 research/book11-chapter06-agent-platform-structure-evidence-2026-12-01.md。
+- 本次新增核对 Microsoft Agent Framework 工作流/executor、Temporal Activity 和 OWASP Agentic Applications 2026 内容，技术发现与来源边界已记在 research/book-11-system-design-interview/book11-chapter06-agent-platform-structure-evidence-2026-12-01.md。
 
 ## 静态检查
 

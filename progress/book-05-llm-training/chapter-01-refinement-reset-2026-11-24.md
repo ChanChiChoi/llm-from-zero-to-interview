@@ -4,7 +4,7 @@
 
 - 本轮按书册正文及章节契约核对第一章，不使用旧 progress 记录决定审阅范围或结论。
 - 对照契约 写作规范/全套书不同册的章节大纲结构/book-05-llm-training/01-训练总览.md，保持“将目标、数据、更新、系统和评估接成可追溯训练链”的中心。
-- 与近期 scaling-law 研究相关的原始证据和限制见 research/training-overview-scaling-evidence-2026-11-24.md。
+- 与近期 scaling-law 研究相关的原始证据和限制见 research/book-05-llm-training/training-overview-scaling-evidence-2026-11-24.md。
 
 ## 本次修改
 
@@ -28,4 +28,4 @@
 
 ## 交接
 
-第一章正文、研究证据和本次精修记录分别位于 book-05-llm-training/chapters/01-训练总览.md、research/training-overview-scaling-evidence-2026-11-24.md 和本记录中。后续按章节契约继续第2章，不依赖旧进度记录推断其完成状态。
+第一章正文、研究证据和本次精修记录分别位于 book-05-llm-training/chapters/01-训练总览.md、research/book-05-llm-training/training-overview-scaling-evidence-2026-11-24.md 和本记录中。后续按章节契约继续第2章，不依赖旧进度记录推断其完成状态。

@@ -21,7 +21,7 @@
 
 ## 研究证据
 
-- 新增：偏好与安全数据工程证据（research/preference-safety-data-audit-evidence-2026-12-01.md）
+- 新增：偏好与安全数据工程证据（research/book-09-data-engineering/preference-safety-data-audit-evidence-2026-12-01.md）
 - 本章的安全策略仍依赖第八册已批准的策略与威胁分类；正文只处理数据表达和审计。
 
 ## 静态验收
@@ -31,4 +31,3 @@
 - git diff --check 通过。
 - python3 scripts/build_pdfs.py --dry-run --book book-09-data-engineering 未能完成：环境找不到 Pandoc。
 - 没有运行自动化测试或示例代码。
-

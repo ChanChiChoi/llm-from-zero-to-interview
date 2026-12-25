@@ -7,7 +7,7 @@
 
 - 全篇审阅《大模型部署：从模型检查点（checkpoint）到可观测服务》，覆盖 §§7.1—7.18：服务契约、请求状态、运行时工件、prefill/decode、KV Cache、分页与共享、调度、量化、投机解码、RAG、工具调用、安全、延迟/吞吐/成本、排障、灰度、容量、故障案例和评估。
 - 章级扫描问题：请求状态和取消能否贯穿网关、引擎和工具执行；prefill 与 decode 的资源冲突如何体现于延迟；权重、KV 和临时状态怎样影响容量；量化和多 token 解码的收益如何按质量与系统指标共同验证；RAG/工具边界能否保留证据、权限和副作用语义；容量和成本能否按成功任务计算；故障案例和评估是否提供可复算、可证伪的过程。
-- 定向核验日期：2026-11-05。阅读 DistServe OSDI 2024 / arXiv:2401.09670v3 与 vLLM v0.33.0 Disaggregated Prefilling 文档；复核 vLLM v0.33.0 prefix caching 与 engine arguments、PagedAttention、SGLang、MQA/GQA、GPTQ、AWQ、speculative decoding、Medusa、EAGLE、RAG 原论文、PyTorch QAT、Little 定律、NDSS 2025 KV-cache 多租户侧信道研究、OWASP LLM01:2025 和 NIST AI RMF 1.0。版本、证据范围与限制见[推理服务证据记录](../../research/llm-inference-serving-evidence-2026-11-05.md)、[量化来源记录](../../research/weight-quantization-formats-and-ptq-2026.md)、[RAG 来源记录](../../research/rag-retrieval-and-evidence-pipeline-2026.md)及[生产服务 SLO 来源记录](../../research/production-system-design-and-slo-serving-2026.md)。
+- 定向核验日期：2026-11-05。阅读 DistServe OSDI 2024 / arXiv:2401.09670v3 与 vLLM v0.33.0 Disaggregated Prefilling 文档；复核 vLLM v0.33.0 prefix caching 与 engine arguments、PagedAttention、SGLang、MQA/GQA、GPTQ、AWQ、speculative decoding、Medusa、EAGLE、RAG 原论文、PyTorch QAT、Little 定律、NDSS 2025 KV-cache 多租户侧信道研究、OWASP LLM01:2025 和 NIST AI RMF 1.0。版本、证据范围与限制见[推理服务证据记录](../../research/跨册专题/系统与部署/llm-inference-serving-evidence-2026-11-05.md)、[量化来源记录](../../research/跨册专题/系统与部署/weight-quantization-formats-and-ptq-2026.md)、[RAG 来源记录](../../research/跨册专题/评测与安全/rag-retrieval-and-evidence-pipeline-2026.md)及[生产服务 SLO 来源记录](../../research/跨册专题/系统与部署/production-system-design-and-slo-serving-2026.md)。
 
 ## 候选主题与处置
 

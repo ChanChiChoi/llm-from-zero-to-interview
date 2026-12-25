@@ -6,7 +6,7 @@
 
 - 重写 book-23-ai-infra/chapters/63-reasoning-agent-unit-cost.md，将原稿重复的成本公式、例子、预算状态机和路由段落收束为14节。
 - 新建章节契约 写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/63-reasoning-agent-unit-cost.md，与正文的14个编号标题对应。
-- 新增研究记录 research/book23-reasoning-agent-unit-cost-2026-12-02.md。
+- 新增研究记录 research/book-23-ai-infra/book23-reasoning-agent-unit-cost-2026-12-02.md。
 - 新口径以固定任务 cohort 为分子/分母边界：所有尝试的已发生归属成本除以通过业务及安全验收的唯一 task 数。零成功 cohort 报告无定义；实际直接成本、共享成本分摊和潜在业务风险分别说明。
 - 内容链接到第48章成本治理、第61章容量规划、第62章 KV/state、第33章重试降级与第22册工具超时/幂等章节。未查看此前 progress/ 记录，也未查看或构建 PDF。
 

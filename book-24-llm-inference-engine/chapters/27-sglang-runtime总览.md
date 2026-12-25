@@ -15,7 +15,7 @@
 - [结构化输出](https://docs.sglang.io/docs/advanced_features/structured_outputs.md)、[Attention Backend](https://docs.sglang.io/docs/advanced_features/attention_backend.md)
 - [生产指标](https://docs.sglang.io/docs/references/production_metrics.md)、[可观测性](https://docs.sglang.io/docs/advanced_features/observability.md)
 - [SGLang 论文](https://arxiv.org/abs/2312.07104)
-- [本章研究证据与版本边界](../../research/book24-sglang-runtime-overview-evidence-2026-12-09.md)
+- [本章研究证据与版本边界](../../research/book-24-llm-inference-engine/book24-sglang-runtime-overview-evidence-2026-12-09.md)
 
 本文核对在线文档的日期为 2026-12-09。它们是滚动更新的文档，不代表所有旧版 SGLang 都具有相同参数或行为。
 

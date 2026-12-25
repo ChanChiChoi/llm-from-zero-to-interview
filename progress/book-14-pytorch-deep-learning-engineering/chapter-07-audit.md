@@ -4,7 +4,7 @@
 
 ## Scope 与章级扫描
 
-- 完整复读《分布式训练入门》§§0–7.23，并按 DDP 梯度归约与 loss 分母、sampler 尾部处理、torchrun 多节点 rendezvous、`no_sync()` 累积、DDP/FSDP 状态边界和集体通信排障定向核验。章级来源扫描于 2026-11-09 完成，主要使用 PyTorch 2.15 官方 distributed/DDP/torchrun/data/FSDP 文档；结论、来源版本及证据边界见[PyTorch API 边界研究记录](../../research/pytorch-training-api-boundaries-2026.md)。
+- 完整复读《分布式训练入门》§§0–7.23，并按 DDP 梯度归约与 loss 分母、sampler 尾部处理、torchrun 多节点 rendezvous、`no_sync()` 累积、DDP/FSDP 状态边界和集体通信排障定向核验。章级来源扫描于 2026-11-09 完成，主要使用 PyTorch 2.15 官方 distributed/DDP/torchrun/data/FSDP 文档；结论、来源版本及证据边界见[PyTorch API 边界研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)。
 - 本章保留既有骨架，将 rank/process group、数据并行与梯度尺度、启动与采样、通信与累积、状态分片与恢复、故障诊断串成六条教学链。没有新证据要求改变第十四册范围；完整集群调度、并行策略和生产 FSDP 系统设计仍交第五册。
 - 更新后的范围覆盖 2.15 文档所述 DDP 默认初始化同步、梯度 reduction、buffer 行为、`no_sync()` 上下文范围、sampler 补齐/截断、Join 和 debug API；正文分别限定固定拓扑、等步数/等分母假设和目标硬件测量边界。研究发现只写入 research；审阅决定与章节状态只记于 progress。
 

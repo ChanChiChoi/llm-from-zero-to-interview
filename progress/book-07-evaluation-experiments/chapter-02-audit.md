@@ -34,8 +34,8 @@
 - 重新读取 GPQA 原论文：Extended/main/Diamond 的题数和筛选条件、主集/Extended 正确率受选择影响；修正 74% 的解释为“排除专家事后明确确认的疏忽后的专家正确率估计”，不是“74% 题目客观”的比例。同步修正采访题库。
 - 读取 IFEval 原论文定义：25 类、541 个 prompts、prompt-level/instruction-level 与 strict/loose 指标；正文保留 loose 规则可能减少格式假阴性但增加假阳性的边界。
 - 对照 LiveBench v2 论文与 2026-11-03 项目主页：论文的按月增加/更新与主页约每半年完整刷新是不同时间层；访问日主页仍列 2026-01-08 为最新公开快照。正文明确版本状态需带日期，不承诺无污染。
-- 阅读 IRT 预印本摘要、模拟结果和局限；正文从“模型彼此相关”调整为“benchmark 模型数较少、能力分布可能偏斜/聚集/多峰”这一有来源支持的数据形态，并提示小模型池下题目级/排名推断可能不稳。研究事实及范围见 `research/benchmark-design-protocols-2026-11-03.md`。
-- 复核 OpenAI 官方 Evals 指南和弃用页：既有托管 evals 于 2026-10-31 转只读、dashboard/API 计划于 2026-11-30 关闭；指南建议新建/迭代时考虑 Datasets，弃用页另有 Promptfoo 迁移路径。正文把这些表述为动态平台文档中的不同建议，并保留再次核验提示；完整时间表证据在 `research/evaluation-design-uncertainty-and-contamination-2026.md`。
+- 阅读 IRT 预印本摘要、模拟结果和局限；正文从“模型彼此相关”调整为“benchmark 模型数较少、能力分布可能偏斜/聚集/多峰”这一有来源支持的数据形态，并提示小模型池下题目级/排名推断可能不稳。研究事实及范围见 `research/book-07-evaluation-experiments/benchmark-design-protocols-2026-11-03.md`。
+- 复核 OpenAI 官方 Evals 指南和弃用页：既有托管 evals 于 2026-10-31 转只读、dashboard/API 计划于 2026-11-30 关闭；指南建议新建/迭代时考虑 Datasets，弃用页另有 Promptfoo 迁移路径。正文把这些表述为动态平台文档中的不同建议，并保留再次核验提示；完整时间表证据在 `research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md`。
 - 多选扰动论文的“最多 8 位”只绑定作者模型、题库和扰动设置；正文明确不是跨 benchmark 的通用波动倍数。
 
 ## 代码、公式、链接与静态门禁

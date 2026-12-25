@@ -824,7 +824,7 @@ print(issues)
 14. [Anthropic: Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)：了解多轮任务如何记录完整轨迹、检查最终环境状态，并组合多个判分器；这是工程实践指南，不是跨任务效果保证。
 15. [Anthropic: Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations)：2026 年安全评测实践，涉及任务构造、评分 rubric、人工校准、污染控制和结果报告；其具体样本量与方法服务于该团队的安全评测，不应直接作为所有企业任务的统一门槛。
 
-本章新增研究证据的来源、核验范围和边界记录在[Benchmark 设计与评测协议证据（2026-11-30）](../../research/book07-benchmark-design-practical-evidence-2026-11-30.md)。既有 benchmark 设计方法的来源笔记见[Benchmark 设计与评测协议证据（2026-11-26）](../../research/book07-benchmark-design-evidence-2026-11-26.md)和[测量协议研究记录](../../research/benchmark-design-protocols-2026-11-03.md)。
+本章新增研究证据的来源、核验范围和边界记录在[Benchmark 设计与评测协议证据（2026-11-30）](../../research/book-07-evaluation-experiments/book07-benchmark-design-practical-evidence-2026-11-30.md)。既有 benchmark 设计方法的来源笔记见[Benchmark 设计与评测协议证据（2026-11-26）](../../research/book-07-evaluation-experiments/book07-benchmark-design-evidence-2026-11-26.md)和[测量协议研究记录](../../research/book-07-evaluation-experiments/benchmark-design-protocols-2026-11-03.md)。
 
 ## 2.16 本章小结
 

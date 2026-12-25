@@ -11,7 +11,7 @@
 ## 当前状态
 
 - 已完整回读正文、当前第十五册目录和有效章节中心；模块 02、03、04、05 已读取。
-- 已完成本轮联网研究，来源及支持边界见 [`book15-ch07-stable-diffusion-dalle-practical-evidence-2026-12-02.md`](../../research/book15-ch07-stable-diffusion-dalle-practical-evidence-2026-12-02.md)。
+- 已完成本轮联网研究，来源及支持边界见 [`book15-ch07-stable-diffusion-dalle-practical-evidence-2026-12-02.md`](../../research/book-15-multimodal-generative-models/book15-ch07-stable-diffusion-dalle-practical-evidence-2026-12-02.md)。
 - 正文同中心重写已完成：机器人海报贯穿文本条件、latent、去噪、采样、编辑、结构控制、质量评估、安全和成本；段内先解释输入与执行过程，再用公式概括。章节标题、层级和中心与基线一致。
 - 静态复核通过：75 个标题与基线一致，90 个代码/公式围栏标记成对，33 个数学块，Python 代码块与基线一致，未发现相对 Markdown 链接；`git diff --check` 通过。
 - 公式源码已人工复核，公式渲染未验证（环境缺少 Pandoc）；代码 demo 未运行。研究来源和适用边界见上方证据记录。

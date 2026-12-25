@@ -7,7 +7,7 @@
 ## 修改文件
 
 - 正文：`book-23-ai-infra/chapters/12-kubernetes与gpu资源管理.md`
-- 研究证据：`research/book23-kubernetes-gpu-resource-management-2026-12-02.md`，更正 DRA 核心 API GA 版本并追加 2026-12-08 官方资料复核。
+- 研究证据：`research/book-23-ai-infra/book23-kubernetes-gpu-resource-management-2026-12-02.md`，更正 DRA 核心 API GA 版本并追加 2026-12-08 官方资料复核。
 
 ## 教学调整
 

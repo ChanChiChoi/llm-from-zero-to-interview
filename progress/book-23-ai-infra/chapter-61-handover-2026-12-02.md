@@ -4,7 +4,7 @@
 
 - 重写 book-23-ai-infra/chapters/61-frontier-model-capacity-planning.md，删去重复段落、无来源的容量数字和重复的容量门槛表述。
 - 补齐对应章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/61-frontier-model-capacity-planning.md。
-- 新增 research/book23-frontier-model-capacity-planning-2026-12-02.md，记录版本化官方文档、论文、教学来源及边界。
+- 新增 research/book-23-ai-infra/book23-frontier-model-capacity-planning-2026-12-02.md，记录版本化官方文档、论文、教学来源及边界。
 - 内容覆盖服务容量边界、模型/工作负载/SLO 输入、权重与显式 KV 估算、每卡资源账本、prefill/decode 测量、MoE 和混合架构、admission、发布故障余量、证据等级及示例。
 
 ## 校验
@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-研究细节和适用边界见 research/book23-frontier-model-capacity-planning-2026-12-02.md。主要来源是 vLLM stable 优化文档、Transformers v5.15.0 KV cache 文档、DistServe OSDI 2024 论文以及两篇用于教学组织的工程文章。所有引擎特性均按来源版本限定；没有真实模型或硬件实测，也没有从示例推导生产容量承诺。
+研究细节和适用边界见 research/book-23-ai-infra/book23-frontier-model-capacity-planning-2026-12-02.md。主要来源是 vLLM stable 优化文档、Transformers v5.15.0 KV cache 文档、DistServe OSDI 2024 论文以及两篇用于教学组织的工程文章。所有引擎特性均按来源版本限定；没有真实模型或硬件实测，也没有从示例推导生产容量承诺。
 
 ## 后续
 

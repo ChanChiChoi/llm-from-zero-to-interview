@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-本轮核对 OpenAI Function Calling、Chat Completions 与 Responses API 参考、Responses 对话状态文档；Anthropic Messages 工具调用合同；Gemini Interactions 函数调用示例。University of Maryland CMSC389A Fall 2026 工具使用课程用于确认“请求—应用执行—结果回传—继续生成”的教学轨迹。证据链接及适用范围记录于 `research/tool-call-roundtrip-and-result-correlation-practical-evidence-2026-12-07.md`。
+本轮核对 OpenAI Function Calling、Chat Completions 与 Responses API 参考、Responses 对话状态文档；Anthropic Messages 工具调用合同；Gemini Interactions 函数调用示例。University of Maryland CMSC389A Fall 2026 工具使用课程用于确认“请求—应用执行—结果回传—继续生成”的教学轨迹。证据链接及适用范围记录于 `research/book-22-tool-protocol-ecosystem/tool-call-roundtrip-and-result-correlation-practical-evidence-2026-12-07.md`。
 
 本轮未找到具备可复现条件和结果数据的跨供应商调用 ID 生产案例，因此没有增加延迟、可靠性或成功率收益主张。生产层并发、重试、恢复与权限体系仍按本册及相关书册的后续章节处理。
 

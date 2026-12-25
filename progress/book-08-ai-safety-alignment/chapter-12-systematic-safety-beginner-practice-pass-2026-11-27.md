@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-2026-11-27 复核 InstructGPT 与 DPO 原始论文的 NeurIPS 正式页面、Brier 原始论文、语言模型校准研究、International AI Safety Report 2026 与 OWASP 的 2026 风险指南/Agent Control Standard。来源、支持范围和外推边界记录在 `research/safety-alignment-overview-2026-11-03.md`。
+2026-11-27 复核 InstructGPT 与 DPO 原始论文的 NeurIPS 正式页面、Brier 原始论文、语言模型校准研究、International AI Safety Report 2026 与 OWASP 的 2026 风险指南/Agent Control Standard。来源、支持范围和外推边界记录在 `research/跨册专题/训练与优化/safety-alignment-overview-2026-11-03.md`。
 
 ## 校验与遗留项
 

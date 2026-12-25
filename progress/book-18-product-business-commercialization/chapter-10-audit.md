@@ -15,7 +15,7 @@
 - 章节定向核对日期：2026-11-16。查阅 Google SRE Monitoring Distributed Systems 与 Service Level Objectives、NIST AI 600-1 出版页、OWASP GenAI LLM Top 10 2026、OpenAI Working with evals 与弃用时间线；延迟优化事实沿用同日已核对的官方指南。
 - OpenAI Evals 于 2026-10-31 转只读、计划 2026-11-30 关闭；正文按供应商平台时间快照陈述，不把平台行为写成通用评估方法。Evals 指南和弃用页列出的迁移入口侧重点不同，正文不指定唯一替代工具。
 - Google SRE 支持 SLI/SLO 定义及按用户重要行为选取指标的方法；不为章节数字提供统一目标阈值。NIST AI 600-1 是自愿风险管理参考，OWASP 2026 是社区风险分类指南；均不证明目标产品合规或安全。
-- 新增或核对的来源事实与证据边界写入[产品体验与上线运营来源记录](../../research/product-experience-sources-2026-11.md)。
+- 新增或核对的来源事实与证据边界写入[产品体验与上线运营来源记录](../../research/book-18-product-business-commercialization/product-experience-sources-2026-11.md)。
 
 ## Coverage map
 

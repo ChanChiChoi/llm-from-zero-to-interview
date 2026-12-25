@@ -14,7 +14,7 @@
 
 ## 研究与证据
 
-- 来源版本、支持范围和未验证事项：[研究记录](../../research/book24-serving-benchmark-evidence-2026-12-09.md)。
+- 来源版本、支持范围和未验证事项：[研究记录](../../research/book-24-llm-inference-engine/book24-serving-benchmark-evidence-2026-12-09.md)。
 - 本轮发现：不同工具的 TPOT/ITL 采样单位可以不同；SGLang 将 raw throughput 和按 SLO 过滤的 request goodput 分开；vLLM 提示重复运行可能复用 prefix cache，参数 sweep 支持 warmup 和重复试跑；MLPerf 场景示例说明固定并发与 Poisson 到达针对不同问题。
 - 没有运行服务器、压测客户端、GPU 或参数扫描；没有验证任何延迟、吞吐、goodput、SLO、置信度或调参收益。
 

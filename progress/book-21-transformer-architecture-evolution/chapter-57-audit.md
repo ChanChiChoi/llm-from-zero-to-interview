@@ -8,10 +8,10 @@
 
 ## 研究依据与编辑决定
 
-- [Qwen2.5 技术报告](../../research/open-weight-training-engineering-qwen25-llama31-gemma2-2026-11-24.md)支持 7T→18T 预训练数据、分阶段数据 mixture、领域数据、开放权重稠密模型与服务型 MoE 的区分、长序列阶段及按尺寸变化的许可证。完整语料和可复现处理结果不从报告外推。
+- [Qwen2.5 技术报告](../../research/book-21-transformer-architecture-evolution/open-weight-training-engineering-qwen25-llama31-gemma2-2026-11-24.md)支持 7T→18T 预训练数据、分阶段数据 mixture、领域数据、开放权重稠密模型与服务型 MoE 的区分、长序列阶段及按尺寸变化的许可证。完整语料和可复现处理结果不从报告外推。
 - 《The Llama 3 Herd of Models》v3 明确表格结果对应 Llama 3.1；公开 405B/15.6T 文本 token、128K tokenizer、数据清洗/配比、长上下文继续训练与基础设施描述。Meta 报告的压缩比及训练系统数据保留其样本和训练条件；FineWeb 论文用于确认模型权重与预训练语料公开是两个不同维度。
 - Gemma 2 报告支持各尺寸 token 数与 2B/9B 蒸馏、27B 从头训练的区别；Google 官方模型卡与官方说明用于确认数据说明、开放权重和 Gemma Terms 的分离。当前条款页更新日期另记于 research，不当作 2024 原始条款版本。
-- Stanford CS336 官方课程页面与课程笔记只用于观察 tokenization、数据处理、缩放、后训练之间的教学组织，不作为三家模型的技术事实来源。来源、阅读位置、版本和支持边界见[研究记录](../../research/open-weight-training-engineering-qwen25-llama31-gemma2-2026-11-24.md)。
+- Stanford CS336 官方课程页面与课程笔记只用于观察 tokenization、数据处理、缩放、后训练之间的教学组织，不作为三家模型的技术事实来源。来源、阅读位置、版本和支持边界见[研究记录](../../research/book-21-transformer-architecture-evolution/open-weight-training-engineering-qwen25-llama31-gemma2-2026-11-24.md)。
 
 ## 正文和同步
 

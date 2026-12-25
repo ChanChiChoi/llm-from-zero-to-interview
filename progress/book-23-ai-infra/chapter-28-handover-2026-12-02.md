@@ -12,7 +12,7 @@
 
 ## 依据
 
-详见 [本章研究记录](../../research/book23-prefill-decode-kv-cache-2026-12-02.md)。主要核对来源包括 vLLM 指标、基准和缓存文档、PagedAttention 原始论文、NVIDIA TensorRT-LLM 配置、SGLang 官方文档。
+详见 [本章研究记录](../../research/book-23-ai-infra/book23-prefill-decode-kv-cache-2026-12-02.md)。主要核对来源包括 vLLM 指标、基准和缓存文档、PagedAttention 原始论文、NVIDIA TensorRT-LLM 配置、SGLang 官方文档。
 
 ## 验收
 

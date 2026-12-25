@@ -16,7 +16,7 @@
 
 ## 研究核验与正文决定
 
-来源版本、实际阅读位置、教学组织材料及证据范围见[MoE 路由与专家结构研究记录](../../research/moe-routing-and-specialist-architecture-2026-11-20.md)。主要决定如下：
+来源版本、实际阅读位置、教学组织材料及证据范围见[MoE 路由与专家结构研究记录](../../research/book-21-transformer-architecture-evolution/moe-routing-and-specialist-architecture-2026-11-20.md)。主要决定如下：
 
 - 把 MoE 的路由对象限定为每层 token hidden state，不写成请求级领域模型选择。
 - 用一个完整路由式和不含真实分数的教学轨迹连接 expert selection、按 expert 打包、token identity 恢复与输出组合；组合权重是否归一化由具体模型决定。

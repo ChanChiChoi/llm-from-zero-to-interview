@@ -10,12 +10,12 @@
 - 将开篇落到合同助手随机切分得分高、遇到新版本合同却失败的项目问题；加入本章的项目排查顺序，帮助初学者先理解场景再读风险公式。
 - 在真实风险、经验风险、偏差方差、早停、正则化、精确重叠、分布变化和任务成功率等定义前补充具体问题与例子；增加代码跟读路径和资深工程师面试演练。
 - 更新污染研究口径：Spiesberger 论文改按 2026-11-07 更新的 arXiv v2 引用，MBPP 为 100%、CodeForces 为 76%，并写明语料范围和分母边界；Wang 等 ICLR 2026 实验改为按论文设置描述检测信号下降，不泛化为所有 RL/推理模型的结论。
-- 继续保留章节对评估协议、数据和模型证据边界的说明；正文研究事实及来源版本见 `research/generalization-contamination-evidence-2026-12-02.md`。
+- 继续保留章节对评估协议、数据和模型证据边界的说明；正文研究事实及来源版本见 `research/book-13-math-foundations/generalization-contamination-evidence-2026-12-02.md`。
 
 ## 涉及文件
 
 - `book-13-math-foundations/chapters/06-统计学习与泛化.md`
-- `research/generalization-contamination-evidence-2026-12-02.md`
+- `research/book-13-math-foundations/generalization-contamination-evidence-2026-12-02.md`
 
 ## 静态检查记录
 

@@ -12,7 +12,7 @@
 - 把 Jaccard、时间切分、扰动差值的例子移到公式前，并解释公式里的集合、时间和条件标记。
 - 将污染检测方法按“能访问什么证据”提前做选择表，再分别讲 Oren、ConStat、PaCoST、水印、AntiLeakBench、DCQ 和 RL 后训练方法的适用边界。
 - 说明成员推断是什么，并强调一次未命中或未发现行为信号都不能证明模型完全没见过材料。
-- 已阅读并核对 NAACL 2025 污染检测假设综述、TACL 2025 DCQ、NeurIPS 2024 ConStat、ICLR 2026 reasoning-model fragility 等一手论文页面；方法证据及边界集中保存在 `research/book07-contamination-trust-evidence-2026-11-26.md`。
+- 已阅读并核对 NAACL 2025 污染检测假设综述、TACL 2025 DCQ、NeurIPS 2024 ConStat、ICLR 2026 reasoning-model fragility 等一手论文页面；方法证据及边界集中保存在 `research/book-07-evaluation-experiments/book07-contamination-trust-evidence-2026-11-26.md`。
 
 ## 静态检查
 

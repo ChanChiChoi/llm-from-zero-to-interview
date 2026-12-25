@@ -117,7 +117,7 @@ DevOps、SRE、Data Platform 和 Model Platform 也可能横跨上述工作。De
 
 ## 2.9 证据与教学边界
 
-Google Cloud 的 MLOps 资料支持生命周期自动化视角，但主要针对预测型 AI；CNCF Platforms White Paper 支持内部平台体验与后端运行责任可以分离；MLflow 只作为 LLM trace 和 prompt evaluation 的产品实例；OpenTelemetry 用于核准遥测信号术语。这些资料不规定唯一的团队组织图。本章的能力映射是一种可用于讨论交付和交接的分析框架。[本章研究记录](../../research/book23-platform-roles-2026-12-01.md)
+Google Cloud 的 MLOps 资料支持生命周期自动化视角，但主要针对预测型 AI；CNCF Platforms White Paper 支持内部平台体验与后端运行责任可以分离；MLflow 只作为 LLM trace 和 prompt evaluation 的产品实例；OpenTelemetry 用于核准遥测信号术语。这些资料不规定唯一的团队组织图。本章的能力映射是一种可用于讨论交付和交接的分析框架。[本章研究记录](../../research/book-23-ai-infra/book23-platform-roles-2026-12-01.md)
 
 ## 本章面试题
 

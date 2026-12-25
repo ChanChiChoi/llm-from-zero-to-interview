@@ -12,7 +12,7 @@
 
 ## 研究与大纲
 
-本轮查阅 DeepSeek 2026-08-21 Vision-Exp 发布页、官方更新日志、Vision 指南和 Models & Pricing 页面；当前服务路由与图片处理规则绑定 2026-11-25 查阅日期。使用 V4.1-Flash 技术报告、1017 模型卡/配置时仅说明 V4.1-Flash 自身结构；Vision-Exp 的固定结构在本轮官方来源中仍为 unknown。另读取 ICLR 2026 *Log Probability Tracking of LLM APIs* 作为托管模型版本变化的一般研究背景，并查阅 MLflow 工程评测文章作为模型版本、提示和日期记账的组织参考；两者都不作为 DeepSeek 特定路由或架构事实。完整来源和支持边界见[研究记录](../../research/deepseek-v4-flash-vision-exp-model-identity-evidence-2026-11-25.md)。
+本轮查阅 DeepSeek 2026-08-21 Vision-Exp 发布页、官方更新日志、Vision 指南和 Models & Pricing 页面；当前服务路由与图片处理规则绑定 2026-11-25 查阅日期。使用 V4.1-Flash 技术报告、1017 模型卡/配置时仅说明 V4.1-Flash 自身结构；Vision-Exp 的固定结构在本轮官方来源中仍为 unknown。另读取 ICLR 2026 *Log Probability Tracking of LLM APIs* 作为托管模型版本变化的一般研究背景，并查阅 MLflow 工程评测文章作为模型版本、提示和日期记账的组织参考；两者都不作为 DeepSeek 特定路由或架构事实。完整来源和支持边界见[研究记录](../../research/book-21-transformer-architecture-evolution/deepseek-v4-flash-vision-exp-model-identity-evidence-2026-11-25.md)。
 
 新建[第八十五章完整大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/85-DeepSeek-V4-Flash-Vision-Exp模型身份与架构证据边界.md)，依次组织实验发布披露、alias 路由时间线、图像 token 预算与架构的区别、V4.1 结构证据对象、benchmark 边界、面试追问、资料判读练习和跨册分工。
 

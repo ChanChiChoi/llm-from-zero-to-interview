@@ -202,7 +202,7 @@ task-42 的恢复顺序是：先读当前 workspace revision；再确认 ci-884 
 ## 18.15 资料与证据边界
 
 - 产品合同：[Anthropic Messages API compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-on-demand)、[阈值压缩](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)、[OpenAI Agents SDK Sessions](https://openai.github.io/openai-agents-python/sessions/)、[OpenAI API token counting](https://developers.openai.com/api/docs/guides/token-counting)。访问日期：2026-12-07。
-- 研究样本：[DeepSeek-V3.2 技术报告 §4.4](https://arxiv.org/html/2512.02556v1)、[Benchmarks Are Surprisingly Compaction-Friendly v2](https://arxiv.org/abs/2610.31778v2)、[The Compaction Cliff](https://arxiv.org/abs/2608.22752)、[AutoCompact](https://arxiv.org/abs/2610.02163)。研究设置、分母和限制见[本章研究记录](../../research/book20-ch18-context-folding-evidence-2026-12-07.md)。
+- 研究样本：[DeepSeek-V3.2 技术报告 §4.4](https://arxiv.org/html/2512.02556v1)、[Benchmarks Are Surprisingly Compaction-Friendly v2](https://arxiv.org/abs/2610.31778v2)、[The Compaction Cliff](https://arxiv.org/abs/2608.22752)、[AutoCompact](https://arxiv.org/abs/2610.02163)。研究设置、分母和限制见[本章研究记录](../../research/book-20-agent-harness-runtime/book20-ch18-context-folding-evidence-2026-12-07.md)。
 - task-42、r41、r42、CI 和代码审查编号都是教学构造，不是本地事故记录。论文与产品文档支持各自报告的结果或 API 合同，不证明本仓库 Runtime 已实现这些行为，也不代表其他版本或服务。
 
 ## 本章面试题

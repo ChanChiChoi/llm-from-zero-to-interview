@@ -23,7 +23,7 @@
 ## 修改文件
 
 - 正文：`book-07-evaluation-experiments/chapters/12-评估体系综合设计与工程落地.md`
-- 来源证据：`research/book07-evaluation-system-engineering-evidence-2026-11-26.md`
+- 来源证据：`research/book-07-evaluation-experiments/book07-evaluation-system-engineering-evidence-2026-11-26.md`
 
 ## 验收状态
 

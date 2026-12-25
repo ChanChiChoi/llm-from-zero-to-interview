@@ -10,7 +10,7 @@
 
 ## 研究
 
-- 本轮已核对 Dynin-Omni 预印本的共享 masked-diffusion 路线及其评估范围、Unison 的联合理解/生成评估设计，以及 Hugging Face Transformers 当前多模态消息模板文档；新增证据和适用边界见 [`book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md`](../../research/book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md)。
+- 本轮已核对 Dynin-Omni 预印本的共享 masked-diffusion 路线及其评估范围、Unison 的联合理解/生成评估设计，以及 Hugging Face Transformers 当前多模态消息模板文档；新增证据和适用边界见 [`book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md`](../../research/book-15-multimodal-generative-models/book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md)。
 - 章节中的其他架构主张继续按原始论文/正式技术报告与产品接口证据分层处理；新结果不作为工业质量、延迟或架构普遍性的证明。
 
 ## 写作与验收
@@ -21,5 +21,5 @@
 - 复读后又修正三处教学衔接：把文档像素/文本/坐标/表格/版本的数据流图放在合同页面定位例子之前；明确同页行号与跨版本位置移动的区别；将 Unison 编辑例子标注为自构示意，不冒充基准原始样例。行内代码样式中的数学变量、运算和量纲按 04 改为行内公式，程序字段与标识符仍保留代码样式。
 - 静态验收通过：`git diff --check` 无输出；104 项标题行未变；118 个 Markdown 围栏标记配对；42 个块公式的花括号、`left/right` 与环境边界检查通过；未配对行内公式 0 处；相对链接无断链；唯一 Python demo 与精修前逐字一致，未运行。
 - `python3 scripts/build_pdfs.py --book book-15-multimodal-generative-models --dry-run` 因本地缺少 `pandoc` 失败。PDF 未重建，PDF/网页公式视觉渲染尚未验收；在可用渲染环境下应补做。该限制不影响已完成的 Markdown 正文和静态源码检查。
-- 研究事实和边界记录于 [`book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md`](../../research/book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md)；本轮额外复查 Qwen3.5 官方模型卡截至 2026-12-03 的 early-fusion 与 vision-encoder 两项描述，保留“不得由前者推断 encoder-free”的边界。
+- 研究事实和边界记录于 [`book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md`](../../research/book-15-multimodal-generative-models/book15-ch10-unified-multimodal-practical-evidence-2026-12-03.md)；本轮额外复查 Qwen3.5 官方模型卡截至 2026-12-03 的 early-fusion 与 vision-encoder 两项描述，保留“不得由前者推断 encoder-free”的边界。
 - 下一步继续第十五册第十一章；全局精修目标仍覆盖第七册至第二十四册，不依据旧 progress 记录跳章。

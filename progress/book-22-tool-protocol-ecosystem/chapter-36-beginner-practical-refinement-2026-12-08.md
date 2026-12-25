@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-- 研究证据：[Plugin、Action 与服务边界](../../research/book22-ch36-plugin-package-action-service-boundary-evidence-2026-12-08.md)。
+- 研究证据：[Plugin、Action 与服务边界](../../research/book-22-tool-protocol-ecosystem/book22-ch36-plugin-package-action-service-boundary-evidence-2026-12-08.md)。
 - 核验 OpenAI Plugin architecture/Skills/package 文档、Microsoft 365 Copilot Plugin overview、manifest schema、MCP/API plugin、package、Cowork、remote MCP 配置和 validation 文档。
 - 本轮依据 2026-12-08 的官方在线页面更新正文；区分产品路线、manifest 层次、运行时和服务部署，不将单一产品术语推广为标准。
 

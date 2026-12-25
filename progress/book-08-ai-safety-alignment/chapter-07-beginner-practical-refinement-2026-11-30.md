@@ -10,7 +10,7 @@
 
 ## 证据记录
 
-研究页面：[Verbalizable Representations Form a Global Workspace in Language Models](https://transformer-circuits.pub/2026/workspace/index.html)。论文主要报告 Claude Sonnet 4.5，并在指定的其他 Claude checkpoint 上复核部分观察；西班牙语实验用 8 段文本比较不同任务下的 J-lens 方向干预。研究记录和外推边界见 [mechanistic-interpretability-global-workspace-evidence-2026-11-30.md](../../research/mechanistic-interpretability-global-workspace-evidence-2026-11-30.md)。
+研究页面：[Verbalizable Representations Form a Global Workspace in Language Models](https://transformer-circuits.pub/2026/workspace/index.html)。论文主要报告 Claude Sonnet 4.5，并在指定的其他 Claude checkpoint 上复核部分观察；西班牙语实验用 8 段文本比较不同任务下的 J-lens 方向干预。研究记录和外推边界见 [mechanistic-interpretability-global-workspace-evidence-2026-11-30.md](../../research/book-08-ai-safety-alignment/mechanistic-interpretability-global-workspace-evidence-2026-11-30.md)。
 
 ## 静态验收
 

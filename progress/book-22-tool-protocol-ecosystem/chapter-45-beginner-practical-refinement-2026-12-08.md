@@ -9,7 +9,7 @@
 ## 文件
 
 - 直接替换：`book-22-tool-protocol-ecosystem/chapters/45-工具调用的成本延迟与并发取舍.md`
-- 研究证据：`research/book22-ch45-tool-call-cost-latency-concurrency-evidence-2026-12-08.md`
+- 研究证据：`research/book-22-tool-protocol-ecosystem/book22-ch45-tool-call-cost-latency-concurrency-evidence-2026-12-08.md`
 
 ## 主要改动
 

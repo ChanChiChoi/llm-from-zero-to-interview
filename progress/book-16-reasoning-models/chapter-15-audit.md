@@ -33,7 +33,7 @@ sed -n '/^~~~python$/,/^~~~$/p' 'book-16-reasoning-models/chapters/15-preserve-t
 
 - 实际输出与正文一致：append-only 为 compatible；编辑历史和工具 schema 变更为 prefix_mismatch；切换模型为 model_mismatch。代码内断言覆盖四种结果；没有真实 provider API 调用。
 - 连续复读只修改公式及其变量说明；可执行语句、依赖、运行环境、输入输出和预期结果均未改变，沿用 2026-11-13 CPython 3.12.9 验证，不重新运行。
-- 2026-11-13 官方来源分别支持其所在句子的 API 合同；研究来源与范围记录于[推理时计算与评估研究记录 §12.1](../../research/test-time-compute-and-evaluation-2026.md)。来源证据只支持所列 provider、model/API surface 和文档状态，不支持“公开完整 CoT”或统一隐藏状态机制。
+- 2026-11-13 官方来源分别支持其所在句子的 API 合同；研究来源与范围记录于[推理时计算与评估研究记录 §12.1](../../research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md)。来源证据只支持所列 provider、model/API surface 和文档状态，不支持“公开完整 CoT”或统一隐藏状态机制。
 - 全章 9 个 Markdown 链接中的 2 个本地章节链接指向第十九章和第二十册第十七章，目标均存在；唯一公式块与 6 个围栏标记配对，未使用 `operatorname`。本章简介、目录摘要已能准确概括修订后职责，无需同步。
 - 复核 INTERVIEW_BANK.md、EXERCISES.md、GLOSSARY_EN_ZH.md 和 KNOWLEDGE_GRAPH.md 已有 preserve thinking、state replay、provider compatibility 相关题目与术语，不重复添加配套内容。
 - 状态分类表和 provider 合同表承担主要视觉比较；本章不需额外 Mermaid 图。公式与代码围栏配对，git diff --check 通过。

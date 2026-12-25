@@ -15,7 +15,7 @@
 
 ## 证据与检查
 
-- 外部论文、benchmark 官方项目页与工程指南的核验结果及边界记在[研究证据](../../research/book07-evaluation-overview-evidence-2026-11-26.md)。
+- 外部论文、benchmark 官方项目页与工程指南的核验结果及边界记在[研究证据](../../research/book-07-evaluation-experiments/book07-evaluation-overview-evidence-2026-11-26.md)。
 - `git diff --check` 通过。
 - Markdown 静态核对：41 个标题；8 个围栏标记且数量成对；识别到 24 个链接，所有相对链接目标存在。
 - 未运行示例代码或统计实验；未构建 PDF；未做读者试读。

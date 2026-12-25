@@ -21,7 +21,7 @@
 | `invalid_data`、`evaluator_error`、`pending` 与执行状态混在同一枚举 | §11.8、§14.5 | 拆成 `input_validation`、`execution`、`scoring`、`maturity` 四个独立状态轴，并通过无效输入、judge 超时、远端结果未知和线上结果未成熟说明可组合关系。 |
 | 企业知识助手案例跨节更换对象，读者难沿同一案例判断证据 | §§1—2、§8 | 统一采用权限敏感的企业知识助手，贯穿数据、判分、污染、专项证据、线上实验、统计和回归修复；例子全标为合成数据。 |
 
-新发现资料的 URL、阅读范围、版本、来源事实和证据边界见 `research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md` 的 2026-11-03 补充项。本审计只记录本章候选去向和编辑决定。
+新发现资料的 URL、阅读范围、版本、来源事实和证据边界见 `research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md` 的 2026-11-03 补充项。本审计只记录本章候选去向和编辑决定。
 
 ## 正文修改与可复算例子
 
@@ -49,7 +49,7 @@
 
 ## evidence
 
-- 2026-11-03 定向核验的官方资料包括 MLflow Tracking、GenAI Evaluation Datasets、Regression Testing、OpenTelemetry GenAI events，以及 OpenAI Evaluation Best Practices、Working with evals 和 Trace grading。具体来源、实际阅读范围、动态状态和限制只记在 `research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`。
+- 2026-11-03 定向核验的官方资料包括 MLflow Tracking、GenAI Evaluation Datasets、Regression Testing、OpenTelemetry GenAI events，以及 OpenAI Evaluation Best Practices、Working with evals 和 Trace grading。具体来源、实际阅读范围、动态状态和限制只记在 `research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`。
 - OpenTelemetry 旧站点页面已迁移；新链接指向 GitHub `gen-ai-events.md`。草案当前为 Development，字段不能证明参考答案、rubric 或 judge 有效。
 - OpenAI 文档中的托管 Evals 时间线是官方计划，不是本地账户状态的观察；本次未登录核验项目权限。
 - HELM 的具体比较定位仍以原论文与本章引用为准；OpenAI 收据检查材料属于平台方单一工程案例，不被用作跨任务因果收益证据。

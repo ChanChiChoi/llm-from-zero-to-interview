@@ -19,7 +19,7 @@
 
 - SpeechQM-Agent，Findings of ACL 2026 正式论文（v2）。阅读摘要、引言、Figure 1 与任务工作流、方法 §2、结果 §5、限制部分。依赖来源包括输入/格式和文件完整性、转录、静音/VAD、文本内容等检查；将自然语言质检要求拆为原子任务并建立有依赖的 DAG，监控失败和低置信结果并重跑或转人工。论文报告的专家一致度和相对人工成本/时间只用于本段案例说明，不外推到本章所有模态；作者指出当前评估集中于 audio-transcript，受规划模型质量影响，尚不能发现口音/方言分布不均。
 - DeepLearning.AI《Building Multimodal Data Pipelines》课程页面。查看课程前置、课程目录和描述，作为实践教学组织样本：按转录/OCR、视频帧/片段时间描述、再到多模态检索管线逐层推进。课程介绍不证明学习效果或生产收益，只用于检查本章的实践路径是否连贯。
-- 已重新读取本轮相关写作规范 02、03、04、05、初学者讲解研究笔记和锚点示例；本章既有多模态数据研究证据见 [2026-11-03 研究记录](../../research/multimodal-data-curation-2026-11-03.md)。新外部研究事实及来源边界另记于 `research/multimodal-dataset-quality-workflows-2026-11-27.md`。
+- 已重新读取本轮相关写作规范 02、03、04、05、初学者讲解研究笔记和锚点示例；本章既有多模态数据研究证据见 [2026-11-03 研究记录](../../research/跨册专题/数据与实验/multimodal-data-curation-2026-11-03.md)。新外部研究事实及来源边界另记于 `research/book-09-data-engineering/multimodal-dataset-quality-workflows-2026-11-27.md`。
 
 ## 验收与遗留项
 

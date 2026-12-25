@@ -24,7 +24,7 @@
 | Grok 4.20 Multi-agent | 作为 provider runtime 案例，记录 beta、leader 输出、4/16 配置映射与加密的子 Agent 状态。 | xAI 官方动态文档，2026-11-16 核阅；字段只支持该 endpoint 合同，不外推一般模型能力或生产 SLO。 |
 | 协议和大型 Runtime 实现 | 本章保留架构边界，深入运行时/协议设计交第二十、二十二册。 | 沿本册分工和章节链接处理，避免重复专章。 |
 
-- **研究证据：** Kimi K2.6 与 Grok 4.20 的来源、阅读位置、revision、支持事实及发布方/动态文档边界记录于[Agent Swarm 产品与 Multi-agent runtime 来源记录](../../research/agent-swarm-runtime-evidence-2026-11.md)。原有多 Agent benchmark 和实验资料仍在[Agent 环境与多 Agent 评估资料](../../research/agent-environments-multi-agent-2026-11.md)。本审计不把进度写入 research。
+- **研究证据：** Kimi K2.6 与 Grok 4.20 的来源、阅读位置、revision、支持事实及发布方/动态文档边界记录于[Agent Swarm 产品与 Multi-agent runtime 来源记录](../../research/跨册专题/智能体与工具/agent-swarm-runtime-evidence-2026-11.md)。原有多 Agent benchmark 和实验资料仍在[Agent 环境与多 Agent 评估资料](../../research/book-17-agent-tool-use/agent-environments-multi-agent-2026-11.md)。本审计不把进度写入 research。
 - **结构决定：** 保留主干和现有编号；把 Kimi K2.6/Grok 4.20 明确为通用主线后的特定产品/runtime 案例，不将它们作为协作架构的普遍定义。正文说明“Agent Swarm”在本章前半作通用架构名、Kimi 案例使用厂商的具体描述。
 
 ## coverage_map

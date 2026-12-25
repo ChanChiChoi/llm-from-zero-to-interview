@@ -15,7 +15,7 @@
 
 ## 研究与静态核对
 
-- 新增研究证据见 research/book-06-decoding-controls-2026-12-09.md。
+- 新增研究证据见 research/book-06-llm-deployment/book-06-decoding-controls-2026-12-09.md。
 - 代码 demo 保留“静态审阅，未运行”状态；未运行 Python、测试、benchmark、模型评测或 PDF 构建。
 - 与原文件对照时须忽略 fenced code 里的 Python 注释行；章节标题保持不变，代码围栏成对。
 - 执行 git diff --check，通过。

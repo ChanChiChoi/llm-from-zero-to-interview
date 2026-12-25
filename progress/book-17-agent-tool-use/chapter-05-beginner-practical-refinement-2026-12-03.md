@@ -20,7 +20,7 @@
 
 ## 研究证据
 
-本轮核对论文原始页面、官方框架文档和工程文章；来源、论文版本、采用事实与外推边界见[第五章研究记录](../../research/book17-ch05-memory-evidence-2026-12-03.md)。重点使用 LongMemEval、MemoryAgentBench、Mem2ActBench、AdaMem、OP-Bench 和 PS-Bench 的任务划分或边界；框架事实核对 LangGraph Memory、OpenAI Agents SDK Sessions；安全风险参考 OWASP 2025 LLM Top 10。没有复现论文基准或运行框架示例。
+本轮核对论文原始页面、官方框架文档和工程文章；来源、论文版本、采用事实与外推边界见[第五章研究记录](../../research/book-17-agent-tool-use/book17-ch05-memory-evidence-2026-12-03.md)。重点使用 LongMemEval、MemoryAgentBench、Mem2ActBench、AdaMem、OP-Bench 和 PS-Bench 的任务划分或边界；框架事实核对 LangGraph Memory、OpenAI Agents SDK Sessions；安全风险参考 OWASP 2025 LLM Top 10。没有复现论文基准或运行框架示例。
 
 ## 静态核对
 

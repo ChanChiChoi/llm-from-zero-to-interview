@@ -10,7 +10,7 @@ Checkpoint 可以理解成训练程序在某个时刻留下的“可恢复存档
 
 本章讨论训练状态如何捕获、分片写入、确认完整、加载并验证。模型权重导出、训练恢复和训练中为节省显存而重算激活，是三种不同的用途；第 9 章介绍文件系统与对象存储本身，第 11 章介绍容器、驱动和 CUDA 环境。
 
-下面会用 PyTorch Distributed Checkpoint（DCP）和 DeepSpeed 举例。它们是具体框架的能力，不是通用存档格式。PyTorch 文档说明 DCP 可以由多个 rank 并行保存和加载，并在受支持的状态布局中于加载时重分片；DeepSpeed 的 Universal Checkpointing 也有自己的格式和拓扑条件。详细来源、版本与边界见[本章研究记录](../../research/book23-checkpoint-lifecycle-2026-12-01.md)及其中 2026-12-08 的复核补充。[PyTorch DCP 文档](https://docs.pytorch.org/docs/main/distributed/checkpoint.html) [DeepSpeed Universal Checkpointing 指南](https://www.deepspeed.ai/tutorials/universal-checkpointing/)
+下面会用 PyTorch Distributed Checkpoint（DCP）和 DeepSpeed 举例。它们是具体框架的能力，不是通用存档格式。PyTorch 文档说明 DCP 可以由多个 rank 并行保存和加载，并在受支持的状态布局中于加载时重分片；DeepSpeed 的 Universal Checkpointing 也有自己的格式和拓扑条件。详细来源、版本与边界见[本章研究记录](../../research/book-23-ai-infra/book23-checkpoint-lifecycle-2026-12-01.md)及其中 2026-12-08 的复核补充。[PyTorch DCP 文档](https://docs.pytorch.org/docs/main/distributed/checkpoint.html) [DeepSpeed Universal Checkpointing 指南](https://www.deepspeed.ai/tutorials/universal-checkpointing/)
 
 ## 10.1 三种不同的“Checkpoint”
 

@@ -15,4 +15,4 @@
 - 未运行代码/测试、未做 GitHub/PDF 实际渲染视觉检查（沿用既有边界）；未更新 PDF。
 
 ## 交接
-- 第一册本轮审核与面试题完成；后续书籍队列见 `progress/full-series-audit-queue-2026-12-24.md`，下一入口为第二册。
+- 第一册本轮审核与面试题完成；后续书籍队列见 `progress/全系审阅/full-series-audit-queue-2026-12-24.md`，下一入口为第二册。

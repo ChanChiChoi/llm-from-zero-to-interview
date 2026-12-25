@@ -41,7 +41,7 @@
 ## 配套同步与未关闭门禁
 
 - 更新 `PAPERS.md` 第九册第八章入口，加入 HUMAINE 与 MENLO，收紧 MRL 结果边界，并把原来指向不存在 `research/book-09-ch08-...` 的维护链接改为本审计及多语言拒答研究证据。
-- 扩充 `research/human-preference-evaluation-and-rater-protocols-2026-11-03.md` 中 MENLO 的英文模板来源和提示本地原创局限；新增 `research/multilingual-safety-refusal-transfer-2026-11-03.md` 仅记录 MRL 论文事实、版本、阅读范围和证据边界。
+- 扩充 `research/跨册专题/评测与安全/human-preference-evaluation-and-rater-protocols-2026-11-03.md` 中 MENLO 的英文模板来源和提示本地原创局限；新增 `research/book-09-data-engineering/multilingual-safety-refusal-transfer-2026-11-03.md` 仅记录 MRL 论文事实、版本、阅读范围和证据边界。
 - 章节职责和顺序未变，不改简介、目录、plan.md、题库、术语表或知识图谱。
 - 仍待后续最终门禁：Python demo 动态运行、GitHub Mermaid/MathJax 页面渲染、历史外链全量复核和第九册连续复读。本轮不更新 PDF，也不运行章节代码、测试、模型或 benchmark。
 - **下一步：** 按目录进入第九章《多模态、语音与视频数据》；全套书精修 goal 继续保持 active。

@@ -14,7 +14,7 @@
 - Clarified that block size and tensor address formats depend on runtime/backend.
 - Added the capacity edge case: incrementally growing Decode requests need an explicit no-space policy; merely skipping a request can deadlock.
 - Added cancellation/failure cleanup, double-free checks, practical observability and workload scenarios.
-- Added research evidence: research/book24-paged-kv-cache-evidence-2026-12-09.md.
+- Added research evidence: research/book-24-llm-inference-engine/book24-paged-kv-cache-evidence-2026-12-09.md.
 
 ## Sources reviewed
 

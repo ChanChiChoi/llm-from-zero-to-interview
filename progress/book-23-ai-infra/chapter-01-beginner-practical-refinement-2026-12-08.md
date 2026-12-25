@@ -10,7 +10,7 @@
 
 ## 证据与核验
 
-- 重新浏览 Kubernetes GPU scheduling、Slurm GRES、NVIDIA DCGM 健康/诊断、OpenTelemetry signals 和 MLSys Fall 2026 官方/项目页面；核心事实仍成立，访问日期更新记入 `research/book23-ai-infra-foundations-2026-12-01.md`。
+- 重新浏览 Kubernetes GPU scheduling、Slurm GRES、NVIDIA DCGM 健康/诊断、OpenTelemetry signals 和 MLSys Fall 2026 官方/项目页面；核心事实仍成立，访问日期更新记入 `research/book-23-ai-infra/book23-ai-infra-foundations-2026-12-01.md`。
 - 有效 02a 的八个 H2 与正文逐字一致；研究记录相对链接已校正并解析到存在的文件。正文无代码围栏或公式。
 - 章节 `git diff --check` 通过；正文范围为删除重复小结、保留大纲要求的研究记录入口。
 

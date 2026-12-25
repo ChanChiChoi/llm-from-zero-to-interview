@@ -15,7 +15,7 @@
 
 ## 研究依据
 
-2026-11-27 复核 ACL Anthology、arXiv 原始页面。证据及适用范围已补入 `research/activation-steering-evidence-2026-11-03.md`：SteerEval 的行为粒度分层、Findings of ACL 2026 对 CAA steering 的安全审计、SteerScope 多维评估预印本。论文数字均限定于各自评测设置，不外推为线上攻击率或生产保证。
+2026-11-27 复核 ACL Anthology、arXiv 原始页面。证据及适用范围已补入 `research/跨册专题/综合研究/activation-steering-evidence-2026-11-03.md`：SteerEval 的行为粒度分层、Findings of ACL 2026 对 CAA steering 的安全审计、SteerScope 多维评估预印本。论文数字均限定于各自评测设置，不外推为线上攻击率或生产保证。
 
 ## 校验与遗留项
 

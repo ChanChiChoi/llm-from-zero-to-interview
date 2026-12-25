@@ -23,7 +23,7 @@
 
 ## 研究核验与正文决定
 
-来源版本、检索范围、阅读位置和证据边界见[小模型与边缘 Transformer 研究记录](../../research/small-models-edge-transformer-design-2026-11-20.md)。正文分别使用 MobileLLM 的小参数结构与 iPhone 13 profile、OpenELM 的 layer-wise scaling 与 Apple Silicon/MLX 报告、SmolLM2 的分阶段数据设计、ACL 2025 的 68 模型/两块边缘板评估、Gemma 3n 官方 PLE/MatFormer 说明，以及 MobileMoE 的指定手机与自定义算子报告。这些材料分别回答参数分配、数据配方、结构机制和设备测量问题，不能拼成端侧效率排名；手机 profile 绑定模型、量化、硬件、runtime 和负载，没有本地设备复现。
+来源版本、检索范围、阅读位置和证据边界见[小模型与边缘 Transformer 研究记录](../../research/book-21-transformer-architecture-evolution/small-models-edge-transformer-design-2026-11-20.md)。正文分别使用 MobileLLM 的小参数结构与 iPhone 13 profile、OpenELM 的 layer-wise scaling 与 Apple Silicon/MLX 报告、SmolLM2 的分阶段数据设计、ACL 2025 的 68 模型/两块边缘板评估、Gemma 3n 官方 PLE/MatFormer 说明，以及 MobileMoE 的指定手机与自定义算子报告。这些材料分别回答参数分配、数据配方、结构机制和设备测量问题，不能拼成端侧效率排名；手机 profile 绑定模型、量化、硬件、runtime 和负载，没有本地设备复现。
 
 正文区分模型文件字节、峰值运行内存、prefill、逐 token decode、任务质量、能耗与热稳态；解释参数共享、GQA、稀疏/线性 attention、MoE、量化和输入压缩各自改变的对象及仍存成本；把架构潜力与 runtime/kernel 的目标设备证据分开。保留两个对齐职责的比较表，不加入未绑定工作负载的性能数字、部署 gate 或假设 benchmark。
 
@@ -37,7 +37,7 @@
 
 - 正文 H2 为连续的 `23.1—23.5`；包含两张职责不同的 Markdown 表，无数学定界符、`math`/代码围栏或 Mermaid，公式专项渲染门禁不适用。
 - 正文与章节大纲、本章研究记录、审计、架构审计、全局进度、第二十一册目录、配套题目及 PAPERS 新增链接的本地目标均已检查：15 份相关 Markdown 文件共检查 200 个链接，未发现缺失目标；练习 31AB、面试题 31Y 与新增术语分别检查唯一性；表格列数与 `git diff --check` 已检查。
-- `PAPERS.md` 全文件扫描仍有 23 个既有失效链接实例，已在[共享索引本地链接审计](../shared-index-local-links-audit-2026-11-19.md)登记；本章新增研究记录链接目标存在。
+- `PAPERS.md` 全文件扫描仍有 23 个既有失效链接实例，已在[共享索引本地链接审计](../写作与维护/shared-index-local-links-audit-2026-11-19.md)登记；本章新增研究记录链接目标存在。
 - 未运行代码、测试、模型、API、kernel、benchmark 或 PDF 构建/更新。
 - 目标读者试读、正文外链逐条终审和第二十一册连续复读留待后续全册门禁；既有第 12、14、18、20、21 章公式的 GitHub MathJax 实际渲染待验。本章无公式。
 

@@ -8,7 +8,7 @@
 
 - 重写 `book-21-transformer-architecture-evolution/chapters/21-MoE路线Switch-GShard-Mixtral-DeepSeek.md`：以一个明确标注为虚构的 token 路由示例说明 router 排序、top-k、按 expert 打包、执行、按 token 还原和输出合并；再比较 token-choice、expert-choice、GShard、Switch、Mixtral 和 DeepSeekMoE。
 - 将 capacity overflow、gate 权重和 expert 专业化说明限定在具体论文/实现范围；把 router loss 与容量公式留给第五册第四章，把通信和 Dense/MoE 服务账本留给第二十二章。
-- 新增[研究记录](../../research/moe-routing-practical-teaching-evidence-2026-12-07.md)，汇总原始论文与 CMU、Stanford 课程材料。论文证据和教学组织建议分开记录。
+- 新增[研究记录](../../research/book-21-transformer-architecture-evolution/moe-routing-practical-teaching-evidence-2026-12-07.md)，汇总原始论文与 CMU、Stanford 课程材料。论文证据和教学组织建议分开记录。
 
 ## 静态验收
 

@@ -13,7 +13,7 @@
 
 ## 研究依据
 
-新的一手证据与边界见 `research/reward-hacking-production-incidents-2026-11-27.md`。本轮在线核对 OpenAI Hugging Face 事件技术报告和 Anthropic *Training a Misaligned Reward Seeker* 官方报告；原有 Gao 等人的 reward-model overoptimization 论文及 2025—2026 reward-hacking 研究页也已重新核对。正文数值均限于来源所述研究 run、评测和内部初步对照。
+新的一手证据与边界见 `research/book-08-ai-safety-alignment/reward-hacking-production-incidents-2026-11-27.md`。本轮在线核对 OpenAI Hugging Face 事件技术报告和 Anthropic *Training a Misaligned Reward Seeker* 官方报告；原有 Gao 等人的 reward-model overoptimization 论文及 2025—2026 reward-hacking 研究页也已重新核对。正文数值均限于来源所述研究 run、评测和内部初步对照。
 
 ## 校验与遗留项
 

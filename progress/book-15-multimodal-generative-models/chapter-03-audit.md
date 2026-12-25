@@ -19,7 +19,7 @@
 
 | 候选主题 | 来源证据 | 去向与决定 |
 | --- | --- | --- |
-| 全局指标与 patch 级 dense feature 的取舍 | Siméoni et al., [DINOv3 arXiv v1](https://arxiv.org/abs/2508.10104v1)，核对摘要、引言、§§4.1–4.3、§§5.1、5.3。作者报告其长时程训练中全局指标提高而 patch 级相似结构/密集任务表现可能退化，并提出 Gram anchoring、高分辨率适配和文本对齐阶段。 | 纳入 §6.4，解释论文特定机制与阶段；明确不推广为所有视觉塔的通用正则项，也不声称本地复现。来源细节和边界写入[研究记录](../../research/multimodal-systems-and-evaluation-2026.md)。 |
+| 全局指标与 patch 级 dense feature 的取舍 | Siméoni et al., [DINOv3 arXiv v1](https://arxiv.org/abs/2508.10104v1)，核对摘要、引言、§§4.1–4.3、§§5.1、5.3。作者报告其长时程训练中全局指标提高而 patch 级相似结构/密集任务表现可能退化，并提出 Gram anchoring、高分辨率适配和文本对齐阶段。 | 纳入 §6.4，解释论文特定机制与阶段；明确不推广为所有视觉塔的通用正则项，也不声称本地复现。来源细节和边界写入[研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)。 |
 | 多层 ViT 特征注入 | Qwen Team, [Qwen3-VL Technical Report v2](https://arxiv.org/abs/2511.21631v2)，报告描述 DeepStack 使用多层视觉特征加强视觉—语言对齐。 | 在 §4.4 作为架构实例，说明可能在最终视觉层之前接入中间层；不推成所有 VLM 的必要设计或独立效果证据。论文入口已在 `PAPERS.md`，术语已有 `GLOSSARY_EN_ZH.md` 条目。 |
 | 固定视觉塔的实现和输入预处理 | OpenAI CLIP [固定 revision `model.py`](https://github.com/openai/CLIP/blob/a1d071733d7111c9c014f024669f959182114e33/clip/model.py) 与 [`clip.py`](https://github.com/openai/CLIP/blob/a1d071733d7111c9c014f024669f959182114e33/clip/clip.py)；Transformers [CLIPImageProcessor 官方文档](https://huggingface.co/docs/transformers/model_doc/clip)，访问日期 2026-11-11。 | 在 §§0.2、3.5、7.4 贴近实现结论引用；固定源码事实只限该 revision，动态 API 文档和默认值绑定库/权重版本，不推广至所有模型。 |
 | 视觉主线的基础机制 | ResNet、ViT、CLIP、SigLIP、MAE 与 Swin 原论文分别支持残差 CNN、patch Transformer、图文对齐、sigmoid 配对目标、掩码重建和窗口层级 attention 的机制说明。 | 保留为已有主线的机制来源；不把论文实验结果横向拼成单因素排名，也不据此推断任意产品模型的 OCR 或 VLM 质量。 |
@@ -50,7 +50,7 @@
   - 预期/实际：224、336、448、672×448 网格分别为 16×16、24×24、32×32、48×32；CLS 后序列长度为 257、577、1025、1537；score-cell 数为 66,049、332,929、1,050,625、2,362,369；相对 224 倍数为 1、5.04、15.91、35.77。225×225、patch14 补齐/有效网格分别为 17×17/16×16；patch 向量维 588；权重形状 `(1024,3,14,14)`；位置表 `(577,1024)`；投影 token `(2,576,4096)`；两个参数量为 603,136 和 4,198,400；坐标和所有逻辑断言通过，决策输出 `continue_to_encoder_benchmark`。
   - 边界：原有零/负维度、输入小于 patch 的有效卷积网格、零 token、非法坐标等边界继续拒绝；本次另验证 25 个非法输入，覆盖浮点/布尔维度、非布尔开关、负/CLS/越界坐标和浮点网格尺寸；$10^{500}$ 尺寸的补齐网格及 $10^{200}$ token 的 attention cell 数均以整数精确计算。实际 stdout、参数量和所有逻辑断言与预期一致。本演示不运行 Transformer、不读取真实图像，也不验证 OCR。
 - **link_status：** 全章 16 个 Markdown 链接均已解析；相对本地链接缺失数为 0。未做外链 HTTP 全量巡检。
-- **sync_status：** `PAPERS.md` 增加 DINOv3 视觉主线入口；`GLOSSARY_EN_ZH.md` 增加 DINOv3 与 Gram Anchoring 的范围定义；`INTERVIEW_BANK.md` 更新 vision encoder 答题框架并连接本章与 DINOv3 论文；`research/multimodal-systems-and-evaluation-2026.md` 只记录 DINOv3、固定 CLIP 源码和 processor 文档的新事实、来源及边界。简介/目录未改，因为章节职责和顺序未变；Qwen3-VL 的论文及 DeepStack 词条原已在配套索引。
+- **sync_status：** `PAPERS.md` 增加 DINOv3 视觉主线入口；`GLOSSARY_EN_ZH.md` 增加 DINOv3 与 Gram Anchoring 的范围定义；`INTERVIEW_BANK.md` 更新 vision encoder 答题框架并连接本章与 DINOv3 论文；`research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md` 只记录 DINOv3、固定 CLIP 源码和 processor 文档的新事实、来源及边界。简介/目录未改，因为章节职责和顺序未变；Qwen3-VL 的论文及 DeepStack 词条原已在配套索引。
 - **检查：** 代码围栏共 48 对；math 围栏 37 个；行内美元标记 198 个/99 对；公式花括号配平；唯一 Python 块有验证状态；`git diff --check` 通过。
 
 ## 遗留边界与交接

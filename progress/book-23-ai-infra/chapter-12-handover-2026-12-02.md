@@ -8,7 +8,7 @@
 
 - 正文：book-23-ai-infra/chapters/12-kubernetes与gpu资源管理.md
 - 章节大纲：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/12-kubernetes与gpu资源管理.md
-- 研究证据：research/book23-kubernetes-gpu-resource-management-2026-12-02.md
+- 研究证据：research/book-23-ai-infra/book23-kubernetes-gpu-resource-management-2026-12-02.md
 
 ## 修改摘要
 

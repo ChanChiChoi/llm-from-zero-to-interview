@@ -17,7 +17,7 @@
 
 ## 研究证据与边界
 
-- 新证据已追加至 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“固定 batch decode、cache 行选择与请求调度”部分。
+- 新证据已追加至 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“固定 batch decode、cache 行选择与请求调度”部分。
 - 核对 Transformers v4.57.1 cache mask/cache position 文档、Cache batch select API 与源码，以及 vLLM 当前 scheduler 架构。
 - cache batch 行方法只绑定至 v4.57.1 Cache 接口；旧 tuple、static/sliding/hybrid cache 和第三方 runtime 需按实现复核。vLLM 文档仅作具体引擎示例。
 - 未运行本章代码、模型推理或 cache 行选择；未比较 finished 行占位与 compact batch 的耗时、吞吐、显存或随机复现效果。

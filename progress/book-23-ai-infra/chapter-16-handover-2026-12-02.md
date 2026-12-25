@@ -5,7 +5,7 @@
 - 状态：正文与章节大纲已重写；静态 Markdown 核对通过。
 - 正文：`book-23-ai-infra/chapters/16-训练平台总览-从脚本训练到平台化训练.md`
 - 章节大纲：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/16-训练平台总览-从脚本训练到平台化训练.md`
-- 研究记录：`research/book23-training-platform-overview-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-training-platform-overview-2026-12-02.md`
 
 ## 本轮处理
 
@@ -20,4 +20,3 @@
 
 - 静态 Markdown 检查和 `git diff --check` 通过；章节标题与目录一致。
 - 下一步按顺序处理第 17 章，继续只处理第 23 册。
-

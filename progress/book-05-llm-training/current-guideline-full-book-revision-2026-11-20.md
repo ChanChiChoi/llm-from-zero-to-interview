@@ -33,7 +33,7 @@
 
 ## 研究依据与边界
 
-本轮未新增研究知识或论文结论，因此没有修改 `research/`。第 11 章的事实边界沿用 `research/rlhf-preference-and-policy-optimization-2026.md`；第 15 章沿用 `research/domain-specific-post-training-2026.md`；第 16 章沿用 `research/verifier-quality-and-reward-hacking-2026.md`；第 17 章的算法分类和第 18 章的公开报告案例沿用已有研究记录及前序来源核验。此次正文变动主要是表达、符号和算例条件澄清，没有把作者结果扩写成通用规律。
+本轮未新增研究知识或论文结论，因此没有修改 `research/`。第 11 章的事实边界沿用 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md`；第 15 章沿用 `research/book-05-llm-training/domain-specific-post-training-2026.md`；第 16 章沿用 `research/跨册专题/综合研究/verifier-quality-and-reward-hacking-2026.md`；第 17 章的算法分类和第 18 章的公开报告案例沿用已有研究记录及前序来源核验。此次正文变动主要是表达、符号和算例条件澄清，没有把作者结果扩写成通用规律。
 
 ## 静态验收
 

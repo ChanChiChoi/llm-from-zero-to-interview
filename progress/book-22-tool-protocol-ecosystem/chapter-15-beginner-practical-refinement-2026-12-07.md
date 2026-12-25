@@ -20,5 +20,5 @@
 ## 验收
 
 - 章节标题层级与当前 02a 一致；原小节中心均有正文承接。
-- 新增来源及其证据边界记录在 [`research/tool-interface-version-compatibility-governance-2026-12-07.md`](../../research/tool-interface-version-compatibility-governance-2026-12-07.md)。
+- 新增来源及其证据边界记录在 [`research/book-22-tool-protocol-ecosystem/tool-interface-version-compatibility-governance-2026-12-07.md`](../../research/book-22-tool-protocol-ecosystem/tool-interface-version-compatibility-governance-2026-12-07.md)。
 - 正文链接、围栏、空白及标题一致性采用静态检查；没有新增代码、公式或图表，本轮不涉及其专项渲染门禁。

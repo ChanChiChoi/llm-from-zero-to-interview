@@ -26,7 +26,7 @@
 
 ## 研究证据
 
-外部事实和范围边界见 [本章研究证据](../../research/book17-ch09-multi-agent-practical-evidence-2026-12-04.md)。
+外部事实和范围边界见 [本章研究证据](../../research/book-17-agent-tool-use/book17-ch09-multi-agent-practical-evidence-2026-12-04.md)。
 
 ## 静态验收与边界
 

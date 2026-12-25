@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第十一册《大模型系统设计面试》：先联网，复核总纲/目录与章节小节设计，再检查各章中心思想与正文，最后补面试题。此前 2026-12-01 的逐章审计、practical refinement 与结构审计记录保留在 progress/book-11-system-design-interview/；本轮在此基础上补全设计目录、统一标题、扩充正文并新增每章面试题。
 
-1. **联网核查**：2026-12-24 检索并核对 2026 年系统设计相关资料，来源与边界见 research/book-11-system-design-interview-2026-12-24.md。
+1. **联网核查**：2026-12-24 检索并核对 2026 年系统设计相关资料，来源与边界见 research/book-11-system-design-interview/book-11-system-design-interview-2026-12-24.md。
    - SGLang/llm-d 文档（前缀感知路由、全局 KV 索引/分层卸载、P/D 分离、SLO 感知扩缩容；页面自报 Llama 3.1 70B 特定配置约 3× 输出吞吐/2× 更快 TTFT）写入第 13 章 13.11.3 与 13.14，标明项目文档/特定配置、非通用保证。
    - SGLang Hyperparameter Tuning 文档（token usage、#queue-req、--schedule-conservativeness、--mem-fraction-static 等调度/KV 观测与调参入口及版本行为）写入第 4 章 4.18 与 4.24，标明参数/默认值随版本变化、非目标集群保证。
    - 视频生成部署教程、Agent 工具调用安全沙箱工程文章作为检索线索记入研究记录，未把其代码/配置/自报数字写入正文；原有教程/论文/引擎文档引用继续按其条件保留。

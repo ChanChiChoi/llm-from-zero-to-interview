@@ -16,7 +16,7 @@
 
 - 重新检查 Shieldstral 官方模型目录、模型卡、官方 Cookbook、Serverless API 生命周期文档和技术报告 v2；核对 Public Preview 状态、无 Mistral API endpoint、3B/3.8B 规格口径、32k 训练序列及作者报告数字。
 - 重新检查 PolicyShiftBench 的图像/政策规模、同图像标签翻转和 PSS 定义，以及 SingGuard v3 中动态规则结果和局限。数据仍按各自论文协议解释，不横向当成 Shieldstral 实测。
-- 当前产品边界和来源版本记录在 `research/policy-adaptive-multimodal-safety-classification-2026-11-03.md`。
+- 当前产品边界和来源版本记录在 `research/跨册专题/评测与安全/policy-adaptive-multimodal-safety-classification-2026-11-03.md`。
 
 ## 验收范围
 

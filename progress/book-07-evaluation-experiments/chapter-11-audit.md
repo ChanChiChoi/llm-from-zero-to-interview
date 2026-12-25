@@ -8,7 +8,7 @@
 - 完整审阅 `book-07-evaluation-experiments/chapters/11-error-analysis与回归测试.md`。保留单篇主线：总体指标 → 失败证据 → taxonomy 与标注 → 聚类和根因假设 → 固定条件干预 → 回归集与样本级版本差异 → 修复复验；未增章或调整结构。
 - 本章承接第 10 章统计比较和因果条件，向第 12 章综合评估工程、第 15 章 Agent/harness 专题交接失败分析、回归集生命周期和证据链边界。
 - 章级扫描日期为 2026-11-03。扫描问题包括：总体分数如何还原到场景和目标权重；标注者/向量相似度怎样从数值解释回机制；trace 上出现的事件怎样与已验证根因区分；harness 合规、任务成功和完整配置结果应如何分层；benchmark 饱和与回归集生命周期是否需要补入现有错误分析闭环。
-- 新来源的版本、实际阅读范围、来源差异和证据边界见 `research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`。研究文件只记来源事实；本文件记录候选去向、修改和维护状态。
+- 新来源的版本、实际阅读范围、来源差异和证据边界见 `research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`。研究文件只记来源事实；本文件记录候选去向、修改和维护状态。
 
 ## chapter_scan 与候选去向
 
@@ -52,7 +52,7 @@
 
 ## evidence
 
-- 新来源的 URL、版本、阅读位置、支持事实、证据等级和分歧记录见 `research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`。关键更新包括 Trial by Trace v1、Harness-Bench v2、When AI Benchmarks Plateau 和 OpenAI Trace Grading 官方文档。
+- 新来源的 URL、版本、阅读位置、支持事实、证据等级和分歧记录见 `research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`。关键更新包括 Trial by Trace v1、Harness-Bench v2、When AI Benchmarks Plateau 和 OpenAI Trace Grading 官方文档。
 - Trial by Trace 与 Harness-Bench 都只支持各自设置下的评测方法和观察；正文没有把候选轨迹机制写成生产根因，也没有从一次配置运行推出普遍稳定性。
 - 饱和研究的“近半数”和年龄关系限定为作者选取的 benchmark 与定义下的观察，不作因果解释。私有测试集的研究结果也没有被改写成保密无效。
 - 教学数字明确为合成数据或条件例子；产品文档、论文预印本和研究实验的证据类别保持区分。
@@ -81,7 +81,7 @@
 
 - 已同步 `PAPERS.md`、`EXERCISES.md`、`GLOSSARY_EN_ZH.md`、`INTERVIEW_BANK.md` 和 `KNOWLEDGE_GRAPH.md`：补入 harness 可靠性与任务表现区分、候选/已核验机制链、benchmark 生命周期，以及 §11 回归审计练习和术语。
 - `简介.md`、`目录.md` 的第十一章职责摘要仍准确；未改结构或阅读路径，无需导航改动。
-- 研究事实及来源只记录在 `research/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`；本章候选去向、正文决定和工作状态只记录在本 `progress/` 审计。
+- 研究事实及来源只记录在 `research/跨册专题/智能体与工具/evaluation-benchmark-lifecycle-and-agent-harness-2026.md`；本章候选去向、正文决定和工作状态只记录在本 `progress/` 审计。
 
 ## 遗留风险与交接
 

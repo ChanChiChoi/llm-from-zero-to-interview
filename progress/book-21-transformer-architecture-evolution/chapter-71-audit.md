@@ -16,7 +16,7 @@
 
 ## 研究依据与边界
 
-研究问题、来源版本、阅读位置和证据边界见[递归状态缓存研究记录](../../research/recursive-state-cache-boundaries-evidence-2026-11-24.md)。
+研究问题、来源版本、阅读位置和证据边界见[递归状态缓存研究记录](../../research/book-21-transformer-architecture-evolution/recursive-state-cache-boundaries-evidence-2026-11-24.md)。
 
 - RetNet 原论文用于核验矩阵递归、query 读出、parallel/recurrent/chunkwise 三种计算表示；论文效率结果不外推。
 - Mamba 原论文用于核验输入选择性状态更新、selective scan 和序列边界语义；具体实现与性能按论文版本及环境限制。

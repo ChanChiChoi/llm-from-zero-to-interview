@@ -12,7 +12,7 @@
 
 ## 研究与证据
 
-新增[线性 Attention 核分解与状态研究记录](../../research/linear-attention-factorization-state-2026-11-20.md)。核对 Katharopoulos 等人的 ICML 2020 正式出版页及 arXiv v3 §3.1—3.4、公式 (3)、(7)—(12)；用 David Chiang 的 §9.2.1 讲义作教学组织参考；核对 Performer arXiv v4 摘要及 FAVOR+ 章节以界定下一章职责。
+新增[线性 Attention 核分解与状态研究记录](../../research/book-21-transformer-architecture-evolution/linear-attention-factorization-state-2026-11-20.md)。核对 Katharopoulos 等人的 ICML 2020 正式出版页及 arXiv v3 §3.1—3.4、公式 (3)、(7)—(12)；用 David Chiang 的 §9.2.1 讲义作教学组织参考；核对 Performer arXiv v4 摘要及 FAVOR+ 章节以界定下一章职责。
 
 正文将重排的精确性限定在所选 kernel；说明指数点积 softmax 的精确特征映射是无限维；用 $S_t$ 与 $z_t$ 两项状态保留归一化后的 query 读取；复杂度明确依赖固定特征宽度，并把特征映射和 Q/K/V 投影、训练反向存储、硬件效率分开。两位置状态演算标明为合成例子，不作为模型结果。
 

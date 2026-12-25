@@ -8,7 +8,7 @@
 
 - 正文：`book-23-ai-infra/chapters/48-成本治理-gpu成本-存储成本-网络成本和推理成本.md`
 - 契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/48-成本治理-gpu成本-存储成本-网络成本和推理成本.md`
-- 研究记录：`research/book23-ai-infra-cost-governance-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-ai-infra-cost-governance-2026-12-02.md`
 
 ## 修订要点
 

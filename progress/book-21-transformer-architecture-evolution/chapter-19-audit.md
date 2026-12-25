@@ -17,7 +17,7 @@
 
 ## 研究核验与正文决定
 
-研究问题、来源阅读位置、教学组织入口和证据边界见[稀疏注意力模式研究记录](../../research/sliding-window-and-sparse-attention-patterns-2026-11-20.md)。正文中的关键决定如下：
+研究问题、来源阅读位置、教学组织入口和证据边界见[稀疏注意力模式研究记录](../../research/book-21-transformer-architecture-evolution/sliding-window-and-sparse-attention-patterns-2026-11-20.md)。正文中的关键决定如下：
 
 - 将连接 pattern 与精确 attention kernel、核近似/线性 attention 分开；“稀疏”本身不决定复杂度或硬件速度。Sparse Transformer 的 $O(n\sqrt{n})$ 只绑定其结构化分解。
 - sliding-window 宽度 $W$ 明确定义为包含当前位置在内的可见 token 数；用可见集合、六行位置表和固定 $W$ 的 pair 数解释直接访问范围，并用两层路径说明较早信息可能传播但不保证细节保留。

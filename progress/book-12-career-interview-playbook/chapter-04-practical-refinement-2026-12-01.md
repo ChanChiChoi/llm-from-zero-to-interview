@@ -10,7 +10,7 @@
 - Causal mask：先用三个 token 的可见性表说明未来信息为什么必须屏蔽，再给矩阵表达和增量解码 offset 边界。
 - Attention：先逐步计算一个 query 的点积、缩放、softmax 权重和加权输出，再概括矩阵形式，并说明 batch/head/query/key 的形状及归一化轴。
 - GQA/MQA、RoPE、logits/temperature、序列 log probability、DPO、LayerNorm/RMSNorm、SwiGLU、softmax 稳定性、复杂度和 KV cache：把小数字例子或执行过程放到公式前，补充变量含义、适用边界和容易混淆的工程约定。
-- 补充 GQA 与教学实现资料引用，更新 API 文档复核日期和代码状态说明；新增来源与证据边界见 `research/book12-chapter04-coding-interview-evidence-2026-12-01.md`。
+- 补充 GQA 与教学实现资料引用，更新 API 文档复核日期和代码状态说明；新增来源与证据边界见 `research/book-12-career-interview-playbook/book12-chapter04-coding-interview-evidence-2026-12-01.md`。
 
 ## 验收状态
 

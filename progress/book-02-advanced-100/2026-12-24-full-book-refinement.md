@@ -20,7 +20,7 @@
 
 ## 三、2025—2026 内容补强（联网核查）
 
-来源与边界见 research/book02-full-book-refinement-2026-12-24.md。主要落点：
+来源与边界见 research/book-02-advanced-100/book02-full-book-refinement-2026-12-24.md。主要落点：
 
 - 第 12.10 节：DeepSeek-V3.2-Exp 的 DSA（lightning indexer + top-k 选择）、Qwen3-Next 混合 Gated DeltaNet/Gated Attention（3:1，80B-A3B）、attention sink 实现；标注实验版本/发布方数字。
 - 第 23.5 节：混合比例、状态/kernel 运维与公平比较账本。

@@ -19,6 +19,6 @@
 
 - 已将合成的研究助手任务前置到开篇，用同一任务解释监督流程、方法选择和 §4.6 中 `medical_summary` 样本；在方法谱系前增加“监督卡点—可尝试方法—仍须核验”导航表。
 - 保留原章节中的监督方法、公式、审计 demo、长文档助手案例和研究深度；公式语义与代码 demo 均未修改。新增 Anthropic 的 Agent eval 与安全评测实践时，明确注明其为发布方总结/建议，不代表独立效果证明。
-- 将两条实践来源补入本章参考资料、`PAPERS.md` 的 Scalable Oversight 条目及研究记录 `research/scalable-oversight-and-human-ai-supervision-2026-11-03.md`。
+- 将两条实践来源补入本章参考资料、`PAPERS.md` 的 Scalable Oversight 条目及研究记录 `research/跨册专题/综合研究/scalable-oversight-and-human-ai-supervision-2026-11-03.md`。
 - 静态检查：章节 1527 行；无行尾空白；Markdown 代码围栏标记 50 个、成对；本地 Markdown 链接 32 个，未发现缺失目标；`git diff --check` 通过。
 - 未运行代码、测试或 PDF 构建；公式未作语义修改，因此未做公式渲染检查。章节内 Python 示例仅检查围栏，未执行。

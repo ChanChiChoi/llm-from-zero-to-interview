@@ -15,7 +15,7 @@
 
 ## 研究依据
 
-- 研究记录：[MCP 消息与无会话生命周期证据](../../research/book22-ch18-mcp-message-lifecycle-beginner-evidence-2026-12-07.md)。
+- 研究记录：[MCP 消息与无会话生命周期证据](../../research/book-22-tool-protocol-ecosystem/book22-ch18-mcp-message-lifecycle-beginner-evidence-2026-12-07.md)。
 - 主要核验资料：MCP `2026-07-28` Base Protocol、Discovery、Versioning、Tools、MRTR、Subscriptions 和 Extensions 官方规范；JSON-RPC 2.0 规范；MCP 官方发布说明及 Go/TypeScript SDK 生命周期资料。
 - 重点复核：请求 ID 配对及独立性；现代请求必需元数据和可选 `clientInfo`；`server/discover` 的 Server/Client 责任差异；响应 `_meta` 中自报 `serverInfo` 的非认证边界；MRTR 重新请求及 `requestState` 安全；`subscriptions/listen` 的显式订阅生命周期。
 

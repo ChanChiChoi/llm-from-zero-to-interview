@@ -55,7 +55,7 @@
 - **检索日期：** 2026-11-03；重点时间窗为 2025—2026。
 - **问题：** 当前骨架是否缺少独立安全主题或能力链？自动红队、Agent 控制、监督可监控性和策略适应分类是否已经覆盖？系统授权、故障恢复与 Agent runtime/工具协议的交界是否清楚？哪些动态框架或模型名不应成为长期章节边界？
 - **范围与资料：** 2025—2026 原始论文/会议论文（PMLR、ICLR、NeurIPS、arXiv），Mistral 官方发布与 Shieldstral 技术报告；复用现有 NIST、OWASP、C2PA、Agent 工具安全来源笔记。按书册架构阶段只读简介、目录、章名、章节开篇和来源摘要，未通读章节正文。
-- **来源证据：** 新查来源的日期、阅读位置、支持结论和限制见 `research/ai-safety-alignment-architecture-scan-2026-11-03.md`。框架/标准和 Agent 权限来源见 `research/ai-safety-governance-standards-2026.md`、`research/agent-tool-calling-security-2026.md`。
+- **来源证据：** 新查来源的日期、阅读位置、支持结论和限制见 `research/跨册专题/模型架构/ai-safety-alignment-architecture-scan-2026-11-03.md`。框架/标准和 Agent 权限来源见 `research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md`、`research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md`。
 
 ### 候选主题与去向
 

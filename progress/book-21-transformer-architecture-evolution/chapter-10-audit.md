@@ -10,7 +10,7 @@
 
 ## 研究证据与正文处理
 
-联网发现的技术知识、来源位置与限制见[Attention 复杂度、工作内存与在线 softmax 研究记录](../../research/attention-complexity-memory-online-softmax-2026-11-20.md)；FlashAttention 版本演进另见[既有 IO 与硬件研究记录](../../research/flashattention-io-softmax-and-hardware-evolution-2026.md)。
+联网发现的技术知识、来源位置与限制见[Attention 复杂度、工作内存与在线 softmax 研究记录](../../research/book-21-transformer-architecture-evolution/attention-complexity-memory-online-softmax-2026-11-20.md)；FlashAttention 版本演进另见[既有 IO 与硬件研究记录](../../research/跨册专题/模型架构/flashattention-io-softmax-and-hardware-evolution-2026.md)。
 
 | 主题 | 证据支持及边界 | 正文处理 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 - 用在线 softmax 的最大值、归一化质量和加权和解释分块过程；新增两块合并教学值，避免把局部 softmax 平均误当全局 attention。
 - 删除任意资源阈值、统一 attention cost gate 与 0 依赖 Python demo；保留可复算的 pair、FLOPs、显存公式和阶段账本。
 - 将 PagedAttention/GQA 详细职责转交第 20、11、4 章；滑窗与替代路线转交第 19、24—28 章。
-- 同步[练习 31N—31O](../../EXERCISES.md)、[面试题 31M](../../INTERVIEW_BANK.md)、Attention Cost Evidence Brief 项目、术语表、知识图谱和[论文路线](../../PAPERS.md)。章节编号未变，目录无需修改。
+- 同步[练习 31N—31O](../../配套资料/EXERCISES.md)、[面试题 31M](../../配套资料/INTERVIEW_BANK.md)、Attention Cost Evidence Brief 项目、术语表、知识图谱和[论文路线](../../配套资料/PAPERS.md)。章节编号未变，目录无需修改。
 
 ## 静态验收与遗留项
 

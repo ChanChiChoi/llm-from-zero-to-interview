@@ -21,7 +21,7 @@
 
 ## 研究与证据
 
-研究问题、来源阅读范围和证据边界见[未来架构组合研究记录](../../research/future-architecture-composition-2026-11-23.md)。Jamba 与 Hymba 支持不同粒度的 Attention–SSM 组合；Titans 展示神经长期记忆的多种接入变体；Mamba-3 说明递归路线仍独立演进；Bae 等人的系统比较及 SISA 预印本提供受其规模与任务限制的结构对照和新提案。它们不支持预测唯一主流结构。Stanford 架构文章、Berkeley 课程 slides 和 Titans paper-reading notes 仅用于设计解释顺序，性能结论仍以一手论文为准。
+研究问题、来源阅读范围和证据边界见[未来架构组合研究记录](../../research/book-21-transformer-architecture-evolution/future-architecture-composition-2026-11-23.md)。Jamba 与 Hymba 支持不同粒度的 Attention–SSM 组合；Titans 展示神经长期记忆的多种接入变体；Mamba-3 说明递归路线仍独立演进；Bae 等人的系统比较及 SISA 预印本提供受其规模与任务限制的结构对照和新提案。它们不支持预测唯一主流结构。Stanford 架构文章、Berkeley 课程 slides 和 Titans paper-reading notes 仅用于设计解释顺序，性能结论仍以一手论文为准。
 
 ## 同步与验收
 

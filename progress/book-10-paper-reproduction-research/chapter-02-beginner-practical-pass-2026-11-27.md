@@ -22,7 +22,7 @@
 
 ## 研究依据
 
-本轮核对了 Keshav 阅读建议、LoRA、DPO、FlashAttention 原论文和 NeurIPS 2026 官方主会手册 / checklist。研究数字和适用边界汇总见[教学锚点研究记录](../../research/research-methods-practical-teaching-anchors-2026-11-27.md)。构造数例均在正文中标明，不冒充论文或生产实测。
+本轮核对了 Keshav 阅读建议、LoRA、DPO、FlashAttention 原论文和 NeurIPS 2026 官方主会手册 / checklist。研究数字和适用边界汇总见[教学锚点研究记录](../../research/book-10-paper-reproduction-research/research-methods-practical-teaching-anchors-2026-11-27.md)。构造数例均在正文中标明，不冒充论文或生产实测。
 
 ## 静态验收
 

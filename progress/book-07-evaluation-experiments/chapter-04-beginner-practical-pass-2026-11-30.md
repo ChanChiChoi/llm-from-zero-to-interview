@@ -15,7 +15,7 @@
 - 把 judge 解释为待校准的测量工具，按实战顺序讲任务目标、材料、可检查输出、人工对照与决策边界。
 - 补入 rubric-only 与答案/标准反事实审计、位置顺序对照、人工 gold/holdout、风险漏报、失败路由和评估成本的操作步骤。
 - 将 demo 数据改为退款版本冲突样本；手工核对其案例标签：judge 对该高风险样本稳定选错，no_answer 样本对顺序不稳定。代码标记为未运行。
-- 更新 EMNLP 2026 研究引用，并记录截至 2026-11-30 的 OpenAI Evals 页面状态。研究来源及适用边界见[实战证据补充](../../research/book07-llm-judge-practical-evidence-2026-11-30.md)。
+- 更新 EMNLP 2026 研究引用，并记录截至 2026-11-30 的 OpenAI Evals 页面状态。研究来源及适用边界见[实战证据补充](../../research/book-07-evaluation-experiments/book07-llm-judge-practical-evidence-2026-11-30.md)。
 - 将 G-Eval 期望分、危险漏报率与两处成本算例放在直观场景之后；公式变量和数量使用 MathJax。
 
 ## 静态检查

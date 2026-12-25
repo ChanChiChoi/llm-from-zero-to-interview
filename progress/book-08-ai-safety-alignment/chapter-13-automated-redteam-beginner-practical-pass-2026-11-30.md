@@ -17,7 +17,7 @@
 
 - 核对 GOAT 的 ICML 2025 发表数据与 arXiv v1 的实验定义，确认两版模型及数据不同，正文未混用结果。
 - 核对 REDAgentBench v1 的 state-view / trajectory-view 差值，以及 Qwen-plus 诊断队列中的 3,177、2,846、510、156 计数与分母。结果仍限定于论文模拟服务、任务和标签方法。
-- 研究证据和边界记入 `research/red-teaming-dangerous-capability-evaluation-2026-11-03.md`。
+- 研究证据和边界记入 `research/跨册专题/评测与安全/red-teaming-dangerous-capability-evaluation-2026-11-03.md`。
 
 ## 验收范围
 

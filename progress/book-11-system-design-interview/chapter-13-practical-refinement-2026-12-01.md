@@ -10,7 +10,7 @@
 - 将复杂公式放在手算样例后，组合决策表、请求流图、缓存对象图、状态说明、容量估算、成本账本、事故轨迹和代码片段。
 - 将 Response Cache、Embedding/Retrieval Cache 与 Prefix/KV Cache 的复用对象分开；强调权限、合同 revision、策略版本和真实副作用状态。
 - 增加系统设计面试回答顺序，要求说明基线、单位成功任务成本、缓存边界与 UNKNOWN 状态恢复。
-- 本轮研究来源和适用边界记录于 `research/book11-chapter13-model-routing-cache-evidence-2026-12-01.md`。
+- 本轮研究来源和适用边界记录于 `research/book-11-system-design-interview/book11-chapter13-model-routing-cache-evidence-2026-12-01.md`。
 
 ## 核验
 
@@ -23,4 +23,3 @@
 ## 后续
 
 - 继续按当前章节设计推进第十四章和后续册正文，不以旧 progress 条目决定跳过。
-

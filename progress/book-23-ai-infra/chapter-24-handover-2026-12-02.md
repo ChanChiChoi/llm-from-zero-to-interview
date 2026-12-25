@@ -13,7 +13,7 @@
 - 说明创建 Kubernetes workload 的间接权限、Secret 静态加密需显式配置、Pod Security 不等于 sandbox、NetworkPolicy 的 CNI 和 L7 边界、API audit 的服务覆盖边界。
 - 区分镜像 digest、签名/attestation、provenance 与漏洞扫描的证据用途。
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/24-训练平台权限-安全和审计.md
-- 研究记录：research/book23-training-platform-security-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-training-platform-security-2026-12-02.md
 
 ## 来源
 

@@ -18,7 +18,7 @@
 
 ## 研究证据
 
-本轮联网复核 GPQA 原论文的主集与 Diamond 筛选条件、IFEval strict/loose 计分边界、LiveBench 官网最新公开快照、榜单协议扰动研究、IRT 模拟研究，以及 OpenAI 托管 Evals 时间表。另读 OpenAI Evaluation best practices 与 Anthropic Agent evals 实践指南，来源阅读范围和结论边界记录在 `research/book07-benchmark-design-evidence-2026-11-26.md`。
+本轮联网复核 GPQA 原论文的主集与 Diamond 筛选条件、IFEval strict/loose 计分边界、LiveBench 官网最新公开快照、榜单协议扰动研究、IRT 模拟研究，以及 OpenAI 托管 Evals 时间表。另读 OpenAI Evaluation best practices 与 Anthropic Agent evals 实践指南，来源阅读范围和结论边界记录在 `research/book-07-evaluation-experiments/book07-benchmark-design-evidence-2026-11-26.md`。
 
 ## 静态检查与边界
 

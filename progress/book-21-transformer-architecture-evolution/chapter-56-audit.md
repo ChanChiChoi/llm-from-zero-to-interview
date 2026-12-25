@@ -8,11 +8,11 @@
 
 ## 研究依据与编辑决定
 
-- [Gemini 1.0 技术报告](../../research/gemini-gpt4v-claude3-disclosure-evidence-2026-11-24.md)支持联合多模态训练、decoder-only Transformer、multi-query attention、32k 上下文及公开的视觉/视频高层描述。正文不把其公开描述冒充完整产品实现图。
+- [Gemini 1.0 技术报告](../../research/book-21-transformer-architecture-evolution/gemini-gpt4v-claude3-disclosure-evidence-2026-11-24.md)支持联合多模态训练、decoder-only Transformer、multi-query attention、32k 上下文及公开的视觉/视频高层描述。正文不把其公开描述冒充完整产品实现图。
 - Gemini 1.5 使用固定的 [arXiv v1](https://arxiv.org/abs/2403.05530v1)；报告将其描述为 MoE 模型并报告不同长度的合成检索与更复杂任务。Google 2024-02-15 发布页另行说明当时标准 128k 与 1M private preview。研究测试长度与产品开放范围分开陈述。
 - GPT-4V system card 支持图像输入、文本/图像预训练数据和高层训练流程；GPT-4 技术报告则明确未公开精确架构、模型规模和其他训练细节。正文不推测视觉 encoder 或融合位置。
 - Claude 3 模型卡和发布页支持 2024-03 发布期图像输入、文本输出、200k 初始窗口及选择性长输入/NIAH 说明。正文保留其测试协议，并指出与 Gemini 测试不能直接排名。
-- Stanford CS231N 多模态课程讲义用于观察 VLM 的一般教学呈现；TACL 的 Lost in the Middle 论文和实践者文章用于构思“窗口声明与任务级上下文使用不同”的解释。两者不作为 Gemini 1.5 或 Claude 3 的直接实验结果。来源、阅读位置与支持边界见[研究记录](../../research/gemini-gpt4v-claude3-disclosure-evidence-2026-11-24.md)。
+- Stanford CS231N 多模态课程讲义用于观察 VLM 的一般教学呈现；TACL 的 Lost in the Middle 论文和实践者文章用于构思“窗口声明与任务级上下文使用不同”的解释。两者不作为 Gemini 1.5 或 Claude 3 的直接实验结果。来源、阅读位置与支持边界见[研究记录](../../research/book-21-transformer-architecture-evolution/gemini-gpt4v-claude3-disclosure-evidence-2026-11-24.md)。
 
 ## 正文和同步
 

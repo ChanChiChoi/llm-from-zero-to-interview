@@ -6,7 +6,7 @@
 ## 范围与章级扫描
 
 - **范围：** 解释模型推理与工具调用、外部 observation、状态更新、验证和恢复如何构成一条可审计的交错循环。provider/API 消息合同、host 授权、executor 副作用和任务结果分别说明；完整 Agent Runtime 与 MCP 工具生态链接到第十七、二十、二十二册。
-- **章级扫描：** 2026-11-13 定向核查 OpenAI Responses Function Calling、Anthropic Messages 工具往返与 thinking block 回放、Model Context Protocol 2026-07-28 规范及 Tasks 扩展、OWASP 2025 LLM 风险分类、HTTP 重试与幂等资料，并复看 ReAct、Toolformer 的研究定位。官方接口事实绑定文档/API 版本；来源阅读范围、支持事实与证据边界见[工具调用、安全与协议研究记录](../../research/agent-tool-calling-security-2026.md)。
+- **章级扫描：** 2026-11-13 定向核查 OpenAI Responses Function Calling、Anthropic Messages 工具往返与 thinking block 回放、Model Context Protocol 2026-07-28 规范及 Tasks 扩展、OWASP 2025 LLM 风险分类、HTTP 重试与幂等资料，并复看 ReAct、Toolformer 的研究定位。官方接口事实绑定文档/API 版本；来源阅读范围、支持事实与证据边界见[工具调用、安全与协议研究记录](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)。
 - **候选主题去向：**
   - Responses 的 `function_call`/`function_call_output` 与 `call_id`、Messages 的 `tool_use`/`tool_result` 与 `tool_use_id`：纳入 §19.5 对照表，只描述各自公开消息合同，不推为跨 provider 标准或业务授权。
   - Anthropic thinking block 回放与 interleaved thinking 可用范围：纳入 provider 合同和资料边界，绑定 Messages API、模型与当前动态文档。
@@ -34,6 +34,6 @@
 
 ## 配套同步与遗留风险
 
-- 新版 provider/MCP/OWASP 来源和证据边界已加入 `research/agent-tool-calling-security-2026.md`。`PAPERS.md` 已收录 ReAct、Toolformer、function calling、MCP；`INTERVIEW_BANK.md` 与 `EXERCISES.md` 已覆盖工具事件、幂等、unknown 与恢复；`GLOSSARY_EN_ZH.md` 已定义 Interleaved Thinking、Idempotency Key、Commit-Unknown 等术语；`KNOWLEDGE_GRAPH.md` 已有 executor、安全和恢复链路，因此不重复粘贴条目。
+- 新版 provider/MCP/OWASP 来源和证据边界已加入 `research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md`。`PAPERS.md` 已收录 ReAct、Toolformer、function calling、MCP；`INTERVIEW_BANK.md` 与 `EXERCISES.md` 已覆盖工具事件、幂等、unknown 与恢复；`GLOSSARY_EN_ZH.md` 已定义 Interleaved Thinking、Idempotency Key、Commit-Unknown 等术语；`KNOWLEDGE_GRAPH.md` 已有 executor、安全和恢复链路，因此不重复粘贴条目。
 - provider/API 文档会随模型和版本变化，本章未执行真实 API 探测，也未核对每种 MCP SDK 的实现状态；部署仍须按目标版本检查。§19.16 是输入日志合同的教学审计器，不提供事件真实性、授权、分布式事务或生产安全保证。合成预算、成本和成功率不用于业务容量决策。
 - 章节门禁完成。第十六册第 1—19 章现已逐章精修，整册连续复读已覆盖第 1—19 章并回看第 17 章；下一入口为第二十章《GLM-5.3 长任务环境与验证器》，之后完成整册最终门禁。按用户要求不更新 PDF 或 `plan.md`。

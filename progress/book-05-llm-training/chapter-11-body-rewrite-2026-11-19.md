@@ -14,12 +14,12 @@
 - SFT 小节改用同一算术题说明示范 token、mask 和两位置交叉熵，并保留 EOS、工具字段与空 mask 的必要边界。
 - 为 DPO、SimPO、GRPO、GSPO、DAPO、DCPO 增加有具体内容的背景、目的、问题或意义说明；补齐/统一适用场景与优缺点表达。例子标明假设值，不把 reward 分数说成正确性证明。
 - 压缩 SimPO 中重复解释的 margin、平均 log probability 和长度影响，保留 token sum/mean 对目标的区别、调参含义、reference-free 漂移风险与 mask 边界。
-- 根据 arXiv 页面元数据更新 GAPO 状态：该论文已被 EMNLP 2026 主会录用，不再与仍为早期预印本的 DHPO 一并称作“早期预印本候选”。正文及研究记录仍将其结果限定为作者报告的模型、任务和协议；来源证据补入 `research/rlhf-preference-and-policy-optimization-2026.md`。
+- 根据 arXiv 页面元数据更新 GAPO 状态：该论文已被 EMNLP 2026 主会录用，不再与仍为早期预印本的 DHPO 一并称作“早期预印本候选”。正文及研究记录仍将其结果限定为作者报告的模型、任务和协议；来源证据补入 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md`。
 - PPO-RLHF 六步示例及其中的公式、六个教学 token 片段、reward、GAE、returns 和 ratio 数值均保留；不改已验证的第 17 节代码。
 
 ## 联网核验与证据边界
 
-- 本轮依模块 03 联网核对正文的原始论文和官方披露；直接复核 PPO/InstructGPT、DPO、SimPO、DeepSeekMath/GRPO、DAPO、DrGRPO、GSPO、DCPO、DHPO、GAPO 的论文页面，以及 gpt-oss、Grok 4.7 的发布页。GLM-5.3 内容沿用 `research/llm-training-and-post-training-systems-2026.md` 已记录的官方来源和证据边界。
+- 本轮依模块 03 联网核对正文的原始论文和官方披露；直接复核 PPO/InstructGPT、DPO、SimPO、DeepSeekMath/GRPO、DAPO、DrGRPO、GSPO、DCPO、DHPO、GAPO 的论文页面，以及 gpt-oss、Grok 4.7 的发布页。GLM-5.3 内容沿用 `research/跨册专题/训练与优化/llm-training-and-post-training-systems-2026.md` 已记录的官方来源和证据边界。
 - 重点复核论文原文与版本元数据：DAPO 的组合式 recipe 和 AIME24 设定；GSPO 的 sequence likelihood ratio 与 sequence-level clipping；DCPO 的动态 clipping、平滑 advantage 与论文自定义 RUR；DHPO 的 token/sequence ratio 混合；GAPO 的 advantage-adaptive clipping 与 EMNLP 2026 录用状态。
 - 论文和发布方报告仅支持各自公开的定义、实验和披露；章节保留“作者在其模型、任务、数据、评估协议下报告”的边界，不据此拼成跨论文总排名或推断未公开训练配方。
 
@@ -38,7 +38,7 @@
 - **方法讲解：** 将 SFT、RM、DPO、SimPO、GRPO、GSPO、DAPO、DCPO、DeepSeek-R1/RLVR、领域专家和 on-policy distillation 改为例子、完整回答对、rollout 表或决策表主导；保留方法选择、适用条件、优缺点及论文证据边界。
 - **PPO-RLHF：** 保留用户已认可的伪代码与六 token 贯穿算例；把 value、终止 mask、TD 误差、六步 GAE 和 returns 改成独立 math 公式块，修正已失效的 §1.3 裁剪交叉引用。
 - **代码：** 第 17 节已经验证的分析 demo 及说明原样保留。
-- **联网核验：** 对照 PPO、InstructGPT、DPO、DeepSeekMath、SimPO、DAPO、DrGRPO、GSPO、DCPO、DHPO、DeepSeek-R1 的原始论文，以及 GLM-5.3、gpt-oss、Grok 4.7 官方披露；补核 GAPO 已收录 EMNLP 2026 主会的 ACL Anthology 正式记录。新增来源证据写入 research/rlhf-preference-and-policy-optimization-2026.md。
+- **联网核验：** 对照 PPO、InstructGPT、DPO、DeepSeekMath、SimPO、DAPO、DrGRPO、GSPO、DCPO、DHPO、DeepSeek-R1 的原始论文，以及 GLM-5.3、gpt-oss、Grok 4.7 官方披露；补核 GAPO 已收录 EMNLP 2026 主会的 ACL Anthology 正式记录。新增来源证据写入 research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md。
 - **验收：** 检查章节标题、公式块、围栏、链接和补丁空白；本轮不运行测试或 PDF 构建。
 
 
@@ -48,7 +48,7 @@
 - 六节都改为“问题/目的 → 算法伪代码 → 按伪代码走一遍本算法专属完整例子 → 适用场景与优缺点”。伪代码定义输入、状态、核心操作和输出；例子继续追踪数据、reward、ratio、advantage 或状态变化，不以一组孤立数字代替算法 walkthrough。
 - DPO 使用临时加班回复偏好对；SimPO 使用缓存解释及长度平均 log probability；GRPO 使用保持顺序去重的代码与单测；GSPO 使用值班回滚说明并计算序列级 ratio；DAPO 使用 1 到 100 求和来走动态采样、Clip-Higher、token loss reduction 与长度处理；DCPO 使用 19×21 来走历史 advantage、动态 clipping 和 OTM。
 - 根据 DCPO 原论文补齐 OTM loss 的 response 内 token mean 解释，并修正 advantage 平滑说明：统计来自同一 prompt 的当前与累计 reward，平滑后选择绝对值较小的候选；论文 objective 不含 PPO-RLHF 的 reference KL 项。教学数值明确标注为假设，不冒充论文默认参数。
-- 联网对照 DPO、SimPO、DeepSeekMath/GRPO、GSPO、DAPO、DCPO 原始论文；沿用 research/rlhf-preference-and-policy-optimization-2026.md 中已有的机制与证据边界。第 17 节 demo 不在本次修改范围。
+- 联网对照 DPO、SimPO、DeepSeekMath/GRPO、GSPO、DAPO、DCPO 原始论文；沿用 research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md 中已有的机制与证据边界。第 17 节 demo 不在本次修改范围。
 
 ## 2026-11-19：进一步按 PPO-RLHF 形式走查独立算法
 
@@ -75,7 +75,7 @@
 ## 2026-11-20：依据教学型联网来源重写算法讲解步骤
 
 - 依用户要求重读当前模块 02、03、04、05 与新增《联网数据来源》，并重新核对恢复入口和本章交接记录。将课程讲义、公开 notes 与实践 walkthrough 作为教学路径的默认检索来源，与论文机制核验并行使用。
-- 新增研究资料记录在 `research/rlhf-preference-and-policy-optimization-2026.md`：阅读 RLHF & Post-Training Course 的 PPO/RLHF、DPO 讲义，Hugging Face GRPO worked example 和 OpenEnv v0.6.0 端到端教程；记录它们适用于讲解顺序和过程追踪的范围，并注明不能替代原论文事实核验。
+- 新增研究资料记录在 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md`：阅读 RLHF & Post-Training Course 的 PPO/RLHF、DPO 讲义，Hugging Face GRPO worked example 和 OpenEnv v0.6.0 端到端教程；记录它们适用于讲解顺序和过程追踪的范围，并注明不能替代原论文事实核验。
 - 重写 §4–§9 的例子步骤：各段仍以自身伪代码为全局骨架并使用独立任务；把 DPO/SimPO 改为追踪偏好对与 policy/reference 比较，把 GRPO 改为追踪整组候选如何收到测试反馈并变成 token 更新，把 GSPO 的局部 token ratio 改为位置表后汇总成回答级 ratio，把 DAPO 的长度处理改为自然结束/硬截断状态表，把 DCPO 的 advantage 平滑、动态 clipping 和 OTM 改为状态/资源账本。只在能推广机制时保留公式或数值关系，删去单独换算 logistic loss 的段落。
 - 将 §11 的 DrGRPO 长度归一化说明改为短答/长答在三种 loss reduction 下的对照表；在 §20 增列课程与实现型教学资料供读者继续学习。保留已认可的 §3 PPO-RLHF 伪代码与六 token 算例，保留 §17 已验证 demo 的可执行代码和输出。
 - 按公式规范给行内数学与全角标点留出分界空格，并在 DPO 例子之后补一条汇总目标式，将公式放在具体过程之后作一般化。

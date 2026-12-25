@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-扫描与核验日期：2026-11-17。扫描问题：安全控制在模型应用的数据流、工具副作用、数据用途和外部服务边界上如何失效；如何不把“没证据”算作安全通过，也不让指标代替法律判断？来源事实和证据边界单独保存在[安全数据生命周期与治理来源记录](../../research/security-data-lifecycle-and-governance-sources-2026-11-17.md)；相关对抗评估分类和 OWASP 2026 事实沿用[安全审核系统与对抗评估证据](../../research/safety-review-system-evidence-2026-11-05.md)。
+扫描与核验日期：2026-11-17。扫描问题：安全控制在模型应用的数据流、工具副作用、数据用途和外部服务边界上如何失效；如何不把“没证据”算作安全通过，也不让指标代替法律判断？来源事实和证据边界单独保存在[安全数据生命周期与治理来源记录](../../research/book-19-practitioner-playbook/security-data-lifecycle-and-governance-sources-2026-11-17.md)；相关对抗评估分类和 OWASP 2026 事实沿用[安全审核系统与对抗评估证据](../../research/跨册专题/评测与安全/safety-review-system-evidence-2026-11-05.md)。
 
 | 候选主题 | 去向与判断 |
 | --- | --- |

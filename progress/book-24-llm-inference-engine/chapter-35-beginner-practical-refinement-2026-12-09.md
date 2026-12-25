@@ -18,7 +18,7 @@
 - 解释客户端 TTFT、ITL 和 request-level TPOT 的具体口径，并提示 speculative/multi-token stream、前端网络和服务端测点的差异。
 - 用流程图和决策步骤对照 chunked prefill 与 PD 分离；加上 KV transfer、模型副本、带宽、路由、排队、故障恢复、资源空闲与总成本。
 - 加入按长度/并发分桶的观测指标和对照实验设计。章节只给读者练习，本轮没有运行 benchmark 或服务。
-- 新研究证据记入 research/book24-prefill-decode-resource-profile-evidence-2026-12-09.md；不复用论文性能数字作为正文保证。下一章按既定路线为第 36 章“PD 分离解决什么问题”。
+- 新研究证据记入 research/book-24-llm-inference-engine/book24-prefill-decode-resource-profile-evidence-2026-12-09.md；不复用论文性能数字作为正文保证。下一章按既定路线为第 36 章“PD 分离解决什么问题”。
 
 ## 证据与验收
 

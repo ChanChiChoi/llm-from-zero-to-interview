@@ -10,7 +10,7 @@
 
 ## 证据与核验
 
-- 2026-12-08 重新核对 Google Cloud MLOps、CNCF Platforms White Paper、MLflow LLM tracing/prompt evaluation 和 OpenTelemetry signals；原文的来源边界仍成立，核查记录已追加至 `research/book23-platform-roles-2026-12-01.md`。
+- 2026-12-08 重新核对 Google Cloud MLOps、CNCF Platforms White Paper、MLflow LLM tracing/prompt evaluation 和 OpenTelemetry signals；原文的来源边界仍成立，核查记录已追加至 `research/book-23-ai-infra/book23-platform-roles-2026-12-01.md`。
 - 有效 02a 的十个 H2（含证据与教学边界）与正文逐字一致；研究记录相对链接可解析。
 - 章节 `git diff --check` 通过；未运行测试或 PDF 构建。
 

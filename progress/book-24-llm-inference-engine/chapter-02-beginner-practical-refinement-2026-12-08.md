@@ -18,7 +18,7 @@
 
 ## 研究依据与边界
 
-- 本轮检索 Transformers Generation、Cache explanation、Streamer、vLLM V1 Architecture 和 Paged Attention 当前文档；主要事实及版本边界追加在 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md`。
+- 本轮检索 Transformers Generation、Cache explanation、Streamer、vLLM V1 Architecture 和 Paged Attention 当前文档；主要事实及版本边界追加在 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md`。
 - 章节明确 Transformers 当前主线中 continuous batching 的能力只适用于文档列出的受支持模型与调用路径；一次生成 API 的能力不等于完整在线服务的请求管理职责。
 - vLLM 的 unified token-budget scheduler、按块 cache 管理和 cache 不足时重算只作为当前 V1 实例，不外推为跨框架标准。
 - 未运行模型代码、测试、构建或 GPU benchmark；伪代码、教学请求和流程图均未冒充可执行结果或性能证据。

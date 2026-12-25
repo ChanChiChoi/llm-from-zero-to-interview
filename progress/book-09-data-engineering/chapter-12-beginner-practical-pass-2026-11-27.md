@@ -19,7 +19,7 @@
 - OLMo 论文说明该项目可以借助发布工件重建数据顺序和 batch 组成；仅作为项目级可追踪性案例，不外推到未保存相同工件的系统。
 - DebugLM 正式论文报告数据集级来源标签及测试时处置实验；章节区分模型输出标签与真实输入记录、运行 lineage 及因果结论。
 - DVC 与 OpenLineage 官方资料分别说明数据版本工具和运行/设计时事件对象；不将工具采用等同于授权合规、治理完成或追踪无缺口。
-- 新增事实、核阅位置和未支持主张见[数据工程回归诊断与来源追踪证据](../../research/data-engineering-regression-and-provenance-2026-11-27.md)。
+- 新增事实、核阅位置和未支持主张见[数据工程回归诊断与来源追踪证据](../../research/book-09-data-engineering/data-engineering-regression-and-provenance-2026-11-27.md)。
 
 ## 静态验收与未完成项
 

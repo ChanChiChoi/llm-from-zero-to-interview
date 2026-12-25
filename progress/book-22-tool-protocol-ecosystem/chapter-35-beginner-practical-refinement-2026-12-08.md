@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-- 研究证据：[宿主中的 Skill 发现、触发与执行](../../research/book22-ch35-skill-host-discovery-trigger-execution-evidence-2026-12-08.md)。
+- 研究证据：[宿主中的 Skill 发现、触发与执行](../../research/book-22-tool-protocol-ecosystem/book22-ch35-skill-host-discovery-trigger-execution-evidence-2026-12-08.md)。
 - 核对 Agent Skills Specification、Claude Code Skills 官方文档、OpenAI API Skills Guide、MCP Skills Extension Beta Specification。
 - 区分开放文件格式、产品运行接口、协议传输和宿主执行权限；未运行示例或评测。
 

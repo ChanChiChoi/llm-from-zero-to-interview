@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 研究记录：[A2A Task 生命周期与多轮交互证据](../../research/book22-ch27-task-lifecycle-multiturn-evidence-2026-12-07.md)。
+- 研究记录：[A2A Task 生命周期与多轮交互证据](../../research/book-22-tool-protocol-ecosystem/book22-ch27-task-lifecycle-multiturn-evidence-2026-12-07.md)。
 - 核对 A2A v1.0.1 Specification 的 Message/Task 返回、TaskStatus/TaskState、标识语义、多轮交互、任务内授权、终态和 Task history；核对官方 Life of a Task 指南。
 
 ## 验收

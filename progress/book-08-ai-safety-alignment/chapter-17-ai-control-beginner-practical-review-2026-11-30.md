@@ -14,10 +14,10 @@
 
 ## 研究记录
 
-在 `research/ai-control-monitorability-evidence-2026-11-27.md` 追加 2026-11-30 来源核验：SHADE-Arena 17 组任务与指标、协议比较论文的 Table 1/2 结果、ICLR 2026 监控器特异攻击、ControlArena 当前入门教程，以及 OpenAI 训练环境红队披露的控制边界。论文数值仍限定在各论文任务、模型、协议和评分口径；OpenAI 案例仍标注为发布方自述。
+在 `research/book-08-ai-safety-alignment/ai-control-monitorability-evidence-2026-11-27.md` 追加 2026-11-30 来源核验：SHADE-Arena 17 组任务与指标、协议比较论文的 Table 1/2 结果、ICLR 2026 监控器特异攻击、ControlArena 当前入门教程，以及 OpenAI 训练环境红队披露的控制边界。论文数值仍限定在各论文任务、模型、协议和评分口径；OpenAI 案例仍标注为发布方自述。
 
 ## 交付范围
 
 - 已修改：`chapters/17-ai-control与不可信Agent监督.md` 的开篇、17.1、17.2、17.3、17.4、17.5、17.10 和 17.14。
-- 已更新：`research/ai-control-monitorability-evidence-2026-11-27.md`。
+- 已更新：`research/book-08-ai-safety-alignment/ai-control-monitorability-evidence-2026-11-27.md`。
 - 未运行章节代码或测试；后续继续审读本册其余章节，再推进后续书册。

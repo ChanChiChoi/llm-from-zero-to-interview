@@ -11,7 +11,7 @@
 
 - 正文：`book-23-ai-infra/chapters/59-ai-infra面试高频问题与标准回答.md`
 - 章节契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/59-ai-infra面试高频问题与标准回答.md`
-- 研究记录：`research/book23-interview-guide-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-interview-guide-2026-12-02.md`
 
 ## 研究依据与边界
 

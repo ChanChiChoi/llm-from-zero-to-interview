@@ -13,7 +13,7 @@
 
 - **检索日期：** 2026-11-16。
 - **问题：** 当前公开多模态产品接口怎样划分图像/生成、批处理和实时语音任务；实时语音打断如何依状态实现；多模态输入怎样扩大间接提示注入面；内容来源规范和风险管理框架能支持什么、不能支持什么；原稿所引用的 Evals 平台是否仍是稳定评估入口。
-- **范围：** OpenAI Images and vision、Audio and voice、Realtime conversations、Working with evals 官方文档；OWASP LLM01:2025；NIST AI 600-1；C2PA Content Credentials 2.5。来源发布日期/检索日期、阅读位置、支持事实、证据等级和边界记于[多模态产品来源记录](../../research/multimodal-product-sources-2026-11.md)。
+- **范围：** OpenAI Images and vision、Audio and voice、Realtime conversations、Working with evals 官方文档；OWASP LLM01:2025；NIST AI 600-1；C2PA Content Credentials 2.5。来源发布日期/检索日期、阅读位置、支持事实、证据等级和边界记于[多模态产品来源记录](../../research/跨册专题/综合研究/multimodal-product-sources-2026-11.md)。
 - **证据边界：** API 文档只支持对应供应商的当前公开接口行为，不证明业务准确率、成本、跨厂商架构或真实网络体验。OWASP 是安全指南、NIST 是自愿采用的风险管理资源，C2PA 是来源凭证技术规范；它们均不替代产品实测、法律判断或安全认证。本章样例均为合成教学值，未运行媒体模型、API 或 benchmark。
 
 ## 原稿覆盖与处理

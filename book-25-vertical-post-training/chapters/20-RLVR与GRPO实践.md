@@ -641,7 +641,7 @@ Q=\mathrm{median}\left(r_{(j^*)},\ldots,r_{(j^*+k-1)}\right)
 A_i=\frac{r_i-Q}{\sqrt{\frac{1}{G-1}\sum_{m=1}^{G}(r_m-Q)^2}}
 ```
 
-作者实现除以 $G-1$，论文排版的 Eq. 4 显示除以 $G$；本 runner 选择前者，并把约定写进 preflight，避免把两种结果当成同一配置。[论文与实现口径核对](../../research/book25-ch20-acronym-collisions-evidence-2026-12-17.md)。
+作者实现除以 $G-1$，论文排版的 Eq. 4 显示除以 $G$；本 runner 选择前者，并把约定写进 preflight，避免把两种结果当成同一配置。[论文与实现口径核对](../../research/book-25-vertical-post-training/book25-ch20-acronym-collisions-evidence-2026-12-17.md)。
 
 看一组四条 reward `[1, 1, 1, 0]`，设 $\tau=0.5$，就有 $k=2$。最窄窗口是 `[1,1]`，所以 $Q=1$。绕 $Q$ 的分母为 $\sqrt{1/3}\approx0.577$，优势为 `[0,0,0,-1.732]`。同一组的普通 GRPO 样本标准差为 `0.5`，优势为 `[0.5,0.5,0.5,-1.5]`。GAPO 不只是让数字“更稳”：它把更新参照点移到主要 reward 簇，因而可能让少数离群回答得到更大的相对更新。
 

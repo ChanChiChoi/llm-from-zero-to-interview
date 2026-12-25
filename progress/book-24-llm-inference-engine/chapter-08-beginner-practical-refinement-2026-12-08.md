@@ -20,7 +20,7 @@
 
 ## 本轮研究及证据范围
 
-正文事实与讲法于 2026-12-08 重新联网核对。研究记录追加在 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“greedy、temperature、top-k、top-p 与可复现性”部分。
+正文事实与讲法于 2026-12-08 重新联网核对。研究记录追加在 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“greedy、temperature、top-k、top-p 与可复现性”部分。
 
 - Transformers 当前 generation 文档：`do_sample` 区分 greedy 与 multinomial 路径；temperature/top-k/top-p 的说明用于当前参数口径，不外推为其他框架语义。
 - vLLM stable SamplingParams 与 reproducibility 文档：用于核对当前请求参数、零温度、top-k/top-p 关闭值和复现边界；结论限制到所查版本。

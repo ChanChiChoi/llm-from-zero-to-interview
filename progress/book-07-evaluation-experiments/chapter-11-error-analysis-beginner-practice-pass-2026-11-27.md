@@ -20,7 +20,7 @@
 ## 修改文件
 
 - 正文：`book-07-evaluation-experiments/chapters/11-error-analysis与回归测试.md`
-- 来源证据：`research/book07-error-analysis-regression-evidence-2026-11-26.md`
+- 来源证据：`research/book-07-evaluation-experiments/book07-error-analysis-regression-evidence-2026-11-26.md`
 
 ## 后续检查
 

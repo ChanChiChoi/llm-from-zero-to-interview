@@ -18,7 +18,7 @@
 
 ## 研究与校验
 
-- 事实证据见 research/book24-parallelism-serving-evidence-2026-12-08.md。
+- 事实证据见 research/book-24-llm-inference-engine/book24-parallelism-serving-evidence-2026-12-08.md。
 - 正文锚点与 02a 列表逐项比对：26/26 匹配。
 - 本地 Markdown 链接均存在；代码围栏、公式定界符和行尾空格检查通过；git diff --check 通过。
 - 本章没有公式或代码块；没有运行模型、通信基准或 PDF 构建。

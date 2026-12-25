@@ -19,7 +19,7 @@
 
 ## 研究证据
 
-- 新增：research/data-attribution-valuation-practical-evidence-2026-12-01.md
+- 新增：research/book-09-data-engineering/data-attribution-valuation-practical-evidence-2026-12-01.md
 - 核对 DataDecide、DoReMi、Influence Functions、Data Shapley 和 A Pretrainer’s Guide 的正式论文页面；报告实验数字时限定到原论文设置。
 
 ## 静态验收

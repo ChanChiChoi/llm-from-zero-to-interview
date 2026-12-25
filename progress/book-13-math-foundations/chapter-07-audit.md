@@ -14,7 +14,7 @@
 
 - **检索日期与时间窗：** 2026-11-09；以贝叶斯、预测校准和 split conformal 的稳定概念为基础，定向核查 2025–2026 年语义答案校准、不确定性估计比较、准确率/拒答激励、RAG 幻觉检测标签噪声和语言模型 conformal abstention。
 - **扫描问题：** token 概率、语义答案置信、主张正确率和系统外部状态是否被区分；校准是否与错误排序及任务收益混为一谈；证据支持率是否反映主张风险；选择性预测和 conformal 的有限样本保证依赖哪些假设；生成模型中的结果由什么评价器与分布定义。
-- **资料类型：** ICLR/ACL 同行评审论文、Nature 论文、arXiv 预印本、经典 conformal 教程与概率校准文献。新发现的来源版本、阅读位置、支持事实和证据边界集中见[不确定性与 conformal abstention 证据记录](../../research/llm-uncertainty-and-conformal-abstention-2026-11-09.md)、[语义答案校准证据记录](../../research/llm-semantic-calibration-2026.md)和[幻觉评估与标签可靠性证据记录](../../research/hallucination-evaluation-and-safety-2026.md)。
+- **资料类型：** ICLR/ACL 同行评审论文、Nature 论文、arXiv 预印本、经典 conformal 教程与概率校准文献。新发现的来源版本、阅读位置、支持事实和证据边界集中见[不确定性与 conformal abstention 证据记录](../../research/book-13-math-foundations/llm-uncertainty-and-conformal-abstention-2026-11-09.md)、[语义答案校准证据记录](../../research/book-13-math-foundations/llm-semantic-calibration-2026.md)和[幻觉评估与标签可靠性证据记录](../../research/跨册专题/评测与安全/hallucination-evaluation-and-safety-2026.md)。
 
 | 候选主题 | 来源证据与去向 | 纳入理由与边界 |
 | --- | --- | --- |

@@ -7,7 +7,7 @@
 ## 章级扫描与候选去向
 
 - **扫描问题：** 路由决策怎样从请求契约、硬约束和可比质量数据得出；级联、回退和工具副作用如何区分；响应、语义、Prefix/KV、Embedding 与 Retrieval Cache 分别复用什么；身份、版本、权限撤销、删除和失效怎样约束命中；缓存成本、容量、热点和故障如何影响端到端服务；模型路由评测是否受到难度、长度、数据来源或反馈信号偏差影响。
-- **资料范围与日期：** 2026-11-05。复用既有路由与推理成本研究记录，并定向核阅 Dynamic LLM Routers、vCache、Surplus、NDSS 多租户 KV-cache 研究、vLLM 安全文档与 Automatic Prefix Caching 文档。来源事实、版本、阅读范围和证据边界见[在线推理成本与路由证据记录](../../research/llm-inference-cost-and-routing-2026.md)。这不是所有模型路由器、缓存实现或生产安全事件的穷尽调查。
+- **资料范围与日期：** 2026-11-05。复用既有路由与推理成本研究记录，并定向核阅 Dynamic LLM Routers、vCache、Surplus、NDSS 多租户 KV-cache 研究、vLLM 安全文档与 Automatic Prefix Caching 文档。来源事实、版本、阅读范围和证据边界见[在线推理成本与路由证据记录](../../research/跨册专题/系统与部署/llm-inference-cost-and-routing-2026.md)。这不是所有模型路由器、缓存实现或生产安全事件的穷尽调查。
 
 | 候选方向 | 处理位置 | 去向和理由 |
 | --- | --- | --- |
@@ -43,7 +43,7 @@
 - **formula_status：** 22 个 math 围栏逐块检查，花括号配平，无 `\\operatorname`；未做浏览器 MathJax 渲染。
 - **visual_status：** 1 张 Mermaid 图表达响应、语义、Embedding/Retrieval 与 Prefix/KV 缓存的对象差异和读写路径；代码围栏及带标签边经源码静态检查，GitHub 页面渲染未确认。
 - **link_status：** 24 个 Markdown 链接，其中 3 个本地目标（第四章、第二十四册 Prefix/Prompt Cache、KV block manager）全部存在，21 个外链未全量巡检。vCache、Surplus、NDSS、vLLM 安全及 Prefix Cache 相关主张已核对其论文或官方页面。
-- **sync_status：** `PAPERS.md` 已新增第十三章来源索引；[研究记录](../../research/llm-inference-cost-and-routing-2026.md)保存路由/语义缓存/多租户安全来源事实与边界；章节摘要和目录已有相同范围承诺，无需改动；审计、架构和全局交接更新见 `progress/`。未更新 `plan.md` 或 PDF。
+- **sync_status：** `PAPERS.md` 已新增第十三章来源索引；[研究记录](../../research/跨册专题/系统与部署/llm-inference-cost-and-routing-2026.md)保存路由/语义缓存/多租户安全来源事实与边界；章节摘要和目录已有相同范围承诺，无需改动；审计、架构和全局交接更新见 `progress/`。未更新 `plan.md` 或 PDF。
 - **静态检查：** H2 13.0—13.15 连续，共 16 个；72 个 H3；37 个围栏配对（22 math、1 Mermaid、6 JSON、6 text、2 Python）；公式花括号平衡；24 个链接中 3 个本地目标存在。
 - **未执行：** 未运行章节代码、测试、模型、benchmark 或 PDF 构建/更新；未确认页面渲染，未巡检全部外链。
 

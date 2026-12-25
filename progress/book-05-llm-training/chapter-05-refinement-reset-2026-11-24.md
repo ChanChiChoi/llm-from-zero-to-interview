@@ -15,7 +15,7 @@
 
 ## 研究与证据
 
-- 本轮来源、版本和外推边界记录在 `research/pretraining-objective-training-loop-evidence-2026-11-24.md`。
+- 本轮来源、版本和外推边界记录在 `research/book-05-llm-training/pretraining-objective-training-loop-evidence-2026-11-24.md`。
 - 核对 PyTorch CrossEntropyLoss 与 AMP 文档、Accelerate v1.15.0 变长 batch 示例、Transformers 当前 causal shift 计数说明，以及 BERT、T5、UL2、FIM、两类 MTP 实现和 masked diffusion 的原始论文。
 - 论文分数、训练设置及框架缩放规则均绑定其具体模型、版本和实现；没有将 token-level 平均、FIM、UL2、MTP 或 diffusion 结果推广为通用配方。
 

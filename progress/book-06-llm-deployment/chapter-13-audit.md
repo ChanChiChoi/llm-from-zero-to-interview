@@ -11,7 +11,7 @@
 
 ## 定向扫描与候选去向
 
-扫描日期为 2026-11-02。围绕“服务请求目标是否只有单一延迟 SLO”“容量估计如何从请求率落到 token、运行时并发和故障余量”“过载时怎样在共享资源池区分 QoS”“自动扩缩容能读取哪些 LLM 信号”“一次发布和一次失败应怎样保留状态证据”查阅系统论文及 Kubernetes、OpenTelemetry、vLLM、OpenAI、AWS 等官方动态文档。新论文证据和版本边界只记于 `research/production-system-design-and-slo-serving-2026.md`；Kubernetes HPA 的访问日与控制边界记于 `research/llm-inference-cost-and-routing-2026.md`，可观测性动态约定见 `research/project-tooling-and-observability-2026.md`。
+扫描日期为 2026-11-02。围绕“服务请求目标是否只有单一延迟 SLO”“容量估计如何从请求率落到 token、运行时并发和故障余量”“过载时怎样在共享资源池区分 QoS”“自动扩缩容能读取哪些 LLM 信号”“一次发布和一次失败应怎样保留状态证据”查阅系统论文及 Kubernetes、OpenTelemetry、vLLM、OpenAI、AWS 等官方动态文档。新论文证据和版本边界只记于 `research/跨册专题/系统与部署/production-system-design-and-slo-serving-2026.md`；Kubernetes HPA 的访问日与控制边界记于 `research/跨册专题/系统与部署/llm-inference-cost-and-routing-2026.md`，可观测性动态约定见 `research/跨册专题/综合研究/project-tooling-and-observability-2026.md`。
 
 - **JITServe（NSDI 2026）**：纳入 §2.1 的服务目标分类，区分交互时延、完整响应截止时间和由依赖调用组成的复合请求。性能结果绑定论文中的 16 张 A100、模型、流量 trace 与目标；没有移植其 goodput 倍率作为容量承诺。请求级与 token 级调度机制继续由第六册第六章主讲。
 - **QoServe（ASPLOS 2026）**：在 §8.2 作为共享资源池设置 QoS 类、动态分块、混合优先级和选择性降级的研究例子。论文摘要中的容量、goodput 与 SLO violation 数字来自不同配置/基线，不与 JITServe 横向排名；具体调度机制仍转第六章。

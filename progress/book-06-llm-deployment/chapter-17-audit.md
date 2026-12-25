@@ -14,7 +14,7 @@
 - **RTN、GPTQ、AWQ**：作为权重 PTQ 生成路线纳入 §17.4；用相应论文中绑定模型、位宽、数据集的 PPL 对照说明误差补偿价值，明确不能跨设置排名，也不能由算法名称推出后端兼容。
 - **LLM-QAT**：作为训练适配路线纳入 §17.4；纠正 W4A8KV4 七项常识任务表中的 RTN/LLM-QAT/全精度平均分为 41.2/63.0/66.2，并贴近引用标明其论文设置，不外推到任意 serving kernel。
 - **MARLIN 与 W4A16**：作为执行路径纳入 §§17.4、17.6；把 A10 大矩阵层级结果与 vLLM 端到端结果分开，避免把 kernel 倍率归因于量化质量。TensorRT-LLM 1.0.0 文档只支持该版本公开的在线性层按需反量化描述。
-- **vLLM、torchao 与其他官方接口**：在 §17.4.5 和资料边界中列出固定版本配置入口，说明支持矩阵、group size 和 backend 是候选面，不代表特定 artifact/shape/batch 命中快速 kernel。新增事实与证据范围写入 `research/weight-quantization-formats-and-ptq-2026.md`。
+- **vLLM、torchao 与其他官方接口**：在 §17.4.5 和资料边界中列出固定版本配置入口，说明支持矩阵、group size 和 backend 是候选面，不代表特定 artifact/shape/batch 命中快速 kernel。新增事实与证据范围写入 `research/跨册专题/系统与部署/weight-quantization-formats-and-ptq-2026.md`。
 - **artifact 兼容与 KV 生命周期**：权重 schema、pack ABI、TP group 边界进入 §§17.5—17.7；独立 KV schema、model semantics、prefix namespace 与版本回滚进入 §§17.12—17.13。未把“tensor shape 相同”或“文件能加载”当作跨版本 cache 可复用证据。
 - **高风险质量切片和 mixed precision 路由**：纳入 §§17.8—17.10、17.14—17.15；强调同一个二元任务事件才可聚合，并用高风险切片独立门槛防止总体比例掩盖失败。候选方法综述、FP4 变体和通用 KV 压缩不在本章另开主线，分别由第 7、15、16 章承接。
 - 未发现需要改变第六册边界或增设顶层章节的候选；保留本章职责及现有章节顺序。论文性能和质量数据仍绑定原模型、任务、硬件和实现；官方文档结论仍绑定所列 release。
@@ -53,7 +53,7 @@
 
 ## 配套同步与遗留风险
 
-- `research/weight-quantization-formats-and-ptq-2026.md` 记录指定版本官方接口、GPTQ/AWQ/LLM-QAT/MARLIN 论文条件和证据边界，只放来源事实，不放审阅日志。
+- `research/跨册专题/系统与部署/weight-quantization-formats-and-ptq-2026.md` 记录指定版本官方接口、GPTQ/AWQ/LLM-QAT/MARLIN 论文条件和证据边界，只放来源事实，不放审阅日志。
 - `EXERCISES.md` 补入 group-size/scale 存储、pack/shard、方法与 kernel 证据分层、同口径高风险切片和 schema 灰度练习；`INTERVIEW_BANK.md` 更新 GPTQ/AWQ 固定版本链接并增加 weight/KV schema 与切片分母问题；`KNOWLEDGE_GRAPH.md` 区分 weight artifact schema 与 KV cache schema。
 - `PAPERS.md` 已有 GPTQ、AWQ、LLM-QAT、MARLIN 来源条目；`GLOSSARY_EN_ZH.md` 已有 Native INT4 和 MARLIN 定义，本轮不重复增加同义条目。简介与目录已覆盖本章职责和入口，无结构变化。
 - **遗留风险**：28 个外链未全量逐一在线检查；runtime 文档与支持矩阵会变化，部署需重新锁定硬件、release、backend、model shape 和 artifact。没有目标 GPU kernel 覆盖、模型质量、端到端延迟、吞吐或 cache 迁移的本地实测；全部教学数字仍按正文逐项标注为论文条件或合成假设。章节代码未运行。

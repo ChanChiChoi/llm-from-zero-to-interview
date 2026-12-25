@@ -15,7 +15,7 @@
 - 解释离线/在线预处理、格式和 shard 的访问取舍；把流式预取、缓存层次、有限 buffer shuffle、rank/worker 分片与 H2D 的关系讲回同一条 batch 路径。
 - 明确 PyTorch DistributedSampler 与 DataLoader 的 `drop_last` 处理不同边界；说明 HF Datasets 4.5.0 reader state 与 shuffle buffer 的恢复限制，不承诺所有 reader 精确恢复。
 - 纳入 Meta 2026 工程文章中的区域数据准备、多层缓存、hedged reads 与并发控制作为有边界的工程经验；未把其拓扑、命中率或延迟外推为本书通用配置。
-- 本轮联网查证 PyTorch 2.15 DataLoader、Hugging Face Datasets 4.5.0 Stream、NVIDIA DALI Pipeline 和 Meta 工程资料。新事实及来源证据已写入 `research/book23-training-data-supply-2026-12-02.md`。
+- 本轮联网查证 PyTorch 2.15 DataLoader、Hugging Face Datasets 4.5.0 Stream、NVIDIA DALI Pipeline 和 Meta 工程资料。新事实及来源证据已写入 `research/book-23-ai-infra/book23-training-data-supply-2026-12-02.md`。
 
 ## 验收状态
 

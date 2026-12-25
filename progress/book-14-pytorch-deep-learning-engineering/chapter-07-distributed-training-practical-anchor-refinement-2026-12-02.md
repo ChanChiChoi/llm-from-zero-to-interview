@@ -16,7 +16,7 @@
 - §7.9 保持例子先行：通过 $8$ rank、每 rank micro-batch $4$、累积 $2$ 的配置说明完整更新覆盖 $64$ 个样本；补充配置对照和有效 token 分母边界。
 - 在 §7.11 与 §7.19.2 补充 PyTorch DDP design note、straggler mitigation 与 trace analysis 的实践入口。没有将博客观察扩展为性能承诺。
 
-研究证据见 `research/book14-distributed-training-practical-anchors-2026-12-02.md`。本轮没有运行章节中的代码、demo 或测试；demo 代码未改动，现存代码验证状态没有被本轮重新宣称。
+研究证据见 `research/book-14-pytorch-deep-learning-engineering/book14-distributed-training-practical-anchors-2026-12-02.md`。本轮没有运行章节中的代码、demo 或测试；demo 代码未改动，现存代码验证状态没有被本轮重新宣称。
 
 ## 静态验收
 

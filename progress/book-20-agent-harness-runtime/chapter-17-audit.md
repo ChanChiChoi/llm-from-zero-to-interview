@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-检索日期：2026-11-18。检索问题：进程、连接或执行阶段中断后，什么可以重放；本地无回执时怎样判断外部动作是否已发生；框架 checkpoint/retry 到底保存和重跑什么；如何验证恢复没有重复副作用。英文检索词包括 `durable execution workflow replay activity retry idempotency`、`LangGraph persistence checkpoint durability fault tolerance`、`transactional outbox duplicate delivery`、`HTTP idempotent method`、`agent checkpoint resume conformance`、`state-verified tool fault recovery evaluation` 和 `fencing token expired lease stale writer`。领域资料与组织样本的来源卡、支持范围和未验证边界见[checkpoint 与恢复研究记录](../../research/long-running-agent-checkpoint-recovery-evidence-2026-11-18.md)。
+检索日期：2026-11-18。检索问题：进程、连接或执行阶段中断后，什么可以重放；本地无回执时怎样判断外部动作是否已发生；框架 checkpoint/retry 到底保存和重跑什么；如何验证恢复没有重复副作用。英文检索词包括 `durable execution workflow replay activity retry idempotency`、`LangGraph persistence checkpoint durability fault tolerance`、`transactional outbox duplicate delivery`、`HTTP idempotent method`、`agent checkpoint resume conformance`、`state-verified tool fault recovery evaluation` 和 `fencing token expired lease stale writer`。领域资料与组织样本的来源卡、支持范围和未验证边界见[checkpoint 与恢复研究记录](../../research/book-20-agent-harness-runtime/long-running-agent-checkpoint-recovery-evidence-2026-11-18.md)。
 
 | 外部主题 | 读者结果 | 正文去向与判断 |
 |---|---|---|

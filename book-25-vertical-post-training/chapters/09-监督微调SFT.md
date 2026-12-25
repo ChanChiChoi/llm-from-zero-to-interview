@@ -339,7 +339,7 @@ OOM 诊断要把设备全局状态和 PyTorch 本进程状态分开。预检的 
 
 第十二至十四章要比较自然语言偏好、Reward Model 和 PPO policy。第九至十一章当前 raw-action 目标只输出记录动作名的 JSON，不能拿来初始化这条 policy。因此项目新增 `assistant_behavioral_response` 支线，起点选用与 PPO 相同的 Qwen2.5-0.5B-Instruct 固定 revision `eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2`，避免把不同任务或不同底座误接成一个实验。[固定模型 revision](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2)
 
-当前知识/人设扩展 v0.4 的响应轨有 24 条手写合成草案、12 个 family，覆盖规则生效时点、customer-reported 与 mock 状态、偏好资料同意/作用域、客户后续改口、助手动作权限、账户恢复与核验边界等。031–032 通过 `profile_ref` 和查找时点关联资料；审核包生成器用项目 resolver 生成或复核模型可见的 canonical profile 状态，并记录 resolver hash。它们仍全部 `pending_review`；其中 `candidate_behavior_for_review` 只是审核线索，不是可训练的人工示范。难度增加是为了把待攻关点拆开观察，不代表样本自动适合训练；每条仍需审查输入是否充分、候选目标是否有依据、是否应删除或改写。[数据质量证据记录](../../research/book25-challenge-data-quality-evidence-2026-12-17.md)说明了外部研究的适用边界。
+当前知识/人设扩展 v0.4 的响应轨有 24 条手写合成草案、12 个 family，覆盖规则生效时点、customer-reported 与 mock 状态、偏好资料同意/作用域、客户后续改口、助手动作权限、账户恢复与核验边界等。031–032 通过 `profile_ref` 和查找时点关联资料；审核包生成器用项目 resolver 生成或复核模型可见的 canonical profile 状态，并记录 resolver hash。它们仍全部 `pending_review`；其中 `candidate_behavior_for_review` 只是审核线索，不是可训练的人工示范。难度增加是为了把待攻关点拆开观察，不代表样本自动适合训练；每条仍需审查输入是否充分、候选目标是否有依据、是否应删除或改写。[数据质量证据记录](../../research/book-25-vertical-post-training/book25-challenge-data-quality-evidence-2026-12-17.md)说明了外部研究的适用边界。
 
 ```bash
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_sft_behavioral_response.py review-packet \
@@ -348,7 +348,7 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/pre
 
 本命令生成 v0.4 审核包，附审核说明 v0.3。manifest 会记录原始样本、profile store、resolver 源码及模型可见状态的 lineage/hash；审核上下文包含 resolver 实现。先阅读 `review-instructions.md`，并核对 manifest 中的 packet、template、说明和 `review-context/` 文件 hash；随包副本让审核者可以离线查看项目章程、角色卡、安全行为政策、任务合同、偏好资料合同与样例、响应 rubric 和合成物流知识。把 `review-template.jsonl` 复制到私有审核目录，逐条填写。审核答案由人重写；不能直接把 candidate behavior 批量复制成 approved target。审核人还要核对偏好资料的 consent、scope、有效期和模型可见性；未获同意或超出作用域的偏好值不得泄露给模型。不确定或合同未决的记录可标为 `needs_clarification` 并留在 `exclude`；导出器会保留该审核状态而不让它进入训练。相同 `challenge_family_id` 的近邻必须一起进入 train、dev、holdout 或 exclude 之一。审核包逐条绑定来源样本、渲染后的 prompt、项目章程/角色卡/安全策略/行为合同/偏好资料合同/rubric、引用的合成知识与偏好资料、审核生成脚本，以及完整的审核包条目摘要。导出时会重新计算这些摘要；只要输入或审核上下文发生变化，就拒绝旧审核回执并要求重生成、重新审核。哈希用于发现流程输入变化，不替代人工核读或可信签名。三个 split 都非空且 family 不交叉后再导出：
 
-逐条审样、记录上下文和保留争议/验证状态，是本项目的质量管理选择，不代表哈希能证明目标正确；数据集标注质量研究也把标注者管理、分歧仲裁和数据验证列为需要报告的环节，并提醒一致性统计容易被误用。[审样流程证据记录](../../research/book25-response-sft-review-evidence-2026-12-17.md)
+逐条审样、记录上下文和保留争议/验证状态，是本项目的质量管理选择，不代表哈希能证明目标正确；数据集标注质量研究也把标注者管理、分歧仲裁和数据验证列为需要报告的环节，并提醒一致性统计容易被误用。[审样流程证据记录](../../research/book-25-vertical-post-training/book25-response-sft-review-evidence-2026-12-17.md)
 
 ```bash
 python3 projects-25-vertical-post-training/customer-support-workflow/scripts/prepare_sft_behavioral_response.py export \

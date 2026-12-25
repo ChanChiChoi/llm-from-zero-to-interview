@@ -16,7 +16,7 @@
 
 ## 研究与静态核对
 
-- 本轮联网研究证据写入 research/book-06-inference-metrics-trace-2026-12-09.md。
+- 本轮联网研究证据写入 research/book-06-llm-deployment/book-06-inference-metrics-trace-2026-12-09.md。
 - 与原文件对照，第二章标题锚点保持不变。
 - 检查修改处公式源码、Markdown 内部链接、代码/数学围栏、行尾空白和 git diff --check。
 - 代码块标注为“静态审阅，未运行”；未运行测试、压测、模型评测或 PDF 构建。
@@ -25,4 +25,3 @@
 ## 后续
 
 继续第六册第 3 章，之后按册序处理后续章节；本章局部讲解调整不表示第六册或全书精修已完成。
-

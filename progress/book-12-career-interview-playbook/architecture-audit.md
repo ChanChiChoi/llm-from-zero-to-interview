@@ -49,7 +49,7 @@
 ## 册级研究扫描
 
 - **检索日期与范围：** 2026-11-05；核阅 OpenAI Interview Guide 与 Careers 的 Research Engineer 搜索结果，问题聚焦公开招聘阶段、技能评估形式、AI 工具许可、工程面试表述及职位家族是否仍适合统一叫作“算法岗”。
-- **证据：** 官方指南称其流程为示例、不同团队体验可能不同；公开列举 pair coding、take-home 和 technical test 等技能评估，并说明面试中 AI 工具许可有别；职位页面展示 Research Engineer/Scientist、AI Systems Engineer、Post-training、RL/Reasoning、安全与检索等动态职位名。详细来源、快照与证据边界见[OpenAI 求职与面试公开资料证据记录](../../research/openai-interview-guide-and-role-landscape-2026-11-05.md)。
+- **证据：** 官方指南称其流程为示例、不同团队体验可能不同；公开列举 pair coding、take-home 和 technical test 等技能评估，并说明面试中 AI 工具许可有别；职位页面展示 Research Engineer/Scientist、AI Systems Engineer、Post-training、RL/Reasoning、安全与检索等动态职位名。详细来源、快照与证据边界见[OpenAI 求职与面试公开资料证据记录](../../research/book-12-career-interview-playbook/openai-interview-guide-and-role-landscape-2026-11-05.md)。
 - **候选方向与去向：**
 
 | 候选 | 去向与理由 |
@@ -83,5 +83,5 @@
 - 第十一章已扩充通用英文行为回答、冲突、失败、贡献边界和不确定表达模板，并同步题库与术语表；模板不替代事实核对。
 - 第十一章扫描、来源边界、篇幅和静态门禁见[第十一章审计](chapter-11-audit.md)；行为证据配对 Python 示例已在本地验证。
 - 本地 Mermaid/MathJax 全册渲染通过；GitHub 页面只显示已发布版本，当前工作区改动尚未发布，不能声称目标页面已渲染。历史外链及本地适用代码门禁见本轮交接记录。未更新 PDF。
-- 第十二章已补入官方指南所述的按轮次核对 AI/其他工具许可及询问 recruiter 的做法；模拟工具使用需标注，不能由 mock 推断正式轮次规则。Mock 评估 Python 示例已在本地验证。研究证据和篇章范围见[模拟练习与检索/间隔练习来源记录](../../research/mock-interview-retrieval-practice-evidence-2026-11-06.md)及[第十二章审计](chapter-12-audit.md)。
+- 第十二章已补入官方指南所述的按轮次核对 AI/其他工具许可及询问 recruiter 的做法；模拟工具使用需标注，不能由 mock 推断正式轮次规则。Mock 评估 Python 示例已在本地验证。研究证据和篇章范围见[模拟练习与检索/间隔练习来源记录](../../research/book-12-career-interview-playbook/mock-interview-retrieval-practice-evidence-2026-11-06.md)及[第十二章审计](chapter-12-audit.md)。
 - **下一步入口：** 第十二册第 1—13 章静态精修、整册连续复读、历史外链巡检、本地 Mermaid/MathJax 渲染及适用代码验证已完成；GitHub 当前页面无法验证未发布的本地差异，保留为待后续复核项。继续进入第十三册架构审视。全套书修书 goal 保持 active，不更新 PDF。

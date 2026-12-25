@@ -16,7 +16,7 @@
 
 ## 研究更新
 
-本轮来源、事实范围与限制记录在 [研究证据](../../research/book16-ch10-reasoning-eval-evidence-2026-12-03.md)。已将 BIG-bench 更新到 arXiv v3、LiveCodeBench 更新到 v2；核对 benchmark 饱和、污染检测脆弱性、联网 agent 搜索污染、拒答计分和 judge 长度/熟悉度/位置偏差。补充厂商评估指南和 NIST Measure 流程资料，并注明 OpenAI Evals API/dashboard 于 2026-11-30 关闭。
+本轮来源、事实范围与限制记录在 [研究证据](../../research/book-16-reasoning-models/book16-ch10-reasoning-eval-evidence-2026-12-03.md)。已将 BIG-bench 更新到 arXiv v3、LiveCodeBench 更新到 v2；核对 benchmark 饱和、污染检测脆弱性、联网 agent 搜索污染、拒答计分和 judge 长度/熟悉度/位置偏差。补充厂商评估指南和 NIST Measure 流程资料，并注明 OpenAI Evals API/dashboard 于 2026-11-30 关闭。
 
 ## 验收
 

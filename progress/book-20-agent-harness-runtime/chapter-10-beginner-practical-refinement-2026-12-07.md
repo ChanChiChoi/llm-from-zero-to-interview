@@ -25,7 +25,7 @@
 
 - 现行 OpenAI Agents SDK Testing 文档确认内存态确定性工具适用于 SDK/应用编排边界，外部 provider 与协议行为需通过真实适配器或集成环境测试。
 - Inspect 官方 scoring policy 区分有效 verdict、评分错误和 unscored 样本；这些状态对分母的处理是 Inspect 实现规则，不作为全行业统一规则。
-- SWE-Gate arXiv v1 数字和 ANCHOR arXiv v3 diff/trajectory 评估设计已核实；详见[研究证据记录](../../research/book20-ch10-evaluation-harness-current-evidence-2026-12-07.md)。
+- SWE-Gate arXiv v1 数字和 ANCHOR arXiv v3 diff/trajectory 评估设计已核实；详见[研究证据记录](../../research/book-20-agent-harness-runtime/book20-ch10-evaluation-harness-current-evidence-2026-12-07.md)。
 
 ## 状态
 

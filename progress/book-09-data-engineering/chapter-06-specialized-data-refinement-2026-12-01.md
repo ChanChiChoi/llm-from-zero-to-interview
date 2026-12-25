@@ -19,7 +19,7 @@
 - 重写第 10—14 节：用分数加法样例解释答案、过程和 verifier 标签的差异；按强重叠、待复核、弱相似解释评测污染处置。
 - 重写第 15—20 节：以带版本的虚构指南贯穿专业资料的来源、地域、权限和引用；清楚区分继续预训练、SFT、RAG 与工具校验的候选用途。
 - 重写第 21—27 节：把审核台账、分类型契约、训练池采样交接和任务切片评估连成实际项目路线；删除长篇 toy Python 打分程序及其任意权重、阈值和断言，改用审核表和样本契约。
-- 新增证据记录 `research/specialized-data-validation-practical-evidence-2026-12-01.md`，正文引用代码数据、数学 verifier、领域数据记忆与 secret scanning 的原始研究/官方来源，并保留适用范围。
+- 新增证据记录 `research/book-09-data-engineering/specialized-data-validation-practical-evidence-2026-12-01.md`，正文引用代码数据、数学 verifier、领域数据记忆与 secret scanning 的原始研究/官方来源，并保留适用范围。
 
 ## 校验与遗留项
 

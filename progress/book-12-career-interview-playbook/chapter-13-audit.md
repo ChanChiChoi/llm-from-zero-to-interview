@@ -8,7 +8,7 @@
 
 - 通读范围：`book-12-career-interview-playbook/chapters/13-六个月冲刺计划.md` 全文，覆盖 §§13.1—13.16；并复核本册简介、目录、架构审计、`PAPERS.md` 与相关 research 记录。
 - 扫描问题：六个月计划是否从岗位职责和个人基线出发；时间窗口、项目依赖和阶段退出标准是否可计算；学习建议能否转化为可观察证据；失败、延期和岗位变化时是否能重排；申请能否与准备并行；offer 内容是否覆盖书面条款、个人硬条件、期限和诚实沟通；研究结论是否超出样本范围；代码、公式、图示及配套导航是否一致。
-- 研究日期：2026-11-06。核阅 Gollwitzer 与 Sheeran 的 if–then 计划元分析；复核 Karpicke 与 Roediger、Butler、Cepeda 的学习研究和 OpenAI Interview Guide；阅读 Cullen、Pakzad-Hurson 与 Perez-Truglia 的 NBER Working Paper 33903 作者版论文及 NBER 元数据；查阅 Boston University 与 University of Michigan 的职业服务指南。新发现及证据范围见[求职准备、目标执行与 offer 决策来源记录](../../research/job-preparation-and-offer-evidence-2026-11-06.md)；学习研究细节见[模拟练习与检索/间隔练习来源记录](../../research/mock-interview-retrieval-practice-evidence-2026-11-06.md)。
+- 研究日期：2026-11-06。核阅 Gollwitzer 与 Sheeran 的 if–then 计划元分析；复核 Karpicke 与 Roediger、Butler、Cepeda 的学习研究和 OpenAI Interview Guide；阅读 Cullen、Pakzad-Hurson 与 Perez-Truglia 的 NBER Working Paper 33903 作者版论文及 NBER 元数据；查阅 Boston University 与 University of Michigan 的职业服务指南。新发现及证据范围见[求职准备、目标执行与 offer 决策来源记录](../../research/book-12-career-interview-playbook/job-preparation-and-offer-evidence-2026-11-06.md)；学习研究细节见[模拟练习与检索/间隔练习来源记录](../../research/book-12-career-interview-playbook/mock-interview-retrieval-practice-evidence-2026-11-06.md)。
 
 ## 候选主题与处置
 
@@ -63,7 +63,7 @@
 
 - `简介.md` 和 `目录.md` 已同步第十三章“滚动申请与 offer 决策”的章节摘要、读者产物和导航。
 - `PAPERS.md` 增加 Gollwitzer 与 Sheeran 的目标执行元分析、Cullen 等人的 NBER 工作论文，以及 BU / Michigan 职业服务资料入口；求职者样本表述为“活跃求职者”。
-- 新知识和来源证据分别记于[求职准备来源记录](../../research/job-preparation-and-offer-evidence-2026-11-06.md)及[模拟练习来源记录](../../research/mock-interview-retrieval-practice-evidence-2026-11-06.md)；本章候选去向、篇幅、源码状态和风险只记于 progress。
+- 新知识和来源证据分别记于[求职准备来源记录](../../research/book-12-career-interview-playbook/job-preparation-and-offer-evidence-2026-11-06.md)及[模拟练习来源记录](../../research/book-12-career-interview-playbook/mock-interview-retrieval-practice-evidence-2026-11-06.md)；本章候选去向、篇幅、源码状态和风险只记于 progress。
 - 第十二册架构审计与全局交接更新为第 1—13 章静态精修完成。未改 `plan.md`、README 或 PDF。
 
 ## 遗留风险与交接

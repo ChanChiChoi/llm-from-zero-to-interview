@@ -17,7 +17,7 @@
 
 ## 研究证据与边界
 
-- 新证据已追加至 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“Batched prefill、padding 与请求行映射”部分。
+- 新证据已追加至 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md` 的“Batched prefill、padding 与请求行映射”部分。
 - 核对 Transformers v4.57.1 tokenizer 参数、generation `position_ids` 实现与 cache 文档；Hugging Face 当前 LLM padding 教程；vLLM stable scheduler 的 token budget 与 chunked prefill 参数。
 - 官方资料支持左 padding 的常见 decoder-only generation 用法，但模型 forward、位置编码、cache 布局和混合架构仍需按目标版本复核。padding ratio 是形状算术，不是实测性能结论。
 - 未运行 Transformers 示例、目标模型推理、cache 行重排、GPU 显存测量或 benchmark；未验证多卡、右 padding 后续 decode、多模态及状态空间/混合模型路径。

@@ -19,7 +19,7 @@
 ## 证据记录
 
 - 复核 GOAT 的 PMLR ICML 2025 发表页、REDAgentBench v1、AgentDojo 注入攻击研究、AgentDyn v3、Agent vs. Agent、MM-ART 与 AgentDojo 原始论文页面。
-- 研究数字继续受限于各自模型、任务、预算、执行环境、判定规则和样本分母；不外推为一般生产风险率。来源与边界记录在 `research/red-teaming-dangerous-capability-evaluation-2026-11-03.md` 的 2026-11-27 章节。
+- 研究数字继续受限于各自模型、任务、预算、执行环境、判定规则和样本分母；不外推为一般生产风险率。来源与边界记录在 `research/跨册专题/评测与安全/red-teaming-dangerous-capability-evaluation-2026-11-03.md` 的 2026-11-27 章节。
 
 ## 静态检查与限制
 

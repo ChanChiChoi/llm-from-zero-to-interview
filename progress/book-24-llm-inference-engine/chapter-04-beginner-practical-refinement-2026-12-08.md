@@ -19,7 +19,7 @@
 ## 研究依据与边界
 
 - 本轮查阅 Transformers v4.57.0 Cache 文档、vLLM stable KV cache interface 和 V1 architecture 文档，以及 TNG Technology Consulting 的并发 Prefill/Decode 工程记录。
-- 事实来源、估算假设和未验证边界追加在 `research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md`。
+- 事实来源、估算假设和未验证边界追加在 `research/book-24-llm-inference-engine/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md`。
 - KV 示例按常规 dense attention 结构推算，不是特定部署的并发容量；资源倾向只作常见观察，不外推博客中的实测收益。
 - 未运行模型代码、测试、构建或 GPU 性能实验；伪代码和数值仅作机制与算术示例。
 

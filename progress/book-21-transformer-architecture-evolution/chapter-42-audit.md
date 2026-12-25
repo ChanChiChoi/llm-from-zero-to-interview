@@ -8,7 +8,7 @@
 
 ## 研究与内容
 
-新增事实、来源阅读位置和证据范围见[替代序列架构比较研究记录](../../research/alternative-sequence-architectures-comparison-2026-11-23.md)。研究覆盖 Transformer 原论文的层复杂度、FlashAttention 的算术与数据移动、有限特征线性注意力的状态成本、Mamba 的输入依赖 scan、固定状态模型复制任务的理论边界、Zoology 的关联回忆切片、约 8B 纯 SSM 与 hybrid 研究，以及 Mamba-3 的多类检索任务。
+新增事实、来源阅读位置和证据范围见[替代序列架构比较研究记录](../../research/book-21-transformer-architecture-evolution/alternative-sequence-architectures-comparison-2026-11-23.md)。研究覆盖 Transformer 原论文的层复杂度、FlashAttention 的算术与数据移动、有限特征线性注意力的状态成本、Mamba 的输入依赖 scan、固定状态模型复制任务的理论边界、Zoology 的关联回忆切片、约 8B 纯 SSM 与 hybrid 研究，以及 Mamba-3 的多类检索任务。
 
 正文把模型结构提供的历史访问路径与训练后任务行为分开；比较复杂度时固定每层核心序列混合项并说明忽略项，另行讨论逐 token 更新、历史状态、数据移动和 kernel。Zoology 的 82% 只绑定论文的模型、语料和 n-gram recall-hit 切片；Mamba-3 的结果绑定 1.5B 模型、100B FineWeb-Edu tokens、tokenizer、2K context、cloze 格式和任务类别。没有把这些结果外推为架构家族的通用能力排名，也没有估算生态采用率。
 

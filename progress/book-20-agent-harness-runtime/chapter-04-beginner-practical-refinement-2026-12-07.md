@@ -15,7 +15,7 @@
 - 说明本例 `r17` 至 `r20` 是教学用文件版本标签，不是 Git 提交号。
 - 对配置示例中的 handler、补丁摘要指纹、结果整理逻辑及 exactly-once 限制作直白解释。
 - 保留原有安全边界：schema 校验不等于授权，确认不等于隔离，工具回执不等于任务验收；公式仍在说明定义和账本之后出现。
-- 核对当前 OpenAI Function Calling、Agents SDK 与固定版本 MCP Tools 官方资料；新增事实和适用边界写入 `research/book20-ch04-tool-registry-current-evidence-2026-12-07.md`。
+- 核对当前 OpenAI Function Calling、Agents SDK 与固定版本 MCP Tools 官方资料；新增事实和适用边界写入 `research/book-20-agent-harness-runtime/book20-ch04-tool-registry-current-evidence-2026-12-07.md`。
 
 ## 验收状态
 

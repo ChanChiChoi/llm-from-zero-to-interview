@@ -18,12 +18,12 @@
 - 复核 Zheng 等人的 LLM-as-a-Judge 论文，将位置、冗长及自偏好风险限定在其论文实验设置，并用于解释为何要校准裁判、交换比较顺序。
 - 核对 SciPy bootstrap 对 paired 重采样的说明；正文强调配对样本、样本代表性和随机重复层级，不把库文档当作统计设计结论。
 - 核对 NIST AI 600-1 与 OpenTelemetry traces/metrics/logs 文档，分别用于风险治理边界和运行遥测边界。
-- 来源及边界详见 research/book11-chapter10-evaluation-platform-system-structure-evidence-2026-12-01.md。
+- 来源及边界详见 research/book-11-system-design-interview/book11-chapter10-evaluation-platform-system-structure-evidence-2026-12-01.md。
 
 ## 交付与验收
 
 - 正文：book-11-system-design-interview/chapters/10-设计评估平台.md
-- 本章研究证据：research/book11-chapter10-evaluation-platform-system-structure-evidence-2026-12-01.md
+- 本章研究证据：research/book-11-system-design-interview/book11-chapter10-evaluation-platform-system-structure-evidence-2026-12-01.md
 - 正文共 726 行，保留 10.0–10.20 主节；检查 22 个 Markdown 链接，未发现失效本地链接；14 行围栏标记成对，数学定界符源码成对，无行尾空白。
 - git diff --check 通过。
 - Python 示例静态审阅，未运行；未执行自动化测试。

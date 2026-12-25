@@ -20,7 +20,7 @@
   - ACL 路径和 AI Control safety case 作为能力校准与论证示例保留在 §17.9；明确不是认证标准或能力预测。
   - OpenAI 隔离研究环境红队作为 §17.10 运行时案例；标明发布方自述、测试环境和高计算红队边界。
   - 未增加独立章节；服务实现、Agent runtime 和工具协议职责仍分别交第六、十七、二十、二十二册。
-- **研究证据记录：** SHADE-Arena、AI Control 协议安全公式与 monitorability 定义/结果记录在 `research/ai-safety-alignment-architecture-scan-2026-11-03.md`；隔离红队案例记录在 `research/red-teaming-dangerous-capability-evaluation-2026-11-03.md`。研究笔记只保留新知识和来源边界，章节修改决定只在本文件记录。
+- **研究证据记录：** SHADE-Arena、AI Control 协议安全公式与 monitorability 定义/结果记录在 `research/跨册专题/模型架构/ai-safety-alignment-architecture-scan-2026-11-03.md`；隔离红队案例记录在 `research/跨册专题/评测与安全/red-teaming-dangerous-capability-evaluation-2026-11-03.md`。研究笔记只保留新知识和来源边界，章节修改决定只在本文件记录。
 
 ## 正文修改与教学单元
 

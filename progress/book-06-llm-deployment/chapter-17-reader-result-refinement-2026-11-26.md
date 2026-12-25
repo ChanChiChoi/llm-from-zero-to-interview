@@ -11,11 +11,11 @@
 - 将 GPTQ、AWQ、MARLIN 分别讲成权重生成方法与执行 kernel 的不同职责；以实际任务校准、目标 kernel 和切片回归说明工程检查点。
 - 将 17.15 代码助手案例收束为容量下界、质量门槛、请求路由、shadow/canary、会话 cache 版本、回滚和单位成功成本的一条发布决策链；示例数字明确为合成值。
 - 依据 2026-11-26 查询，更新 TensorRT-LLM 1.2.0、vLLM stable/kernel backend、torchao 0.17 文档入口；补充 vLLM 当前 backend 选择与启动日志边界，以及 PyTorch Llama 3.1 8B/H100 的 batch 对照示例。
-- 在 research/book06-serving-deployment-evidence-2026-11-18.md 增加第 23 节，记录 runtime 文档版本、工程示例结果及适用边界。
+- 在 research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md 增加第 23 节，记录 runtime 文档版本、工程示例结果及适用边界。
 
 ## 静态核查
 
-- git diff --check -- book-06-llm-deployment/chapters/17-native-int4与原生量化部署.md research/book06-serving-deployment-evidence-2026-11-18.md：通过。
+- git diff --check -- book-06-llm-deployment/chapters/17-native-int4与原生量化部署.md research/book-06-llm-deployment/book06-serving-deployment-evidence-2026-11-18.md：通过。
 - 逐项比较正文标题：原有 73 个标题全部保留，无新增/删除/改名。
 - 代码围栏闭合；22 个 Markdown 链接逐一做了本地目标检查；行内数学 $ 定界符数量成对。
 - Python demo 仅静态审阅并手算预期输出，未运行；公式未做 PDF/LaTeX 渲染验证。

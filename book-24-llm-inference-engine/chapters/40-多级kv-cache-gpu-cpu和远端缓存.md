@@ -499,7 +499,7 @@ GPU 适合当前执行工作集；CPU、SSD 和远端可以保存不同冷热程
 
 ## 40.37 研究证据记录
 
-本章来源版本、证据边界和未验证项见[研究记录](../../research/book24-multilevel-kv-cache-evidence-2026-12-09.md)。
+本章来源版本、证据边界和未验证项见[研究记录](../../research/book-24-llm-inference-engine/book24-multilevel-kv-cache-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

@@ -19,7 +19,7 @@
 
 ## 研究证据
 
-- 新增：research/data-engineering-end-to-end-debug-evidence-2026-12-01.md
+- 新增：research/book-09-data-engineering/data-engineering-end-to-end-debug-evidence-2026-12-01.md
 - 核对 DataComp-LM v4、OLMo v4 和 DebugLM（EMNLP 2026）正式页面；DebugLM 仅核对摘要和元数据，正文已注明未据此作项目效果判断。
 
 ## 静态验收

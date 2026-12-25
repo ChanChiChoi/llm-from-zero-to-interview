@@ -25,7 +25,7 @@
 - 将 API 与 Kimi Code 的 model ID、effort 默认值、thinking 约束、Highspeed 速度/额度口径及错误 ID fallback 按产品分开，并将动态文档访问日更新为 2026-12-04。
 - 更新评测 demo 的静态审阅日期。未改 demo 可执行语句，也未运行 demo。
 
-联网研究事实、来源阅读位置和证据边界记录在[第15章研究证据](../../research/book17-ch15-kimi-long-task-current-evidence-2026-12-04.md)。
+联网研究事实、来源阅读位置和证据边界记录在[第15章研究证据](../../research/book-17-agent-tool-use/book17-ch15-kimi-long-task-current-evidence-2026-12-04.md)。
 
 ## 静态核对与遗留项
 

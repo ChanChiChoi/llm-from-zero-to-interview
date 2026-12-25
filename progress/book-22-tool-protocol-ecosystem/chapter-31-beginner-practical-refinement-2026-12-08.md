@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-- 研究证据：[A2A 异步更新与失败恢复](../../research/book22-ch31-a2a-async-update-recovery-evidence-2026-12-08.md)。
+- 研究证据：[A2A 异步更新与失败恢复](../../research/book-22-tool-protocol-ecosystem/book22-ch31-a2a-async-update-recovery-evidence-2026-12-08.md)。
 - 核对 A2A v1.0.1 规范、固定版协议模型、A2A Python 流式多轮官方教程和 A2A .NET SDK 当前安全指南。
 - 重点对照 returnImmediately、SubscribeToTask 首事件、messageId 与 CancelTask 幂等性、push 目标安全和重复投递处理。
 - 区分协议要求、Python 教学实现、.NET 当前实现说明和未在本地运行的内容。

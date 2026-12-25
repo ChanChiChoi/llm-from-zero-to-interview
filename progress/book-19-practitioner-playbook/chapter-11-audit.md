@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-扫描与核验日期：2026-11-17。扫描问题：生产多模态链路中，从上传媒体到最终上下文、claim 和动作，哪些表示变化会造成不可见的证据损失；需要哪些针对性指标才能区分输入、感知、对齐、生成、策略与资源故障？来源事实及范围写入[多模态文档评测与感知通道注入记录](../../research/multimodal-document-evaluation-and-injection-2026.md)和[多模态产品接口来源记录](../../research/multimodal-product-sources-2026-11.md)。
+扫描与核验日期：2026-11-17。扫描问题：生产多模态链路中，从上传媒体到最终上下文、claim 和动作，哪些表示变化会造成不可见的证据损失；需要哪些针对性指标才能区分输入、感知、对齐、生成、策略与资源故障？来源事实及范围写入[多模态文档评测与感知通道注入记录](../../research/跨册专题/评测与安全/multimodal-document-evaluation-and-injection-2026.md)和[多模态产品接口来源记录](../../research/跨册专题/综合研究/multimodal-product-sources-2026-11.md)。
 
 | 候选主题 | 去向与判断 |
 | --- | --- |
@@ -48,7 +48,7 @@
 
 ## 同步、链接与未决事项
 
-- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十一章摘要和架构地图/状态表；精修[面试题 43](../../INTERVIEW_BANK.md)使其包含第一处分歧、字段分母和 `unknown/not_applicable/有效零`；未改 `EXERCISES.md`，因为现有第十五册多模态评估题已要求跨模态指标与安全审计，新增同类代码题会重复其目标。研究事实和来源只写入 research；正文修改、候选去向和交接留在 progress。
+- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十一章摘要和架构地图/状态表；精修[面试题 43](../../配套资料/INTERVIEW_BANK.md)使其包含第一处分歧、字段分母和 `unknown/not_applicable/有效零`；未改 `EXERCISES.md`，因为现有第十五册多模态评估题已要求跨模态指标与安全审计，新增同类代码题会重复其目标。研究事实和来源只写入 research；正文修改、候选去向和交接留在 progress。
 - **link_status**：本章、目录、架构审计、本章审计、全局进度和两份研究记录共静态检查 332 个本地 Markdown 链接目标，缺失 0；本章新增的同册第九、十、十二章及第三、十五册链接均存在。外链全量可达性未检查。
 - **static_QA**：11.0—11.18 顺序正确；19 个 math 块和本章全部 Markdown 围栏静态配对，公式花括号逐块平衡；无 `$$`、`\operatorname` 或 Python 代码块；`git diff --check` 通过。未运行代码、测试、模型、API 或 benchmark。
 - **open_risks**：没有目标读者试读；合成 8 样本不足以推断生产分布，预算点与阈值不代表行业门槛；官方 API 页面会更新；GitHub MathJax 实际渲染及外链全量可达性未核验。第十二章仍有已知节号顺序问题，留到其精修时处理。

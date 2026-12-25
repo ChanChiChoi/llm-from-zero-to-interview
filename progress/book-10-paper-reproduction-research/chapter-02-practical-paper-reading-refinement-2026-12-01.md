@@ -10,7 +10,7 @@
 
 ## 本轮研究入口
 
-研究问题和外部来源证据见 [论文阅读与主张—证据判断研究记录](../../research/paper-reading-claim-evidence-practical-evidence-2026-12-01.md)。本记录只保存写作决策和验证状态，不复述来源事实。
+研究问题和外部来源证据见 [论文阅读与主张—证据判断研究记录](../../research/book-10-paper-reproduction-research/paper-reading-claim-evidence-practical-evidence-2026-12-01.md)。本记录只保存写作决策和验证状态，不复述来源事实。
 
 ## 本轮修改
 

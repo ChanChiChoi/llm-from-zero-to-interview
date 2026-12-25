@@ -12,7 +12,7 @@
 ## 研究依据
 
 - 本轮联网复核 NCCL Tests performance 文档、MLPerf Training 与 Storage 当前页面、DCGM profiling 文档、PyTorch Distributed Checkpoint 2.15、Google SRE 容量规划章节及 NSDI 2022 的 Alibaba MLaaS workload trace。
-- 新增或更新的技术知识和证据边界记在 research/book23-cluster-capacity-planning-2026-12-02.md 的 2026-12-08 补充节。该研究记录说明 benchmark、论文 trace、官方指标页各自能支持和不能支持的主张。
+- 新增或更新的技术知识和证据边界记在 research/book-23-ai-infra/book23-cluster-capacity-planning-2026-12-02.md 的 2026-12-08 补充节。该研究记录说明 benchmark、论文 trace、官方指标页各自能支持和不能支持的主张。
 - 正文中将旧研究入口的 DCGM 和 PyTorch 链接更新到可直接核对的 profiling 说明与版本化 DCP 文档；增加 SRE 和公开 GPU workload 研究作为实践与工作负载形状依据。
 - 未引入新的 SKU、价格、生产阈值或未经验证的性能收益。
 

@@ -8,7 +8,7 @@
 
 - 按本次指令从写作规范模块 02a 起重新载入相关规范，跳过模块 01；不使用既有 `progress/` 记录作导航或依据。
 - 本章契约及 11 章正文均已完整阅读后再做修改。
-- 正文事实与方法边界按原始论文、ACL Anthology 论文集和发布方原始披露核验；新事实与来源证据另记于 `research/post-training-policy-methods-and-disclosures-2026-11-24.md`。
+- 正文事实与方法边界按原始论文、ACL Anthology 论文集和发布方原始披露核验；新事实与来源证据另记于 `research/book-05-llm-training/post-training-policy-methods-and-disclosures-2026-11-24.md`。
 
 ## 本轮修改
 

@@ -19,7 +19,7 @@
 | 候选 | 证据与适配 | 决定 |
 | --- | --- | --- |
 | 高维互信息与 InfoNCE 下界 | CPC 给出对比预测目标；Poole 等人比较变分界及其偏差/方差条件。单次 batch loss 不能直接当成真实互信息。 | 纳入核心单元，给出 2×2 手算并明确负样本和期望目标假设。 |
-| 信息瓶颈与 LLM 表示压缩 | Conklin 等人的 2026 研究用 soft quantization、随机参考方向和上下文回退估计表示信息；结果绑定特定模型、语料和 benchmark。 | 纳入为有边界的研究案例；不写成通用压缩定律或 checkpoint 选择规则。来源事实与未验证边界记录于[表示压缩研究证据](../../research/llm-representation-compression-ib-2026.md)。 |
+| 信息瓶颈与 LLM 表示压缩 | Conklin 等人的 2026 研究用 soft quantization、随机参考方向和上下文回退估计表示信息；结果绑定特定模型、语料和 benchmark。 | 纳入为有边界的研究案例；不写成通用压缩定律或 checkpoint 选择规则。来源事实与未验证边界记录于[表示压缩研究证据](../../research/book-13-math-foundations/llm-representation-compression-ib-2026.md)。 |
 | KL 正则奖励与 DPO | DPO 原论文给出特定 KL 正则偏好目标下的推导与实验；偏好标签不自动表示现实正确性。 | 纳入核心推导和数值例子；策略梯度与 PPO 的扩展转第八章，训练系统转后训练书册。 |
 | RAG 信息增益与自动评估 | 原始 RAG 及 RAGAS 支持系统与评估入口；向量相似度和自动代理指标不等于条件互信息或事实支持。 | 纳入应用桥接，链接第三册第七章完整 RAG 主讲，限定 RAGAS 指标适用范围。 |
 | 信息、安全风险与拒答 | 信息量不能替代影响程度、权限或现实安全评估；构造风险点只用于讲解期望计算。 | 纳入辅助桥接并链接第八册第十五章；不把熵或 KL 写成安全总分。 |
@@ -56,7 +56,7 @@
 - Tishby、Pereira 与 Bialek 的原始工作支持信息瓶颈形式；正文将实际神经网络中的优化目标与变分代理区分。
 - DPO 原论文支持其 KL 正则偏好目标的推导和指定任务实验；正文不把它外推为所有实现或数据上的统一结论。
 - RAGAS 原论文支持 faithfulness、answer relevance、context relevance 等代理评估维度；正文明确它们不直接估计条件互信息或事实真值。
-- Conklin 等人 2026 ICLR/arXiv v1 的估计方法、模型/数据范围、相关性与限制见[研究证据记录](../../research/llm-representation-compression-ib-2026.md)。论文未在本仓库复现；相关性不当作因果结论。
+- Conklin 等人 2026 ICLR/arXiv v1 的估计方法、模型/数据范围、相关性与限制见[研究证据记录](../../research/book-13-math-foundations/llm-representation-compression-ib-2026.md)。论文未在本仓库复现；相关性不当作因果结论。
 - 数值例子均标明为构造输入；风险点、表示互信息数值及策略分布不是生产测量或论文复现实验。
 
 ## example_status
@@ -95,7 +95,7 @@
 
 - 第十三册简介和目录中的第三章摘要已同步到信息瓶颈、InfoNCE、DPO、RAG 与表示压缩边界；章节顺序和书册范围未变化。
 - `PAPERS.md` 新增信息论/互信息/表示压缩来源组；`GLOSSARY_EN_ZH.md` 增加 Conditional mutual information 和 Information bottleneck。
-- Conklin 等人 2026 研究的知识、版本、证据范围和未解决项写入[研究记录](../../research/llm-representation-compression-ib-2026.md)；本章的取舍和修改记录只保存在本 `progress/` 审计。
+- Conklin 等人 2026 研究的知识、版本、证据范围和未解决项写入[研究记录](../../research/book-13-math-foundations/llm-representation-compression-ib-2026.md)；本章的取舍和修改记录只保存在本 `progress/` 审计。
 
 ## open_risks
 

@@ -14,7 +14,7 @@
 - Separated Scheduler decisions, KV allocation, BatchBuilder input preparation, ModelRunner execution, sampling, output handling and metrics.
 - Corrected the future-chapter route to match the actual Book 24 chapter directory, chapters 48 through 66.
 - Added cancellation, OOM, failure cleanup, measurable exercises and an interview answer template.
-- Added research evidence: research/book24-engine-module-boundaries-evidence-2026-12-09.md.
+- Added research evidence: research/book-24-llm-inference-engine/book24-engine-module-boundaries-evidence-2026-12-09.md.
 
 ## Sources reviewed
 

@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-- 研究证据：[能力包安全边界与权限风险](../../research/book22-ch39-capability-package-security-permissions-evidence-2026-12-08.md)。
+- 研究证据：[能力包安全边界与权限风险](../../research/book-22-tool-protocol-ecosystem/book22-ch39-capability-package-security-permissions-evidence-2026-12-08.md)。
 - 核验 Agent Skills 的字段合同、Claude Code Plugin 权限范围、NIST SSDF 当前版本状态、SLSA provenance 和 OWASP ASI04。
 - 查看了 Agent Skills 安全实证预印本，但为避免把两个市场早期自动分类样本写成行业普遍风险率，未在正文保留统计数字。
 

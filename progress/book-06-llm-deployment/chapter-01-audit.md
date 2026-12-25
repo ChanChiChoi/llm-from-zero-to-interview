@@ -28,10 +28,10 @@
 ## 章级扫描与来源边界
 
 - 检索/复核日期：2026-11-02。问题：面向部署总览的读者契约，是否有新 serving 主线必须进入第一章或改变既定章节边界？时间窗侧重 2025—2026；资料类型包括近期论文/系统报告、推理 runtime 固定版本文档与 release、当前 API/协议官方文档，以及既有证据笔记。
-- P/D 与 encoder/prefill/decode 解耦近期持续出现，但实现仍与 runtime、connector、硬件和版本有关；纳入第六、八、十章的定向复核，不将其升级为 overview 的独立教学主线。来源证据见 `research/inference-serving-metrics-and-disaggregation-2026.md`。
-- Agent 多轮 trace、长上下文 KV 工作集、跨请求复用/传输等方向改变压测形状和 cache 容量问题；去向为第三、六、九、十一、十二章及第二十四册的实现主线，不新增第一章细节。来源证据见 `research/agent-trace-diagnosis-and-online-evaluation-2026.md`、`research/kv-cache-capacity-paging-and-compression-2026.md` 与 `research/inference-serving-metrics-and-disaggregation-2026.md`。
-- 低精度权重和 KV 需要区分量化对象、scale、kernel、兼容性和质量；由第七章及第十五至十七章承载，不在第一章列量化方案或性能排名。来源证据见 `research/weight-quantization-formats-and-ptq-2026.md`、`research/kv-cache-capacity-paging-and-compression-2026.md`。
-- 动态产品/API 状态属于 provider contract，非自托管 runtime 通用能力；由第十八章按官方页面访问日期核验。来源证据见 `research/openai-gpt-6-astra-api-contract-2026.md`。
+- P/D 与 encoder/prefill/decode 解耦近期持续出现，但实现仍与 runtime、connector、硬件和版本有关；纳入第六、八、十章的定向复核，不将其升级为 overview 的独立教学主线。来源证据见 `research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md`。
+- Agent 多轮 trace、长上下文 KV 工作集、跨请求复用/传输等方向改变压测形状和 cache 容量问题；去向为第三、六、九、十一、十二章及第二十四册的实现主线，不新增第一章细节。来源证据见 `research/跨册专题/智能体与工具/agent-trace-diagnosis-and-online-evaluation-2026.md`、`research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md` 与 `research/跨册专题/系统与部署/inference-serving-metrics-and-disaggregation-2026.md`。
+- 低精度权重和 KV 需要区分量化对象、scale、kernel、兼容性和质量；由第七章及第十五至十七章承载，不在第一章列量化方案或性能排名。来源证据见 `research/跨册专题/系统与部署/weight-quantization-formats-and-ptq-2026.md`、`research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`。
+- 动态产品/API 状态属于 provider contract，非自托管 runtime 通用能力；由第十八章按官方页面访问日期核验。来源证据见 `research/跨册专题/综合研究/openai-gpt-6-astra-api-contract-2026.md`。
 - 上述扫描基于本章问题与章节地图，不是对推理服务文献的穷尽检索。未发现要求新增第一章专题或改变 1—14 主线的新证据；细化结论随目标章逐章审阅。
 
 ## 例子、公式、代码和链接状态

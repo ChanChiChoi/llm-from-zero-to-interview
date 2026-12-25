@@ -13,7 +13,7 @@
 
 - 在第一次出现处解释 HTTP 200 只说明接口返回响应；补充 p99（99% 请求延迟不超过该值）、SLO（在线服务目标）、KV cache（为生成复用的注意力状态）、token 和 GiB/GB 的直白定义。
 - 在 §13.9.2 增加一项企业长文档 PDF 预印本的评测设计例子：原子化 rubric、比较时固定文档渲染、重复运行，以及将严格通过率与 token/轮次花费一起报告。文中说明四次运行波动属于该论文设置，不可泛化成其他模型的能力或方差结论。
-- 在 §13.20.2 增加来源及边界；将来源证据补入 `research/book07-long-context-benchmark-evidence-2026-11-26.md`，并同步 `PAPERS.md`。
+- 在 §13.20.2 增加来源及边界；将来源证据补入 `research/book-07-evaluation-experiments/book07-long-context-benchmark-evidence-2026-11-26.md`，并同步 `PAPERS.md`。
 - 研究来源：Mehta、Ritchie、Chen， [Post-Training Agents for Long-Document Reasoning](https://arxiv.org/html/2611.30090)，arXiv v1，2026-11-23，2026-11-30 复核。原子 rubric、准确率与开销联合报告、重复运行和固定渲染路径属于设计建议；论文的模型训练/评测结果仍绑定 Kimi-K2.7、GDP.pdf、该数据和协议。
 
 ## 静态验收与边界

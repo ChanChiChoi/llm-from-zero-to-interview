@@ -18,7 +18,7 @@
 
 ## 证据与静态验收
 
-- 本轮方法、接口和新预印本证据见 [`research/book16-ch03-self-consistency-sampling-evidence-2026-12-03.md`](../../research/book16-ch03-self-consistency-sampling-evidence-2026-12-03.md)。
+- 本轮方法、接口和新预印本证据见 [`research/book-16-reasoning-models/book16-ch03-self-consistency-sampling-evidence-2026-12-03.md`](../../research/book-16-reasoning-models/book16-ch03-self-consistency-sampling-evidence-2026-12-03.md)。
 - 与 HEAD 对照：97 行标题层级完全一致；1 个 Python 代码块逐字节一致；20 个数学围栏、52 行波浪号围栏配对；行内数学 `\(` 与 `\)` 各 39 个；25 个本地链接均有效。
 - 本章的手算数字已复核：水箱题净流入为 2 升/分钟、20÷2=10 分钟；独立假设下 p=0.6、K=3 的多数概率为 0.648；5 个候选中 2 个通过时 pass@2=0.7；演示代码示例的票数、分数合计与 token 账目与原输出说明一致。
 - `git diff --check` 通过。代码块未修改、未运行；原有 2026-11-12 代码验证文字作为历史标记保留，不代表本轮重验。

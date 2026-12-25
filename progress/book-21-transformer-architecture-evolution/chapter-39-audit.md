@@ -8,7 +8,7 @@
 
 ## 研究与内容
 
-研究问题包括 Hyena Hierarchy 的算子定义、隐式滤波器、因果 FFT 长卷积成本，以及原论文与后续关联回忆研究能支持的结论。来源版本、阅读位置和证据边界见 [Hyena 研究记录](../../research/hyena-implicit-long-convolution-2026-11-23.md)。
+研究问题包括 Hyena Hierarchy 的算子定义、隐式滤波器、因果 FFT 长卷积成本，以及原论文与后续关联回忆研究能支持的结论。来源版本、阅读位置和证据边界见 [Hyena 研究记录](../../research/book-21-transformer-architecture-evolution/hyena-implicit-long-convolution-2026-11-23.md)。
 
 正文依据 Poli 等人 ICML 2023 原论文核对投影流、阶递归、Toeplitz/对角矩阵表示、位置特征与 window 滤波器、线性卷积补零和实验口径；Hazy Research 文章及教学图解/课程材料用于辅助组织解释。实验表保留原论文关联回忆的长度 $131072$、词表 $30$、两层/宽度 $64$ 和 2000 样本条件；The Pile 与算子测试分开描述。Arora 等人 arXiv v3 的合成 AR 任务使用不同词表、长度、样本量和 Hyena 配置，因此并列呈现为不同条件下的证据，不作为原论文的同条件复现或反证。未运行本地复现实验。
 

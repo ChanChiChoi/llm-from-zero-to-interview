@@ -15,6 +15,6 @@
 
 ## 研究与验证
 
-- 新建研究记录：research/book24-chunked-prefill-disaggregated-prefill-evidence-2026-12-09.md。
+- 新建研究记录：research/book-24-llm-inference-engine/book24-chunked-prefill-disaggregated-prefill-evidence-2026-12-09.md。
 - 参考 SARATHI、SARATHI-Serve、DistServe、Mooncake 论文，以及 vLLM stable/v0.15.1 和 SGLang 文档；具体来源、版本、证据等级和未验证边界见研究记录。
 - 仅进行静态文档检查：大纲 H2 锚点、代码围栏、链接、空白与 diff 格式。未运行测试、服务或基准；本章没有要求 PDF 公式渲染的数学公式。

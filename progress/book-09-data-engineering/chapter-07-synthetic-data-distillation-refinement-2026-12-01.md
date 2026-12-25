@@ -20,8 +20,8 @@
 
 ## 研究证据
 
-- 新增：合成数据基础方法与质量验证证据（research/synthetic-data-foundations-and-validation-2026-12-01.md）
-- 复用既有专题证据（research/synthetic-data-distillation-practical-evidence-2026.md）
+- 新增：合成数据基础方法与质量验证证据（research/book-09-data-engineering/synthetic-data-foundations-and-validation-2026-12-01.md）
+- 复用既有专题证据（research/book-09-data-engineering/synthetic-data-distillation-practical-evidence-2026.md）
 - 新事实以主论文页面、ACL Anthology、Google Research 论文页及 ServiceNow/Hugging Face 技术文章核对；没有复现实验或运行论文代码。
 
 ## 静态验收
@@ -31,4 +31,3 @@
 - git diff --check 通过。
 - python3 scripts/build_pdfs.py --dry-run --book book-09-data-engineering 未能完成：环境找不到 Pandoc。因此公式源代码成对，但 PDF/目标阅读器的公式视觉验收仍未完成。
 - 没有运行自动化测试或示例代码。
-

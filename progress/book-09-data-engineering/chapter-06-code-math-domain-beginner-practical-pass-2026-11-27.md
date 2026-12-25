@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-- 本轮核对了 rStar-Coder、ResearchCodeBench、MathDebugger 和医学模型记忆研究的正式来源，确认相关数据构造、验证机制和结果边界与正文现有表述一致；详细来源与适用边界见 [`专项代码、数学与领域数据证据`](../../research/specialized-code-math-domain-data-2026.md)。未新增需要写入 research 的知识点。
+- 本轮核对了 rStar-Coder、ResearchCodeBench、MathDebugger 和医学模型记忆研究的正式来源，确认相关数据构造、验证机制和结果边界与正文现有表述一致；详细来源与适用边界见 [`专项代码、数学与领域数据证据`](../../research/跨册专题/数据与实验/specialized-code-math-domain-data-2026.md)。未新增需要写入 research 的知识点。
 - 六条样本与后文 `专项数据审计示例` 中的合成记录相对应，只用于教学解释门禁和打分口径，不代表真实数据或推荐阈值。
 
 ## 静态验收与遗留边界

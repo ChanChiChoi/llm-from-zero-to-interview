@@ -8,7 +8,7 @@
 
 ## 研究依据与证据边界
 
-新证据见[Kimi K2.6 架构与推理证据记录](../../research/kimi-k2.6-architecture-and-inference-evidence-2026-11-26.md)。正文使用固定 K2.6 模型卡 revision `81bcaaa7947338ce2641983d98947bca0cc1a4d4` 支持 MoE/MLA、参数口径、MoonViT、native INT4 和 K2.6/K2.5 架构相同声明；MoonViT-3D、最多四帧时空体、projector 前四倍时间池化等具体视觉路径来自 K2.5 技术报告 v2，迁移到 K2.6 时明确标为架构继承下的重建。
+新证据见[Kimi K2.6 架构与推理证据记录](../../research/book-21-transformer-architecture-evolution/kimi-k2.6-architecture-and-inference-evidence-2026-11-26.md)。正文使用固定 K2.6 模型卡 revision `81bcaaa7947338ce2641983d98947bca0cc1a4d4` 支持 MoE/MLA、参数口径、MoonViT、native INT4 和 K2.6/K2.5 架构相同声明；MoonViT-3D、最多四帧时空体、projector 前四倍时间池化等具体视觉路径来自 K2.5 技术报告 v2，迁移到 K2.6 时明确标为架构继承下的重建。
 
 官方 Agent Swarm 帮助页称 Swarm 随 K2.5 首发、K2.6 时升级，K2.6 段落和后文分别使用 tool calls 与 steps 两种计数措辞，并将现行 Swarm 标为 K3 驱动。正文保留各来源原词，不推定计数定义相同；速度与步骤收益只作为发布方主张，不写成独立复现实验。K2.6 模型卡只公开 1 个 shared expert 计数，本章不补写其激活和组合细节。
 

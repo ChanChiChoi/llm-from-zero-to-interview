@@ -16,7 +16,7 @@
 
 | 候选方向 | 证据与评估 | 去向 |
 | --- | --- | --- |
-| 可扩展的影响/归因近似：TRAK、DataInf、LoGra、RISE | 覆盖随机投影 after-kernel、LoRA 近似、梯度投影和输出层 readout sketch；数字均受模型、数据、硬件和基线限制。LoGra 的最高吞吐结果依赖固定批量下重叠磁盘读取与计算，并报告 3.5 TB 投影梯度存储；RISE 为 arXiv v2，112 倍索引压缩来自 Pythia-1B 对照，32B 结果也绑定论文设置。 | 纳入 §17 方法表，突出机制和代价，不将不同方法的倍数排成统一榜单，不替代目标模型干预。事实和来源范围见[数据归因与估值研究记录](../../research/data-attribution-valuation-2026-11-03.md)。 |
+| 可扩展的影响/归因近似：TRAK、DataInf、LoGra、RISE | 覆盖随机投影 after-kernel、LoRA 近似、梯度投影和输出层 readout sketch；数字均受模型、数据、硬件和基线限制。LoGra 的最高吞吐结果依赖固定批量下重叠磁盘读取与计算，并报告 3.5 TB 投影梯度存储；RISE 为 arXiv v2，112 倍索引压缩来自 Pythia-1B 对照，32B 结果也绑定论文设置。 | 纳入 §17 方法表，突出机制和代价，不将不同方法的倍数排成统一榜单，不替代目标模型干预。事实和来源范围见[数据归因与估值研究记录](../../research/book-09-data-engineering/data-attribution-valuation-2026-11-03.md)。 |
 | 预测式/动态训练数据选择：PreSelect、BLISS、OPUS | 分别体现 fastText 预测筛选、proxy 多步更新的双层打分、优化器更新空间中的动态效用；论文的模型规模、目标域、C4 子集、训练阶段和附加开销不可互换。 | 纳入 §17，作为预算选择路线，不等同于样本级因果归因或跨任务的预算承诺。 |
 | Mechanistic Data Attribution | ICML 2026 PMLR 报告针对 Pythia 中高 influence 样本进行定向增删会改变特定可解释 head，随机干预未见相同变化；这是机制单元级实验。 | 纳入 §17；明确它不等于数据源对总体任务能力的通用估值。 |
 | 后训练数据集冗余与预算：Convex Dataset Valuation | 已有研究记录支持梯度对齐信号未充分处理候选数据冗余，论文在梯度空间用 kernel mean matching 估值；目标、候选池、LoRA 训练和预算均固定于论文设置。 | 保留在本章已有估值主线及来源记录中，不新增章节；不推导市场价或法律权利。 |
@@ -44,7 +44,7 @@
 ## 配套同步与未关闭门禁
 
 - 更新 `PAPERS.md` 第九册第十章：DataInf/LoGra 链接固定到论文版本，RISE 固定到 v2；将原先指向不存在 `research/` 路径的审阅说明改为本审计和事实型研究笔记两个正确入口。
-- `research/data-attribution-valuation-2026-11-03.md` 增补 DataInf、LoGra、PreSelect、BLISS、OPUS、Mechanistic Data Attribution 和 RISE 的版本、阅读范围、来源支持事实、证据等级和适用边界；研究笔记未记录章节审阅进度。
+- `research/book-09-data-engineering/data-attribution-valuation-2026-11-03.md` 增补 DataInf、LoGra、PreSelect、BLISS、OPUS、Mechanistic Data Attribution 和 RISE 的版本、阅读范围、来源支持事实、证据等级和适用边界；研究笔记未记录章节审阅进度。
 - 章节边界、简介和目录职责未改变；不更新简介/目录、题库、术语、练习、项目或知识图谱。`plan.md` 未修改。
 - 尚待后续整册门禁：章节历史外链全量复核、GitHub Mermaid/MathJax 渲染、第九册连续复读和全册最终验收。代码动态验证按当前工作范围不执行。
 - **下一步：** 按目录进入第十一章《Dataset Versioning 与 Governance》，检查数据估值决定如何绑定数据快照、来源、许可、删除、训练运行和发布记录。第十章职责与第十一章治理的边界保持不变。

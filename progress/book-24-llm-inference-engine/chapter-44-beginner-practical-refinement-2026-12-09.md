@@ -9,7 +9,7 @@
 - 将阅读路线改为沿一次 `generate()` 请求追踪，按 Sequence、Scheduler、Block Manager、Model Runner、Attention、Sampler 逐层解释。
 - 加入请求对象接力表、KV block 生命周期问题、调度决策与指标取舍、可复现练习和简历/面试表达。
 - 增加对项目版本的提醒：GitHub 当前未发布正式 release，建议固定 commit；不将 README benchmark 外推成生产能力或自有测量结果。
-- 新建研究记录：`research/book24-nanovllm-learning-route-evidence-2026-12-09.md`。
+- 新建研究记录：`research/book-24-llm-inference-engine/book24-nanovllm-learning-route-evidence-2026-12-09.md`。
 
 ## 研究与结论边界
 

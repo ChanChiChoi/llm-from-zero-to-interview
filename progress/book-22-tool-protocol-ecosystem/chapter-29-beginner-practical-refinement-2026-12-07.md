@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 研究记录：[A2A 与 MCP 边界、桥接证据](../../research/book22-ch29-a2a-mcp-boundary-bridge-evidence-2026-12-07.md)。
+- 研究记录：[A2A 与 MCP 边界、桥接证据](../../research/book-22-tool-protocol-ecosystem/book22-ch29-a2a-mcp-boundary-bridge-evidence-2026-12-07.md)。
 - 核对 A2A v1.0.1 官方比较和规范、MCP 2026-07-28 架构与 Tool/Resource/Prompt 规范、Tasks 扩展草案页面状态、OpenAI Function Calling 指南。
 - 重点确认参与者差别、每种 primitive 的外部合同、MCP Tasks extension 当前草案和调用范围，以及模型函数请求由应用执行的流程。
 

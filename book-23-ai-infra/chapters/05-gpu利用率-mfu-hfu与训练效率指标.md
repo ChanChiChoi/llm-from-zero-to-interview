@@ -206,7 +206,7 @@ HFU 可能把 activation rematerialization 等额外硬件运算计入分子。�
 
 ## 5.12 证据与教学边界
 
-PaLM 论文用于 MFU 定义、$6N$ 简化近似和 HFU 限制；Megatron-LM 只支持其研究中的 FLOPs 估算与并行配置影响，不外推成当前硬件性能。NVML 与 DCGM 用于 NVIDIA 指标语义，PyTorch Profiler、Nsight Systems、Megatron Core 仅作具体工具实现示例。Berkeley Fall 2026 课程支持 MFU、goodput 和墙钟进展的教学组织，不证明通用学习效果。本章没有在目标集群运行 profile 或 benchmark；公式均为需固定模型、precision、token 和时间口径的估算。来源与版本范围见[本章研究记录](../../research/book23-training-efficiency-2026-12-01.md)。
+PaLM 论文用于 MFU 定义、$6N$ 简化近似和 HFU 限制；Megatron-LM 只支持其研究中的 FLOPs 估算与并行配置影响，不外推成当前硬件性能。NVML 与 DCGM 用于 NVIDIA 指标语义，PyTorch Profiler、Nsight Systems、Megatron Core 仅作具体工具实现示例。Berkeley Fall 2026 课程支持 MFU、goodput 和墙钟进展的教学组织，不证明通用学习效果。本章没有在目标集群运行 profile 或 benchmark；公式均为需固定模型、precision、token 和时间口径的估算。来源与版本范围见[本章研究记录](../../research/book-23-ai-infra/book23-training-efficiency-2026-12-01.md)。
 
 ## 本章面试题
 

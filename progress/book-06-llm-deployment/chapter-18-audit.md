@@ -10,7 +10,7 @@
 
 ## 定向扫描与候选去向
 
-- **日期与范围**：2026-11-02。按本章边界核对 OpenAI 当前模型页、定价页、Responses/GPT-6、reasoning、prompt caching、tool search、conversation state、async tool calling、steering、background mode、compaction、misalignment monitoring 指南，以及相关开发者文章和模型生命周期页面。研究事实、页面访问日、支持内容与未知边界集中记录于 `research/openai-gpt-6-astra-api-contract-2026.md`；动态 API/价目未据此视为稳定承诺。
+- **日期与范围**：2026-11-02。按本章边界核对 OpenAI 当前模型页、定价页、Responses/GPT-6、reasoning、prompt caching、tool search、conversation state、async tool calling、steering、background mode、compaction、misalignment monitoring 指南，以及相关开发者文章和模型生命周期页面。研究事实、页面访问日、支持内容与未知边界集中记录于 `research/跨册专题/综合研究/openai-gpt-6-astra-api-contract-2026.md`；动态 API/价目未据此视为稳定承诺。
 - **上下文/输出与多模态能力**：纳入 Astra 的公开 context、max output、effort 与模态规格；把上下文窗口视为所有输入/状态/输出的总边界，不推成用户文本额度或独立 max-input 参数。文档未公开的内部架构和实际可用额度不推断。
 - **Reasoning effort、prompt cache 与配置更新**：纳入可调 effort、缓存前缀和 `configuration_update` 的官方说明；配置更新仅按官方明确列出的标准单 Agent 与 compaction/truncation 兼容范围描述。核查当前 Reasoning 指南后删除了“相邻更新不能堆叠”的旧断言，避免保留无来源限制。
 - **价格、缓存、服务档位与整项成本**：纳入 272K 全请求费率切换、缓存读写 TTL、服务档位和地区/监管端点附加费；工具费、executor、验证、重试和人工接管进入完整 job 账本。示例费率绑定 2026-11-02 页面访问日。
@@ -51,7 +51,7 @@
 
 ## 配套同步与遗留风险
 
-- 更新第六册 `简介.md`、`目录.md` 的第 18 章职责与 2026-11-02 访问日期；更新 `EXERCISES.md`、`INTERVIEW_BANK.md`、`PAPERS.md`、`GLOSSARY_EN_ZH.md` 和 `KNOWLEDGE_GRAPH.md` 中的预算、模型合同、异步/后台/steering、价格和生命周期入口。事实与版本证据只存于 `research/openai-gpt-6-astra-api-contract-2026.md`。
+- 更新第六册 `简介.md`、`目录.md` 的第 18 章职责与 2026-11-02 访问日期；更新 `EXERCISES.md`、`INTERVIEW_BANK.md`、`PAPERS.md`、`GLOSSARY_EN_ZH.md` 和 `KNOWLEDGE_GRAPH.md` 中的预算、模型合同、异步/后台/steering、价格和生命周期入口。事实与版本证据只存于 `research/跨册专题/综合研究/openai-gpt-6-astra-api-contract-2026.md`。
 - **遗留风险**：官方模型、价格、路由和能力文档会变化，部署时须复核实际 model ID、API、endpoint、账户合同、usage 与数据留存策略。当前指南公开展示 Astra 的 background 请求，但不能替代目标项目的可用性确认；公开来源也未披露模型内部结构、自托管能力或真实生产性能。本文案例为合成数据，不是 API 实测。50 个外链未全量检查；代码未运行。
 - 本章门禁完成。第六册 18 篇章级审阅和沿学习路径连续复读均已完成；整册最终门禁仍待核对架构审计中记录的链接范围及其他遗留事项，完成前不将此状态标成整册或全书完成。
 

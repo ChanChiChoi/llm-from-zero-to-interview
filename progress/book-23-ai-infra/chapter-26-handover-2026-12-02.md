@@ -13,7 +13,7 @@
 - 移除固定 TTFT/TPOT、KV 使用率、成本和错误门槛，以及大段 toy audit code 和输出。
 - 记录截至 2026-12-02 TGI 官方文档标注 maintenance mode，选型时需核对运行时维护状态。
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/26-推理平台总览-从单模型服务到多模型平台.md
-- 研究记录：research/book23-inference-platform-overview-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-inference-platform-overview-2026-12-02.md
 
 ## 来源
 

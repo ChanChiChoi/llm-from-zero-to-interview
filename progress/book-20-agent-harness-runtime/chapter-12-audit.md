@@ -17,8 +17,8 @@
 - **固定版本与时效来源：** 官方 changelog 与 GitHub release 确认 v2.3.2 为 2026-11-18 发布，release commit c0ad18b。根据官方迁移说明，V1/V2 配置、插件、网络服务 API 和权限命名不可混用。
 - **产品合同：** 定向核验 OpenCode Config、Instructions、Agents、Tools、Permissions、MCP servers、Server plugins、API reference、SDK overview、Web、Snapshots、Compaction 文档。
 - **源码：** 固定 revision c0ad18b，定向审阅 SECURITY.md、packages/core/src/permission.ts 和 packages/core/src/session.ts 的威胁模型、权限求值与 Session 操作接口；没有做全仓源码审计。
-- **组织样本：** 复用[软件架构案例章组织样本](../../research/software-architecture-case-study-organization-2026-11-18.md)：用一项任务解释关键部件如何交互及设计原因，避免把章节写成模块目录。该样本是案例组织经验，不作为学习效果证明。
-- **事实和来源范围：** 新发现与固定版本事实只记在[OpenCode V2 Runtime 合同与架构边界](../../research/opencode-v2-runtime-public-contracts-2026-11-18.md)。
+- **组织样本：** 复用[软件架构案例章组织样本](../../research/book-20-agent-harness-runtime/software-architecture-case-study-organization-2026-11-18.md)：用一项任务解释关键部件如何交互及设计原因，避免把章节写成模块目录。该样本是案例组织经验，不作为学习效果证明。
+- **事实和来源范围：** 新发现与固定版本事实只记在[OpenCode V2 Runtime 合同与架构边界](../../research/book-20-agent-harness-runtime/opencode-v2-runtime-public-contracts-2026-11-18.md)。
 
 候选主题去向：
 

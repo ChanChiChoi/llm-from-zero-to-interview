@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-2026-11-27 复核欧盟委员会 GPAI 指南、AI Act 实施时间线与 Article 50 FAQ，EUR-Lex 的 Regulation (EU) 2026/1744 及 AI Act 合并文本，并检查 OpenAI、Anthropic、Google DeepMind 与 NIST 的官方框架页面。核验结果与适用边界记入 `research/ai-governance-documentation-evidence-2026-11-03.md`。法规适用仍取决于对象、供应商/部署者角色、市场与具体豁免；发布方框架的版本信息不是独立效果评估。
+2026-11-27 复核欧盟委员会 GPAI 指南、AI Act 实施时间线与 Article 50 FAQ，EUR-Lex 的 Regulation (EU) 2026/1744 及 AI Act 合并文本，并检查 OpenAI、Anthropic、Google DeepMind 与 NIST 的官方框架页面。核验结果与适用边界记入 `research/跨册专题/综合研究/ai-governance-documentation-evidence-2026-11-03.md`。法规适用仍取决于对象、供应商/部署者角色、市场与具体豁免；发布方框架的版本信息不是独立效果评估。
 
 ## 校验与遗留项
 

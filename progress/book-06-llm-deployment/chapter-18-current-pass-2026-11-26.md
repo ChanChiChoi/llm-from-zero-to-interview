@@ -16,7 +16,7 @@
 
 ## 证据和检查
 
-- 当前 OpenAI 官方文档的规格与边界记录在[研究证据](../../research/book06-gpt-62-astra-long-context-api-evidence-2026-11-26.md)。模型、费用、账号资格和 API 行为可能变化，部署前需重新核对。
+- 当前 OpenAI 官方文档的规格与边界记录在[研究证据](../../research/book-06-llm-deployment/book06-gpt-62-astra-long-context-api-evidence-2026-11-26.md)。模型、费用、账号资格和 API 行为可能变化，部署前需重新核对。
 - 手工复算 272,000 与 272,001 输入 token 的 Standard 账单示例，数值和费率门槛一致；未运行估算代码或真实 API 请求。
 - `git diff --check` 通过。
 - Markdown 静态核对：13 个标题；6 个围栏标记且数量成对；识别到 38 个链接，相对链接均有目标。

@@ -12,7 +12,7 @@
 
 分块部分以 chunk 的仿射状态摘要解释局部输出、摘要扫描和真实边界状态读出，明确 chunk 边界不能重置状态，也不需要显式物化完整 $T\times T$ 矩阵。论文的 $2$–$8$ 倍结果限定为其专门实现的 SSD 核心层相对优化 selective scan 的条件性比较；没有写成完整模型或 serving 的通用加速保证。
 
-原始来源、作者教学材料、官方实现入口及其各自边界见[Mamba-2/SSD 研究记录](../../research/mamba-2-ssd-duality-2026-11-23.md)。没有本地运行实现或复现论文 benchmark。
+原始来源、作者教学材料、官方实现入口及其各自边界见[Mamba-2/SSD 研究记录](../../research/book-21-transformer-architecture-evolution/mamba-2-ssd-duality-2026-11-23.md)。没有本地运行实现或复现论文 benchmark。
 
 ## 配套同步
 

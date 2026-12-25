@@ -14,7 +14,7 @@
 - 将资源公平从抽象调度分数改成带权 token 进度和等待老化的数值说明，并给 chunked prefill 添加交错调度轨迹；补明 KV 估算式只适用于标准 K/V layout。
 - 用代码式伪代码呈现 speculative decoding 的提案、并行验证、接受、残差修正、候选丢弃、KV 对齐和全接受后的 bonus token；用两 token 分布演算说明拒绝采样如何保持 target 分布。
 - 在部署评估矩阵后增加基于本章合成故障案例的口头面试回答，将 TTFT、TPOT、OOM、缓存权限、临时止损和回归证据串联起来。
-- 用本轮联网核验了 PagedAttention、DistServe、vLLM v0.33.0 KV cache / disaggregated prefilling 文档及原始 speculative decoding 算法。新增外部证据见 `research/book12-chapter07-deployment-interview-evidence-2026-12-01.md`。
+- 用本轮联网核验了 PagedAttention、DistServe、vLLM v0.33.0 KV cache / disaggregated prefilling 文档及原始 speculative decoding 算法。新增外部证据见 `research/book-12-career-interview-playbook/book12-chapter07-deployment-interview-evidence-2026-12-01.md`。
 
 ## 验收状态
 

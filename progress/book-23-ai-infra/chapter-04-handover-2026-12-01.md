@@ -8,7 +8,7 @@
 
 - 完整阅读第 4 章原稿后，按章节正文规范重新组织内容。
 - 新建第 4 章章节契约，明确其与第 3、5、7–9、28 章的职责边界。
-- 联网核验 CUDA host/device 传输、HBM 产品实现、NCCL P2P 与拓扑、nvidia-smi/DCGM/Nsight 观测能力、GPUDirect RDMA 条件及性能教学材料；研究来源和证据边界记录在 research/book23-bandwidth-paths-2026-12-01.md。
+- 联网核验 CUDA host/device 传输、HBM 产品实现、NCCL P2P 与拓扑、nvidia-smi/DCGM/Nsight 观测能力、GPUDirect RDMA 条件及性能教学材料；研究来源和证据边界记录在 research/book-23-ai-infra/book23-bandwidth-paths-2026-12-01.md。
 - 重写正文：区分容量、带宽、延迟和有效吞吐；解释数据对象与传输路径；增加容量预算式和有效带宽公式；提供工具诊断闭环、多卡扩展案例、面试问题与练习。
 - 移除旧稿的虚构审计分数、任意阈值和无明确方向/同步/争用口径的玩具带宽耗时演示；修正 PCIe、NVLink 和 NVSwitch 的绝对化比较。
 
@@ -22,4 +22,3 @@
 ## 下一步
 
 从第 5 章开始，先完整阅读该章，再按规范建立章级研究与契约、修订正文并检查。继续按编号推进第 23 册全部 63 章、6 篇指南、简介和目录；完成整册后再开始第 24 册。
-

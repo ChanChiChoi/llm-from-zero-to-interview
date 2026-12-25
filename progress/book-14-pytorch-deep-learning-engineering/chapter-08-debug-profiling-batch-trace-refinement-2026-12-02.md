@@ -8,7 +8,7 @@
 - DataLoader 章节改为先测纯 loader 等待，再根据 CPU 预处理、copy 或 IO 证据选择单项调优。
 - 合并梯度 `None` / 全零的重复说明及 loss 不下降的小样本验证重复段，保留原章节主体的 profiling、分布式、compile 和 CPU 审计 demo。
 - 将可复算的显存、吞吐和验证均值示例改为 MathJax；为 step 时间分解式补充各项含义和统计窗口约定。
-- 创建 `research/book14-debug-profiling-practical-anchors-2026-12-02.md`，记录 PyTorch 2.15 官方资料及工具边界。
+- 创建 `research/book-14-pytorch-deep-learning-engineering/book14-debug-profiling-practical-anchors-2026-12-02.md`，记录 PyTorch 2.15 官方资料及工具边界。
 
 ## 修改取舍
 

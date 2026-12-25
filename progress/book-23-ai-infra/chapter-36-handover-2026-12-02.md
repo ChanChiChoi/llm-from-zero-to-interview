@@ -12,7 +12,7 @@
 - 区分文件格式、表 snapshot、dataset version、manifest 和处理 run；覆盖来源登记、原始落地、清洗、去重、隐私用途治理、质量配方、权限与训练消费契约。
 - 删除任意完整率/通过阈值公式和大段合成 Python audit demo。
 - 新建章节契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/36-数据平台与训练数据供给链路.md`。
-- 研究记录：`research/book23-data-platform-lifecycle-2026-12-02.md`。
+- 研究记录：`research/book-23-ai-infra/book23-data-platform-lifecycle-2026-12-02.md`。
 - 静态检查通过：正文 304 行、12 个外部链接、1 个 Mermaid 围栏；契约标题匹配，无尾随空格，目标文件 `git diff --check` 无问题。
 
 ## 研究与边界

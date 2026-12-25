@@ -3,7 +3,7 @@
 ## 修改文件
 
 - 正文：book-21-transformer-architecture-evolution/chapters/19-Sliding-Window与稀疏注意力.md
-- 本轮证据：research/sliding-window-sparse-attention-practical-evidence-2026-12-07.md
+- 本轮证据：research/book-21-transformer-architecture-evolution/sliding-window-sparse-attention-practical-evidence-2026-12-07.md
 
 ## 诊断与重写
 

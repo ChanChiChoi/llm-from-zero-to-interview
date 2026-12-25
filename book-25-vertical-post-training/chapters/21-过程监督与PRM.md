@@ -193,7 +193,7 @@ v0.2 将“数据值能算出来”与“数据来源可信、该时点有规则
 
 v0.2 已覆盖未来承运时间、规则空档、未核验客户时间、缺失权威字段和时区偏移。下一批应由逐例审核和后续运行错误驱动：例如多来源版本冲突、用户更正前序事实、关键确认缺失但结果碰巧正确、权限/安全升级前置、多语言歧义。每个新 family 都需来源合同、标签依据、人工复核和 split 身份。只有经项目责任人批准的规则才能成为业务训练标签；新造的歧义或攻击样本继续显式标为合成。若触发点改变了工作流程，就实际更新章纲或章节安排，不把当前目录当封版依据。
 
-项目当前虚构规则、数据 schema、命令和目标容器回传清单见[项目入口](../../projects-25-vertical-post-training/customer-support-workflow/README.md)与[过程监督研究记录](../../research/book25-ch21-process-supervision-prm-evidence-2026-12-10.md)。本章位置和内部分节也是工作地图：容器运行、人工审批、评分错误或下游 RL 连接若带来新事实，应按证据修改目录、拆分或新增章节。
+项目当前虚构规则、数据 schema、命令和目标容器回传清单见[项目入口](../../projects-25-vertical-post-training/customer-support-workflow/README.md)与[过程监督研究记录](../../research/book-25-vertical-post-training/book25-ch21-process-supervision-prm-evidence-2026-12-10.md)。本章位置和内部分节也是工作地图：容器运行、人工审批、评分错误或下游 RL 连接若带来新事实，应按证据修改目录、拆分或新增章节。
 
 ## 参考资料
 

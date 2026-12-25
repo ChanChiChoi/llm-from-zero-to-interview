@@ -18,7 +18,7 @@
 
 ## 研究证据
 
-- 新增：research/research-methods-practical-evidence-2026-12-01.md
+- 新增：research/book-10-paper-reproduction-research/research-methods-practical-evidence-2026-12-01.md
 - 核对复现术语综述、AAAI 复现研究、NeurIPS 2026 checklist/code/data 指南，以及 LoRA、DPO 原论文页面。
 - 会议政策注明按年份和 track 核对；复现研究数字绑定其样本和 40 小时时间上限。
 

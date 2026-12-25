@@ -19,7 +19,7 @@
 
 ## 证据与边界
 
-本轮逐项核对 PyTorch 2.15 DDP、NCCL 环境变量、分布式调试、Distributed Checkpoint、FSDP、torchrun 官方文档；NVIDIA NCCL troubleshooting；GPipe 原论文。研究证据另记于[第五章分布式事故诊断研究记录](../../research/book19-ch05-distributed-incidents-beginner-practical-2026-12-04.md)。教学数据为构造数据；示例代码只静态审阅，没有运行；未做目标集群复现、restore 演练、性能测量或 PDF 构建。
+本轮逐项核对 PyTorch 2.15 DDP、NCCL 环境变量、分布式调试、Distributed Checkpoint、FSDP、torchrun 官方文档；NVIDIA NCCL troubleshooting；GPipe 原论文。研究证据另记于[第五章分布式事故诊断研究记录](../../research/book-19-practitioner-playbook/book19-ch05-distributed-incidents-beginner-practical-2026-12-04.md)。教学数据为构造数据；示例代码只静态审阅，没有运行；未做目标集群复现、restore 演练、性能测量或 PDF 构建。
 
 ## 静态检查
 

@@ -5,7 +5,7 @@
 - 状态：正文与章节大纲已重写；本轮静态核对通过。
 - 正文：`book-23-ai-infra/chapters/15-集群容量规划-gpu数量-网络带宽-存储吞吐和利用率.md`
 - 章节大纲：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/15-集群容量规划-gpu数量-网络带宽-存储吞吐和利用率.md`
-- 研究记录：`research/book23-cluster-capacity-planning-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-cluster-capacity-planning-2026-12-02.md`
 
 ## 本轮处理
 
@@ -21,4 +21,3 @@
 - 静态 Markdown 检查和 `git diff --check` 通过；章节链接指向官方资料。
 - 章节标题与目录一致，无需改动目录。
 - 下一步按顺序处理第 16 章，继续只处理第 23 册。
-

@@ -8,7 +8,7 @@
 
 - 全章通读 §§1—18，复核第十册架构审计、第四章交接及全局修书交接；没有重排章节或改变第五章在书系中的职责。
 - 章级问题：消融比较是否定义明确 estimand；预算、数据、运行顺序、候选数和评估协议的混杂能否被发现；二因素交互和 fractional factorial 的解释是否完整；测试样本、训练 seed、生成随机性与评估器是否被分开；成本、失败率和多指标决策是否写清分母和单位；案例与代码是否能从输入复算到结论。
-- 2026-11-04 定向核阅 NIST/SEMATECH 区组、全因子和分数因子说明；Hagmann 等人的 inferential reproducibility 论文；Du 的三 seed 配对 bootstrap 预印本；GSD-front 多指标文本评价预印本。资料、版本、阅读范围和证据边界见 [`研究方法与复现证据记录`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md) §§14—17。本次扫描围绕章节范围进行，不是穷尽检索。
+- 2026-11-04 定向核阅 NIST/SEMATECH 区组、全因子和分数因子说明；Hagmann 等人的 inferential reproducibility 论文；Du 的三 seed 配对 bootstrap 预印本；GSD-front 多指标文本评价预印本。资料、版本、阅读范围和证据边界见 [`研究方法与复现证据记录`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md) §§14—17。本次扫描围绕章节范围进行，不是穷尽检索。
 
 ## 候选主题与处置
 
@@ -63,7 +63,7 @@
 
 ## 研究与配套同步
 
-- 定向来源事实及证据边界补入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md) §§14—17。该研究文件只记录方法知识与来源，不记录本章修改进度。
+- 定向来源事实及证据边界补入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md) §§14—17。该研究文件只记录方法知识与来源，不记录本章修改进度。
 - `PAPERS.md`“研究方法与复现”新增 NIST 区组/全因子/分数因子设计、Inferential Reproducibility、Du 配对 bootstrap 预印本和 GSD-front 延伸入口。
 - 第十册架构审计将第五章标记完成并转交第六章；全局交接也更新下一章。没有修改 `plan.md`、简介、目录或 PDF。
 

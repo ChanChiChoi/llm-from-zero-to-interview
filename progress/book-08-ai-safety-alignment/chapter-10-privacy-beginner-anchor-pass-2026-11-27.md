@@ -15,7 +15,7 @@
 
 ## 研究依据
 
-2026-11-27 复核 NIST SP 800-226、Abadi et al. DP-SGD 原论文、Opacus 官方教程，以及 Kirchenbauer et al. 水印原论文。来源、支持主张及外推边界记入 `research/privacy-memorization-watermark-evidence-2026-11-03.md`。DP 保证依赖明确的邻接单位和机制；论文实验及具体实现文档不构成现代模型或未验证部署的质量保证。水印统计检验依赖对应的 green-list 规则与基线假设，不证明作者身份或内容真实性。
+2026-11-27 复核 NIST SP 800-226、Abadi et al. DP-SGD 原论文、Opacus 官方教程，以及 Kirchenbauer et al. 水印原论文。来源、支持主张及外推边界记入 `research/跨册专题/评测与安全/privacy-memorization-watermark-evidence-2026-11-03.md`。DP 保证依赖明确的邻接单位和机制；论文实验及具体实现文档不构成现代模型或未验证部署的质量保证。水印统计检验依赖对应的 green-list 规则与基线假设，不证明作者身份或内容真实性。
 
 ## 校验与遗留项
 

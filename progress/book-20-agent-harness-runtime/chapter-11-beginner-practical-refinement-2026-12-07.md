@@ -28,7 +28,7 @@
 
 - 已重新核对 Anthropic 官方工作循环、平台、设置、记忆、权限、检查点、沙箱、子代理、Hooks 与 Monitoring 文档，以及 OpenTelemetry 官方定义。
 - 当前官方资料显示本机 Shell 沙箱默认关闭；依赖/平台不可用时默认可能无沙箱继续，命令失败后也可能走无沙箱重试；手动 shell-mode 命令与沙箱环境变量也需单独审计；子代理共享父会话沙箱。分布式 traces 标为 beta、默认关闭，内容字段默认脱敏。
-- 详细来源、日期和边界见[本轮研究证据](../../research/claude-code-public-product-contracts-current-evidence-2026-12-07.md)。
+- 详细来源、日期和边界见[本轮研究证据](../../research/book-20-agent-harness-runtime/claude-code-public-product-contracts-current-evidence-2026-12-07.md)。
 
 ## 状态
 

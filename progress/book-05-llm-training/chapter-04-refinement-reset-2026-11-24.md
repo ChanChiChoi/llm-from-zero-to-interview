@@ -19,7 +19,7 @@
 
 ## 研究与证据
 
-- 本轮原始来源核验和版本、适用范围记录在 `research/architecture-training-config-evidence-2026-11-24.md`。
+- 本轮原始来源核验和版本、适用范围记录在 `research/book-05-llm-training/architecture-training-config-evidence-2026-11-24.md`。
 - 核对 Chinchilla FLOPs 计算附录、GQA checkpoint uptraining、LongRoPE 扩窗方法、Switch 辅助负载损失、ST-MoE router z-loss 与稳定性表、Qwen3.8-Next 单变量门控压力测试，以及 DeepSeek-V4.1-Flash 的长序列训练日程。
 - Qwen 的稳定性数字与 DeepSeek 的长度日程均保留为对应论文模型的案例，不外推到生产收益或普适默认配置。
 

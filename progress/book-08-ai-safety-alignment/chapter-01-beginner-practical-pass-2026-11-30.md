@@ -13,7 +13,7 @@
 ## 研究与资料同步
 
 - 2026-11-30 复核 Model Spec 官方页面和 CHANGELOG、NIST AI RMF、OWASP ACS、Anthropic RSP 与 Google DeepMind Frontier Safety Framework。正文更新相应访问日期，并保留“发布方规范不是系统实测”的证据边界。
-- 新增官方版本与 ACS 一致性事实、以及成员推断术语的原始研究边界至 `research/safety-alignment-overview-2026-11-03.md`；在 `PAPERS.md` 更新 ACS release/spec 版本、核心/扩展能力和失败姿态入口。成员推断用 Shokri et al. 的分类模型研究支持定义，不外推成所有 LLM 的攻击成功率。
+- 新增官方版本与 ACS 一致性事实、以及成员推断术语的原始研究边界至 `research/跨册专题/训练与优化/safety-alignment-overview-2026-11-03.md`；在 `PAPERS.md` 更新 ACS release/spec 版本、核心/扩展能力和失败姿态入口。成员推断用 Shokri et al. 的分类模型研究支持定义，不外推成所有 LLM 的攻击成功率。
 - 本章锚点选择参考规范 02 和本地教学研究记录；正文不宣称某种开篇组织能普遍提高学习效果，也没有把假想企业案例写成生产事实。
 
 ## 静态验收与未完成项

@@ -12,7 +12,7 @@
 
 ## 依据
 
-详见 [本章研究记录](../../research/book23-cache-system-2026-12-02.md)，来源包括 OpenAI Prompt Caching、vLLM Prefix/KV 文档、NVIDIA TensorRT-LLM 配置和 Redis semantic cache 官方资料。
+详见 [本章研究记录](../../research/book-23-ai-infra/book23-cache-system-2026-12-02.md)，来源包括 OpenAI Prompt Caching、vLLM Prefix/KV 文档、NVIDIA TensorRT-LLM 配置和 Redis semantic cache 官方资料。
 
 ## 验收
 

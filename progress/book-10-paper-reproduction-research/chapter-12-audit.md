@@ -16,10 +16,10 @@
 
 | 候选主题 | 处理与理由 |
 | --- | --- |
-| 自适应 Web Agent 红队与执行状态验证 | 纳入 §12.2.2。ANGLER/REEF 的 verifier 反馈自适应攻击与 REDAgentBench 的 state-view/trajectory-view 判定测量不同变量；分别写明环境、rollout、模型配置和判断协议，不合并为统一 ASR 排名。事实和边界见 [`adaptive-web-agent-red-teaming-2026-11-04.md`](../../research/adaptive-web-agent-red-teaming-2026-11-04.md)。 |
-| SAE 单一重构指标的局限 | 纳入 §12.3.5。SAEBench 的多任务指标、SANITY Checks 的已知真值合成设置和 DAME 的 LLM-judge proxy 分别支持不同质疑；按各自模型、合成假设或代理评估范围收窄结论。来源见 [`mechanistic-interpretability-evidence-2026-11-03.md`](../../research/mechanistic-interpretability-evidence-2026-11-03.md)。 |
-| Steering 控制接口 | 纳入 §12.5.1 作为控制与解释的边界案例。AI Steerability 360 整理 input、structural、state、output 控制面；工具化比较不等于某项干预有效，也不构成完整机制解释。事实见 [`activation-steering-evidence-2026-11-03.md`](../../research/activation-steering-evidence-2026-11-03.md)。 |
-| PII 提取中的词面线索、文本水印改写鲁棒性与 C2PA 来源声明 | 纳入 §12.4.3—§12.4.4，分别讨论提示控制、检测信号鲁棒性和签名来源声明，明确它们不是同一种隐私/真实性保证。来源见 [`privacy-memorization-watermark-evidence-2026-11-03.md`](../../research/privacy-memorization-watermark-evidence-2026-11-03.md)。 |
+| 自适应 Web Agent 红队与执行状态验证 | 纳入 §12.2.2。ANGLER/REEF 的 verifier 反馈自适应攻击与 REDAgentBench 的 state-view/trajectory-view 判定测量不同变量；分别写明环境、rollout、模型配置和判断协议，不合并为统一 ASR 排名。事实和边界见 [`adaptive-web-agent-red-teaming-2026-11-04.md`](../../research/book-10-paper-reproduction-research/adaptive-web-agent-red-teaming-2026-11-04.md)。 |
+| SAE 单一重构指标的局限 | 纳入 §12.3.5。SAEBench 的多任务指标、SANITY Checks 的已知真值合成设置和 DAME 的 LLM-judge proxy 分别支持不同质疑；按各自模型、合成假设或代理评估范围收窄结论。来源见 [`mechanistic-interpretability-evidence-2026-11-03.md`](../../research/跨册专题/综合研究/mechanistic-interpretability-evidence-2026-11-03.md)。 |
+| Steering 控制接口 | 纳入 §12.5.1 作为控制与解释的边界案例。AI Steerability 360 整理 input、structural、state、output 控制面；工具化比较不等于某项干预有效，也不构成完整机制解释。事实见 [`activation-steering-evidence-2026-11-03.md`](../../research/跨册专题/综合研究/activation-steering-evidence-2026-11-03.md)。 |
+| PII 提取中的词面线索、文本水印改写鲁棒性与 C2PA 来源声明 | 纳入 §12.4.3—§12.4.4，分别讨论提示控制、检测信号鲁棒性和签名来源声明，明确它们不是同一种隐私/真实性保证。来源见 [`privacy-memorization-watermark-evidence-2026-11-03.md`](../../research/跨册专题/评测与安全/privacy-memorization-watermark-evidence-2026-11-03.md)。 |
 | NIST、行业风险框架和治理规范 | 保留为资料入口及部署语境，不扩成完整治理章。它们提供风险管理与组织流程参考，不能替代针对目标模型和业务系统的实测；完整治理交第八册及相关工程章节。 |
 | 通用 VLA 产品能力、生产风险率和完整治理架构 | 不纳入本章主讲。它们需要不同任务协议、系统证据和跨册边界；本章只保留与论文 claim、评估和可复现性直接相关的入口，避免把专题论文线扩成产品百科或生产风险总论。 |
 

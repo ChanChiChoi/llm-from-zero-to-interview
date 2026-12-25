@@ -12,7 +12,7 @@
 
 - 正文：book-23-ai-infra/chapters/55-设计一个多租户gpu集群调度系统.md
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/55-设计一个多租户gpu集群调度系统.md
-- 研究记录：research/book23-multi-tenant-gpu-scheduling-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-multi-tenant-gpu-scheduling-2026-12-02.md
 
 ## 研究依据与边界
 

@@ -97,7 +97,7 @@ SDK 的默认 API 版本也可能变化。接入记录应固定实际 SDK 版本
 
 > 我先区分当前要恢复的是对话、事件流、未完成生成，还是工单副作用。对话用 previous_interaction_id 或应用保存的完整历史；SSE 使用 event_id；只有 requires_continuation 才使用 continuation_token。工具调用结果通过原 call_id 关联。但这些都不能证明评论已经保存，所以我会先查询工单系统或检查幂等键，再决定是否重试。最后把 API 状态、工具回执和业务验收分别记到任务记录里。
 
-这个回答把 API 给的恢复标识用在正确的对象上，也说明了外部动作由哪个系统证明。实际接入时，固定 API/SDK/model 版本，并分别演练流中断、服务端续接、重复工具请求、无状态重放和 retention 到期。其他来源、版本与未验证边界见[Gemini Interactions 当前证据记录](../../research/gemini-interactions-state-evidence-2026-12-07.md)。
+这个回答把 API 给的恢复标识用在正确的对象上，也说明了外部动作由哪个系统证明。实际接入时，固定 API/SDK/model 版本，并分别演练流中断、服务端续接、重复工具请求、无状态重放和 retention 到期。其他来源、版本与未验证边界见[Gemini Interactions 当前证据记录](../../research/book-20-agent-harness-runtime/gemini-interactions-state-evidence-2026-12-07.md)。
 
 ## 本章面试题
 

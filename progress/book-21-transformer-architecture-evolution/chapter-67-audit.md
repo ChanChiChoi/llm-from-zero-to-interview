@@ -14,7 +14,7 @@
 
 ## 研究与同步
 
-来源、版本、阅读范围和证据边界见[iRoPE 与长上下文研究记录](../../research/irope-long-context-evidence-2026-11-24.md)。已同步正文、[第六十七章结构大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/67-iRoPE与超长上下文.md)、读者目录、设计目录、练习 31BZ、面试题 31CA、`PAPERS.md` 第 64 项、术语表和知识图谱。
+来源、版本、阅读范围和证据边界见[iRoPE 与长上下文研究记录](../../research/book-21-transformer-architecture-evolution/irope-long-context-evidence-2026-11-24.md)。已同步正文、[第六十七章结构大纲](../../写作规范/全套书不同册的章节大纲结构/book-21-transformer-architecture-evolution/67-iRoPE与超长上下文.md)、读者目录、设计目录、练习 31BZ、面试题 31CA、`PAPERS.md` 第 64 项、术语表和知识图谱。
 
 ## 静态验收与遗留门禁
 

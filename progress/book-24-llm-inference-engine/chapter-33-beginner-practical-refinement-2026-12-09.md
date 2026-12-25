@@ -1,7 +1,7 @@
 # 第 33 章面向初学者与实战面试精修记录（2026-12-09）
 
 - 正文文件：book-24-llm-inference-engine/chapters/33-sglang和vllm的架构对比.md
-- 研究记录：research/book24-sglang-vllm-comparison-evidence-2026-12-09.md
+- 研究记录：research/book-24-llm-inference-engine/book24-sglang-vllm-comparison-evidence-2026-12-09.md
 - 处理方式：直接替换原章节正文；没有新增精修稿目录或另存章节。
 - 本次没有读取旧 progress 来决定跳过内容。
 
@@ -25,4 +25,3 @@
 ## 后续
 
 - 继续第三十四章及后续内容；本章完成不代表 Book 24 完成，也不代表用户设定的 Book 6 之后精修目标结束。
-

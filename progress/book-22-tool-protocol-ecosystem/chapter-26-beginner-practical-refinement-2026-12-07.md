@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 研究记录：[A2A Agent Card 发现与缓存证据](../../research/book22-ch26-agent-card-discovery-cache-evidence-2026-12-07.md)。
+- 研究记录：[A2A Agent Card 发现与缓存证据](../../research/book-22-tool-protocol-ecosystem/book22-ch26-agent-card-discovery-cache-evidence-2026-12-07.md)。
 - 核对 A2A v1.0.1 Agent Card/AgentSkill/AgentInterface 定义、发现机制、客户端接口选择、扩展卡片认证、签名和缓存章节，以及官方 Agent Discovery 指南。
 - 重点核对接口列表偏好顺序、tenant 逐请求传递、协议版本字段、标准 well-known 路径、扩展卡片的会话缓存边界和条件 HTTP 请求。
 

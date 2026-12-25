@@ -144,7 +144,7 @@ R1 论文与官方仓库列出基于 Qwen 与 Llama 的不同尺寸蒸馏 checkp
 
 从这张表可以得出一个有限但实用的判断：MLA 和 DeepSeekMoE 属于 V2/V3 的架构线；V3 的 MTP 是训练目标并可选支持推测解码复用；R1 是在 V3-Base 上开展的后训练路线；R1-Distill 则将生成数据迁移到其他稠密基座。公开报告能支持这些版本关系和作者披露的结果，不能补齐所有内部 recipe、生产 kernel、服务配置或其他任务上的因果收益。
 
-本章新增的来源版本、阅读位置和证据边界见[DeepSeek-V2/V3/R1 研究记录](../../research/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)。
+本章新增的来源版本、阅读位置和证据边界见[DeepSeek-V2/V3/R1 研究记录](../../research/book-21-transformer-architecture-evolution/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)。
 
 ## 本章面试题
 

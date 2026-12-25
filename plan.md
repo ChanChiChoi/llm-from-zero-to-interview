@@ -9,7 +9,7 @@
 
 ### 1.1 项目目标
 
-建设一套从基础到前沿、从原理到生产、从学习到面试的大模型工程书系，覆盖 25 本主书和 book-llm-engineer 补充篇。最终读者应能：
+建设一套从基础到前沿、从原理到生产、从学习到面试的大模型工程书系，覆盖 25 本主书。最终读者应能：
 
 1. 建立完整的知识地图；
 2. 理解算法、训练、推理、Agent、评测、安全和 AI Infra 的机制；
@@ -93,7 +93,7 @@
 
 ### 3.2 首轮交付范围
 
-- 24 本主书和 book-llm-engineer 补充篇；
+- 25 本主书；
 - BOOK_SERIES.md、README.md、ROADMAP.md 等导航文件；
 - INTERVIEW_BANK.md、EXERCISES.md、GLOSSARY_EN_ZH.md；
 - PAPERS.md、PROJECTS.md、KNOWLEDGE_GRAPH.md 和第四册百科；

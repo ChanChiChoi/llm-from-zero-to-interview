@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-本轮查阅来源及阅读位置、支持范围和边界见[MoE 参数量研究记录](../../research/moe-parameter-count-evidence-2026-11-24.md)。正文采用 Mixtral 论文的 47B/13B 与 8-expert/top-2 报告、DeepSeek-V3 v2 的 671B/37B 与 shared/routed 路由配置、Qwen3-30B-A3B 模型卡并列的 total/activated/non-embedding 字段；Stanford MS&E 319 讲义支撑 EP/kP 和近似 expert FLOPs 的教学关系；Hugging Face Transformers 技术博客只用于说明 MoE checkpoint tensor 与该 runtime 的打包布局；2026 arXiv v1 配置研究的质量结果限定在论文模型规模、active FFN 匹配和 held-out loss 设置内。
+本轮查阅来源及阅读位置、支持范围和边界见[MoE 参数量研究记录](../../research/book-21-transformer-architecture-evolution/moe-parameter-count-evidence-2026-11-24.md)。正文采用 Mixtral 论文的 47B/13B 与 8-expert/top-2 报告、DeepSeek-V3 v2 的 671B/37B 与 shared/routed 路由配置、Qwen3-30B-A3B 模型卡并列的 total/activated/non-embedding 字段；Stanford MS&E 319 讲义支撑 EP/kP 和近似 expert FLOPs 的教学关系；Hugging Face Transformers 技术博客只用于说明 MoE checkpoint tensor 与该 runtime 的打包布局；2026 arXiv v1 配置研究的质量结果限定在论文模型规模、active FFN 匹配和 held-out loss 设置内。
 
 ## 配套同步
 

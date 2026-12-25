@@ -7,7 +7,7 @@
 ## 修改文件
 
 - 正文：`book-23-ai-infra/chapters/10-checkpoint存储-加载-恢复和生命周期管理.md`
-- 研究证据：`research/book23-checkpoint-lifecycle-2026-12-01.md`，追加 2026-12-08 官方资料复核。
+- 研究证据：`research/book-23-ai-infra/book23-checkpoint-lifecycle-2026-12-01.md`，追加 2026-12-08 官方资料复核。
 
 ## 教学调整
 

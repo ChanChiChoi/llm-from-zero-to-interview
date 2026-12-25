@@ -8,7 +8,7 @@
 
 - 正文：`book-23-ai-infra/chapters/49-资源利用率优化-混部-抢占-弹性训练和低优先级队列.md`
 - 契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/49-资源利用率优化-混部-抢占-弹性训练和低优先级队列.md`
-- 研究记录：`research/book23-resource-utilization-scheduling-2026-12-02.md`
+- 研究记录：`research/book-23-ai-infra/book23-resource-utilization-scheduling-2026-12-02.md`
 
 ## 修订要点
 

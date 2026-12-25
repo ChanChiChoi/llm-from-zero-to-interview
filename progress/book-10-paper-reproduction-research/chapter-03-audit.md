@@ -9,7 +9,7 @@
 - 完整阅读第三章 24 个一级节；复核第十册架构审计、第二章审阅记录和最近交接。
 - 章级问题：贡献维度是否被写成通用评分器；新颖性、方法、系统、数据、负结果和外推是否各有对应证据；公式是否定义变量并有可复算输入；效应、范围、成本和风险是否保持各自单位；案例、证据卡和 demo 是否重复或过短。
 - 来源扫描于 2026-11-03，覆盖 NeurIPS 2026 主会与 Evaluations & Datasets 官方评审指南、ICLR 2026 Reviewer Guide、LoRA v2、DPO v3、FlashAttention 原论文和 Pineau 等人的 JMLR 论文。扫描围绕当前章节中的评审标准与方法案例，非穷尽式论文检索。
-- 会议评审标准、论文版本、作者报告数字及适用边界写入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md)。本文件只记审阅决定、正文修改、篇幅与门禁。
+- 会议评审标准、论文版本、作者报告数字及适用边界写入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md)。本文件只记审阅决定、正文修改、篇幅与门禁。
 
 ## 候选主题与去向
 
@@ -67,7 +67,7 @@
 ## 同步与未关闭事项
 
 - `PAPERS.md` 的研究方法/复现组补 NeurIPS 2026 Reviewer Guidelines、E&D 指南、ICLR 2026 Reviewer Guide；LoRA、DPO 链接固定版本并补 FlashAttention 原论文入口。
-- 研究指南、负结果评审政策和 FlashAttention 表 1 条件/数字写入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md)。
+- 研究指南、负结果评审政策和 FlashAttention 表 1 条件/数字写入 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md)。
 - 简介第三章摘要和目录问题/产物仍准确；未改简介/目录。
 - GitHub MathJax、历史外链全量检查和 Python demo 执行尚未完成，留待相应最终门禁。静态审阅不等于代码已验证。
 - 本章静态精修不等于第十册或全套书完成；第四至第十三章仍待审阅。

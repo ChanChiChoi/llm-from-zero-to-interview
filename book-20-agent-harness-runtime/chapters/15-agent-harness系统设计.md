@@ -291,7 +291,7 @@ Checkpoint（检查点）只保存系统实际记录的状态。它不能自动�
 - Google ADK：[State](https://adk.dev/sessions/state/)、[Event Loop](https://adk.dev/runtime/event-loop/)、[Artifacts](https://adk.dev/artifacts/)，访问日期 2026-12-07。
 - LangGraph：[Fault tolerance](https://docs.langchain.com/oss/python/langgraph/fault-tolerance)，访问日期 2026-12-07。
 - 架构参考：[Azure AI Agent 编排模式](https://learn.microsoft.com/en-us/azure/architecture/ai-ml/guide/ai-agent-design-patterns)、[AWS Agentic AI Lens 设计原则](https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/design-principles.html)，访问日期 2026-12-07。
-- 技术主张、适用范围和未验证边界见[Agent Harness 系统设计外部资料记录](../../research/book20-ch15-agent-harness-system-design-evidence-2026-12-07.md)。
+- 技术主张、适用范围和未验证边界见[Agent Harness 系统设计外部资料记录](../../research/book-20-agent-harness-runtime/book20-ch15-agent-harness-system-design-evidence-2026-12-07.md)。
 
 ## 本章面试题
 

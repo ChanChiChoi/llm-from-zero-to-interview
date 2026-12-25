@@ -16,7 +16,7 @@
 - 说明 FlashAttention 减少中间矩阵物化和内存搬运，但 dense attention 的 pair 计算仍为平方级。
 - 用长度 4 的 causal mask 展示可见位置数与物理矩阵形状之间的区别。
 - 对齐第 11 章 decode query 行的长度口径，写清楚首个采样 token 通常来自 prefill logits。
-- 用原始论文和 PyTorch 官方 API 文档补足机制证据；证据、口径与未验证边界记录在 research/attention-complexity-memory-online-softmax-practical-evidence-2026-12-07.md。
+- 用原始论文和 PyTorch 官方 API 文档补足机制证据；证据、口径与未验证边界记录在 research/book-21-transformer-architecture-evolution/attention-complexity-memory-online-softmax-practical-evidence-2026-12-07.md。
 
 ## 验收状态
 

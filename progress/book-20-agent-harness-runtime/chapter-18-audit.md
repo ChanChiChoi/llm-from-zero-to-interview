@@ -12,7 +12,7 @@ Context folding 在本章中是通用工程问题的教学名称，不是 Provid
 
 ## 章级外部扫描与候选去向
 
-检索与阅读日期：2026-11-18。问题范围：长运行 Agent 轨迹达到输入预算附近时，怎样压缩/裁剪上下文，何种任务信息必须保留，折叠怎样失败与恢复，以及怎样评估摘要影响。检索词包括 `agent context compaction evaluation long-horizon`, `context folding long-horizon coding agents`, `constraint erosion agent compaction`, `proactive compaction agent policy`, `context management Search Agent BrowseComp`, `Anthropic compaction API`, `OpenAI Agents SDK session input callback`，并查课程讲义的章节组织样本。完整来源、版本、事实和证据边界见[Context Folding 与长任务压缩来源记录](../../research/context-folding-and-compaction-strategy-2026-11-18.md)。
+检索与阅读日期：2026-11-18。问题范围：长运行 Agent 轨迹达到输入预算附近时，怎样压缩/裁剪上下文，何种任务信息必须保留，折叠怎样失败与恢复，以及怎样评估摘要影响。检索词包括 `agent context compaction evaluation long-horizon`, `context folding long-horizon coding agents`, `constraint erosion agent compaction`, `proactive compaction agent policy`, `context management Search Agent BrowseComp`, `Anthropic compaction API`, `OpenAI Agents SDK session input callback`，并查课程讲义的章节组织样本。完整来源、版本、事实和证据边界见[Context Folding 与长任务压缩来源记录](../../research/book-20-agent-harness-runtime/context-folding-and-compaction-strategy-2026-11-18.md)。
 
 | 外部主题 | 证据支持与读者结果 | 正文去向 |
 |---|---|---|

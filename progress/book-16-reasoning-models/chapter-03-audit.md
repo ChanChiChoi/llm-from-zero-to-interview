@@ -6,7 +6,7 @@
 ## 范围与章级扫描
 
 - 通读本章 §§0.1–20、采样与归一化推导、聚合器、pass@k、成本/早停、verifier 组合、实验建议、安全、练习、资料索引和独立 Python 示例；对照第二章 CoT、第四章 verifier、第五章过程监督和第六章搜索边界。
-- 复核原始 self-consistency 论文、HumanEval/pass@k 定义、nucleus sampling 原始论文、Transformers 固定版生成接口，以及 min-p 原始论文和独立证据复核。新发现的知识证据已存在于[解码采样与多路径推理研究记录](../../research/decoding-sampling-and-test-time-compute-2026.md)；本轮只在 progress 记录章节审阅和去向。
+- 复核原始 self-consistency 论文、HumanEval/pass@k 定义、nucleus sampling 原始论文、Transformers 固定版生成接口，以及 min-p 原始论文和独立证据复核。新发现的知识证据已存在于[解码采样与多路径推理研究记录](../../research/跨册专题/数据与实验/decoding-sampling-and-test-time-compute-2026.md)；本轮只在 progress 记录章节审阅和去向。
 
 | 候选主题 | 来源与正文处置 |
 |---|---|

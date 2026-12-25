@@ -19,11 +19,11 @@
 
 | 候选主题 | 来源证据 | 去向与决定 |
 | --- | --- | --- |
-| Prefix projector 与两阶段对齐 | LLaVA 原论文 §3–4；[多模态系统研究记录](../../research/multimodal-systems-and-evaluation-2026.md) 已记录可训练投影矩阵及论文两阶段训练。 | 保留为 prefix 和训练路线的具体实例；明确是 LLaVA 配置，不写成所有 VLM 的通用 recipe。 |
+| Prefix projector 与两阶段对齐 | LLaVA 原论文 §3–4；[多模态系统研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md) 已记录可训练投影矩阵及论文两阶段训练。 | 保留为 prefix 和训练路线的具体实例；明确是 LLaVA 配置，不写成所有 VLM 的通用 recipe。 |
 | Cross-attention 与固定长度 resampler | Flamingo 原论文 §§2–3；研究记录保存 Perceiver Resampler 和 gated cross-attention 的证据边界。 | 讲清视觉 memory 与主序列的区别；论文采用的 64 个 latent 是 Flamingo 特定值，不推广至其他实现。 |
 | Query bridge 与长度压缩 | BLIP-2 v3 §§3.1–3.3；研究记录含 32 个 query、`257×1024` 到 `32×768` 的论文示例。 | 加入可复算的位置数比例，并限定为序列长度变化，不等于 FLOPs、延迟或质量比例。 |
 | 连接器与多层注入的组合 | Qwen3-VL Technical Report v2 §§2.1–2.2；来源边界见研究记录。 | 用两层 merger 合并相邻 `2×2` 视觉特征并结合前三层 DeepStack 作为单一实例；DeepStack 的主要解释留在第三章，通过本地链接复用。 |
-| LoRA 作为语言侧适配选项 | Hu et al., [LoRA 原论文 v2](https://arxiv.org/abs/2106.09685v2)；仓库[研究方法证据记录](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md)已记载其冻结底座和低秩可训练更新。 | 在训练策略表中补齐这一行；论文效果绑定其模型与任务，不外推到 VLM 多模态质量。 |
+| LoRA 作为语言侧适配选项 | Hu et al., [LoRA 原论文 v2](https://arxiv.org/abs/2106.09685v2)；仓库[研究方法证据记录](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md)已记载其冻结底座和低秩可训练更新。 | 在训练策略表中补齐这一行；论文效果绑定其模型与任务，不外推到 VLM 多模态质量。 |
 | 多图预算、动态长度和评估 | 论文架构描述与本章明确标注的教学输入。 | 用假设 token 预算说明算式；产品上下文规格及跨媒体统一预算留给第十四章，反事实测试写成评估方法而非能力结论。 |
 
 **扫描结论：** 代表路线足以覆盖本章问题；新增示例用于区分机制和证据边界，无须增章、重排或建立新研究笔记。候选特性均按论文实例表达，没有外推成行业默认架构。

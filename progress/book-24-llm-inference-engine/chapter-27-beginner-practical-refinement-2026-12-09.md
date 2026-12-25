@@ -9,7 +9,7 @@
 - 以合同助手的请求为贯穿场景，按入口、输入整理、排队与调度、KV cache、模型执行、采样、结构化输出和返回链路解释职责。
 - 将偏源码/术语清单的讲法改为平铺直叙，补充入口选择、首 token 与后续 token 的排查思路、最小监控信号和面试回答模板；没有从公式或 kernel 原理开讲。
 - 区分稳定的概念职责与随版本变化的 API 字段、指标名、参数和进程布局；纠正 Radix cache 与 attention backend、格式约束与事实校验的混淆。
-- 新增技术事实和来源证据记录：`research/book24-sglang-runtime-overview-evidence-2026-12-09.md`。
+- 新增技术事实和来源证据记录：`research/book-24-llm-inference-engine/book24-sglang-runtime-overview-evidence-2026-12-09.md`。
 
 ## 验收
 

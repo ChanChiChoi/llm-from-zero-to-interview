@@ -7,7 +7,7 @@
 ## 范围与研究问题
 
 - 完整阅读本章，保留 22 个连续一级编号和专题分支位置。章级问题是：架构论文究竟改变了哪条信息、计算或状态路径；论文是否将架构变化与训练数据、模型规模、token 预算、kernel、硬件和评测协议分开；注意力、MoE、SSM 和混合结构应怎样用可复算账本比较；作者实验的收益能支持到哪一层结论。
-- 定向扫描 2024—2026 年注意力缓存压缩、稀疏注意力、状态空间/递归更新和混合架构研究。核阅 DeepSeek-V2 v5、Mamba-2/SSD、Jamba v2、NSA v2、Gated Delta Networks 与 Mamba-3 的原始论文及相关实验段落；复核 Gated DeltaNet-2 v1 的方法、设置和结果边界。Kimi Linear v2 与 DeepSeek-V4 的混合结构使用已建研究记录中的原文证据。来源版本、阅读位置、证据等级和限制见 [`transformer-architecture-research-2026.md`](../../research/transformer-architecture-research-2026.md)。
+- 定向扫描 2024—2026 年注意力缓存压缩、稀疏注意力、状态空间/递归更新和混合架构研究。核阅 DeepSeek-V2 v5、Mamba-2/SSD、Jamba v2、NSA v2、Gated Delta Networks 与 Mamba-3 的原始论文及相关实验段落；复核 Gated DeltaNet-2 v1 的方法、设置和结果边界。Kimi Linear v2 与 DeepSeek-V4 的混合结构使用已建研究记录中的原文证据。来源版本、阅读位置、证据等级和限制见 [`transformer-architecture-research-2026.md`](../../research/跨册专题/模型架构/transformer-architecture-research-2026.md)。
 - 本轮扫描聚焦本章主问题，不是对所有架构论文的穷尽检索。深度残差聚合、log-linear 递归状态、mHC、激活函数替换等相邻候选保留在研究资料中，没有扩展成新的独立教学单元：它们改变的是深度方向聚合、状态尺度或 FFN/残差子结构，超出本章以序列交互、缓存、路由和递归状态为主的解释链；后续章节或专题入口可按读者需求再纳入。
 
 ## 候选主题与处置

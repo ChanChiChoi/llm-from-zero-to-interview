@@ -1,0 +1,1106 @@
+2026-12-25 17:12:37,674 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.utils - WARNING - utils.py:142 - <module> - [FileContentParser] Failed to create text splitter: Missing required module - 'langchain_text_splitters'
+💡 Install command: pip install langchain_text_splitters==1.0.0
+💡 Install guide:   https://github.com/langchain-ai/langchain-text-splitters
+ will use simple splitter fallback
+2026-12-25 17:12:38,671 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_scheduler.schemas.task_schemas - INFO - task_schemas.py:81 - <module> - [TASK_SCHEMAS] Module imported. env_MEMSCHEDULER_STREAM_KEY_PREFIX=None, default_stream_prefix=scheduler:messages:stream:v2.0
+2026-12-25 17:12:38,711 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.api.config - WARNING - config.py:207 - init - missing NACOS_SERVER_ADDR / AK / SK / DATA_ID
+2026-12-25 17:12:38,711 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.api.config - INFO - config.py:181 - start_watch_if_enabled - NACOS_ENABLE_WATCH: False
+2026-12-25 17:12:40,683 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.chunkers.sentence_chunker - INFO - sentence_chunker.py:42 - __init__ - Initialized SentenceChunker with config: model_schema='memos.configs.chunker.SentenceChunkerConfig' tokenizer_or_token_counter='gpt2' chunk_size=512 chunk_overlap=128 min_sentences_per_chunk=1 save_rawfile=False
+2026-12-25 17:12:40,685 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '默认寄到甲地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,700 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,700 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=15 msg_count=1 window_count=1
+2026-12-25 17:12:40,701 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,702 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 默认寄到甲地
+
+
+您的输出：
+2026-12-25 17:12:40,702 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,703 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 默认寄到甲地\n\n\n您的输出：'}], Result {}
+2026-12-25 17:12:40,703 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,704 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,704 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=3 fine_memory_count=0 per_source_ms=0
+2026-12-25 17:12:40,704 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '默认寄到甲地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,705 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,705 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=0 msg_count=1 window_count=1
+2026-12-25 17:12:40,706 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,706 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 默认寄到甲地
+
+
+您的输出：
+2026-12-25 17:12:40,707 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,707 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 默认寄到甲地\n\n\n您的输出：'}], Result {'memory list': []}
+2026-12-25 17:12:40,708 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,708 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,708 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=2 fine_memory_count=0 per_source_ms=0
+2026-12-25 17:12:40,709 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '默认寄到甲地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,711 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,711 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=1 msg_count=1 window_count=1
+2026-12-25 17:12:40,712 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,712 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 默认寄到甲地
+
+
+您的输出：
+2026-12-25 17:12:40,712 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,713 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 默认寄到甲地\n\n\n您的输出：'}], Result {'memory list': [{'key': '地址', 'value': '默认寄到甲地', 'memory_type': 'UserMemory', 'tags': ['地址']}]}
+2026-12-25 17:12:40,713 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,714 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,714 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=2 fine_memory_count=1 per_source_ms=0
+2026-12-25 17:12:40,715 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '从今天起默认寄到乙地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,715 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,715 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=0 msg_count=1 window_count=1
+2026-12-25 17:12:40,716 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,716 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 从今天起默认寄到乙地
+
+
+您的输出：
+2026-12-25 17:12:40,716 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,717 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 从今天起默认寄到乙地\n\n\n您的输出：'}], Result {}
+2026-12-25 17:12:40,717 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,717 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,717 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=2 fine_memory_count=0 per_source_ms=0
+2026-12-25 17:12:40,718 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '从今天起默认寄到乙地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,719 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,719 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=0 msg_count=1 window_count=1
+2026-12-25 17:12:40,719 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,720 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 从今天起默认寄到乙地
+
+
+您的输出：
+2026-12-25 17:12:40,720 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,720 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 从今天起默认寄到乙地\n\n\n您的输出：'}], Result {'memory list': []}
+2026-12-25 17:12:40,721 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,721 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,721 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=1 fine_memory_count=0 per_source_ms=0
+2026-12-25 17:12:40,721 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '从今天起默认寄到乙地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,722 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,722 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=0 msg_count=1 window_count=1
+2026-12-25 17:12:40,723 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,723 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 从今天起默认寄到乙地
+
+
+您的输出：
+2026-12-25 17:12:40,723 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,723 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 从今天起默认寄到乙地\n\n\n您的输出：'}], Result {'memory list': [{'key': '地址', 'value': '从今天起默认寄到乙地', 'memory_type': 'UserMemory', 'tags': ['地址']}]}
+2026-12-25 17:12:40,724 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,724 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,724 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=2 fine_memory_count=1 per_source_ms=0
+2026-12-25 17:12:40,725 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '这单临时寄到丙地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,725 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,726 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=0 msg_count=1 window_count=1
+2026-12-25 17:12:40,726 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,727 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 这单临时寄到丙地
+
+
+您的输出：
+2026-12-25 17:12:40,727 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,727 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 这单临时寄到丙地\n\n\n您的输出：'}], Result {}
+2026-12-25 17:12:40,728 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,728 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,728 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=2 fine_memory_count=0 per_source_ms=0
+2026-12-25 17:12:40,729 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '这单临时寄到丙地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,729 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,729 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=0 msg_count=1 window_count=1
+2026-12-25 17:12:40,730 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,730 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 这单临时寄到丙地
+
+
+您的输出：
+2026-12-25 17:12:40,730 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,731 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 这单临时寄到丙地\n\n\n您的输出：'}], Result {'memory list': []}
+2026-12-25 17:12:40,731 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,731 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,731 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=1 fine_memory_count=0 per_source_ms=0
+2026-12-25 17:12:40,732 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.multi_modal_parser - INFO - multi_modal_parser.py:169 - parse - [UserParser] Parsing message in fast mode: {'role': 'user', 'content': '这单临时寄到丙地', 'chat_time': '05:12 PM on 25 December, 2026'}
+2026-12-25 17:12:40,732 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=embedding duration_ms=0 window_count=1
+2026-12-25 17:12:40,733 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=parse duration_ms=0 msg_count=1 window_count=1
+2026-12-25 17:12:40,733 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - WARNING - process_skill_memory.py:978 - _get_skill_file_storage_location - Environment variable [SKILLS_REPO_BACKEND] is invalid, using LOCAL to store skill
+2026-12-25 17:12:40,734 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:499 - _get_llm_response - [MultiModalParser] Process String Fine Prompt: 您是记忆提取专家。
+您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。
+
+请执行以下操作：
+1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。
+如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。
+
+2. 清晰解析所有时间、人物和事件的指代：
+   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。
+   - 明确区分事件时间和消息时间。
+   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。
+   - 若提及具体地点，请包含在内。
+   - 将所有代词、别名和模糊指代解析为全名或明确身份。
+   - 如有同名人物，需加以区分。
+
+3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。
+例如，写“用户感到疲惫……”而不是“我感到疲惫……”。
+
+4. 不要遗漏用户可能记住的任何信息。
+   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。
+   - 优先考虑完整性和保真度，而非简洁性。
+   - 不要泛化或跳过对用户具有个人意义的细节。
+
+5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。
+
+返回一个有效的JSON对象，结构如下：
+
+{
+  "memory list": [
+    {
+      "key": <字符串，唯一且简洁的记忆标题>,
+      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,
+      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,
+      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>
+    },
+    ...
+  ],
+  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>
+}
+
+语言规则：
+- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**
+- `memory_type` 保持英文。
+
+
+
+示例：
+对话：
+user: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。
+assistant: 哦Tom！你觉得团队能在12月15日前完成吗？
+user: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。
+assistant: [2025年6月26日下午3:00]：也许提议延期？
+user: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。
+
+输出：
+{
+  "memory list": [
+    {
+        "key": "项目初期会议",
+        "memory_type": "LongTermMemory",
+        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",
+        "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    {
+        "key": "计划调整范围",
+        "memory_type": "UserMemory",
+        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",
+        "tags": ["计划", "截止日期变更", "功能优先级"]
+    }
+  ],
+  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"
+}
+
+对话：
+assistant: [2025年8月15日上午10:30]:
+你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3
+小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。
+
+输出：
+{
+  "memory list": [
+    {
+      "key": "深度工作书籍推荐",
+      "memory_type": "LongTermMemory",
+      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",
+      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]
+    }
+  ],
+  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"
+}
+注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。
+
+另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：
+{
+  "memory list": [
+    {
+      "key": "项目会议",
+      "memory_type": "LongTermMemory",
+      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",
+      "tags": ["项目", "时间表", "会议", "截止日期"]
+    },
+    ...
+  ],
+  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."
+}
+
+请始终使用与对话相同的语言进行回复。
+
+对话：
+user: [05:12 PM on 25 December, 2026]: 这单临时寄到丙地
+
+
+您的输出：
+2026-12-25 17:12:40,734 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_skill_memory.process_skill_memory - INFO - process_skill_memory.py:1027 - process_skill_memory_fine - [PROCESS_SKILLS] Skip skill extraction: tool rounds 0 < 5
+2026-12-25 17:12:40,734 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.multi_modal_struct - INFO - multi_modal_struct.py:518 - _get_llm_response - [MultiModalFine] Task [{'role': 'user', 'content': '您是记忆提取专家。\n您的任务是根据用户与助手之间的对话，从用户的角度提取记忆。这意味着要识别出用户可能记住的信息——包括用户自身的经历、想法、计划，或他人（如助手）做出的并对用户产生影响或被用户认可的相关陈述和行为。\n\n请执行以下操作：\n1. 识别反映用户经历、信念、关切、决策、计划或反应的信息——包括用户认可或回应的来自助手的有意义信息。\n如果消息来自用户，请提取与用户相关的记忆；如果来自助手，则仅提取用户认可或回应的事实性记忆。\n\n2. 清晰解析所有时间、人物和事件的指代：\n   - 如果可能，使用消息时间戳将相对时间表达（如“昨天”、“下周五”）转换为绝对日期。\n   - 明确区分事件时间和消息时间。\n   - 如果存在不确定性，需明确说明（例如，“约2025年6月”，“具体日期不详”）。\n   - 若提及具体地点，请包含在内。\n   - 将所有代词、别名和模糊指代解析为全名或明确身份。\n   - 如有同名人物，需加以区分。\n\n3. 始终以第三人称视角撰写，使用“用户”或提及的姓名来指代用户，而不是使用第一人称（“我”、“我们”、“我的”）。\n例如，写“用户感到疲惫……”而不是“我感到疲惫……”。\n\n4. 不要遗漏用户可能记住的任何信息。\n   - 包括所有关键经历、想法、情绪反应和计划——即使看似微小。\n   - 优先考虑完整性和保真度，而非简洁性。\n   - 不要泛化或跳过对用户具有个人意义的细节。\n\n5. 请避免在提取的记忆中包含违反国家法律法规或涉及政治敏感的信息。\n\n返回一个有效的JSON对象，结构如下：\n\n{\n  "memory list": [\n    {\n      "key": <字符串，唯一且简洁的记忆标题>,\n      "memory_type": <字符串，"LongTermMemory" 或 "UserMemory">,\n      "value": <详细、独立且无歧义的记忆陈述——若输入对话为英文，则用英文；若为中文，则用中文>,\n      "tags": <相关主题关键词列表（例如，["截止日期", "团队", "计划"]）>\n    },\n    ...\n  ],\n  "summary": <从用户视角自然总结上述记忆的段落，120–200字，与输入语言一致>\n}\n\n语言规则：\n- `key`、`value`、`tags`、`summary` 字段必须与输入对话的主要语言一致。**如果输入是中文，请输出中文**\n- `memory_type` 保持英文。\n\n\n\n示例：\n对话：\nuser: [2025年6月26日下午3:00]：嗨Jerry！昨天下午3点我和团队开了个会，讨论新项目。\nassistant: 哦Tom！你觉得团队能在12月15日前完成吗？\nuser: [2025年6月26日下午3:00]：我有点担心。后端要到12月10日才能完成，所以测试时间会很紧。\nassistant: [2025年6月26日下午3:00]：也许提议延期？\nuser: [2025年6月26日下午4:21]：好主意。我明天上午9:30的会上提一下——也许把截止日期推迟到1月5日。\n\n输出：\n{\n  "memory list": [\n    {\n        "key": "项目初期会议",\n        "memory_type": "LongTermMemory",\n        "value": "2025年6月25日下午3:00，Tom与团队开会讨论新项目。会议涉及时间表，并提出了对2025年12月15日截止日期可行性的担忧。",\n        "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    {\n        "key": "计划调整范围",\n        "memory_type": "UserMemory",\n        "value": "Tom计划在2025年6月27日上午9:30的会议上建议团队优先处理功能，并提议将项目截止日期推迟至2026年1月5日。",\n        "tags": ["计划", "截止日期变更", "功能优先级"]\n    }\n  ],\n  "summary": "Tom目前正专注于管理一个进度紧张的新项目。在2025年6月25日的团队会议后，他意识到原定2025年12月15日的截止日期可能无法实现，因为后端会延迟。由于担心测试时间不足，他接受了Jerry提出的延期建议。Tom计划在次日早上的会议上提出将截止日期推迟至2026年1月5日。他的行为反映出对时间线的担忧，以及积极、以团队为导向的问题解决方式。"\n}\n\n对话：\nassistant: [2025年8月15日上午10:30]:\n你提到的那本《深度工作》确实很适合你现在的情况。这本书讲了......(略),作者建议每天留出2-3\n小时的专注时间块，期间关闭所有通知。考虑到你下周要交的报告，可以试试早上9点到11点这个时段。\n\n输出：\n{\n  "memory list": [\n    {\n      "key": "深度工作书籍推荐",\n      "memory_type": "LongTermMemory",\n      "value": "2025年8月15日助手向用户推荐了《深度工作》一书，并介绍了书中建议的每天留出2-3小时专注时间块、关闭所有通知的方法。助手还根据用户下周需要提交报告的情况，建议用户尝试早上9点到11点作为专注时段。",\n      "tags": ["书籍推荐", "深度工作", "时间管理", "报告"]\n    }\n  ],\n  "summary": "助手向用户推荐了《深度工作》一书，并介绍了了其中的工作方法"\n}\n注意：当对话仅有助手消息时，应使用"助手推荐"、"助手建议"等表述，而非将其错误归因为用户的陈述或计划。\n\n另一个中文示例（注意：当用户语言为中文时，您也需输出中文）：\n{\n  "memory list": [\n    {\n      "key": "项目会议",\n      "memory_type": "LongTermMemory",\n      "value": "在2025年6月25日下午3点，Tom与团队开会讨论了新项目，涉及时间表，并提出了对12月15日截止日期可行性的担忧。",\n      "tags": ["项目", "时间表", "会议", "截止日期"]\n    },\n    ...\n  ],\n  "summary": "Tom 目前专注于管理一个进度紧张的新项目..."\n}\n\n请始终使用与对话相同的语言进行回复。\n\n对话：\nuser: [05:12 PM on 25 December, 2026]: 这单临时寄到丙地\n\n\n您的输出：'}], Result {'memory list': [{'key': '地址', 'value': '这单临时寄到丙地', 'memory_type': 'UserMemory', 'tags': ['地址']}]}
+2026-12-25 17:12:40,735 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.user_parser - INFO - user_parser.py:230 - parse_fine - ChatCompletionUserMessageParam is inherently a text-only modality. No special multimodal handling is required in fine mode.
+2026-12-25 17:12:40,735 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=per_source duration_ms=0
+2026-12-25 17:12:40,735 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.utils - INFO - utils.py:134 - _emit - [STAGE] biz=add stage=llm_extract duration_ms=2 fine_memory_count=1 per_source_ms=0

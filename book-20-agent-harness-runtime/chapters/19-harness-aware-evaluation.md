@@ -173,7 +173,7 @@ Harvard CS2680 的评测讲义用 task、trial、trajectory 和 outcome 区分�
 
 评估任务和独立 verifier 的实现细节见[第十章《Evaluation Harness》](10-evaluation-harness.md)；统计不确定性与实验设计见[第七册第十章](../../book-07-evaluation-experiments/chapters/10-统计显著性与实验设计.md)。
 
-本章核对过的论文版本、指标范围和未验证边界见[第19章研究记录](../../research/book20-ch19-practical-harness-evaluation-evidence-2026-12-07.md)。
+本章核对过的论文版本、指标范围和未验证边界见[第19章研究记录](../../research/book-20-agent-harness-runtime/book20-ch19-practical-harness-evaluation-evidence-2026-12-07.md)。
 
 ## 本章面试题
 

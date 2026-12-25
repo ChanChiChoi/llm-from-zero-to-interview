@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-逐项核对 OpenAI Function Calling/Responses 迁移指南、Anthropic Handle tool calls、Gemini Interactions API v1 和 Google AI Studio Function Calling。字段映射、内容类型和适用边界记录在 `research/tool-result-return-and-context-boundaries-2026-12-07.md`。
+逐项核对 OpenAI Function Calling/Responses 迁移指南、Anthropic Handle tool calls、Gemini Interactions API v1 和 Google AI Studio Function Calling。字段映射、内容类型和适用边界记录在 `research/book-22-tool-protocol-ecosystem/tool-result-return-and-context-boundaries-2026-12-07.md`。
 
 ## 验收
 

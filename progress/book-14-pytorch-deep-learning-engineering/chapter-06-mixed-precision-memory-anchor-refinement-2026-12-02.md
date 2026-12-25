@@ -16,7 +16,7 @@
 
 ## 研究与验收
 
-正文事实核验及证据边界见 `research/book14-mixed-precision-memory-practical-anchors-2026-12-02.md`。主要依据 PyTorch 2.15 AMP、AMP examples、AdamW、Adam 固定版本源码、checkpoint 和 CUDA memory 文档，以及 FlashAttention 原论文；另参考 PyTorch 维护者的混合精度实践总结和 Hugging Face 训练管线调试课程作为讲法/工程排查入口。本轮没有运行代码或测试，demo 代码本身未改动；现有代码标注的验证环境和结果未重新执行。
+正文事实核验及证据边界见 `research/book-14-pytorch-deep-learning-engineering/book14-mixed-precision-memory-practical-anchors-2026-12-02.md`。主要依据 PyTorch 2.15 AMP、AMP examples、AdamW、Adam 固定版本源码、checkpoint 和 CUDA memory 文档，以及 FlashAttention 原论文；另参考 PyTorch 维护者的混合精度实践总结和 Hugging Face 训练管线调试课程作为讲法/工程排查入口。本轮没有运行代码或测试，demo 代码本身未改动；现有代码标注的验证环境和结果未重新执行。
 
 静态门禁结果：
 

@@ -4,7 +4,7 @@
 
 按用户要求处理第八册《AI Safety、Alignment 与模型行为》：先联网，再看总纲/目录与章节小节设计，复核中心思想与正文，最后补面试题。此前 2026-11-26 至 11-30 的逐章审计与 beginner-practical 记录保留在 progress/book-08-ai-safety-alignment/；本轮在此基础上统一结构、补 2026 年资料与正文扩写。
 
-1. **联网核查**：2026-12-24 检索/复核 2026 年安全资料，来源和边界见 research/book-08-ai-safety-alignment-2026-12-24.md。
+1. **联网核查**：2026-12-24 检索/复核 2026 年安全资料，来源和边界见 research/book-08-ai-safety-alignment/book-08-ai-safety-alignment-2026-12-24.md。
    - METR 2026-10-14 控制评估提案（监控覆盖率/系统脆弱性/规避/人工响应/影响五组问题）写入第 17 章 17.6，标明是评估问题清单而非审计结果。
    - EMNLP 2026 Findings 的 PPE-Bench（多模态 unlearning 私有—公共纠缠，删除私人信息可能损害同图公共背景）写入第 9 章 9.15.4 之后，明确基准/模型/指标边界。
    - 公开 LM security 索引中的激活 steering 降低注入、工具流注入、judge 操纵等预印本/二手条目只作研究记录，未核对全文前不写入正文。

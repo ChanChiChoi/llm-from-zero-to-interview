@@ -18,7 +18,7 @@
 - **Four Over Six（4/6）**：纳入 §3.4，解释每个 1×16 NVFP4 block 分别映射到 4 与 6、反量化后按误差择优，并手算 `[10,20,30,40]` 的候选差异。将论文的 MSE 选择与 Transformer Engine 2.20.2 API 默认的 MAE、默认关闭状态和 256 E4M3 global-scale bound 分开；当前文档的 RL/PTQ 支持目标及带 RHT 的预训练未实现边界均按该版本表述。论文结果不扩展为目标 runtime 的部署保证。
 - **OAS/MBS**：保留为 MXFP4/E8M0 scale 精度及 outlier 元数据的研究案例，解释 OAS 的归一化映射、MBS 的 1×128 macro block 与 1×16 局部 scale；作者质量和 6.2% prefill GEMM 开销绑定 direct-cast、指定模型/任务、CUTLASS 4.3.0、Blackwell SM100 custom kernel。
 - **NVFP4 scale learning 与低精度训练 recipe**：保留作区分 PTQ calibration、训练时 scale learning、stochastic rounding、RHT 和选择性高精度层的支持背景；具体训练与 Model Optimizer 单模型结果不重写为 serving 通用结论。
-- **跨章节重复控制**：不重复第 7 章通用 PTQ/质量框架，不在本章展开 FP8 KV 生命周期或 native INT4 packed artifact；4/6、OAS/MBS 和 MR-GPTQ 因直接改变本章格式的 scale/误差行为而留在专题分支。新来源事实和访问版本只写入 `research/weight-quantization-formats-and-ptq-2026.md`。
+- **跨章节重复控制**：不重复第 7 章通用 PTQ/质量框架，不在本章展开 FP8 KV 生命周期或 native INT4 packed artifact；4/6、OAS/MBS 和 MR-GPTQ 因直接改变本章格式的 scale/误差行为而留在专题分支。新来源事实和访问版本只写入 `research/跨册专题/系统与部署/weight-quantization-formats-and-ptq-2026.md`。
 
 ## 篇幅与教学例
 

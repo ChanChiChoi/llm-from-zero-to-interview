@@ -8,7 +8,7 @@
 - 上下文恢复后，从头完整重读《写作规范/总纲.md》，并按当前任务完整加载 00、01、02a、03、05 与《联网数据来源》。本轮按 02a 修正模式工作。
 - 复核第十一册现行定位总纲、简介/目录范围、2026-12-01 的册级结构交接与第一至第四章结构审视记录，并重读第五章 2026-11-05 历史审计。历史审计记录的是上一轮 5.0—5.24 静态精修，不作为当前有效大纲。
 - 完整读取 `book-11-system-design-interview/chapters/05-设计rag系统.md`，共 1,388 行，连续覆盖第 1 行至第 1,388 行。现稿内容包括文档与版本生命周期、解析/OCR/分块/embedding/索引、hybrid retrieval/RRF/query rewrite/HyDE、ACL 过滤与 permitted Recall、reranking、context builder、GraphRAG/RAPTOR/Self-RAG/CRAG、claim/citation、拒答与冲突处理、评估与安全、在线 trace/故障归因、更新/删除/cache、prompt injection、容量成本、平面架构、案例和练习。
-- 章级知识与教学组织研究见 [`research/book11-chapter05-rag-system-structure-evidence-2026-12-01.md`](../../research/book11-chapter05-rag-system-structure-evidence-2026-12-01.md)。该文件仅记录外部知识、来源及证据边界。
+- 章级知识与教学组织研究见 [`research/book-11-system-design-interview/book11-chapter05-rag-system-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter05-rag-system-structure-evidence-2026-12-01.md)。该文件仅记录外部知识、来源及证据边界。
 
 ## 现有覆盖与结构观察
 

@@ -15,7 +15,7 @@
 - 加强用户同意、认证与业务授权的区分，以及协议消息不能证明业务结果真实或执行成功的说明。
 - 以 `2025-11-25` 握手生命周期和 `2026-07-28` 无会话现代核心作版本化对照，说明 Server discovery、显式订阅流、多轮输入与应用业务状态可继续存在。
 - 根据官方扩展目录截至 2026-12-07 的状态，把 MCP Apps Stable、Tasks 和 Skills over MCP Beta 写清，并强调扩展需显式支持和验证。
-- 本轮联网复核了 MCP 规范概览、Server 原语、Tools、安全说明、版本发布与扩展生命周期；来源和适用边界写入 [`research/mcp-problem-scope-protocol-version-boundaries-2026-12-07.md`](../../research/mcp-problem-scope-protocol-version-boundaries-2026-12-07.md)。
+- 本轮联网复核了 MCP 规范概览、Server 原语、Tools、安全说明、版本发布与扩展生命周期；来源和适用边界写入 [`research/book-22-tool-protocol-ecosystem/mcp-problem-scope-protocol-version-boundaries-2026-12-07.md`](../../research/book-22-tool-protocol-ecosystem/mcp-problem-scope-protocol-version-boundaries-2026-12-07.md)。
 
 ## 验收
 

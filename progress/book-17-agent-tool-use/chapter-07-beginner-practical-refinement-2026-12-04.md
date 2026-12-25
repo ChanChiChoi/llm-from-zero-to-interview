@@ -25,7 +25,7 @@
 
 ## 研究记录
 
-方法、工程文档、benchmark 版本、论文结果、发布方长任务数据及其证据边界记录在 `research/book17-ch07-code-agent-practical-workflow-2026-12-04.md`。空白密码、仓库文件名和测试轨迹都是教学设定，不来自真实项目。
+方法、工程文档、benchmark 版本、论文结果、发布方长任务数据及其证据边界记录在 `research/book-17-agent-tool-use/book17-ch07-code-agent-practical-workflow-2026-12-04.md`。空白密码、仓库文件名和测试轨迹都是教学设定，不来自真实项目。
 
 ## 静态验收与未完成项
 

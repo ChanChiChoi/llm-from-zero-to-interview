@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 研究记录：[A2A Message、Part 与 Artifact 证据](../../research/book22-ch28-message-part-artifact-evidence-2026-12-07.md)。
+- 研究记录：[A2A Message、Part 与 Artifact 证据](../../research/book-22-tool-protocol-ecosystem/book22-ch28-message-part-artifact-evidence-2026-12-07.md)。
 - 核对 A2A v1.0.1 Message/Role/Part/Artifact schema、TaskArtifactUpdateEvent、媒体字段、artifactId 唯一范围，以及官方 Life of a Task 中的既有 Artifact 引用和版本追踪建议。
 
 ## 验收

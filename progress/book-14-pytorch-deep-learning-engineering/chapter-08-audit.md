@@ -5,7 +5,7 @@
 ## 范围与章级扫描（scope / chapter_scan）
 
 - 完成《第八章：Debug 与 Profiling》§§0–8.23 全文审阅与精修；本章仍服务于“把训练故障和性能疑问变成可复现、可区分、可测量的工程问题”，未改变第十四册十章骨架。
-- 2026-11-11 定向查阅 PyTorch 2.15 官方 Autograd anomaly、Profiler API/recipe、Benchmark Utils、CUDA 异步执行与显存管理、DataLoader，以及 `torch.compile` troubleshooting / `fullgraph=True` 指南。研究证据及其版本和边界见[PyTorch API 研究记录](../../research/pytorch-training-api-boundaries-2026.md)“Debug、Profiler、Benchmark 与编译排障”小节。
+- 2026-11-11 定向查阅 PyTorch 2.15 官方 Autograd anomaly、Profiler API/recipe、Benchmark Utils、CUDA 异步执行与显存管理、DataLoader，以及 `torch.compile` troubleshooting / `fullgraph=True` 指南。研究证据及其版本和边界见[PyTorch API 研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)“Debug、Profiler、Benchmark 与编译排障”小节。
 - 本次核验问题：如何沿数据/shape/label、finite、loss、grad、hook、OOM 顺序找首个异常；如何区别 padded 与有效目标吞吐；Profiler schedule 和观测开销怎样影响 trace；如何排除 CUDA 异步、编译冷启动、graph break 和 guard 失效造成的误判。
 - 候选去向：将 `torch.compile` 的 eager 对照、代表 shape 预热、graph-break/recompile 排查和稳态基准并入 §8.14.5，不另设编译器章节；以 schedule 示例和独立计时说明 profiler 的采样与观测边界；保留 `Nsight`、NCCL 深度 profiling、生产 trace 聚合和 Inductor 内部优化为范围外入口。未发现改变本册边界或十章次序的新主题。
 

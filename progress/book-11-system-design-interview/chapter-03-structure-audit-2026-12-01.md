@@ -9,7 +9,7 @@
 - 上下文恢复后，重新从头到尾阅读《写作规范/总纲.md》，并完整加载 00、01、02a、03、05 与《联网数据来源》；同时复核第十一册定位总纲、简介、目录及第一、二章的本轮结构审视记录。
 - 完整阅读 `book-11-system-design-interview/chapters/03-设计训练平台.md`，共 1,120 行，从第 1 行连续读至第 1,120 行。正文涉及平台边界与训练任务目标、任务/attempt/checkpoint/evaluation/model publication 状态及 owner、数据集版本与处理、不可变 manifest、GPU 调度与多种并行策略、吞吐和网络诊断、launcher/进程组、训练 checkpoint 与模型权重产物、失败恢复、实验 lineage、监控、评估与模型注册、多租户安全、成本账本及综合 SFT 案例。
 - 当前设计目录有第十一册总纲，但没有可用的全册目录或第三章正式 02a 大纲。因此现有 3.0–3.21 标题、正文和 2026-11-05 旧审计均只作为覆盖现状与历史修改输入，不视为当前规范下已确认的大纲。
-- 本轮章级组织与事实研究的外部来源记录在 [`research/book11-chapter03-training-platform-structure-evidence-2026-12-01.md`](../../research/book11-chapter03-training-platform-structure-evidence-2026-12-01.md)。旧审计中的框架版本核验和教学数值只作历史线索，本轮结构判断另查了课程/教材样例、公开系统资料及当前官方文档。
+- 本轮章级组织与事实研究的外部来源记录在 [`research/book-11-system-design-interview/book11-chapter03-training-platform-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter03-training-platform-structure-evidence-2026-12-01.md)。旧审计中的框架版本核验和教学数值只作历史线索，本轮结构判断另查了课程/教材样例、公开系统资料及当前官方文档。
 
 ## 现有覆盖地图
 

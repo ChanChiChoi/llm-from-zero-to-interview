@@ -18,7 +18,7 @@
 - 用论文证据说明 MQA/GQA 的 K/V 共享、MLA latent、滑动窗口、KV 量化、offload 和 PagedAttention 的作用边界。
 - 引入 PagedAttention 论文的 kernel 开销实测，并明确它是 2023 年特定 microbenchmark 结果。
 - 长上下文能力拆分为输入配置、并发容量和位置敏感的任务效果。
-- 新研究证据和边界记录在 research/kv-cache-capacity-serving-practical-evidence-2026-12-07.md。
+- 新研究证据和边界记录在 research/book-21-transformer-architecture-evolution/kv-cache-capacity-serving-practical-evidence-2026-12-07.md。
 
 ## 验收状态
 

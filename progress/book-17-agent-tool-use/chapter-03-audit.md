@@ -7,7 +7,7 @@
 
 - 完整阅读第三章《ReAct 与 Plan-Act-Observe：让行动受到反馈约束》，检查它怎样承接第二章工具动作接口，并把观察、状态更新、计划修订、停止和恢复交给第四章继续展开。
 - 章级扫描问题：ReAct 与 Plan-Act-Observe 的共同闭环和分工是否清楚；相近的计划/反思研究是否被混为工具协议；动作、观察和计划变化如何变成可审计轨迹；重复、早停、失败恢复及计划更新指标是否有合适分母；当前公开 tracing 文档对轨迹可见性和敏感数据意味着什么。
-- 定向阅读 ReAct、Plan-and-Solve、Reflexion、Pre-Act 原始论文页面，以及 OpenAI Agents SDK Tracing 动态官方文档。论文版本、阅读位置、具体事实与适用边界记录于[Agent 基础概念与风险资料](../../research/agent-foundations-2026-11.md)。没有把论文方法作为行业统一协议，也没有把单个 SDK 配置外推为 tracing 通用默认值。
+- 定向阅读 ReAct、Plan-and-Solve、Reflexion、Pre-Act 原始论文页面，以及 OpenAI Agents SDK Tracing 动态官方文档。论文版本、阅读位置、具体事实与适用边界记录于[Agent 基础概念与风险资料](../../research/book-17-agent-tool-use/agent-foundations-2026-11.md)。没有把论文方法作为行业统一协议，也没有把单个 SDK 配置外推为 tracing 通用默认值。
 - 资料候选映射：Plan-and-Solve 用于说明“任务分解提示”不等于工具执行协议；Reflexion 用于说明“跨尝试语言反馈记忆”与本章每轮状态更新的区别；Pre-Act 作为计划与动作交错的预印本案例，并显式保留 Almita 端到端样本筛选限制；Agents SDK tracing 作为具体 span/隐私合同例子。候选只补强第 4、12 节，没有触发全书架构或章节边界调整。
 
 ## 本章契约与读者路径

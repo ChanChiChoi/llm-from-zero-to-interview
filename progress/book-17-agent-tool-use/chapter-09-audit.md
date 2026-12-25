@@ -19,7 +19,7 @@
 - 将 MAMUBench 放入 9.20 常见失败模式：论文为 5 个模型、77 个实验场景、4 个环境；公开版为 3 个环境、74 个场景。结果绑定共享预算、日历、团体订单/旅行、合并队列等模拟环境，不泛化为多 Agent 普遍更差。案例明确指出群体结果和用户授权/行为指标需要并列评估。
 - 保留 System Card 摘要表能直接核实的 BrowseComp 84.3（single-agent）与 88.5（multi-agent），并保留 §6.3.6.2 的 3.7% 代码总结漏报结果及其 off-policy、短上下文限制。删去无法从当前可访问的 §8.11 正文核实的固定团队 85.4、预算对照、困难切片加速、ProgramBench 多 Agent latency 数字及派生 latency 细节。
 - Dynamic Workflows 保留为产品/harness 案例，不将 Bun 移植数字写成独立对照结论；计划可用范围、默认开启范围、Pro 配置入口、首次确认、管理员开关和 token 用量均标为 2026-11-16 文档快照。
-- 新证据、来源版本和未验证边界记录在 [Agent 环境与多 Agent 研究资料](../../research/agent-environments-multi-agent-2026-11.md)。
+- 新证据、来源版本和未验证边界记录在 [Agent 环境与多 Agent 研究资料](../../research/book-17-agent-tool-use/agent-environments-multi-agent-2026-11.md)。
 
 ## 公式、demo 与代码状态
 

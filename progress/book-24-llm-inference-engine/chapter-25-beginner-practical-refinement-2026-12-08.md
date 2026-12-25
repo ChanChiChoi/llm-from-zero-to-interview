@@ -5,7 +5,7 @@
 ## 修改文件
 
 - 正文直接替换：`book-24-llm-inference-engine/chapters/25-vllm性能瓶颈参数调优和工程坑.md`
-- 本章研究证据：`research/book24-vllm-tuning-evidence-2026-12-08.md`
+- 本章研究证据：`research/book-24-llm-inference-engine/book24-vllm-tuning-evidence-2026-12-08.md`
 
 ## 修订目标与处理
 
@@ -22,4 +22,3 @@
 - 未使用代码围栏或数学公式标记；无行尾空格。
 - `git diff --check` 通过。
 - 未运行测试、推理、基准或 PDF 构建。
-

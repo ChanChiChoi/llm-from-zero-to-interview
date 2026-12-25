@@ -15,7 +15,7 @@
 
 ## 研究依据
 
-本轮检索日期为 2026-11-24。检索覆盖 GPT-3、Chinchilla、LLaMA、Mistral/Mixtral、Qwen2.5、Gemma 2、DeepSeek V2/V3/R1 论文/报告，OpenAI GPT-4/GPT-4V 资料，以及 Stanford CS336 Spring 2026 课程页面。GPT-3 ICL 与 Chinchilla 预算、InstructGPT 和 ChatGPT、LLaMA 组件组合、Mistral/Mixtral、Gemini/GPT-4V/Claude 3、Qwen/Llama/Gemma、DeepSeek 的详细版本与阅读位置复用本轮已建立的相关研究记录；来源、支持范围和未披露项集中见[第五十九章研究记录](../../research/mainstream-model-architecture-training-evidence-2026-11-24.md)。
+本轮检索日期为 2026-11-24。检索覆盖 GPT-3、Chinchilla、LLaMA、Mistral/Mixtral、Qwen2.5、Gemma 2、DeepSeek V2/V3/R1 论文/报告，OpenAI GPT-4/GPT-4V 资料，以及 Stanford CS336 Spring 2026 课程页面。GPT-3 ICL 与 Chinchilla 预算、InstructGPT 和 ChatGPT、LLaMA 组件组合、Mistral/Mixtral、Gemini/GPT-4V/Claude 3、Qwen/Llama/Gemma、DeepSeek 的详细版本与阅读位置复用本轮已建立的相关研究记录；来源、支持范围和未披露项集中见[第五十九章研究记录](../../research/book-21-transformer-architecture-evolution/mainstream-model-architecture-training-evidence-2026-11-24.md)。
 
 直接来源支撑的比较包括：GPT-3 few-shot 评估时无梯度更新；Chinchilla 固定训练计算预算下的参数/token 配置问题；InstructGPT/ChatGPT 后训练与对话发布；LLaMA 报告中的已知组件组合；Mistral 的 GQA/SWA 与 Mixtral FFN top-2 专家；Qwen2.5、Llama 3.1、Gemma 2 各自不同的训练披露；DeepSeek-V3 的 MTP 与 V3-Base 上的 R1 后训练。闭源模型的接口、报告结果与未公开结构分开说明。Stanford CS336 页面只用于比较教学组织，不用作模型事实或效果证据。
 

@@ -17,7 +17,7 @@
 ## 章级研究扫描
 
 - **日期与问题：** 2026-11-03；检查 Web-scale 来源与快照、不同来源/语言的代表性、多语言语料评估边界，以及 robots opt-out 与训练效果之间能否作出超出研究设置的推断。
-- **范围与资料：** 核阅 Common Crawl 官方 collection index 与获取指南、IETF RFC 9309、FineWeb2 COLM 2025 正式论文，以及《Can Performant LLMs Be Ethical?》COLM 2025 正式论文。来源事实、阅读位置、证据等级和限制记录于 [`web-scale-data-acquisition-and-opt-outs-2026-11-03.md`](../../research/web-scale-data-acquisition-and-opt-outs-2026-11-03.md)。
+- **范围与资料：** 核阅 Common Crawl 官方 collection index 与获取指南、IETF RFC 9309、FineWeb2 COLM 2025 正式论文，以及《Can Performant LLMs Be Ethical?》COLM 2025 正式论文。来源事实、阅读位置、证据等级和限制记录于 [`web-scale-data-acquisition-and-opt-outs-2026-11-03.md`](../../research/book-09-data-engineering/web-scale-data-acquisition-and-opt-outs-2026-11-03.md)。
 
 | 候选主题 | 证据与现有位置 | 去向与理由 |
 | --- | --- | --- |

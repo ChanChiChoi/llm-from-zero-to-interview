@@ -7,7 +7,7 @@
 ## 修改文件
 
 - 正文：`book-23-ai-infra/chapters/11-容器化基础-docker-镜像-驱动-cuda和依赖环境.md`
-- 研究证据：`research/book23-container-environments-2026-12-02.md`，追加 2026-12-08 官方资料复核。
+- 研究证据：`research/book-23-ai-infra/book23-container-environments-2026-12-02.md`，追加 2026-12-08 官方资料复核。
 
 ## 教学调整
 

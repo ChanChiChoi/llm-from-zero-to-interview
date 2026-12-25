@@ -10,7 +10,7 @@
 
 - 对照恢复入口、写作规范模块 02 的教学锚点、模块 02a 的第 19 章章节契约和模块 03 的正文研究要求。
 - 保持 19.0–19.16 契约锚点与“来源/解析/快照 → 实验记录、环境、随机性、恢复和发布”的范围。
-- 重新核对 Hydra、JSON Schema、OmegaConf、MLflow、PyTorch reproducibility、PyTorch Distributed Checkpoint、Docker image digest 和 Kubernetes Secret 官方资料；证据、版本与未验证边界追加到 `research/book23-training-config-reproducibility-2026-12-02.md`。
+- 重新核对 Hydra、JSON Schema、OmegaConf、MLflow、PyTorch reproducibility、PyTorch Distributed Checkpoint、Docker image digest 和 Kubernetes Secret 官方资料；证据、版本与未验证边界追加到 `research/book-23-ai-infra/book23-training-config-reproducibility-2026-12-02.md`。
 
 ## 正文调整
 

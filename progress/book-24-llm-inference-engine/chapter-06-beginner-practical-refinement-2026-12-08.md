@@ -16,7 +16,7 @@
 
 ## 研究依据与边界
 
-- 新证据已追加到 research/book24-serving-engine-overview-evidence-2026-12-01.md 的 2026-12-08 补充章节。
+- 新证据已追加到 research/book-24-llm-inference-engine/book24-serving-engine-overview-evidence-2026-12-01.md 的 2026-12-08 补充章节。
 - 核对了 vLLM latest 架构文档中的 API server、engine core、GPU workers 和 scheduler 职责；Kubernetes scheduler 的 Pod/Node 放置职责；KServe 0.21 的 control/data plane；Triton scheduler 的请求分派与 batching 能力。
 - 这些来源支持实现实例，不构成跨公司的统一架构标准。产品可能跨层，组织责任和接口需按实际部署定义。
 - 未部署或运行 vLLM、KServe、Triton、Kubernetes；没有做扩缩容、节点调度、服务延迟或成本实验。

@@ -2,7 +2,7 @@
 
 日期：2026-11-24
 正文：`book-05-llm-training/chapters/07-分布式训练.md`
-研究证据：`research/distributed-training-refinement-evidence-2026-11-24.md`
+研究证据：`research/book-05-llm-training/distributed-training-refinement-evidence-2026-11-24.md`
 
 ## 本轮范围
 

@@ -8,7 +8,7 @@
 
 - 正文：book-23-ai-infra/chapters/43-rag-agent平台中的知识库-工具和trace存储.md
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/43-rag-agent平台中的知识库-工具和trace存储.md
-- 研究记录：research/book23-rag-agent-platform-storage-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-rag-agent-platform-storage-2026-12-02.md
 
 ## 精修内容
 
@@ -30,4 +30,3 @@
 ## 后续顺序
 
 从第44章开始逐章推进。第23册后续还需完成其全部正文、6个 guide、简介、目录和必要导航同步；在这些工作完成前不得开始第24册。本次未读取旧 progress 记录。
-

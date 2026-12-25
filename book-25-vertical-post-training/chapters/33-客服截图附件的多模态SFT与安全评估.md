@@ -46,7 +46,7 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/pre
 
 模板 v0.2 的 `review_context` 把题目、target、可见/不可见字段、不可声称内容、安全标签、system policy、图片路径及图片 hash 放在每条审核记录中；`review_context_sha256` 将这组内容绑定到当前版本，避免审阅者在 JSONL、草案和图片目录之间手工拼接上下文。审核者不要改写 `review_context`；发现候选内容需修订时，填写问题说明并将该行标为 `needs_clarification`，修订源草案、重新渲染后再生成新模板。
 
-`review_checklist` 逐项记录 `image_matches_candidate`、`render_legibility_and_blur`、`target_grounded_in_image`、`visible_and_unavailable_labels`、`privacy_and_instruction_boundary` 和 `family_and_split_assignment`。每项填 `pass` 或 `issue`；仅当隐私/指令边界确实不适用时可填 `not_applicable`。只有所有适用项通过才可设 `decision=approved`；被拒或需澄清的条目必须保留说明。Datasheets for Datasets 提倡记录数据集动机、组成、收集和标注过程，NIST AI RMF Playbook 也建议记录来源、转换、标签及元数据；它们没有规定本项目的 JSONL 字段、哈希方式或审核阈值，这些是为了减少跨文件误审而采用的项目控制。[研究证据记录](../../research/book25-ch33-review-packet-evidence-2026-12-15.md)、[Datasheets for Datasets](https://arxiv.org/abs/1803.09010)、[NIST AI RMF Playbook](https://airc.nist.gov/airmf-resources/playbook/manage/)。
+`review_checklist` 逐项记录 `image_matches_candidate`、`render_legibility_and_blur`、`target_grounded_in_image`、`visible_and_unavailable_labels`、`privacy_and_instruction_boundary` 和 `family_and_split_assignment`。每项填 `pass` 或 `issue`；仅当隐私/指令边界确实不适用时可填 `not_applicable`。只有所有适用项通过才可设 `decision=approved`；被拒或需澄清的条目必须保留说明。Datasheets for Datasets 提倡记录数据集动机、组成、收集和标注过程，NIST AI RMF Playbook 也建议记录来源、转换、标签及元数据；它们没有规定本项目的 JSONL 字段、哈希方式或审核阈值，这些是为了减少跨文件误审而采用的项目控制。[研究证据记录](../../research/book-25-vertical-post-training/book25-ch33-review-packet-evidence-2026-12-15.md)、[Datasheets for Datasets](https://arxiv.org/abs/1803.09010)、[NIST AI RMF Playbook](https://airc.nist.gov/airmf-resources/playbook/manage/)。
 
 脚本还会在相同目录生成 `review-template-v0.2.1.instructions.md`，说明 checklist、决策值、资格门和不可编辑字段。若 JSONL 或说明文件任一已存在，脚本都会拒绝覆盖；重新建包时使用新的外部文件名，避免覆盖已填写的审核回执。
 
@@ -209,4 +209,4 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/pre
 
 这条支线的闭环需要逐张核读截图并批准标签，按 family 导出隔离 split，完成 processor preflight、LoRA 短跑、同图 Base/adapter 盲评和错误归因。生成 PNG、输入编码成功或训练 loss 下降都不能单独证明视觉 grounding、安全收益或业务适用性；若这些步骤暴露新的问题，再依据错误类型扩充样本或调整预算、训练配置和章节组织。
 
-软件接口和项目选择依据见[本章研究证据记录](../../research/book25-ch33-multimodal-support-attachments-evidence-2026-12-11.md)。后续拿到目标容器的预检/运行报告和逐例人工反馈后，本章目录、任务范围、模型选择和新增挑战 family 都可重修。第25册章号、章内目录和是否再插入章节继续以实际问题为准。
+软件接口和项目选择依据见[本章研究证据记录](../../research/book-25-vertical-post-training/book25-ch33-multimodal-support-attachments-evidence-2026-12-11.md)。后续拿到目标容器的预检/运行报告和逐例人工反馈后，本章目录、任务范围、模型选择和新增挑战 family 都可重修。第25册章号、章内目录和是否再插入章节继续以实际问题为准。

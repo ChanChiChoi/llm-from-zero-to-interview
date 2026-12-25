@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-本轮补充资料与来源边界写入 `research/book23-storage-systems-2026-12-01.md`，包括 NVIDIA 当前 GDS 的 cuFile/cuObject 入口与回退条件、PyTorch 2.15 数据加载路径、特定高时延存储 loader 报告、AWS S3 与 FSx for Lustre 当前文档、Parquet 文件格式及 Iceberg 1.12.0 Reliability 文档。正文不外推这些产品语义和专项测试结果。
+本轮补充资料与来源边界写入 `research/book-23-ai-infra/book23-storage-systems-2026-12-01.md`，包括 NVIDIA 当前 GDS 的 cuFile/cuObject 入口与回退条件、PyTorch 2.15 数据加载路径、特定高时延存储 loader 报告、AWS S3 与 FSx for Lustre 当前文档、Parquet 文件格式及 Iceberg 1.12.0 Reliability 文档。正文不外推这些产品语义和专项测试结果。
 
 ## 验收
 

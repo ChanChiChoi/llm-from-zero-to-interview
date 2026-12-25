@@ -22,7 +22,7 @@
 
 ## 证据记录
 
-- [MCP/A2A 当前合同和工程证据](../../research/book20-ch14-mcp-a2a-harness-integration-evidence-2026-12-07.md)
+- [MCP/A2A 当前合同和工程证据](../../research/book-20-agent-harness-runtime/book20-ch14-mcp-a2a-harness-integration-evidence-2026-12-07.md)
 - 已复读相关旧研究记录以继承仍有效的 MCP 2026-07-28 与 A2A v1.0.1 合同；本轮补查官方规范、官方入门材料和 ACM 实证研究。没有读取任何旧 progress 记录。
 
 ## 静态验收
@@ -34,4 +34,3 @@
 ## 后续
 
 继续精修第二十册第15章及后续章节，再继续后面的书册。持续遵守本轮 goal：小白可理解、工程实践优先、能够解释机制与失败边界并胜任资深项目工程师面试讨论；本条不是整册或全书完成记录。
-

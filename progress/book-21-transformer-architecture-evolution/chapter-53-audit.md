@@ -11,7 +11,7 @@
 - InstructGPT 原论文支持 GPT-3 基座上的 SFT、偏好比较/RM、PPO 流程，以及 API prompt 分布上的人类成对偏好实验。正文把 $85\pm3\%$ 与 $71\pm4\%$ 绑定各自的 GPT-3 基线和同一偏好比较条件，不将胜率外推成跨任务能力排名。
 - 论文对标注群体代表性、事实错误、偏见评估和部分公开 NLP 回归的说明，支撑将人类偏好与事实、安全和普遍价值判断分开。
 - OpenAI 的 2022 年 ChatGPT 发布页支持初始 GPT-3.5 微调、标注者扮演用户/助手、偏好比较和多轮对话描述；正文明确这些是发布期资料，不描述当前产品全貌或架构细节。
-- Ziegler 等（2019）和 Stiennon 等（2020）的原始研究用于校准 RLHF 的历史起点，避免把偏好学习写成始于 InstructGPT。来源和逐项支持边界见[研究记录](../../research/instructgpt-chatgpt-rlhf-evidence-2026-11-24.md)。
+- Ziegler 等（2019）和 Stiennon 等（2020）的原始研究用于校准 RLHF 的历史起点，避免把偏好学习写成始于 InstructGPT。来源和逐项支持边界见[研究记录](../../research/book-21-transformer-architecture-evolution/instructgpt-chatgpt-rlhf-evidence-2026-11-24.md)。
 
 ## 正文和同步
 

@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-- 新增证据记录：[负结果与实验报告的统计和工程证据](../../research/negative-results-and-experiment-reporting-evidence-2026-12-01.md)。
+- 新增证据记录：[负结果与实验报告的统计和工程证据](../../research/book-10-paper-reproduction-research/negative-results-and-experiment-reporting-evidence-2026-12-01.md)。
 - 核对 NIST 对均值置信限和置信区间重复抽样覆盖率的解释。
 - 核对 NIST 对精度目标、已有信息、波动、成本与样本量决策的说明。
 - 核对 Hagmann 等人关于训练运行、超参数与数据属性等评测变异来源的研究，并限定其任务和分析方法边界。

@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-扫描与来源核验日期：2026-11-17。扫描问题：项目管理怎样把模型分数、用户任务、跨团队依赖和上线恢复连接成可交付能力，同时避免一个综合分替代实际责任？新核验来源事实和版本边界单独记于[项目交付与事故治理来源记录](../../research/project-delivery-and-incident-governance-sources-2026-11-17.md)；NIST 风险框架/生成式 AI Profile 的官方状态亦见[安全数据生命周期与治理来源记录](../../research/security-data-lifecycle-and-governance-sources-2026-11-17.md)。
+扫描与来源核验日期：2026-11-17。扫描问题：项目管理怎样把模型分数、用户任务、跨团队依赖和上线恢复连接成可交付能力，同时避免一个综合分替代实际责任？新核验来源事实和版本边界单独记于[项目交付与事故治理来源记录](../../research/book-19-practitioner-playbook/project-delivery-and-incident-governance-sources-2026-11-17.md)；NIST 风险框架/生成式 AI Profile 的官方状态亦见[安全数据生命周期与治理来源记录](../../research/book-19-practitioner-playbook/security-data-lifecycle-and-governance-sources-2026-11-17.md)。
 
 | 候选主题 | 去向与判断 |
 | --- | --- |
@@ -46,7 +46,7 @@
 
 ## 同步、链接与未决事项
 
-- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十三章摘要和[架构审计](architecture-audit.md)状态/边界/交接；将[练习 49—51](../../EXERCISES.md)改为状态化手算和项目合同审查，删除自动总分/统一阈值目标；更新 `INTERVIEW_BANK.md` 2B 的项目管理回答边界。
+- **sync_status**：更新[第十九册目录](../../book-19-practitioner-playbook/目录.md)第十三章摘要和[架构审计](architecture-audit.md)状态/边界/交接；将[练习 49—51](../../配套资料/EXERCISES.md)改为状态化手算和项目合同审查，删除自动总分/统一阈值目标；更新 `INTERVIEW_BANK.md` 2B 的项目管理回答边界。
 - **link_status**：章节内 6 个本地 Markdown 链接目标、目录 24 个、章审计 6 个、新来源记录 1 个本地链接均定向检查，缺失 0。
 - **static_QA**：13.1—13.16 连续；30 个反引号围栏标记（15 个 math 对）、6 个波浪号围栏标记均成对；15 个 math 块公式花括号平衡；无 Python 代码块、`$$`、统一 0.8 阈值、自动 `project_decision` 或正文维护路径。`git diff --check` 通过。
 - **open_risks**：未进行目标读者试读。合成请求数不足以估计线上 P95 或性能置信区间；没有研究任何真实组织的 RACI、发布权限或 DORA 表现。DORA 指标不能代替模型质量，SRE/RACI 不构成普遍强制流程。没有核验所有外链的全量可达性或平台公式渲染。

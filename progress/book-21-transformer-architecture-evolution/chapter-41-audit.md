@@ -8,7 +8,7 @@
 
 ## 研究与内容
 
-研究问题、实际检索词、来源版本及逐项证据边界见[卷积序列模型研究记录](../../research/convolution-sequence-models-in-llms-2026-11-23.md)。以 arXiv 2026 技术报告核对 Qwen3 上 17 个 Conv1D 位置、P5 选择、残差 depthwise $k=3$ 与 FineWeb/七项 benchmark 设置；报告显示平均分均有提升，但一些单项下降。正文保留摘要“新增参数低于 $0.01\%$”与详细参数表之间的未解释差异，不把精确比例当作确定事实。
+研究问题、实际检索词、来源版本及逐项证据边界见[卷积序列模型研究记录](../../research/book-21-transformer-architecture-evolution/convolution-sequence-models-in-llms-2026-11-23.md)。以 arXiv 2026 技术报告核对 Qwen3 上 17 个 Conv1D 位置、P5 选择、残差 depthwise $k=3$ 与 FineWeb/七项 benchmark 设置；报告显示平均分均有提升，但一些单项下降。正文保留摘要“新增参数低于 $0.01\%$”与详细参数表之间的未解释差异，不把精确比例当作确定事实。
 
 以 ICML 2023 长卷积论文及方法作者博客核对核平滑正则和 H3+LongConvs 的 Pile perplexity；该变体仍保留两层 attention。以 Together AI 官方发布文章核对 StripedHyena-7B 的 attention/gated-convolution 混合、ZeroScrolls 作者报告和其 FIR/IIR 表示。课程讲义与 ShortConv 教学页仅用于组织局部卷积解释，不作为 Qwen3 或 StripedHyena 的架构证据。结论限制为局部补充、混合序列层和混合主干，不宣称纯卷积主干已普遍替代 Transformer。
 

@@ -7,7 +7,7 @@
 ## 修改文件
 
 - 正文：`book-23-ai-infra/chapters/14-多租户隔离-资源隔离-权限隔离和数据隔离.md`
-- 研究证据：`research/book23-multi-tenant-isolation-2026-12-02.md`，追加 2026-12-08 官方资料复核。
+- 研究证据：`research/book-23-ai-infra/book23-multi-tenant-isolation-2026-12-02.md`，追加 2026-12-08 官方资料复核。
 
 ## 教学调整
 

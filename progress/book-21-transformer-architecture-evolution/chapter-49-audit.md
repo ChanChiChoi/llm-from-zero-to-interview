@@ -21,7 +21,7 @@
 
 ## 研究与证据
 
-新发现、原文位置和证据边界见[Agentic Model Architecture 研究记录](../../research/agentic-model-architecture-boundaries-2026-11-23.md)。ReAct 作为提示型交互模式，Toolformer 作为自监督工具调用训练，Gorilla/ToolLLM 作为 API 文档检索、微调和工具数据/评估组合，展示工具能力可落在不同系统层；这些论文结果限于各自模型、工具集和任务。AgentBench、OSWorld 与 τ-bench 分别提供多环境交互、真实桌面任务和带领域规则/模拟用户的多轮工具交互证据；它们的任务、环境与 verifier 不同，不形成统一排名，也不证明模型内部存在某个未披露模块。CMU 与 Stanford 课程 notes 及 Lilian Weng 的文章用于组织讲解路线，不作为效果证据。
+新发现、原文位置和证据边界见[Agentic Model Architecture 研究记录](../../research/book-21-transformer-architecture-evolution/agentic-model-architecture-boundaries-2026-11-23.md)。ReAct 作为提示型交互模式，Toolformer 作为自监督工具调用训练，Gorilla/ToolLLM 作为 API 文档检索、微调和工具数据/评估组合，展示工具能力可落在不同系统层；这些论文结果限于各自模型、工具集和任务。AgentBench、OSWorld 与 τ-bench 分别提供多环境交互、真实桌面任务和带领域规则/模拟用户的多轮工具交互证据；它们的任务、环境与 verifier 不同，不形成统一排名，也不证明模型内部存在某个未披露模块。CMU 与 Stanford 课程 notes 及 Lilian Weng 的文章用于组织讲解路线，不作为效果证据。
 
 ## 同步与验收
 

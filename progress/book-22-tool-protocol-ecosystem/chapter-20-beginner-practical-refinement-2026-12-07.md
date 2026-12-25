@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-- 研究记录：[Function Calling 与 MCP 边界证据](../../research/book22-ch20-function-calling-mcp-boundaries-evidence-2026-12-07.md)。
+- 研究记录：[Function Calling 与 MCP 边界证据](../../research/book-22-tool-protocol-ecosystem/book22-ch20-function-calling-mcp-boundaries-evidence-2026-12-07.md)。
 - 核对 MCP `2026-07-28` Tools 规范、OpenAI Function Calling 官方指南、Anthropic tool-call 处理指南、Gemini Function Calling 官方指南及 OpenAI Agents SDK 的 MCP 集成文档。
 - 重点核验调用层次、字段/ID 的 API 归属、`tools/list` 与 `tools/call`、MCP 按凭据变化的工具可见集合、结果错误边界和本地/托管式连接差异。
 

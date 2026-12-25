@@ -4,7 +4,7 @@
 
 按全系列统一要求处理第十五册《多模态与生成模型专题》：先联网核查最新资料，复核总纲/目录与章节小节设计，再检查各章中心思想与正文，最后补面试题。此前 2026-12-02/12-03 的逐章审计与 practical refinement 记录保留在 progress/book-15-multimodal-generative-models/；本轮在此基础上补全设计目录、统一章节编号、扩写薄节并新增每章面试题。
 
-1. **联网核查**：2026-12-24 检索并核对 2026 年统一多模态与视频物理评估资料，来源与边界见 research/book-15-multimodal-generative-models-2026-12-24.md。
+1. **联网核查**：2026-12-24 检索并核对 2026 年统一多模态与视频物理评估资料，来源与边界见 research/book-15-multimodal-generative-models/book-15-multimodal-generative-models-2026-12-24.md。
    - CVPR 2026 OneCAT 论文（decoder-only 统一理解/生成/编辑、推理不依赖外部 ViT/vision tokenizer、模态专属 MoE、统一 AR/动态分辨率/scale-aware adapter）写入第 10 章 10.9.3 与 10.23、第 13 章 13.11 路线表与 13.18；标注特定模型/数据/基准/作者结论，不等于所有 encoder-free 相同、仍需 patch/前端/处理器，也不等于外部 encoder 无用。
    - 2026 年 World Models’ Last Exam in Physics（40 项物理任务/六领域、初始图像+提示+物理判据、可观测筛选+定量物理测量、8 模型 1,280 视频、最佳 57.76/100）写入第 8 章 8.16.3、第 11 章 11.10.3/11.20；标注其任务/判据/模型边界，不能推出通用物理理解/机器人控制/自动驾驶安全。
    - 正文已有 2026 来源（OWASP 2026、mu-bench、MME-Unify/XModBench/Unison/Dynin-Omni、Qwen3.5-Omni、Qwen3.7 Plus 等）保留原有日期/条件；检索中的未核实语音横评/营销/“全 AI 面试官”类内容未写入正文。

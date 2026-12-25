@@ -16,7 +16,7 @@
 
 ## 研究与来源
 
-本轮来源与教学边界写入 `research/transformer-parallelism-expressivity-scaling-practical-evidence-2026-12-07.md`。在线核对 Transformer 复杂度表、NVIDIA GEMM 和 Google TPU 官方架构资料、三类表达力研究、Kaplan scaling、Chinchilla、ICLR 2026 数据质量干预、PaLM 与 NeurIPS 2023 指标研究。
+本轮来源与教学边界写入 `research/book-21-transformer-architecture-evolution/transformer-parallelism-expressivity-scaling-practical-evidence-2026-12-07.md`。在线核对 Transformer 复杂度表、NVIDIA GEMM 和 Google TPU 官方架构资料、三类表达力研究、Kaplan scaling、Chinchilla、ICLR 2026 数据质量干预、PaLM 与 NeurIPS 2023 指标研究。
 
 ## 验收状态
 

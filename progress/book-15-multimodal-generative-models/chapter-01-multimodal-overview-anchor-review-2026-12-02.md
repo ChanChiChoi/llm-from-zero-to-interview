@@ -15,7 +15,7 @@
 - CLIP 相似度先说明向量和温度的教学设定，再展示两项分数，并明确 logit 不是概率或实测模型结果。
 - token 预算符号拆成逐项解释；会议助手预算改为按视频帧、每帧 patch、输入总量、超限量的顺序叙述，再提出压缩选项与各自的信息损失。
 
-没有改动代码示例，也没有运行示例或测试。论文机制边界与来源记录见[本章研究笔记](../../research/book15-multimodal-overview-formula-anchors-2026-12-02.md)。
+没有改动代码示例，也没有运行示例或测试。论文机制边界与来源记录见[本章研究笔记](../../research/book-15-multimodal-generative-models/book15-multimodal-overview-formula-anchors-2026-12-02.md)。
 
 ## 静态核验与限制
 

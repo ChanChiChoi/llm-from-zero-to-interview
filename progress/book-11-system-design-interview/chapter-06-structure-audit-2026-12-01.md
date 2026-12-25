@@ -9,7 +9,7 @@
 - 本次上下文恢复后，重新完整阅读 `写作规范/总纲.md`，并按章节结构任务加载 00、01、02a、03、05 和《联网数据来源》完整规范。继续遵守 02a 与 03 的要求：正文完整读取、联网研究旧主题与新增知识、先记录外部发现、再对照现稿；研究证据与编辑决定分存 `research/`、`progress/`。
 - 复核第十一册现行总纲、2026-12-01 册级结构交接、第五章结构审视记录，以及第六章 2026-11-05 历史审计。历史审计记载了上一轮正文修订、静态门禁与遗留的 GitHub Mermaid/MathJax 页面验收；它不是本轮 02a 有效大纲。
 - 完整读取 `book-11-system-design-interview/chapters/06-设计agent平台.md`，共 1,267 行；本章从 6.0 至 6.23。现稿覆盖 Agent 与工作流、自主性、任务契约、工具接口与副作用、MCP/A2A、授权、任务状态机和持久化、记忆/上下文、重试和熔断、幂等与补偿、沙箱、人工审批、提示注入、预算和停止、控制/数据平面、trace/审计、评估、成本/容量/模型路由，以及贯穿案例、故障复盘、发布和练习。
-- 章级外部知识、来源和证据边界见 [`research/book11-chapter06-agent-platform-structure-evidence-2026-12-01.md`](../../research/book11-chapter06-agent-platform-structure-evidence-2026-12-01.md)。核心研究包括 NeurIPS 2025 MAST 多 Agent 失败分类、Microsoft 工作流指南与工程模式、LangGraph/Temporal 的持久执行和重试语义、Microsoft 企业架构参考、AWS 分层参考、MongoDB harness/platform 术语区分以及 KAUST 2026 课程组织。各来源适用范围与局限已在研究记录中分别说明。
+- 章级外部知识、来源和证据边界见 [`research/book-11-system-design-interview/book11-chapter06-agent-platform-structure-evidence-2026-12-01.md`](../../research/book-11-system-design-interview/book11-chapter06-agent-platform-structure-evidence-2026-12-01.md)。核心研究包括 NeurIPS 2025 MAST 多 Agent 失败分类、Microsoft 工作流指南与工程模式、LangGraph/Temporal 的持久执行和重试语义、Microsoft 企业架构参考、AWS 分层参考、MongoDB harness/platform 术语区分以及 KAUST 2026 课程组织。各来源适用范围与局限已在研究记录中分别说明。
 
 ## 现稿结构观察
 

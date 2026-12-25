@@ -13,7 +13,7 @@
 ## 章级扫描与外部主题去向
 
 - **研究日期：** 2026-11-19。技术问题围绕 Transformer 的历史比较证据、序列维训练并行、next-token 目标与架构的关系、Scaling law 和 Chinchilla 的结论范围、GPT-3 的上下文示例表现、LLaMA 的数据披露、SSM/Mamba 的递推扫描、full-attention 复杂度、KV cache 口径及长上下文位置效应。
-- **检索范围：** 原始论文/arXiv HTML，包括 *Attention Is All You Need*、GPT-3、Kaplan scaling laws、Chinchilla、LLaMA、Mamba、Mamba-2/SSD、FlashAttention 和 Lost in the Middle；教材/课程组织参考 Stanford CS224N 2026 Lecture 5 与 CS224N 2023 Note 10。既有证据记录包括 `research/attention-mechanism-and-interpretation-2026.md`、`research/scaled-dot-product-attention-2026.md`、`research/scaling-laws-data-mixtures-2026.md`、`research/transformer-core-mechanisms-2026.md` 和 `research/long-context-evaluation-and-effective-capability-2026-11-03.md`。
+- **检索范围：** 原始论文/arXiv HTML，包括 *Attention Is All You Need*、GPT-3、Kaplan scaling laws、Chinchilla、LLaMA、Mamba、Mamba-2/SSD、FlashAttention 和 Lost in the Middle；教材/课程组织参考 Stanford CS224N 2026 Lecture 5 与 CS224N 2023 Note 10。既有证据记录包括 `research/跨册专题/模型架构/attention-mechanism-and-interpretation-2026.md`、`research/跨册专题/模型架构/scaled-dot-product-attention-2026.md`、`research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md`、`research/跨册专题/模型架构/transformer-core-mechanisms-2026.md` 和 `research/跨册专题/评测与安全/long-context-evaluation-and-effective-capability-2026-11-03.md`。
 - **组织经验观察：** Stanford CS224N Lecture 5 先回顾 RNN 梯度问题和机器翻译，再连接 recurrence 与 attention、自注意力、Transformer，最后触及结果及变体；CS224N Note 10 也采用 recurrent baseline/其限制 → 直接序列交互 → 最小 self-attention → Transformer 组件的路线。本章保留“前置路线—结构变化—效果证据—代价边界”的顺序，并增加 decoder-only、scaling、ICL 和生态的书册目标内容；没有照搬课程标题或公式清单。课程资料证明其具体组织选择，不代表某一编排已被因果研究证明对所有读者最优。
 
 | 外部主题 | 证据/读者结果 | 决定与理由 |
@@ -38,8 +38,8 @@
 
 ## 研究来源记录
 
-- 新增 [Transformer 基础架构路线的原始证据与边界](../../research/transformer-foundation-evidence-2026-11-19.md)，记录原始 Transformer、GPT-3 与 LLaMA 的具体支持范围及边界。
-- 在 [长上下文评测与有效能力来源证据](../../research/long-context-evaluation-and-effective-capability-2026-11-03.md) 补入 Lost in the Middle 的任务设置、结果和版本边界。
+- 新增 [Transformer 基础架构路线的原始证据与边界](../../research/book-21-transformer-architecture-evolution/transformer-foundation-evidence-2026-11-19.md)，记录原始 Transformer、GPT-3 与 LLaMA 的具体支持范围及边界。
+- 在 [长上下文评测与有效能力来源证据](../../research/跨册专题/评测与安全/long-context-evaluation-and-effective-capability-2026-11-03.md) 补入 Lost in the Middle 的任务设置、结果和版本边界。
 - 修改历史和读者去向只保存在本文件；研究文件仅记录来源事实，不写审阅日志。
 
 ## 本地验收与剩余项

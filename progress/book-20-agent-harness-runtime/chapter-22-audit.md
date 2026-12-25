@@ -13,7 +13,7 @@
 
 ## 外部主题与来源对照
 
-完整来源、版本/日期和限制见[兼容 API 研究记录](../../research/openai-compatible-api-compatibility-evidence-2026-11-19.md)。
+完整来源、版本/日期和限制见[兼容 API 研究记录](../../research/book-20-agent-harness-runtime/openai-compatible-api-compatibility-evidence-2026-11-19.md)。
 
 | 外部主题 | 外部证据与支持内容 | 读者作用/前置 | 修订后的去向 |
 |---|---|---|---|
@@ -56,7 +56,7 @@
 ## 配套和静态验收
 
 - 更新[第二十册目录第 22 章摘要](../../book-20-agent-harness-runtime/目录.md)。
-- 新增[练习 35EQ](../../EXERCISES.md)；新增[面试题 40AF](../../INTERVIEW_BANK.md)，并修正既有补充题中“compatible 通常只保证基础请求形状”的过宽表述。
+- 新增[练习 35EQ](../../配套资料/EXERCISES.md)；新增[面试题 40AF](../../配套资料/INTERVIEW_BANK.md)，并修正既有补充题中“compatible 通常只保证基础请求形状”的过宽表述。
 - 本审计不记录外部知识结论的替代版本；事实、来源和证据边界保存在 research 记录中。
 - 静态检查状态：已通过。第二十二章 H2 顺序为 22.1—22.7，章节旧公式/占位符扫描为 0，未发现围栏代码；研究记录、正文、审计、目录、练习、面试题、架构地图和总交接中的本地链接目标缺失为 0；35EQ、40AF 条目各唯一；`git diff --check` 通过。
 - 未调用真实 API / SDK，未运行代码、自动化测试或模型；未构建或更新 PDF、未修改 plan.md。

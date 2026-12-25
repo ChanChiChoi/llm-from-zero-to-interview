@@ -8,7 +8,7 @@
 
 - 重写 `book-21-transformer-architecture-evolution/chapters/24-Linear-Attention基本思想与核技巧.md`：以助手检索历史维修记录为场景解释 query/key/value、因果前缀和成对计算；先说明固定特征内积如何改变求和顺序，再用两个合成位置展示内容状态、归一化状态和 query 读出。
 - 保留并澄清数学边界：精确的是对选定 kernel 的代数重排；有限特征近似 softmax 是另一问题；固定维度下 attention 汇总关于序列长度线性，但训练中间量、其他模型层和设备实测不能由状态形状单独推断。
-- 新增[研究记录](../../research/linear-attention-factorization-practical-evidence-2026-12-07.md)，核验 Katharopoulos 等人的原始论文、Performer 和课程讲义，并区分数学推断与论文结论。
+- 新增[研究记录](../../research/book-21-transformer-architecture-evolution/linear-attention-factorization-practical-evidence-2026-12-07.md)，核验 Katharopoulos 等人的原始论文、Performer 和课程讲义，并区分数学推断与论文结论。
 
 ## 静态验收
 

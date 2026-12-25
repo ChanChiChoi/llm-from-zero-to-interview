@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-- 研究记录：[MCP 集成与部署模式证据](../../research/book22-ch24-mcp-integration-deployment-patterns-evidence-2026-12-07.md)。
+- 研究记录：[MCP 集成与部署模式证据](../../research/book-22-tool-protocol-ecosystem/book22-ch24-mcp-integration-deployment-patterns-evidence-2026-12-07.md)。
 - 核对当前 MCP Architecture、stdio、Streamable HTTP、Tools 官方规范、OpenAI Agents SDK MCP 文档、arXiv v2 模式论文、Cloudflare/AWS 部署案例及 AWS 幂等重试工程资料。
 - 重点确认 transport 当前 framing/session 边界、Host 管理多个 Client、工具错误分类、Gateway 模式研究样本范围和幂等重试责任。
 

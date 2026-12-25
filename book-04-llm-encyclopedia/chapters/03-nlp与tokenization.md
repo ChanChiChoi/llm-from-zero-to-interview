@@ -888,7 +888,7 @@ tokenization 的核心不是记住 BPE、WordPiece 和 SentencePiece 的名词�
 
 当模型输出异常时，问题可能不在 Transformer 参数，而在 tokenizer 版本、special token、模板、padding、label mask 或 decode 边界。只有把这些中间产物保存下来，才能区分模型能力问题、数据协议问题和服务实现问题。下一章将进入 Transformer 架构，继续追踪 token embedding 之后的张量如何在 attention 和 MLP 中流动。
 
-配套验收见[Tokenization 覆盖与计数练习](../../EXERCISES.md#tokenization-百科覆盖与计数契约)，下一章见[Transformer 架构](04-transformer架构.md)。
+配套验收见[Tokenization 覆盖与计数练习](../../配套资料/EXERCISES.md#tokenization-百科覆盖与计数契约)，下一章见[Transformer 架构](04-transformer架构.md)。
 
 ## 本章面试题
 

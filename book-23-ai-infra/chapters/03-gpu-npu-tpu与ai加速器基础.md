@@ -129,7 +129,7 @@ Hugging Face 的 GPU memory usage 文档和 PyTorch 的训练内存教程都把�
 
 ## 3.9 证据与教学边界
 
-本章用 CUDA 解释 NVIDIA 的编程抽象，未把 SM/warp 推广到所有 GPU；TPU 和 NPU 用各自厂商资料举例，不从单代或单一产品外推通用架构。Roofline 用于分析指定算子和测量边界内的 kernel 上限；MLPerf 和 profiler 文档支撑基准设计与分析方法，不代表本章客服助手任务的实测表现。本章未在任何设备上运行微基准或模型任务，也未建立云租用和自建集群的总拥有成本模型。来源、版本与证据范围见[本章研究记录](../../research/book23-accelerators-2026-12-01.md)。
+本章用 CUDA 解释 NVIDIA 的编程抽象，未把 SM/warp 推广到所有 GPU；TPU 和 NPU 用各自厂商资料举例，不从单代或单一产品外推通用架构。Roofline 用于分析指定算子和测量边界内的 kernel 上限；MLPerf 和 profiler 文档支撑基准设计与分析方法，不代表本章客服助手任务的实测表现。本章未在任何设备上运行微基准或模型任务，也未建立云租用和自建集群的总拥有成本模型。来源、版本与证据范围见[本章研究记录](../../research/book-23-ai-infra/book23-accelerators-2026-12-01.md)。
 
 ## 本章面试题
 

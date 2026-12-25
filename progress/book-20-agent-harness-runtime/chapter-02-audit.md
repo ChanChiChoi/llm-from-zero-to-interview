@@ -28,9 +28,9 @@
 
 ## 研究与证据
 
-- OpenAI Agents overview 与 Agents API overview 于 2026-11-17 复核。公开文档区分托管 Codex harness 的 Agents API、由应用内 runner 执行 loop 的 Agents SDK，以及由应用控制集成的 Responses API；Agents API 管理 session/orchestration/context compaction/recovery，应用仍提供工具并选择执行环境。该对比仅作为 OpenAI 产品案例，不推广为行业分类。证据与动态文档边界见[Agent Runtime 与 Harness 近期来源扫描](../../research/agent-runtime-and-harness-source-scan-2026-11-17.md)。
+- OpenAI Agents overview 与 Agents API overview 于 2026-11-17 复核。公开文档区分托管 Codex harness 的 Agents API、由应用内 runner 执行 loop 的 Agents SDK，以及由应用控制集成的 Responses API；Agents API 管理 session/orchestration/context compaction/recovery，应用仍提供工具并选择执行环境。该对比仅作为 OpenAI 产品案例，不推广为行业分类。证据与动态文档边界见[Agent Runtime 与 Harness 近期来源扫描](../../research/book-20-agent-harness-runtime/agent-runtime-and-harness-source-scan-2026-11-17.md)。
 - Agents SDK Sessions 文档说明 SQLite session id 用于选择历史，不认证用户或授权访问；RunState reference 描述 SDK 自己的可序列化恢复对象。章节把二者作为不同资源举例，不据此推断外部 workspace 或业务副作用已恢复。
-- OpenTelemetry GenAI span 的输入/输出敏感数据边界沿用[Agent 工具调用与安全研究记录](../../research/agent-tool-calling-security-2026.md)中 2026-11-17 的约定复核；正文将 trace 采集、脱敏、访问控制和保留作为部署责任，不声称默认配置。
+- OpenTelemetry GenAI span 的输入/输出敏感数据边界沿用[Agent 工具调用与安全研究记录](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)中 2026-11-17 的约定复核；正文将 trace 采集、脱敏、访问控制和保留作为部署责任，不声称默认配置。
 - Qwen3.7 Plus 官方页面标注 2026-10-11 更新；2026-11-17 复核 Virginia Global 与 US scope 的 `Structured Outputs`、`Web Search` 支持差异。两张表的输入模态集合相同、仅显示顺序不同；已据此修正[模型来源记录](../../research/model-update-2026-09/qwen3.7-plus-source-notes.md)，不再将排序差异写成能力差异。
 
 ## 校验与配套

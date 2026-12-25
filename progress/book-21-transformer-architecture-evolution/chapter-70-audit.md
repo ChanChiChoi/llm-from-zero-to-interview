@@ -14,7 +14,7 @@
 
 ## 研究、实施与验收
 
-研究问题、原文位置、教学来源、证据边界及未解决项见[Latent Cache 表示压缩与任务保真研究记录](../../research/latent-cache-representation-and-fidelity-evidence-2026-11-24.md)。
+研究问题、原文位置、教学来源、证据边界及未解决项见[Latent Cache 表示压缩与任务保真研究记录](../../research/book-21-transformer-architecture-evolution/latent-cache-representation-and-fidelity-evidence-2026-11-24.md)。
 
 - 重写正文并新增完整章节大纲；同步第二十一册 reader TOC 与设计 TOC、练习 31CC、面试题 31CD、`PAPERS.md` 第 67 项和 `KNOWLEDGE_GRAPH.md`。术语表已有 Latent KV Cache / Latent KV 与位置缓存相关条目，本轮未重复添加。
 - 正文、章节大纲及两份目录的 26 个编号标题（6 个 H2、20 个 H3）名称、层级和顺序一致；标题核对覆盖四份文件。正文的 13 个 Markdown 链接均无失效本地目标，新增配套编号各自在对应索引中唯一。

@@ -16,7 +16,7 @@
 
 ## 研究与来源
 
-本轮新来源和教学边界记录在 `research/residual-norm-stability-beginner-practical-evidence-2026-12-07.md`。联网核对 LayerNorm、RMSNorm、Pre-LN/Post-LN 初始化梯度与 warmup、Admin、NormFormer、DeepNet、Peri-LN、2026 预印本及 Megatron Core 0.20.1 指标接口。研究和实验结论均按来源的任务、模型和训练条件限定。
+本轮新来源和教学边界记录在 `research/book-21-transformer-architecture-evolution/residual-norm-stability-beginner-practical-evidence-2026-12-07.md`。联网核对 LayerNorm、RMSNorm、Pre-LN/Post-LN 初始化梯度与 warmup、Admin、NormFormer、DeepNet、Peri-LN、2026 预印本及 Megatron Core 0.20.1 指标接口。研究和实验结论均按来源的任务、模型和训练条件限定。
 
 ## 验收状态
 

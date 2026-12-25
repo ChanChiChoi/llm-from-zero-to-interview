@@ -16,7 +16,7 @@
 
 ## 研究依据
 
-- 研究记录：[MCP Prompts 模板与输入往返证据](../../research/book22-ch22-mcp-prompts-templates-inputs-evidence-2026-12-07.md)。
+- 研究记录：[MCP Prompts 模板与输入往返证据](../../research/book-22-tool-protocol-ecosystem/book22-ch22-mcp-prompts-templates-inputs-evidence-2026-12-07.md)。
 - 核对 MCP `2026-07-28` Prompts、Completion、MRTR 和协议 Schema，以及 Agent Skills 开放格式规范。
 - 重点核验参数映射类型、可用消息内容、user-controlled 的规范定义、补全/输入请求的区别和 `requestState` 安全处理要求。
 

@@ -14,7 +14,7 @@
 - **检索日期：** 2026-11-16。
 - **问题：** 当前 Agent 产品的权限、审批、状态恢复、工具/上下文输入、观测和停止机制有哪些明确边界；如何选择 workflow 与 Agent；Agent 风险 taxonomy 是否已有本年度更新。
 - **范围：** OWASP Top 10 for Agentic Applications 2026、OWASP Securing Agentic Applications V2、OpenAI Agents SDK 人工审批/状态恢复与 tracing 文档、Anthropic Building effective agents。未做特定业务模型的安全认证、实际权限测试、SDK 兼容性实验或生产成本评估。
-- **事实与来源：** 发布日期、版本、阅读位置、资料支持范围和限制记录于[Agent 产品化研究记录](../../research/agent-productization-sources-2026-11.md)。本章使用 OWASP 的 least agency、身份/权限滥用、人机信任风险和动作执行前校验建议；将 OpenAI SDK 暂停/恢复、快照安全和 trace 能力明确写成供应商实现示例；Anthropic 2024 工程文仅支持 workflow/Agent 架构区分，并保留其工具信息已变更的原页面提示。
+- **事实与来源：** 发布日期、版本、阅读位置、资料支持范围和限制记录于[Agent 产品化研究记录](../../research/book-18-product-business-commercialization/agent-productization-sources-2026-11.md)。本章使用 OWASP 的 least agency、身份/权限滥用、人机信任风险和动作执行前校验建议；将 OpenAI SDK 暂停/恢复、快照安全和 trace 能力明确写成供应商实现示例；Anthropic 2024 工程文仅支持 workflow/Agent 架构区分，并保留其工具信息已变更的原页面提示。
 - **证据边界：** 社区指南不构成认证或法律判断；供应商文档仅说明各自产品合同；教学案例与局部目标不代表行业基准或实测结果。
 
 ## 原稿覆盖与处理

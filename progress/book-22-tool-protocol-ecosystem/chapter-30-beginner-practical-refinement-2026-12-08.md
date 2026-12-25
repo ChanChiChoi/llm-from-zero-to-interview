@@ -18,7 +18,7 @@
 
 ## 研究依据
 
-- 研究证据：[A2A 身份、授权与卡片信任](../../research/book22-ch30-a2a-identity-authorization-card-trust-evidence-2026-12-08.md)。
+- 研究证据：[A2A 身份、授权与卡片信任](../../research/book-22-tool-protocol-ecosystem/book22-ch30-a2a-identity-authorization-card-trust-evidence-2026-12-08.md)。
 - 核对 A2A v1.0.1 规范、固定版 a2a.proto、项目字段差异 issue、官方 Python SDK / Go 示例和 2026-11-13 的 Agent Card 安全预印本原文。
 - 核心判断分别由协议 MUST/SHOULD 条款、固定版 schema、官方实现示例和受限实验数据支持；没有把 sample 实现或预印本结果写成普遍生产事实。
 

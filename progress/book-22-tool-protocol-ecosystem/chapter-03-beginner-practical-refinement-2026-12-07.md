@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-本轮查阅 JSON Schema Draft 2020-12 和官方 Understanding JSON Schema 文档，并逐一核对 OpenAI Function Calling、Anthropic Strict tool use/Structured Outputs、Gemini Function Calling/Structured Outputs。当前字段限制、缓存与适用范围记录在 `research/tool-schema-json-schema-provider-contracts-2026-12-07.md`。
+本轮查阅 JSON Schema Draft 2020-12 和官方 Understanding JSON Schema 文档，并逐一核对 OpenAI Function Calling、Anthropic Strict tool use/Structured Outputs、Gemini Function Calling/Structured Outputs。当前字段限制、缓存与适用范围记录在 `research/book-22-tool-protocol-ecosystem/tool-schema-json-schema-provider-contracts-2026-12-07.md`。
 
 核验的时效性变化包括：Anthropic 共享限制文档将 `oneOf` 列为不支持，并明确数值上下界、字符串长度等也不支持；Anthropic schema grammar 有首次编译与 24 小时缓存行为；OpenAI 文档把 schema 首次处理/缓存说明限定在微调模型；Gemini 将函数参数限制与结构化输出 schema 分开描述。社区搜索中出现未提供充分基线与复现条件的性能数字，本章不引用这些数字。
 

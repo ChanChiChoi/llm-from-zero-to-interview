@@ -16,7 +16,7 @@
 
 ## 研究与静态核对
 
-- 研究证据写入 research/book-06-deployment-overview-2026-12-09.md。
+- 研究证据写入 research/book-06-llm-deployment/book-06-deployment-overview-2026-12-09.md。
 - 与原文件比对，章内标题锚点 8/8 保持一致。
 - 检查本章 Markdown 内部链接、Mermaid/数学围栏数量、空白和 git diff --check；静态核对通过。
 - 未运行测试、PDF 构建、服务压测、模型评测或线上操作。
@@ -25,4 +25,3 @@
 ## 后续
 
 从第六册第 2 章继续逐章检查讲解方式和锚点适配，按同一读者目标推进后续章节与书册。本章完成不代表第六册或全书精修完成。
-

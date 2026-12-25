@@ -8,7 +8,7 @@
 
 - 正文：book-23-ai-infra/chapters/11-容器化基础-docker-镜像-驱动-cuda和依赖环境.md
 - 章节大纲：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/11-容器化基础-docker-镜像-驱动-cuda和依赖环境.md
-- 研究证据：research/book23-container-environments-2026-12-02.md
+- 研究证据：research/book-23-ai-infra/book23-container-environments-2026-12-02.md
 
 ## 修改摘要
 

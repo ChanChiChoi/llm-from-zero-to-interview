@@ -28,7 +28,7 @@
 
 ## 验收与未完成项
 
-- 已联网核验 PRM800K、Math-Shepherd、ProcessBench、PRMBench、MathDebugger，并查阅一项教学组织参考；来源与证据边界见 `research/book16-ch05-process-supervision-evidence-2026-12-03.md`。
+- 已联网核验 PRM800K、Math-Shepherd、ProcessBench、PRMBench、MathDebugger，并查阅一项教学组织参考；来源与证据边界见 `research/book-16-reasoning-models/book16-ch05-process-supervision-evidence-2026-12-03.md`。
 - 标题结构与原稿一致（96 个标题），Markdown 链接共 26 个且无缺失本地链接；代码围栏成对，inline dollar 成对；demo Python 代码块与原稿完全一致。
 - 本章与配套研究/进度记录的 `git diff --check` 通过。
 - `python3 scripts/build_pdfs.py --dry-run` 因环境缺少 Pandoc 失败；公式的目标 PDF 视觉验收未完成，不能标记为通过。

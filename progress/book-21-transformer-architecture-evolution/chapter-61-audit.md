@@ -14,7 +14,7 @@
 
 ## 研究依据
 
-本轮检索日期为 2026-11-24。Kimi Linear arXiv v2 §3、§3.1、§4.4、§5.1 支持 KDA 精确递归、chunkwise WY/UT、output gate 和合成任务边界；Gated Delta Networks v3 用于对照 scalar decay；Kimi K3 report v2 §2.1.1 支持 K3 参数化和模型层安排。FlashKDA 2026-04-20 官方 deep dive 只支持其具体 kernel 选择及与自身原型的条件比较。Simon Dong 的 2026 教程与 CUHK-SZ CSC6203 2026 Fall 讲义用于检查解释组织和机制关系，不替代原论文。检索词、版本、阅读位置、来源支持与不支持的结论见[KDA 研究记录](../../research/kimi-delta-attention-kda-2026-11-24.md)。
+本轮检索日期为 2026-11-24。Kimi Linear arXiv v2 §3、§3.1、§4.4、§5.1 支持 KDA 精确递归、chunkwise WY/UT、output gate 和合成任务边界；Gated Delta Networks v3 用于对照 scalar decay；Kimi K3 report v2 §2.1.1 支持 K3 参数化和模型层安排。FlashKDA 2026-04-20 官方 deep dive 只支持其具体 kernel 选择及与自身原型的条件比较。Simon Dong 的 2026 教程与 CUHK-SZ CSC6203 2026 Fall 讲义用于检查解释组织和机制关系，不替代原论文。检索词、版本、阅读位置、来源支持与不支持的结论见[KDA 研究记录](../../research/book-21-transformer-architecture-evolution/kimi-delta-attention-kda-2026-11-24.md)。
 
 ## 同步与静态验收
 

@@ -19,7 +19,7 @@
 
 ## 研究与证据
 
-本轮新检索和核对记录已补充到 `research/book11-chapter03-training-platform-structure-evidence-2026-12-01.md`。主要核对了 PyTorch 2.15 Distributed Checkpoint 与 torchrun 文档、Meta Engineering 的 2026 Prometheus 个案、MLSysBook 的两类 checkpoint 区分，以及公开训练平台系统设计练习的组织方式。正文明确将产品行为、厂商个案、教学假设和系统设计建议区分开，没有本地训练、性能测量或生产故障复现。
+本轮新检索和核对记录已补充到 `research/book-11-system-design-interview/book11-chapter03-training-platform-structure-evidence-2026-12-01.md`。主要核对了 PyTorch 2.15 Distributed Checkpoint 与 torchrun 文档、Meta Engineering 的 2026 Prometheus 个案、MLSysBook 的两类 checkpoint 区分，以及公开训练平台系统设计练习的组织方式。正文明确将产品行为、厂商个案、教学假设和系统设计建议区分开，没有本地训练、性能测量或生产故障复现。
 
 ## 检查
 

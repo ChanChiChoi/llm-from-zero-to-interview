@@ -3,7 +3,7 @@
 ## 修改文件
 
 - 正文：book-21-transformer-architecture-evolution/chapters/20-FlashAttention与PagedAttention.md
-- 本轮证据：research/attention-kernel-paged-kv-practical-evidence-2026-12-07.md
+- 本轮证据：research/book-21-transformer-architecture-evolution/attention-kernel-paged-kv-practical-evidence-2026-12-07.md
 
 ## 诊断与重写
 

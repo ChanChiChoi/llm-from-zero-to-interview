@@ -34,7 +34,7 @@
 
 - **length_status：** 全章作为一个连贯的核心总览单元，解释性汉字实计 13,042（剔除代码、公式围栏、表格、标题、状态标记、维护性索引和空白），高于 1,800 汉字下限。CoT、采样、验证、搜索等小节作为导读并有明确主讲章节链接，不作为独立完整教程单元重复计算。
 - **example_status：** 水箱例子逐步计算净流入 3−1=2 升/分钟及 20÷2=10 分钟；合同例子核算 100000×(1−0.05)×(1+0.06)=100700 元；§14 用明确标记的合成候选数据说明 greedy、投票、verifier、pass@k 与 token 账本。示例结果不声称来自真实模型或生产测量。
-- **evidence：** 原始论文和官方 API 文档直接链接到相关结论。动态接口页面核对日期为 2026-11-12；DeepSeek-R1 固定为 v2。相关来源证据已在 research/test-time-compute-and-evaluation-2026.md、research/generalization-and-benchmark-contamination-evidence-2026-11-09.md 等研究记录中保存；章节审阅和修改历史仅记于 progress/。
+- **evidence：** 原始论文和官方 API 文档直接链接到相关结论。动态接口页面核对日期为 2026-11-12；DeepSeek-R1 固定为 v2。相关来源证据已在 research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md、research/跨册专题/评测与安全/generalization-and-benchmark-contamination-evidence-2026-11-09.md 等研究记录中保存；章节审阅和修改历史仅记于 progress/。
 - **formula_status：** 核对预算向量、A(B) 的可比条件、单位成功成本、动态预算向量、pass@k、步骤准确率、搜索节点数和合同付款式。成本只有在统一计价口径下才合并；各公式的关键变量、定义域和边界已在正文说明。
 - **code_status：** §14 独立 Python 示例在 2026-11-12 用 Python 3.12.9、标准库运行；从 Markdown 提取完整代码块执行，实际 stdout 与正文预期输出一致。验证范围是本章合成数据，不代表真实模型、API、GPU 或生产服务结果。边界检查确认：投票平票拒绝、bool 步骤拒绝、任意精度整数 verifier 分数接受、NaN 拒绝、bool 形式的 k 拒绝。
 - **link_status：** 新增章节内链指向对应的第 2—20 章；全章 70 个 Markdown 链接中，本地相对链接逐一解析，无断链。核心论文、ACL Anthology 页面及 OpenAI/Anthropic 官方文档链接已核对。

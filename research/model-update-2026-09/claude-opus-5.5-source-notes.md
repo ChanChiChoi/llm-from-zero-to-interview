@@ -4,7 +4,7 @@
 
 ## 官方发布页与 System Card
 
-- **发布日期与阅读范围：** Anthropic [Claude Opus 5.5 发布页](https://www.anthropic.com/claude-opus-5-5)，页面日期 2026-09-22；阅读性能、成本、安全、benchmark 表格与脚注。官方 [System Card](https://www.anthropic.com/claude-opus-5-5-system-card) PDF 为 17,795,106 bytes，SHA-256 `7311c9c6bbb16d012f1c12c7418b05949fcf7ae3e30d2c40f22050074b2a7378`；已按 `PAPERS.md` 所载记录通过 PDF 文本映射只读解析。
+- **发布日期与阅读范围：** Anthropic [Claude Opus 5.5 发布页](https://www.anthropic.com/claude-opus-5-5)，页面日期 2026-09-22；阅读性能、成本、安全、benchmark 表格与脚注。官方 [System Card](https://www.anthropic.com/claude-opus-5-5-system-card) PDF 为 17,795,106 bytes，SHA-256 `7311c9c6bbb16d012f1c12c7418b05949fcf7ae3e30d2c40f22050074b2a7378`；已按 `配套资料/PAPERS.md` 所载记录通过 PDF 文本映射只读解析。
 - **发布方 benchmark 条件：** 发布页称除特别注明外使用 adaptive thinking/max effort；Terminal-Bench 4.0 的 Opus 5.5 使用 xhigh，页面报告 `66.4%`，System Card 精确值为 `66.36%`，绑定 Claude Code `--bare` 和 5 trials。页面脚注还说明 Opus 5.5 的发布方评测启用了 production safeguards；网络安全任务会由 Opus 4.8 完成，biology 与 frontier LLM development 任务会由 Opus 5 完成。
 - **发布页当前 OSWorld 标签：** 发布页目前将 partial `81.8%` 标作 OSWorld 2.1。
 - **System Card OSWorld 标签：** System Card 将 partial/strict `81.8%/48.7%` 标作 OSWorld 2.0，并记录 108 tasks、1080p、最多 500 actions、5 runs，以及超过 100K tokens 后的 server-side compaction。两个来源的标签应原样保留；相同 partial 分数不能证明任务修订或执行条件完全相同，不能将 strict `48.7%` 移植为 2.1 结果。

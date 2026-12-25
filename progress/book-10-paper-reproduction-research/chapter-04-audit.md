@@ -8,7 +8,7 @@
 
 - 完整通读本章 §§1—22，复核第十册架构审计、第三章审计及当前全局交接。
 - 章级问题：复现层次是否被写成通用质量排名；主张、运行对象、数据、模型、预算、环境和评估协议能否绑定到同一可追查运行；数值接近是否被误写成主张成立；失败、负结果和替代数据能否支持恰当范围的结论；报告是否保留复核所需的输入、分母、统计单位和边界。
-- 2026-11-03 定向核阅 PyTorch 2.15 随机性说明、NeurIPS Communication Chairs 的 MLRC 2026 公告、Chen 等人的 pass@k 原始论文，并复核 FlashAttention 原论文在本章案例中的使用范围。扫描围绕本章已讲主题，不是穷尽式检索。事实、版本、阅读位置和证据边界见 [`研究方法与复现证据记录`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md) §§11—13 及其中已有的 FlashAttention 条目。
+- 2026-11-03 定向核阅 PyTorch 2.15 随机性说明、NeurIPS Communication Chairs 的 MLRC 2026 公告、Chen 等人的 pass@k 原始论文，并复核 FlashAttention 原论文在本章案例中的使用范围。扫描围绕本章已讲主题，不是穷尽式检索。事实、版本、阅读位置和证据边界见 [`研究方法与复现证据记录`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md) §§11—13 及其中已有的 FlashAttention 条目。
 
 ## 候选主题与去向
 
@@ -71,7 +71,7 @@
 
 ## 同步与未关闭事项
 
-- `PAPERS.md` 的“研究方法与复现”组新增 MLRC 2026 公告、PyTorch 2.15 随机性文档和 Chen 等人的原始 pass@k 论文入口；研究事实与来源边界记录在 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/research-methods-evidence-and-reproducibility-2026-11-03.md) §§11—13。
+- `PAPERS.md` 的“研究方法与复现”组新增 MLRC 2026 公告、PyTorch 2.15 随机性文档和 Chen 等人的原始 pass@k 论文入口；研究事实与来源边界记录在 [`research-methods-evidence-and-reproducibility-2026-11-03.md`](../../research/跨册专题/数据与实验/research-methods-evidence-and-reproducibility-2026-11-03.md) §§11—13。
 - 本轮未改简介、目录或章节职责，现有第四章摘要和前置/交接仍准确。
 - GitHub Mermaid/MathJax 渲染、历史外链全量复核和 Python demo 动态执行留待最终门禁；执行范围不包括 PDF 更新。
 - 第十册其他章节、整册连续复读和书系最终门禁仍未完成。本章精修不代表整册或全套书完成。

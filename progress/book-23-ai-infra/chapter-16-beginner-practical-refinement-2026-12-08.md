@@ -13,7 +13,7 @@
 ## 研究依据
 
 - 本轮联网核对 Kubernetes Job 当前文档、Kubeflow Trainer Overview 与 V2 migration、PyTorch torchrun 2.14、MLflow Tracking 与 Backend Stores 文档。
-- 新事实、版本和证据边界记录在 research/book23-training-platform-overview-2026-12-02.md 的 2026-12-08 补充节。产品文档用于说明对应产品能力，不外推为通用平台 API。
+- 新事实、版本和证据边界记录在 research/book-23-ai-infra/book23-training-platform-overview-2026-12-02.md 的 2026-12-08 补充节。产品文档用于说明对应产品能力，不外推为通用平台 API。
 - 修订后的正文分别引用 Kubernetes Job、Kubeflow Trainer、torchrun 与 MLflow 官方文档。
 - 未声称平台在本地或目标集群执行过，也没有把任务版本记录写成 bitwise reproducibility 保证。
 

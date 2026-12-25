@@ -10,7 +10,7 @@
 
 ## 研究状态
 
-已核对 Chameleon、Unified-IO 2、Emu3、Show-o、Transfusion、ImageBind、Qwen3.5-Omni、Qwen3-VL、Multimodal Bottleneck Transformer、Transformers 5.22.1 多模态模板及 OWASP GenAI LLM Top 10 2026。研究支持范围、版本及外推边界见 [`research/book15-ch13-encoder-free-unified-multimodal-evidence-2026-12-03.md`](../../research/book15-ch13-encoder-free-unified-multimodal-evidence-2026-12-03.md)。
+已核对 Chameleon、Unified-IO 2、Emu3、Show-o、Transfusion、ImageBind、Qwen3.5-Omni、Qwen3-VL、Multimodal Bottleneck Transformer、Transformers 5.22.1 多模态模板及 OWASP GenAI LLM Top 10 2026。研究支持范围、版本及外推边界见 [`research/book-15-multimodal-generative-models/book15-ch13-encoder-free-unified-multimodal-evidence-2026-12-03.md`](../../research/book-15-multimodal-generative-models/book15-ch13-encoder-free-unified-multimodal-evidence-2026-12-03.md)。
 
 ## 正文调整与验收
 

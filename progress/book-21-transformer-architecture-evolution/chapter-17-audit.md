@@ -17,7 +17,7 @@
 
 ## 研究核验与正文决定
 
-版本、来源阅读位置和证据范围记于[GPT、LLaMA 与 Mistral 架构比较研究记录](../../research/gpt-llama-mistral-architecture-comparison-2026-11-20.md)。正文主要决定如下：
+版本、来源阅读位置和证据范围记于[GPT、LLaMA 与 Mistral 架构比较研究记录](../../research/book-21-transformer-architecture-evolution/gpt-llama-mistral-architecture-comparison-2026-11-20.md)。正文主要决定如下：
 
 - GPT-3 175B 作为论文披露的历史基线；GPT-4 技术报告没有披露 block 规格，相关字段保留为未知；gpt-oss-20b 的 MoE/GQA/局部与全局 attention 配置只用于该开放模型版本。
 - GPT-2 参考实现用于补充 GPT-3 架构基线中的 LayerNorm、可学习位置表、GELU 与 MHA，并明确这是对指定公开材料的来源推断，不用于外推闭源 GPT。

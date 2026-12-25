@@ -510,4 +510,4 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/run
 
 ## 本章当前状态
 
-17.1–17.5 已有版本化原则、critique/revision、绝对 SFT 准入、AI preference 与人工校准入口，并接入 AI preference→RM→RLOO、AI preference→DPO、direct-RLAIF→RLOO 三条路线；17.6–17.7 现在补上有害服从/良性误拒的同题近邻评估、不同后训练策略的盲评，以及把失败映射回原则、judge、样本或训练分支的复盘步骤。相关代码和样本仍是静态交付：12 条红队样本/6 个 family 待审批，没有 judge 评分、approved split、模型推理、训练或独立人工 holdout 结果。章节正文此前缺失的两节已补齐；本轮不增加整章，也不封存现有节次。若后续人工审核、容器结果或安全边界暴露独立流程，仍应根据证据改章纲、拆并章节或插入新章。研究依据见[本章全球安全评估研究记录](../../research/book25-ch17-global-safety-evaluation-evidence-2026-12-16.md)。
+17.1–17.5 已有版本化原则、critique/revision、绝对 SFT 准入、AI preference 与人工校准入口，并接入 AI preference→RM→RLOO、AI preference→DPO、direct-RLAIF→RLOO 三条路线；17.6–17.7 现在补上有害服从/良性误拒的同题近邻评估、不同后训练策略的盲评，以及把失败映射回原则、judge、样本或训练分支的复盘步骤。相关代码和样本仍是静态交付：12 条红队样本/6 个 family 待审批，没有 judge 评分、approved split、模型推理、训练或独立人工 holdout 结果。章节正文此前缺失的两节已补齐；本轮不增加整章，也不封存现有节次。若后续人工审核、容器结果或安全边界暴露独立流程，仍应根据证据改章纲、拆并章节或插入新章。研究依据见[本章全球安全评估研究记录](../../research/book-25-vertical-post-training/book25-ch17-global-safety-evaluation-evidence-2026-12-16.md)。

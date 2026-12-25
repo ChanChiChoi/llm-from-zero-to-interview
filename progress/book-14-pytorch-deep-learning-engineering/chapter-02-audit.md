@@ -38,7 +38,7 @@
 
 ## evidence
 
-- API 事实以 PyTorch 2.15 官方文档为准；本轮核对的来源、实际阅读章节、证据范围和版本边界记在[PyTorch 训练组件 API 边界研究记录](../../research/pytorch-training-api-boundaries-2026.md)。本审计记录章节取舍和修改，不复写研究事实。
+- API 事实以 PyTorch 2.15 官方文档为准；本轮核对的来源、实际阅读章节、证据范围和版本边界记在[PyTorch 训练组件 API 边界研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)。本审计记录章节取舍和修改，不复写研究事实。
 - 关键边界包括：仅叶子张量默认累积 `.grad`；`autograd.grad` 返回梯度而不写 `.grad`；`no_grad` 的工厂函数例外；inference tensor 不可直接回到被 Autograd 记录的路径；`zero_grad(set_to_none=True)` 中 None 与零梯度语义不同；`use_reentrant` 的显式选择；hook 返回梯度及 DDP 的 `.grad` / `no_sync()` 要求。
 - 官方文档支撑公开接口行为，不支持 PyTorch 2.12/2.15 之间所有边界都相同，也不证明 CUDA、分布式生产路径或固定性能收益。
 

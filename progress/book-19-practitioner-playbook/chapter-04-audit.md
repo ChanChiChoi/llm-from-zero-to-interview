@@ -37,7 +37,7 @@
 
 ## 证据与例子状态
 
-- **证据**：PyTorch 2.15 anomaly detection、AMP examples、`clip_grad_norm_`、DDP design note、Distributed Checkpoint 和 FSDP 官方页面；Transformers Trainer 当前滚动文档和 checkpoint resume 教程，检索快照日期 2026-11-17；Molybog et al. 2023、Bai et al. 2026、Chen et al. 2026 论文。公开 API 仅支持相应版本的行为，论文实验不构成目标任务复现或通用处方。事实与来源证据存于[训练稳定性与调试研究记录](../../research/training-stability-and-debug-2026.md)及[PyTorch 训练 API 边界记录](../../research/pytorch-training-api-boundaries-2026.md)。
+- **证据**：PyTorch 2.15 anomaly detection、AMP examples、`clip_grad_norm_`、DDP design note、Distributed Checkpoint 和 FSDP 官方页面；Transformers Trainer 当前滚动文档和 checkpoint resume 教程，检索快照日期 2026-11-17；Molybog et al. 2023、Bai et al. 2026、Chen et al. 2026 论文。公开 API 仅支持相应版本的行为，论文实验不构成目标任务复现或通用处方。事实与来源证据存于[训练稳定性与调试研究记录](../../research/跨册专题/训练与优化/training-stability-and-debug-2026.md)及[PyTorch 训练 API 边界记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)。
 - **example_status**：4.7 六 token 序列在内部 shift 下，raw labels 非忽略数为 6、有效目标位置数为 5；仅监督答案与 EOS 时有效目标数为 2。4.13 rank0 loss sum 3/目标 2、rank1 loss sum 6/目标 6，rank means 为 1.5/1.0，全局 token mean 为 1.125。均为手算教学输入。
 - **code_status**：4.17 标为“静态审阅，未运行”。toy 日志记录 raw count、shift 后目标数、loss contract、denominator、各 rank numerator/denominator/target count；默认无阈值，样例策略仅供演示。未运行章节代码或测试。
 - **formula_status**：已核对 causal shift 计数、token mean 分母、rank spread 与 DDP 梯度缩放假设；关键变量均在相邻正文说明。12 个 math fence marker（6 对）静态配对；未做 GitHub MathJax 页面渲染。

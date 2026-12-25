@@ -13,7 +13,7 @@
 
 ## 研究与证据
 
-- 新增知识与来源边界记录：[研究证据](../../research/book24-capacity-cost-slo-drill-evidence-2026-12-09.md)。
+- 新增知识与来源边界记录：[研究证据](../../research/book-24-llm-inference-engine/book24-capacity-cost-slo-drill-evidence-2026-12-09.md)。
 - 核对 vLLM stable 的指标、压测和 benchmark 口径，以及 Google SRE 关于 SLO、负载管理、error-budget 告警和受控事故演练的官方材料。
 - 没有引用供应商价格、通用 GPU 数量、普适利用率或行业 SLO 阈值。未把 vLLM 的指标字段外推为所有引擎接口；benchmark 结论要求固定配置和请求分布。
 

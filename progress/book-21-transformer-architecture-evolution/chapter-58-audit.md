@@ -8,9 +8,9 @@
 
 ## 研究依据与编辑决定
 
-- [DeepSeek-V2 技术报告 v5](../../research/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)支持 MLA 的共享低秩 KV latent 与解耦 RoPE key、DeepSeekMoE 的共享/路由专家配置，以及报告模型的规模与评估字段。相关 cache、benchmark 和成本结论保留在作者报告条件内。
-- [DeepSeek-V3 技术报告 v2](../../research/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)支持 V2 架构延续、routing bias 参与 top-k 选择而原 affinity 仍用于输出 gate、sequence-wise 辅助平衡、报告设置中的 token dropping 声明及顺序式 MTP。MTP 的训练目标与可选 speculative reuse 分开讲，不把报告消融或提案写成通用性能保证。
-- [DeepSeek-R1 论文 v2 与官方仓库](../../research/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)支持 R1-Zero/R1 与 V3-Base 的关系、完整 R1 的阶段路线及 Qwen/Llama 蒸馏模型的学生基座。论文评测与输出问题均归因于其公开模型、任务和评测条件，不推断通用能力或未披露的生产实现。
+- [DeepSeek-V2 技术报告 v5](../../research/book-21-transformer-architecture-evolution/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)支持 MLA 的共享低秩 KV latent 与解耦 RoPE key、DeepSeekMoE 的共享/路由专家配置，以及报告模型的规模与评估字段。相关 cache、benchmark 和成本结论保留在作者报告条件内。
+- [DeepSeek-V3 技术报告 v2](../../research/book-21-transformer-architecture-evolution/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)支持 V2 架构延续、routing bias 参与 top-k 选择而原 affinity 仍用于输出 gate、sequence-wise 辅助平衡、报告设置中的 token dropping 声明及顺序式 MTP。MTP 的训练目标与可选 speculative reuse 分开讲，不把报告消融或提案写成通用性能保证。
+- [DeepSeek-R1 论文 v2 与官方仓库](../../research/book-21-transformer-architecture-evolution/deepseek-v2-v3-r1-architecture-training-2026-11-24.md)支持 R1-Zero/R1 与 V3-Base 的关系、完整 R1 的阶段路线及 Qwen/Llama 蒸馏模型的学生基座。论文评测与输出问题均归因于其公开模型、任务和评测条件，不推断通用能力或未披露的生产实现。
 - DeepSpeed Course 的 MLA 讲解、Hugging Face R1 course、Manning 章节介绍和 Stanford CS336 notes 用于检查 cache、负载均衡及后训练阶段的教学组织；技术事实以固定论文版本为准。研究范围、阅读位置和未解决边界集中记录在对应 `research/` 文件中。
 
 ## 正文和同步

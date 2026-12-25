@@ -11,7 +11,7 @@
 ## chapter_scan：范围、候选和去向
 
 - **扫描日期与范围：** 2026-11-12。围绕 unified/native/end-to-end/encoder-free 的术语层级、共享表示和训练路线、评测是否区分理解/生成/跨模态方向、损失归一化分母、示例 token 账本的输入边界进行定向检查。
-- **资料类型：** Qwen3.5-397B-A17B 官方模型卡；MME-Unify 与 XModBench 的 ICLR 2026 正式摘要和 MME-Unify arXiv v2；Chameleon、Unified-IO 2、Emu3、Show-o、Transfusion、LLaVA 与 BLIP-2 原始论文入口。新事实、版本差异和来源边界记录于[多模态系统研究记录](../../research/multimodal-systems-and-evaluation-2026.md)。本扫描不试图列尽当前模型或构成模型榜。
+- **资料类型：** Qwen3.5-397B-A17B 官方模型卡；MME-Unify 与 XModBench 的 ICLR 2026 正式摘要和 MME-Unify arXiv v2；Chameleon、Unified-IO 2、Emu3、Show-o、Transfusion、LLaVA 与 BLIP-2 原始论文入口。新事实、版本差异和来源边界记录于[多模态系统研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)。本扫描不试图列尽当前模型或构成模型榜。
 
 | 候选问题 | 正文处理 | 去向和边界 |
 |---|---|---|
@@ -59,7 +59,7 @@
 
 ## sync_status 与 open_risks
 
-- **research：** 更新[多模态系统研究记录](../../research/multimodal-systems-and-evaluation-2026.md)，记录 Qwen3.5 模型卡的 early-fusion/vision-encoder 两条字段、MME-Unify 两版摘要的 12/17 模型数量差异、WorldSense 正式摘要的正确链接和 XModBench 摘要复核范围。研究记录只存事实与来源，不记本章修改流水。
+- **research：** 更新[多模态系统研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)，记录 Qwen3.5 模型卡的 early-fusion/vision-encoder 两条字段、MME-Unify 两版摘要的 12/17 模型数量差异、WorldSense 正式摘要的正确链接和 XModBench 摘要复核范围。研究记录只存事实与来源，不记本章修改流水。
 - **配套资料：** `PAPERS.md` 修正 MME-Unify 与 WorldSense 的 ICLR 链接；第十册论文路线对应来源链接同步修正。`GLOSSARY_EN_ZH.md` 分开定义 native 模型与多模态 early-fusion training；`INTERVIEW_BANK.md` 第 46 题增加术语边界；`EXERCISES.md` 增加 29A 模型声明核验；`KNOWLEDGE_GRAPH.md` 将 Qwen3.5 的早期融合和显式 vision encoder 记为并存但不同层次的证据。
 - **未决范围：** Qwen3.5 模型卡可变且为发布方自述；未公开完整 tokenizer、loss 配方和每次请求的数据流。MME-Unify 摘要计数差异仍未解决。外部链接未全量 HTTP 巡检，数学未做 GitHub 渲染；也未运行真实多模态模型或媒体样本。以上不影响本章教学算例的本地代码验证，但限制架构和生产效果结论。
 - **整册连续复读复核（2026-11-12）：** 已逐段读完 §§10.0–10.23、练习、资料边界和独立代码及其预期输出；对照第九章音频交接、第十一章评估/安全职责，以及第十三、十四章的 encoder-free 与请求预算分工。未发现需要改变章节边界、阅读顺序、目录入口或配套资料的新增问题。代码及其输入输出约定未变，沿用上方可追溯的 Python 3.12.9 执行记录，没有重复运行。

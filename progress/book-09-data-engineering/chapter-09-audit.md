@@ -21,7 +21,7 @@
 | 长视频连续事件、实体和时间证据 | 纳入 §13。Kairos 提供多层、时间分辨标注案例；正文补入自动标注器偏差、文本实体匹配、text-only 残余泄漏和小能力单元边界。HAVEN 用 frame/shot/video 多粒度评估任务；其人工质量检查仅抽查 15 个视频，不作全量质量保证。 |
 | 多任务 timestamp benchmark TEMPO | 不扩写为本章主线。论文主要围绕模型的时间戳任务后训练与能力评估；本章已有语音边界质量、视频时空对齐和数据版本验证，加入该 benchmark 不会补足更关键的数据构造或治理机制。[TEMPO](https://aclanthology.org/2026.emnlp-main.694/) |
 
-研究事实、来源版本、实际阅读范围与证据边界见[多模态数据筛选与对齐研究记录](../../research/multimodal-data-curation-2026-11-03.md)。
+研究事实、来源版本、实际阅读范围与证据边界见[多模态数据筛选与对齐研究记录](../../research/跨册专题/数据与实验/multimodal-data-curation-2026-11-03.md)。
 
 ## 正文修改、篇幅与例子
 
@@ -43,6 +43,6 @@
 ## 配套同步与未关闭门禁
 
 - 更新 PAPERS.md 第九册第九章，加入 MLM-Filter、Lipi-Ghor 和 BEACON，并补全 Kairos/HAVEN 的证据边界；将指向不存在文件的旧章节链接改为本审计与研究笔记。
-- 新增 research/multimodal-data-curation-2026-11-03.md，仅记录新论文事实、版本、阅读范围和证据边界。章节职责和目录顺序未变，简介摘要仍准确；不改目录、plan.md、题库、术语表、项目索引或知识图谱。
+- 新增 research/跨册专题/数据与实验/multimodal-data-curation-2026-11-03.md，仅记录新论文事实、版本、阅读范围和证据边界。章节职责和目录顺序未变，简介摘要仍准确；不改目录、plan.md、题库、术语表、项目索引或知识图谱。
 - 尚待全册最终门禁：章节代码动态验证、GitHub Mermaid/MathJax 页面渲染、历史外链全量检查，以及第九册连续复读。本轮不构建或更新 PDF，不运行章节代码、测试、模型或 benchmark。
 - **下一步：** 按目录进入第十章《Data Attribution 与 Valuation》；第九册精修继续按架构审计的剩余风险推进，全套书修书 goal 保持 active。

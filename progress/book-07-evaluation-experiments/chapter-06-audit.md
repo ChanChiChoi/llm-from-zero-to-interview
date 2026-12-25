@@ -11,7 +11,7 @@
 
 ## 章级扫描与候选去向
 
-扫描日期：2026-11-03；时间窗：2024-11 至 2026-11；资料类型：数学过程评测论文、CoT 忠实性论文、仓库级代码 benchmark 原始论文、benchmark 使用方审计、维护方版本论文和官方发布页。来源的版本、阅读范围和证据限制见 `research/reasoning-code-math-eval-depth-review-2026-11-03.md`。
+扫描日期：2026-11-03；时间窗：2024-11 至 2026-11；资料类型：数学过程评测论文、CoT 忠实性论文、仓库级代码 benchmark 原始论文、benchmark 使用方审计、维护方版本论文和官方发布页。来源的版本、阅读范围和证据限制见 `research/book-07-evaluation-experiments/reasoning-code-math-eval-depth-review-2026-11-03.md`。
 
 | 候选方向 | 证据与去向 | 决定与边界 |
 | --- | --- | --- |

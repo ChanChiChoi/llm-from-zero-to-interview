@@ -10,7 +10,7 @@
 
 ## 研究与证据
 
-研究问题、检索词、原文阅读位置、来源分工和未验证边界见[S4/HiPPO 研究记录](../../research/s4-hippo-dplr-kernel-2026-11-23.md)。S4 原论文支持双线性离散化、NPLR/DPLR、有限生成函数、单位根求值、Woodbury、Cauchy 核、逆 FFT 及论文算法的渐近复杂度；HiPPO 原论文界定指定测度和有限子空间下的投影最优性。作者团队博客用于理解问题动机，《The Annotated S4》用于检查教学解释路径，其旧版 JAX/Flax 示例不作当前生产实现证据。没有从原论文实验推出任意硬件速度、普遍检索能力或架构胜负结论。
+研究问题、检索词、原文阅读位置、来源分工和未验证边界见[S4/HiPPO 研究记录](../../research/book-21-transformer-architecture-evolution/s4-hippo-dplr-kernel-2026-11-23.md)。S4 原论文支持双线性离散化、NPLR/DPLR、有限生成函数、单位根求值、Woodbury、Cauchy 核、逆 FFT 及论文算法的渐近复杂度；HiPPO 原论文界定指定测度和有限子空间下的投影最优性。作者团队博客用于理解问题动机，《The Annotated S4》用于检查教学解释路径，其旧版 JAX/Flax 示例不作当前生产实现证据。没有从原论文实验推出任意硬件速度、普遍检索能力或架构胜负结论。
 
 ## 正文决定与同步
 

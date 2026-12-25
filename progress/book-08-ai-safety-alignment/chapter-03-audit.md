@@ -12,7 +12,7 @@
 
 ## 章级研究扫描与候选处置
 
-检索和来源核验日期为 2026-11-03，重点检查互补标签、Debate 的人类与 LLM 裁判差异、递归奖励监督、原则驱动 AI feedback、自评校准和 LLM judge 的人工一致性。研究来源、版本、实际阅读位置及证据边界记于 `research/scalable-oversight-and-human-ai-supervision-2026-11-03.md`。
+检索和来源核验日期为 2026-11-03，重点检查互补标签、Debate 的人类与 LLM 裁判差异、递归奖励监督、原则驱动 AI feedback、自评校准和 LLM judge 的人工一致性。研究来源、版本、实际阅读位置及证据边界记于 `research/跨册专题/综合研究/scalable-oversight-and-human-ai-supervision-2026-11-03.md`。
 
 | 候选主题 | 去向与理由 |
 | --- | --- |

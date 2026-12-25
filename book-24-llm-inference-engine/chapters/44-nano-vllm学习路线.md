@@ -412,7 +412,7 @@ nano-vLLM 适合用较小代码学习推理框架的主要部件。学习时固�
 
 ## 44.24 研究证据记录
 
-来源、项目版本和结论边界见[研究记录](../../research/book24-nanovllm-learning-route-evidence-2026-12-09.md)。
+来源、项目版本和结论边界见[研究记录](../../research/book-24-llm-inference-engine/book24-nanovllm-learning-route-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

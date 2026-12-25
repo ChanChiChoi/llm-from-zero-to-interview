@@ -118,7 +118,7 @@ python3 scripts/build_pdfs.py --dry-run
 
 `chapters/*.md` 会按文件名自然排序，所以 `01-...md`、`02-...md`、`10-...md` 会排在正确顺序。
 
-对于 `book-llm-engineer/` 这种没有 `chapters/` 子目录、章节直接放在书目录下的结构，脚本会收集该目录下除 `简介.md`、`目录.md` 之外的 Markdown 文件，并按文件名排序。
+对于没有 `chapters/` 子目录、章节直接放在书目录下的结构，脚本会收集该目录下除 `简介.md`、`目录.md` 之外的 Markdown 文件，并按文件名排序。
 
 ## 8. 常见问题
 

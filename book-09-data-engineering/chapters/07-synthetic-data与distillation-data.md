@@ -180,7 +180,7 @@ Distilling Step-by-Step 研究了把 teacher 生成的解释作为附加监督�
 
 经典的知识蒸馏以 teacher 的软概率分布作为监督；用 teacher 生成回答再做 SFT，则是更常见的响应级模仿。两者都建立 teacher 到 student 的监督关系，但保存的数据、训练接口和成本不同。[Hinton、Vinyals 与 Dean 的原始蒸馏工作](https://arxiv.org/abs/1503.02531)介绍了软目标形式；本章所说的蒸馏数据也包括响应级监督。
 
-Teacher 的选择也不等于“排行榜越高越好”。候选 teacher 至少应在目标任务上验证：能否可靠完成任务、生成样本是否多样、输出是否可验证、授权和成本是否满足要求。生成能力和直接解题能力不一定完全一致；相关生成器评估研究也专门对不同生成任务做了对照，因此最终要在目标数据和 student 上试验，而不是只看通用榜单。[AgoraBench 证据与边界见研究记录](../../research/synthetic-data-distillation-practical-evidence-2026.md)
+Teacher 的选择也不等于“排行榜越高越好”。候选 teacher 至少应在目标任务上验证：能否可靠完成任务、生成样本是否多样、输出是否可验证、授权和成本是否满足要求。生成能力和直接解题能力不一定完全一致；相关生成器评估研究也专门对不同生成任务做了对照，因此最终要在目标数据和 student 上试验，而不是只看通用榜单。[AgoraBench 证据与边界见研究记录](../../research/book-09-data-engineering/synthetic-data-distillation-practical-evidence-2026.md)
 
 ## 7.9 蒸馏不会把 teacher 的全部能力复制给 student
 
@@ -393,7 +393,7 @@ teacher 可能对开放域问题给出看似可信但错误的回答。工具、
 - Iskander et al., [Quality Matters: Evaluating Synthetic Data for Tool-Using LLMs](https://aclanthology.org/2024.emnlp-main.285/)。工具数据质量评估及论文基准结果。
 - Esakkiraja et al., [AutoSynthData: Generating Training Data for Enterprise Agents](https://huggingface.co/blog/ServiceNow-AI/autosynthdata)。企业 agent 任务生成与验证闭环，实验数字仅适用于文章报告的 EnterpriseOps Gym 配置。
 - Kazdan et al., [Collapse or Thrive? Perils and Promises of Synthetic Data in a Self-Generating World](https://arxiv.org/abs/2410.16713)。合成反馈循环研究；不同流程和任务设置的结果不能简化成“合成数据一定会退化”。
-- 本章的来源、生成器、teacher、student 和训练版本字段是工程管理建议，不是上述论文共同规定的标准格式。详见[合成数据专题记录](../../research/synthetic-data-distillation-practical-evidence-2026.md)和[基础方法与验证证据](../../research/synthetic-data-foundations-and-validation-2026-12-01.md)。
+- 本章的来源、生成器、teacher、student 和训练版本字段是工程管理建议，不是上述论文共同规定的标准格式。详见[合成数据专题记录](../../research/book-09-data-engineering/synthetic-data-distillation-practical-evidence-2026.md)和[基础方法与验证证据](../../research/book-09-data-engineering/synthetic-data-foundations-and-validation-2026-12-01.md)。
 
 ## 7.22 结语：面试时把一条样本讲清楚
 

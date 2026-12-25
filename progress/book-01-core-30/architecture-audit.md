@@ -58,7 +58,7 @@ flowchart TD
 - 候选 2：实时多模态交互与工具。OpenAI Realtime 文档将会话描述为有状态事件流，包含音频/文本生成、图像输入和 function calling；这是单一产品 API 的接口证据，不代表所有模型结构。当前第 31、35 讲已讨论统一模态和实时对话，第十五、十七、二十、二十二册承担专题。初步去向：保留高层概念与跨册入口；在第 31、35 讲章级扫描时检查是否把级联与原生音频路线、轮次状态和工具执行边界讲清。
 - 候选 3：准确率式评估对猜测和拒答的激励。Kalai 等发表于 Nature 的 2026 研究分析了准确率中心评估可能惩罚不确定时的 abstain，并以开放 rubric 作为方向；证据范围受论文任务和构造实验限制。现有第 1、28 讲已提及该研究和拒答评估。初步去向：不新增章节，核对现有结论是否保留论文边界，并由第七册承接完整评估设计。
 - 其他领域：tokenization、Transformer/位置表示、预训练、对齐、推理服务和多模态基础已有对应主线或专题落点；本轮扫描未发现足以改变五部分骨架的新独立主线。章级扫描仍须逐篇确认，不把册级扫描当作章级完成。
-- 证据来源和研究事实详见 research/test-time-compute-and-evaluation-2026.md；该文件只存知识与证据，不存本册决定或修改状态。
+- 证据来源和研究事实详见 research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md；该文件只存知识与证据，不存本册决定或修改状态。
 
 ## architecture_decisions
 
@@ -96,7 +96,7 @@ flowchart TD
   - 未发现足以改变本册定位、边界或章节关系的独立主线；维持第一讲骨架。
 - 修改决定与结果：明确 next-token 预测利用的是有助于降低预测误差的统计线索，不把正确续写归因为固定的人类式推理机制；将模型条件分布与温度/top-k/top-p 解码操作分开描述；将 bigram 改称“二元语言模型”，补上计数定义和逐步手算；补充模型特定的记忆提取例证及跨册入口。
 - `length_status`：本讲修改后解释性中文 5,258 字（脚本剔除标题、代码围栏、表格、引用状态行、行内代码与公式后计汉字；保留解释性列表），核心单元，下限 1,800 字，通过。
-- `evidence`：关键来源均贴近正文。新增记忆证据保存于 `research/language-model-memorization-2026.md`；评估激励来源范围和局限补充于 `research/test-time-compute-and-evaluation-2026.md`。GPT-3 与 Chinchilla 的结论按论文任务、训练预算和配置限定。
+- `evidence`：关键来源均贴近正文。新增记忆证据保存于 `research/跨册专题/综合研究/language-model-memorization-2026.md`；评估激励来源范围和局限补充于 `research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`。GPT-3 与 Chinchilla 的结论按论文任务、训练预算和配置限定。
 - `example_status`：bigram 例子复用代码中的五句输入；`love` 的三个后继各出现一次，分母为 3，各得 1/3；有后继的 `learning` 两次都接 `is`，所以样本频率为 2/2=1。再加入 `machine learning really works` 后，`learning` 的计数变成 `is: 2`、`really: 1`，概率为 2/3 与 1/3。明确这些值只描述小语料观察，不代表真实语言中的必然概率。
 - `code_status`：代码块未改动，可执行语句、输入输出约定、依赖、运行环境及承诺输出均未改变；沿用正文现有“已验证（2026-10-07；Python 3.13.13；标准库）”标记，本轮未重跑。更早的详细命令和实际运行日志未在现有 `progress/` 找到，记录为证据缺口，不补造运行细节。
 - `formula_status`：新增经验条件概率公式，变量和计数口径已定义，且与手算过程对应；将 `P_θ` 记号统一为 `$P_\theta(x_t \mid x_{1:t-1})$`，区分模型分布和解码。
@@ -118,7 +118,7 @@ flowchart TD
   - SFT prompt loss mask：按监督目标区分 assistant-only 与整段对话目标；不写成所有训练都必须屏蔽 user/system prompt。
 - 修改决定与结果：保留本讲结构；在链式法则后定义空前缀并补充假设条件概率乘积例；修正输入/labels形状与两种 shift 接口之间的关系，增加 `[10,20,30,40]` 逐位置对齐表；将未来 token 泄漏检查改为固定前缀与输入条件的反事实比较；收紧 prompt mask 和模板失配诊断的适用条件。
 - `length_status`：本讲解释性中文 3,894 字（剔除标题、代码围栏、表格、引用状态行、行内代码与公式后计汉字；保留解释性列表），核心单元，下限 1,800 字，通过。
-- `evidence`：Bengio 等论文支持特定 RNN 序列预测任务中的真实前序 token/生成前序 token 差异及误差累积动机；HF v5.17.0 文档与固定版本源码分别支持教程约定、collator 行为、GPT-2 causal LM 的 labels 内部移位、聊天模板示例和 pad/EOS 配置。由教程配置与 collator 逻辑推出的 EOS labels 遮蔽风险已标为条件性推论。来源阅读范围与证据边界见 `research/causal-lm-training-and-chat-template-contracts-2026.md`。v5.21.0 页面无法访问，未借该版本支持正文结论。
+- `evidence`：Bengio 等论文支持特定 RNN 序列预测任务中的真实前序 token/生成前序 token 差异及误差累积动机；HF v5.17.0 文档与固定版本源码分别支持教程约定、collator 行为、GPT-2 causal LM 的 labels 内部移位、聊天模板示例和 pad/EOS 配置。由教程配置与 collator 逻辑推出的 EOS labels 遮蔽风险已标为条件性推论。来源阅读范围与证据边界见 `research/跨册专题/训练与优化/causal-lm-training-and-chat-template-contracts-2026.md`。v5.21.0 页面无法访问，未借该版本支持正文结论。
 - `example_status`：链式概率例使用明确标注的教学假设值 $0.2,0.5,0.3,0.8$，逐步得 $0.1,0.03,0.024$，即四 token、未计 EOS 的序列概率为 2.4%；不是实测概率。对齐例用 token IDs `[10,20,30,40]` 展开三个预测对，并说明显式 shift 与完整序列内部 shift 的对应关系。
 - `code_status`：第 2 讲 Python token-list 例子未修改，代码语句、输入输出、依赖、环境与承诺输出均未变；沿用正文“已验证（2026-10-07；Python 3.13.13；标准库）”标记，本轮未重跑。现有 progress 未找到对应的命令、完整输入范围和实际输出日志，保留为历史证据缺口，不补造细节。
 - `formula_status`：链式公式的 $t=1$ 空前缀已定义；增补序列概率逐步乘法；说明完整长度 $T$ 的模型输入与显式切为 $T-1$ 输入/目标的 shape 责任。
@@ -139,7 +139,7 @@ flowchart TD
   - 交叉熵数值稳定性：保留现有 log-sum-exp 教学代码，增加与同一 logits 输入对应的手算；代码没有改变，不扩大为框架性能比较。
 - 修改决定与结果：补充样本序列乘积似然、取 log 后的 NLL 和 token 平均；加入 `$0.8,0.5,0.1$` 的手算，依次得似然 $0.04$、总 NLL $3.2189$ nats、平均 loss $1.0730$ nats 和 PPL $2.9240$；展开 one-hot CE 与 good logits 的 softmax/目标概率/loss 中间量；为 PPL 增加 causal-LM 适用边界、上下文窗口/stride/tokenizer 条件及目标计数说明；收窄 prompt loss mask 和低 PPL 的解释。
 - `length_status`：本讲解释性中文 4,011 字（剔除标题、代码围栏、表格、引用状态行、行内代码与公式后计汉字；保留解释性列表），核心单元，下限 1,800 字，通过。
-- `evidence`：PyTorch v2.14 官方文档支持未归一化 logits、类别索引、`ignore_index` 和 reduction 的公开口径；Hugging Face PPL 指南支持标准 PPL 定义、tokenization 和固定上下文窗口示例。PPL 指南页面未固定版本；其具体代码中目标分母的疑点以静态推论记录，未复用页面报告的分数。来源和边界见 `research/cross-entropy-mle-and-perplexity-2026.md`。
+- `evidence`：PyTorch v2.14 官方文档支持未归一化 logits、类别索引、`ignore_index` 和 reduction 的公开口径；Hugging Face PPL 指南支持标准 PPL 定义、tokenization 和固定上下文窗口示例。PPL 指南页面未固定版本；其具体代码中目标分母的疑点以静态推论记录，未复用页面报告的分数。来源和边界见 `research/跨册专题/综合研究/cross-entropy-mle-and-perplexity-2026.md`。
 - `example_status`：三 token 条件概率 $0.8,0.5,0.1$ 逐项得到 NLL $0.2231,0.6931,2.3026$ nats；乘积似然 $0.04$，总 NLL $3.2189$，平均 $1.0730$，PPL $2.9240$。one-hot 示例从 $q(y)=0.7$ 算得 $0.3567$ nats；纯 Python logits 示例手算稳定归一化常数 $1.134149$、目标概率 $0.881718$ 和 loss $0.125883$ nats。批量 NumPy 示例保留 5 个有效目标的 token loss、均值和 PPL 输出，用于 mask 与 reduction 对照。
 - `code_status`：本讲纯 Python 与 NumPy 两段可运行代码均未修改；沿用正文标记的已验证状态（2026-10-07；Python 3.13.13；标准库/NumPy 2.4.6），本轮未重跑。progress 中未发现两段对应的具体命令、完整输入边界和实测输出记录；保留为历史验证细节缺口，不补造运行日志。
 - `formula_status`：核对了 $H(p,q)$、$\mathrm{KL}(p\Vert q)=H(p,q)-H(p)$、序列负对数似然和 $\mathrm{PPL}=\exp(L)$；解释自然对数对应 nats，并给出完整代入。PPL 例限定自回归口径及有效目标/窗口设置。
@@ -161,7 +161,7 @@ flowchart TD
   - 未增设独立讲次：上述内容均服务于“如何从损失得到可控参数更新”这一中心问题；技术专题留在后续优化器、模型训练与数值计算内容中。
 - 修改决定与结果：保留本讲顺序和原有代码；补充当前二次函数的稳定区间与三个学习率行为、完整链式求导数值例、代表论文与 PyTorch 自动微分实现说明、混合精度风险边界和零范数裁剪条件；局部说明了损失、学习率、雅可比矩阵、BF16/FP16、损失缩放和梯度裁剪术语。
 - `length_status`：本讲解释性中文 3,421 字（剔除标题、代码围栏、表格、引用状态行、行内代码与公式后计汉字；保留解释性列表），核心单元，下限 1,800 字，通过。
-- `evidence`：Nature 页面元数据与摘要支持该论文所述的连接权重调整及隐藏表示主张，但全文未访问，故不用于历史首创判断。PyTorch Autograd v2.14（2026-08-03 更新）说明前向记录有向无环计算图、反向沿图用链式法则计算梯度；PyTorch AMP v2.14 支持 FP16 梯度下溢、loss scaling/更新前反缩放，以及部分 BF16 预训练模型可能超出 FP16 最大数值范围的警告。来源阅读位置、证据等级和边界见 `research/backprop-autograd-and-mixed-precision-2026.md`。
+- `evidence`：Nature 页面元数据与摘要支持该论文所述的连接权重调整及隐藏表示主张，但全文未访问，故不用于历史首创判断。PyTorch Autograd v2.14（2026-08-03 更新）说明前向记录有向无环计算图、反向沿图用链式法则计算梯度；PyTorch AMP v2.14 支持 FP16 梯度下溢、loss scaling/更新前反缩放，以及部分 BF16 预训练模型可能超出 FP16 最大数值范围的警告。来源阅读位置、证据等级和边界见 `research/book-01-core-30/backprop-autograd-and-mixed-precision-2026.md`。
 - `example_status`：链式例输入 $w=0$，得 $z=1,L=4$；反向为 $\mathrm{d}L/\mathrm{d}z=-4$、$\mathrm{d}z/\mathrm{d}w=2$、$\mathrm{d}L/\mathrm{d}w=-8$；取 $\eta=0.1$ 后 $w=0.8,z=2.6,L=0.16$。对二次目标，误差乘数 $1-2\eta$；$\eta=0.05,0.5,1.1$ 分别对应 $0.9,0,-1.2$，解释收缩、一步到最优点和交替发散；梯度 `(3,4)` 的范数为 5，阈值 1 时裁剪为 `(0.6,0.8)`。
 - `code_status`：纯 Python 标量、NumPy 学习率对比、PyTorch autograd 三块可执行语句与依赖未变，未运行代码。正文原有验证标记（分别为 Python 3.13.13 标准库、NumPy 2.4.6、PyTorch 2.12.0+cpu）保留；本轮未复验。静态阅读未发现代码与配套文字的输入/输出约定冲突，更新后的二次函数输出通过手算核对；`progress/` 中仍无可追溯的原始命令和完整实测输出，作为历史验证记录缺口保留，不将静态核对表述为执行验证。
 - `formula_status`：核对梯度下降更新式、二次函数误差递推、链式法则乘积、梯度范数裁剪式及零范数分支；新数值均已逐步代入，学习率范围明确限定函数条件。
@@ -173,7 +173,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 5 讲
 
 - 日期与范围：2026-10-28；`chapters/01-基础与语言模型.md` 的第 5 讲，从 SGD、Momentum、Adam/AdamW 与学习率调度，到三段教学代码、参数分组、失败模式、练习和讲次小结；章末“五讲综合”不计入本讲篇幅。
-- 扫描问题与资料范围：核对 Adam 的一阶/二阶矩、偏差修正和状态成本；区分 L2 正则、普通 SGD 权重衰减和 AdamW；检查预热/衰减是否被写成跨架构通则；审查参数分组和恢复训练状态的版本边界。阅读 Adam、AdamW 原始论文元数据/摘要及算法定义，PyTorch AdamW v2.14 算法、参数组与状态加载说明，Xiong 等人的 Post-LN/Pre-LN 摘要，Kosson 等人的小规模 GPT 研究摘要，DeepSeek LLM 报告 §2.3，及 Hugging Face 当前 main 分支翻译训练示例对应参数组代码。具体阅读位置、版本和证据边界见 `research/adam-adamw-and-learning-rate-schedules-2026.md`。
+- 扫描问题与资料范围：核对 Adam 的一阶/二阶矩、偏差修正和状态成本；区分 L2 正则、普通 SGD 权重衰减和 AdamW；检查预热/衰减是否被写成跨架构通则；审查参数分组和恢复训练状态的版本边界。阅读 Adam、AdamW 原始论文元数据/摘要及算法定义，PyTorch AdamW v2.14 算法、参数组与状态加载说明，Xiong 等人的 Post-LN/Pre-LN 摘要，Kosson 等人的小规模 GPT 研究摘要，DeepSeek LLM 报告 §2.3，及 Hugging Face 当前 main 分支翻译训练示例对应参数组代码。具体阅读位置、版本和证据边界见 `research/跨册专题/综合研究/adam-adamw-and-learning-rate-schedules-2026.md`。
 - 候选主题与去向：
   - Adam 矩状态与偏差修正：作为核心机制纳入，给出 $m_t$、$v_t$、偏差修正及坐标更新的完整关系，并用状态内存估算说明代价。
   - L2 正则与权重衰减：纳入同一解释链，展示正则项如何加入梯度、普通 SGD 下的等价形式，以及为何自适应缩放会使 Adam 中的两种写法不同；以 AdamW 更新式落地。
@@ -204,7 +204,7 @@ flowchart TD
 ## chapter_scan 初筛：第二正文文件（第 6–15 讲）
 
 - 日期与范围：2026-10-28；基于 `chapters/02-transformer核心.md` 的本部分定位、十讲承接表和讲次标题，检查当前 decoder-only Transformer 主线覆盖及跨册边界；本轮尚未通读该文件正文，具体结论须随讲次精修核实。
-- 扫描问题与资料范围：评估核心序列是否从 token IDs、embedding/position、attention、MHA/GQA、因果训练、Block、Norm/残差、RoPE 连到小型 GPT；并检查 GQA/KV cache、attention IO 优化、RoPE 长度边界和 Transformer 替代架构是否需要改变本册骨架。阅读 GQA、FlashAttention、SentencePiece、RoFormer、Mamba 与 Mamba-2/SSD 原始论文的摘要和相关方法段；来源版本、阅读位置和证据边界见 `research/transformer-core-mechanisms-2026.md`。
+- 扫描问题与资料范围：评估核心序列是否从 token IDs、embedding/position、attention、MHA/GQA、因果训练、Block、Norm/残差、RoPE 连到小型 GPT；并检查 GQA/KV cache、attention IO 优化、RoPE 长度边界和 Transformer 替代架构是否需要改变本册骨架。阅读 GQA、FlashAttention、SentencePiece、RoFormer、Mamba 与 Mamba-2/SSD 原始论文的摘要和相关方法段；来源版本、阅读位置和证据边界见 `research/跨册专题/模型架构/transformer-core-mechanisms-2026.md`。
 - 候选主题与暂定去向：
   - 子词模型：BPE、WordPiece、SentencePiece 需要讲清算法与工具边界；SentencePiece 论文也包含 unigram language model。作为第 6 讲中的短比较候选，不增独立讲次；在该讲通读时核对实际覆盖和 tokenizer 输入契约。
   - GQA/MQA：保留在第 10 讲主线，因为 KV head 数直接影响 KV cache 形状和读取量。原论文报告的是论文条件下的质量/速度折中，不写成跨模型保证。
@@ -227,7 +227,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 6 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 6 讲，覆盖 token/ID 关系、切分粒度、BPE/WordPiece/Unigram/SentencePiece、聊天特殊 token、输入探针、token 预算及词表/embedding 兼容；不含第 7 讲。
-- 扫描问题与资料范围：检查 UTF-8 字节计数是否适用于示例字符；BPE 小例子能否手算且没有冒充真实训练流程；WordPiece、Unigram 和 SentencePiece 是否清楚区分；聊天模板、特殊 token 与输入 ID 的接口主张有无普适化；4,096-token 窗口的整数请求容量是否计算正确。阅读 RFC 3629 §3、Sennrich 等人的 BPE 论文 v5 §3.2、BERT 论文 §3、SentencePiece 论文 §2–3/结论，以及 Transformers v5.17.0 官方 tokenizer algorithms 和 chat templates 文档。新知识与证据边界见 `research/tokenization-input-contract-2026.md`。
+- 扫描问题与资料范围：检查 UTF-8 字节计数是否适用于示例字符；BPE 小例子能否手算且没有冒充真实训练流程；WordPiece、Unigram 和 SentencePiece 是否清楚区分；聊天模板、特殊 token 与输入 ID 的接口主张有无普适化；4,096-token 窗口的整数请求容量是否计算正确。阅读 RFC 3629 §3、Sennrich 等人的 BPE 论文 v5 §3.2、BERT 论文 §3、SentencePiece 论文 §2–3/结论，以及 Transformers v5.17.0 官方 tokenizer algorithms 和 chat templates 文档。新知识与证据边界见 `research/跨册专题/模型架构/tokenization-input-contract-2026.md`。
 - 候选主题与去向：
   - UTF-8 与 byte-level tokenizer：在现有例子中准确限定“模”“型”各 3 字节；说明原始字节 tokenizer 和 byte-level BPE 合并字节串后的区别，不扩成 Unicode 教程。
   - BPE、WordPiece、Unigram：在本讲保留一段机制比较及来源；SentencePiece 说明为支持 BPE/Unigram 的原始文本工具。更完整的 tokenizer 训练、语言专项和模型词表设计不扩成独立讲次。
@@ -248,7 +248,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 7 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 7 讲，从 embedding 查表、位置注入、padding/位置 ID、权重共享到绝对/相对位置方案和长度边界。
-- 扫描问题与资料范围：核对 `[B,T]→[B,T,D]` 查表和位置相加的 shape、手算参数、0-based/1-based 位置编号、causal mask 与位置线索的区别、权重共享下梯度路径、固定正弦位置数例，以及 learned absolute/relative/ALiBi/RoPE 的作用位置和实验边界。阅读 Vaswani 等人原始 Transformer v7 §3.4–3.5、Shaw 等人相对位置论文 v2 §3.1–3.3、Press 等人 ALiBi 论文 v2 §1/§3/§4；来源阅读范围和证据边界见 `research/embedding-and-position-representations-2026.md`。
+- 扫描问题与资料范围：核对 `[B,T]→[B,T,D]` 查表和位置相加的 shape、手算参数、0-based/1-based 位置编号、causal mask 与位置线索的区别、权重共享下梯度路径、固定正弦位置数例，以及 learned absolute/relative/ALiBi/RoPE 的作用位置和实验边界。阅读 Vaswani 等人原始 Transformer v7 §3.4–3.5、Shaw 等人相对位置论文 v2 §3.1–3.3、Press 等人 ALiBi 论文 v2 §1/§3/§4；来源阅读范围和证据边界见 `research/跨册专题/模型架构/embedding-and-position-representations-2026.md`。
 - 候选主题与去向：
   - Embedding 查表、训练梯度与输入/输出权重共享：保留为从 ID 到初始表示的核心机制；权重共享写成模型选择，并说明输入查表梯度和标准全词表 softmax 梯度的路径不同。
   - 学习式绝对、正弦、相对位置与 ALiBi：保留短比较，指出方法改变的位置路径；不把单个论文的性能或外推结论写成普遍性质。
@@ -269,7 +269,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 8 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 8 讲，从 Self-Attention 的 Q/K/V 直觉、加权 Value 汇总，到并行性、序列长度成本、KV Cache 前置、因果遮罩热图读法和残差流更新；不含第 9 讲的 scaled dot-product 计算推导。
-- 扫描问题与资料范围：核验 attention 权重究竟表达什么、权重图能否直接作为模型解释、并行性和复杂度比较应如何限定、因果关系数与实际内存优化是否混淆，以及自回归生成、KV Cache 和残差更新的讲解边界。阅读 Vaswani 等人的 Transformer v7 §4、Dao 等人的 FlashAttention v2 §§2.2–3.3、Jain 与 Wallace 的 Attention is not Explanation v3 摘要/§§1、4.1–4.2、6，以及 Wiegreffe 与 Pinter 的 Attention is not not Explanation v2 摘要/§§1–5；具体来源位置、研究事实和证据限制见 `research/attention-mechanism-and-interpretation-2026.md`。
+- 扫描问题与资料范围：核验 attention 权重究竟表达什么、权重图能否直接作为模型解释、并行性和复杂度比较应如何限定、因果关系数与实际内存优化是否混淆，以及自回归生成、KV Cache 和残差更新的讲解边界。阅读 Vaswani 等人的 Transformer v7 §4、Dao 等人的 FlashAttention v2 §§2.2–3.3、Jain 与 Wallace 的 Attention is not Explanation v3 摘要/§§1、4.1–4.2、6，以及 Wiegreffe 与 Pinter 的 Attention is not not Explanation v2 摘要/§§1–5；具体来源位置、研究事实和证据限制见 `research/跨册专题/模型架构/attention-mechanism-and-interpretation-2026.md`。
 - 候选主题与去向：
   - Q/K/V 与按权重混合 Value：作为本讲核心，保留小向量手算并分别改变 Value 与权重，明确权重系数和被汇入内容是两条作用路径；Q/K 点积和 softmax 的完整算法移交第 9 讲。
   - Attention 权重的解释性：纳入有范围的支持性讨论。Jain/Wallace 与 Wiegreffe/Pinter 的结论存在方法论分歧，且主要证据来自 RNN 注意力任务；正文因此将单层单头权重图限定为局部路由线索，不外推为所有 Transformer/LLM 的解释结论，并建议用干预检验输入影响。
@@ -291,7 +291,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 9 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 9 讲，从 Q/K/V 投影 shape、scaled dot-product attention、softmax 数值计算与稳定性，到因果 mask、全屏蔽行边界、dense attention 复杂度及 FlashAttention/稀疏/linear attention 的简要对照；不含第 10 讲的多头结构展开。
-- 扫描问题与资料范围：核对缩放项方差推导的假设、投影和拆头后的 shape、softmax 归一化维度、因果 mask 行为、全屏蔽行的数学定义、FlashAttention 的 exact 与 IO 含义，以及 sparse/linear 方法是否被误说成只改速度。阅读 Vaswani 等人的 Transformer v7 §§3.2.1、3.2.3，Dao 等人的 FlashAttention v2 §§2.2–3.3，Beltagy 等人的 Longformer v2 摘要/§3.1，以及 Katharopoulos 等人的 Linear Transformer v2 §3.2.1；来源事实与版本边界见 `research/scaled-dot-product-attention-2026.md`。
+- 扫描问题与资料范围：核对缩放项方差推导的假设、投影和拆头后的 shape、softmax 归一化维度、因果 mask 行为、全屏蔽行的数学定义、FlashAttention 的 exact 与 IO 含义，以及 sparse/linear 方法是否被误说成只改速度。阅读 Vaswani 等人的 Transformer v7 §§3.2.1、3.2.3，Dao 等人的 FlashAttention v2 §§2.2–3.3，Beltagy 等人的 Longformer v2 摘要/§3.1，以及 Katharopoulos 等人的 Linear Transformer v2 §3.2.1；来源事实与版本边界见 `research/跨册专题/模型架构/scaled-dot-product-attention-2026.md`。
 - 候选主题与去向：
   - Scaled dot-product 主计算链：作为本讲核心，保留投影、拆头、点积、按行 softmax、加权 V 的 shape 和数值推导；输出投影与并行头结构交第 10 讲。
   - $1/\sqrt{d_h}$ 缩放：保留独立、零均值、单位方差假设下的方差推导及 d_h=2/64 的教学例；将其写作原始论文设计动机，不泛化为真实网络分布定律。
@@ -312,7 +312,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 10 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 10 讲，覆盖多头投影、各轴 shape、输出拼接、MHA/GQA/MQA 头数关系、参数量变化、增量生成的数据流和 KV Cache 容量估算；不含第 11 讲的标签右移与因果训练目标。
-- 扫描问题与资料范围：核验每头投影/输出投影维度、GQA 的组与头数关系、MQA/GQA 节省的是哪些张量、实验中质量/速度结论的适用范围，以及 KV Cache 的元素数、单位、batch 和变长序列口径。阅读 Vaswani 等人的 Transformer v7 §3.2.2、Shazeer 的 MQA v1 摘要/§§2.4、3、4.1–4.3，以及 Ainslie 等人的 GQA v1 摘要/§§2.1–2.2、3.1–3.3、5；来源与证据边界见 `research/transformer-core-mechanisms-2026.md`。
+- 扫描问题与资料范围：核验每头投影/输出投影维度、GQA 的组与头数关系、MQA/GQA 节省的是哪些张量、实验中质量/速度结论的适用范围，以及 KV Cache 的元素数、单位、batch 和变长序列口径。阅读 Vaswani 等人的 Transformer v7 §3.2.2、Shazeer 的 MQA v1 摘要/§§2.4、3、4.1–4.3，以及 Ainslie 等人的 GQA v1 摘要/§§2.1–2.2、3.1–3.3、5；来源与证据边界见 `research/跨册专题/模型架构/transformer-core-mechanisms-2026.md`。
 - 候选主题与去向：
   - MHA 的多组投影和输出重组：作为本讲核心，保留从 [B,T,D] 投影到头维、每头独立 attention、concat 和 $W_O$ 回到 D 的 shape 路径；不将头赋予固定语义功能。
   - MHA→MQA→GQA 的历史与结构折中：纳入共享 KV 头数的递进解释；把作者在不同模型和训练条件下观察到的质量/速度变化明确限定为论文证据，不写成通用保证。
@@ -334,7 +334,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 11 讲
 
 - 日期与范围：2026-10-28；chapters/02-transformer核心.md 第 11 讲，覆盖自回归分解、标签右移、因果 attention mask、token 平均交叉熵、Teacher Forcing、训练并行与逐 token 生成、prefill/decode 与 KV Cache 前置、Causal LM/Masked LM 区别、padding/loss mask、assistant-only 监督、结束标记和变长 batch。
-- 扫描问题与资料范围：核对标签移位和遮罩各自约束什么、因果 mask 如何进入 softmax、有效监督 token 的分母、Teacher Forcing 的训练/推理前缀差异、BERT 的双向 MLM 目标、assistant-only loss 的公开接口前提，以及特殊 token、停止配置和 padding 行为的适用范围。阅读 Vaswani 等人的 Transformer v7 §§3.1、3.2.3，Devlin 等人的 BERT v2 §3.1，Bengio 等人的 Scheduled Sampling v3 §§1、2.1–2.4，以及 Transformers v5.17.0 Chat Templates 和 TRL v0.29.0 SFTTrainer 官方文档。来源事实、版本和边界见 research/causal-training-and-loss-masks-2026.md。
+- 扫描问题与资料范围：核对标签移位和遮罩各自约束什么、因果 mask 如何进入 softmax、有效监督 token 的分母、Teacher Forcing 的训练/推理前缀差异、BERT 的双向 MLM 目标、assistant-only loss 的公开接口前提，以及特殊 token、停止配置和 padding 行为的适用范围。阅读 Vaswani 等人的 Transformer v7 §§3.1、3.2.3，Devlin 等人的 BERT v2 §3.1，Bengio 等人的 Scheduled Sampling v3 §§1、2.1–2.4，以及 Transformers v5.17.0 Chat Templates 和 TRL v0.29.0 SFTTrainer 官方文档。来源事实、版本和边界见 research/跨册专题/训练与优化/causal-training-and-loss-masks-2026.md。
 - 候选主题与去向：
   - 标签右移和 causal mask：作为本讲核心，分别定义预测目标对齐和 query-key 可见范围；避免重复第 9 讲完整点积推导，使用最小因果约束公式承接。
   - padding attention mask 与 loss mask：保留为调试所需的支持主题，明确前者作用于输入可见性、后者选择目标标签；不假定框架布尔语义或 shift 责任相同。
@@ -345,7 +345,7 @@ flowchart TD
   - 未发现需要改变第 6–15 讲骨架、增设讲次或调整跨册分工的候选；第 11 讲仍连接注意力机制与 Transformer Block。
 - 修改决定与结果：将因果 LM 概率写为链式分解；用 [12,44,9,31] 的输入/目标对齐表说明三行来自同一次前向；补充加性因果 mask 定义，解释未来权重归零和目标泄漏条件；把 token loss 推广为带 m_i 与有效标签分母的 token mean，并逐项复核三处 NLL；压缩重复的训练/生成例子，保留 prefill/decode 时序图和 KV Cache 交接；新增 Causal/Masked LM 对照、四类对齐/遮罩分工、assistant-only 目标 mask、token/sample reduction 差别和变长 padding 排查；收窄 EOS 与 exposure bias 结论，补上固定版本和原始论文入口。讲次及目录结构未改。
 - length_status：修改后解释性中文 2,093 字；计数剔除标题、表格、围栏内容、行内数学和链接目标后统计汉字；核心单元，下限 1,800 字，通过。
-- evidence：Transformer v7 §§3.1、3.2.3 支持 decoder 的右移目标与未来连接遮罩；BERT v2 §3.1 支持其双向 Masked LM 目标；Scheduled Sampling v3 的训练/推理差异和错误传播讨论局限于其 RNN 序列任务；Transformers v5.17.0 与 TRL v0.29.0 的模板/API 行为限定于各自固定版本。所有新事实及来源边界在 research/causal-training-and-loss-masks-2026.md。
+- evidence：Transformer v7 §§3.1、3.2.3 支持 decoder 的右移目标与未来连接遮罩；BERT v2 §3.1 支持其双向 Masked LM 目标；Scheduled Sampling v3 的训练/推理差异和错误传播讨论局限于其 RNN 序列任务；Transformers v5.17.0 与 TRL v0.29.0 的模板/API 行为限定于各自固定版本。所有新事实及来源边界在 research/跨册专题/训练与优化/causal-training-and-loss-masks-2026.md。
 - example_status：输入 [12,44,9] 对齐目标 [44,9,31]，位置 1/2/3 可见前缀依次为 [12]、[12,44]、[12,44,9]。假设正确标签概率为 0.50、0.25、0.80，负对数似然约 0.6931、1.3863、0.2231，总和 2.3026，token mean 为 0.7675；均为教学输入。assistant-only 例按假设让答案及约定结束标记参与监督，prompt 保留为上下文。
 - code_status：没有可执行代码；文本围栏呈现输入/目标示例，MathJax 和 Mermaid 不作为程序执行；未运行训练代码、测试或 PDF 构建。
 - formula_status：复核自回归链式分解、1-based query/key 的 C_ij 条件、softmax 后未来权重为零、token mean 的符号和分母定义及 NLL 手算。未运行模型。
@@ -358,7 +358,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 12 讲
 
 - 日期与范围：2026-10-28；chapters/02-transformer核心.md 第 12 讲，覆盖 Pre-LN block 的两条残差支路、Attention 与逐位置 MLP 的信息路径、MLP 维度与参数账本、Encoder/Decoder-only/Encoder-decoder 的注意力分支，以及 Block 输出到语言模型头的接口。
-- 扫描问题与资料范围：核对原始 Transformer 的子层顺序、残差宽度、MLP 是否跨 token 共享参数、标准 FFN 的维度与激活、门控 FFN 的证据范围、Pre-LN/Post-LN 记号，以及 encoder-decoder 的 Cross-Attention 查询/键值来源。阅读 Vaswani 等人的 Transformer v7 §§3.1、3.2.3、3.3，Xiong 等人的 Layer Normalization 论文 v2 摘要，以及 Shazeer 的 GLU Variants Improve Transformer v1 摘要。事实和来源边界见 research/transformer-block-and-feed-forward-2026.md；Pre-LN 梯度与 warm-up 的更完整研究事实还见 research/adam-adamw-and-learning-rate-schedules-2026.md。
+- 扫描问题与资料范围：核对原始 Transformer 的子层顺序、残差宽度、MLP 是否跨 token 共享参数、标准 FFN 的维度与激活、门控 FFN 的证据范围、Pre-LN/Post-LN 记号，以及 encoder-decoder 的 Cross-Attention 查询/键值来源。阅读 Vaswani 等人的 Transformer v7 §§3.1、3.2.3、3.3，Xiong 等人的 Layer Normalization 论文 v2 摘要，以及 Shazeer 的 GLU Variants Improve Transformer v1 摘要。事实和来源边界见 research/book-01-core-30/transformer-block-and-feed-forward-2026.md；Pre-LN 梯度与 warm-up 的更完整研究事实还见 research/跨册专题/综合研究/adam-adamw-and-learning-rate-schedules-2026.md。
 - 候选主题与去向：
   - Attention 与逐位置 MLP：作为本讲核心，沿同一 residual stream 解释先跨位置汇入上下文、再逐位置做共享参数的非线性重组；不重复第 8–10 讲 attention 的内部推导。
   - MLP 中间宽度、标准参数量与门控变体：给出两层线性层的 shape 和参数账本；GLU 只作有范围的技术演进例子，不将论文特定质量结果写成普遍优势。
@@ -380,7 +380,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 13 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 13 讲，覆盖残差直通路径、LayerNorm/RMSNorm 的统计与仿射参数、Pre-LN/Post-LN 的计算顺序、数值例子和训练排查信号。
-- 扫描问题与资料范围：核对 LayerNorm 相对 BatchNorm 的原始动机、每 token 特征统计口径、总体方差与 epsilon、RMSNorm 省略去均值的假设、LayerNorm/RMSNorm 对整体平移的响应、原始 Transformer 的 Norm 放置，以及 Pre-LN/Post-LN 梯度路径和 warm-up 结论范围。阅读 Ba 等人 Layer Normalization 原论文摘要、Zhang 与 Sennrich RMSNorm 论文摘要、Vaswani 等人的 Transformer v7 §3.1、Xiong 等人的论文 v2 摘要，以及 PyTorch v2.14 LayerNorm/RMSNorm 官方 API 文档。来源内容与证据边界见 `research/normalization-and-residual-2026.md`。
+- 扫描问题与资料范围：核对 LayerNorm 相对 BatchNorm 的原始动机、每 token 特征统计口径、总体方差与 epsilon、RMSNorm 省略去均值的假设、LayerNorm/RMSNorm 对整体平移的响应、原始 Transformer 的 Norm 放置，以及 Pre-LN/Post-LN 梯度路径和 warm-up 结论范围。阅读 Ba 等人 Layer Normalization 原论文摘要、Zhang 与 Sennrich RMSNorm 论文摘要、Vaswani 等人的 Transformer v7 §3.1、Xiong 等人的论文 v2 摘要，以及 PyTorch v2.14 LayerNorm/RMSNorm 官方 API 文档。来源内容与证据边界见 `research/book-01-core-30/normalization-and-residual-2026.md`。
 - 候选主题与去向：
   - 残差结构与 Jacobian 直通项：作为本讲核心，保留一个二维数值例及局部导数解释；不重复第 12 讲完整 Block 前向。
   - LayerNorm 与 RMSNorm：作为同一问题下的两种特征重标定方法，补充原论文动机、总体方差/RMS 手算、平移反事实及仿射参数的作用；具体模型选择和 kernel 性能不在本讲做普遍比较。
@@ -402,7 +402,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 14 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 14 讲，覆盖 RoPE 的二维旋转/相对位移推导、位置扩展例、窗口预算、有效使用能力和长上下文评测设计；最大窗口、位置扩展算法全量比较和 RAG 深入内容仍转第二十一册/第二册。
-- 扫描问题与资料范围：核对 RoPE 的二维 Q/K 点积符号、不同频率维度、标准 Value 路径、相对位置性质与外推边界；核对 PI 的位置索引缩放和特定实验，YaRN 的频率插值与 logits 温度；区分位置映射、服务窗口、注意力计算成本和真实任务能力；检查证据位置、填充、上下文长度、任务类型和基座知识是否需要分别控制。阅读 RoFormer v4 §§3.1–3.3，PI v2 引言/§§2.2–2.3/§§3.3–3.5，YaRN v3 摘要/引言/§§3.1–3.3/§4.1，Lost in the Middle v3 摘要，ACL 2025 LongBench v2 与 100-LongBench 论文摘要/引言/评测说明，LongSocialBench 的 EMNLP 2026 摘要，以及 2026-05 arXiv 预印本 Positional Failures 的摘要、评测设计和结果。来源及版本边界见 `research/rope-long-context-evaluation-2026.md`。
+- 扫描问题与资料范围：核对 RoPE 的二维 Q/K 点积符号、不同频率维度、标准 Value 路径、相对位置性质与外推边界；核对 PI 的位置索引缩放和特定实验，YaRN 的频率插值与 logits 温度；区分位置映射、服务窗口、注意力计算成本和真实任务能力；检查证据位置、填充、上下文长度、任务类型和基座知识是否需要分别控制。阅读 RoFormer v4 §§3.1–3.3，PI v2 引言/§§2.2–2.3/§§3.3–3.5，YaRN v3 摘要/引言/§§3.1–3.3/§4.1，Lost in the Middle v3 摘要，ACL 2025 LongBench v2 与 100-LongBench 论文摘要/引言/评测说明，LongSocialBench 的 EMNLP 2026 摘要，以及 2026-05 arXiv 预印本 Positional Failures 的摘要、评测设计和结果。来源及版本边界见 `research/跨册专题/评测与安全/rope-long-context-evaluation-2026.md`。
 - 候选主题与去向：
   - RoPE 相对位移机制：作为本讲核心，保留旋转矩阵推导和单位向量手算，不重复第 7 讲位置方法总览或第 9 讲注意力完整推导。
   - Position Interpolation：加一个 4K→8K 的位置索引缩放例，说明插值会改变相对距离尺度；只用 PI 作为代表机制，不外推论文模型结果。
@@ -425,7 +425,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 15 讲
 
 - 日期与范围：2026-10-28；`chapters/02-transformer核心.md` 第 15 讲，覆盖字符级 next-character 数据、decoder-only MiniGPT 的 embedding/causal attention/Pre-LN block/MLP、训练 loss、采样生成、shape 路径及教学边界。
-- 扫描问题与资料范围：核对重复数据长度与字符词表、随机窗口的 x/y 一位对齐、因果 mask 切片、Q/K/V 头维、logits 与 target 的损失接口、逐步采样 shape、生成超过 block size 后的上下文裁剪和位置编号。检查仓库 Python/PyTorch 锁定值；阅读 PyTorch 2.12 `cross_entropy` 和 `multinomial` 官方文档。外部 API 事实及版本边界见 `research/minigpt-pytorch-api-2026.md`。
+- 扫描问题与资料范围：核对重复数据长度与字符词表、随机窗口的 x/y 一位对齐、因果 mask 切片、Q/K/V 头维、logits 与 target 的损失接口、逐步采样 shape、生成超过 block size 后的上下文裁剪和位置编号。检查仓库 Python/PyTorch 锁定值；阅读 PyTorch 2.12 `cross_entropy` 和 `multinomial` 官方文档。外部 API 事实及版本边界见 `research/book-01-core-30/minigpt-pytorch-api-2026.md`。
 - 候选主题与去向：
   - 最小端到端实现：保留本讲的字符级小模型作为第 6–14 讲机制闭环，不改成使用预训练库的高层封装。
   - 右移标签与 causal mask：在本讲的实际数据和 mask 中给逐位置例子，强调目标定义和可见输入是两个不同约束；不重复展开前文的训练目标理论。
@@ -446,7 +446,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 16 讲
 
 - 日期与范围：2026-10-28；`chapters/03-预训练与规模化.md` 第 16 讲，从预训练目标、数据来源/清洗/去重、tokenizer 与 packing，到训练监控、checkpoint 评估及 base model 到后训练的交接。本轮不含第 17–18 讲内容。
-- 扫描问题与资料范围：核对 next-token 目标能支持哪些能力主张；exact/near dedup 与 benchmark overlap 分别支持什么判断；EOS 分隔符是否落实 attention 边界；packing 的 mask 与样本目标如何对应；checkpoint 的状态恢复和逐位复现是否被混为一谈；如何按分领域结果选择 checkpoint。阅读 GPT-3、Deduplicating Training Data Makes Language Models Better（ACL 2022）、Task Contamination（AAAI 2024）、Packing and Masking Strategies（ACL 2024）、InstructGPT 原始论文，以及 PyTorch 2.14 checkpoint 与 reproducibility 官方文档。知识点、原文范围和证据边界见 `research/pretraining-data-packing-checkpoints-2026.md`。
+- 扫描问题与资料范围：核对 next-token 目标能支持哪些能力主张；exact/near dedup 与 benchmark overlap 分别支持什么判断；EOS 分隔符是否落实 attention 边界；packing 的 mask 与样本目标如何对应；checkpoint 的状态恢复和逐位复现是否被混为一谈；如何按分领域结果选择 checkpoint。阅读 GPT-3、Deduplicating Training Data Makes Language Models Better（ACL 2022）、Task Contamination（AAAI 2024）、Packing and Masking Strategies（ACL 2024）、InstructGPT 原始论文，以及 PyTorch 2.14 checkpoint 与 reproducibility 官方文档。知识点、原文范围和证据边界见 `research/跨册专题/训练与优化/pretraining-data-packing-checkpoints-2026.md`。
 - 候选主题与去向：
   - 预训练数据治理与过滤误差：本讲增加来源/采集时间/使用限制/处理版本的记录要求，并指出语言形式过滤可能同时移除目标信号；采样配比和数据质量效应留给第 17 讲。
   - 重复数据和污染：本讲保留最小机制与训练/验证重叠风险，改掉“只要出现 benchmark 就会虚高”的绝对句；详细污染检测与 data mixture 仍在第 17 讲展开。
@@ -467,7 +467,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 17 讲
 
 - 日期与范围：2026-10-28；`chapters/03-预训练与规模化.md` 第 17 讲，覆盖 scaling law、compute-optimal 预算、数据质量与 mixture、合成数据、重复数据、benchmark contamination 及训练预算决策；不含第 18 讲分布式训练。
-- 扫描问题与资料范围：核对 scaling law 的目标变量和测试范围；$C\approx6ND$ 的参数口径与 FLOPs 假设；Chinchilla 结论能否外推到新模型/数据；数据质量和 mixture 是否被写成普遍因果；不同合成数据类型、生成成本与预算如何比较；重复/benchmark overlap 能支持哪些记忆或成绩推断。阅读 Kaplan scaling law、Chinchilla、DoReMi、Kang 合成数据研究、Roberts 2026 预印本、Subramanyam ICLR 2026、Lee et al. ACL 2022、GPT-3 原论文和 Li 与 Flanigan AAAI 2024。具体证据和边界见 `research/scaling-laws-data-mixtures-2026.md`。
+- 扫描问题与资料范围：核对 scaling law 的目标变量和测试范围；$C\approx6ND$ 的参数口径与 FLOPs 假设；Chinchilla 结论能否外推到新模型/数据；数据质量和 mixture 是否被写成普遍因果；不同合成数据类型、生成成本与预算如何比较；重复/benchmark overlap 能支持哪些记忆或成绩推断。阅读 Kaplan scaling law、Chinchilla、DoReMi、Kang 合成数据研究、Roberts 2026 预印本、Subramanyam ICLR 2026、Lee et al. ACL 2022、GPT-3 原论文和 Li 与 Flanigan AAAI 2024。具体证据和边界见 `research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md`。
 - 候选主题与去向：
   - scaling law 与预算分配：保留本讲主线，补 held-out language modeling loss 的目标边界、拟合式、计算量近似和 Chinchilla 特定设定；不将 loss scaling 当作下游能力定律。
   - 数据质量和 mixture 优化：保留任务相关性和独立评估；增加 DoReMi 作为代理优化案例，结果限于该研究的模型、数据和任务。
@@ -487,7 +487,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 18 讲
 
 - 日期与范围：2026-10-28；`chapters/03-预训练与规模化.md` 第 18 讲，覆盖训练状态显存、Data Parallel/DDP、ZeRO、FSDP、Tensor/Pipeline/3D Parallelism、activation checkpointing、collective、设备拓扑、训练指标、profiling 与分片 checkpoint 恢复；不含具体框架配置教程或性能 benchmark。
-- 扫描问题与资料范围：逐项核对参数、梯度、Adam 状态的显存口径；DDP 梯度同步与本地更新前提；ZeRO/FSDP 的分片范围、all-gather/reduce-scatter 和 API 版本差异；TP/PP 的切分位置与通信；pipeline bubble、activation recomputation、DCP 分片读取与恢复边界；并行策略和 MFU/利用率结论是否过度外推。阅读 PyTorch 2.14 DDP、FSDP1/FSDP2、Distributed Checkpoint 与 checkpoint 文档，DeepSpeed ZeRO v0.19.9，ZeRO、Megatron-LM、GPipe、Chen 等原始论文。来源事实、阅读位置和证据范围见 `research/distributed-training-parallelism-2026.md`。
+- 扫描问题与资料范围：逐项核对参数、梯度、Adam 状态的显存口径；DDP 梯度同步与本地更新前提；ZeRO/FSDP 的分片范围、all-gather/reduce-scatter 和 API 版本差异；TP/PP 的切分位置与通信；pipeline bubble、activation recomputation、DCP 分片读取与恢复边界；并行策略和 MFU/利用率结论是否过度外推。阅读 PyTorch 2.14 DDP、FSDP1/FSDP2、Distributed Checkpoint 与 checkpoint 文档，DeepSpeed ZeRO v0.19.9，ZeRO、Megatron-LM、GPipe、Chen 等原始论文。来源事实、阅读位置和证据范围见 `research/跨册专题/训练与优化/distributed-training-parallelism-2026.md`。
 - 候选主题与去向：
   - DDP 作为可放入单卡模型的基线：保留本讲，明确 rank 数据切分、反向同步和相同初始/优化器状态下的副本更新条件；loss reduction、局部 batch 和 hook 等会影响梯度聚合口径。
   - ZeRO/FSDP 状态分片：保留核心讲解，分别说明 optimizer state、gradient、parameter 的分片阶段，并标注 FSDP1/FSDP2 API 差异；具体峰值、预取与恢复拓扑依框架和配置。
@@ -508,7 +508,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 19 讲
 
 - 日期与范围：2026-10-28；`chapters/04-后训练与对齐.md` 第 19 讲，覆盖 base/instruct 行为边界、指令数据、assistant-only 监督选择、chat template、单轮/多轮、system prompt、合成指令、SFT/RLHF/DPO 关系和评估；第 20 讲承担 SFT 目标、标签移位与代码实现的主讲。
-- 扫描问题与资料范围：核对指令微调是否被误写为保证用户意图/安全的机制；SFT 与 instruction tuning 的概念层次；assistant-only loss 是否被说成普遍规则以及 mask 对输入上下文的影响；模板如何序列化和追加 generation prompt；数据质量、任务覆盖、数量和多样性的证据是否支持普遍排名；合成数据生成、过滤和评估成本；system prompt 与运行时权限边界；单轮训练对多轮行为的证据。阅读 InstructGPT、FLAN、LIMA、Self-Instruct、QDIT 原始论文/会议页面，Transformers v5.17.0 与 TRL v1.16.0 官方文档，以及 2026 年后训练综述预印本和 ICLR RL compute scaling 论文摘要。来源范围和事实边界见 `research/instruction-tuning-data-and-templates-2026.md`。
+- 扫描问题与资料范围：核对指令微调是否被误写为保证用户意图/安全的机制；SFT 与 instruction tuning 的概念层次；assistant-only loss 是否被说成普遍规则以及 mask 对输入上下文的影响；模板如何序列化和追加 generation prompt；数据质量、任务覆盖、数量和多样性的证据是否支持普遍排名；合成数据生成、过滤和评估成本；system prompt 与运行时权限边界；单轮训练对多轮行为的证据。阅读 InstructGPT、FLAN、LIMA、Self-Instruct、QDIT 原始论文/会议页面，Transformers v5.17.0 与 TRL v1.16.0 官方文档，以及 2026 年后训练综述预印本和 ICLR RL compute scaling 论文摘要。来源范围和事实边界见 `research/跨册专题/训练与优化/instruction-tuning-data-and-templates-2026.md`。
 - 候选主题与去向：
   - 指令微调任务与未见任务泛化：保留为本讲主线，以 FLAN 作为特定评测案例；不将任务数扩展写成单调提升规律。
   - 数据质量、覆盖和数量：保留并改为多变量判断；用 LIMA 的小规模精选样本、FLAN 的任务扩展和 QDIT 的质量/多样性权衡对照，不提炼单一数据配方。
@@ -530,7 +530,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 20 讲
 
 - 日期与范围：2026-10-29；`chapters/04-后训练与对齐.md` 第 20 讲 SFT，覆盖监督目标、对话格式、label mask、causal shift、packing/padding、全参微调/LoRA/QLoRA、学习率与过拟合、能力遗忘、数据质量和评估；不改变讲次、章节顺序或书册边界。
-- 扫描问题与资料范围：核对 assistant-only loss 是不是通用必需设置；`input_ids`、attention mask、labels 和 causal shift 各自控制什么；`ignore_index=-100` 和 mean reduction 的分母口径；EOS 能否隔离 packed 样本；LoRA 参数量能否推出显存和质量；QLoRA 的性能对照是否覆盖 33B/65B；PEFT 是否能避免遗忘；SFT 后的任务提升和旧能力回归如何评估。阅读 PyTorch 2.14 `CrossEntropyLoss` 官方 API、LoRA 原论文 v2、QLoRA 原论文及其 Limitations/Discussion、Kalajdzievski 的遗忘研究、ACL 2024 packing 论文；另复核 TRL v1.16.0 SFTTrainer 文档。新事实和证据边界见 `research/sft-adaptation-loss-and-forgetting-2026.md`，模板接口背景见 `research/instruction-tuning-data-and-templates-2026.md`。
+- 扫描问题与资料范围：核对 assistant-only loss 是不是通用必需设置；`input_ids`、attention mask、labels 和 causal shift 各自控制什么；`ignore_index=-100` 和 mean reduction 的分母口径；EOS 能否隔离 packed 样本；LoRA 参数量能否推出显存和质量；QLoRA 的性能对照是否覆盖 33B/65B；PEFT 是否能避免遗忘；SFT 后的任务提升和旧能力回归如何评估。阅读 PyTorch 2.14 `CrossEntropyLoss` 官方 API、LoRA 原论文 v2、QLoRA 原论文及其 Limitations/Discussion、Kalajdzievski 的遗忘研究、ACL 2024 packing 论文；另复核 TRL v1.16.0 SFTTrainer 文档。新事实和证据边界见 `research/跨册专题/训练与优化/sft-adaptation-loss-and-forgetting-2026.md`，模板接口背景见 `research/跨册专题/训练与优化/instruction-tuning-data-and-templates-2026.md`。
 - 候选主题与去向：
   - SFT 目标、assistant-only 与标签/上下文边界：保留为本讲核心，说明 assistant-only 是常见可选目标，按任务选择；用 `input_ids`/labels 轨迹解释被 mask token 仍可作上下文。
   - Causal shift、ignore index 与归一化：保留实现主线，区分 attention mask、目标 mask、模型接口中的 shift 责任；补按有效目标 token 求平均的公式和手算，不把代码当作推导替代。
@@ -552,7 +552,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 21 讲
 
 - 日期与范围：2026-10-29；`chapters/04-后训练与对齐.md` 第 21 讲，覆盖 PPO-style RLHF 的代表性流程、偏好数据和 Reward Model 的代理角色、policy/reference/value 组件、PPO clipped objective、KL 正则、rollout/credit assignment、reward hacking、over-optimization、DPO 对照及评估；不改变讲次顺序或书册边界。
-- 扫描问题与资料范围：检查 InstructGPT 三阶段路线是否被误写成所有偏好优化的固定流程；chosen/rejected 和 RM 标量能否代表客观正确或跨 prompt 质量；PPO clip 是否构成硬 trust region；reference KL 能否保证旧能力/安全；逐 token log-ratio 的单样本估计是否与完整分布 forward KL 混淆；RM 过度优化证据是否被外推；DPO 的离线固定数据阶段是否被误写成数据从未由 policy 生成。阅读 InstructGPT §3/结果摘要、PPO 原论文 §2–3、Stiennon 摘要论文 §3.4/§4.3/limitations、DPO 原论文 §1/§4/§5.1；来源位置、版本和适用边界见 `research/rlhf-preference-and-policy-optimization-2026.md`。
+- 扫描问题与资料范围：检查 InstructGPT 三阶段路线是否被误写成所有偏好优化的固定流程；chosen/rejected 和 RM 标量能否代表客观正确或跨 prompt 质量；PPO clip 是否构成硬 trust region；reference KL 能否保证旧能力/安全；逐 token log-ratio 的单样本估计是否与完整分布 forward KL 混淆；RM 过度优化证据是否被外推；DPO 的离线固定数据阶段是否被误写成数据从未由 policy 生成。阅读 InstructGPT §3/结果摘要、PPO 原论文 §2–3、Stiennon 摘要论文 §3.4/§4.3/limitations、DPO 原论文 §1/§4/§5.1；来源位置、版本和适用边界见 `research/跨册专题/训练与优化/rlhf-preference-and-policy-optimization-2026.md`。
 - 候选主题与去向：
   - PPO-style SFT→RM→PPO：作为代表性流程保留，注明 InstructGPT 的任务与 prompt 分布边界；不写成所有 RLHF/DPO 配方的必要顺序。
   - Reward Model 排序概率、pairwise loss 与代码：移至第 23 讲作为唯一完整主讲；第 21 讲保留代理分数职责说明并链接至 `#pairwise-ranking-loss`，避免重复公式和代码。
@@ -575,7 +575,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 22 讲
 
 - 日期与范围：2026-10-29；`chapters/04-后训练与对齐.md` 第 22 讲，覆盖标准离线 DPO 的问题定义、偏好数据、reference policy、KL 正则化 reward 目标至 DPO loss 的推导、beta、SFT/RLHF 对照、序列长度口径、评估和失败模式；不改变讲次顺序或书册边界。
-- 扫描问题与资料范围：核对标准 DPO 与 PPO-style RLHF 的训练阶段边界；DPO 理论等价依赖哪些 KL/偏好模型/reference 假设；$Z(x)$ 为何在同 prompt pair 中抵消；reference 是否是硬 KL 上限；beta 的理论作用与 loss 缩放有何区别；序列 log probability 求和和 token 平均是否改变 pair margin；SimPO 与 DPO 的 reference/length 选择；2026 年是否有与 likelihood displacement/长度正则相关的新证据。阅读 DPO 原论文 §§3–5.1 与 Appendix A 对应推导，SimPO 原论文 §§2.1–2.3/§4 的方法与实验分析，以及 2026 年 arXiv 预印本摘要和 §1。来源版本与证据边界见 `research/dpo-preference-objective-and-length-2026.md`。
+- 扫描问题与资料范围：核对标准 DPO 与 PPO-style RLHF 的训练阶段边界；DPO 理论等价依赖哪些 KL/偏好模型/reference 假设；$Z(x)$ 为何在同 prompt pair 中抵消；reference 是否是硬 KL 上限；beta 的理论作用与 loss 缩放有何区别；序列 log probability 求和和 token 平均是否改变 pair margin；SimPO 与 DPO 的 reference/length 选择；2026 年是否有与 likelihood displacement/长度正则相关的新证据。阅读 DPO 原论文 §§3–5.1 与 Appendix A 对应推导，SimPO 原论文 §§2.1–2.3/§4 的方法与实验分析，以及 2026 年 arXiv 预印本摘要和 §1。来源版本与证据边界见 `research/跨册专题/综合研究/dpo-preference-objective-and-length-2026.md`。
 - 候选主题与去向：
   - KL-regularized reward 闭式解和 DPO 的 Bradley–Terry 推导：作为本讲核心，逐步展示 $Z(x)$ 的消项及 reference-adjusted margin；理论关系不外推成不依赖假设的等价。
   - beta：保留为 KL 惩罚系数和 loss logit/梯度尺度的双重解释；不把其说成硬概率上限或独立的更新强度旋钮。
@@ -597,7 +597,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 23 讲
 
 - 日期与范围：2026-10-29；`chapters/04-后训练与对齐.md` 第 23 讲，覆盖 RM 的对象与标注目标、chosen/rejected pairwise loss、模型打分结构、RM 校准与任务切片评估、分布偏移、reward hacking、过度优化、过度拒答和独立 verifier；不调整讲次顺序或书册边界。
-- 扫描问题与资料范围：核对标注来源是否被误写成一律是人类偏好，Bradley–Terry sigmoid 与 batch 平均目标是否定义完整，RM head pooling 是否被写成统一实现，整体准确率与校准/分领域/真实任务验证的区别，RewardBench 的样本生成和下游相关性限制，proxy 优化退化与 KL 的证据范围，以及过度拒答是否被写成必然结果。阅读 Ouyang §3.5、Stiennon §3.4/§4.3/limitations（此前证据记录见 RLHF research note）、Gao et al. 摘要/§1/§2.1/§3.2–3.6、RewardBench v2 摘要/§1/§5.2/附录 A；版本、结论及边界见 `research/reward-model-evaluation-and-overoptimization-2026.md`。
+- 扫描问题与资料范围：核对标注来源是否被误写成一律是人类偏好，Bradley–Terry sigmoid 与 batch 平均目标是否定义完整，RM head pooling 是否被写成统一实现，整体准确率与校准/分领域/真实任务验证的区别，RewardBench 的样本生成和下游相关性限制，proxy 优化退化与 KL 的证据范围，以及过度拒答是否被写成必然结果。阅读 Ouyang §3.5、Stiennon §3.4/§4.3/limitations（此前证据记录见 RLHF research note）、Gao et al. 摘要/§1/§2.1/§3.2–3.6、RewardBench v2 摘要/§1/§5.2/附录 A；版本、结论及边界见 `research/跨册专题/训练与优化/reward-model-evaluation-and-overoptimization-2026.md`。
 - 候选主题与去向：
   - Bradley–Terry pairwise loss、数值例和 PyTorch demo：作为 RM 唯一完整主讲保留在第 23 讲；与第 21 讲的高层职责介绍及章节内锚点相连，不重复推导。
   - RM 校准和评估：用 accuracy/loss、分差概率校准、任务切片、反事实扰动和外部 verifier 表呈现；RewardBench 作一个有边界的评测例，不把其准确率等同下游训练收益。
@@ -617,7 +617,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 24 讲
 
 - 日期与范围：2026-10-29；`chapters/05-推理、部署与评估.md` 第 24 讲，覆盖 logits 到输出选择、greedy、sampling、temperature、top-k/top-p、beam search、repetition/presence/frequency penalty、EOS/end-of-turn 与 runtime stop、幻觉边界、任务评估及 Best-of-N/self-consistency；不调整讲次顺序或书册边界。
-- 扫描问题与资料范围：检查“手算例子”是否可复算，top-p 是否明确首次越阈 token 的边界，beam/temperature 是否被写成对现代聊天或事实性的普遍规律，重复惩罚和 presence/frequency 参数是否误当作跨框架统一定义，模型控制 token 是否与运行时停止条件混淆，self-consistency 与 Best-of-N 的选择机制和测试时成本是否区分，受约束解码能保证到什么范围。阅读 Holtzman et al. arXiv:1904.09751v2 摘要、引言、GPT-2/WebText 实验设置及重复/人工评估结果；Wang et al. arXiv:2203.11171v4 摘要、§3.2 和采样配置；Hugging Face Transformers GenerationConfig 与当前 logits_process.py 实现；OpenAI Chat Completions presence/frequency penalty 与 stop 文档。Snell 等人的 test-time compute 来源范围沿用 `research/test-time-compute-and-evaluation-2026.md`。版本、阅读位置及结论边界见 `research/decoding-sampling-and-test-time-compute-2026.md`。
+- 扫描问题与资料范围：检查“手算例子”是否可复算，top-p 是否明确首次越阈 token 的边界，beam/temperature 是否被写成对现代聊天或事实性的普遍规律，重复惩罚和 presence/frequency 参数是否误当作跨框架统一定义，模型控制 token 是否与运行时停止条件混淆，self-consistency 与 Best-of-N 的选择机制和测试时成本是否区分，受约束解码能保证到什么范围。阅读 Holtzman et al. arXiv:1904.09751v2 摘要、引言、GPT-2/WebText 实验设置及重复/人工评估结果；Wang et al. arXiv:2203.11171v4 摘要、§3.2 和采样配置；Hugging Face Transformers GenerationConfig 与当前 logits_process.py 实现；OpenAI Chat Completions presence/frequency penalty 与 stop 文档。Snell 等人的 test-time compute 来源范围沿用 `research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`。版本、阅读位置及结论边界见 `research/跨册专题/数据与实验/decoding-sampling-and-test-time-compute-2026.md`。
 - 候选主题与去向：
   - greedy、sampling、temperature、top-k/top-p、beam 和 repetition penalty：作为本讲核心机制，新增同输入数值手算与任务评估条件。
   - Transformers 当前列出的 min-p、top-h、typical-p、epsilon/eta cutoff：以一张支持表识别其筛选依据；只作为框架选项，不扩写成独立算法课，运行时文档和默认值按固定版本核对。
@@ -639,7 +639,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 25 讲
 
 - 日期与范围：2026-10-29；`chapters/05-推理、部署与评估.md` 第 25 讲，覆盖自回归推理的数据流、prefill/decode、逐层 K/V 缓存、固定长度与变长 batch 的容量估算、MHA/GQA/MQA 对 KV 载荷的影响、TTFT/TPOT/吞吐、batching、continuous batching、PagedAttention、服务瓶颈和缓存压缩/前缀复用；未改变讲次或章节边界。
-- 扫描问题与资料范围：核对“无 cache 时重算”的可数工作量、KV 公式对变长请求和并行分片的口径、prefill/decode 的瓶颈是否被写成定律、GQA/MQA 能否被理解为推理时可切换开关、PagedAttention 与 scheduler/cache manager 的职责、碎片收益边界、当前 vLLM 文档是否代表当前实现，以及 2026 KVSET/UltraQuant 结果的负载与硬件适用范围。阅读 Kwon et al. PagedAttention arXiv:2309.06180v1 摘要、§§1–4.6、§§6–7、§10；KVSET arXiv:2609.27746v1 摘要、§§1–3、§5 与限制说明；UltraQuant arXiv:2606.20474v3 摘要、§§2–9、附录 A/B/C/E；vLLM 当前 Paged Attention 设计页的历史文档 Warning。来源版本、阅读位置和事实边界见 `research/kv-cache-capacity-paging-and-compression-2026.md`。
+- 扫描问题与资料范围：核对“无 cache 时重算”的可数工作量、KV 公式对变长请求和并行分片的口径、prefill/decode 的瓶颈是否被写成定律、GQA/MQA 能否被理解为推理时可切换开关、PagedAttention 与 scheduler/cache manager 的职责、碎片收益边界、当前 vLLM 文档是否代表当前实现，以及 2026 KVSET/UltraQuant 结果的负载与硬件适用范围。阅读 Kwon et al. PagedAttention arXiv:2309.06180v1 摘要、§§1–4.6、§§6–7、§10；KVSET arXiv:2609.27746v1 摘要、§§1–3、§5 与限制说明；UltraQuant arXiv:2606.20474v3 摘要、§§2–9、附录 A/B/C/E；vLLM 当前 Paged Attention 设计页的历史文档 Warning。来源版本、阅读位置和事实边界见 `research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md`。
 - 候选主题与去向：
   - K/V 重算、prefill/decode 和缓存容量：作为第一册的核心机制保留；用一次 prompt 与两次输出的前向轨迹说明缓存复用，用 `sum(T_i)` 处理变长请求；更复杂的混合注意力、并行分片和 runtime 账本留作目标引擎容量验证。
   - MHA/GQA/MQA：只讲 `H_kv` 对公式的线性影响，并指出这是模型 checkpoint 的结构属性，不是同 checkpoint 的运行时旋钮；结构质量与模型训练沿第 10 讲和专题材料继续。
@@ -661,7 +661,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 26 讲
 
 - 日期与范围：2026-10-29；`chapters/05-推理、部署与评估.md` 第 26 讲，覆盖 dense attention 的矩阵与 IO 账本、online softmax、tiling/recomputation、前反向存储、dense/sparse/linearized attention 区分、训练与 prefill/decode、长上下文边界及 FlashAttention-1 至 FA4 硬件演进；不改变讲次顺序、篇章边界或书册契约。
-- 扫描问题与资料范围：核对 `O(T²)` 是计算还是显式中间存储；online softmax 是否给出可复算的块合并；“exact”是否误成 bitwise 精确或涵盖低精度/稀疏变体；backward 的保存与重算是什么；prefill、decode、TTFT 是否被写成普遍规律；FlashAttention-2/3/4 演进和性能数字是否受硬件、dtype、shape、runtime 与 baseline 约束；相似标题的 FP4 预印本是否容易与 FA4 主线混淆。阅读 Dao et al. arXiv:2205.14135v2 摘要、§§2.2–5、附录 B/C；Dao arXiv:2307.08691v1 摘要、§§3–5；Shah et al. arXiv:2407.08608v2 摘要、§§2.2–5 与 limitations；Zadouri et al. arXiv:2603.05451v1 摘要、§§2–5、附录 A.1；Dao-AILab 官方仓库当前 README；Hu arXiv:2609.04105v1 摘要。版本、阅读范围和证据限制见 `research/flashattention-io-softmax-and-hardware-evolution-2026.md`。
+- 扫描问题与资料范围：核对 `O(T²)` 是计算还是显式中间存储；online softmax 是否给出可复算的块合并；“exact”是否误成 bitwise 精确或涵盖低精度/稀疏变体；backward 的保存与重算是什么；prefill、decode、TTFT 是否被写成普遍规律；FlashAttention-2/3/4 演进和性能数字是否受硬件、dtype、shape、runtime 与 baseline 约束；相似标题的 FP4 预印本是否容易与 FA4 主线混淆。阅读 Dao et al. arXiv:2205.14135v2 摘要、§§2.2–5、附录 B/C；Dao arXiv:2307.08691v1 摘要、§§3–5；Shah et al. arXiv:2407.08608v2 摘要、§§2.2–5 与 limitations；Zadouri et al. arXiv:2603.05451v1 摘要、§§2–5、附录 A.1；Dao-AILab 官方仓库当前 README；Hu arXiv:2609.04105v1 摘要。版本、阅读范围和证据限制见 `research/跨册专题/模型架构/flashattention-io-softmax-and-hardware-evolution-2026.md`。
 - 候选主题与去向：
   - Dense FlashAttention-1 的 IO-aware tiling、online softmax 与训练重算：保留为本讲主线，补逐步手算和内存/计算量区分。
   - FlashAttention-2/3/4：纳入一张硬件代际表，说明 work partition/occupancy、Hopper asynchronous/TMA/FP8 与 Blackwell pipeline co-design；不独立增讲，性能数字仅作为绑定设置的案例。
@@ -682,7 +682,7 @@ flowchart TD
 ## 2026-10-29：第 27 讲量化与部署
 
 - `scope`：第一册第五正文文件 `05-推理、部署与评估.md` 第 27 讲；覆盖数值格式、权重 payload 和 scale 元数据、线性量化手算、量化粒度、weight-only、PTQ/QAT、GPTQ/AWQ、端到端部署评估；未改变讲次顺序、篇章边界或书册契约。
-- `chapter_scan`：检索日期 2026-10-29；问题包括 FP8 是否可视为单一格式、FP4 与 INT4 是否混淆、权重 payload 如何换算到 GB/GiB、scale 元数据是否会改变模型容量估计、GPTQ/AWQ 的校准输入如何参与误差降低、weight bit 是否会被误解为 compute bit，以及 2026 低比特 PTQ 候选是否值得进入第一册主线。阅读 Transformer Engine 2.20.2 FP8 Current Scaling 与 NVFP4 官方文档、GPTQ arXiv v2 方法/校准/实验段落、AWQ MLSys 2024 论文及 arXiv HTML 的激活通道缩放段落、PyTorch QAT 官方博客；近期 AAAC v2、D²Quant v2 和 SliderQuant v1 仅读 arXiv 摘要。版本、具体阅读位置和证据限制见 `research/weight-quantization-formats-and-ptq-2026.md`。
+- `chapter_scan`：检索日期 2026-10-29；问题包括 FP8 是否可视为单一格式、FP4 与 INT4 是否混淆、权重 payload 如何换算到 GB/GiB、scale 元数据是否会改变模型容量估计、GPTQ/AWQ 的校准输入如何参与误差降低、weight bit 是否会被误解为 compute bit，以及 2026 低比特 PTQ 候选是否值得进入第一册主线。阅读 Transformer Engine 2.20.2 FP8 Current Scaling 与 NVFP4 官方文档、GPTQ arXiv v2 方法/校准/实验段落、AWQ MLSys 2024 论文及 arXiv HTML 的激活通道缩放段落、PyTorch QAT 官方博客；近期 AAAC v2、D²Quant v2 和 SliderQuant v1 仅读 arXiv 摘要。版本、具体阅读位置和证据限制见 `research/跨册专题/系统与部署/weight-quantization-formats-and-ptq-2026.md`。
 - `candidates_and_disposition`：
   - FP8 E4M3/E5M2：纳入格式表，区分范围和尾数精度；FP8 scale recipe 归于版本化官方实现，不暗示编码本身决定有效张量范围。
   - NVFP4：纳入一条格式/recipe 边界，说明 E2M1 与 INT4 不同；不在第一册展开 block scaling 细节，延伸至第六册量化章节。
@@ -706,7 +706,7 @@ flowchart TD
 - `候选主题与去向`：准确率评分与拒答激励纳入 Helpful/Honest 数例，限制为特定评分设定；TRIVIA+ 标签噪声纳入评估标签可信度；ICLR 2024 顺序似然检验和 ICML 2025 污染缓解保真度作为检测方法边界，不新增独立讲次；judge 偏差、校准与人工/程序检查保留本讲摘要，深讲链接第七册第 3–5 章；OWASP 术语关系和应用侧安全控制纳入本讲，具体线上治理链接第六册第 11 章。没有需要调整目录或新增讲次的主题。
 - `modification_decisions`：将幻觉操作化为错误断言、违背证据或无证据推断被表述为事实，并把事实正确、evidence faithfulness/grounding、引用归因、推理、工具结果编造分开记录；指令失败、格式错误、过度拒答和不安全服从归为独立行为指标。移除“安全幻觉”这一混合标签。保留 10 题准确率冲突的教学假设，说明拒答计分条件和结果并非实验数据；不把 SFT/RLHF 写成幻觉的必然原因。将污染检测方法改为信号与边界表，增加候选匹配不等于污染证明、似然检验前提、私有 holdout 仍有暴露风险，以及污染缓解与评测保真度取舍。LLM judge 加固定 rubric、盲化、顺序交换、人评/程序校准、弃判和人工升级要求。把 jailbreak 作为 OWASP LLM01:2025 分类中的 prompt injection 子类，直接/间接标注按输入来源区分；prompt 不作为安全边界，防护落到宿主权限、最小权限、模拟工具和状态校验。复核 support ratio 的断言分母、数值例和空集合 N/A 处理。
 - `length_status`：解释性汉字 5,424；排除标题、表格、代码/公式围栏、状态行、链接目标、行内代码和行内数学；第 28 讲为核心单元，高于 1,800 字下限。长度是必要门槛，教学链仍按正文人工复读。
-- `evidence`：研究来源、版本、阅读范围和边界见 `research/hallucination-evaluation-and-safety-2026.md`。Nature 正文链接在本轮访问时跳转身份验证，使用先前官方摘要/预览范围支持有限结论，不延伸到未核对的完整实验；ACL Anthology、ICLR、PMLR、arXiv 与 OWASP 页面可访问范围记录在研究笔记。
+- `evidence`：研究来源、版本、阅读范围和边界见 `research/跨册专题/评测与安全/hallucination-evaluation-and-safety-2026.md`。Nature 正文链接在本轮访问时跳转身份验证，使用先前官方摘要/预览范围支持有限结论，不延伸到未核对的完整实验；ACL Anthology、ICLR、PMLR、arXiv 与 OWASP 页面可访问范围记录在研究笔记。
 - `example_status`：10 题例假设 8 道有证据题均答对、2 道证据不足题；若 abstention 按精确匹配记错，A 得 `8/10=0.80`，B 在未知题上猜对一题、错一题则得 `9/10=0.90` 但制造一项错误断言。引用审计例为 5 个可核验断言中 3 个被引用来源充分支持，`A_support=3/5=0.60`；与事实正确率分开。安全评估表按高风险、正常/边界、缺证据、含不可信外部内容切片，指标需报告样本数和分母；演示文本使用合成内容，不调用真实工具或凭证。
 - `code_status`：L28 Python demo 与 HEAD 相同，输入/输出/依赖未变，保留正文 2026-10-07 Python 3.13.13 标准库验证标记；未重跑代码、测试或 benchmark。全文未运行模型、攻击测试或 PDF 构建。
 - `formula_status`：核对 `A_support=|C_s|/|C|` 中 `C` 为可独立核验断言、`C_s` 为被明确引用来源实际支持的断言；无断言时为 N/A。行内公式分隔符成对，math fence 成对；现有数例按教学输入复算。
@@ -720,7 +720,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 29 讲
 
 - `scope`：2026-10-29；第一册 `chapters/06-研究前沿与综合实验.md` 第 29 讲“开放研究问题”。检查开放问题如何落到研究卡片、推理迁移和长上下文数例、研究方向范围、面试复核题及来源边界；第 30 讲不在本次修改范围。
-- `chapter_scan`：检查研究方向是否能写成可证伪问题，基线和预算是否可比，指标是否包含明确分母及质量/成本/风险，研究结论能否区分机制与替代解释；检查 test-time compute、长上下文证据使用、多模态 grounding、合成数据、安全/帮助性、verifier 与 benchmark integrity 是否有清楚的交接入口。复核了 `research/test-time-compute-and-evaluation-2026.md`、`research/scaling-laws-data-mixtures-2026.md`、`research/rope-long-context-evaluation-2026.md` 中对应来源的阅读范围和结论边界。
+- `chapter_scan`：检查研究方向是否能写成可证伪问题，基线和预算是否可比，指标是否包含明确分母及质量/成本/风险，研究结论能否区分机制与替代解释；检查 test-time compute、长上下文证据使用、多模态 grounding、合成数据、安全/帮助性、verifier 与 benchmark integrity 是否有清楚的交接入口。复核了 `research/跨册专题/评测与安全/test-time-compute-and-evaluation-2026.md`、`research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md`、`research/跨册专题/评测与安全/rope-long-context-evaluation-2026.md` 中对应来源的阅读范围和结论边界。
 - `candidates_and_disposition`：将推理迁移、test-time compute、长上下文、多模态 grounding、合成数据、安全与帮助性、可验证性/评测激励、benchmark integrity 纳入研究方向表；没有发现需要新增独立讲次或改变第一册边界的证据。推理时计算的收益限定到论文模型、数学任务和预算条件；Lost in the Middle 限定为特定模型/任务的位置效应；Kang 的合成数据比例与 Roberts 预印本的比例拟合均不作为通用配方；其余主题保留为实验入口，深入内容交接第七、八、十五、十六册及本册第 17 讲。
 - `modification_decisions`：用研究方向地图把宽泛议题改写为问题、对照、指标/边界和跨册入口；保留长上下文研究卡片，明确按召回、定位、引用与评测链条归因。补充推理迁移和干扰鲁棒性的假设数例，加入干净版/干扰版配对四格表，说明边际准确率差与配对结构的关系。将重复的通用研究计划步骤合并为实验结果判读和停止条件；把“只报结论、只看总分、方向太空泛”等笼统提示改为具体错误推断及对应的控制方法。复核习题，使其要求样本单位、反事实/消融、分母、预算、风险和停止条件。
 - `length_status`：解释性中文 1,957 字；剔除标题、表格、围栏、行内代码、公式和链接目标后计汉字。本讲作为一个核心教学单元，达到 1,800 字下限；篇幅门槛不替代论证质量判断。
@@ -741,7 +741,7 @@ flowchart TD
 - `candidates_and_disposition`：保留 FlashAttention 作为“从机制假设到目标负载测量”的例子，并在正文链接第 26 讲和 Dao 等人的原论文；新增优化器文档问答助手作为端到端教学实验，连接检索、生成、证据支持、结构化输出与发布决策。所有数字为明确标注的假设输入，不是新研究发现或生产指标；无须新增 research note。
 - `modification_decisions`：把原先的六个实验动作改写为任务/失败成本、冻结条件、可证伪假设、单因素对照、分母/切片/不确定性和失败归因/回退；区分实验执行记录与对外因果解释。贯穿例固定 200 个样本与系统配置，只增加 reranker；定义有证据/缺证据情况下的不同成功条件，加入成对基线/候选通过表和样本切片表；再独立计算无依据断言、归一化每请求成本、单位成功任务成本和 P95 延迟。以预先声明的质量、风险、单位成本、P95 门槛判定候选不能发布，并指向检查新失败样本的最小归因实验。FlashAttention 机制段落链接现有原论文入口，范围与其固定设置一致。
 - `length_status`：解释性中文 2,726 字；排除标题、表格、代码围栏、公式、行内代码和链接目标后计汉字。第 30 讲为核心单元，超过 1,800 字下限。
-- `evidence`：新增统计数字及发布门槛是特意构造的教学样本，不能作为模型效果、成本、质量或线上收益事实。FlashAttention 的 IO-aware tiling、online softmax、dense 算子 exactness 与 FLOPs 边界引用 Dao et al. arXiv v2 原论文；来源阅读范围和硬件/负载边界见 `research/flashattention-io-softmax-and-hardware-evolution-2026.md`。
+- `evidence`：新增统计数字及发布门槛是特意构造的教学样本，不能作为模型效果、成本、质量或线上收益事实。FlashAttention 的 IO-aware tiling、online softmax、dense 算子 exactness 与 FLOPs 边界引用 Dao et al. arXiv v2 原论文；来源阅读范围和硬件/负载边界见 `research/跨册专题/模型架构/flashattention-io-softmax-and-hardware-evolution-2026.md`。
 - `example_status`：同一 200 题的配对表为“两边通过 150、仅基线通过 10、仅候选通过 18、两边未过 22”，复算基线 `160/200=80%`、候选 `168/200=84%`、点差 `+4pp`。按 160 道有证据题与 40 道缺证据题切片后，基线/候选分别为 `132/160=82.5%` 与 `140/160=87.5%`、`28/40=70%` 与 `28/40=70%`。无依据断言按全部 200 个问题计为 `4/200=2%` 对 `8/200=4%`；归一化总成本 200/250 单位，单位成功成本 `1.25` 对 `250/168≈1.488`，相对增加约 `19.05%`；P95 从 `0.80s` 到 `1.00s`，增加 `25%`。质量配对区间未算，正文将该门槛标为证据不足；风险、成本、延迟门槛均未过，因此不发布。输入仅为教学假设。
 - `code_status`：本讲没有可执行代码；围栏块是实验记录/失败复盘文本模板，未运行代码或测试。
 - `formula_status`：L30 行内 `$` 计 14 个，成对；复算配对总数 200、样本切片总数 200、`+4pp` 质量点差、单位成功成本增幅约 `19.05%` 及 P95 `+25%`。未添加 math fence。
@@ -755,7 +755,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 31 讲
 
 - 日期与范围：2026-10-29；`chapters/07-多模态理解与表示.md` 第 31 讲，覆盖级联、LLM 中心式融合、统一模态建模，视觉/音频/视频表示、token 预算、对齐/生成目标、证据评估、GPT-4o 公开能力边界和 patch-count demo；未改变讲次结构或本册分工。
-- `chapter_scan`：检查架构路线是否被误写成穷尽分类；LLaVA、BLIP-2、Flamingo 的接入机制是否有原论文支持；Qwen3.5 early-fusion 是否限于发布方声明；图像 patch、视频 tubelet 和音频 hop 是否可手算且未冒充真实 tokenization；GPT-4o 与 OmniCapBench 的证据范围是否准确。阅读三篇原论文、Qwen3.5 官方模型卡、GPT-4o 发布说明/System Card 和 OmniCapBench arXiv 摘要；版本、阅读位置和边界见 `research/multimodal-systems-and-evaluation-2026.md`。
+- `chapter_scan`：检查架构路线是否被误写成穷尽分类；LLaVA、BLIP-2、Flamingo 的接入机制是否有原论文支持；Qwen3.5 early-fusion 是否限于发布方声明；图像 patch、视频 tubelet 和音频 hop 是否可手算且未冒充真实 tokenization；GPT-4o 与 OmniCapBench 的证据范围是否准确。阅读三篇原论文、Qwen3.5 官方模型卡、GPT-4o 发布说明/System Card 和 OmniCapBench arXiv 摘要；版本、阅读位置和边界见 `research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md`。
 - `candidates_and_disposition`：将 LLaVA projector、BLIP-2 Q-Former、Flamingo Perceiver Resampler/gated cross-attention 作为设计实例，不据此穷尽分类；保留 Qwen3.5 early-fusion 声明，不推断 token 路径/recipe；OmniCapBench 只记录摘要明确的 786 视频与任务错误类别，作为限定的评测案例；原始 patch/tubelet 数量级只解释输入长度，不推断模型 token/cost。未发现应增讲或调整章节关系的候选。
 - `modification_decisions`：补全 ViT、patch、latent token、neural codec、tubelet、VAE、STFT 首次释义；补 LLaVA/BLIP-2/Flamingo 机制差异和原论文入口；修复失效的 Qwen3.5 source-note 链接；逐步算出 336×336/patch14 的 576 块、16 帧/tubelet2 的 4,608 块和 20ms=0.02s 下 3,000 hops；把第 31.9 节标题改为视觉块数，收窄 OmniCapBench 与 GPT-4o 公开证据范围。
 - `length_status`：解释性中文 3,442 字；剔除标题、代码/公式围栏、表格、状态行、行内代码/公式和链接目标后计汉字；核心单元超过 1,800 字下限。
@@ -772,7 +772,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 32 讲
 
 - 日期与范围：2026-10-29；`chapters/07-多模态理解与表示.md` 第 32 讲“CLIP 与图文对齐”，涵盖双编码器、单位向量/温度、batch 对比目标、zero-shot/prompt ensemble、SigLIP、评估和代码 demo；未改变章节结构或跨册分工。
-- `chapter_scan`：核对单正样本对角线是否被误解成真实语义标签；余弦、logit scale、温度是否区分；3×3 算例是否能复算；prompt ensemble 是否将 embedding average 和 logit average 混称；SigLIP loss 标签、归一化与 batch 复杂度是否准确；SigLIP 2 的结果是否被错误归因于 loss；原始 CLIP 的数据重叠/偏差研究是否被过度外推。阅读 CLIP 原论文 v1 §§2.2–2.3、3.1.4–3.1.5、5–6，SigLIP 摘要与 Google Research `big_vision` 当前 `main` trainer，SigLIP 2 arXiv v1 §§2.1–2.4、3.1–3.5；来源边界见 `research/clip-contrastive-learning-and-evaluation-2026.md`。
+- `chapter_scan`：核对单正样本对角线是否被误解成真实语义标签；余弦、logit scale、温度是否区分；3×3 算例是否能复算；prompt ensemble 是否将 embedding average 和 logit average 混称；SigLIP loss 标签、归一化与 batch 复杂度是否准确；SigLIP 2 的结果是否被错误归因于 loss；原始 CLIP 的数据重叠/偏差研究是否被过度外推。阅读 CLIP 原论文 v1 §§2.2–2.3、3.1.4–3.1.5、5–6，SigLIP 摘要与 Google Research `big_vision` 当前 `main` trainer，SigLIP 2 arXiv v1 §§2.1–2.4、3.1–3.5；来源边界见 `research/跨册专题/评测与安全/clip-contrastive-learning-and-evaluation-2026.md`。
 - `candidates_and_disposition`：保留 CLIP 双向 softmax 主线，明确 diagonal 是单正样本 batch 标签；把 logit scaling 和 prompt ensemble 讲清；SigLIP 作为成对 sigmoid 变体，强调全量 pair 仍有 `B²` 项且不自动消除伪负例；SigLIP 2 作为多目标训练配方更新，不增独立讲次或模型排行榜；原始 CLIP overlap/bias 分析只支持论文自身模型与评测。
 - `modification_decisions`：解释 `α=1/τ` 与乘法 logit scale 关系，标出 3×3 输入为已缩放 logits，列出三个指数权重、`0.926` 概率和 `0.077` 行损失；补 CLIP prompt 与 overlap 原论文入口；将 SigLIP 写成显式归一化量 `Z`，说明原始全 pair 配方为 `B²` 项除以 `B`；新增 `s=1,b=0` 的正负标签手算，说明 no global softmax 不代表 pair 数线性下降；增加 SigLIP 2 配方和证据边界。
 - `length_status`：解释性中文 2,950 字；排除标题、表格、代码/公式围栏、状态行、行内代码/公式及链接目标后计汉字；核心单元超过 1,800 字下限。
@@ -793,7 +793,7 @@ flowchart TD
 - `candidates_and_disposition`：不增加讲次；把 projector 的维度映射、Q-Former/Perceiver 的序列压缩、prefix/cross-attention 的读取位置拆成三条可组合接口轴；将 BLIP-2、LLaVA、Flamingo 作为具体实例；保留 SFT mask、视觉证据评分、视觉幻觉和多模态提示注入作为本讲的训练/评估/安全收束。
 - `modification_decisions`：为 `W` 与 `b` 补充 shape 和广播语义；新增接口对照表；以 BLIP-2 原论文的 `257×1024` 特征和 `32×768` query 输出手算 `257/32≈8.03×`、225 个位置减少和 `87.55%` 序列缩短，明确不代表整体成本降幅；把训练阶段限定为 LLaVA 的论文设计，不写作行业通例；增加两目标 token 的 NLL 求和与 token 均值；增加合成 `TaskScore=0.63` 算例并展示低 Evidence 分项；把幻觉机制描述为可检验排查假设，补 POPE/HallusionBench 任务和边界；将提示词/来源标注定义为软提示，应用侧权限、最小授权和高风险确认作为执行控制。
 - `length_status`：解释性中文 3,460 字；剔除标题、代码/公式围栏、表格、状态行、行内代码/公式和链接目标后计汉字；核心单元超过 1,800 字下限。
-- `evidence`：BLIP-2 原论文支持冻结编码器/LLM、query bottleneck、32 queries 和指定 `257×1024→32×768` 表示，以及生成阶段全连接映射/视觉前缀；数字只用于序列位置手算。LLaVA 原论文支持可训练投影、论文中的两阶段训练和 GPT-4 视觉指令数据构造，合成数据质量仍待独立验证。POPE 只支持其对象存在轮询协议；HallusionBench 只支持其图像上下文诊断构造和作者评测；二者都不证明普遍错误率或某个具体失败的因果根因。OWASP LLM01:2025 是动态风险指南，不是特定模型或防护措施的独立有效性实验。证据细目见 `research/multimodal-systems-and-evaluation-2026.md`。
+- `evidence`：BLIP-2 原论文支持冻结编码器/LLM、query bottleneck、32 queries 和指定 `257×1024→32×768` 表示，以及生成阶段全连接映射/视觉前缀；数字只用于序列位置手算。LLaVA 原论文支持可训练投影、论文中的两阶段训练和 GPT-4 视觉指令数据构造，合成数据质量仍待独立验证。POPE 只支持其对象存在轮询协议；HallusionBench 只支持其图像上下文诊断构造和作者评测；二者都不证明普遍错误率或某个具体失败的因果根因。OWASP LLM01:2025 是动态风险指南，不是特定模型或防护措施的独立有效性实验。证据细目见 `research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md`。
 - `example_status`：BLIP-2 表示长度 `257/32=8.03125`，减少 `225` 个位置、`225/257≈87.55%`；NLL `-ln(0.8)-ln(0.5)≈0.9163` nat，均值 `≈0.4581` nat/token；`TaskScore=0.30×0.90+0.40×0.25+0.20×0.80+0.10×1.00=0.63`。后两项是教学假设；没有视觉模型或 benchmark 实测。
 - `code_status`：形状 demo 的可执行语句、输入输出、依赖与声明环境未变，三个 fenced blocks 与 HEAD 相同；静态复核 `[2,6,12]→[2,6,16]` 与文本 `[2,8,16]` 拼接为 `[2,14,16]`。未在 progress 中找到该块的既往命令和完整执行记录，故把正文旧“已验证”状态改为“静态审阅，未运行（2026-10-29）”；本轮未运行代码。
 - `formula_status`：核对 `W∈R^{d_v×d_l}`、`b∈R^{d_l}` 和 batch/token 维广播，核对 query 长度比例、sum/mean NLL 与加权 TaskScore；数值代入已复算。
@@ -806,7 +806,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 34 讲
 
 - 日期与范围：2026-10-29；第一册 `chapters/08-多模态生成与交互.md` 第 34 讲“Diffusion Model 与图像生成”，扫描前向/反向过程、参数化、U-Net/DiT、latent diffusion、CFG、少步 sampler、训练—推理噪声边界、与自回归生成的比较、评估和失败模式；不改变讲次结构或跨册边界。
-- `chapter_scan`：核对逐步与闭式加噪公式、epsilon prediction 到反向均值的假设、训练目标与参数化的非唯一性、DiT scaling-law 的实测/外推边界、latent 标量数与端到端成本的区别、Ho–Salimans CFG 公式及软件 `guidance_scale` 映射、DDIM/DPM-Solver 与需训练学生模型的蒸馏路线、terminal SNR 结论的适用范围。检查现有数值示例能否复算及 code status 是否可追溯。论文版本、阅读位置与来源边界见 `research/diffusion-generation-guidance-and-sampling-2026.md`。
+- `chapter_scan`：核对逐步与闭式加噪公式、epsilon prediction 到反向均值的假设、训练目标与参数化的非唯一性、DiT scaling-law 的实测/外推边界、latent 标量数与端到端成本的区别、Ho–Salimans CFG 公式及软件 `guidance_scale` 映射、DDIM/DPM-Solver 与需训练学生模型的蒸馏路线、terminal SNR 结论的适用范围。检查现有数值示例能否复算及 code status 是否可追溯。论文版本、阅读位置与来源边界见 `research/跨册专题/数据与实验/diffusion-generation-guidance-and-sampling-2026.md`。
 - `candidates_and_disposition`：保留本讲现有图像扩散主线，不新增讲次；把 2026 DiT scaling 结果作为前沿提示，明确 `1.5×10^21` FLOPs 点是摘要中直接实验上限的 250 倍外推；把训练噪声预测说明为常见而非唯一参数化；Latent Diffusion 的空间/标量压缩只作张量规模示例；把 CFG 的论文参数与差分系数分开定义；DDIM 与 DPM-Solver 保留为无需新训练的采样路线，distillation 留在面试题对照中。
 - `modification_decisions`：弱化“扩散训练天然稳定”的开场断言；补前向一步 Gaussian 转移公式和 `β=[0.1,0.2]` 的两步加噪手算；补固定方差 DDPM epsilon 参数化下的反向均值及 MSE、`x̂_0`、`μ_θ` 数值链；收紧 DiT scaling 摘要的范围与外推倍率；新增 `512×512×3→64×64×4` 的 latent 元素数计算，明确不等于 FLOPs/延迟比例；修正 CFG 论文与差分系数的数值约定，引用 Diffusers v0.35.1 固定版本说明 `guidance_scale=1` 的 no-CFG 基线，并提醒核对具体接口；限定 DDIM/DPM-Solver 的 sampler 结论与 Lin et al. terminal SNR 分析条件。连续复读时为 34.9 示例补充 Python 3.8+ 与 PyTorch 2.x 的依赖范围和 `torch.isfinite` 官方 API 入口；未改可执行代码。
 - `length_status`：解释性中文 2,823 字；剔除标题、代码/公式围栏、表格、行内代码/公式及链接目标后计汉字；核心单元超过 1,800 字下限。
@@ -827,7 +827,7 @@ flowchart TD
 - `candidates_and_disposition`：维持语音基础、识别、生成和交互主线，不新增讲次。CTC 与 RNN-T 保留为不同序列目标，但说明 encoder 因果性/分块、lookahead、提交与 endpoint 才决定是否流式；Whisper 训练规模只按论文分类表述，不把未证明互斥的描述相加；完整评测和架构专题链接到题库、第二十一册与原论文。
 - `modification_decisions`：新增 16 kHz、25 ms、10 ms 前端的手算，明确 center=False/无 padding 下 98 帧及 `[98,80]`；引用原始 CTC/RNN-T 论文，移除 CTC “适合流式”无条件表述；细化 Whisper 语料分类和 30 秒长音频滑窗边界；补 WER/CER 规范化、分词、聚合、插入与空参考规则；将串行延迟和式标为关键路径近似，区分 TTFC/客户端 TTFA 与 p50/p95/p99；扩展 TTS 评估切片、Moshi 证据边界及 `turn_id` 旧 chunk 丢弃策略；将 `audio_frames` 改为 `complete_hop_intervals` 并明确只数完整 hop 区间。连续复读时注明两个代码示例按 Python 3.6+ 标准库编写；未改可执行代码。
 - `length_status`：解释性中文 2,892 字，排除标题、代码、公式、行内代码和链接目标后统计；核心讲解单元超过 1,800 字下限。
-- `evidence`：Whisper、CTC、RNN-T、SoundStream、EnCodec、Moshi、VALL-E 2 的版本、阅读位置与证据边界见 `research/speech-recognition-generation-and-realtime-2026.md`。论文结论分别限于论文模型/语料/协议；研究笔记未记录章节审阅与改动过程。
+- `evidence`：Whisper、CTC、RNN-T、SoundStream、EnCodec、Moshi、VALL-E 2 的版本、阅读位置与证据边界见 `research/跨册专题/综合研究/speech-recognition-generation-and-realtime-2026.md`。论文结论分别限于论文模型/语料/协议；研究笔记未记录章节审阅与改动过程。
 - `example_status`：16 kHz 下 25 ms 窗为 400 点、10 ms hop 为 160 点；1 秒完整窗口数 `floor((16000-400)/160)+1=98`，对应 `[98,80]`。命令词例 CER `2/6≈0.333`、固定三词切分 WER `1/3≈0.333`；延迟例 `240+110+280+130+40=800 ms`，加 2 秒采集得 `2,800 ms`；hop demo 的 1/5/30 秒分别为 50/250/1500 个 320 点 hop。以上均是明确约定的教学计算，不是模型或服务实测。
 - `code_status`：hop helper 的可执行语句和输出命名已调整；没有可追溯的旧运行记录，本轮按静态审阅标记，未执行。CER helper 代码未改，但找不到相应历史验证记录，也将旧“已验证”状态降为“静态审阅，未运行（2026-10-29）”。
 - `formula_status`：核对 STFT 完整窗口计数、WER/CER 汇总分母、RTF 与串行延迟账本；定义均标出约定，手算已复核。流式延迟的阶段重叠不作机械求和。
@@ -840,7 +840,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 36 讲
 
 - 日期与范围：2026-10-29；第一册章节 08《多模态生成与交互》第 36 讲，覆盖视频的时序约束、tubelet/token 预算、视频扩散架构、长视频控制、world model 判据、Sora 资料与生命周期、评测、安全及 token 估算 demo；不改讲次结构或跨册边界。
-- chapter_scan：核对 raw patch 数与压缩后 latent/token 数是否混淆；图像扩散扩展、时空分解、时空级联、全片时空网络和 latent Transformer 的机制与瓶颈；复杂度例子是否逐步可算；world model 是否以动作条件与状态转移验证，而非演示观感；Sora 的历史研究披露与当前产品生命周期是否分开；WBench 的维度、案例、自动子指标及人工校验是否严格限于论文协议；视频来源标识是否被误说成真实性保证。来源版本、阅读位置和证据边界见 research/video-generation-world-modeling-and-sora-lifecycle-2026.md。
+- chapter_scan：核对 raw patch 数与压缩后 latent/token 数是否混淆；图像扩散扩展、时空分解、时空级联、全片时空网络和 latent Transformer 的机制与瓶颈；复杂度例子是否逐步可算；world model 是否以动作条件与状态转移验证，而非演示观感；Sora 的历史研究披露与当前产品生命周期是否分开；WBench 的维度、案例、自动子指标及人工校验是否严格限于论文协议；视频来源标识是否被误说成真实性保证。来源版本、阅读位置和证据边界见 research/跨册专题/综合研究/video-generation-world-modeling-and-sora-lifecycle-2026.md。
 - candidates_and_disposition：不增加讲次；补足 2022–2024 的代表架构链，并在 36.3 加入四路线对照表。Video Diffusion Models/Make-A-Video 留在图像先验迁移与时空模块路线；Imagen Video 代表空间/时间超分辨率级联；Lumiere 作为全片时空建模的对照；CogVideoX 代表 3D VAE 加 Diffusion Transformer。WBench 保留为专门的多轮交互评测；World-in-Context 作为具体 v1 预印本的显式控制例子，不外推为行业共通机制。
 - modification_decisions：补出时空分解 U-Net 中的空间卷积/时间注意力、图文配对先验与无配对视频运动学习、Imagen Video 七子模型及作者报告输出配置、Lumiere 的全时长 Space-Time U-Net 与剩余显存/多镜头边界，以及 CogVideoX 的时空 VAE/Transformer 路线。加入 dense attention 的 N×N 每头配对账本，明确 raw patch 计数不是实际 latent token 数。修正原有 Qwen3.5 研究摘记失效链接，改为现存多模态证据笔记。连续复读时注明视频 token demo 按 Python 3.6+ 标准库编写；没有把跨论文配置和评测当作可直接排名的数据，也未改可执行代码。
 - length_status：解释性汉字 2,951 字，剔除标题、代码/公式围栏、表格、状态行、行内代码和链接目标后计数；核心单元通过 1,800 字下限。篇幅达标不替代对机制、证据和取舍的人工审阅。
@@ -848,7 +848,7 @@ flowchart TD
 - example_status：tubelet 例 16/2×24×24=4,608；64/2×24×24=18,432；64/2×48×48=73,728，只代表未压缩 patch 计数。稠密注意力例中 4,096²=16,777,216、8,192²=67,108,864，序列翻倍使每头 query-key 配对数增至四倍；不含 head 总数、窗口/稀疏实现和 kernel 的显存/延迟。
 - code_status：纯 Python video_tokens 函数及输入、输出语句与 HEAD 相同；连续复读时新增 Python 3.6+ 标准库环境说明，此版本范围未在本地执行验证。此前无可靠可追溯运行记录，正文状态保持“静态审阅，未运行（2026-10-29）”；本轮没有执行代码。
 - formula_status：核对 tubelet 的向上取整、token 计数与密集 attention 的 N² 形状关系；变量和计数边界写明，三组 patch 数与两组平方结果已手工复算。
-- link_status：L36 共有 11 个外部链接，无本地链接；整文件扫描得到 65 个实际 Markdown 链接，其中 3 个本地目标均存在。排除一处公式中方括号被简单扫描误判为 Markdown 链接。新增书目 29–32 对应 Make-A-Video、Imagen Video、Lumiere、CogVideoX；第 25 条 Qwen3.5 研究笔记现指向仓库中存在的 research/multimodal-systems-and-evaluation-2026.md。
+- link_status：L36 共有 11 个外部链接，无本地链接；整文件扫描得到 65 个实际 Markdown 链接，其中 3 个本地目标均存在。排除一处公式中方括号被简单扫描误判为 Markdown 链接。新增书目 29–32 对应 Make-A-Video、Imagen Video、Lumiere、CogVideoX；第 25 条 Qwen3.5 研究笔记现指向仓库中存在的 research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md。
 - visual_status：在 36.3 增加四路线比较表，按代表方案、机制和边界并列；36.7 保留视频生成评估矩阵。表格只作比较索引，详细机制与例子仍由正文说明。
 - sync_status：INTERVIEW_BANK.md 第 37 题更新为路线与成本对照；EXERCISES.md 第 27 题加入四类架构的显存、序列成本和一致性比较；GLOSSARY_EN_ZH.md 增加 Temporal Super-Resolution、Space-Time U-Net；PAPERS.md 视频生成索引增加 Lumiere。简介摘要已经覆盖视频生成与时序世界建模，目录与结构未变。
 - static_validation：L36 解释性汉字 2,951；全文件 backtick 围栏 26 个标记（13 组）和 tilde/math 围栏 38 个标记（19 组）成对；行内美元符号数为 0；L36 的 11 个链接均为外链；全文件 3 个本地链接目标存在。patch 与注意力数例手工复算，git diff --check 通过。
@@ -857,7 +857,7 @@ flowchart TD
 ## chapter_scan 与精修记录：第 37 讲
 
 - 日期与范围：2026-10-29；第一册章节 09《综合复习与技术表达》第 37 讲“开放技术问题的系统拆解”。扫描任务契约、根因假设、实验排序、数学能力回归、污染扰动、claim 证据支持、模型信息分级、多目标取舍及实验记录；未改变讲次结构或书册边界。
-- `chapter_scan`：检查信息增益公式中的假设/熵符号是否冲突；评测条件是否覆盖数据快照、模型 revision、预处理、runner、工具与解析器；二项标准误是否被误用于新旧版本差值；重复运行是否与独立题目混淆；扰动题是否保持语义和难度；污染信号是否被误写成训练来源证明；claim 缺少证据是否被等同为错误；A—D 证据等级是否被误说成行业标准；Pareto 定义是否给出可复算对照。证据版本、阅读位置与边界见 `research/evaluation-design-uncertainty-and-contamination-2026.md`。
+- `chapter_scan`：检查信息增益公式中的假设/熵符号是否冲突；评测条件是否覆盖数据快照、模型 revision、预处理、runner、工具与解析器；二项标准误是否被误用于新旧版本差值；重复运行是否与独立题目混淆；扰动题是否保持语义和难度；污染信号是否被误写成训练来源证明；claim 缺少证据是否被等同为错误；A—D 证据等级是否被误说成行业标准；Pareto 定义是否给出可复算对照。证据版本、阅读位置与边界见 `research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md`。
 - `candidates_and_disposition`：不增加讲次或转移主题。用主动学习文献支撑 EIG 的不确定性减少概念，同时将 `G×R/C` 明确留作未校准教学启发式；用 LLM evaluation harness 的协议敏感性作为实验复现依据；跨域引用深度 RL 不确定性论文时显式限制范围；把污染扰动题、词级 DCQ 与 ICLR 2026 检测脆弱性作为互补但不等价的风险证据。
 - `modification_decisions`：将 `H(P(H))` 改为区分 `\mathcal H` 与熵函数 `\mathrm H` 的后验 EIG 表达，并手算二假设实验的先验/后验熵；补 `S_priority` 代入算例并说明它不是 VOI/EIG 估计；固定题目集、模型、prompt、预处理和评测程序版本，分开题目抽样、运行和生成随机性，增加 Bernoulli 标准误数例和 paired/cluster uncertainty 说明；把工具验证结果限定为系统端改善；要求等价改写先经题意/难度核验，污染性能差列为信号而非证明，且未检出不能证明无污染；把 SupportRate 改为带 rubric 的三分类人工/校准评估，另报矛盾率和证据不足率；声明证据 A—D 是本书工作分级；为 Pareto 前沿加配置表和支配关系推算。将本讲代码旧“已验证”标签改为静态审阅状态；可执行代码未改。
 - `length_status`：解释性中文 4,472 字；计数排除标题、代码与公式围栏、表格、行内代码/公式、引用目标和代码状态行；核心单元超过 1,800 字门槛。
@@ -865,7 +865,7 @@ flowchart TD
 - `example_status`：EIG 构造例先验熵 `0.6931 nat`、后验熵 `0.5004 nat`、信息增益 `0.1927 nat`；优先级分数 `0.90×0.75/2=0.3375≈0.338`；独立二项示例 `n=100, p̂=0.61` 得 `SE≈0.0488`（4.9 pp），不作为前表真实区间；加权 claim 例 `w=(3,2,1)` 得支持率 50%、矛盾率 16.7%、证据不足 33.3%；Pareto 教学配置 C 支配 A，B/C/D 非支配。所有数字均为明示构造值。
 - `code_status`：实验优先级 Python 代码可执行语句、输入输出和依赖与 HEAD 一致；连续复读时注明该示例按 Python 3.6+ 标准库编写。`progress/` 未找到能对应旧“已验证”状态的运行命令、输入和结果，因此正文状态改为“静态审阅，未运行（2026-10-29）”；本轮没有运行该代码或任何测试。
 - `formula_status`：核对二假设 EIG 后验概率和熵代入、`S_priority` 分数、二项标准误、加权支持/矛盾率及 Pareto 支配定义；手算与归一化分母一致。新旧系统差值仍要求按同题配对估计不确定性，不能由单版本 Bernoulli SE 直接推出。
-- `link_status`：修复章节末尾原有失效学习科学研究笔记链接，改为引用下列 DOI 条目；讲次增加 13 个外部来源链接和 1 个本地研究笔记入口，均已做目标检查。研究笔记链接相对路径为 `../../research/evaluation-design-uncertainty-and-contamination-2026.md`。
+- `link_status`：修复章节末尾原有失效学习科学研究笔记链接，改为引用下列 DOI 条目；讲次增加 13 个外部来源链接和 1 个本地研究笔记入口，均已做目标检查。研究笔记链接相对路径为 `../../research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md`。
 - `visual_status`：37.9 新增四配置 Pareto 对照表，表格标出方向、单位与教学假设；不新增 Mermaid 图，现有因果链和系统分层已表达主要结构。
 - `sync_status`：`EXERCISES.md` 阶段 5 新增 4B，覆盖任务契约、控制变量、配对不确定性、改写等价检查及加权 claim 标注；`INTERVIEW_BANK.md` 更新“如何评估一个 LLM”回答框架；`GLOSSARY_EN_ZH.md` 增加 EIG 并与 VOI/工程优先级评分区分；`PAPERS.md` 统计评估小节补入深度 RL 不确定性来源及其适用边界。讲次、目录和简介无结构变化。
 - `static_validation`：第 37 讲解释性中文 4,472 字；全章节代码/数学围栏配对且无未闭合围栏；代码块正文与 HEAD 相同；EIG、SE、SupportRate 和 Pareto 例子手算；修复后本文件本地链接可达；`git diff --check` 通过。未运行代码、自动化测试、模型、benchmark、PDF 构建或更新。
@@ -878,7 +878,7 @@ flowchart TD
 - `candidates_and_disposition`：保留检索—推导—实现—反例的四产物主线、12 周学习路线和项目证据链，不新增方法或知识讲次。Roediger/Karpicke 的实验与 Cepeda 的 verbal-recall meta-analysis 仅支持各自材料、测验和保持间隔中的发现；技术学习计划作为待通过延迟回忆和陌生变体继续验证的设计建议。
 - `modification_decisions`：在学习科学结论附近增加 DOI 引用，并明确研究没有直接测量 LLM 工程学习；将一次检索成功/失败改为间隔调度信号，而非真实 `τ` 变化或唯一根因；补指数曲线、四类掌握度评分、12 小时分配、模拟交流分数和调度状态更新的逐步代入；声明示例分数需要固定 rubric 且未经验证；说明 Python 3.7+ 标准库的代码输入范围，把旧“已验证”状态改为“静态审阅，未运行”。连续复读时将 38.11 标题和说明收窄为状态更新核心，说明熟题答对但变体失败只小幅更新强度、事件由调用者给定且不会自动建立队列；可执行代码未修改。
 - `length_status`：解释性中文 3,417 字；按独立讲次统计，剔除标题、代码/公式围栏、表格、行内代码/公式、引用目标与状态行；核心单元通过 1,800 字下限。
-- `evidence`：Roediger & Karpicke 2006 支持 prose-passage 实验中短延迟重复学习与较长延迟检索测试的具体差异；APS publisher 摘要通过索引读取，官方页直接打开返回 403，未读全文。Cepeda et al. 2006 PubMed 摘要支持 verbal recall 的 ISI 与 retention interval 共同影响；UC eScholarship 全文访问要求 JS/验证，本轮未读全文。证据范围和访问边界见 `research/retrieval-practice-and-spacing-2026.md`。
+- `evidence`：Roediger & Karpicke 2006 支持 prose-passage 实验中短延迟重复学习与较长延迟检索测试的具体差异；APS publisher 摘要通过索引读取，官方页直接打开返回 403，未读全文。Cepeda et al. 2006 PubMed 摘要支持 verbal recall 的 ISI 与 retention interval 共同影响；UC eScholarship 全文访问要求 JS/验证，本轮未读全文。证据范围和访问边界见 `research/book-01-core-30/retrieval-practice-and-spacing-2026.md`。
 - `example_status`：指数模型教学例 `R_0=0.8, τ=7 天, t=7 天` 得 `0.8e^{-1}≈0.294`，不代表研究拟合；mastery 权重例合计 `0.555`；每周 6 小时、主题分配两周得 `H_k=12` 小时，五项预算 `3/3/2.4/2.4/1.2` 小时；mock session 例逐项相乘后为 `0.61`；熟悉题 80、难度匹配变体 55 得 `TransferGap=25`；调度示例中 attention 强度 `0.4→0.52→0.64`、间隔 `1→1.8→3.24` 天、下一日期 `1.8→5.24` 天，显示值四舍五入为 `5.2`。数值为教学输入。
 - `code_status`：第 38.11 复习调度 Python 代码的可执行语句、输入输出和标准库依赖与 HEAD 相同。`progress/` 未找到能对应旧“已验证（2026-10-07）”的运行命令、输入与输出记录，因此正文更新为“静态审阅，未运行（2026-10-29）”；依据状态转移逐步手算预期输出，本轮未运行代码。
 - `formula_status`：核对指数衰减代入、`S_mastery` 四项加权和、`H_k` 五类时间预算之和、`S_session=0.61` 及 `TransferGap=80-55=25`；公式中的单位和评分边界已说明。

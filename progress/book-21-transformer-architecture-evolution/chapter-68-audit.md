@@ -15,7 +15,7 @@
 
 ## 研究、同步与验收
 
-研究来源、阅读位置和证据边界见[MetaP 与超参数迁移研究记录](../../research/metap-hyperparameter-transfer-long-context-evidence-2026-11-24.md)。已同步正文、现行详细大纲、读者目录与设计目录；练习 31CA、面试题 31CB、`PAPERS.md` 第 65 项、MetaP 术语及知识图谱均已更新。第 67 章正文与大纲中指向第 68 章的旧标题和路径也已改为现行分工。
+研究来源、阅读位置和证据边界见[MetaP 与超参数迁移研究记录](../../research/book-21-transformer-architecture-evolution/metap-hyperparameter-transfer-long-context-evidence-2026-11-24.md)。已同步正文、现行详细大纲、读者目录与设计目录；练习 31CA、面试题 31CB、`PAPERS.md` 第 65 项、MetaP 术语及知识图谱均已更新。第 67 章正文与大纲中指向第 68 章的旧标题和路径也已改为现行分工。
 
 正文、详细大纲及两份目录共 23 个编号标题（6 个 H2、17 个 H3）层级、名称与顺序一致；静态检查覆盖正文、章节大纲、相邻章节、审计记录和新增配套资料中的 23 个本地链接实例，均指向存在的文件。D2L 教学示例中的宽度设置和标准/μP 最佳学习率已与来源逐项核对；行内公式源码与数学含义通过静态检查。新增练习、面试题和论文索引编号唯一；`git diff --check` 通过。
 

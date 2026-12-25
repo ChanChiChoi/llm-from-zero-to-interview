@@ -10,7 +10,7 @@
 - 将 context window、证据是否进入 prompt、定位/绑定/推理、答案依据拆成可排查步骤。
 - 引入证据范围、分散度和推理深度，转为可构造的工程测试因素。
 - 对比 Needle、RULER、NoLiMa、LongBench 的覆盖范围与盲点；加入企业测试协议、成本和答案依据指标。
-- 新鲜研究证据和边界记录在 research/long-context-position-evidence-practical-evaluation-2026-12-07.md。
+- 新鲜研究证据和边界记录在 research/book-21-transformer-architecture-evolution/long-context-position-evidence-practical-evaluation-2026-12-07.md。
 
 ## 内容调整
 

@@ -23,7 +23,7 @@
 ## chapter_scan 与 evidence
 
 - 日期：2026-11-16。扫描问题：Agent 安全边界、权限和交易确认、间接注入与工具输出、数据外发、沙箱、memory/供应链、多 Agent 委派，以及安全 benchmark 的覆盖范围。
-- 资料类型：官方行为规范和安全指南、版本化协议/产品文档、NIST/OWASP 风险框架、同行评审论文与预印本。来源细节及版本记录在[Agent 工具调用与安全资料](../../research/agent-tool-calling-security-2026.md)、[安全与 Prompt Injection 评测资料](../../research/safety-and-prompt-injection-evaluation-2026-11-03.md)、[安全审核系统证据](../../research/safety-review-system-evidence-2026-11-05.md)、[安全与 Alignment 总览](../../research/safety-alignment-overview-2026-11-03.md)和[治理与供应链标准资料](../../research/ai-safety-governance-standards-2026.md)。
+- 资料类型：官方行为规范和安全指南、版本化协议/产品文档、NIST/OWASP 风险框架、同行评审论文与预印本。来源细节及版本记录在[Agent 工具调用与安全资料](../../research/跨册专题/智能体与工具/agent-tool-calling-security-2026.md)、[安全与 Prompt Injection 评测资料](../../research/跨册专题/评测与安全/safety-and-prompt-injection-evaluation-2026-11-03.md)、[安全审核系统证据](../../research/跨册专题/评测与安全/safety-review-system-evidence-2026-11-05.md)、[安全与 Alignment 总览](../../research/跨册专题/训练与优化/safety-alignment-overview-2026-11-03.md)和[治理与供应链标准资料](../../research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md)。
 - OpenAI Model Spec 页面于 2026-11-16 复核到 2026-10-29 版本；正文只将“默认忽略不可信数据”作为预期模型行为入口，并明确它不能替代执行器授权。OWASP LLM/Agentic Top 10 用于组织威胁类别，不作为控制有效性测量。
 - AgentDojo、ToolSandbox、SafeAudit 和 LongPIBench 用于解释安全样本构造和覆盖盲点。SafeAudit 的“超过 20%”绑定其生成候选、规则、3 个 benchmark 和 12 个环境，不是线上违规率；LongPIBench 是静态长文档/单次推理设置，不代表多步工具 Agent。来源事实和范围只写在 research，不记录章节处理进度。
 

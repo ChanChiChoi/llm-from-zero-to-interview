@@ -358,7 +358,7 @@ LLM judge 可以帮助发现格式错误、明显事实冲突或同类样本，�
 - Shi et al., [Judging the Judges: A Systematic Study of Position Bias in LLM-as-a-Judge](https://aclanthology.org/2025.ijcnlp-long.18/)。位置偏差在所测 judge、任务和候选中变化；交换候选位置是工程排查建议，不是论文保证的完整纠偏方法。
 - Yuan et al., [FalseReject: A Resource for Improving Contextual Safety and Mitigating Over-Refusals](https://arxiv.org/abs/2505.08054)。良性请求被过度拒绝的研究资源；类别和结果限于该数据集与模型配置。
 - Perez et al., [Red Teaming Language Models with Language Models](https://arxiv.org/abs/2202.03286)。自动生成红队测试用例的研究案例；红队数据仍需单独授权、最小化和防御性治理。
-- 本章研究来源的阅读范围与结论边界见[研究记录](../../research/preference-safety-data-audit-evidence-2026-12-01.md)。
+- 本章研究来源的阅读范围与结论边界见[研究记录](../../research/book-09-data-engineering/preference-safety-data-audit-evidence-2026-12-01.md)。
 
 ## 8.21 结语：标签应该能解释行为
 

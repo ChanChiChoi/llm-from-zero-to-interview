@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-检索日期：2026-11-18。检索问题：Agent/Coding Agent 故障怎样从可复查轨迹定位到最早偏离；重试前如何判断副作用状态；trace 缺失和评估变化分别能证明什么；怎样把失败样本转成回归。查询覆盖 OpenAI Agents SDK 的错误、timeout、replay-safety、guardrails 和 tracing；Google ADK 的日志及环境模拟；Google Agents CLI 的 debug/evaluation 流程；LangGraph fault tolerance；OpenTelemetry error recording；Google SRE incident response。来源、版本、直接阅读范围和限制见[Agent Harness 故障诊断、重试与运行证据记录](../../research/agent-harness-failure-diagnostics-evidence-2026-11-18.md)。
+检索日期：2026-11-18。检索问题：Agent/Coding Agent 故障怎样从可复查轨迹定位到最早偏离；重试前如何判断副作用状态；trace 缺失和评估变化分别能证明什么；怎样把失败样本转成回归。查询覆盖 OpenAI Agents SDK 的错误、timeout、replay-safety、guardrails 和 tracing；Google ADK 的日志及环境模拟；Google Agents CLI 的 debug/evaluation 流程；LangGraph fault tolerance；OpenTelemetry error recording；Google SRE incident response。来源、版本、直接阅读范围和限制见[Agent Harness 故障诊断、重试与运行证据记录](../../research/跨册专题/智能体与工具/agent-harness-failure-diagnostics-evidence-2026-11-18.md)。
 
 | 外部主题 | 读者结果 | 正文去向 | 证据与边界 |
 |---|---|---|---|

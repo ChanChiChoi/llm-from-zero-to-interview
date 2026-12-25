@@ -12,7 +12,7 @@
 
 ## 研究依据
 
-核对 OpenAI Evaluation best practices、BFCL v1/v3 官方评估方法与当前 V4 leaderboard、ToolSandbox NAACL 2025 论文、ToolTalk 原始论文、Anthropic Agent eval 方法说明及 UMD Fall 2026 课程评估章节。不同数据集和版本测量对象的差异、分母与边界见 `research/tool-call-evaluation-measurement-levels-2026-12-07.md`。
+核对 OpenAI Evaluation best practices、BFCL v1/v3 官方评估方法与当前 V4 leaderboard、ToolSandbox NAACL 2025 论文、ToolTalk 原始论文、Anthropic Agent eval 方法说明及 UMD Fall 2026 课程评估章节。不同数据集和版本测量对象的差异、分母与边界见 `research/book-22-tool-protocol-ecosystem/tool-call-evaluation-measurement-levels-2026-12-07.md`。
 
 ## 修改内容
 

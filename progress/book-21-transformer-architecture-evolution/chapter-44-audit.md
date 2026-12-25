@@ -19,7 +19,7 @@
 
 ## 研究与证据
 
-新发现及来源阅读位置记于[Attention、卷积与 SSM 模块路径研究记录](../../research/attention-convolution-ssm-module-roles-2026-11-23.md)。核对 Vaswani 等人的 Attention 定义、Bai 等人的 causal TCN/dilation、Mamba 原论文的输入依赖选择，以及 Qwen3 Conv1D 位置消融和 ICML 2023 LongConv/H3 架构。
+新发现及来源阅读位置记于[Attention、卷积与 SSM 模块路径研究记录](../../research/book-21-transformer-architecture-evolution/attention-convolution-ssm-module-roles-2026-11-23.md)。核对 Vaswani 等人的 Attention 定义、Bai 等人的 causal TCN/dilation、Mamba 原论文的输入依赖选择，以及 Qwen3 Conv1D 位置消融和 ICML 2023 LongConv/H3 架构。
 
 Qwen3 报告的 P5 结果限于该论文的 Qwen3 block 位置消融；作者提出的“为 Q/K/V 加入局部上下文”没有被单独隔离证明。LongConv 语言建模沿 H3 设置保留两层 Attention、以长卷积替换 SSM 核；结果不是纯卷积主干胜过 Transformer 的证明。未运行本地代码、模型、API 或 benchmark。
 

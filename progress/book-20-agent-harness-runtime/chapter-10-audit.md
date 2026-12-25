@@ -14,9 +14,9 @@
 
 扫描日期：2026-11-18。问题：任务、环境、配置和验收器如何形成可重建的 Agent 评估；功能测试通过但过程/改动约束不满足时怎样判定；mock 测试能证明什么、外部集成还缺什么；环境/评分故障怎样与 Agent 失败分开；公平比较如何约束归因。
 
-- [Agent Runtime 与 Harness 近期来源扫描](../../research/agent-runtime-and-harness-source-scan-2026-11-17.md)：保留确定性测试与 provider/network/sandbox 集成验证的边界，并限定到具体 SDK 文档。
-- [Coding Agent 工作流与验收约束来源记录](../../research/coding-agent-workflows-and-acceptance-constraints-2026-11-17.md)：记录 SWE-Gate、ANCHOR 的任务范围、方法、数字和预印本边界。SWE-Gate 的 221/644 只陈述该数据集与实验设置中的 review-constraint 结果；不外推为通用违规率。
-- [评估平台与裁判可靠性来源记录](../../research/evaluation-platform-evidence-2026-11-05.md)：Inspect scoring policy 区分模型有效 verdict、scorer error 和 unscored；OpenAI Evals 平台生命周期是单一供应商状态，不纳入通用章节主线。
+- [Agent Runtime 与 Harness 近期来源扫描](../../research/book-20-agent-harness-runtime/agent-runtime-and-harness-source-scan-2026-11-17.md)：保留确定性测试与 provider/network/sandbox 集成验证的边界，并限定到具体 SDK 文档。
+- [Coding Agent 工作流与验收约束来源记录](../../research/book-20-agent-harness-runtime/coding-agent-workflows-and-acceptance-constraints-2026-11-17.md)：记录 SWE-Gate、ANCHOR 的任务范围、方法、数字和预印本边界。SWE-Gate 的 221/644 只陈述该数据集与实验设置中的 review-constraint 结果；不外推为通用违规率。
+- [评估平台与裁判可靠性来源记录](../../research/跨册专题/评测与安全/evaluation-platform-evidence-2026-11-05.md)：Inspect scoring policy 区分模型有效 verdict、scorer error 和 unscored；OpenAI Evals 平台生命周期是单一供应商状态，不纳入通用章节主线。
 - 本轮重新打开 OpenAI Agents SDK Testing、SWE-Gate arXiv v1、ANCHOR arXiv v2 和 Inspect AI Scoring Policy 核对正文使用的事实。动态文档的适用版本和范围均在正文或来源记录中标明。
 
 扫描候选去向：
@@ -44,7 +44,7 @@
 | Flaky evaluation、安全、真实坑 | 10.13、10.14、10.20：分别追查 Agent 随机性、环境/验收器波动和副作用 |
 | 原始 10.19 聚合指标及 G_evalh | 删除统一门槛；保留相关观测目标，用独立分母和 N/A/unknown 表达 |
 | 原始 10.19.1 约 450 行 Python 审计 demo | 删除；教学目标改为 A—E 手算、配对结果和安全事件追踪，不再声称运行代码 |
-| 三道面试题、八道练习和总结 | 10.21—10.24 重写；[练习 35N](../../EXERCISES.md) 和[面试题 40L](../../INTERVIEW_BANK.md)同步改为手工设计与证据分析 |
+| 三道面试题、八道练习和总结 | 10.21—10.24 重写；[练习 35N](../../配套资料/EXERCISES.md) 和[面试题 40L](../../配套资料/INTERVIEW_BANK.md)同步改为手工设计与证据分析 |
 
 ## 正文、例子与形式状态
 

@@ -25,7 +25,7 @@
 
 ## 来源事实与边界
 
-- OSWorld 2.0 论文的 108 个长程任务及论文指标必须绑定论文设置；OSWorld-V2 仓库的 `osworld-v2.1` 是独立固定的代码、任务、资产、站点和 VM 发布。不得把论文版分数改称 v2.1 结果。依据与来源快照见[UI Agent 与 Computer Use 研究记录](../../research/ui-agent-and-computer-use-2026-11.md)。
+- OSWorld 2.0 论文的 108 个长程任务及论文指标必须绑定论文设置；OSWorld-V2 仓库的 `osworld-v2.1` 是独立固定的代码、任务、资产、站点和 VM 发布。不得把论文版分数改称 v2.1 结果。依据与来源快照见[UI Agent 与 Computer Use 研究记录](../../research/book-17-agent-tool-use/ui-agent-and-computer-use-2026-11.md)。
 - OpenAI Responses API 与 Anthropic `computer_toolset_20260801` 仅作 2026-11-16 接口案例；名称、动作合同、模型兼容性和服务支持需按使用版本复核。宿主执行器仍负责权限、动作执行、状态回传和实际结果验证。
 - 产品文档、论文和 benchmark 不能证明目标生产网站上的定位精度、凭据隔离、注入防护、确认策略或错误恢复已经达标；这些必须在目标环境下另行评估。
 

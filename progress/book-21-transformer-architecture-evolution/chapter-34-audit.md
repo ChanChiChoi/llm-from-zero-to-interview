@@ -18,7 +18,7 @@
 
 ## 研究与同步
 
-新研究证据、来源阅读位置与适用边界见[Mamba 检索与 ICL 研究记录](../../research/mamba-retrieval-icl-evidence-2026-11-23.md)。已同步第二十一册目录大纲入口、练习 31AM、面试题 31AJ、MQAR 术语、PAPERS.md 和 KNOWLEDGE_GRAPH.md。
+新研究证据、来源阅读位置与适用边界见[Mamba 检索与 ICL 研究记录](../../research/book-21-transformer-architecture-evolution/mamba-retrieval-icl-evidence-2026-11-23.md)。已同步第二十一册目录大纲入口、练习 31AM、面试题 31AJ、MQAR 术语、PAPERS.md 和 KNOWLEDGE_GRAPH.md。
 
 ## 验收与遗留
 

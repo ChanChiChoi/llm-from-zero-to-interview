@@ -11,7 +11,7 @@
 ## 研究与决定
 
 - 复核 NIST AI RMF 官方页面及 GenAI Profile；核对 OWASP AI Agent Security Cheat Sheet 关于最小权限、外部输入和执行侧授权的建议，以及 OWASP Agent Control Standard 对运行时 middleware hooks 的说明。
-- 这些资料支持将权限检查、工具执行和人工审批放在可审计的系统路径上讲解；它们是框架/实践建议，不证明具体系统已经安全。来源边界补记在 `research/ai-safety-governance-standards-2026.md`。
+- 这些资料支持将权限检查、工具执行和人工审批放在可审计的系统路径上讲解；它们是框架/实践建议，不证明具体系统已经安全。来源边界补记在 `research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md`。
 
 ## 校验与遗留
 

@@ -35,7 +35,7 @@
 - 增加 embedding 余弦排序反例、可视化和检索评估分工、UMAP 参数边界、邻居 Jaccard 算例；澄清降维图不能证明语义、因果或下游质量。
 - 扩展合同助手综合案例和真实实验阅读：给出参数预算、硬质量门槛、失败归因、配对查询、区间/重复运行和重试成本示例。
 - §5.17 Python 代码改为复用 §5.6.3 的同一组 PCA 点和手算协方差/特征值；正文预期输出随之同步。
-- 第五章摘要已同步简介与目录。LoRA-α 的来源事实和边界记入[研究证据记录](../../research/low-rank-adaptation-and-embedding-visualization-evidence-2026-11-09.md)。
+- 第五章摘要已同步简介与目录。LoRA-α 的来源事实和边界记入[研究证据记录](../../research/book-13-math-foundations/low-rank-adaptation-and-embedding-visualization-evidence-2026-11-09.md)。
 
 ## length_status
 
@@ -103,7 +103,7 @@
 - 更新[第十三册简介](../../book-13-math-foundations/简介.md)及[目录](../../book-13-math-foundations/目录.md)第五章摘要，明确 LoRA-α 预印本的适用边界和第五册 QLoRA 交接。
 - 在 `PAPERS.md` 增加 LoRA-α 预印本阅读入口并调整后续编号；术语表中已有 rsLoRA/DoRA 词条，本轮未重复增加。
 - §5.7.1 补入第六章泛化与数据切分入口，明确本章只解释 PCA 拟合统计量如何改变坐标系，不重复承担数据划分主讲。
-- LoRA-α、AQLoRA、QLoRA、rsLoRA、DoRA、t-SNE/UMAP 等来源事实和证据边界保存在[研究证据记录](../../research/low-rank-adaptation-and-embedding-visualization-evidence-2026-11-09.md)；纳入/排除和修改决定仅记于本审计。
+- LoRA-α、AQLoRA、QLoRA、rsLoRA、DoRA、t-SNE/UMAP 等来源事实和证据边界保存在[研究证据记录](../../research/book-13-math-foundations/low-rank-adaptation-and-embedding-visualization-evidence-2026-11-09.md)；纳入/排除和修改决定仅记于本审计。
 - 未复制答案到题库或练习索引；本章练习已覆盖 rank、PCA、QLoRA、可视化和消融。未改 `plan.md`、README、书系路线文件或 PDF。
 
 ## final_path_reread

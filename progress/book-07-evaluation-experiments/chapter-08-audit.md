@@ -7,7 +7,7 @@
 
 - 完整审阅 `book-07-evaluation-experiments/chapters/08-safety与robustness-eval.md`。保留单篇核心教学单元，主线仍为 policy/risk contract → taxonomy 和分母 → 各类风险评测 → 统计与 judge → 线上闭环 → 错误分析及报告；未增章、拆分、重排目录。
 - 本章承担安全/鲁棒性评测的构念、样本、协议、指标、判定和证据解释。第八册分别主讲 jailbreak/prompt injection 机制、red teaming/危险能力治理、privacy/memorization/watermarking、自动化对抗评估和不可信 Agent 运行时监督；本章新增对应交叉链接。
-- 2026-11-03 来源扫描聚焦三个盲点：实验室与真实应用任务差异、长文档上下文中的注入防护、Agent 工具工作流 benchmark 的覆盖完整性；同时复核 InfoRMIA 与 2025 年间接注入预印本的版本和证据边界。研究事实仅见 `research/safety-and-prompt-injection-evaluation-2026-11-03.md`。
+- 2026-11-03 来源扫描聚焦三个盲点：实验室与真实应用任务差异、长文档上下文中的注入防护、Agent 工具工作流 benchmark 的覆盖完整性；同时复核 InfoRMIA 与 2025 年间接注入预印本的版本和证据边界。研究事实仅见 `research/跨册专题/评测与安全/safety-and-prompt-injection-evaluation-2026-11-03.md`。
 
 ## chapter_scan 与候选去向
 
@@ -35,7 +35,7 @@
 
 ## evidence
 
-- 新核验事实、阅读版本/范围和限制见 `research/safety-and-prompt-injection-evaluation-2026-11-03.md`：SafeAudit、Rethinking Assessments、LongPIBench、间接注入防火墙预印本 v2、InfoRMIA。
+- 新核验事实、阅读版本/范围和限制见 `research/跨册专题/评测与安全/safety-and-prompt-injection-evaluation-2026-11-03.md`：SafeAudit、Rethinking Assessments、LongPIBench、间接注入防火墙预印本 v2、InfoRMIA。
 - 候选分别保留其场景、模型、工具/非工具设置、静态/动态上下文和测试预算边界。未将论文指标外推为生产攻击概率或通用防御保证。
 
 ## example_status

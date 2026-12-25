@@ -9,7 +9,7 @@
 ## 文件
 
 - 直接替换：`book-22-tool-protocol-ecosystem/chapters/44-工具检索记忆与AgentRuntime的协同.md`
-- 研究证据：`research/book22-ch44-tools-retrieval-memory-runtime-coordination-evidence-2026-12-08.md`
+- 研究证据：`research/book-22-tool-protocol-ecosystem/book22-ch44-tools-retrieval-memory-runtime-coordination-evidence-2026-12-08.md`
 
 ## 主要改动
 

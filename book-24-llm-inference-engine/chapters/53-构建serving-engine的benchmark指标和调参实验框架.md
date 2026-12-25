@@ -466,7 +466,7 @@ Closed-loop 控制同时在途请求数，某请求完成后才补发；它适�
 
 ## 53.21 研究证据记录
 
-- 本章资料版本、指标口径、证据边界和未验证事项见[研究记录](../../research/book24-serving-benchmark-evidence-2026-12-09.md)。
+- 本章资料版本、指标口径、证据边界和未验证事项见[研究记录](../../research/book-24-llm-inference-engine/book24-serving-benchmark-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

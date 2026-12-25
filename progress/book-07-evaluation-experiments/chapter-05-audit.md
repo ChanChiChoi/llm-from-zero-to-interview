@@ -11,7 +11,7 @@
 
 ## 章级扫描与候选去向
 
-扫描日期：2026-11-03；覆盖 benchmark overlap、黑盒原文/扰动检测、评估器独立性、RL 后训练检测以及未检出信号的解释。来源事实、阅读范围和证据边界见 `research/evaluation-design-uncertainty-and-contamination-2026.md`。
+扫描日期：2026-11-03；覆盖 benchmark overlap、黑盒原文/扰动检测、评估器独立性、RL 后训练检测以及未检出信号的解释。来源事实、阅读范围和证据边界见 `research/跨册专题/评测与安全/evaluation-design-uncertainty-and-contamination-2026.md`。
 
 | 候选主题 | 证据与去向 | 决定与边界 |
 | --- | --- | --- |

@@ -12,7 +12,7 @@
 ## chapter_scan：范围、候选与去向
 
 - **扫描日期与范围：** 2026-11-12。核查 VQA v2 官方评分实现和分母、OCR/文档/图表任务协议、grounding 与 calibration 公式、FID/FVD 解释、端到端成功条件、多模态 prompt injection、隐私字段和 provenance 验证；覆盖图像、视频、语音、Agent 工具副作用。
-- **资料类型：** VQA 官方评估说明与代码；VQA、TextVQA、DocVQA、ChartQA、POPE、FID/TTUR、FVD、CLIPScore、VBench 论文；OWASP GenAI LLM Top 10 2026、C2PA 2.5、NIST AI 600-1 官方资料；Image-based Prompt Injection、MMPIBench、AudioHijack 和 MM-SafetyBench 论文/基准。新确认的来源事实和证据边界记入[多模态系统研究记录](../../research/multimodal-systems-and-evaluation-2026.md)；已存在的 OWASP/C2PA 版本边界沿用[安全与标准研究记录](../../research/ai-safety-governance-standards-2026.md)。
+- **资料类型：** VQA 官方评估说明与代码；VQA、TextVQA、DocVQA、ChartQA、POPE、FID/TTUR、FVD、CLIPScore、VBench 论文；OWASP GenAI LLM Top 10 2026、C2PA 2.5、NIST AI 600-1 官方资料；Image-based Prompt Injection、MMPIBench、AudioHijack 和 MM-SafetyBench 论文/基准。新确认的来源事实和证据边界记入[多模态系统研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)；已存在的 OWASP/C2PA 版本边界沿用[安全与标准研究记录](../../research/跨册专题/评测与安全/ai-safety-governance-standards-2026.md)。
 - **章级候选与决定：**
 
 | 候选 | 正文决定 | 证据范围和边界 |
@@ -57,7 +57,7 @@
 
 ## sync_status 与 open_risks
 
-- 更新[多模态系统研究记录](../../research/multimodal-systems-and-evaluation-2026.md)：添加 VQA 官方留一实现和 MMPIBench 摘要证据；研究记录只保存来源事实和边界。
+- 更新[多模态系统研究记录](../../research/跨册专题/评测与安全/multimodal-systems-and-evaluation-2026.md)：添加 VQA 官方留一实现和 MMPIBench 摘要证据；研究记录只保存来源事实和边界。
 - 同步读者索引：PAPERS.md 将本条目 OWASP 指向 2026 LLM01；EXERCISES.md 第 30 题要求手算 VQA v2 leave-one-out；GLOSSARY_EN_ZH.md 更新 VQA Accuracy；INTERVIEW_BANK.md 第 51 题补官方评分口径；KNOWLEDGE_GRAPH.md 增加 VQA v2 Leave-One-Out Scoring。简介和目录摘要仍准确，不需改动。
 - 未关闭边界：MMPIBench 本轮只核对 arXiv 摘要，正文数字按作者摘要限定；全量外链 crawl 和目标平台渲染未做；demo thresholds 仅为预设教学阈值。以上限制不影响本地演练输出和公式手算的正确性。
 

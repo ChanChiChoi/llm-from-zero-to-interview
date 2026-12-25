@@ -15,7 +15,7 @@
 
 ## 新增证据记录
 
-- [产品公开合同和证据边界](../../research/coding-agent-product-comparison-evidence-2026-12-07.md)
+- [产品公开合同和证据边界](../../research/book-20-agent-harness-runtime/coding-agent-product-comparison-evidence-2026-12-07.md)
 
 该记录只整理新核验的公开事实、来源和限制，不保存章节修改历史。
 
@@ -28,4 +28,3 @@
 ## 后续
 
 继续精修第14章 MCP、A2A 与 Harness 集成，再继续本册后续章节和后面的书册；持续按小白可理解、工程实践优先、面试能讲清楚的目标推进。此任务不读取旧 progress 记录；下一章根据当前章节正文、书册目录契约和写作规范处理。
-

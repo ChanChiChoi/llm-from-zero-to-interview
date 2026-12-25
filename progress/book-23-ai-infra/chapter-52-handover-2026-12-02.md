@@ -8,7 +8,7 @@
 
 - 正文：`book-23-ai-infra/chapters/52-设计一个大模型训练平台.md`
 - 契约：`写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/52-设计一个大模型训练平台.md`
-- 研究证据：`research/book23-training-platform-design-current-2026-12-02.md`
+- 研究证据：`research/book-23-ai-infra/book23-training-platform-design-current-2026-12-02.md`
 
 ## 修订要点
 

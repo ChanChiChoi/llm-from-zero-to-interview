@@ -13,7 +13,7 @@
 
 ## 研究与证据
 
-- 新增来源与边界记录：[研究证据](../../research/book24-serving-engine-interview-review-evidence-2026-12-09.md)。
+- 新增来源与边界记录：[研究证据](../../research/book-24-llm-inference-engine/book24-serving-engine-interview-review-evidence-2026-12-09.md)。
 - 本轮核对 vLLM stable 架构、prefix cache、benchmark、并行、量化、结构化输出和 speculative decoding 文档；SGLang 当前文档及 LMSYS 2026-12-04 v1.0 发布说明；PagedAttention 与 SGLang 原始论文；DeepLearning.AI 的实践课程目录用于了解可用的动手讲解路径。
 - 性能收益、框架排名、所有版本的参数默认值和能力范围没有从论文/课程介绍外推。当前页面会更新，正文要求面试回答固定 release 并按目标 workload 对照验证。
 

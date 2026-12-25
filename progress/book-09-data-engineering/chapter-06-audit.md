@@ -11,7 +11,7 @@
 ## 章级扫描与候选去向
 
 - **扫描日期与范围：** 2026-11-03；定向核查 2024—2026 的代码数据构造与执行验证、研究实现 benchmark、开放许可语料、数学合成与 verifier、医学模型记忆研究。核阅正式 NeurIPS/EMNLP 论文 PDF、ACL Anthology 和 Nature Communications/PMC 全文；扫描不是穷尽搜索。
-- **证据记录：** 新发现的论文事实、版本、实际阅读范围和外推边界记于 [`specialized-code-math-domain-data-2026.md`](../../research/specialized-code-math-domain-data-2026.md)。本文件记录纳入判断和修改结果，不复制研究事实清单。
+- **证据记录：** 新发现的论文事实、版本、实际阅读范围和外推边界记于 [`specialized-code-math-domain-data-2026.md`](../../research/跨册专题/数据与实验/specialized-code-math-domain-data-2026.md)。本文件记录纳入判断和修改结果，不复制研究事实清单。
 
 | 候选方向 | 处理及边界 |
 | --- | --- |
@@ -43,6 +43,6 @@
 
 ## 配套同步与未关闭门禁
 
-- **sync_status：** `PAPERS.md` 更新 Common Pile、ResearchCodeBench、MathDebugger 和医学记忆研究条目；删除此前指向不存在 `research/book-09-ch06-...` 的章节进度链接。研究事实只记入 `research/specialized-code-math-domain-data-2026.md`；精修决策只记于 `progress/`。章节职责和目录不变，不修改简介、目录、`plan.md` 或其他题库/索引。
+- **sync_status：** `PAPERS.md` 更新 Common Pile、ResearchCodeBench、MathDebugger 和医学记忆研究条目；删除此前指向不存在 `research/book-09-ch06-...` 的章节进度链接。研究事实只记入 `research/跨册专题/数据与实验/specialized-code-math-domain-data-2026.md`；精修决策只记于 `progress/`。章节职责和目录不变，不修改简介、目录、`plan.md` 或其他题库/索引。
 - Mermaid/MathJax 目标平台渲染、demo 动态验证和全部历史外链巡检仍未完成，按当前范围不运行章节代码或测试。它们不能据此标为通过；第九册整册连续复读留到第十二章之后。
 - **下一步：** 按目录进入第七章《Synthetic Data 与 Distillation Data》，开始前按总纲工作流读取模块 02；章级研究按需加载模块 03，涉及公式/代码读模块 04，维护和验收读模块 05。全套书修书 goal 继续保持 active；不更新 PDF。

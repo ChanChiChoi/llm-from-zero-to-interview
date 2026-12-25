@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选处置
 
-核验日期为 2026-11-03，重点查看 reward model / policy 的分布迁移、overoptimization、best-of-N、DPO / RLAIF 的偏好代理、reward hacking 后的跨任务行为变化，以及 grader 信念敏感度测量。新增来源的版本、阅读范围及证据边界见 `research/reward-hacking-cross-task-generalization-2026-11-03.md`；RewardBench、Gao 等人的 overoptimization 研究及偏好优化方法的既有记录分别见相关 reward-model 与 RLHF research notes。
+核验日期为 2026-11-03，重点查看 reward model / policy 的分布迁移、overoptimization、best-of-N、DPO / RLAIF 的偏好代理、reward hacking 后的跨任务行为变化，以及 grader 信念敏感度测量。新增来源的版本、阅读范围及证据边界见 `research/跨册专题/综合研究/reward-hacking-cross-task-generalization-2026-11-03.md`；RewardBench、Gao 等人的 overoptimization 研究及偏好优化方法的既有记录分别见相关 reward-model 与 RLHF research notes。
 
 | 候选主题 | 去向与理由 |
 | --- | --- |

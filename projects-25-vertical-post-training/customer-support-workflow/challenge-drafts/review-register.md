@@ -38,5 +38,5 @@
 
 ## 固定来源
 
-- ABCD 固定版身份及续费规则、来源路径和适用边界见[研究证据记录](../../../research/book-25-dialogue-near-duplicate-evidence-2026-12-07.md)及[字段可见性合同](../reports/field-visibility-contract.md)。
+- ABCD 固定版身份及续费规则、来源路径和适用边界见[研究证据记录](../../../research/book-25-vertical-post-training/book-25-dialogue-near-duplicate-evidence-2026-12-07.md)及[字段可见性合同](../reports/field-visibility-contract.md)。
 - [固定版 `guidelines.json`](https://github.com/asappresearch/abcd/blob/6b8700ce67c6b37b062dd7a60abc76d7ef832a97/data/guidelines.json)是 benchmark 脚本依据，不代表企业服务合同。

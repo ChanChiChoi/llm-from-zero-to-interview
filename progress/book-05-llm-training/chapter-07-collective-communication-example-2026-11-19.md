@@ -4,7 +4,7 @@
 
 ## 本次处理
 
-- 将 `book-05-llm-training/chapters/07-分布式训练.md` 的 §7.4「Collective communication：数据怎样合并、分发和收集」单独摘录至 `写作规范/示例参考/第五册第七章-7.4-Collective-communication.md`，作为小例子直讲简单知识点的参考。
+- 将 `book-05-llm-training/chapters/07-分布式训练.md` 的 §7.4「Collective communication：数据怎样合并、分发和收集」单独摘录至 `写作规范/参考资料/示例/第五册第七章-7.4-Collective-communication.md`，作为小例子直讲简单知识点的参考。
 - 在《写作规范》模块 02 增加可选讲解方式：用少量真实对象和一次操作呈现输入、动作、结果、术语映射及适用边界；相关概念可以沿用同一组数据对比关键差异。
 - 根据读者反馈，明确 PPO-RLHF 和 Collective communication 的参考文档只展示面向小白读者的讲解效果，不要求照搬其标题、顺序、案例或形式；模板可按知识特点调整、合并或不用。
 - 在总纲模块索引和模块 02 相应说明中加入参考资料入口。来源章节正文未改动。

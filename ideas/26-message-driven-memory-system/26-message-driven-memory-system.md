@@ -71,7 +71,7 @@
 
 **灵感来源与方法调研入口**：MemGPT（https://arxiv.org/abs/2310.08560）、Letta 的 memory blocks/MemFS/dreaming 文档（https://docs.letta.com/）、Mem0（https://arxiv.org/abs/2504.19413）、Zep/Graphiti（https://arxiv.org/abs/2501.13956）、MemoryOS（https://arxiv.org/abs/2506.06326）、MemOS（https://arxiv.org/abs/2507.03724）、A-MEM（https://arxiv.org/abs/2502.12110）、EverMemOS（https://arxiv.org/abs/2601.02163）、HippoRAG 2（https://arxiv.org/abs/2502.14802）、Sleep-time Compute（https://arxiv.org/abs/2504.13171）、LongMemEval（https://arxiv.org/abs/2410.10813）、MemoryAgentBench（https://arxiv.org/abs/2507.05257）、HaluMem（https://arxiv.org/abs/2511.03506）、BEAM（https://arxiv.org/abs/2510.27246）、LangGraph Store（https://docs.langchain.com/oss/python/langgraph/stores）、LangMem（https://github.com/langchain-ai/langmem）。这些入口用于扩展方法地图与核对版本，不代表已完成复现。
 
-**本轮调研补充（2026-12-23，完整来源与证据边界见 [Agent 长期记忆系统调研](../research/agent-memory-system-landscape-2026-12-23.md)）**：
+**本轮调研补充（2026-12-23，完整来源与证据边界见 [Agent 长期记忆系统调研](../../research/跨册专题/智能体与工具/agent-memory-system-landscape-2026-12-23.md)）**：
 
 - **现状不是空白**：LangGraph Store 只是 KV/namespace 加可选语义检索的存储原语，但 LangMem、Mem0、Zep/Graphiti、Letta、MemoryOS、MemOS、A-MEM、EverMemOS/EverOS、TencentDB Agent Memory 已有自动抽取、更新、分层或后台巩固。卖点必须落在统一 message 契约、快慢路径、可评测生命周期和插件化，而不能宣称“首个自动记忆系统”。
 - **写入策略分化明显**：Mem0 2026 README 改为单次 ADD-only 累积；Zep/Graphiti 用双时间事实失效而非删除；Letta 用后台 dreaming 与 git 版本化 Markdown；MemoryOS 用 FIFO 与分页；EverMemOS 用 MemCell 到 MemScene 的语义巩固。主线和对照实验应围绕这些互斥/可组合设计轴展开。

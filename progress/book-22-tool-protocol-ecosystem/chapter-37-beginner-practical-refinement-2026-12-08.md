@@ -19,7 +19,7 @@
 
 ## 研究依据
 
-- 研究证据：[Connector 数据与动作接入](../../research/book22-ch37-connector-data-action-access-evidence-2026-12-08.md)。
+- 研究证据：[Connector 数据与动作接入](../../research/book-22-tool-protocol-ecosystem/book22-ch37-connector-data-action-access-evidence-2026-12-08.md)。
 - 核验 Microsoft Copilot Connector 类型、Microsoft Graph externalItem 与同步部署、联邦 Connector 当前能力/确认/身份、self-serve sync 预览、Power Platform Connector Action/Trigger、Plugin 管理，以及 MCP 2026-07-28 Tools/Resources 规范。
 - 在正文保留 Microsoft 通用 overview 与联邦详细页的现行口径差异，要求按目标体验验证，而非把差异扩展为所有平台的结论。
 

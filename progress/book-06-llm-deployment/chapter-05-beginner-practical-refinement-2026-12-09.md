@@ -15,4 +15,4 @@
 - 保留全部原有章节标题与锚点。
 - 代码示例静态审阅，未运行；未运行测试、构建或 benchmark。
 - `git diff --check` 通过；围栏和标题静态检查通过。
-- 研究来源与边界记录在 `research/book-06-engine-selection-benchmarking-2026-12-09.md`。
+- 研究来源与边界记录在 `research/book-06-llm-deployment/book-06-engine-selection-benchmarking-2026-12-09.md`。

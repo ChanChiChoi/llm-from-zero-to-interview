@@ -15,7 +15,7 @@
 
 ## 研究与证据
 
-- 新增来源及其支持范围：[第 61 章研究记录](../../research/book24-mtp-inference-evidence-2026-12-09.md)。
+- 新增来源及其支持范围：[第 61 章研究记录](../../research/book-24-llm-inference-engine/book24-mtp-inference-evidence-2026-12-09.md)。
 - 核对 Gloeckle 等人的 ICML 2024 MTP 论文、DeepSeek-V3 技术报告、Leviathan 等人的 speculative decoding 论文、vLLM 当前 MTP 与 acceptance metrics 文档，以及 vLLM 2026-08-23 工程博客。
 - 命令来自 vLLM 当前文档示例；未下载权重、启动服务、验证 checkpoint、跑 benchmark 或检查线上状态回滚。
 

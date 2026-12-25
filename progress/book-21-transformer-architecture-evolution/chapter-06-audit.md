@@ -12,7 +12,7 @@
 
 ## 外部研究与主题去向
 
-2026-11-19 通过中英文题名、术语与课程检索词完成章级研究和原文核验。检索范围、阅读位置、版本、证据等级和未覆盖边界见[Residual、Norm 与训练稳定性证据记录](../../research/transformer-residual-norm-stability-evidence-2026-11-19.md)。Stanford CS224N 讲义只用于核对一种教学组织方式，不用于宣称该顺序有学习效果证据。
+2026-11-19 通过中英文题名、术语与课程检索词完成章级研究和原文核验。检索范围、阅读位置、版本、证据等级和未覆盖边界见[Residual、Norm 与训练稳定性证据记录](../../research/book-21-transformer-architecture-evolution/transformer-residual-norm-stability-evidence-2026-11-19.md)。Stanford CS224N 讲义只用于核对一种教学组织方式，不用于宣称该顺序有学习效果证据。
 
 | 外部主题 | 原文支持与读者需要 | 本章去向 |
 | --- | --- | --- |

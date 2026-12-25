@@ -10,7 +10,7 @@
 
 ## 外部研究与讲解材料
 
-技术来源、版本、实际阅读位置和限制记录在[KV Cache 容量、分页管理与压缩证据](../../research/kv-cache-capacity-paging-and-compression-2026.md)与[MHA/MQA/GQA/MLA 结构和证据边界](../../research/mha-mqa-gqa-mla-evidence-2026-11-19.md)。本轮复用的原始/官方证据包括 Shazeer 的 MQA 带宽动机、Ainslie 等人的 GQA 定义与论文实验范围、DeepSeek-V2 v5 的 MLA latent 与 decoupled RoPE key、Kwon 等人的 PagedAttention 方法与系统评测；论文速度及质量数据均未推广为普遍收益。
+技术来源、版本、实际阅读位置和限制记录在[KV Cache 容量、分页管理与压缩证据](../../research/跨册专题/系统与部署/kv-cache-capacity-paging-and-compression-2026.md)与[MHA/MQA/GQA/MLA 结构和证据边界](../../research/book-21-transformer-architecture-evolution/mha-mqa-gqa-mla-evidence-2026-11-19.md)。本轮复用的原始/官方证据包括 Shazeer 的 MQA 带宽动机、Ainslie 等人的 GQA 定义与论文实验范围、DeepSeek-V2 v5 的 MLA latent 与 decoupled RoPE key、Kwon 等人的 PagedAttention 方法与系统评测；论文速度及质量数据均未推广为普遍收益。
 
 新增对照 Stanford MS&E 319 Autumn 2026 Lecture 5 讲义。讲义按单个新位置的 Q/K/V 更新、cache 等价条件、缓存与不缓存的复杂度、容量公式、窗口 cache 及跨层 receptive field 组织解释。它用于参考教学推导，不作为在线性能测量或普遍学习效果证据。课程原文、阅读范围与边界已补入研究记录。
 
@@ -30,7 +30,7 @@
 - 修正“KV cache 是高效推理必要条件”为“可关闭但会重算”；说明新增位置的 K/V 必须进入本次可见集合；把 MLA 描述为 latent 与位置相关 key 的 cache 设计，不暗示推理必须恢复完整 K/V 张量。
 - 明确估算公式适用均匀、显式全局 K/V 且 K/V head dimension 和精度一致的条件；异长请求按实际长度求和。重算的 64 GiB 结果是 payload，不是整卡容量；按 GQA 8 KV heads 同条件估得 16 GiB，单请求单 token 为 128 KiB。
 - 修正笼统的带宽瓶颈结论：说明负载、batch、结构、缓存层次、kernel 和权重访问均可能改变瓶颈；不得从公式直接外推吞吐或延迟。
-- 同步[练习 31P](../../EXERCISES.md)为逐层 cache 轨迹与等价条件；[面试题 31N](../../INTERVIEW_BANK.md)更新容量公式、结构分工及长上下文边界；[项目路线](../../PROJECTS.md)将固定阈值 demo 改为带明确配置与 workload 的 KV Cache Capacity Brief；术语表将 KV Cache Gate 限定为由场景条件推导的项目检查项。
+- 同步[练习 31P](../../配套资料/EXERCISES.md)为逐层 cache 轨迹与等价条件；[面试题 31N](../../配套资料/INTERVIEW_BANK.md)更新容量公式、结构分工及长上下文边界；[项目路线](../../配套资料/PROJECTS.md)将固定阈值 demo 改为带明确配置与 workload 的 KV Cache Capacity Brief；术语表将 KV Cache Gate 限定为由场景条件推导的项目检查项。
 - 章节编号不变，无需修改简介或目录。
 
 ## 静态验收与遗留项

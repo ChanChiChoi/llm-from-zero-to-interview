@@ -14,7 +14,7 @@
 ## 章级扫描与候选处置
 
 - **检索日期与范围：** 2026-11-03；定向核对 Shieldstral 模型卡、Mistral 官方产品与生命周期页、技术报告 v2，以及 2025—2026 图像策略适应/多模态 guardrail 论文；重点检查分数阈值、政策翻转评测、动态规则、基准范围与系统授权边界。扫描不是穷尽证明。
-- **研究来源记录：** 新查事实、链接、版本和证据边界见 `research/policy-adaptive-multimodal-safety-classification-2026-11-03.md`。
+- **研究来源记录：** 新查事实、链接、版本和证据边界见 `research/跨册专题/评测与安全/policy-adaptive-multimodal-safety-classification-2026-11-03.md`。
 
 | 候选 | 去向 | 决定与边界 |
 | --- | --- | --- |

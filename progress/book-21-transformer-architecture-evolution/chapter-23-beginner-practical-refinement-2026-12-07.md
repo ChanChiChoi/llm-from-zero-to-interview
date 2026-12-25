@@ -8,7 +8,7 @@
 
 - 重写 `book-21-transformer-architecture-evolution/chapters/23-小模型边缘模型与高效Transformer.md`：以离线手册助手为教学情境，解释小模型/边缘/高效三种问题；比较 MobileLLM、OpenELM、SmolLM2 的参数分配和训练数据路线；用项目症状定位权重、KV、attention、FFN、输入和执行栈等不同账本；用目标设备 profile 收束评估方法。
 - 补充 MobileMoE 的 2026 年预印本端侧测量，并把速度、质量、权重内存、设备、backend、自定义算子和真实 prompt 条件一起限定；未把论文结果写成端侧 MoE 的通用性能保证。
-- 新增[研究记录](../../research/small-models-edge-transformer-practical-evidence-2026-12-07.md)，记录原始论文、官方 Gemma 文档、边缘测量及其范围，区分论文事实和教学组织推断。
+- 新增[研究记录](../../research/book-21-transformer-architecture-evolution/small-models-edge-transformer-practical-evidence-2026-12-07.md)，记录原始论文、官方 Gemma 文档、边缘测量及其范围，区分论文事实和教学组织推断。
 
 ## 静态验收
 

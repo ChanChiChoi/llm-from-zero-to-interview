@@ -17,7 +17,7 @@
 
 ## 研究依据
 
-- 新增证据记录：[复现实验协议与性能测量证据](../../research/reproduction-protocol-and-kernel-benchmark-evidence-2026-12-01.md)。
+- 新增证据记录：[复现实验协议与性能测量证据](../../research/book-10-paper-reproduction-research/reproduction-protocol-and-kernel-benchmark-evidence-2026-12-01.md)。
 - 核对 NeurIPS checklist 与 code/data 指南的范围，避免将会议作者要求写成普适强制政策。
 - 核对 NeurIPS 2026 MLRC 当前征稿范围，并在正文限定为当年专题说明。
 - 核对 PyTorch 2.15 关于随机性、CUDA 异步计时、benchmark 预热/同步和 SDPA backend 选择的官方文档；保留版本边界。

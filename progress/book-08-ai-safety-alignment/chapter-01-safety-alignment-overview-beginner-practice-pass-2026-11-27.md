@@ -7,7 +7,7 @@
 - 将 HHH 加权式移到未提供合同的问答案例之后，并明确它只是分析辅助，不能替代授权、隐私或发布门槛。
 - 增加对抗成功率、工具越权率和严重度加权风险的手算例子；保留按样本、策略版本和证据来源追溯的工程要求。
 - 将学习目标改成能沿“任务与后果—风险—控制—证据—发布边界”解释安全方案，并增加项目评审/面试练习。
-- 更新 Model Spec、NIST、Anthropic 和 Google DeepMind 官方资料的复核日期；研究来源和版本边界写入 `research/safety-alignment-overview-2026-11-03.md`。
+- 更新 Model Spec、NIST、Anthropic 和 Google DeepMind 官方资料的复核日期；研究来源和版本边界写入 `research/跨册专题/训练与优化/safety-alignment-overview-2026-11-03.md`。
 
 ## 依据与取舍
 

@@ -12,7 +12,7 @@
 
 ## 依据
 
-详见 [本章研究记录](../../research/book23-model-routing-2026-12-02.md)，来源包括 OpenAI 模型选择/延迟指南、FrugalGPT 论文、LiteLLM Router 文档、Google SRE 与 OpenTelemetry。
+详见 [本章研究记录](../../research/book-23-ai-infra/book23-model-routing-2026-12-02.md)，来源包括 OpenAI 模型选择/延迟指南、FrugalGPT 论文、LiteLLM Router 文档、Google SRE 与 OpenTelemetry。
 
 ## 验收
 

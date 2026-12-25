@@ -8,7 +8,7 @@
 
 - 完整复读《Agentic RAG》正文，检查其如何承接第五章的长期记忆与来源状态，并向第七章 Code Agent 交出证据账本、权限边界、查询状态和停止条件。
 - 章级扫描集中于：Agentic RAG 与固定 RAG 的边界；主动检索、查询改写与多轮推理；检索工具和 GraphRAG 的职责；证据读取、来源/时效/权限/冲突/引用校验；何时继续、拒答或停止；与 Memory 的读写边界；安全、成本和分层评估；贯穿案例与教学 demo 是否给出可复核输入、分母和限制。
-- 资料复核日期为 2026-11-16，范围为 2022—2026 年的原始论文、2026 年预印本和 ACL Anthology 论文。FLARE、IRCoT、A-RAG、RAGCap-Bench、Q2D-Web 的版本、阅读位置、事实和适用边界记录在[长上下文 Harness 与 Agent Memory 研究笔记](../../research/long-context-harness-and-agent-memory-2026.md)；GraphRAG 的论文入口与证据范围沿用同文件中的既有记录。没有把论文基准结果写成通用产品能力。
+- 资料复核日期为 2026-11-16，范围为 2022—2026 年的原始论文、2026 年预印本和 ACL Anthology 论文。FLARE、IRCoT、A-RAG、RAGCap-Bench、Q2D-Web 的版本、阅读位置、事实和适用边界记录在[长上下文 Harness 与 Agent Memory 研究笔记](../../research/跨册专题/智能体与工具/long-context-harness-and-agent-memory-2026.md)；GraphRAG 的论文入口与证据范围沿用同文件中的既有记录。没有把论文基准结果写成通用产品能力。
 
 ## 本章契约与读者路径
 
@@ -57,7 +57,7 @@
 - 章节有 30 个带语言的 tilde 开围栏和 30 个闭围栏，配对；19 个 Markdown 链接均为外部链接，无本地链接目标。FLARE、IRCoT、A-RAG、Q2D-Web v2 和 ACL Anthology 页面已核对；GraphRAG 原始论文链接沿用既有 research 记录。未逐一 HTTP 探测所有旧外链，未检查 GitHub MathJax 实际渲染。
 - `git diff --check` 对本章和关联研究笔记通过。未运行章节代码、测试、benchmark 或 PDF 构建。
 - 简介和目录中的第六章摘要仍准确，无结构拆分或阅读顺序变化，无需同步修改。
-- 研究来源、版本和证据边界保存在 `research/long-context-harness-and-agent-memory-2026.md`；章节扫描、改动和状态仅保存在本 `progress/` 记录。
+- 研究来源、版本和证据边界保存在 `research/跨册专题/智能体与工具/long-context-harness-and-agent-memory-2026.md`；章节扫描、改动和状态仅保存在本 `progress/` 记录。
 
 ## 未解决风险与下一步
 

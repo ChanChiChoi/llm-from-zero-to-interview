@@ -11,7 +11,7 @@
 - 将 pass@k 从“先给无偏估计公式、后给数值例子”改为“先用 10 个候选手算，再说明通用公式”。例子明确写出 252 种五候选组合、56 种全失败组合及约 77.8% 的池内比例。
 - 说明组合符号和“无偏估计”的普通含义，强调 pass@k 不等同于用户单次请求成功率，并要求同时报告采样、验证器和失败处理。
 - 对照 OpenAI 对 SWE-bench Verified 的审计说明、SWE-bench 官方 Verified 页面、LiveCodeBench 官方版本文档和 SWE-bench Pro V2 维护方页面，保留任务子集、版本、harness 与审计范围的限定。
-- 本章主要事实和研究证据已记录于 `research/book07-reasoning-code-math-evidence-2026-11-26.md`，没有将 benchmark 维护方或单一模型实验的结果外推到企业通用成功率。
+- 本章主要事实和研究证据已记录于 `research/book-07-evaluation-experiments/book07-reasoning-code-math-evidence-2026-11-26.md`，没有将 benchmark 维护方或单一模型实验的结果外推到企业通用成功率。
 
 ## 静态检查
 

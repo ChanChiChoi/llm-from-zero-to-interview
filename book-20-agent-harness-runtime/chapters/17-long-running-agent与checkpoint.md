@@ -200,7 +200,7 @@ Checkpoint 告诉系统从哪段任务状态恢复；操作账本避免随便新
 - 并发接管：[Chubby Lock Service](https://www.usenix.org/legacy/event/osdi06/tech/full_papers/burrows/burrows_html/index.html)、[etcd fencing example](https://github.com/etcd-io/etcd/blob/main/contrib/lock/README.md)。
 - 评估样本：[AgentFaultBench, arXiv v1](https://arxiv.org/abs/2611.20711v1)、[Resume Means Resume, arXiv v3](https://arxiv.org/abs/2608.03836v3)。均为预印本，正文只将其用于研究或测试设计样本，不据此宣称生产故障率或各框架普遍表现。
 - 教学组织样本：[MIT 6.5840 Lab 3](https://pdos.csail.mit.edu/6.5840/labs/lab-raft1.html)、[Lab 4](https://pdos.csail.mit.edu/6.824/labs/lab-kvraft1.html)，访问日期 2026-12-07。
-- 当前资料、支持范围和待核边界见[长任务恢复研究记录](../../research/book20-ch17-long-running-checkpoint-recovery-2026-12-07.md)；更早的来源扫描见[长任务 checkpoint 与恢复证据记录](../../research/long-running-agent-checkpoint-recovery-evidence-2026-11-18.md)。
+- 当前资料、支持范围和待核边界见[长任务恢复研究记录](../../research/book-20-agent-harness-runtime/book20-ch17-long-running-checkpoint-recovery-2026-12-07.md)；更早的来源扫描见[长任务 checkpoint 与恢复证据记录](../../research/book-20-agent-harness-runtime/long-running-agent-checkpoint-recovery-evidence-2026-11-18.md)。
 
 ## 本章面试题
 

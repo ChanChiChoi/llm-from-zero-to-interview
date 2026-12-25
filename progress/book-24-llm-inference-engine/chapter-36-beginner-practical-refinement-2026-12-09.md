@@ -21,7 +21,7 @@
 
 ## 证据与验收
 
-- 新证据记录：research/book24-pd-separation-problem-evidence-2026-12-09.md。
+- 新证据记录：research/book-24-llm-inference-engine/book24-pd-separation-problem-evidence-2026-12-09.md。
 - 使用 SGLang main PD 文档、DistServe/Splitwise/Mooncake 原始论文及 vLLM 0.23.0 PD 文档；没有在目标环境运行系统或传输测试。
 - 完成章节标题与 outline anchor、代码围栏、公式标记、链接、尾部空白及 git diff --check 静态检查。
 - 本章完成不表示第37章及后续完成，整体 goal 继续推进。

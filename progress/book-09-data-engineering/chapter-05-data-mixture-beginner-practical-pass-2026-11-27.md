@@ -22,7 +22,7 @@
 
 ## 研究依据
 
-- 本轮用正式论文页核对配比方法分类与边界，包括 [EACL 2026 data mixture 综述](https://aclanthology.org/2026.findings-eacl.15/)、[ICLR 2026 FastMix](https://proceedings.iclr.cc/paper_files/paper/2026/hash/01d845baaa31b1043e5f280592d57dc4-Abstract-Conference.html)、[NeurIPS 2025 phase-transition study](https://proceedings.neurips.cc/paper_files/paper/2025/hash/eee7ae5cf0c4356c2aeca400771791aa-Abstract-Conference.html) 和 [有限池重复预印本](https://arxiv.org/abs/2605.12715)。正文只保留受控设置的结果及边界；研究事实的详细版本、阅读范围和证据等级见 [`scaling law 与 data mixture 来源证据`](../../research/scaling-laws-data-mixtures-2026.md)。
+- 本轮用正式论文页核对配比方法分类与边界，包括 [EACL 2026 data mixture 综述](https://aclanthology.org/2026.findings-eacl.15/)、[ICLR 2026 FastMix](https://proceedings.iclr.cc/paper_files/paper/2026/hash/01d845baaa31b1043e5f280592d57dc4-Abstract-Conference.html)、[NeurIPS 2025 phase-transition study](https://proceedings.neurips.cc/paper_files/paper/2025/hash/eee7ae5cf0c4356c2aeca400771791aa-Abstract-Conference.html) 和 [有限池重复预印本](https://arxiv.org/abs/2605.12715)。正文只保留受控设置的结果及边界；研究事实的详细版本、阅读范围和证据等级见 [`scaling law 与 data mixture 来源证据`](../../research/跨册专题/数据与实验/scaling-laws-data-mixtures-2026.md)。
 - 手算数据为教学输入；它们不表示真实模型收益、生产配方或通用安全阈值。
 
 ## 静态验收与遗留边界

@@ -12,7 +12,7 @@
 
 ## 章级扫描与候选去向
 
-检索日期：2026-11-18。研究问题：MCP 与 A2A 的当前协议合同如何进入 Coding Agent Runtime；协议提供什么，而 Harness 仍须负责什么？已打开并核对 MCP `2026-07-28` 正式规范、发布说明、Tools、Authorization、安全最佳实践和 Tasks 扩展页面；打开并核对 A2A v1.0.1 规范和版本发布记录。教学组织参考既有[软件架构案例章组织样本](../../research/software-architecture-case-study-organization-2026-11-18.md)。各来源支持事实、版本状态和边界见[Agent 协议 Runtime 集成证据](../../research/agent-protocol-runtime-integration-evidence-2026-11-18.md)。
+检索日期：2026-11-18。研究问题：MCP 与 A2A 的当前协议合同如何进入 Coding Agent Runtime；协议提供什么，而 Harness 仍须负责什么？已打开并核对 MCP `2026-07-28` 正式规范、发布说明、Tools、Authorization、安全最佳实践和 Tasks 扩展页面；打开并核对 A2A v1.0.1 规范和版本发布记录。教学组织参考既有[软件架构案例章组织样本](../../research/book-20-agent-harness-runtime/software-architecture-case-study-organization-2026-11-18.md)。各来源支持事实、版本状态和边界见[Agent 协议 Runtime 集成证据](../../research/book-20-agent-harness-runtime/agent-protocol-runtime-integration-evidence-2026-11-18.md)。
 
 | 外部主题 | 读者结果 | 正文去向 | 证据及边界 |
 |---|---|---|---|
@@ -63,6 +63,6 @@
 ## 连续复读补充（2026-11-19）
 
 - 按第二十册目录顺序复读本章，并对照第十三章的产品边界、第十五章的系统设计职责及第二十二册协议主讲位置检查交接；章节结果、目录摘要和跨册分工仍一致。
-- 核对 A2A v1.0.1 的 Task ID 字段后，将表中 `A2A taskId` 改为“远端 Task ID”，并补明 Task 对象与 `GetTask`/`CancelTask` 参数使用字段 `id`、Message/更新事件以 `taskId` 引用同一逻辑标识，以及它与 JSON-RPC 外层请求 `id` 的区别。证据补充至[Agent 协议 Runtime 集成研究记录](../../research/agent-protocol-runtime-integration-evidence-2026-11-18.md)；本次核对限于固定 v1.0.1 官方规范，没有运行 SDK 或服务。
+- 核对 A2A v1.0.1 的 Task ID 字段后，将表中 `A2A taskId` 改为“远端 Task ID”，并补明 Task 对象与 `GetTask`/`CancelTask` 参数使用字段 `id`、Message/更新事件以 `taskId` 引用同一逻辑标识，以及它与 JSON-RPC 外层请求 `id` 的区别。证据补充至[Agent 协议 Runtime 集成研究记录](../../research/book-20-agent-harness-runtime/agent-protocol-runtime-integration-evidence-2026-11-18.md)；本次核对限于固定 v1.0.1 官方规范，没有运行 SDK 或服务。
 - 本轮静态验收：H2 标题仍为 14.1—14.15；Markdown 围栏标记 2 个、配成 1 对；本轮检查的正文和维护文件本地链接目标缺失 0；`git diff --check` 通过。未核对 GitHub Mermaid 页面渲染、未试读、未运行协议实现/代码/测试或构建 PDF。
 - 连续复读进度更新为第 14/24 章，下一篇为第十五章《Agent Harness 系统设计》。

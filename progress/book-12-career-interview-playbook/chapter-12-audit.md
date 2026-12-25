@@ -8,7 +8,7 @@
 
 - 通读范围：`book-12-career-interview-playbook/chapters/12-mock-interview与复盘.md` 全文，覆盖 §§12.1—12.19；并复核本册简介、目录、架构审计、`PAPERS.md` 和相关研究记录。
 - 扫描问题：模拟训练是否区分知识、检索、结构和交互；一次评分是否被误当作能力真值；训练条件、题目采样、难度和熟题污染是否可记录；项目、机制、系统、研究、行为和英文 mock 是否都能落实为可观察回答；反馈能否变成有证据的干预及延迟/变式复测；工具、录音、隐私和正式面试规则是否清楚；代码输出是否有样本配对和输入边界。
-- 研究日期：2026-11-06。阅读 Karpicke 与 Roediger 2008、Butler 2010、Cepeda 等 2006 三篇学习科学原始研究/元分析，并复核 OpenAI Interview Guide 的当轮 AI/其他工具规则。新知识、阅读位置和适用边界见[模拟练习与检索/间隔练习来源记录](../../research/mock-interview-retrieval-practice-evidence-2026-11-06.md)；公开招聘流程的来源记录已标注 Interview Guide 于 2026-11-06 复核。
+- 研究日期：2026-11-06。阅读 Karpicke 与 Roediger 2008、Butler 2010、Cepeda 等 2006 三篇学习科学原始研究/元分析，并复核 OpenAI Interview Guide 的当轮 AI/其他工具规则。新知识、阅读位置和适用边界见[模拟练习与检索/间隔练习来源记录](../../research/book-12-career-interview-playbook/mock-interview-retrieval-practice-evidence-2026-11-06.md)；公开招聘流程的来源记录已标注 Interview Guide 于 2026-11-06 复核。
 
 ## 候选主题与处置
 
@@ -66,7 +66,7 @@
 - `简介.md` 第十二章摘要更新为目标驱动 mock、工具/提示/证据记录和变式复测。
 - `目录.md` 更新本章问题、工具规则和读者产物说明。
 - `PAPERS.md` 的“学习科学与知识迁移”增加 Karpicke 与 Roediger 2008、Butler 2010 两篇原始研究；Cepeda 等 2006 原有条目保留并在正文使用。
-- 受控学习任务的知识和来源证据写入[模拟练习与检索/间隔练习来源记录](../../research/mock-interview-retrieval-practice-evidence-2026-11-06.md)；正文审阅决定、篇幅、代码和状态只记在本文件。
+- 受控学习任务的知识和来源证据写入[模拟练习与检索/间隔练习来源记录](../../research/book-12-career-interview-playbook/mock-interview-retrieval-practice-evidence-2026-11-06.md)；正文审阅决定、篇幅、代码和状态只记在本文件。
 - 第十二册架构审计更新为第一至十二章完成；全局交接更新至第十三章。未改 `plan.md`、README 或 PDF。
 
 ## 遗留风险与交接

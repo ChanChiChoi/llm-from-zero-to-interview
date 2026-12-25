@@ -5,7 +5,7 @@
 ## 范围与章级扫描（scope / chapter_scan）
 
 - 完成《工程问题与判断》§§10.0–10.16 全文审阅与精修。章节主问题仍是“怎样把模糊工程现象转成成功条件、可证伪假设、最小实验和可复现结论”，没有改变第十四册骨架。
-- 2026-11-11 按正文问题复核 PyTorch 2.15 官方 Tensor Views、Autograd/inference mode、Module、DataLoader/DistributedSampler、AMP、DDP、FSDP2、serialization、Profiler、CUDA 和 SDPA 文档；原子替换细节核对 Python 3.12 `os.replace` 文档。相关 API 事实和来源已在既有[PyTorch API 研究记录](../../research/pytorch-training-api-boundaries-2026.md)及[分布式训练研究记录](../../research/distributed-training-parallelism-2026.md)中记录；本章没有发现需要另立一条研究事实的独立主题。
+- 2026-11-11 按正文问题复核 PyTorch 2.15 官方 Tensor Views、Autograd/inference mode、Module、DataLoader/DistributedSampler、AMP、DDP、FSDP2、serialization、Profiler、CUDA 和 SDPA 文档；原子替换细节核对 Python 3.12 `os.replace` 文档。相关 API 事实和来源已在既有[PyTorch API 研究记录](../../research/跨册专题/训练与优化/pytorch-training-api-boundaries-2026.md)及[分布式训练研究记录](../../research/跨册专题/训练与优化/distributed-training-parallelism-2026.md)中记录；本章没有发现需要另立一条研究事实的独立主题。
 - 扫描问题：tensor layout 改变的 view/copy 边界；`eval`、`no_grad`、`inference_mode` 是否互相替代；padding/shift 后真实监督分母；梯度累积、AMP 和 DDP 的 update/reduction 口径；训练 checkpoint 是否保存完整状态；资源和计时数字如何标定假设；Transformer cache 的可见性、位置和 tokenizer 协议能否纳入回归。
 
 | 候选主题 | 去向与理由 |

@@ -16,7 +16,7 @@
 
 ## 研究与来源
 
-本轮来源证据和限制写入 `research/attention-mask-training-patterns-practical-evidence-2026-12-07.md`。在线核对 Transformer causal decoder、BERT 双向 MLM、UniLM 多 mask、UL2 混合目标、NoPE 因果线索、Mistral 7B v1 窗口配置，以及 PyTorch 2.15 Transformer/SDPA 布尔 mask 极性和变长 attention 教程。
+本轮来源证据和限制写入 `research/book-21-transformer-architecture-evolution/attention-mask-training-patterns-practical-evidence-2026-12-07.md`。在线核对 Transformer causal decoder、BERT 双向 MLM、UniLM 多 mask、UL2 混合目标、NoPE 因果线索、Mistral 7B v1 窗口配置，以及 PyTorch 2.15 Transformer/SDPA 布尔 mask 极性和变长 attention 教程。
 
 ## 验收状态
 

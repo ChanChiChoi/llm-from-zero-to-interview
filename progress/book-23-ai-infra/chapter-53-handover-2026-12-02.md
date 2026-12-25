@@ -10,7 +10,7 @@
 
 - 正文：book-23-ai-infra/chapters/53-设计一个高并发大模型推理平台.md
 - 章节契约：写作规范/全套书不同册的章节大纲结构/book-23-ai-infra/53-设计一个高并发大模型推理平台.md
-- 研究记录：research/book23-high-concurrency-inference-platform-design-2026-12-02.md
+- 研究记录：research/book-23-ai-infra/book23-high-concurrency-inference-platform-design-2026-12-02.md
 
 ## 依据与边界
 

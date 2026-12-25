@@ -7,7 +7,7 @@
 
 - 完整复读第五章《Memory 记忆系统》，检查它如何承接第三章的循环状态与第四章的任务计划，并将持久状态、事实来源和权限边界交给第六章 Agentic RAG。
 - 章级扫描围绕：哪些信息属于当前任务状态、会话历史或跨任务记忆；事实需要怎样保留主体、范围、来源和时间；写入如何筛选、原子化及处理冲突；检索如何先做授权再做相关性排序；事实更新、过期、压缩和删除如何区分；记忆是否会改变工具动作或安全判断；怎样分别评估召回、更新、拒答、行动、删除和恰当使用。
-- 检索与复核日期为 2026-11-16，定向扫描时间窗为 2024—2026；资料类型包括长期记忆原始论文/benchmark、ACL Anthology 论文记录和 OpenAI 官方 SDK 文档。核阅 LongMemEval、MemoryAgentBench、EverMemBench 的当前论文版本及 AdaMem、Memora、Mem2ActBench、OP-Bench、PS-Bench 的 ACL Anthology 论文页和摘要，并核对 Sessions 动态文档中的 SQLite storage trust boundary。版本、阅读位置、来源事实、证据边界及 EverMemBench 摘要与详细结果表之间的冲突均记入[长上下文 Harness 与 Agent Memory 研究笔记](../../research/long-context-harness-and-agent-memory-2026.md)。这些论文结果均按各自的 benchmark、任务和被测配置表述，不用于跨基准排名或生产能力外推。
+- 检索与复核日期为 2026-11-16，定向扫描时间窗为 2024—2026；资料类型包括长期记忆原始论文/benchmark、ACL Anthology 论文记录和 OpenAI 官方 SDK 文档。核阅 LongMemEval、MemoryAgentBench、EverMemBench 的当前论文版本及 AdaMem、Memora、Mem2ActBench、OP-Bench、PS-Bench 的 ACL Anthology 论文页和摘要，并核对 Sessions 动态文档中的 SQLite storage trust boundary。版本、阅读位置、来源事实、证据边界及 EverMemBench 摘要与详细结果表之间的冲突均记入[长上下文 Harness 与 Agent Memory 研究笔记](../../research/跨册专题/智能体与工具/long-context-harness-and-agent-memory-2026.md)。这些论文结果均按各自的 benchmark、任务和被测配置表述，不用于跨基准排名或生产能力外推。
 - 候选去向：AdaMem 的情境化写入策略进入 §5.5 和研究对照表；Memora 的过期记忆评测进入 §§5.11—5.12；Mem2ActBench 的工具选择与参数绑定进入 §§5.11—5.12；OP-Bench 和 PS-Bench 分别补充恰当使用及安全判断，进入 §§5.11、5.13；SQLiteSession 的 session ID 授权边界进入 §5.14。MemoryCD 留在研究笔记：其跨年、多领域数据为评测候选，但 Amazon Review 行为语料与本章的交互记忆主线较远，现有长期对话、协作对话和工具动作评测已覆盖本章读者结果，不再增加一条只扩展 benchmark 名单的正文支线。
 
 ## 本章契约与读者路径

@@ -551,7 +551,7 @@ Chunked Prefill 和 Disaggregated Prefill 是两个不同维度：一个改变�
 
 ## 39.39 研究证据记录
 
-本章来源版本、证据边界和未验证项见[研究记录](../../research/book24-chunked-prefill-disaggregated-prefill-evidence-2026-12-09.md)。
+本章来源版本、证据边界和未验证项见[研究记录](../../research/book-24-llm-inference-engine/book24-chunked-prefill-disaggregated-prefill-evidence-2026-12-09.md)。
 
 ## 本章面试题
 

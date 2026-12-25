@@ -4,7 +4,7 @@
 
 你看到两个服务启动参数都写着 `NEXTN`，能不能把同一个模型和配置从一个 runtime 搬到另一个？不能先这么假设。工程上要先确认：这个名字指模型自带的 MTP head、一个候选宽度参数，还是 runtime 用来选择算法的别名；再看实际加载了什么模块、候选是否经过 target 验证、最终哪些状态被提交。
 
-本章沿着“读配置—确认运行路径—检查候选契约—评估和回退”讲解。DeepInfer 和 SGLang 的例子都绑定到各自仓库或文档版本；当前实现与来源边界见[研究记录](../../research/book24-nextn-serving-contract-evidence-2026-12-09.md)。
+本章沿着“读配置—确认运行路径—检查候选契约—评估和回退”讲解。DeepInfer 和 SGLang 的例子都绑定到各自仓库或文档版本；当前实现与来源边界见[研究记录](../../research/book-24-llm-inference-engine/book24-nextn-serving-contract-evidence-2026-12-09.md)。
 
 ## 63.1 NEXTN 名称的歧义
 

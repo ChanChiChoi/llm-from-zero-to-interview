@@ -14,7 +14,7 @@
 
 ## 研究依据
 
-本轮检索日期为 2026-11-24。研究原始来源包括 DeepSeek-V2 报告 v5、Switch Transformer JMLR 论文、Mamba 原论文 v2、Waleffe 等人的同数据模型比较、Findings of EMNLP 2026 的 Mamba 位置回忆研究、RETRO 原论文、Titans NeurIPS 2025 论文和 ReAct 原论文。它们分别支持缓存表示、稀疏专家、输入依赖状态更新、任务条件差异、结构化位置记忆、外部检索、test-time 神经记忆和模型外动作闭环的讨论；每项事实均按版本、任务和来源范围限定。详细检索词、版本、支持与不支持的主张见[第六十章研究记录](../../research/architecture-claims-mechanisms-and-evidence-2026-11-24.md)。
+本轮检索日期为 2026-11-24。研究原始来源包括 DeepSeek-V2 报告 v5、Switch Transformer JMLR 论文、Mamba 原论文 v2、Waleffe 等人的同数据模型比较、Findings of EMNLP 2026 的 Mamba 位置回忆研究、RETRO 原论文、Titans NeurIPS 2025 论文和 ReAct 原论文。它们分别支持缓存表示、稀疏专家、输入依赖状态更新、任务条件差异、结构化位置记忆、外部检索、test-time 神经记忆和模型外动作闭环的讨论；每项事实均按版本、任务和来源范围限定。详细检索词、版本、支持与不支持的主张见[第六十章研究记录](../../research/book-21-transformer-architecture-evolution/architecture-claims-mechanisms-and-evidence-2026-11-24.md)。
 
 Hugging Face 的 MoE 讲解、Manning 的 MLA 章节设计、Lior Sinai 的 MLA 推导/实现笔记及 Edinburgh 课程讲义用于检查解释顺序和机制落点；它们用于教学理解，不替代原论文、模型报告或特定实现的事实核验。
 

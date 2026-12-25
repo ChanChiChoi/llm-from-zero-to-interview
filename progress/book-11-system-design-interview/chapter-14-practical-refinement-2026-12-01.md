@@ -10,7 +10,7 @@
 - 增加 40 分钟面试练习节奏，以及五类系统的口述开场，帮助读者先讲清主线，再根据面试官追问深入。
 - 把成功成本、内部请求放大、Little 定律、KV Cache、RRF、语音延迟和评估切片等数学表达放在具体任务或算例之后；将不直观的 ACL 条件概率式改为数据路径说明。
 - 增加五类系统的主要对象、状态责任和验收证据对照表，并强化合成事故的止血、影响核查、恢复与发布断言。
-- 本章研究来源及适用边界记录于 `research/book11-chapter14-system-design-interview-method-evidence-2026-12-01.md`。
+- 本章研究来源及适用边界记录于 `research/book-11-system-design-interview/book11-chapter14-system-design-interview-method-evidence-2026-12-01.md`。
 
 ## 核验
 
