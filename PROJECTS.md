@@ -1159,4 +1159,4 @@ Serving 扩展固定 vLLM `v0.30.0` 和 SGLang `v0.5.20`：分别追踪 QSA acti
 
 该项目为人工客服提供多轮流程建议：输入对话上下文和经审核的流程指引，输出经过约束的下一步候选，不执行退款或改址等业务动作。以固定版本的 ASAPP ABCD 作为可复现起点，再按两条路径扩展攻关内容：先设计难例暴露问题，或先加入版本化领域知识/角色设定再构造样本验证。扩展样本需标记来源、目的、标签依据和审核状态，训练增强与独立挑战评估分开。
 
-项目入口见 [`customer-support-workflow/README.md`](projects-25-vertical-post-training/customer-support-workflow/README.md)，当前工作状态与未解问题记录在 [`progress/book-25-project-start-2026-12-03.md`](progress/book-25-project-start-2026-12-03.md)。此前 BANKING77 分支保留为历史项目，不再是第 25 册主线：[`旧项目说明`](projects-25-vertical-post-training/bank-support-ticket-routing/README.md)。
+项目入口见 [`customer-support-workflow/README.md`](projects-25-vertical-post-training/customer-support-workflow/README.md)，当前工作状态与未解问题记录在 [`progress/book-25-project-start-2026-12-03.md`](progress/book-25-project-start-2026-12-03.md)。此前 BANKING77 分支已从当前工作区移除，不再是第 25 册主线；历史材料见 Git 提交记录。

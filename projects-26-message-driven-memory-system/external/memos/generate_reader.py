@@ -19,7 +19,10 @@ def main():
         batch = tokenizer.apply_chat_template(row['messages'], add_generation_prompt=True,
                                               return_tensors='pt', return_dict=True).to('cuda')
         with torch.inference_mode():
-            output = model.generate(**batch, do_sample=False, max_new_tokens=384)
+            output = model.generate(**batch, do_sample=False, max_new_tokens=384,
+                                repetition_penalty=1.08, no_repeat_ngram_size=3,
+                                eos_token_id=tokenizer.eos_token_id,
+                                pad_token_id=tokenizer.pad_token_id)
         tokens = output[0, batch.input_ids.shape[1]:]
         row['raw'] = tokenizer.decode(tokens, skip_special_tokens=True)
         row['tokens'] = len(tokens)

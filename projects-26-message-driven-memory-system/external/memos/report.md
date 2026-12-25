@@ -1,5 +1,11 @@
 # MemOS：重投任务和重放消息不是同一件事
 
+## PG-12：抽取失败与合法空结果在 Reader 返回值中可区分吗？
+
+对甲、乙、丙三条消息，分别把已捕获的本地 Qwen 异常输出、合法空 JSON 和合法单候选 JSON 原样返回给生成接口。固定 2.0.33 原生 Reader 和受控 embedder。每次只输入一条消息，不提供前一条地址作历史。复现：在本目录用 MemOS 实验环境运行 `python -B reader_response_replay.py /tmp/m26answers4 results.jsonl`；输入是 `generate_reader.py` 保存的三条模型响应，不是本次在线推理。
+
+[九组观测](reader-response-results.jsonl)中，每组恰调用生成接口一次。异常输出和合法空响应各三组，均无候选；三个单候选对照分别返回甲、乙、丙对应的完整输入。未观察到坏回答退回输入原文。只检查候选列表无法分辨解析错误与合法空提取，不能由此断言公开 API 返回成功或数据库没有写入。下一步在同步 `/product/add` 上对照三类响应，检查逐项回执、库中行与重开后的可见性（RQ-048）。
+
 ## PG-08：同步成功是否证明每个返回 ID 已提交？
 
 **预测与测试**（RQ-043，MEM-REL-001）：若同步回执证明提交，第二条写失败应导致报错或少返回一个 ID。沿用 PG-03 环境，以非 root 运行 `python -B api_replay.py`。首次导入缺少 `deepsearch_agent`，未发出请求；补齐注入后，用 FastAPI TestClient 挂载发行包原生路由。`handlers.init_server` 返回实验依赖，Reader 受控，调度器和搜索器为替身；实际经过 `/product/add`、AddHandler、SingleCubeView、树写入和 PostgreSQL。不是完整服务部署。

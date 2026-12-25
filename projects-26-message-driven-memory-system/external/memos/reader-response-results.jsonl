@@ -1,0 +1,9 @@
+{"text": "默认寄到甲地", "case": "captured", "calls": 1, "candidates": []}
+{"text": "默认寄到甲地", "case": "empty", "calls": 1, "candidates": []}
+{"text": "默认寄到甲地", "case": "positive", "calls": 1, "candidates": ["默认寄到甲地"]}
+{"text": "从今天起默认寄到乙地", "case": "captured", "calls": 1, "candidates": []}
+{"text": "从今天起默认寄到乙地", "case": "empty", "calls": 1, "candidates": []}
+{"text": "从今天起默认寄到乙地", "case": "positive", "calls": 1, "candidates": ["从今天起默认寄到乙地"]}
+{"text": "这单临时寄到丙地", "case": "captured", "calls": 1, "candidates": []}
+{"text": "这单临时寄到丙地", "case": "empty", "calls": 1, "candidates": []}
+{"text": "这单临时寄到丙地", "case": "positive", "calls": 1, "candidates": ["这单临时寄到丙地"]}

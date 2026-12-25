@@ -5,7 +5,6 @@
 ## 目录结构
 
 - customer-support-workflow/：第25册当前主线的客服流程后训练项目（数据审计、合同、脚本、报告等）。
-- bank-support-ticket-routing/：旧 BANKING77 方案的历史项目，不是第25册主线。
 - external/abcd/：从 ASAPP 官方 ABCD 仓库固定版本拷贝的只读参考资产及其来源说明。
 
 ## 外部资产来源
