@@ -1,103 +1,103 @@
-# 第 22 章 vLLM worker、executor 和 engine 架构
+# 第 22 章：vLLM worker、executor 和 engine 架构 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章解释 vLLM-like engine 中 API/server、engine core、executor、worker 与 model runner 的职责衔接，追踪请求、调度命令和模型结果如何跨进程/组件流动，并把教学抽象与版本实现区分开。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 22.0 本讲范围与资料
+## 22.0 本讲范围与资料
 
-本章讨论 vLLM-like worker / executor / engine 架构的教学抽象，不绑定某个 vLLM 版本的真实源码类名、RPC / ZMQ / Ray / multiprocessing 实现、CUDA graph 内部格式、真实 attention backend、分布式通信库细节、NCCL 参数、OpenAI server 参数全集或具体 GPU 型号。
+中心思想：上一章沿着一条请求，看了显存和 KV Cache 如何管理。本章再往执行侧走一步：scheduler 已经选好本轮工作后，谁把它交给 GPU？谁负责每张 GPU 上的模型？
 
-### 22.1 本章目标
+## 22.1 本章目标
 
-本节列出本章的可检验目标，涵盖：API server、LLMEngine、engine core、executor、worker、model runner、model 的职责边界；为什么 vLLM-like 系统通常采用多进程架构；scheduler output 如何变成 GPU worker 上的模型执行；worker 为什么通常是一进程控制一张 GPU；model runner 在输入准备、KV cache、CUDA graph、attention backend 中扮演什么角色。
+中心思想：读完后，你应该能区分四个问题：谁决定本轮跑哪些请求，谁负责把任务送到执行设备，谁控制设备，谁把输入准备成模型能执行的形式。
 
-### 22.2 先看整体进程图
+## 22.2 先看整体进程图
 
-如果是多 GPU，executor 和 worker 层就变得非常重要，因为 engine core 不能自己直接在每张 GPU 上做所有事情，它需要一个执行抽象来协调多个 worker。
+中心思想：先看一条概念路径：请求入口整理输入；engine 持有请求状态并调用 scheduler；scheduler 选出本轮工作；executor 把这份工作交给一个或多个 worker；worker 内的 model runner 准备模型执行；结果再返回 engine 和输出路径。
 
-### 22.3 各模块职责一句话版
+## 22.3 各模块职责一句话版
 
-API server：接收 HTTP/OpenAI-compatible 请求，做输入处理、tokenization、多模态数据加载和 streaming 返回。
+中心思想：一个版本可以把若干职责合在同一对象里；另一个版本可以把它们放进不同进程。先讲清职责，再讲版本实现，面试答案就不容易被类名变化带偏。
 
-### 22.4 为什么要拆成这些层
+## 22.4 为什么要拆成这些层
 
-输入处理、HTTP、tokenization、scheduler、output processor 很多是 CPU 工作；模型 forward 是 GPU 工作。
+中心思想：因为一条生成请求同时包含几类不同工作：HTTP 或 Python 接入、tokenization 和排队由 CPU 侧完成；模型前向计算主要在 GPU 上完成；多 GPU 模型还要协调多个执行 rank。
 
-### 22.5 Engine Core：调度中枢
+## 22.5 Engine Core：调度中枢
 
-真实系统还会加入 metrics、profiling、sleep/wakeup、multi-modal cache、structured output、speculative decoding、distributed execution 等能力。
+中心思想：把 Engine Core 想成这一轮工作的现场负责人。它知道哪些请求在等待、哪些已经运行，调用 scheduler 选本轮工作，确认 KV 状态，再把执行计划交给 executor。
 
-### 22.6 Executor：执行派发层
+## 22.6 Executor：执行派发层
 
-在 tensor parallel 场景中，所有 TP workers 可能必须共同执行同一个 forward，每个 worker 持有一部分权重，过程中需要 collective communication。
+中心思想：Scheduler 选出“请求 B 做 decode、请求 C 做 prefill”之后，还需要有人把这份计划交给执行设备。Executor 就是这条边界：单设备时可以把模型执行交给一个 worker；多设备时，可能需要让一组 worker 按并行策略共同完成这一轮。
 
-### 22.7 Worker：一张 GPU 的控制者
+## 22.7 Worker：一张 GPU 的控制者
 
-vLLM 架构文档中，worker 通常是运行模型推理的进程，并且常见实践是一进程控制一个 accelerator device。
+中心思想：Worker 负责设备侧的模型运行：使用指定设备，加载或持有模型相关资源，初始化 KV Cache，并调用 model runner 执行前向计算。它不是 HTTP 请求处理器，也不应决定哪个业务请求排在队列前面。
 
-### 22.8 Model Runner：worker 内部的执行大脑
+## 22.8 Model Runner：worker 内部的执行大脑
 
-worker 控制设备，但真正把 request batch 变成模型 forward 的，通常是 model runner。
+中心思想：Worker 知道自己控制哪张设备；Model Runner 负责把本轮工作准备成模型可以执行的输入。它需要根据本轮请求和阶段整理 token、位置、attention 元数据以及 KV Cache 的读写关联，然后调用模型前向和采样路径。
 
-### 22.9 Model Runner 为什么复杂
+## 22.9 Model Runner 为什么复杂
 
-Prefill 一次处理多个 prompt tokens，decode 通常每个 sequence 处理一个 token。二者 attention metadata、KV 写入位置和 kernel 选择可能不同。
+中心思想：如果只有一次固定形状的模型调用，执行路径可以很简单。但在线生成会不断变化：新请求进入、旧请求结束，prefill 一次处理多个 prompt token，decode 逐步处理新 token；不同请求的上下文长度也不同。
 
-### 22.10 从 Scheduler Output 到 Worker Input
+## 22.10 从 Scheduler Output 到 Worker Input
 
-多 worker dispatch 还需单独确认三件事：worker rank、local rank 与 device 映射符合本次并行配置；同一执行组中的 worker 收到一致的 step 和输入版本；各 rank 输出按当前并行策略完成同步或聚合。发生缺失 rank 或输出不能合并时，应将执行组标记为失败或不可用，不能把局部结果当作完整响应。
+中心思想：沿着一个具体轮次看转换过程。假设 scheduler 选了 B 做 decode，C 做一段 prefill：
 
-### 22.11 多 GPU 下的执行方式
+## 22.11 多 GPU 下的执行方式
 
-同一层的权重被切到多张 GPU 上，每张 GPU 算一部分矩阵乘，之后通过 all-reduce 或 all-gather 合并。
+中心思想：多 GPU 不是简单把同一批请求平均切开。并行方式回答的是模型计算如何分布：
 
-### 22.12 Engine Core 与 Worker 的通信内容
+## 22.12 Engine Core 与 Worker 的通信内容
 
-最终 detokenize、stop string、streaming response 仍然通常在 output processor 或前端路径完成。
+中心思想：Engine 与 worker 之间传递的是执行相关信息，不是原始 HTTP 对话。Engine 交给 worker 的是本轮工作和必要的请求/资源关联；worker 返回的是模型执行结果、状态或错误。
 
-### 22.13 为什么 API Server 不直接控制 GPU
+## 22.13 为什么 API Server 不直接控制 GPU
 
-原因是 API server 处理的是外部协议，而 GPU worker 处理的是模型执行，两者中间必须有 scheduler 和 engine core。
+中心思想：入口层处理的是外部请求，worker 处理的是设备计算。中间需要调度与执行协调层，统一管理并发请求、KV Cache 和多卡参与者。
 
-### 22.14 CPU 资源为什么也重要
+## 22.14 CPU 资源为什么也重要
 
-vLLM 优化文档强调，V1 多进程架构会让 API server、engine core 和每个 GPU worker 都需要 CPU 资源。
+中心思想：GPU 前向计算之外，还有大量 CPU 工作：HTTP 处理、输入整理、tokenization、调度、worker 控制、结果处理和 streaming。若这些工作拿不到 CPU 时间，GPU 可能等输入或等下一轮调度，表现为利用率有空洞、吞吐下降或输出间隔抖动。
 
-### 22.15 CUDA context、初始化和 warmup
+## 22.15 CUDA context、初始化和 warmup
 
-模型越大，权重加载越慢；并行度越高，分布式初始化越复杂；CUDA graph 或 compile 优化越 aggressive，启动时间也可能越长。
+中心思想：服务启动并不只是“加载权重”。执行侧通常还要选择设备、建立并行关系、初始化 worker 和 KV Cache、准备 attention 后端，并进行必要的模型 warmup 或 compile。
 
-### 22.16 故障路径：worker 挂了怎么办
+## 22.16 故障路径：worker 挂了怎么办
 
-多 worker 并行时，一个 worker 挂掉通常会影响整个 parallel group。比如 TP=4 的一个 rank 挂了，这个模型 replica 基本不能继续正常执行。
+中心思想：多 GPU 的一次模型执行可能依赖多个 worker。若某个 rank 退出、超时或通信失败，剩余 worker 的局部结果通常不足以组成完整请求结果。Engine 或执行协调层应把受影响执行标记为失败，停止把该组当成健康副本接收新请求，并按部署策略报错、重启或摘流。
 
-### 22.17 和前几章的关系
+## 22.17 和前几章的关系
 
-第 21 章：Memory management 说明显存、prefix cache、preemption、offload 如何影响调度。
+中心思想：把本章前后的职责连起来看：
 
-### 22.18 常见工程坑
+## 22.18 常见工程坑
 
-Executor 负责执行派发，不应该决定业务调度策略。调度策略应该在 scheduler/engine core 中。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 22.19 面试官会怎么问
+## 22.19 面试官会怎么问
 
-回答要点：engine core 负责调度、请求状态和 KV cache 管理；executor 负责把执行计划派发给 worker 并收集结果；worker 绑定 GPU，持有 model runner 和模型，执行 forward。
+中心思想：**问：Engine Core、Executor、Worker 分别做什么？**
 
-### 22.20 标准回答模板
+## 22.20 标准回答模板
 
-本节梳理“请讲一下 vLLM 的 worker、executor 和 engine 架构”的回答范围，聚焦解释 vLLM-like engine 中 API/server、engine core、executor、worker 与 model runner 的职责衔接，追踪请求、调度命令和模型结果如何跨进程/组件流动，并把教学抽象与版本实现区分开。
+中心思想：回答后可用一轮请求验证：scheduler 选了 B 和 C，executor 如何交接，worker/model runner 需要准备什么，缺少一个多卡参与者时结果如何处理。
 
-### 22.21 小练习
+## 22.21 小练习
 
-本节围绕“vLLM worker、executor 和 engine 架构”安排核心逻辑伪代码、机制解释等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 22.22 本章总结
+## 22.22 本章总结
 
-Engine core 负责调度和状态，executor 负责执行派发，worker 负责设备和模型执行，model runner 负责把调度结果转换成模型 forward 所需的 tensors 和 metadata。API server 和 output processor 则处理外部协议、输入输出和 streaming。
+中心思想：Engine Core 负责请求状态和调度，Scheduler 决定本轮工作，Executor 把计划交给执行设备，Worker 控制设备，Model Runner 把请求级工作准备成模型输入并调用模型。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

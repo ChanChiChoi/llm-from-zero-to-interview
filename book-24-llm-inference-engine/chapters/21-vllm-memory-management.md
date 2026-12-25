@@ -1,4 +1,4 @@
-# 第 21 章 vLLM memory management
+# 第 21 章：vLLM memory management
 
 ## 21.0 本讲范围与资料
 
@@ -224,3 +224,35 @@ GPU 显存里有权重、KV Cache 和运行时工作空间等多类占用。KV C
 Block pool、request block table、free queue、ref count 和 prefix cache 分别处理物理分配、请求映射、空闲复用、共享所有权和前缀命中。Eviction 回收不再被活跃请求引用的缓存；preemption 打断活跃请求，恢复时可能要重算；offload 则把数据移到更慢的存储层，各有代价。
 
 线上调优要把显存来源、请求长度、KV usage、waiting、preemption 和延迟放在一起判断。参数改变的是不同容量边界，chunked prefill 改变单轮工作量；没有任何一个参数能替代对目标负载的测量。
+
+## 本章面试题
+
+**Q1：vLLM memory management 管哪些内存对象？**
+回答要点：GPU 权重/激活/临时/工作区、KV Cache 块池/块表/引用/共享/COW、CPU/pinned/swap/offload、运行时 buffer/cuda graph、碎片/预留/统计/水位/OOM 处理；不同版本细节不同，关键区分静态权重与动态 KV 及释放/回收。
+
+**Q2：GPU memory utilization 参数控制什么、为什么不能设太高？**
+回答要点：通常设 vLLM 可占 GPU 显存比例/目标，剩余给激活/kernel/临时/系统/其他进程/碎片；太高会 OOM/崩溃、与同卡其他任务冲突，太低 KV 少/并发低/拒绝；需按模型/硬件/负载/激活/峰值/碎片实测留安全余量/动态调整。
+
+**Q3：KV Cache 内存池/块/预分配怎样工作？**
+回答要点：启动/模型加载后按预算预先分配 KV 块池（GPU tensor/块数/block size/头维/层/精度），运行时按块分配/回收/共享/COW/块表；预分配避免运行期碎片/OOM 但容量固定；块数×块大小×每 token 字节=可容纳 KV；并发/上下文/输出受其限制。
+
+**Q4：为什么显存碎片/OOM 会在长运行/多请求后出现？**
+回答要点：块/临时/激活/输出/缓存/第三方/内存分配器碎片、长上下文/输出突发、批/峰值、KV 满/驱逐/共享/引用、解码/工具/多模态/评估、内存泄漏/幽灵请求、CUDA graph/workspace、CPU offload/传输；需监控/水位/预留/块/请求释放/取消/隔离/限流/容量。
+
+**Q5：vLLM 的 swap/recompute/preemption 怎样与显存管理结合？**
+回答要点：KV 不足/抢占→换出到 CPU（swap/复制/带宽/延迟）或丢弃重算（recompute/块/重复前向）或取消；恢复需块/状态/一致/延迟/吞吐/公平/SLO；哪种优先/阈值/成本/抖动/版本；调度器/块/worker 配合。
+
+**Q6：KV Cache 与激活/临时显存怎样相互影响？**
+回答要点：两者共享 GPU 显存；大 batch/长 prefill/大模型/attention/中间/重算会占激活/临时，压缩可用 KV/并发；memory utilization 需留空间；chunked prefill/小批/offload/融合/重算/并行/kernel 影响峰值；调度需同时考虑。
+
+**Q7：Prefix/Prompt Cache 在显存管理中的成本与收益？**
+回答要点：共享/复用前缀 KV 节省重复 prefill/显存但需块/引用/COW/hash/索引/失效/隔离/权限/版本/淘汰；缓存占用 KV 池，可能挤掉其他请求/并发/公平；命中可减轻显存压力/提速，未命中占资源；需容量/策略/监控。
+
+**Q8：多 GPU/TP/PP/Offload 的内存管理边界是什么？**
+回答要点：每卡权重/激活/KV 分片/复制/流水/通信 buffer/主存/CPU/NVMe/Remote；TP 需分片/一致/层/头；PP 层/微批/中间；EP 专家分布/路由/副本；offload 传输/预取/延迟/一致性/故障；资源账按每卡/每层/每状态。
+
+**Q9：怎样观测/调优 vLLM 显存与容量？**
+回答要点：看总显存/已用/权重/KV 池/块空闲/使用/碎片/共享/请求 KV/激活/临时/峰值/OOM/抢占/swap/缓存命中/并发/上下文/输出/batch；调 memory utilization/block size/gpu memory/窗口/量化/长度/并发/offload；必须压测+真实负载+长跑/故障/泄漏，不只调参数。
+
+**Q10：显存相关的常见工程坑有哪些？**
+回答要点：按峰值或标称显存配置不留余量/同卡共驻冲突；长上下文/长输出/大 batch 突发 OOM；块/引用/COW 泄漏/重复释放/取消未清；版本/CUDA graph/编译/临时/工作区/CPU offload；OOM 恢复/请求错误/队列/重试；安全/隔离/多租户/监控/测试不足。

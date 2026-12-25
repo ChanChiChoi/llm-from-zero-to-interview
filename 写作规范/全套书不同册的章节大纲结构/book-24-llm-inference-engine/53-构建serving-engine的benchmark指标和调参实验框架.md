@@ -1,168 +1,175 @@
-# 第 53 章 构建 serving engine 的 benchmark、指标和调参实验框架
+# 第 53 章：构建 serving engine 的 benchmark、指标和调参实验框架 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章构建 serving engine 的 benchmark 与调参实验闭环，从固定 workload、请求级/engine 级指标、分位数与 trace 到报告模板组织测量，要求性能主张绑定模型、硬件、版本、负载和统计口径。
+假设你把 scheduler 的一个参数调大后，benchmark 显示 output tokens/s 上升了。这个结果听起来不错，但线上用户可能同时遇到首 token 等得更久、流式输出停顿更多，或者一部分长请求反复抢占。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 53.0 本讲范围与资料
+## 53.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：构建 serving engine 的 benchmark 与调参实验闭环，从固定 workload、请求级/engine 级指标、分位数与 trace 到报告模板组织测量，要求性能主张绑定模型、硬件、版本、负载和统计口径。
+中心思想：一台 serving engine 可以从不同层次做 benchmark：
 
-### 53.1 本章目标
+## 53.1 本章目标
 
-本节列出本章的可检验目标，涵盖：serving engine benchmark 要测哪些指标；TTFT、TPOT、E2E latency、throughput 分别代表什么；为什么平均值经常误导 serving 系统优化；如何设计短请求、长请求、共享 prefix、长短混合和 KV 压力场景；如何给 scheduler、KV cache、prefix cache 和 preemption 增加指标。
+中心思想：读完本章后，你应该能：
 
-### 53.2 为什么 benchmark 是 serving engine 的核心模块
+## 53.2 为什么 benchmark 是 serving engine 的核心模块
 
-很多人写推理框架时，会先关注 kernel、attention、KV cache 和 scheduler。
+中心思想：改一个 scheduler 参数可能同时改变多个结果。更大的 batch 可能让 GPU 一次处理更多工作，也可能让新请求等更久；启用 prefix cache 可能减少重复计算，也可能让缓存 blocks 占住资源；提高准入并发可能提升吞吐，也可能增加 preemption 和尾延迟。
 
-### 53.3 四个最基础的用户侧指标
+## 53.3 四个最基础的用户侧指标
 
-本节分别定义 TTFT、TPOT、E2E latency 和 throughput 的测量边界，说明它们描述的用户体验不同，性能报告需要连同分位数一起呈现。
+中心思想：每个指标都要说明**客户端在哪里计时、开始和结束事件是什么、统计单位是什么**。vLLM 文档也提醒不同 benchmark 工具的术语并未完全标准化；比较时应核对测量点和定义，而不是只看名字。
 
-#### 53.3.1 TTFT
+### 53.3.1 TTFT
 
-用户通常可以接受模型慢慢输出，但很难接受很久没有任何响应。
+中心思想：TTFT 是 time to first token。在线 benchmark 通常从请求计划发送或实际发送开始，计到客户端收到第一个非空生成内容为止。
 
-#### 53.3.2 TPOT
+### 53.3.2 TPOT
 
-TPOT 是 time per output token。
+中心思想：TPOT 是 time per output token。常见口径是对每个请求计算“从首 token 之后到请求结束的生成时间”，再按后续输出 token 数平均。
 
-#### 53.3.3 E2E latency
+### 53.3.3 E2E latency
 
-E2E latency 是 end-to-end latency。
+中心思想：E2E latency 是 end-to-end latency，常见边界是客户端提交请求到收到最终响应。它包括等待首 token 的时间和后续生成时间，具体是否包含客户端限流等待、网络传输、结束标记或空响应，要看 benchmark 工具。
 
-#### 53.3.4 Throughput
+### 53.3.4 Throughput
 
-serving engine 里最常见的是 output tokens/s 和 total tokens/s。
+中心思想：Throughput 至少要分清下面几类：
 
-### 53.4 平均值为什么危险
+## 53.4 平均值为什么危险
 
-但那个 60s 的请求可能已经超时、取消或导致用户流失。
+中心思想：看一个很小的例子：99 个请求各用 1 秒完成，另一个请求用了 60 秒。平均延迟只有 1.59 秒，但最慢的用户等了一分钟。这个均值把一个严重的尾部问题藏起来了。
 
-### 53.5 engine 内部指标
+## 53.5 engine 内部指标
 
-一个教学版 mini engine 至少应该记录以下内部指标。
+中心思想：用户侧指标告诉你“结果如何”，内部指标和 trace 帮助回答“为什么”。先选一组能关联到请求和 engine step 的指标，不要一开始就堆出几十个没有解释的名字。
 
-#### 53.5.1 scheduler 指标
+### 53.5.1 scheduler 指标
 
-本节用调度耗时、等待与运行队列、每轮准入请求和 token 数观察调度压力，并将队列积压与具体请求 trace 对照。
+中心思想：重点记录：
 
-#### 53.5.2 KV cache 指标
+### 53.5.2 KV cache 指标
 
-本节用总量、空闲量、占用量、分配失败、eviction 和碎片估算定位 KV pool 压力，并区分 active blocks 与 cached blocks 对容量的影响。
+中心思想：至少观测 KV 总容量、活动请求占用、可分配空间、缓存保留块、分配失败、回收或 eviction，以及抢占触发情况。
 
-#### 53.5.3 prefix cache 指标
+### 53.5.3 prefix cache 指标
 
-本节同时观察 prefix 查找命中、复用 token 和 block、缓存淘汰与活动引用，判断命中是否真正减少 prefill 工作。
+中心思想：一起看 lookup 请求数、命中请求数、命中 token 或 block 数、实际少执行的 prefill token 数、淘汰量和活动引用。先定义 hit ratio 的分母：它可以是 lookup 次数、请求数或待处理的前缀长度，三个比例含义不同。
 
-#### 53.5.4 preemption 指标
+### 53.5.4 preemption 指标
 
-本节统计 recompute、swap、重复抢占和受影响请求，衡量 KV 压力引发的额外计算、搬运及尾延迟风险。
+中心思想：记录抢占请求数、被抢占的请求、每个请求重复抢占次数、恢复等待时间、recompute token 数，或 KV offload 的搬运字节数和耗时。
 
-### 53.6 请求级 trace
+## 53.6 请求级 trace
 
-如果没有 trace，只看最终 latency 很难定位根因。
+中心思想：聚合 percentile 告诉你“慢请求存在”，请求级 trace 才能还原它经历了什么。
 
-### 53.7 engine step 级 trace
+## 53.7 engine step 级 trace
 
-除了请求级 trace，还应该记录每轮 engine step 的调度结果。
+中心思想：请求 trace 讲一条请求的经历；step trace 讲某一轮 engine 为什么选择了这批工作。两者用 iteration ID、plan ID 或 trace ID 关联。
 
-### 53.8 最小指标收集器
+## 53.8 最小指标收集器
 
-可以先写一个内存版 metrics collector。
+中心思想：教学项目可以先用内存对象收集计数、当前值和样本，再在一次短实验结束后导出。请求级原始 trace 和长期运行的聚合指标最好分开保存。
 
-### 53.9 benchmark workload 设计
+## 53.9 benchmark workload 设计
 
-benchmark 最大的坑是 workload 不真实。
+中心思想：跑 benchmark 前先写出 workload spec：prompt 长度和分布、输出目标长度、请求到达方式、并发上限、共享 prefix 比例、缓存初始状态、超时规则、停止条件及模型采样配置。
 
-#### 53.9.1 短请求 baseline
+### 53.9.1 短请求 baseline
 
-如果短请求 baseline 都不稳定，先不要急着测复杂场景。
+中心思想：用短输入和短输出先观察基本请求路径：空载延迟、并发上升时的排队、request/s 和输出稳定性。分别记录冷启动后的 warmup 阶段与正式测量窗口。
 
-#### 53.9.2 长 prompt 场景
+### 53.9.2 长 prompt 场景
 
-长 prompt 用于测试 prefill、chunked prefill 和 KV block 分配。
+中心思想：让输入长度明显高于短请求，并把输出长度固定或单独控制，观察 prefill、chunked prefill、KV 分配和首 token 等待。
 
-#### 53.9.3 共享 prefix 场景
+### 53.9.3 共享 prefix 场景
 
-共享 prefix 用于测试 prefix cache。
+中心思想：生成一组有相同 system prompt、但后续问题不同的请求，再混入一组不共享 prefix 的请求。这样可以同时检查命中收益和未命中路径。
 
-#### 53.9.4 长短混合场景
+### 53.9.4 长短混合场景
 
-本节用短请求和长上下文请求混合压测 scheduler 公平性，观察短请求 TTFT、长请求饥饿、chunked prefill 效果及尾延迟。
+中心思想：把短请求、长 prompt 和不同输出长度放在同一批到达流中，重点观察短请求 TTFT、长请求等待时间、TPOT/ITL 和尾部延迟。
 
-#### 53.9.5 KV 压力场景
+### 53.9.5 KV 压力场景
 
-KV 压力场景用于测试 eviction 和 preemption。
+中心思想：逐步提高并发或上下文长度，使 KV 容量受到压力。这个场景用来验证系统如何处理 allocation failure、eviction、preemption、排队和拒绝。
 
-### 53.10 workload 生成器
+## 53.10 workload 生成器
 
-这里用 `expovariate(qps)` 模拟泊松到达。
+中心思想：先用显式 RequestSpec 描述一条请求，再由生成器安排它什么时候进入客户端。固定随机种子可以让生成出来的请求顺序更容易复现，但不保证 GPU 执行、并行调度或采样结果完全确定。
 
-### 53.11 open-loop 和 closed-loop 压测
+## 53.11 open-loop 和 closed-loop 压测
 
-本节对比 closed-loop 按完成情况发起后续请求与 open-loop 按预设到达率持续施压，说明两种负载模型暴露的吞吐和排队问题。
+中心思想：这两个名字描述请求是如何发出的，不代表哪种永远“更真实”。
 
-#### 53.11.1 closed-loop
+### 53.11.1 closed-loop
 
-closed-loop 简单，适合测系统在固定并发下的稳定吞吐。
+中心思想：Closed-loop 固定同时在途的请求数：某条请求完成后，客户端再补发下一条。它适合观察固定并发下的吞吐、单请求体验和容量变化。
 
-#### 53.11.2 open-loop
+### 53.11.2 open-loop
 
-如果系统处理不过来，waiting queue 会堆积，TTFT 和 E2E 会上升。
+中心思想：Open-loop 按预先安排的到达时间发请求，不等前一个请求完成。它适合观察固定 offered rate 下的排队、服务饱和和延迟变化。
 
-### 53.12 参数扫描
+## 53.12 参数扫描
 
-本节要求参数扫描固定代码 revision、模型、GPU、workload 和测量口径，使不同参数组合的结果可复现、可比较。
-### 53.13 如何比较两次实验
+中心思想：先选一个可复现的 baseline，再针对已定位的瓶颈调参数。不要同时改 scheduler、chunk、缓存和并发上限，否则即使结果变化，也不知道是哪项造成的。
 
-本节比较 baseline 与 candidate 的实验条件、分位数和失败请求，定位性能变化来自实现、负载还是统计波动。
-### 53.14 常见调参方向
+## 53.13 如何比较两次实验
 
-本节把 TTFT 偏高、TPOT 抖动、吞吐不足和 preemption 过多映射到 trace 诊断与候选调参项，要求先识别瓶颈再改参数。
+中心思想：先确认比较公平：baseline 和 candidate 是否使用同一组请求、同一到达计划、同一模型与硬件、同一缓存状态、同一计时定义。任何不同点都要列出来。
 
-#### 53.14.1 TTFT 太高
+## 53.14 常见调参方向
 
-本节把 TTFT 高定位到排队、tokenization、prefill chunk、准入上限和 prefix cache 等路径，并结合 trace 选择调参方向。
+中心思想：下面的表是排查起点，不是看到某个指标就立刻改某参数。先用 trace 找到耗时位置，再提出一个能被下一次实验验证的假设。
 
-#### 53.14.2 TPOT 抖动大
+### 53.14.1 TTFT 太高
 
-本节从 decode 调度、prefill 抢占、batch 波动、KV 访问和 swap/preemption 解释 TPOT 抖动，并检查每轮 engine step trace。
+中心思想：别把所有高 TTFT 都归因于 prefill。客户端、tokenization、队列和首个执行 step 都可能占时间。
 
-#### 53.14.3 吞吐低
+### 53.14.2 TPOT 抖动大
 
-本节沿 batch 与 token budget、CPU 调度/tokenization、GPU 等待和 prefix cache 实际复用量排查吞吐瓶颈。
+中心思想：先确认你测的是每请求 TPOT，还是相邻输出 chunk 的 ITL；如果服务一次推送多个 token，两种值可能明显不同。再关联 step trace，查看 decode 是否被大 prefill、batch 波动、KV 压力或抢占干扰。
 
-#### 53.14.4 preemption 过多
+### 53.14.3 吞吐低
 
-本节从 KV blocks 不足、过高并发、长上下文和缓存占用定位反复抢占，再评估 admission control、序列上限和 eviction 策略。
+中心思想：从工作负载能否到达服务开始排查：压测机 CPU/网络是否饱和，计划 request rate 是否等于实际发送速率，服务端是否有积压。然后再看 batch 大小、模型执行、tokenization、输出处理、KV 等待和 cache 实际复用。
 
-### 53.15 benchmark 报告模板
+### 53.14.4 preemption 过多
 
-本节规定 benchmark 报告应记录 workload、模型与硬件版本、请求级和 engine 级指标、统计分位数、trace 以及调参结论。
-### 53.16 最容易犯的 benchmark 错误
+中心思想：把抢占记录与活跃 blocks、缓存保留 blocks、上下文长度、并发和重复抢占请求关联起来。确认系统是否真的因 KV 不足抢占，还是测试配置、准入和缓存策略让高水位过高。
 
-错误九：没有区分输入 tokens/s 和输出 tokens/s。
+## 53.15 benchmark 报告模板
 
-### 53.17 面试高频问题
+中心思想：一次报告要让另一个工程师能看懂条件、复跑工作负载并核实结论。可以使用下面的空模板；没有测过的字段就标为未测，不能填估计值。
 
-回答要点：用户侧看 TTFT、TPOT、E2E latency、request success rate、output tokens/s 和 total tokens/s，并且要看 p50/p90/p99。系统侧看 waiting/running queue、scheduled tokens、KV free/used/cached blocks、prefix cache hit tokens、evictions、preemptions 和 allocation failures。
+## 53.16 最容易犯的 benchmark 错误
 
-### 53.18 标准回答模板
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-本节梳理“你会怎么做 LLM serving benchmark 和调优”的回答范围，聚焦构建 serving engine 的 benchmark 与调参实验闭环，从固定 workload、请求级/engine 级指标、分位数与 trace 到报告模板组织测量，要求性能主张绑定模型、硬件、版本、负载和统计口径。
+## 53.17 面试高频问题
 
-### 53.19 小练习
+中心思想：**问：LLM serving benchmark 你会看哪些指标？**
 
-本节围绕“构建 serving engine 的 benchmark、指标和调参实验框架”安排教学实现、负载与指标实验等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+## 53.18 标准回答模板
 
-### 53.20 本章总结
+中心思想：面试官问“你会怎么做 LLM serving benchmark 和调优”时，可以按下面顺序回答：
 
-一个可靠的 benchmark 框架至少要包含用户侧指标、系统侧指标、请求级 trace、engine step trace、可重复 workload、参数扫描和实验报告。
+## 53.19 小练习
 
-## 研究证据记录
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-distributed-engine-upgrade-evidence-2026-12-02.md)。
+## 53.20 本章总结
+
+中心思想：可靠的 benchmark 先定义问题，再固定工作负载和测量边界。它不只记录一个平均延迟或吞吐数字，还要保留请求失败、尾部分布、缓存状态、队列变化和关键 engine step。
+
+## 53.21 研究证据记录
+
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

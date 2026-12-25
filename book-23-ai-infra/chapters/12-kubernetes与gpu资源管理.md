@@ -1,4 +1,4 @@
-# 第 12 章 Kubernetes 与 GPU 资源管理
+# 第 12 章：Kubernetes 与 GPU 资源管理
 
 假设训练平台要启动一个分布式任务：两个 worker，每个 worker 需要四张 GPU。提交后，用户看到任务一直等着；或者 Pod 已经启动，容器里却看不到 GPU；又或者两边的 Pod 都在运行，训练仍没有开始。
 
@@ -187,7 +187,7 @@ DCGM Exporter、Prometheus 和 Grafana 是常见实现，但标签和 Pod 归因
 
 先确定任务卡在资源路径的哪一步，再去看对应日志。`Pending`、`Running` 和应用 `Ready` 不是同一个结果。
 
-### Pod 一直 Pending
+### 12.16.1 Pod 一直 Pending
 
 先看 Pod events 和 Workload/队列状态，再依次查：
 
@@ -199,19 +199,19 @@ DCGM Exporter、Prometheus 和 Grafana 是常见实现，但标签和 Pod 归因
 
 镜像拉取失败通常发生在节点已被选中、容器准备阶段；这和 scheduler 找不到 GPU 节点不是同一类问题。
 
-### Pod 已启动，但容器看不到 GPU
+### 12.16.2 Pod 已启动，但容器看不到 GPU
 
 确认节点驱动与插件/DRA 驱动是否健康；确认任务实际走 Device Plugin 还是 DRA 路径；再看 kubelet 分配结果、容器运行时是否暴露设备，以及容器里的 `nvidia-smi` 和框架 CUDA 初始化。第 11 章介绍容器和驱动检查。
 
-### 节点明明有空闲卡，任务仍排队
+### 12.16.3 节点明明有空闲卡，任务仍排队
 
 查空闲 GPU 是否满足每 Pod 的资源形状、型号、健康、标签和拓扑条件；再查 quota、队列准入、gang 状态和资源碎片。节点 GPU 利用率低不代表 scheduler 能把这些卡组合成当前任务所需的形状。
 
-### 只有部分 worker ready
+### 12.16.4 只有部分 worker ready
 
 逐个查看 Pod events 和容器日志，确认 rank/world size、服务发现、设备、数据和 checkpoint 路径。若使用 Kueue 的 `waitForPodsReady`，核对超时、eviction 和重新入队状态。不要让部分 worker 无期限占卡等待其余 worker。
 
-### MIG 或共享配置变化后资源异常
+### 12.16.5 MIG 或共享配置变化后资源异常
 
 核对节点当前 MIG strategy 和实际发布的资源名；确认重配是否按维护流程停止工作负载，device plugin 是否重新注册资源。若使用 time-slicing，监控归因能力要按对应 exporter 支持确认。
 
@@ -245,7 +245,7 @@ DCGM Exporter、Prometheus 和 Grafana 是常见实现，但标签和 Pod 归因
 
 ## 12.19 练习与本章小结
 
-### 练习
+### 12.19.1 练习
 
 1. 写一个传统 Device Plugin GPU Pod 申请，解释为什么 extended resource 不能像 CPU 一样 overcommit。
 2. 为一个两个 worker 的训练任务画出从队列准入到应用 ready 的状态路径，给每一步写一个可检查的证据。
@@ -253,8 +253,40 @@ DCGM Exporter、Prometheus 和 Grafana 是常见实现，但标签和 Pod 归因
 4. 为小型推理服务比较整卡、MIG 与 time-slicing 的隔离、资源语义和监控边界。
 5. 为训练任务选择一个拓扑约束，并说明它对通信和候选节点数量的影响。
 
-### 本章小结
+### 12.19.2 本章小结
 
 GPU 申请只是开始：任务还要通过准入和配额，找到合适的节点，完成设备分配和容器启动，再由框架与 worker 验证应用 ready。传统 Device Plugin 和 DRA 是不同的资源路径；DRA 核心稳定不代表厂商功能都稳定。整卡、MIG、time-slicing 和 MPS 的语义也不同。排障时按任务状态逐层查看证据，比只看空闲卡数或 GPU 利用率更可靠。
 
 下一章进入队列、优先级、抢占、公平性和配额策略。
+
+## 本章面试题
+
+**Q1：Kubernetes 中 Pod、容器、节点与 GPU 资源怎样关联？**
+回答要点：Pod 是调度最小单元（一个或多个容器共享网络/卷/资源）/节点承载 Pod；GPU 作为扩展资源（device plugin 上报 nvidia.com/gpu 等）被调度器计数分配，容器 requests/limits 声明；应用通过设备插件/运行时看到设备，调度不等于 GPU 健康/隔离。
+
+**Q2：GPU 资源为什么需要 device plugin/设备管理？**
+回答要点：Kubernetes 默认不认识 GPU；device plugin 发现/上报设备健康/分配/挂载到 Pod，配合容器 runtime/驱动暴露；还需 MIG/共享/拓扑/NUMA/显存信息。插件版本/驱动/节点标签不一致会出现可调度但不可用或分配错。
+
+**Q3：Pod 一直 Pending 的常见原因如何排查？**
+回答要点：资源不足/requests 超节点、GPU 类型/标签/亲和/污点不符、配额/命名空间限制、PVC/存储未绑定、调度器/插件异常、优先级/抢占/Pod 开销、镜像/配置；看 Pod 事件/调度器日志/节点 allocatable/taints/配额，不只看“有空闲 GPU”。
+
+**Q4：Pod 已启动但容器看不到 GPU 怎么查？**
+回答要点：检查 Pod 是否真的请求/分配 GPU（limits/资源名）、节点 device plugin/驱动、runtime/容器 capabilities/设备节点、CUDA/镜像兼容、nvidia-container-runtime/挂载、MIG/共享配置；对照宿主机 nvidia-smi 与容器内，区分调度成功 vs 设备暴露失败。
+
+**Q5：节点有空闲 GPU 任务却排队，可能是什么原因？**
+回答要点：requests 粒度为整卡/显存/MIG 不匹配、CPU/内存/临时存储/PVC/主机端口不足、拓扑/亲和/污点/配额/优先级/命名空间限制、fragmentation、device plugin/缓存/节点 NotReady，或调度器未感知拓扑；需看全资源账本与调度约束。
+
+**Q6：只有部分 worker ready 时训练为什么会 hang？**
+回答要点：分布式作业可能要求所有 rank/worker 或 gang；未 ready 的 Pod/节点导致其他 rank 等待初始化/集体通信超时。需检查 gang/启动顺序/网络/PVC/镜像拉取/配额/节点失败，设置等待/失败/重试/缩容和诊断。
+
+**Q7：MIG 或共享 GPU 配置变化后资源异常如何诊断？**
+回答要点：MIG profile/实例切分/显存/算力/设备 ID 与 device plugin/调度器资源名/容器映射可能不一致；共享/时间片影响隔离/性能。检查节点 MIG 配置、插件上报、Pod 请求/分配、驱动/运行时和实际设备，按静态配置+运行时核对。
+
+**Q8：Kubernetes 调度为什么不足以完成 AI 训练调度？**
+回答要点：K8s 默认调度多为基础 requests/affinity/taints，不完整理解 GPU 拓扑/带宽/NVLink/NUMA、gang/队列/配额/抢占/公平/弹性/checkpoint/多租户和作业状态；需调度器扩展/operator/作业系统。K8s 管生命周期但 AI 工作负载语义需上层。
+
+**Q9：节点/GPU 拓扑与多租户在 K8s 中如何表达？**
+回答要点：节点标签/资源、NUMA/设备拓扑插件、节点亲和/拓扑管理器、taints/容忍、namespace/quota/NetworkPolicy/RBAC；GPU 独占/MIG/共享需 device plugin/CRD/策略。租户隔离要覆盖网络/存储/Secrets/调度，不只 namespace。
+
+**Q10：K8s 中 GPU 故障/驱逐/重启怎样影响训练任务？**
+回答要点：节点 NotReady/设备故障/驱逐会让 Pod 终止，普通 Deployment/Job 可能重建但分布式训练需处理 rank/拓扑/checkpoint/重复/作业状态；需 operator/作业控制器、故障检测/容忍、checkpoint/恢复和避免同时重建/重复写。

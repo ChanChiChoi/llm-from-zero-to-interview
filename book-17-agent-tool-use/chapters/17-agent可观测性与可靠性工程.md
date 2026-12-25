@@ -32,7 +32,7 @@ Agent 的观测对象不只是日志文本，而是有层级关系的执行结�
 | Metric | 聚合度量 | 成功率、p95 延迟、token、成本、错误率、恢复率 | 维度（模型/工具/场景/租户）、聚合窗口 |
 | Log | 文本记录 | 调试日志、审计日志 | 级别、消息、关联 trace/span、脱敏 |
 
-OpenTelemetry 社区在独立仓库维护 GenAI 语义约定（处于活跃演进，字段/版本随规范与平台变化）：为模型调用、工具调用、Agent 调用等定义 span 结构和常用属性，例如模型系统/模型名、请求/响应模型、输入/输出 token 数（如 gen_ai.system、gen_ai.request.model、gen_ai.usage.input_tokens、gen_ai.usage.output_tokens 等），并讨论把完整 prompt/响应内容作为事件而非默认属性以利于脱敏、采样或丢弃。这些约定正在发展，具体字段需按使用的版本/观测平台核对；但数据模型本身有直接价值：
+OpenTelemetry 社区在独立仓库维护 GenAI 语义约定（处于活跃演进，字段/版本随规范与平台变化）：为模型调用、工具调用、Agent 调用等定义 span 结构和常用属性，例如模型系统/模型名、请求/响应模型、输入/输出 token 数（如 gen_ai.system、gen_ai.request.model、gen_ai.usage.input_tokens、gen_ai.usage.output_tokens 等），并讨论把完整 prompt/响应内容作为事件而非默认属性以利于脱敏、采样或丢弃。2026-12-25 复核显示，GenAI 约定已移至 open-telemetry/semantic-conventions-genai 独立仓库，覆盖 GenAI 客户端、MCP 与 provider 约定，并使用 semconv-genai-dev/X.Y.Z-dev 形式的开发 schema URL；部分规范通过 OTEL_SEMCONV_STABILITY_OPT_IN 选择输出最新实验约定或旧版本，默认不悄然改变原有约定。落地时要把规范/schema 版本、采集器、后端和面板配置一起版本化，并按版本核对字段；但数据模型本身有直接价值：
 
 - **必须能从根到叶还原**：用户请求 → 任务规划/轮次 → 模型调用 → 工具调用 → 执行器回执 → 状态更新 → verifier → 最终输出/外部对象状态。跨子代理/子会话通过 trace context 传播关联 ID。
 - **模型调用与工具执行要分开**：模型调用记录模型/版本/effort、输入输出 token、延迟、停止原因、是否解析失败；工具调用记录工具名/版本、参数摘要、权限决定、执行状态、request id、外部对象版本、结果状态与错误类别。
@@ -186,7 +186,7 @@ Agent 可靠性不是“多加几个 try/except”，而是从数据模型、控
 延伸阅读：
 - Anthropic, [Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)；[Effective harnesses for long-running agents](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents)；[Multi-agent research system](https://www.anthropic.com/research/multi-agent-research-system)
 - OpenAI Agents SDK: [Tracing](https://openai.github.io/openai-agents-python/tracing/)；[Sessions](https://openai.github.io/openai-agents-python/sessions/)
-- OpenTelemetry GenAI Semantic Conventions（独立规范仓库，字段随版本演进，按使用版本核对）
+- [OpenTelemetry GenAI Semantic Conventions](https://github.com/open-telemetry/semantic-conventions-genai)（独立仓库，字段/稳定性与 opt-in 机制随规范版本演进，2026-12-25 核对）
 - Temporal: Understanding Temporal / Workflow Execution / Activity Definition；LangGraph Fault Tolerance / Persistence（动态文档，2026-12-24 访问）
 - RFC 9110 §9.2.2（幂等语义）；AWS Transactional Outbox；DynamoDB TransactWriteItems；Google Chubby 论文（sequencer/fencing）；etcd lock 示例
 - τ-bench (arXiv:2406.12045)；MAST (arXiv:2503.13657)；CaMeL (arXiv:2503.18813)；AgentDojo (arXiv:2406.13352)

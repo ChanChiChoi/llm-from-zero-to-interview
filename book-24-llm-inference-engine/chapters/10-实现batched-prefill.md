@@ -1,4 +1,4 @@
-# 第 10 章 实现 batched prefill
+# 第 10 章：实现 batched prefill
 
 上一章让一条请求先处理完整 prompt，再用 KV Cache 逐 token 生成。本章把入口扩展到多条请求：一次 forward 处理一批 prompt，为每行输入拿到首 token logits 和初始 cache。
 
@@ -365,3 +365,35 @@ def run_batched_prefill(
 Batched prefill 把多条 prompt 整理成一个 batch，一次 forward 得到每条请求的首 token logits 和初始 KV Cache。正确处理它要对齐四件事：输入行、attention mask、位置编号和 request ID。左 padding 让 decoder-only 生成更容易统一取末位置 logits；右 padding 可以在 prefill 时显式 gather，但接续 decode 还要维护每行的位置和 cache 状态。
 
 padding 会把较短 prompt 扩成矩形张量，长短差异太大时浪费明显。长度分桶和 token budget 能控制浪费，chunked prefill 则把长 prompt 的工作拆到多轮；这些方案会影响等待、TTFT 和调度。下一章继续把静态 batch 扩展到 batched decode，让多个请求在 cache 上逐 token 前进。
+
+## 本章面试题
+
+**Q1：Batched prefill 怎样把多个输入一起处理？**
+回答要点：将多请求 prompt token 拼成 batch/展平 token（或 ragged/flash attention 变长），计算 Q/K/V/注意力/FFN 一次；需 padding/varlen/attention mask/位置/KV 写入/请求边界/输出分离，否则串请求/错位置。
+
+**Q2：Batched prefill 的主要收益和代价是什么？**
+回答要点：收益是 GPU 利用率/吞吐/权重读取摊薄/kernel 效率；代价是 padding/变长/显存/KV/请求等待/尾延迟/调度/需要知道请求长度/排队；不是所有请求批越大越好，需 SLO/负载/显存。
+
+**Q3：变长输入怎样做 mask/位置/注意力隔离？**
+回答要点：用 padding mask/位置 id/attention mask/block-diagonal mask/packed sequence 界限/cu_seqlens 等隔离请求，防止看到其他请求；位置每请求起 0；输出/pooling/采样按有效区间；特殊 token/工具/图片模板/多模态块不能混。
+
+**Q4：Batched prefill 的 KV Cache 怎样写入/对齐？**
+回答要点：每请求分配 KV/位置/长度，把各自 token 的 K/V 写到自己槽位；请求边界/块/偏移/对齐/尾段/打包；变长与分页/连续/预分配；共享前缀/隔离/权限/取消；错误会串/覆盖/漏。
+
+**Q5：为什么 batched prefill 对 TTFT/队列/调度有影响？**
+回答要点：长输入占计算/显存/KV，批等待/拼接可能延迟短/高优请求；大 batch 降低单 token 成本但增加首 token 等待/尾；需长度/优先级/抢占/分块/chunked/prefill-decode 调度和准入。
+
+**Q6：Batched prefill 与 decode 批处理有什么不同？**
+回答要点：prefill 多 token/大计算/并行/一次性 KV 写；decode 每步少量 token/读 KV/访存/逐 token 输出；两者形状/资源/kernel/调度/延迟不同，同批混合需 chunked/P-D/优先级，否则互相干扰。
+
+**Q7：Batched prefill 的显存峰值由什么决定？**
+回答要点：权重/token 数/隐藏/前向激活/注意力/中间/临时/累计长度/varlen padding/最大长度/KV/请求混合/精度/重算/主存碎片；长输入/批/大模型/多模态会超显存；需分块/重算/offload/限制/准入/调度。
+
+**Q8：实现 batched prefill 时怎样验证请求隔离/正确性？**
+回答要点：单请求 vs batched 输出/logits/KV 一致（同 seed/greedy），不同长度/顺序/padding/位置/多轮/多模态/停止；确保无 cross-attention/错位/KV 串；释放/取消后不影响其他；保存测试/版本。
+
+**Q9：Batched prefill 的批大小/变长怎样选择？**
+回答要点：按 SLO/GPU/显存/上下文/长度分布/模型/内核/队列/吞吐/延迟；固定 batch/动态/packed/分块；权衡 TTFT/吞吐/尾延迟/公平/KV；压测曲线与真实负载，基准固定。
+
+**Q10：从单请求到 batched prefill 需要改哪些架构层？**
+回答要点：请求对象/队列/调度/输入打包/tokenizer/KV 分配/attention/mask/位置/输出/采样/流式/错误/取消/资源/指标/测试；不仅是加 batch 维，状态/布局/释放/监控都变；保持单请求基线并逐步验证。

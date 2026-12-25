@@ -1,135 +1,139 @@
-# 第 52 章 把调度、KV cache、prefix cache 和 preemption 串起来
+# 第 52 章：把调度、KV cache、prefix cache 和 preemption 串起来 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章把 continuous batching、paged KV、prefix cache、chunked prefill 与 preemption 连接成统一 engine step，追踪调度前预算、请求状态变化和 block 生命周期，检验各模块接口与提交/清理边界。
+前几章分别介绍了请求如何进入 batch、KV cache 如何分块、相同前缀如何复用，以及显存紧张时如何暂停请求。本章把它们放进一轮模型执行里看。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 52.0 本讲范围与资料
+## 52.0 本讲范围与资料
 
-本章聚焦教学版 vLLM-like engine step 如何把 continuous batching、paged KV cache、prefix cache、chunked prefill 和 preemption 串成一个统一调度循环。
+中心思想：本章用一个教学版 serving engine 把 continuous batching、paged KV cache、prefix cache、chunked prefill 和 recompute preemption 串起来。
 
-### 52.1 本章目标
+## 52.1 本章目标
 
-本节列出本章的可检验目标，涵盖：一个 vLLM-like engine step 里 scheduler 大致做哪些事；waiting、running、preempted、finished 请求如何流转；prefix cache lookup 应该发生在什么时候；KV block 预算应该在调度前还是调度后计算；decode、prefill、chunked prefill 的优先级如何取舍。
+中心思想：读完后，你应该能做到：
 
-### 52.2 先看完整循环
+## 52.2 先看完整循环
 
-但复杂度都藏在 `scheduler.schedule()` 和 `output_processor.process()` 里。
+中心思想：先用五步看一轮执行：
 
-### 52.3 request 队列
+## 52.3 request 队列
 
-`running` 是当前持有 GPU KV、可以继续 prefill 或 decode 的请求。
+中心思想：队列回答“请求现在等待什么”，状态回答“请求生命周期走到哪里”。两者有关联，但不必是同一个字段。
 
-### 52.4 request 的最小状态
+## 52.4 request 的最小状态
 
-只要 `num_computed_tokens` 维护错，后面 positions、slot mapping、attention metadata 都会错。
+中心思想：做一个能正确调度的最小模型，至少要把四类信息分开：输入历史、已经写入 KV 的进度、已经采样的输出、当前持有的物理 blocks。
 
-### 52.5 scheduler 每轮要做的事
+## 52.5 scheduler 每轮要做的事
 
-工程上最容易 debug 的方式是让 `schedule()` 返回一个明确的 plan。
+中心思想：把 scheduler 当成每轮的交通调度员：它查看当前路况，挑选这一轮能走的请求和 token 范围，再把明确的计划交给执行侧。
 
-### 52.6 decode 优先还是 prefill 优先
+## 52.6 decode 优先还是 prefill 优先
 
-如果已经在 streaming 的请求长时间拿不到 decode step，用户会看到输出卡顿。
+中心思想：正在生成的请求如果连续几轮拿不到模型执行，用户会感觉输出停顿；刚到达的请求如果一直等不到 prompt 计算，用户就会感觉首字延迟很长。两类延迟会争用同一轮的执行预算。
 
-### 52.7 token budget 和 block budget
+## 52.7 token budget 和 block budget
 
-例如 decode 一轮只处理 1 个 token，但如果这个 token 正好跨过 block 边界，就需要新分配一个 block。
+中心思想：一次计划至少要过两道不同的检查：
 
-### 52.8 prefix cache lookup 的时机
+## 52.8 prefix cache lookup 的时机
 
-如果 request 被 recompute preempt，释放了 active refs 后，可以把 `prefix_lookup_done` 重置，让它恢复时重新查一次 prefix cache。
+中心思想：新请求已完成模板处理、取得 token IDs 后，第一次进入调度准备时就可以查找兼容的前缀：
 
-### 52.9 prefill chunk 怎么选
+## 52.9 prefill chunk 怎么选
 
-对 waiting 请求，scheduler 不一定一次 prefill 完。
+中心思想：长 prompt 不一定要在一轮内全部处理。Scheduler 可以从第一个尚未计算的位置开始，只取一段放进本轮计划。
 
-### 52.10 running 请求何时 decode
+## 52.10 running 请求何时 decode
 
-decode step 的输入是上一 token 或最后一个 prompt token，但执行后生成的是新 token 的 logits。
+中心思想：用一条请求追踪“输入”和“输出”就能看清 decode 边界：
 
-### 52.11 KV block 分配的统一入口
+## 52.11 KV block 分配的统一入口
 
-不要让 BatchBuilder、ModelRunner、OutputProcessor 到处直接分配 block。
+中心思想：让一个明确的 KV 管理组件负责“逻辑位置需要哪些物理 blocks、哪些能复用、哪些要新分配、哪些可以释放”。Scheduler 提交本轮的 token 范围，BlockManager 返回资源是否准备成功以及更新后的映射。
 
-### 52.12 memory pressure 处理顺序
+## 52.12 memory pressure 处理顺序
 
-当 block budget 不够时，推荐顺序是 需要关注：缩小本轮 prefill chunk；暂缓接纳部分 waiting 请求；淘汰无 active refs 的 prefix cache blocks；preempt 低优先级 running 请求。
+中心思想：当显存紧张时，可以把下面顺序作为教学排查路径：
 
-### 52.13 schedule plan 的数据结构
+## 52.13 schedule plan 的数据结构
 
-BatchBuilder 必须从 `start` 开始构造 input ids、positions 和 slot mapping。
+中心思想：SchedulePlan 是 scheduler 与执行准备阶段之间的清单。它至少要回答：本轮选中了哪些请求、各自处理什么位置、要消耗多少 token、依赖哪些 block，以及计划依据哪个状态版本生成。
 
-### 52.14 BatchBuilder 做什么
+## 52.14 BatchBuilder 做什么
 
-BatchBuilder 把 plan 转成模型执行需要的 batch。
+中心思想：BatchBuilder 把计划翻译成模型执行需要的输入。它根据 request 的 token IDs 和逻辑位置，整理 batch input、position IDs、attention metadata、block table 与 slot mapping。
 
-### 52.15 OutputProcessor 做什么
+## 52.15 OutputProcessor 做什么
 
-模型执行后，OutputProcessor 要更新系统状态。
+中心思想：OutputProcessor 接收模型执行结果，并把它变成请求状态更新。模型 forward 成功后，它可以提交本轮真实处理的位置、取得 logits、按请求采样、检查停止条件、发送新输出并安排资源清理。
 
-### 52.16 一个完整 schedule 伪代码
+## 52.16 一个完整 schedule 伪代码
 
-把前面拼起来，可以得到一个教学版 scheduler。
+中心思想：下面的伪代码强调提交边界，不规定线程、协程或设备调用方式。注释里的“成功”指执行结果已确认可用，而不是只收到异步提交的返回值。
 
-### 52.17 commit plan 为什么重要
+## 52.17 commit plan 为什么重要
 
-commit 成功后，BatchBuilder 才能安全读取 block table。
+中心思想：Scheduler 选出计划后，执行侧需要知道这个计划是否仍有效。若 BatchBuilder 已按计划读取 block table，scheduler 又把对应 block 释放或改派给另一个请求，就会出现两个组件对同一物理资源认知不同。
 
-### 52.18 失败要能回滚
+## 52.18 失败要能回滚
 
-比如 cached blocks 的 ref count、并发修改、异步 abort 都可能改变实际 free blocks。
+中心思想：回滚首先要知道失败发生在哪个阶段：
 
-### 52.19 状态不变量
+## 52.19 状态不变量
 
-复杂 scheduler 必须有 invariants。
+中心思想：下面这些不变量适合做代码审查和调试检查：
 
-### 52.20 可观测性：每轮调度日志
+## 52.20 可观测性：每轮调度日志
 
-建议每轮 scheduler 输出一条 debug 级别结构化日志。
+中心思想：每个 plan 关联一条可检索的调度记录，至少包括：
 
-### 52.21 指标分层
+## 52.21 指标分层
 
-本节围绕“指标分层”梳理：QPS；TTFT p50/p99；TPOT p50/p99；E2E latency p50/p99。
+中心思想：把指标按“用户感受、请求队列、调度决策、KV 资源、模型执行”分层看，才能从结果找到原因：
 
-### 52.22 压测场景一：稳定短请求
+## 52.22 压测场景一：稳定短请求
 
-这个场景是 baseline 需要关注：waiting queue 稳定；preemption 为 0；prefix cache hit ratio 接近 0；free blocks 在稳定区间波动。
+中心思想：先用长度和到达速率较稳定的短请求建立 baseline。观察请求能否持续进入和完成，队列是否逐渐堆积，输出延迟是否随并发增加而变化。
 
-### 52.23 压测场景二：共享 system prompt
+## 52.23 压测场景二：共享 system prompt
 
-如果 TTFT 没下降，检查 prefix cache lookup、ref count、suffix prefill start position。
+中心思想：让多条请求拥有完全一致的 system prompt，后面接不同的问题。对比缓存开启前后的重复计算量和延迟，同时观察 cache block 引用是否随并发正确增加、请求结束后是否正确释放。
 
-### 52.24 压测场景三：长上下文混合短请求
+## 52.24 压测场景三：长上下文混合短请求
 
-这个场景最能验证完整 scheduler 的工程质量 需要关注：chunked prefill 生效；短请求 TTFT 不被长请求完全拖垮；prefill tokens 和 decode tokens 在每轮都有合理比例；free blocks 下降但不频繁归零。
+中心思想：把长 prompt 与短请求混合到同一负载，观察长请求是否长期占据 token budget，短请求是否还能及时启动，以及已在生成的请求是否出现明显 token 间隔。
 
-### 52.25 压测场景四：故意打爆 KV
+## 52.25 压测场景四：故意打爆 KV
 
-预期不是“永远不 preempt” 需要关注：allocation failures 不导致 engine crash；先出现 chunk 缩小或 waiting 增长；然后出现 cache eviction；最后才出现 preemption。
+中心思想：逐步增加并发、上下文长度或生成长度，让 KV pool 接近容量上限。目的不是追求一次成功，而是观察系统是否按设计退让，并保持状态一致。
 
-### 52.26 常见 bug
+## 52.26 常见 bug
 
-bug 一：prefix cache lookup 每轮重复执行。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 52.27 面试高频问题
+## 52.27 面试高频问题
 
-回答要点：每轮在 iteration boundary 上重新选择 batch。它会处理 waiting/running 请求，做 prefix cache lookup，优先安排 running decode，再用剩余 token budget 安排 prefill chunk，同时检查 KV block budget。
+中心思想：**问：你会怎样解释一个把调度、KV cache、prefix cache 和 preemption 串起来的 serving loop？**
 
-### 52.28 标准回答模板
+## 52.28 标准回答模板
 
-本节梳理“你怎么设计一个 vLLM-like scheduler 主循环”的回答范围，聚焦把 continuous batching、paged KV、prefix cache、chunked prefill 与 preemption 连接成统一 engine step，追踪调度前预算、请求状态变化和 block 生命周期，检验各模块接口与提交/清理边界。
+中心思想：可以用下面这段作为一分钟回答的骨架，再按面试官关注点展开：
 
-### 52.29 小练习
+## 52.29 小练习
 
-本节围绕“把调度、KV cache、prefix cache 和 preemption 串起来”安排教学实现、负载与指标实验等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 52.30 本章总结
+## 52.30 本章总结
 
-真正的难点不是某个单点算法，而是状态一致性：队列状态、`num_computed_tokens`、block table、ref count、positions、slot mapping、cache entry 和 metrics 必须一起正确。
+中心思想：把这些模块串起来，关键是让所有组件共享同一套状态事实：
 
-## 研究证据记录
+## 52.31 研究证据记录
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-distributed-engine-upgrade-evidence-2026-12-02.md)。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

@@ -1,4 +1,4 @@
-# 第 21 章 MoE 路线：Switch、GShard、Mixtral 与 DeepSeek-MoE
+# 第 21 章：MoE 路线：Switch、GShard、Mixtral 与 DeepSeek-MoE
 
 ## 21.1 稀疏 MoE 把 FFN 容量变成条件路径
 
@@ -78,3 +78,35 @@ DeepSeekMoE 提出两种不同的结构调整，可以分别从“可选路径�
 DeepSeek-V2 同时使用 MLA 和 DeepSeekMoE，但两者改的是不同部分：MLA 改变 attention 的 key/value 表示与缓存，MoE 改变 FFN 的 token 路由。某个模型的联合结果不能未经对照就全部归因给其中一项。[DeepSeek-V2](https://arxiv.org/html/2405.04434v5) MLA 与 KV cache 的结构见[本册第四章](04-mha-mqa-gqa-mla的演进与trade-off.md)和[第十一章](11-kv-cache长上下文推理和显存增长问题.md)。
 
 本章回答“token 怎样被分发给 FFN experts、不同论文路线具体改变了什么”。训练期 router loss、capacity 数学与负载均衡回到[第五册第四章](../../book-05-llm-training/chapters/04-模型架构与初始化.md)；expert 并行通信、Dense/MoE 的服务预算和成本由[第二十二章](22-Dense与MoE训练服务trade-off.md)完整比较。
+
+## 本章面试题
+
+**Q1：稀疏 MoE 怎样把 FFN 容量变成条件路径？**
+回答要点：在 FFN 位置放置多个专家，router 按 token 表示选择 top-k 专家并只计算被选中的前馈；总参数可增大而每 token 激活参数受控。代价是路由、负载均衡、通信和训练稳定性。
+
+**Q2：跟踪一个 token 经过 router 与 expert 的流程？**
+回答要点：token hidden 进入 router 计算专家分数，经 top-k 选择并（可能）归一化权重；专家各自做 FFN，输出按 gate 权重加权求和，再经残差进入下一层。未被选中的专家不参与该 token 计算。
+
+**Q3：Top-1、Top-2 与容量策略有什么影响？**
+回答要点：Top-1 每 token 选一个专家，计算省但路由更硬、负载波动大；Top-2 增加组合与容量但成本上升。capacity factor 限制每专家 token 数，超出可能丢弃或重路由，影响训练稳定和效率。
+
+**Q4：GShard、Switch 与 Mixtral 的路由关键差异是什么？**
+回答要点：GShard 采用 top-2 专家和容量/辅助损失，Switch 用 top-1 简化路由并强调负载平衡；Mixtral 8x7B 在每层使用 8 个专家、每 token 选 2 个。它们都需处理路由与通信，具体实现不同。
+
+**Q5：DeepSeekMoE 的细粒度和共享专家是什么？**
+回答要点：它把 FFN 专家切得更细（更多小专家）让组合更灵活，并设置始终激活的共享专家捕捉通用知识；路由 token 到部分细粒度专家。是否有效需看负载均衡、训练和任务结果。
+
+**Q6：MoE 负载不均衡会怎样？**
+回答要点：少数专家接收大量 token 导致容量溢出、丢弃或重路由，其他专家训练不足，通信和显存负载不均；辅助 load-balancing loss 或路由策略可缓解，但会与主任务损失权衡。
+
+**Q7：辅助负载均衡损失有什么副作用？**
+回答要点：它鼓励 router 均匀使用专家，但可能牺牲路由与内容的匹配、引入超参依赖或使专家趋同；权重需调，效果依模型/数据。不能把均衡当无代价。
+
+**Q8：专家分工的证据边界在哪里？**
+回答要点：router 选择和专家使用频率可显示路由统计，但不等于人类语义分工；解释专家功能需消融、替换或分析，且受训练随机性影响。不同专家可能冗余。
+
+**Q9：MoE 的训练难点有哪些？**
+回答要点：路由不可微/离散、负载波动、容量丢弃、专家并行通信、数值稳定性（gate 权重/精度）和优化超参；batch 内 token 分布影响专家利用率，需要系统和算法共同处理。
+
+**Q10：怎样比较 MoE 与 Dense 的质量和效率？**
+回答要点：对齐总参数或激活参数、训练 tokens、算力、数据、精度和实现，报告每 token 激活参数、显存、通信、吞吐和质量；区分训练阶段和服务阶段的瓶颈。

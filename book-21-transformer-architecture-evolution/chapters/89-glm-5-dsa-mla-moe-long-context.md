@@ -1,4 +1,4 @@
-# 第 89 章 GLM-5：MoE、MLA 与 DSA 的长上下文架构
+# 第 89 章：GLM-5：MoE、MLA 与 DSA 的长上下文架构
 
 GLM-5 把稀疏专家容量、Multi-head Latent Attention（MLA）和 DeepSeek Sparse Attention（DSA）组合在同一主干里：MoE 决定一个 token 经过哪些前馈专家，MLA 决定每个历史位置以什么紧凑表示留在缓存中，DSA 决定当前 query 从这些历史位置中挑哪些来读。本章沿这三条路径说明模型怎样处理长上下文，以及结构上的节省为何不能直接换算成端到端速度或任务质量。
 
@@ -19,6 +19,8 @@ GLM-5 把稀疏专家容量、Multi-head Latent Attention（MLA）和 DeepSeek S
 ### 89.1.1 报告层数与固定配置的冲突
 
 报告表 10 还单独列出 1 个 MTP layer，并注明其参数统计包含 MTP 参数、不包含 word embeddings 和输出层。这个表注没有解释正文的 80 与 `3 + 75`、配置 78 之间的差异，所以本章将它视为公开材料中的未解决口径冲突。引用时应说明数值来自哪一处，而不是把不同字段合并成一张看似一致的账本。
+
+报告可能把层总数与 MTP/embedding 参数混在不同表中：表 10 的层数/参数口径需注明是否含 MTP、是否不含 embedding；固定配置的 num_hidden_layers 与发布表不一致时，要并列版本/口径，不能简单判错或相加。
 
 ### 89.1.2 Total、active 与最大位置数各自回答什么
 
@@ -175,6 +177,8 @@ GLM-5.2 的跨层 IndexShare 改变的是候选选择的重复计算；MTP 则�
 
 GLM-5.3-Flash 的 KDA/稀疏注意力混合、mHC 与视觉路径由[第 84 章](84-glm-5.3-flash混合注意力与视觉闭环.md)承接。该版本的递归 state、层布局、视觉模块和效率数字不能迁移为 GLM-5 主干的事实。
 
+GLM-5.3-Flash 是独立 checkpoint/混合架构（KDA/稀疏注意力/mHC/视觉），不能把 GLM-5 的 DSA/MLA 配置直接套过去；跨模型比较要各自固定版本/层表/上下文/精度，再讨论机制相似与差异。
+
 ### 89.6.3 配置、报告、实现与实测分别支持什么
 
 GLM-5 技术报告标题还讨论 slime、异步 Agent RL 与 Agentic Engineering；它们分别属于训练基础设施、后训练算法和宿主工作流，不是 DSA/MLA/MoE 主干的组成部分。本章聚焦注意力、专家路由和长上下文访问。固定配置可以确认公开字段，报告支持作者披露的训练/实验主张，通用 DSA 论文说明算法形式，固定版本源码只说明该版本实现；没有 GLM-5 专属召回评测、完整 kernel 和目标硬件数据时，不能把这些证据升级成端到端质量或性能结论。
@@ -212,3 +216,35 @@ GLM-5 技术报告标题还讨论 slime、异步 Agent RL 与 Agentic Engineerin
 3. 将 DSA 总工作拆成 indexer、Top-k、稀疏主 attention、缓存/索引搬运四项；说明哪一项有 $O(L^2)$ 的扫描量级，哪一项按 $O(Lk)$ 计算。
 4. 在 BF16 假设下估算 512 维 latent 与 64 维 RoPE cache 的每位置 payload，再列出尚未计入的 indexer key、元数据和实际布局；不得把教学估算写成 GLM-5 实际显存。
 5. 为报告中的四个 128K 任务制作一页 MLA/DSA 结果表，标记 DSA 较低的任务，并说明这些结果不支持哪些普遍结论。
+
+## 本章面试题
+
+**Q1：GLM-5 的模型身份与结构账本应包含什么？**
+回答要点：固定发布/revision 的层数、hidden/head、MLA 配置（latent 维度/位置分支）、MoE 专家/top-k/共享、DSA 稀疏层与 indexer、上下文/位置、训练 token 和精度；模型名不替代配置/论文。
+
+**Q2：MLA-256 用 latent KV 表示历史是什么？**
+回答要点：MLA 将每 token 的 K/V 压成 latent（如 256 维或配置值）缓存，读取时投影恢复多头表示；另有位置分支/维度。256 不是全部 KV 字节，还乘层数/序列/batch/精度和位置开销。
+
+**Q3：DSA 从相关性评分到稀疏主 attention 怎样工作？**
+回答要点：indexer 对历史位置打分并选 Top-K 候选；主 attention 仅在候选上做 QK/softmax/V 加权，减少历史读取。indexer 扫全历史仍成本高，候选漏掉会影响证据访问。
+
+**Q4：跟踪一次 DSA 读取并拆开成本？**
+回答要点：当前 query→indexer 扫历史算分→Top-K 选择/取 KV→主 attention 在 K 项上聚合→输出/后续层；分别计 indexer 计算/内存、KV 读取、主 attention FLOPs、候选遗漏和训练适配成本。
+
+**Q5：从 dense 基座迁移到 DSA 的训练证据包括什么？**
+回答要点：公开报告可能描述 dense warm-up 后稀疏训练/继续训练、数据/预算和对质量的影响；需要看消融（直接稀疏 vs warm-up）、训练 token、任务/长度，不能假设加 Top-K mask 就复现。
+
+**Q6：GLM-5 系列边界与架构结论是什么？**
+回答要点：GLM-5/GLM-5.2/5.3-Flash 等配置和增量不同（IndexShare、MTP、混合层等）；只能在各自版本/条件下讨论，总体成绩归因需消融，未披露内部细节保留未知。
+
+**Q7：DSA 与 MLA 怎样组合？**
+回答要点：MLA 提供压缩 KV 表示/内存；DSA 决定每个 query 读取哪些位置的压缩 KV（sum index）。两者分别改存储与稀疏访问，也可与局部/递归混合；总成本/质量按配置测。
+
+**Q8：DSA 的质量风险与评估？**
+回答要点：indexer 漏选关键证据、Top-K 对长程/多跳不足、候选偏差；应测证据距离/位置/干扰、多跳检索和长上下文，比较 dense/full attention 与不同 K 的曲线。
+
+**Q9：训练/推理实现为何会影响 DSA 结果？**
+回答要点：indexer kernel、Top-K、KV 布局、block/并行、稀疏选择和融合实现决定效率；训练需与推理稀疏契约一致，否则质量/速度下降。配置正确不代表实现高效。
+
+**Q10：面试中怎样回答 GLM-5 的 DSA 与 MLA？**
+回答要点：先画 MLA 压缩存储与 DSA 稀疏选择两条账；再讲 indexer 成本/漏选、训练迁移和版本差异；最后给资源/质量测量与消融边界，不把 GLM-5 分数归给单一 DSA。

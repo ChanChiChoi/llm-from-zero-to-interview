@@ -1,4 +1,4 @@
-# 第 13 章 Reasoning Effort 与推理预算：多花计算不等于只生成更长文本
+# 第 13 章：Reasoning Effort 与推理预算：多花计算不等于只生成更长文本
 
 ## 13.1 同一个模型，为什么有时要多想几秒
 
@@ -381,3 +381,29 @@ C_{\mathrm{success}}=\frac{C_{\mathrm{total}}}{N_{\mathrm{success}}}
 test-time compute 的策略分类和质量—成本曲线已在[第七章](./07-test-time-compute-scaling.md)主讲；在线反馈控制见[第十八章](./18-adaptive-thinking与动态预算.md)。本章补充请求级 API 控制字段、资源计量与成本账本。具体 API 字段是有日期的接口合同，而不是统一算力刻度。
 
 本章使用的官方接口资料（查阅日期：2026-11-13）：[OpenAI Reasoning models](https://developers.openai.com/api/docs/guides/reasoning)、[Anthropic Effort](https://platform.claude.com/docs/en/build-with-claude/effort)、[Anthropic Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)、[Google Gemini thinking](https://ai.google.dev/gemini-api/docs/generate-content/thinking)。文档只支持其公开字段及适用范围；部署时须按目标模型、API surface 和 revision 复核。
+
+## 本章面试题
+
+**Q1：temperature、effort、thinking budget 和 deadline 有什么区别？**
+回答要点：temperature/top_p 控制采样随机性；effort 是特定模型或 API 定义的请求层控制，可能影响生成、搜索或工具行为；thinking budget 是某些接口的思考资源目标或上限；deadline 是包含排队、网络和工具时间的时间约束。它们不能都叫“思考深度”，应分别记录和计量。
+
+**Q2：请求预算为什么要写成向量？**
+回答要点：推理 token、工具调用次数、验证次数、时间和副作用额度单位不同，不能未经换算相加。向量让系统看清哪类资源被消耗、哪类先耗尽，并分别设置硬上限和剩余额度。只有同一成本模型给出换算系数时，才可得到标量总预算，并需记录换算假设。
+
+**Q3：怎样计算单位成功成本，成功数为零时怎么办？**
+回答要点：用同一任务集和协议下的总资源成本除以成功任务数，并注明成本单位、分母和是否包含工具/人工/GPU。若成功数为 0，单位成功成本未定义，不能把总成本除以 1 伪装成可比较结果；同时报告成功率和总成本更有解释力。
+
+**Q4：硬预算门禁和权限检查为什么必须分开？**
+回答要点：预算门禁只判断资源是否可继续（剩余预算、deadline、当前动作是否允许），不证明动作安全或值得执行。权限控制要独立检查身份、作用域、审批和不可逆动作；高 effort 或剩余 token 再多也不能授予写、发送或支付权限。
+
+**Q5：怎样证明 effort 真的带来能力，而不是更长输出？**
+回答要点：固定模型 revision、prompt、工具、数据和成功定义，只改变 effort 或预算点，记录答案质量、证据/测试通过率、reasoning token、工具/验证次数、p95/p99、单位成功成本和安全事件。按难度切片并做配对比较；若只有输出长度增加，收益不成立。
+
+**Q6：预算控制器怎样处理升级、停止和恢复？**
+回答要点：设置预算向量、升级触发条件（新证据、验证失败、引用缺失）、停止条件（无进展、重复状态、预算耗尽）和事件日志；每次升级记录决定 ID、原因、增加资源和策略版本。工具调用要预留和结算，超时或未知副作用不能直接重试，要查询权威状态。
+
+**Q7：2026 年主流 API 的推理控制字段有哪些边界？**
+回答要点：OpenAI 的 reasoning.effort、reasoning.mode、max_output_tokens，Anthropic 的 effort、thinking budget 与 max_tokens，Gemini 的 thinkingLevel/thinkingBudget 和 output cap，字段名、默认值和用途依模型、API surface 和日期而变；usage 字段和是否包含 thought tokens 也不同。任何同名档位都不是跨 provider 相同算力单位，部署前必须按目标文档和实测核对。
+
+**Q8：预算用尽或接口截断时系统应怎样收尾？**
+回答要点：先保存可恢复状态和已完成证据，尝试一次轻量验证，再返回部分结果并明确不确定、请求用户补充、转人工或安全降级；不能停在半截 JSON、未闭合代码块或未确认副作用上。取消/超时要记录哪些动作已发送、哪些可能产生副作用，预算边界也是协议边界。

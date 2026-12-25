@@ -1,4 +1,4 @@
-# 第四章：Dataset 与 DataLoader
+# 第 4 章：Dataset 与 DataLoader
 
 Dataset 和 DataLoader 是 PyTorch 里把“原始数据”变成“可训练 batch”的核心组件。前面三章解决的是 tensor、autograd 和模型组织，到了真实训练里，最容易出问题的往往不是模型本身，而是数据管线：样本格式不统一、长度不一致、padding 方向错了、shuffle 没生效、分布式下数据重复、collate_fn 写错、num_workers 太大导致卡死、pin_memory 和 device 搬运时机不合理。
 
@@ -6,7 +6,7 @@ Dataset 和 DataLoader 是 PyTorch 里把“原始数据”变成“可训练 ba
 
 阅读时沿三条连续问题推进：先从单样本字段走到 batch 的 shape、mask 和有效 loss 目标；再从样本 key 走到 sampler、worker 与 rank 的分片；最后从 batch 等待时间反推 CPU 预处理、内存搬运和预取是否值得调整。三条链在训练循环汇合：模型接收的张量必须符合 contract，分布式各 rank 必须拿到预期数据，吞吐变化必须用有效 token 和计时证据判断。
 
-## 0. 本章范围与资料
+## 4.0 本章范围与资料
 
 本章以 PyTorch 官方 `torch.utils.data`、`Dataset`、`IterableDataset`、`DataLoader`、default collate、sampler、`DistributedSampler`、worker seed、`worker_init_fn`、`pin_memory`、`persistent_workers` 和 `prefetch_factor` 文档为 API 语义依据。文末列出可直接核验的资料入口，并区分框架行为、教学估算和目标数据管线实测。
 
@@ -509,6 +509,8 @@ padding 不只是“补零”，还要注意方向。
 2. 和大多数训练代码兼容。
 3. attention mask 容易构造。
 
+右 padding 时，pad token 必须在 attention mask 中被屏蔽、在 labels 中标为 ignore_index（如 -100），否则模型会 attend 到填充位置或对 pad 计算 loss；因果 LM 中还要保证 shift 后的标签/位置对齐，不能只靠 token id 0 当 pad 就自然正确。训练通常用右 padding 方便按真实长度计数/取最后一个有效位置；生成阶段若用 KV cache，左 padding 更便于把新 token 追加到公共右侧，但必须配合 position_ids/mask 计算，否则位置和 attention 会错位。
+
 ### 4.7.2 left padding
 
 左侧 padding 常见于某些生成推理场景：
@@ -518,6 +520,8 @@ padding 不只是“补零”，还要注意方向。
 ```
 
 它有时更方便把不同长度 prompt 对齐到最右侧。但在训练里，如果模板、mask 或位置编码没有处理好，容易引入错位。
+
+左 padding 在生成推理中常用：不同长度 prompt 的最后一个有效 token 对齐到同一列，decode 时新 token 可统一追加；但训练/位置编码/mask 若按绝对位置或因果下三角直接算，会把 pad 当历史/改变 token 位置，导致错误。需要根据 attention mask 生成 position_ids（有效 token 从 0/1 连续计数）、屏蔽 pad 的 attention 与 loss，并在 shift 时保持有效 token 对应；若用 RoPE/cache 还要保证 padding 不写入/不占 KV 位置，训练和推理模板一致。
 
 ### 4.7.3 常见坑
 
@@ -759,6 +763,8 @@ for batch in loader:
 1. 多 epoch 训练。
 2. worker 启动成本高。
 
+persistent_workers=True 保留 worker 进程跨越 epoch 减少 fork/启动开销，但不是免费：worker 内状态/随机数/缓存/打开的文件会跨 epoch 保留，需在 worker_init_fn/epoch 切换时正确重设种子和样本顺序；数据集变更/代码重载不会自动反映，调试/内存泄漏/内存增长也更难排查。它通常与多 epoch、较重初始化或大数据加载搭配，且需 num_workers>0/prefetch_factor 合理；先用 profiler/时间拆出启动 vs 稳态成本，若 DataLoader 不是瓶颈，不必盲目增加 worker/预取导致 CPU 内存和调度竞争。
+
 ### 4.11.4 prefetch_factor
 
 `prefetch_factor` 控制每个 worker 预先加载多少个 batch。PyTorch 2.15 中，`num_workers>0` 时默认值为 2，即每个 worker 预取两个 batch；`num_workers=0` 时默认值为 `None`。
@@ -866,6 +872,8 @@ for epoch in range(num_epochs):
 
 排查方法：先打印前几个样本的原始结构，再打印 batch 结构。
 
+collate_fn 报错先看单样本类型/字段/形状是否一致、是否有空样本/None/变长列表/非 tensor 返回值；再看 collate 是否对变长序列 stack（需 padding/截断）、labels/mask 是否对齐、字典 key 是否齐全。先打印前 1–2 个 raw sample 与 batch 字段 shape/dtype，固定小样本用自定义 collate 单元测试；错误信息只给 stack 维度时应回查各样本该维长度，而不是直接给所有样本 pad 到最大长度。
+
 ### 4.14.2 数据加载特别慢
 
 常见原因：
@@ -876,6 +884,8 @@ for epoch in range(num_epochs):
 4. 远程读取或压缩解压成本太高。
 5. collate_fn 里有大量 Python 循环。
 
+先分清楚慢在 CPU 数据准备、磁盘/网络 IO、collate、worker 启动还是 GPU 等待：用简单计时/采样看 __getitem__、collate_fn、next(loader) 等待时间和 GPU 利用率；检查是否每步做重预处理/解码/分词/图像解码、worker 太少、磁盘/远程读取或压缩解压慢、Python 循环/pin_memory 配置不当。优化顺序通常是预计算/缓存可复用特征、轻量化 __getitem__、worker 数量/pin_memory/persistent_workers/prefetch_factor 小步试验、批处理 IO/避免重复读取；最后再用端到端步时间确认瓶颈转移，而不是只看 CPU 使用率。
+
 ### 4.14.3 每个 epoch 顺序都一样
 
 常见原因：
@@ -883,6 +893,8 @@ for epoch in range(num_epochs):
 1. 没开 shuffle。
 2. 分布式 sampler 没设 epoch。
 3. 自己写的 sampler 没有随机化。
+
+每个 epoch 顺序相同先查 shuffle 是否开启、generator/seed 是否固定、DistributedSampler 是否每个 epoch set_epoch、自定义 sampler 是否按 epoch 重新随机、DataLoader worker 是否各自重置种子；训练中断恢复若 sampler 状态没保存也会重复/跳过。验证时不要只看“看起来随机”，记录每 epoch 前几个样本 ID/种子/sampler epoch；需要可复现时保存生成器状态，需要多样性时确保各 epoch/worker 种子不同且不破坏验证集固定顺序。
 
 ### 4.14.4 loss 异常偏小
 
@@ -892,6 +904,8 @@ for epoch in range(num_epochs):
 2. padding token 参与了 loss。
 3. shift 操作对齐错了。
 4. mask 把大部分 token 忽略了。
+
+loss 异常偏小先检查 labels 是否把大量 padding -100 之外的位置当有效、ignore_index 是否设置、shift 是否错位/漏掉最后一个 token、mask 是否把有效 token 全忽略或分母用了错误 token 数；平均 loss 只除有效 token 才合理，若绝大多数被 mask 会看起来很小但模型没学到东西。对比单 batch 手算的目标/非 pad token 数、有效 loss 和输出 shape，打印前几个样本预测/标签；若全 ignore/零分母应返回明确错误或跳过，而不是让 nan/0 混进平均。
 
 ### 4.14.5 多卡训练样本重复
 
@@ -1167,3 +1181,29 @@ Dataset 负责单样本逻辑，DataLoader 负责 batch 组装和并行加载，
 7. packing 能减少 padding，但必须实现样本边界的 label、position 与 attention 隔离。
 
 下一章会进入训练循环工程，重点讲一个完整训练 step 应该怎么写，怎么组织 optimizer、scheduler、梯度裁剪、日志、验证、checkpoint 和异常恢复。
+
+## 本章面试题
+
+**Q1：Dataset 和 DataLoader 的职责分别是什么？map-style 与 iterable-style 有何取舍？**
+回答要点：Dataset 定义单样本/索引或迭代访问与预处理（原始数据→样本/特征/标签）；DataLoader 负责采样、batch、collate、shuffle/sampler、worker 并发/预取、pin memory 和分布式分片。map-style（__len__/__getitem__）支持随机访问/长度/shuffle/batch_sampler，适合可索引数据；iterable-style（__iter__）适合流式/超大/分片不可索引数据，但长度/随机访问/分布式分片要自己处理。Dataset 的预处理/分词/增强要可复现、与标签/mask一致，不能把验证/测试数据增强或训练泄漏带进评估。
+
+**Q2：一个样本怎样变成语言模型 batch？shift、padding、labels mask 和有效 token 如何对齐？**
+回答要点：collate_fn 把样本拼成 batch：token ids [B,T]、attention mask [B,T]、labels [B,T]（pad/提示位置用 -100/ignore_index）；因果 LM 通常 logits[:,:-1] 对 labels[:,1:]（或模型内部 shift），仅有效 assistant/next token 计 loss，分母是有效 token 数而非 B*T。padding 要对齐到最长/固定长度并生成 mask/position_ids；不要把 pad 位置当 label 或把 prompt 计入 loss；shift 后要保证 token 与目标一一对应，序列截断/拼接/packing 不能跨样本 no-attention 泄漏。测试用极小 batch 手算有效 token/标签和 loss 分母。
+
+**Q3：左 padding 与右 padding 有什么区别？训练和生成时怎样处理？**
+回答要点：右 padding 在序列末尾补 pad，训练常见，shift/mask 直观；左 padding 把 pad 放前面，生成/KV cache 便于把新 token 统一追加到右侧，但位置编码/因果 mask/labels 必须根据 attention mask 构造连续 position_ids 并屏蔽 pad，否则 pad 会占位置/被当成历史。训练时左 padding 需保证 loss 不计 pad/shift 对齐，推理时左 pad 需保证 cache 位置从有效 token 起算且不把 pad 写入有效 KV；使用 RoPE/绝对位置/生成 cache 时要测试 prefill/decode 与无水 padding 输出一致。
+
+**Q4：shuffle、sampler、batch_sampler 和 DistributedSampler 怎样工作？尾部策略影响什么？**
+回答要点：shuffle 通过 sampler/随机排列控制样本顺序，可通过 generator/seed 复现；sampler 产出索引，batch_sampler 产出 batch 索引；DistributedSampler 按 rank/world_size 切分并常补齐使各 rank 样本数一致，其 pad/重复样本和 drop_last 会改变每个 epoch 的样本数/重复率/训练分布；需要 set_epoch(epoch) 使各 epoch 打乱不同且各 rank 一致（否则可能每 epoch 顺序相同/重复）。分布式评估不能把补齐的重复样本当独立样本计入分母；保存/恢复训练时要记录 sampler/epoch/位置，评估用固定顺序/drop_last 策略并报告。
+
+**Q5：num_workers、pin_memory、persistent_workers、prefetch_factor 怎样影响数据加载？**
+回答要点：num_workers>0 用多进程并行 __getitem__/collate/预处理，提高 CPU/IO 吞吐但增加内存/启动/进程通信/随机种子问题；pin_memory 把 batch 放页锁定内存加速 H2D，但占用 CPU 内存/需要合适设备；persistent_workers 跨 epoch 保留 worker 减少启动开销但保留状态/内存；prefetch_factor 控制每个 worker 预取 batch 数，增加吞吐也增加内存/延迟。是否有效取决于瓶颈（CPU/IO/GPU/网络）、数据大小、worker 初始化和 batch；要测 next(loader) 等待、step 时间、CPU/GPU 利用率，避免 worker 过多/每步重预处理/重复缓存导致内存爆炸。
+
+**Q6：按长度分桶/动态 batch/padding packing 怎样减少浪费？有什么风险？**
+回答要点：padding 浪费来自把不同长度序列 pad 到 batch 最长；按长度分桶/排序后组 batch 可减少 pad 但可能改变样本顺序/与随机性/训练分布，需每个 epoch 打乱桶或采样策略并保持评估固定。packing 把多个短样本拼进长序列提高 token 利用率，但必须用 sample-level attention mask/位置重置/标签边界，防止跨样本注意/位置错位；segmented attention/packing 对 mask/计算/实现有要求。动态 batch 按 token 数控制显存，需与梯度累积/有效 batch/学习率/数据顺序协调；验证集不要因分桶/动态 batch 改变分母/顺序/泄漏。
+
+**Q7：collate_fn 报错、数据加载慢、每 epoch 顺序相同、loss 异常偏小分别怎样定位？**
+回答要点：collate 报错先看单样本字段/形状/空样本/变长 stack/返回值类型，再小样本调试；数据慢先拆 __getitem__/collate/IO/worker 启动/GPU 等待，检查重预处理、worker/预取/pin 配置并逐步改一个因素；顺序相同查 shuffle/generator/seed、DistributedSampler.set_epoch、自定义 sampler、恢复时状态；loss 偏小查 labels 是否 pad 成有效、ignore_index、shift 对齐、有效 token 分母/全 mask。每类都用最小 batch 打印原始样本、batch shape/有效 token/标签和种子，修复后验证数据/掩码/训练曲线/吞吐，不只看报错消失。
+
+**Q8：设计一个 DataLoader 审计实验，验证 batch/标签/有效 token/分片和随机性？**
+回答要点：用可控小数据集/可手算标签，固定 seed，检查：单样本/字段；batch shape/dtype/device/attention mask/labels；有效 token 数、被 ignore 的 padding/prompt、loss 分母；shift 后目标 token 是否对齐；num_workers/shuffle/sampler 下每个 epoch 的样本 ID/重复/覆盖；DistributedSampler 各 rank 分片/补齐/重复/总样本与分母；恢复 epoch/种子/顺序。记录配置/版本/样本数/有效 token 和异常，做单因素对照（改 shuffle/worker/padding/drop_last）确认可复现；最后用真实数据/长度分布/目标 batch 再测吞吐和内存。

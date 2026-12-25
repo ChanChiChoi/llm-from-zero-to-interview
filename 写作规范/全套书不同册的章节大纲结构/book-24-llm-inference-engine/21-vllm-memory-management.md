@@ -1,95 +1,95 @@
-# 第 21 章 vLLM memory management
+# 第 21 章：vLLM memory management 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章梳理 vLLM serving 的显存构成和 KV cache 管理链，围绕 block pool、block size、prefix cache、eviction、admission 与 preemption，说明可用 KV 容量如何限制并发以及不同策略的成本。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 21.0 本讲范围与资料
+## 21.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：梳理 vLLM serving 的显存构成和 KV cache 管理链，围绕 block pool、block size、prefix cache、eviction、admission 与 preemption，说明可用 KV 容量如何限制并发以及不同策略的成本。
+中心思想：本章从线上容量问题出发：GPU 显存都被什么占用？为什么请求一多、上下文一长，KV Cache 会先成为并发瓶颈？请求结束后，缓存块怎样释放、保留或淘汰？空间不足时，服务怎样在等待、抢占、重算和 offload 之间取舍？
 
-### 21.1 本章目标
+## 21.1 本章目标
 
-本节列出本章的可检验目标，涵盖：LLM serving 中 GPU memory 主要被哪些部分占用；为什么 KV Cache 是 memory management 的核心难点；vLLM 如何用 block pool、free queue、block table、ref count 管理 KV Cache；Prefix caching、LRU eviction、preemption、recompute 和 offload 分别解决什么问题；gpu_memory_utilization、max_num_seqs、max_num_batched_tokens 这类参数如何影响显存和性能。
+中心思想：读完后，你应该能用一张显存清单解释为什么“GPU 还没算满”不一定代表 KV 空间充足；能讲清 block pool、request block table、free queue、ref count 和 prefix cache 各自解决什么问题；还能分清缓存淘汰与请求抢占，判断参数调整是在改变本轮计算量、活跃请求数，还是每个实例可用的显存预算。
 
-### 21.2 LLM serving 的显存都花在哪里
+## 21.2 LLM serving 的显存都花在哪里
 
-一个请求越长，占用 KV Cache 越多；并发越高，同时驻留的 KV Cache 越多；输出越长，decode 过程中还会继续追加 KV Cache。
+中心思想：推理 worker 的 GPU 显存可以先分成四类：模型权重、KV Cache、执行时的临时工作空间，以及当前进程之外的显存占用。vLLM v0.32.0 的内存分析文档也分别统计模型权重、执行期间的激活峰值、NCCL 和 attention backend buffer，以及其他进程使用的显存。
 
-### 21.3 KV Cache 为什么是核心难点
+## 21.3 KV Cache 为什么是核心难点
 
-每个 token 在每层 attention 中都要保存 key 和 value。层数越多、hidden size 越大、上下文越长，KV Cache 越大。
+中心思想：模型处理 prompt 时，会为后续 attention 保存历史 token 的 key 和 value；生成时，这份历史状态要继续留着，后面的 token 才能接着使用。
 
-### 21.4 从连续 cache 到 block pool
+## 21.4 从连续 cache 到 block pool
 
-传统思路可能是给每个请求预留一段连续 KV Cache。
+中心思想：想象给每个请求提前划一块很长、连续的显存。请求最后可能远没用到预留长度，留下大片空位；如果一开始预留得很短，后面增长时又要搬移或重排。请求到达和结束的时间不同，还会让空闲空间被切成许多难复用的小段。
 
-### 21.5 Block pool 的基本数据结构
+## 21.5 Block pool 的基本数据结构
 
-vLLM prefix caching 文档中特别强调，block 对象通常在初始化时一次性创建，避免运行时频繁创建 Python 对象；free queue 可以用 block 内部的双向链表指针维护，便于 O(1) 移动和淘汰。
+中心思想：把管理器想成显存区里的仓库和一份借还账本。主要部件可以这样理解：
 
-### 21.6 Page size 和 block size
+## 21.6 Page size 和 block size
 
-如果模型是 GQA 或 MQA，KV heads 少于 query heads，`kv_hidden_size` 会下降，KV Cache 显存也会下降。
+中心思想：`block_size` 表示一个 block 容纳多少 token 的 KV。物理存储一个 block 需要多少字节，还取决于模型层数、KV heads、head dimension、KV 数据类型以及 cache layout。
 
-### 21.7 Prefix cache 如何嵌入 memory management
+## 21.7 Prefix cache 如何嵌入 memory management
 
-一个 block hash 不只依赖本 block 的 tokens，还依赖前面 prefix 的 hash。
+中心思想：假设企业助手的很多请求都以同一段公司说明和安全规则开头，后面才接不同的用户问题。若前缀对应的 KV blocks 还在 cache 中，新请求可以尝试复用它们，少做一部分重复 prefill。
 
-### 21.8 Free queue 和 LRU eviction
+## 21.8 Free queue 和 LRU eviction
 
-如果某些 blocks 是 full blocks，并且有 hash，它们可以留在 prefix cache 中，供后续请求复用。
+中心思想：请求 A 结束后，它使用的前缀 blocks 可能仍有复用价值。此时 block 可以没有活跃请求引用，同时仍留在 prefix cache 中，等待后续请求命中；它也可以排在 free queue 里，表示空间紧张时允许被回收。
 
-### 21.9 Ref count 和共享 blocks
+## 21.9 Ref count 和共享 blocks
 
-没有 ref count，就可能出现 request A 结束释放了 block，但 request B 还在读这个 block，导致 attention 读到被覆盖的数据。
+中心思想：如果请求 A 和请求 B 复用了同一段系统前缀，那么它们可能同时引用相同 physical blocks。假设共享部分有两个 blocks，A 与 B 都在使用时，每个 block 的引用数就不能按单个请求的释放动作直接归零。
 
-### 21.10 Preemption 和 recompute
+## 21.10 Preemption 和 recompute
 
-vLLM 优化文档中提到，V1 默认 preemption mode 更偏向 recompute，而不是 swap，因为在对应架构下 recompute 的开销可能更低。
+中心思想：假设 block pool 没有可回收空间，新请求也无法拿到它所需的 blocks。系统可以先让它等待，或根据入口容量拒绝；也可以抢占正在运行的请求，释放那些请求占用的 KV Cache。
 
-### 21.11 Swap、offload 和多级 KV Cache
+## 21.11 Swap、offload 和多级 KV Cache
 
-更广义的 memory management 不只看 GPU。
+中心思想：Preemption、recompute 和 offload 不是同一操作。Recompute 释放 GPU 上的 KV，后续需要时重新跑模型；offload 把暂时不用的 KV 数据移到另一种存储层，后面可能再搬回来；Swap 是某些系统用来描述暂停请求和换出状态的路径，具体含义要看实现。
 
-### 21.12 Chunked prefill 和 memory budget
+## 21.12 Chunked prefill 和 memory budget
 
-如果 prompt 长度是 16000，block size 是 16，就需要约 1000 个 blocks。
+中心思想：长 prompt 会带来两种压力：本轮要做较多输入计算；请求进入生成阶段后，prompt 对应的 KV 还需要占用缓存。Chunked prefill 把 prompt 的计算分到多轮，能限制单轮安排的工作量，也给 decode 留出调度机会。
 
-### 21.13 参数如何影响 memory management
+## 21.13 参数如何影响 memory management
 
-`gpu_memory_utilization`：控制 vLLM 可以用多少 GPU memory 预分配 cache 或相关资源。
+中心思想：这些参数会影响不同层面的容量，不能把它们都当成“显存旋钮”。
 
-### 21.14 Hybrid KV Cache Manager：为什么混合模型更复杂
+## 21.14 Hybrid KV Cache Manager：为什么混合模型更复杂
 
-如果仍然按“所有层、所有 token、同一种 block 规则”分配，会浪费大量显存，或者无法表达不同层的 cache 需求。
+中心思想：不同层可能保存不同类型、不同长度的状态。Full attention 通常要保留完整历史；sliding-window attention 只依赖最近窗口；某些 state-space 层保存的也不完全是传统 K/V 张量。
 
-### 21.15 Memory metrics 应该看什么
+## 21.15 Memory metrics 应该看什么
 
-如果 GPU utilization 不高，但 TTFT 很差，可能是 waiting queue 被 KV block 不足卡住。
+中心思想：观察整卡显存之外，还要看引擎内部的 cache 和请求状态。vLLM v0.32.0 的 metrics 文档列出 KV cache usage、waiting/running 请求数、prompt/output token 数、prefix cache 查询与命中、队列时间、prefill/decode 时间和 TTFT 等指标。
 
-### 21.16 常见 OOM 和性能问题
+## 21.16 常见 OOM 和性能问题
 
-处理思路：降低 `max_num_seqs`，降低 `max_num_batched_tokens`，启用或调优 chunked prefill，增加 tensor parallel 或提高可用 KV cache 预算。
+中心思想：**启动阶段就 OOM。** 先看模型权重、临时激活峰值、attention/通信 buffer 和同卡进程。此时问题未必是请求太多，也未必能靠减小生成并发解决。
 
-### 21.17 面试官会怎么问
+## 21.17 面试官会怎么问
 
-回答要点：把 KV Cache 切成固定大小 blocks，维护 block pool、free queue、request block table、ref count 和 prefix cache hash map。请求逻辑上连续，物理上可以不连续。
+中心思想：**问：vLLM 为什么把 KV Cache 做成 blocks？**
 
-### 21.18 标准回答模板
+## 21.18 标准回答模板
 
-本节梳理“vLLM 是怎么做 memory management 的”的回答范围，聚焦梳理 vLLM serving 的显存构成和 KV cache 管理链，围绕 block pool、block size、prefix cache、eviction、admission 与 preemption，说明可用 KV 容量如何限制并发以及不同策略的成本。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 21.19 小练习
+## 21.19 小练习
 
-本节围绕“vLLM memory management”安排场景推演、架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 21.20 本章总结
+## 21.20 本章总结
 
-PagedAttention 让请求的逻辑 KV Cache 可以映射到非连续 physical blocks；KV Cache Manager 负责 block pool、free queue、ref count、request block table、prefix cache 和 eviction；scheduler 基于 token budget 和 block budget 做调度，避免显存不可控增长。
+中心思想：GPU 显存里有权重、KV Cache 和运行时工作空间等多类占用。KV Cache 会随着请求上下文和并发增长，是 serving 容量管理的重点，但它不是整张显卡显存的全部。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

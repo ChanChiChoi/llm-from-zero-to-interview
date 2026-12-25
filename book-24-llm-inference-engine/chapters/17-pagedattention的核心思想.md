@@ -1,4 +1,4 @@
-# 第 17 章 PagedAttention 的核心思想
+# 第 17 章：PagedAttention 的核心思想
 
 上一章讲了 vLLM 为什么要同时管理请求调度和 KV Cache。本章只盯住 cache 的存放方式：一条请求越生成越长，它的 K/V 状态怎样在 GPU 显存里增长，结束后又怎样留出空间给下一条请求？
 
@@ -199,7 +199,7 @@ block 管理提供了共享的物理基础，但不会自动让所有“看起�
 
 面试回答不要停在“像操作系统分页”。还要补上具体路径：请求的 token 位置先确定逻辑块，block table 找到物理块，kernel 从那里读取 K/V；请求增长时按需加块，结束后按引用情况回收。最后说明尾块空位、查表/kernel 成本和有限显存仍然存在。
 
-## 17.14A vAttention：PagedAttention 不是唯一的 KV 管理路线
+## 17.15 vAttention：PagedAttention 不是唯一的 KV 管理路线
 
 PagedAttention 将分页映射显式放在 serving runtime 和 attention kernel 的协作中。vAttention 研究的是另一种做法：先保留一段连续的 GPU 虚拟地址范围，需要时再通过 CUDA Virtual Memory Management 把物理显存映射到其中。这样上层仍能看到连续的虚拟 cache 区域，而物理显存可以按需绑定。[vAttention 论文](https://doi.org/10.1145/3669940.3707256)在 ASPLOS 2025 发表并评估了这一路径。
 
@@ -211,7 +211,7 @@ PagedAttention 将分页映射显式放在 serving runtime 和 attention kernel 
 
 两者都针对请求长度动态变化造成的物理显存分配问题，但把复杂度放在不同层。vAttention 论文也讨论了 CUDA VMM 调用时延和映射粒度等实际限制，并通过论文实现中的优化处理；不能因此推断任意 CUDA 环境都能直接使用，或它在所有模型上都优于 PagedAttention。选型时要确认目标 runtime 和硬件是否支持，再按真实 workload 验证。
 
-## 17.15 常见误区
+## 17.16 常见误区
 
 1. **PagedAttention 只是更快的 attention 公式。** attention 计算目标没有因此变成另一套数学规则；关键变化是 KV 的分页存放以及 kernel 如何按映射读取。
 2. **逻辑块连续就表示物理块连续。** 逻辑顺序连续即可，物理编号可以不连续；block table 负责连接二者。
@@ -221,7 +221,7 @@ PagedAttention 将分页映射显式放在 serving runtime 和 attention kernel 
 6. **相似 prompt 一定能共享前缀。** 命中要满足具体 token/block 匹配和缓存生命周期条件，语义相似不够。
 7. **vAttention 是 PagedAttention 的通用升级版。** 它是论文研究的另一种虚拟内存映射方案，支持范围和效果需按 runtime、CUDA、硬件与 workload 核验。
 
-## 17.16 面试追问
+## 17.17 面试追问
 
 **问：PagedAttention 解决什么问题？**
 
@@ -247,7 +247,7 @@ PagedAttention 将分页映射显式放在 serving runtime 和 attention kernel 
 
 答题顺序：PagedAttention 用逻辑到物理 block 表并让 kernel 读取分页 KV；vAttention 论文路线保留连续虚拟地址视图，通过 CUDA VMM 按需绑定物理显存。两者复杂度所在层不同，不能只凭名称判断部署收益或支持能力。
 
-## 17.17 小练习
+## 17.18 小练习
 
 1. 使用每块 4 个位置的教学设定，给 10 个 token 的请求画出逻辑块和物理映射，并指出最后一个 block 有几个位置还未写入。
 2. 沿本章 A 请求继续增加 token：哪些 token 可以写进当前物理块？从哪一刻起必须申请新物理块？请同时更新 block table。
@@ -256,10 +256,42 @@ PagedAttention 将分页映射显式放在 serving runtime 和 attention kernel 
 5. 解释 scheduler、KV block manager 和 PagedAttention kernel 各自回答什么问题，并给出一次请求增长时它们交换的信息。
 6. 阅读目标 vLLM release 的 cache 或 kernel 文档，记录当前 block layout、block size 配置入口和一项与本章概念不同的版本细节；注明 release，避免把旧文档当作当前实现。
 
-## 17.18 本章小结
+## 17.19 本章小结
 
 PagedAttention 把一条请求的 KV 按逻辑顺序分成 block，再通过 block table 映射到 GPU 上的物理 block。请求开始时取得所需空间；cache 增长到当前块写满后再申请新块；请求完成后，未被其他请求引用的块可以回收。
 
 这减少了按最大长度预留连续空间带来的浪费，也让请求的 cache 不必挨在一段物理显存里。它没有消除尾块空位、管理成本、kernel 访问成本或显存上限；prefix sharing 还需要匹配和引用管理，continuous batching 仍由 scheduler 决定。
 
 vAttention 论文展示了另一种可能：保留连续虚拟地址，通过 CUDA VMM 按需映射物理显存。它与 PagedAttention 把复杂度放在不同层，具体适用性要看实现、平台和 workload。下一章继续进入 KV Cache Block Manager，追踪 free list、block table、分配、扩展和回收如何落成一个可维护的组件。
+
+## 本章面试题
+
+**Q1：PagedAttention 的核心思想是什么？**
+回答要点：借鉴操作系统分页：把每请求逻辑连续 KV 映射到非连续固定大小物理块，按需分配/释放/共享，块表记录映射；减少预留/碎片/复制，支持变长/并发/prefix 共享/COW；注意力 kernel 按块表读取/收集 KV。
+
+**Q2：连续 KV Cache 有哪些浪费，分页怎么缓解？**
+回答要点：连续预分配最大长度导致内部/外部碎片、未用空间/预留/重分配/复制/共享难/并发低；分页按块/需求分配，尾块少量浪费、多请求交错、共享/引用计数/COW/回收，提升可用显存/并发/吞吐但增加块表/间接访问/管理。
+
+**Q3：逻辑块、物理块和 Block Table 的关系是什么？**
+回答要点：逻辑块是请求看到的连续 token 块索引；物理块是 GPU 显存池中的 KV 块；Block Table 把请求的每个逻辑块映射到物理块 ID，并记录占用/引用/共享；token 位置→块号/偏移→物理块+槽位，attention 按映射读。
+
+**Q4：PagedAttention 的注意力读取流程是什么？**
+回答要点：根据 query 位置/块表找到可见历史逻辑块→映射物理块→收集/读取 K/V（可能 gather/间接索引）→按位置/mask 计算 attention→输出；支持 prefix 共享/COW/非连续；kernel 要处理块表/块大小/长度/多请求/batch/性能。
+
+**Q5：Block Size 的 trade-off 是什么？**
+回答要点：块小→内部浪费少/共享细/块表大/管理/间接访问/kernel 开销高；块大→表小/kernel 友好/共享粒度粗/尾块浪费/内存浪费；需硬件/模型/序列/并发/prefix/内核/吞吐综合，论文/实现有不同默认。
+
+**Q6：PagedAttention 与 prefix sharing/COW 怎样结合？**
+回答要点：相同前缀的逻辑块可复用物理块/引用计数；新写入/分支时 copy-on-write 复制块，避免覆盖共享；需识别 prefix/块 hash/权限/隔离/失效/引用/回收/模型版本/位置一致；节省显存/prefill 但管理/安全/一致性复杂。
+
+**Q7：PagedAttention 不是免费午餐：有哪些代价/限制？**
+回答要点：块表/间接地址/非连续内存访问/kernel gather/较小块/碎片/元数据/调度/释放/COW/共享/版本/安全；KV 总量/带宽/容量仍受限制；低并发/长连续/无前缀时收益小；实现/硬件/kernel/模型支持挑战。
+
+**Q8：vAttention 等替代路线与 PagedAttention 有什么差异？**
+回答要点：vAttention 等尝试虚拟内存/动态分配/不同内核/预留策略，可能保留连续/减少间接/优化地址转换/kernel；比较需看实现/模型/硬件/负载/并发/长度/前缀/碎片/性能/复杂度；PagedAttention 不是唯一 KV 管理方案。
+
+**Q9：PagedAttention 怎样支持 continuous batching/调度？**
+回答要点：按需块/回收/共享让新请求加入/完成释放/抢占/批变动/变长 KV 不依赖大连续预留；scheduler 根据可用块/逻辑/物理分配/释放/swap/recompute；块管理/调度紧密，但块表/kernel/碎片/公平/延迟需验证。
+
+**Q10：怎样验证一个 PagedAttention 实现的正确性/性能？**
+回答要点：小指例块表映射/共享/COW/边界/不同块大小/多请求/长度/位置/mask/释放，对比连续 KV/参考输出/logits；测显存/碎片/吞吐/TTFT/TPOT/尾延迟/并发/prefix/取消/泄漏/版本；核对 kernel/硬件/精度，记录配置。

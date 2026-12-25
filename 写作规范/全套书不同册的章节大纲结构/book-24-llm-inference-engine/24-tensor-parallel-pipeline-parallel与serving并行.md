@@ -1,115 +1,115 @@
-# 第 24 章 Tensor Parallel、Pipeline Parallel 与 serving 并行
+# 第 24 章：Tensor Parallel、Pipeline Parallel 与 serving 并行 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章比较 Tensor Parallel、Pipeline Parallel、Data Parallel 与副本扩展在 serving 中的切分对象、通信模式和收益成本，连接模型规模、请求/KV 放置与尾延迟，形成带条件的并行选型判断。
+上一章讲了同一段 prompt 如何复用 KV blocks。本章继续看一类更大的工程问题：一张 GPU 放不下模型，或者一份模型副本接不住业务流量时，应该怎样使用多卡和多机？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 24.0 本讲范围与资料
+## 24.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：比较 Tensor Parallel、Pipeline Parallel、Data Parallel 与副本扩展在 serving 中的切分对象、通信模式和收益成本，连接模型规模、请求/KV 放置与尾延迟，形成带条件的并行选型判断。
+中心思想：本章区分五个常被混在一起的词：
 
-### 24.1 本章目标
+## 24.1 本章目标
 
-本节列出本章的可检验目标，涵盖：Tensor Parallel、Pipeline Parallel、Data Parallel、Expert Parallel 分别解决什么问题；为什么 vLLM 单机多卡常用 TP，跨节点常用 TP+PP；TP 如何影响显存、KV Cache、通信和 TPOT；PP 如何影响显存、延迟、pipeline bubble 和跨节点部署；DP 如何提高吞吐，以及为什么每个 DP rank 有独立 KV Cache。
+中心思想：读完本章，你应该能做到：
 
-### 24.2 先把四种并行放在一张表里
+## 24.2 先把四种并行放在一张表里
 
-本节用切分对象、扩展目的、典型收益和主要代价对照 tensor、pipeline、data 与 replica 并行，为后续分析模型规模、通信和 serving 延迟建立共同维度。
+中心思想：在一份 engine 副本内部，TP 和 PP 可以组合；多份副本又可以由 DP 或外部 router 扩展。MoE 模型还可能对 attention 与 experts 使用不同的并行方式。
 
-### 24.3 Serving 并行和训练并行有什么不同
+## 24.3 Serving 并行和训练并行有什么不同
 
-训练并行要处理 forward、backward、gradient、optimizer states、checkpoint 和参数同步。
+中心思想：训练和 serving 都会用到 TP、PP、DP 等名字，但执行任务并不相同。
 
-### 24.4 Tensor Parallel 的直觉
+## 24.4 Tensor Parallel 的直觉
 
-Tensor Parallel，简称 TP，是把模型单层内部的大矩阵切到多张 GPU 上。
+中心思想：先不看术语，想象一层计算太大，需要两张 GPU 一起做。两张卡各持有一部分权重，各自算出自己负责的部分，再在需要的地方交换或合并结果。这就是 TP 的基本动作：切的是层里面的计算，不是把整层完整地交给某一张卡。
 
-### 24.5 TP 在 serving 中解决什么问题
+## 24.5 TP 在 serving 中解决什么问题
 
-例如一个模型权重需要 140GB，单张 80GB GPU 放不下。TP=2 后，每张 GPU 可能只放约一半权重，再加上 KV Cache 和 runtime buffer，模型就可能跑起来。
+中心思想：TP 最常见的理由是单卡装不下某份模型的权重。假设一份模型权重本身就超过单卡可用显存，把它切给多张卡后，每张卡只保存自己负责的部分，模型才可能启动。
 
-### 24.6 TP 为什么偏好同机高速互联
+## 24.6 TP 为什么偏好同机高速互联
 
-如果 TP group 跨节点，通信会走网络，延迟和带宽都比同机 NVLink/NVSwitch 差很多。
+中心思想：TP group 的设备要在层内交换结果。decode 时，每个请求会反复经过模型层，因此通信成本可能出现在许多 token 的执行路径上。若卡间互联慢，模型虽然能启动，单 token 的等待时间也可能上升。
 
-### 24.7 TP 和 KV Cache 的关系
+## 24.7 TP 和 KV Cache 的关系
 
-在 attention 中，KV Cache 通常按层、KV heads、head dim、token 位置存储。
+中心思想：TP 会改变 KV cache 的分布方式。若模型把 attention heads 或 KV heads 切到多个 TP rank，每个 rank 通常保存自己负责部分的 KV 状态。
 
-### 24.8 Pipeline Parallel 的直觉
+## 24.8 Pipeline Parallel 的直觉
 
-Pipeline Parallel，简称 PP，是把模型层切到不同 GPU 或节点上。
+中心思想：PP 切的是模型层。把模型想成一条由多层组成的流水线：第一组 GPU 放前一段层，第二组 GPU 放后一段层。一个请求的 hidden state 先经过第一段，再传给第二段继续计算。
 
-### 24.9 PP 适合什么场景
+## 24.9 PP 适合什么场景
 
-vLLM 文档提到一个边界情况：如果模型能放在单节点内，但 GPU 数不能均匀切分模型，或者节点没有 NVLink，比如某些 L40S 机器，使用 pipeline parallel 可能比 tensor parallel 有更低通信开销和更好吞吐。
+中心思想：PP 值得评估的情况包括：
 
-### 24.10 Pipeline bubble 是什么
+## 24.10 Pipeline bubble 是什么
 
-Serving 中 continuous batching 可以提供多个请求，但 decode 阶段每个 step 粒度小、请求长度不同、streaming 对延迟敏感，所以 pipeline 调度仍然复杂。
+中心思想：pipeline bubble 是某个 stage 暂时没有可执行工作。先看两个 stage 和三个独立请求的简化时间线：
 
-### 24.11 Data Parallel 的直觉
+## 24.11 Data Parallel 的直觉
 
-Data Parallel，简称 DP，在 serving 中通常不是训练里的梯度同步，而是复制模型副本处理不同请求。
+中心思想：Serving DP 的核心是让不同模型副本处理不同请求。每个 DP rank 可以被理解成一个独立的请求处理组；如果每个 rank 内还使用 TP，那么这个 DP rank 内部又包含一组协同 GPU。
 
-### 24.12 DP rank 的 KV Cache 是独立的
+## 24.12 DP rank 的 KV Cache 是独立的
 
-同一个 prompt 如果第一次打到 rank 0，第二次打到 rank 1，rank 1 不一定有 prefix cache 命中。
+中心思想：DP rank 各自有自己的 KV cache。请求甲先到 rank 0 并建立了 prefix cache；请求乙即使有同样的前缀，如果被发到 rank 1，也不一定能命中 rank 0 的缓存。
 
-### 24.13 Internal、Hybrid 和 External DP load balancing
+## 24.13 Internal、Hybrid 和 External DP load balancing
 
-vLLM data parallel 文档中提到几种在线 DP 部署形态。
+中心思想：当有多个 DP rank 时，还要决定由谁把请求送过去。vLLM v0.32.0 文档描述了三种在线部署形态：
 
-### 24.14 Expert Parallel 的直觉
+## 24.14 Expert Parallel 的直觉
 
-如果 experts 很多，单张 GPU 放不下所有 expert 权重，就可以把 experts 分到多张 GPU。
+中心思想：MoE 层中有多个 experts，router 会根据 token 状态选择其中一个或少数几个 experts 参与计算。EP 把不同 experts 放到不同 GPU。
 
-### 24.15 如何选择并行策略
+## 24.15 如何选择并行策略
 
-如果能放下，先单卡或多副本 DP，不要急着 TP。单卡通常延迟最低、实现最简单。
+中心思想：先问清楚当前问题是“模型放不下”还是“请求处理不过来”。
 
-### 24.16 并行度对进程数的影响
+## 24.16 并行度对进程数的影响
 
-结合第 22 章，worker 数量通常和 GPU 数一致。
+中心思想：同样是 8 张 GPU，DP=4、每份 TP=2 与 DP=1、TP=4、PP=2 的进程和请求路径并不相同。前者是 4 个两卡请求组；后者是一份两阶段模型，每个 stage 内有 TP group。
 
-### 24.17 并行度对显存的影响
+## 24.17 并行度对显存的影响
 
-TP 对 KV Cache：通常每个 rank 保存自己分片相关的 KV，单卡 KV 压力也可能下降，但 metadata 和通信 buffer 增加。
+中心思想：比较并行方式时，不要只看“权重被切了多少”，还要看 KV 状态、临时空间和通信 buffer 最后落在哪里。
 
-### 24.18 并行度对延迟和吞吐的影响
+## 24.18 并行度对延迟和吞吐的影响
 
-所以不能简单说“加 GPU 提升性能” 需要关注：可能降低单卡计算压力；但每层通信会增加 decode 延迟；TP 太大时，通信占比上升，TPOT 可能变差；能让更大模型运行。
+中心思想：每种并行方式改变的是不同的成本：
 
-### 24.19 拓扑：PCIe、NVLink、NVSwitch、IB/RDMA
+## 24.19 拓扑：PCIe、NVLink、NVSwitch、IB/RDMA
 
-适合跨节点 PP、DP，或在网络足够强时跨节点 TP，但需要非常注意 NCCL、GDRDMA、拓扑和容器配置。
+中心思想：“8 张 GPU”没有说明这 8 张卡怎样互联。PCIe、NVLink/NVSwitch 和跨节点 InfiniBand/RDMA 的带宽、延迟与拓扑结构不同，TP、PP 和 EP 对通信的要求也不同。
 
-### 24.20 常见配置例子
+## 24.20 常见配置例子
 
-例子二：70B 模型，单卡放不下，但 8 卡 NVSwitch 节点能放下。
+中心思想：以下是选型练习中的候选拓扑，不是无需验证即可复制的生产配置：
 
-### 24.21 常见工程坑
+## 24.21 常见工程坑
 
-DP/TP 增加 worker 和 engine 数后，CPU 调度、tokenization、detokenization、IPC 都可能成为瓶颈。
+中心思想：排查时先建立一个能稳定复现问题的 baseline，再一次改变一个并行或路由因素。若几个因素同时改变，出现改善或退化都难以解释。
 
-### 24.22 面试官会怎么问
+## 24.22 面试官会怎么问
 
-回答要点：TP 切单层张量，PP 切模型层，DP 复制模型副本处理不同请求。TP/PP 解决单副本放不下或计算分布，DP 解决吞吐扩展。
+中心思想：**问：TP、PP、DP 的区别是什么？**
 
-### 24.23 标准回答模板
+## 24.23 标准回答模板
 
-本节梳理“如何为 vLLM serving 选择 TP/PP/DP”的回答范围，聚焦比较 Tensor Parallel、Pipeline Parallel、Data Parallel 与副本扩展在 serving 中的切分对象、通信模式和收益成本，连接模型规模、请求/KV 放置与尾延迟，形成带条件的并行选型判断。
+中心思想：如果面试官问“如何为 serving 选择 TP、PP 和 DP”，可以这样回答：
 
-### 24.24 小练习
+## 24.24 小练习
 
-本节围绕“Tensor Parallel、Pipeline Parallel 与 serving 并行”安排架构或状态图、机制解释、场景推演、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 24.25 本章总结
+## 24.25 本章总结
 
-TP 把单层张量切到多 GPU，适合单机高速互联内的大模型推理；PP 把模型层切到不同 GPU 或节点，适合单节点放不下或 TP 跨节点太贵的场景；DP 复制模型副本处理不同请求，适合横向扩吞吐；EP 把 MoE experts 分布出去，适合 expert 权重和计算成为瓶颈的 MoE 模型。
+中心思想：TP 把单层内部计算分给多个 GPU，PP 把不同模型层放到不同 GPU 或节点，DP 或外部副本把不同请求分配到多份模型服务，EP 则把 MoE experts 分布到不同设备。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

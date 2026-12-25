@@ -1,4 +1,4 @@
-# 第九章：实现 Transformer 组件
+# 第 9 章：实现 Transformer 组件
 
 前面几章分别讨论了张量、自动求导、`nn.Module`、数据加载、训练循环、混合精度、分布式训练和调试。到了这里，我们把这些能力放进一个完整而又足够小的对象中：一个可以完成前向计算、计算语言模型损失，并在生成时复用历史状态的 decoder-only Transformer。
 
@@ -1234,6 +1234,8 @@ if not all_checks_pass:
 
 如果 `d % H != 0`，没有整数的 `D_h`，reshape 就没有定义。即使整除，使用本章的二维 RoPE 时还要求 `D_h` 为偶数。配置阶段直接抛出异常，比在 forward 中遇到一个难懂的 view 错误更容易定位。
 
+配置阶段应断言 hidden_size 可被 num_heads 整除，得到整数 head_dim；若使用 RoPE 的二维旋转还要求 head_dim 为偶数，GQA/MQA 还要确认 KV head 数能整除/映射到 Q heads。否则在 reshape/旋转/cos/sin cache 处才报 shape 错或静默切片错误；建议配置 dataclass/validation 立即抛出带配置值的异常，并用小尺寸测试检查所有 head 的 shape/输出维度。
+
 ### 9.14.2 mask 方向反了
 
 正确的长度为 `4` 的允许矩阵是：
@@ -1259,9 +1261,13 @@ decode 时 key 长度大于 query 长度。普通 `torch.tril(torch.ones(1, key_
 
 当 cache 长度为 `p` 时，新 token 的位置是 `p` 而不是 `0`。这类错误在没有 RoPE 的测试中完全看不出来，因此 cache 测试必须和位置编码一起覆盖。
 
+增量 decode 时，cache 中已有 p 个 token 的 K/V，新 token 位置应为 p（而非 0），RoPE 的 cos/sin 也按该位置取；若 forget position/每次都从 0 开始，模型会把新 token 当序列开头，和完整前向的 logits 不一致。测试要构造不同 prompt 长度、prefill+多步 decode，比较逐 token 增量输出与完整前向/参考实现的差异，并检查 attention mask/cache 边界和位置超过 cache 预分配长度时的扩展/错误处理。
+
 ### 9.14.6 transpose 后直接 `view`
 
 `[B,H,T,D]` 合并回 `[B,T,d]` 前通常经历 `transpose(1,2)`。没有 `contiguous()` 就 `view` 可能报错，也可能在某些路径上触发隐式复制。shape 正确不代表内存布局正确。
+
+transpose/permute 返回非连续视图，直接把 [B,H,T,D_h] view 成 [B,T,H*D_h] 常因 stride 不满足 view 条件报错，或若被某些路径隐式复制则得到你以为的形状但不是预期拼接顺序；合并多头前应确认 dim/顺序，必要时 contiguous()/reshape 并测出复制成本。数值上检查合并后的每个头元素对应正确位置（用小尺寸标记/参考 matmul），性能上看是否引入额外显存拷贝；不要只因为最终 shape 对就认为实现正确。
 
 ### 9.14.7 loss 没有右移或忽略标签值不一致
 
@@ -1270,6 +1276,8 @@ decode 时 key 长度大于 query 长度。普通 `torch.tril(torch.ones(1, key_
 ### 9.14.8 在低精度中用不合适的 mask 常数
 
 `-1e30` 对 fp16 不一定可表示。使用 `torch.finfo(dtype).min` 或官方 attention API。还要避免一整行全部被 mask；全屏蔽行没有合法概率分布，可能产生 NaN 或没有意义的均匀结果。
+
+低精度（尤其 FP16）下 -1e30 可能超出可表示范围变成 -inf/溢出，mask 常数应使用 torch.finfo(dtype).min/合适有限负数或直接在 softmax 用 mask 逻辑，并检查不同 dtype 下行为；同时要避免一整行全被 mask（例如 causal+padding 边界/空序列），因为 softmax 对全 -inf 行会得到 NaN 或无定义。测试要覆盖最小序列长度、全 pad/边界 query、不同 dtype（fp16/bf16/fp32）和 GQA/多头，把 NaN/梯度异常与 mask 构造关联起来。
 
 ### 9.14.9 为了观察 attention 把完整矩阵留在生产路径
 
@@ -1329,3 +1337,29 @@ KV Cache 把每个 decode step 的历史 K/V 投影从重复计算中移除，�
 5. PyTorch 2.15 [`torch.nn.Embedding`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Embedding.html) 与 [`torch.nn.MultiheadAttention`](https://docs.pytorch.org/docs/2.15/generated/torch.nn.MultiheadAttention.html)。用于 embedding 输入和 attention mask 的 API 语义。
 
 这些入口分别支持基础数学、论文定义和 PyTorch API。实际工程还需要补充目标模型的 revision、tokenizer、chat template、dtype、attention backend 与 serving 引擎文档；不能仅凭本章的教学实现判断一个具体模型的部署行为。
+
+## 本章面试题
+
+**Q1：Decoder-only Transformer 的完整数据流和 shape contract 是什么？配置如何校验？**
+回答要点：token id [B,T]→embedding [B,T,D]（可选 scale）→每层 Pre-Norm attention/MLP（attention: Q/K/V 投影 [B,T,H,D_h] 或 fused，RoPE/位置、因果 mask、softmax、加权 V、输出投影/残差；MLP/SwiGLU 投影/激活/降维/残差）→final norm→LM head [B,T,V]→logits 与 labels shift/cross_entropy。配置校验：vocab/model dim、n_layers/n_heads/n_kv_heads、head_dim=D/H 整数、RoPE head_dim 偶数、max_seq、dtype/device、tie weights/LM head、dropout/eps；先生成小尺寸配置并打印/断言各中间 shape，参数数与 KV cache 账本一致，权重共享/embedding 方向（lm_head 转置）别搞反。
+
+**Q2：LayerNorm 与 RMSNorm 有什么区别？归一化轴、eps、dtype、位置和参数怎样处理？**
+回答要点：LayerNorm 对每个 token 的 hidden 维做均值/方差归一化再乘可学习 gamma/beta；RMSNorm 不减均值，只按均方根归一化乘可学习权重，计算更省但语义/数值不同；归一化轴应是最后一维/隐藏维，不跨 batch/token，否则泄漏/错。eps 防除零/数值稳，dtype 用 fp32/合适精度，不把 mask 的 pad 位置混入统计（或按实现处理）；Pre-Norm 在子层前归一化+残差，Post-Norm/初始化/残差缩放影响训练稳定。不同实现/融合 kernel 可能精度/速度不同，需与参考/小尺寸/数值测试比较，不能只看公式名字。
+
+**Q3：Scaled dot-product attention 的计算、因果 mask、多头和 GQA 的 shape 是什么？**
+回答要点：Q/K/V 投影后 shape [B,H,T,D_h]（GQA 的 K/V 头数 H_kv 少于 H，需重复/广播到 H 或分组 attention）；scores=QK^T/sqrt(D_h) [B,H,T,T]，因果 mask 屏蔽未来位置（softmax 前用 -inf/finfo min），softmax 最后维得权重，再乘 V 得 [B,H,T,D_h]，合并头/输出投影回 [B,T,D]。缩放 sqrt(D_h) 防点积随维度增大使 softmax 饱和/梯度小；mask 要广播正确、不能 mask 全行/在 softmax 后遮；多头是子空间并行，不是简单循环串行；GQA/MQA 降 KV 显存/带宽但需训练/质量验证，FlashAttention/融合实现需与教学/参考数值/梯度对照。
+
+**Q4：RoPE 如何把位置放进 Q/K？cos/sin cache、位置偏移、长度扩展和 GQA 要注意什么？**
+回答要点：RoPE 对 Q/K 按位置成对旋转角度 theta_i=p/10000^(2i/d)（或模型定义），旋转后点积依赖相对位置；对 Q/K 应用，不给 V/输出；按 head_dim/2 生成 cos/sin cache，需处理 d_h 偶数、dtype/device、序列位置偏移（prefill/decode position=p）、缓存长度/超过 max cache 扩展、负/偏移位置。GQA 中 Q 和 K 的头数不同但旋转使用同一位置/维度规则；不同实现缩放/频率/交错时可能不同，需与参考/长度/位置测试。RoPE 是相对位置表示的一部分，不自动保证长上下文/外推；延长 max_seq 需模型/训练/位置缩放/注意力评测/成本验证。
+
+**Q5：MLP/SwiGLU、Pre-Norm Decoder Block 和 causal LM loss 对齐怎样实现与验证？**
+回答要点：MLP 通常是 Linear D→4D→activation→Linear 4D→D（或 SwiGLU 用 gate/up 投影逐元素乘后 down，参数/形状不同）；Decoder Block 可 Pre-Norm：x=x+Attention(Norm(x))、x=x+MLP(Norm(x))，残差保留原路径，需注意 dropout/缩放（如初始化 residual 缩放）与 dtype；causal LM 输出 logits [B,T,V] 与 labels [B,T]，shift 后只在有效 token（label != -100/ignore）计算交叉熵，分母为有效 token 总数，padding/prompt 不计；模型内部 loss/外部 loss 选择、logits 形状/tie weights/scale/vocab 要对齐。小 batch 手算/参考 loss、检查 shift 对应与全 ignore/NaN、梯度流向 embedding/LM head，评估变长/标签 mask 一致。
+
+**Q6：KV Cache 在 prefill/decode 中怎样工作？cache mask 和 RoPE 位置为何易错？**
+回答要点：prefill 对完整输入 [B,T] 一次算 K/V 各层，缓存 shape [B,H_kv,T,D_h]（或按实现/量化/paged），产生首 token logits；decode 每次输入新 token [B,1]，用位置 p=T（RoPE 按 p）、把新 K/V 追加到 cache（长度 T+1），attention 的 Q 只有 1 个 query 但 key/value 长度是 T+1，故 mask 是 [B,1,T+1]（非方形），需保证每个 batch 样本有效前缀长度/位置正确，不能直接用方形下三角/把 cache 当完整训练序列。GQA 需重复 KV 到 Q 头；batch 中不同长度/生成长度要 mask/position/cache 槽管理，prefill 与 decode 输出需与完整前向逐步一致（测试不同 prompt 长度/位置/多步）；cache 内存=层数×2×B×H_kv×T×D_h×字节（+量化 scale/碎片），长上下文/并发成本高。
+
+**Q7：实现 Transformer 常见失败有哪些？怎样用单元测试/参考实现定位？**
+回答要点：常见：D 不能被 H 整除/head_dim 奇数 RoPE、embedding/lm_head 方向或共享权重错、LayerNorm/RMSNorm 轴/eps/参数错、QKV 投影/分头/合并 transpose 与 view/contiguous 错、mask 方向/形状/softmax 后遮/fp16 常数溢出/全 mask NaN、RoPE cos/sin/position 偏移/交互位置、dropout/training/eval、loss shift/labels/ignore_index/分母、KV cache mask/位置/长度/多头、GQA KV 头映射、dtype/device/权重初始化。用最小配置/固定权重/小 batch 与纯 PyTorch/naive 参考 attention/逐位置手算比较输出/梯度/损失，逐层 hook/消融，加形状断言/NaN 检测，测试训练/推理/不同长度/因果性（扰动未来不影响过去）、prefill vs decode 一致，再在大尺寸/编译/混合精度/FSDP 下验证。
+
+**Q8：怎样做 Transformer 实现的工程审计和生产边界说明？**
+回答要点：审计清单：配置/shape/参数数/weight tying；embedding/位置/RoPE/归一化；attention 数学/因果性/多头/GQA/数值稳定/低精度；MLP/残差/初始化/训练稳定性；loss 对齐/mask/分母/评估；KV cache 位置/掩码/增量等价/内存；训练/eval/梯度/权重保存加载；小尺寸参考/梯度检查/因果反事实/边界测试/性能 profile。生产边界：教学实现非生产优化，FlashAttention/fused kernel、torch.compile、张量并行、FSDP、CUDA graph、量化、paged/prefix cache 会改变实现/数值/接口；需版本化、与目标模型/硬件/真实长度/并发/质量/安全回归，不把 toy 正确/单测通过当生产性能/正确性保证。

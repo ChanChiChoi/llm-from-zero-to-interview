@@ -1,23 +1,31 @@
-# 第 23 章 MCP 授权、安全与信任边界
+# 第 23 章：MCP 授权、安全与信任边界 章节大纲
 
-本章按现行 MCP 规范区分协议授权范围、Host 用户同意、Server 下游凭证和本地/远端部署风险，避免把 MCP OAuth 描述成完整企业授权系统。核心来源为 MCP `2026-07-28` Authorization 规范与 Security Best Practices；规范强制项、维护者安全建议和应用级控制必须分开标记。
+## 本章中心思想
+
+假设用户让助手完成三件事：读取本地服务日志、查询远程监控里的错误率、创建一张故障单。不要把“用户同意了这项任务”理解成“一切都安全了”。本机程序能读哪些文件、远程令牌能访问哪个 MCP Server、用户能否读取指定服务的数据、是否确认创建工单，分别由不同的边界检查。
+
+## 小节中心思想与知识范围
 
 ## 23.1 Host、Client、Server 与用户同意
 
-本节说明 MCP 允许连接到数据访问和代码执行能力，Host 需要让用户理解其暴露的数据和操作，并在高影响场景保留拒绝/确认控制。协议设计的 Tools user interaction 建议不强制唯一 UI，具体同意和审批机制由产品/组织落实。
+中心思想：Host 是用户实际使用的应用，例如桌面助手或 IDE。它管理界面和用户身份，内部的 MCP Client 与 MCP Server 通信。Server 再通过自己的程序访问文件、数据库或业务 API。
 
 ## 23.2 HTTP Authorization 与 OAuth 资源边界
 
-本节梳理适用 HTTP transport 的 MCP Authorization 流程、resource server 身份、令牌受众/资源范围与作用域最小化。stdio 和所有本地 server 不自动落入同一 OAuth 流程；认证令牌有效也不等于目标业务对象和动作已授权。
+中心思想：远程 MCP Server 需要登录时，可以按 HTTP transport 的 MCP Authorization 规范使用 OAuth。把参与方想成三个角色：Client 代表用户发请求；MCP Server 是受保护资源的服务端；Authorization Server 在需要时与用户交互并签发访问令牌。
 
 ## 23.3 Token Passthrough 与 Confused Deputy
 
-本节聚焦 MCP proxy 接入第三方 API 时错误 audience、转发上游 token、共用 client identity 和 consent 混淆所导致的权限/审计问题。官方指导将 token passthrough 定为反模式，并按当前版本更新 DCR 相关边界；具体风险需写清发生条件，不能泛称每个代理都必然脆弱。
+中心思想：现在看指标 MCP Server：它收到发给自己的令牌，随后要访问监控平台。两段连接分别属于 MCP Server 和监控平台。Server 不能把收到的入站令牌不经检查地转交给监控平台。
 
 ## 23.4 远端和本地部署的攻击面
 
-本节区分 Streamable HTTP 的 URL、认证、SSRF/redirect/header 路由风险，与 stdio 启动本地进程时的命令、环境变量、文件权限和 Host 进程权限风险。认证端点和 transport 的风险来自具体部署方式；安全指南中的攻击场景需对应版本与适用条件。
+中心思想：看 Server 部署在哪里。远程 HTTP 会经过网络和授权发现；本地 stdio 会启动一段本机程序；本地 HTTP 会打开一个能从网络栈访问的监听端口。排查安全问题时先确认属于哪一种：
 
 ## 23.5 协议边界之外的控制
 
-本节把业务授权、凭证生命周期、资源级策略、工具风险分级、提示注入抵御、审计和人工审批分配给 Host、MCP Server owner、Runtime 与组织平台。MCP authorization、User consent、模型输出约束三者不能互相替代，跨层安全责任在第十二/十三/四十二章进一步分工。
+中心思想：把“谁负责什么”列出来，能避免把一个安全措施误当成另一层的替代品：
+
+## 本章面试题
+
+中心思想：本节提供协议对象/合同、调用与失败、权限/安全、MCP/A2A、能力封装、评估/系统设计和版本边界题目，并给回答要点。

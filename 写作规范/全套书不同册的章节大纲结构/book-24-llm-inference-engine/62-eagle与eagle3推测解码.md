@@ -1,63 +1,63 @@
-# 第 62 章 EAGLE 与 EAGLE-3：附加候选头如何进入验证流程
+# 第 62 章：EAGLE 与 EAGLE-3：附加候选头如何进入验证流程 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章比较独立 draft model 与 EAGLE 类附加候选路径，重点放在候选来源、target 验证、树状态、采样正确性和兼容性。论文能支持其发表时的方法与实验；当前运行时支持范围要查相应 release。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 62.0 本章范围与证据
+## 62.0 本章范围与证据
 
-本章比较独立 draft model 与 EAGLE 类附加候选路径，重点放在候选来源、target 验证、树状态、采样正确性和兼容性。论文能支持其发表时的方法与实验；当前运行时支持范围要查相应 release。
+中心思想：推测解码分两边：draft（候选模块）先提出后续 token，target model（负责正式输出的目标模型）再核验。本章重点看 EAGLE 怎样利用 target 的中间表示来做 draft，EAGLE-2 怎样按当前上下文调整候选树，EAGLE-3 又怎样改变 draft 的训练和输入。
 
-### 62.1 推测解码的公共流程
+## 62.1 推测解码的公共流程
 
-推测路径可抽象为候选生成、target 验证、accepted prefix 提交和 rejected state 回收。候选来源可以是小型独立模型、target 的附加头或其他实现；不同来源的权重、调用成本、状态和兼容关系不同。
+中心思想：先回想普通 decode：target 每次给出下一个 token，服务端把它加进上下文，再让 target 计算下一步。推测解码把中间动作改为“先提出一组可选后续，再让 target 一起核验”。
 
-### 62.2 EAGLE 路线关注的对象
+## 62.2 EAGLE 路线关注的对象
 
-[EAGLE 论文](https://arxiv.org/abs/2401.15077)讨论利用 target 的 feature 信息生成 draft，并关注 feature uncertainty 与候选质量。相较独立 draft model，这类方法改变了候选的来源和需要绑定的内部接口：base model hidden、位置、候选头 artifact 与 runtime 必须对应。
+中心思想：模型处理文本时，不只输出 token 的概率；经过每层网络后，它还会产生供后续层使用的中间表示，称为 feature 或 hidden state。EAGLE 原论文取 target 的倒数第二层表示，也就是进入 LM head（把表示映射成下一个 token 概率的输出层）之前的信息。
 
-### 62.3 EAGLE 与 EAGLE-3 的比较方法
+## 62.3 EAGLE 与 EAGLE-3 的比较方法
 
-阅读不同版本时，逐项核对：候选使用哪些表示、如何组织为序列或树、训练监督是什么、target 如何验证、支持哪些模型与 sampling、实验采用什么硬件和 workload。版本名本身不能证明候选长度、训练数据或 kernel 行为。
+中心思想：这几个版本都保留 draft/verify 的大框架，变化集中在候选树和 draft 的输入、训练方式：
 
-### 62.4 独立 draft 与附加 head 的系统取舍
+## 62.4 独立 draft 与附加 head 的系统取舍
 
-哪个更快必须在相同 target、质量要求、硬件、batch 和输出分布下比较；参数量或接受率单项不足以得出结论。
+中心思想：附加模块不一定比独立 draft 快。它可能省去一部分完整 draft model 的计算，却引入 feature 传递、分支核验和树状态管理。要比较两条路线，固定 target、请求、硬件、并发和采样设置，然后比较 draft/verify 时间、目标服务指标和显存；参数量或接受率单项不能替代这次测量。
 
-### 62.5 候选线与树的验证
+## 62.5 候选线与树的验证
 
-线性候选只有一个前进路径；树候选可以同时覆盖分支，但会增加节点、分支、position、grammar state 和临时 KV 的管理。target 选择可接受路径后，只将该路径的合法前缀推进到正式 cache。
+中心思想：线性 draft 只有一条路；树 draft 会把不确定的后续分开试走。用发布状态说明来走查一轮。假设已提交前缀是“发布切回后，当前状态为”，draft 树给出三条教学用分支：
 
-### 62.6 Greedy 与随机采样
+## 62.6 Greedy 与随机采样
 
-Greedy 推理可以按 target 的选择验证候选。随机采样要说明使用的 speculative sampling 规则，以及它是否保持 target 的输出分布。
+中心思想：Greedy 场景下，target 每一步都选分数最高的 token。候选树上只有与 target 选择一致的连续路径可以提交；遇到第一个分歧，就由 target 给出正式 token，分歧之后的草稿都丢弃。
 
-### 62.7 临时状态与提交规则
+## 62.7 临时状态与提交规则
 
-候选树的 KV/page、feature buffer、grammar state 和 stream delta 都属于临时状态。target 选定路径后，accepted prefix 才能原子提交；其余分支要释放。
+中心思想：每个 draft 树节点代表“在某条前缀分支上再接一个候选 token”。服务端还要把它关联到 parent 节点、位置、对应的 feature、KV page 和 grammar/parser 状态。
 
-### 62.8 版本 manifest
+## 62.8 版本 manifest
 
-适配记录至少包括 target revision、head revision、tokenizer/template、hidden schema、position、dtype/quantization、并行布局、engine ABI、sampling 与 grammar 支持范围。记录固定 prefix 的候选回放结果和模块 checksum。
+中心思想：接入前先准备一份能复现的 manifest：
 
-### 62.9 性能与工作负载评估
+## 62.9 性能与工作负载评估
 
-与 target-only baseline 同条件测试代码、JSON、普通文本、工具调用、不同上下文长度和并发。记录 acceptance 分布、候选/验证时间、target calls、临时显存、TTFT、TPOT、p99、输出质量与 fallback。
+中心思想：和 target-only baseline 比较时，target、模板、采样参数、硬件、引擎版本和请求集要一致。至少分开测试普通文本、代码、JSON/结构化输出、工具调用、不同上下文长度和并发等级，因为 draft 的可预测性和树验证成本会随请求变化。
 
-### 62.10 失败场景与回退
+## 62.10 失败场景与回退
 
-故障回放覆盖 artifact 错配、候选全部拒绝、树部分匹配、grammar 失败、target 超时、取消、临时 page 泄漏和 worker 故障。检查正式 KV、可见 stream、usage、stop reason 与工具动作。
+中心思想：树上的候选被拒绝是正常分支，不是系统故障。需要把拒绝、状态错误和兼容故障分开处理：
 
-### 62.11 面试回答与练习
+## 62.11 面试回答与练习
 
-回答“EAGLE 和独立 draft 有什么区别”时，从候选来源和绑定关系说起，再讲 target verification、资源成本、回滚契约与适用条件。不要仅用“一个更快”作为结论。
+中心思想：回答“EAGLE 和独立 draft model 有什么区别”时，先说候选从哪里来：独立 draft 运行另一个小模型；EAGLE 类模块利用 target 的中间表示和已采样 token 来提出候选。
 
-### 62.12 本章小结
+## 62.12 本章小结
 
-EAGLE 类路径改变的是候选生成方式，target 仍掌握最终提交。附加表示可能减少某些 draft 成本，也会增加与 target、hidden schema 和 runtime 的绑定。
+中心思想：EAGLE 把候选生成建立在 target 的中间表示和已采样 token 上；EAGLE-2 按上下文动态调整候选树；EAGLE-3 直接预测 token、融合 target 多层表示，并训练候选模块模拟自己的多步输出。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-speculation-and-protocol-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

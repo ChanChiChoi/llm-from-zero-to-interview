@@ -1,4 +1,4 @@
-# 第 48 章 从 naive scheduler 升级到 continuous batching
+# 第 48 章：从 naive scheduler 升级到 continuous batching
 
 上一章画出了最小推理框架的模块边界。本章开始动手升级其中的 Scheduler。
 
@@ -447,6 +447,38 @@ Continuous batching 把重新组织 batch 的时机放到每轮模型执行之�
 
 Prefill-first、Decode-first 和有界 Prefill 各有取舍。使用哪个策略、预算设多少，都要由服务目标和实测请求分布决定。下一章会升级另一项关键状态：把简单 KV 列表改为分页管理的 KV block。
 
-## 研究证据记录
+## 48.28 研究证据记录
 
 本章的来源版本、支持范围和未验证边界见[continuous batching 研究记录](../../research/book24-continuous-batching-evidence-2026-12-09.md)。其中引用 Orca 用于说明 iteration-level scheduling 的系统动机，vLLM 文档用于展示一个随版本变化的实际策略示例；本章未运行本地 benchmark。
+
+## 本章面试题
+
+**Q1：naive scheduler 的主要问题是什么？**
+回答要点：静态/固定批/等请求全部完成/不动态接收/先到先服务/无资源/KV/显存/优先级/公平/抢占/取消/长请求阻塞/短请求等待/新请求插入难/批形状利用率低/OOM/尾/吞吐/服务差；需 continuous/动态批/预算/KV/准入/优先级/抢占/释放。
+
+**Q2：从 naive 升级到 continuous batching 需要改哪些模块？**
+回答要点：请求状态机/队列/调度器/活跃批/完成移除/新请求准入/KV 分配/释放/块/位置/mask/模型执行形状/输出/stream/取消/错误/超时/抢占/指标；不是只改批次循环，状态/资源/生命周期/并发/测试都变。
+
+**Q3：Continuous batching 调度循环/数据结构怎样设计？**
+回答要点：waiting/running/待完成/取消集合；每 iteration 看资源/KV/块/预算→running decode→新请求准入/prefill→组 batch/阶段/token/位置/mask/采样→执行→更新/停止/移除/释放→下一步；调度决策/顺序/公平/优先级/饥饿/尾/取消/异常/回滚/日志。
+
+**Q4：升级中怎样保证 KV/显存/批的正确性与效率？**
+回答要点：每请求 KV 槽位/块/长度/位置/停止/批索引；完成/移除后释放/不覆盖其他请求；动态批 shape/变长/padding/位置 mask；新请求 prefill 与 decode 混批/Chunked/KV 预算；显存/OOM/碎片/泄漏；对比静态输出/资源/性能/压力测试。
+
+**Q5：Preemption/recompute/swap 何时加入、与 continuous batching 怎么配合？**
+回答要点：KV/显存不足/新请求高优/长请求/资源竞争时；选择牺牲/释放/换出 CPU/重算/恢复/重新调度；成本/延迟/重复/公平；与连续批/块/前缀/取消/优先级/状态/恢复；先 capacity/准入/限流能缓解时不一定上抢占。
+
+**Q6：升级后指标/回归/基准怎样比较？**
+回答要点：固定模型/硬件/负载/长度/到达/并发/SLO，测吞吐/TTFT/TPOT/p95/p99/显存/KV/队列/批/失败/取消/成本/公平；对照 naive/不同 batch/准入/优先级/前缀/抢占；压力/突发/长请求/短请求/取消/泄漏；记录版本/配置/日志/复现。
+
+**Q7：Continuous batching 的边界/反模式有哪些？**
+回答要点：只动态加 batch 不释放/不 KV 管理→OOM；无限准入→队列/KV/尾；无公平/优先级→饥饿；批太大/长请求→尾；忽略 prefill/decode 干扰→TTFT/TPOT；无取消/超时→幽灵；忽略前缀/块/释放；只报峰值吞吐/SLO/失败/成本；测试/回滚不足。
+
+**Q8：怎样从 naive 平滑迁移/灰度？**
+回答要点：保留旧 scheduler/可回滚；新调度器开关/配置/租户/请求比例灰度；对照输出/指标/失败/资源；监控/告警/停止条件；小负载→大/长请求→取消/故障；数据/版本/配置/日志/回滚演练；不要一步替换/无基线。
+
+**Q9：Continuous batching 与 prefix/Chunked/PD 等后续升级如何衔接？**
+回答要点：调度器/内存/KV 接口可扩展：prefix 块共享/radix、chunked prefill 预算、抢占/恢复、PD 阶段/路由、并行/多模型；先实现接口/状态/测试，再逐项替换/组合；每步对照/压测/回滚，避免一次堆功能。
+
+**Q10：面试中怎样讲从 naive scheduler 到 continuous batching？**
+回答要点：先画 naive 问题/时序→新状态/队列/调度/批/KV/释放/准入→执行/stream/取消/异常→指标/压测/对照/取舍/反模式/迁移；给一个请求到达/长短混合/显存不足场景走查；说明版本/实现/边界/未验证。

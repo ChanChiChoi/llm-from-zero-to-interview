@@ -1,4 +1,4 @@
-# 第 16 章 Multi-Agent 与 Ultra Test-Time Compute：从并行候选到可验证协作
+# 第 16 章：Multi-Agent 与 Ultra Test-Time Compute：从并行候选到可验证协作
 
 ## 16.1 为什么增加 Agent 可能有用
 
@@ -37,6 +37,8 @@ Multi-agent debate 让多个模型实例先分别作答，再在数轮交互中�
 | ParaThinker | 单一架构内的并行路径 | 路径多样性、聚合和推理实现成本 |
 
 因此，选择方案时要问：新增预算买到的是更多样本、互相批评、真实环境观察，还是更宽的并行路径？协调机制必须针对新买到的计算，否则只会重复候选并增加合并成本。provider 产品里的 worker 数映射是另一个层次；例如[第十四章](14-thinking-levels.md) 的 Grok 4.20 文档示例是具体服务合同，不能当作通用 multi-agent 规律。
+
+系统层面的 2026 年综述也把并行推理当作性能问题。[Performance Foundations of Parallel & Distributed Reasoning Language Models](https://arxiv.org/abs/2608.27046v1)（Besta 等，2026-08 提交）系统梳理 PPO、GRPO 等 RL-for-LLM 后训练算法，给出模型内与模型间并行分类，覆盖数据、张量、流水线、序列、上下文和专家并行，以及分离放置、阶段融合、混合并行与异步执行，并用 work-depth 模型分析性能。论文强调最先进 RLM 训练需要大量 GPU 小时和紧耦合的多模型流水线；它提供的是分类与分析框架，不证明任一目标集群能按分类获得线性加速。
 
 ## 16.3 任务图：哪些节点可以并行
 
@@ -485,3 +487,29 @@ PaCoRe 与 ParaThinker 的方法和作者结果依据 2026-11-13 查阅的 ACL A
 - Hu et al., *PaCoRe: Learning to Scale Test-Time Compute with Parallel Coordinated Reasoning*：<https://aclanthology.org/2026.acl-long.1253/>
 - Wen et al., *ParaThinker: Native Parallel Reasoning for Scaling LLM Test-Time Compute*：<https://aclanthology.org/2026.findings-emnlp.1469/>
 - Amdahl, *Validity of the Single Processor Approach to Achieving Large Scale Computing Capabilities*：<https://doi.org/10.1145/1465482.1465560>
+
+## 本章面试题
+
+**Q1：多 Agent 增加的是哪类推理计算？**
+回答要点：可能是更多候选采样、角色分工、并行搜索、独立 verifier、工具观察或不同证据路径。收益来自新增信息、互补错误和并行协调，而非参与者数量本身。若多个 Agent 共享模型、提示和证据，它们容易产生相关错误，通信和合并成本还可能超过收益。
+
+**Q2：怎样用任务图和关键路径判断并行是否有用？**
+回答要点：把任务拆成有依赖的节点，标出可并行分支、串行阶段、合并和验证，再计算关键路径。并行只能压缩可并行部分，串行阶段限制总加速；用 Amdahl 上界和阶段延迟估算，并加上协调、合并、验证成本。没有任务图就盲目增加 worker，通常无法预测收益。
+
+**Q3：并行候选什么时候带来新信息，什么时候只是重复？**
+回答要点：当候选来自不同证据、工具路径、模型、视角或独立验证时，错误相关性可能降低；当它们共享同一模型和提示、答案等价类高度重叠时，只是复制错误。应测信息增益、答案/失败集合覆盖、证据来源多样性，而不是只数生成数量。
+
+**Q4：Worker 的输入输出契约和 artifact 合并要注意什么？**
+回答要点：每个 worker 要绑定任务 ID、只读基线、可写区域、输入版本、输出 schema、验证状态和资源消耗；合并器要检查冲突、依赖顺序、重复副作用和最终 artifact。并行 worker 未经协调不能写同一生产分支或外部对象，冲突时保留候选或转人工，不能强行拼接。
+
+**Q5：Workspace 隔离和未知状态怎样影响协作？**
+回答要点：共享可写工作区可能让 worker 相互覆盖或读取未完成产物；应使用独立分支/目录和明确的只读证据层。worker 状态可能为 queued、running、succeeded、failed、cancelled 或 unknown；unknown 表示拿不到权威结果，不能当失败直接重发，需要查询或幂等恢复。
+
+**Q6：怎样核算 multi-agent 的成本和停止条件？**
+回答要点：记录模型 token、工具、通信、合并、验证和人工成本，按同一成本单位计算总成本和单位成功成本。比较 direct、单 Agent、串行多 Agent、并行多 Agent 和并行加 verifier；在边际收益下降、重复状态、权限未知或预算耗尽时停止，不能只看最高准确率。
+
+**Q7：怎样证明 multi-agent 真的值得，而不是多花了预算？**
+回答要点：固定任务集、模型 revision、工具 allowlist、总预算、成功定义和权限，比较各架构；报告成功率、成本、p95/p99、通信/合并开销、安全事件和失败类型。做消融：去掉并行、去掉 verifier、减少 worker、改变协调方式；若只有增加预算才提升，要说明预算与架构的贡献分别是什么。
+
+**Q8：2026 年并行与分布式推理语言模型研究补充了什么系统视角？**
+回答要点：Besta 等人的《Performance Foundations of Parallel & Distributed Reasoning Language Models》(arXiv:2608.27046v1, 2026) 系统梳理 RL-for-LLM 的 PPO/GRPO 等后训练算法，提出模型内与模型间并行分类，覆盖数据、张量、流水线、序列、上下文和专家并行，以及分离放置、阶段融合、混合并行和异步执行，并用 work-depth 模型分析性能。论文指出 RLM 训练需要数百万 GPU 小时且是多模型流水线问题；这是系统分类和性能分析，不提供目标集群的实测加速承诺。

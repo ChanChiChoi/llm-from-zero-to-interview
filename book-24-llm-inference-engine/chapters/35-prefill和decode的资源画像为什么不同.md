@@ -1,4 +1,4 @@
-# 第 35 章 Prefill 和 Decode 的资源画像为什么不同
+# 第 35 章：Prefill 和 Decode 的资源画像为什么不同
 
 上一章沿着一条请求读过 API、tokenizer、scheduler、engine 和 KV cache。本章把镜头收窄到请求进入模型后的两段工作：Prefill 和 Decode。先弄清它们各自做什么、争用什么，再讨论是否值得把它们放到不同资源池。
 
@@ -291,3 +291,35 @@ Prefill 处理输入 prompt，Decode 逐步生成后续 token。Prefill 往往�
 同池调度时，优先 Prefill 可能让已有 Decode 等得更久；优先 Decode 又可能让新请求的 Prefill 排队。Chunked prefill 可以调整同池内的竞争；PD 分离可以隔离部分干扰，但要支付 KV 传输、模型副本、路由、资源利用和故障处理的代价。是否拆分，应由目标 SLO、真实请求分布和同条件测量决定。
 
 下一章继续从服务问题出发，讨论 PD 分离解决什么问题、什么情况并不适合拆分，以及如何把收益和代价放在同一张工程决策表里看。
+
+## 本章面试题
+
+**Q1：Prefill 和 Decode 的资源画像为什么不同？**
+回答要点：Prefill 并行处理输入 token：矩阵/注意力计算大、计算密集、吞吐/kernel/批/输入长度显存/激活/KV 写；decode 每步少量 token：读历史 KV/权重、显存带宽/访存延迟敏感、低计算利用、批/KV/输出长度；瓶颈/优化/kernel/批/并行/分离依据不同。
+
+**Q2：怎样用 FLOPs/字节/roofline 解释 prefill/decode 差异？**
+回答要点：prefill 每 token 计算大、共享权重/批、arithmetic intensity 高，接近计算上限；decode 每 token 计算小但需读权重+KV，arithmetic intensity 低，受显存带宽/延迟；Roofline 估瓶颈/优化（融合/批/量化/KV/并行/内核）；实际受内核/批/长度/硬件/网络。
+
+**Q3：为什么 prefill 和 decode 混跑会相互影响 SLO？**
+回答要点：长 prefill 占 GPU/显存/激活/带宽/批时间，阻塞 decode 步导致 TPOT/尾/流式卡顿；decode 大量短步/读 KV 占带宽/调度可能拖新请求 TTFT；混合 schedulermaybe chunked/优先级/批/预算/PD 分离；需 TTFT/TPOT/尾/公平/吞吐一起看。
+
+**Q4：Prefill 适合什么硬件/并行/批策略？**
+回答要点：算力/矩阵/kernel/大批/长序列/高带宽；TP/PP? 需模型/显存/通信；批/输入长度/kv 写入/显存/激活；分块/chunked/优先级；不同硬件/精度/量化/注意力 kernel 差异；PD 分离独立扩容/硬件/批；按实测/容量/SLO。
+
+**Q5：Decode 适合什么硬件/并行/批策略？**
+回答要点：显存带宽/容量/KV/低延迟/小步/批/连续批/权重量化/压缩/FlashDecoding/投机/多副本/PD 分离；TP/PP 取决于模型/显存/延迟/通信；批提高带宽利用但增加尾/KV；低延迟/高吞吐/成本权衡，需实测。
+
+**Q6：为什么 P/D 分离的前提是资源画像不同？**
+回答要点：若分离但资源/瓶颈/扩容/SLO 相同，不解决互相干扰反而加 KV 传输/网络/复杂度；分离价值来自独立扩缩/硬件/批/调度/隔离 prefill 与 decode SLO/资源；需流量比例/成本/延迟/KV 传输/网络/故障证据。
+
+**Q7：怎样测量 prefill/decode 时间和权衡？**
+回答要点：按阶段/长度/批/硬件/模型/精度拆 prefill 时间、decode 每 token/步、KV 读/写、排队、网络、kernel、激活/显存；用 profile/trace/不同形状；算 roofline/带宽/计算/内存；记录版本/配置/负载，不只平均 TTFT/TPOT。
+
+**Q8：长输入/长输出分别让哪个阶段更重？**
+回答要点：长输入 prefill 计算/time/激活/显存/KV 写入、TTFT；长输出 decode 多步/KV 读取/带宽/输出时间/流式/成本；二者都占显存/容量，输出长度使总成本/延迟大；按分布/最大长度/预算/输出限制/压缩/自适应/调度设计。
+
+**Q9：Prefill/Decode 画像对容量规划有什么用？**
+回答要点：分别估 GPU 计算/显存/带宽/KV/队列/prefill 吞吐/decode 吞吐/延迟/SLO/并发/副本/成本；混跑还要竞争/排队/尾；P-D 分离按各自容量/扩容/网络/KV 传输/峰值/弹性；用基准/负载分布/公式/场景，不只看总 token/s。
+
+**Q10：面试中怎样讲清 prefill/decode 资源画像？**
+回答要点：用一段输入/输出的时间线/执行图：prefill 计算密集/KV 写；decode 访存/KV 读逐 token；给 roofline/带宽/批/kernel/显存/延迟直觉与算例；再说混跑干扰/分离/硬件/量化/批/调度/成本/验证边界，不背“prefill 快 decode 慢”。

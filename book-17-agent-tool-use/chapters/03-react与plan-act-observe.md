@@ -213,7 +213,7 @@ $b_k$ 是剩余预算。`final` 表示完成条件满足；`ask` 表示需要用
 - 模型 span 记录 model/version/effort、token、停止原因、解析/工具选择结果；工具 span 记录工具名/版本、参数摘要、权限决定、执行结果、request id、外部对象版本；不要只记一个“tool call success”。
 - 状态差异（before/after）和计划版本单独记录，才能判断观察是否被使用；事件账本记录策略允许/拒绝、确认、人工接管、未知状态与外部回读。
 - 敏感内容与控制字段分开：审计/权限事件与调试原文采用不同访问/保留策略；避免把密钥/完整合同/个人信息长久复制到日志。
-- OpenTelemetry 的 GenAI 语义约定（截至 2026-12 为 Development）为模型/工具/Agent span 和 token 属性提供方向，但字段会演进，使用前需核对版本和平台支持。
+- OpenTelemetry 的 GenAI 语义约定已转入独立仓库维护（覆盖 GenAI 客户端、MCP 与 provider 约定）；规范仍含实验性版本和版本迁移机制，采集前要按目标版本、schema URL 和平台支持核对，不能把字段名当成稳定标准。2026-12-25 复核入口：https://github.com/open-telemetry/semantic-conventions-genai 。
 
 重放时区分：记录回放（只读）、模拟执行（不产生外部副作用）和真实执行；对写操作不能直接“重放请求”，要先查外部状态/幂等键，必要时在隔离环境用 mock。
 

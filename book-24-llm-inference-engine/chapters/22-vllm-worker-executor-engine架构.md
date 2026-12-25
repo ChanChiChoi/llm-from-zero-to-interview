@@ -1,4 +1,4 @@
-# 第 22 章 vLLM worker、executor 和 engine 架构
+# 第 22 章：vLLM worker、executor 和 engine 架构
 
 ## 22.0 本讲范围与资料
 
@@ -13,6 +13,8 @@
 读完后，你应该能区分四个问题：谁决定本轮跑哪些请求，谁负责把任务送到执行设备，谁控制设备，谁把输入准备成模型能执行的形式。
 
 你还应该能讲清单 GPU 与多 GPU 的请求路径为什么不同、TP/PP/DP 如何改变执行关系、CPU 为什么会影响 GPU 是否有活干，以及一个 worker 或执行组出错时为什么不能把局部结果当成完整响应。
+
+本章目标不是背 vLLM 内部类名，而是能画出一个 step 的控制/执行/状态边界：scheduler 决定请求、批、KV 块和预算；executor 把工作组织到 worker；worker 负责模型、kernel、KV 读写与采样；engine 负责请求生命周期、输出与指标。读实现时先找这些责任和 IPC/同步/错误点，再对照具体版本。
 
 ## 22.2 先看整体进程图
 
@@ -236,3 +238,35 @@ Scheduler 决定“谁在本轮运行、运行什么”；Executor 决定“这�
 Engine Core 负责请求状态和调度，Scheduler 决定本轮工作，Executor 把计划交给执行设备，Worker 控制设备，Model Runner 把请求级工作准备成模型输入并调用模型。入口与输出也属于这条链路，但在不同版本中可能与其他职责合并或拆开。
 
 多 GPU 会把执行拆到多个参与者之间，需要处理通信、同步、健康状态和局部失败；CPU 也决定输入、调度和输出能否及时推进。面试时把“谁决定、谁派发、谁执行、结果怎样返回”讲清，再说明版本边界和故障处理，就能从架构名词走到真实服务的运行过程。
+
+## 本章面试题
+
+**Q1：vLLM 的 worker、executor 和 engine 各负责什么？**
+回答要点：Engine 管请求/调度/状态/迭代/输出/API 集成；Executor 管理 worker 组执行 step/模型/KV/采样/并行/通信/结果汇总；Worker 执行模型 forward/kernel/KV/采样/设备/显存/权重/指令；版本实现不同但控制/执行/设备依赖分层。
+
+**Q2：为什么要把控制面/调度层和 GPU 执行层分开？**
+回答要点：调度/请求/配置/指标在 CPU/进程层，模型/KV/kernel/权重在 GPU worker；分离便于多卡/多进程/远程/并行/故障恢复/版本/资源隔离/扩展/压测；但增加 IPC/序列化/同步/状态/错误/延迟/调试复杂度，接口需明确。
+
+**Q3：vLLM executor 如何组织多 GPU/TP/PP/EP？**
+回答要点：Worker 组（每 GPU/rank）/ray/mp/单进程；模型并行切分/层/头/专家、进程组/通信/collective/权重加载/输入/输出; scheduler 决定 step/batch→executor 广播/执行/收集 logits/KV/统计→engine；拓扑/网络/核/版本/错误恢复。
+
+**Q4：Engine step/iteration 怎样驱动 worker？**
+回答要点：Engine 调度得本轮请求/阶段/prefill/decode/块/预算→构造 model inputs (token/pos/KV slot/mask/seq/块表/采样参数)→executor/worker forward→logits/KV/采样结果/状态→更新请求/输出/stream/完成→下一步；异步/批/流水/错误/状态一致/步指标。
+
+**Q5：Worker 怎样管理模型加载/KV/采样/设备？**
+回答要点：加载权重/精度/量化/分片/设备/显存/初始化；KV 块池/读写/块表/CPU swap/offload；执行 prefill/decode/kernel/attention/mask/位置/采样/约束；报告显存/错误/健康/版本/step；worker 与 engine/executor 协议/状态同步/失败处理。
+
+**Q6：多模型/多 worker/多副本/异步 engine 的边界是什么？**
+回答要点：每 worker 可一模型/分片；engine 管理一个模型/实例或更多；executor/ray/mp；平台/路由管多副本/模型；异步/多线程/队列/回调/stream；KV/缓存/prefix 跨 worker 需要迁移/共享/路由/一致性；健康/扩缩/故障/资源/版本。
+
+**Q7：vLLM worker/executor 架构的常见故障点？**
+回答要点：worker 初始化/加载/OOM/驱动/版本/设备可见；NCCL/TP/PP 通信/死锁/慢 rank；IPC/序列化/队列/超时；KV/块/释放/内存泄漏；scheduler-worker 状态不一致/幽灵请求/重试；streaming/取消/错误；无健康/日志/trace 难诊断。
+
+**Q8：异步/流水线/overlap 怎样影响 engine 架构？**
+回答要点：CPU 调度/预处理/tokenize/sample/stream 与 GPU forward/KV/kernel 重叠减少气泡；多流/CUDA graph/异步 copy/prefill-decode overlap；需状态/版本/资源/依赖/同步/队满/反压/延迟/吞吐/错误；不是加线程/async 就免费，可能有竞态/监控复杂。
+
+**Q9：怎样评估 engine/worker 架构的性能？**
+回答要点：按阶段/CPU/GPU/通信/KV/调度/采样/streaming/排队测；单/多卡/TP/PP/批/长度/并发/模型/精度；GPU 利用率/CPU/显存/IPC/网络/同步/wait；对照单 worker/多 worker/异步；找出瓶颈在调度/执行/通信/内存/序列化/IO。
+
+**Q10：面试中怎样画 vLLM engine 架构？**
+回答要点：客户端→API/Engine(请求/调度/块/状态/指标)→Executor→Worker(模型/KV/kernel/采样)→GPU/NVLink/网络→KV/存储；标控制/数据/状态/通信/请求 ID/失败/取消/流式/多卡/并行；解释为什么分层及一次 step/请求走查，不背内部类名/版本。

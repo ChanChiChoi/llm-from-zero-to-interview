@@ -1,4 +1,4 @@
-# 第 91 章 Qwen3-Omni：Thinker-Talker、AuT 与流式多模态
+# 第 91 章：Qwen3-Omni：Thinker-Talker、AuT 与流式多模态
 
 本章讨论 Qwen Team 于 2025 年 9 月公开的 Qwen3-Omni 架构，以[技术报告 v1](https://arxiv.org/html/2509.17765v1)为技术依据，并用[固定版本的官方仓库说明](https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/README.md)辨认不同模型 artifact。读者已理解 Transformer、MoE 和基本多模态输入；本章要回答的是：不同媒体怎样进入 Thinker，时间坐标怎样对齐，语音如何从模型表示变成波形。
 
@@ -190,3 +190,35 @@ Code2Wav 是一个轻量 causal ConvNet codec decoder。它消费 Talker 与 MTP
 - 为什么 MTP 的名称不能证明所有 residual codebooks 一步并行生成？
 
 通用媒体表示、codec/RVQ 与预算由[第十五册](../../book-15-multimodal-generative-models/chapters/14-native-multimodal-token-budget.md)主讲；Qwen3-VL 的图像与视频细节由[第 92 章](92-qwen3-vl-interleaved-mrope-deepstack与视频时间戳.md)主讲；ARIA、不同 AuT 时间粒度及后续 Omni 结构由[第 93 章](93-qwen3.5-omni-aria-aut-timestamp与流式语音.md)主讲；异步 prefill、状态调度、并发和服务端验收由[第二十四册第 32 章](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)主讲。
+
+## 本章面试题
+
+**Q1：Qwen3-Omni 的 Thinker、Talker 与 AuT 分别是什么对象？**
+回答要点：Thinker 负责多模态理解/推理并产生高层表示，Talker 根据语义/条件生成语音，AuT 是音频理解/时间建模的编码/对齐组件（按模型卡）；它们是组合架构中的不同模块，不是同一模型的三个名字。
+
+**Q2：输入侧 AuT 与视觉编码怎样进入 Thinker？**
+回答要点：多模态输入分别经音频/视觉编码器转为表示，经投影/对齐进入 Thinker 的共享上下文；音频需要时间/帧级表示，视觉需要空间/时间位置。具体编码器/融合层按模型报告。
+
+**Q3：TM-RoPE 用同一时间轴放置音视频 token 做什么？**
+回答要点：TM-RoPE（时间对齐多模态 RoPE）给文本/音频/视频 token 使用可比较的时间位置索引，使跨模态时间对应关系进入 attention 位置编码；它解决对齐表达，不自动保证秒级事件推理。
+
+**Q4：Thinker 与 Talker 怎样分工协作？**
+回答要点：Thinker 处理文本/图像/音频语义和对话推理，输出语义/条件表示；Talker 接受其条件并生成语音 token/多码本，再由声码器合成波形。文本/语音输出与推理路径分开。
+
+**Q5：Talker 的多码本语音输出怎样转成波形？**
+回答要点：Talker 可能生成多层/多码本离散语音 token（如 RVQ），由 codec/声码器解码成波形；码本层数、采样率、时序和流式策略影响延迟/音质，具体按模型。
+
+**Q6：一次音视频对话经过架构的完整路径是什么？**
+回答要点：输入音频/视频→编码器/时间位置→Thinker 理解/推理→文本或语义表示→Talker 生成语音码本→codec 输出波形，同时文本/流式事件返回；每步有延迟和错误传播。
+
+**Q7：AuT 的时间粒度与流式语音有什么关系？**
+回答要点：音频 token 的时间步长决定可对齐的最小时间分辨率、首包/端到端延迟和长音频成本；更细粒度提高定位但增加 token。流式需要缓冲/分块/端点检测，模型架构只是其中一层。
+
+**Q8：多模态流式系统的主要延迟来源有哪些？**
+回答要点：音频采集/编码、视觉处理、Thinker 推理、Talker/码本生成、声码器和网络播放；并行/流式 block 可降低等待，但各阶段依赖和缓冲仍影响首包/完成时间。
+
+**Q9：评估 Qwen3-Omni 多模态能力要看哪些指标？**
+回答要点：文本/视觉理解、音频/语音识别、跨模态问答、时序定位（事件/时间戳）、语音自然度/可懂度、字幕/说话人、延迟（首包/端到端）、成本和失败切片；不能只报一个总分。
+
+**Q10：证据边界是什么？**
+回答要点：模型卡/论文支持结构、训练模态和指定任务结果；未披露训练数据/完整配方/声码器/服务实现不能从演示推断，延迟/音质依实现/硬件/流式配置，需独立测量。

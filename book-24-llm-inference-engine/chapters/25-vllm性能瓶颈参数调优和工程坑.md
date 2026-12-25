@@ -1,4 +1,4 @@
-# 第 25 章 vLLM 性能瓶颈、参数调优和工程坑
+# 第 25 章：vLLM 性能瓶颈、参数调优和工程坑
 
 线上服务慢下来时，最容易做错的一步是先把 batch 调大、再加 GPU，最后换量化。这样做可能把一个问题换成另一个问题：第一个 token 来得更快了，后续输出却更卡；平均吞吐变高了，排在队尾的请求却更慢。
 
@@ -430,3 +430,35 @@ vLLM v0.32 的 bench serve 可以设置 request rate、burstiness、输入输出
 max_num_batched_tokens 控制每轮 token 工作量，max_num_seqs 控制 sequence 处理容量，gpu_memory_utilization 影响当前实例的设备显存预算，max_model_len 限制允许的上下文长度。它们不是越大越好，也不能相互替代。chunked prefill、prefix cache、TP/PP/DP、量化和多模态缓存各自解决不同问题，都要在明确版本与负载后验证。
 
 真正的工程调优能力，是把“服务慢”改写成一个有证据、能验证、可回滚的问题。下一章进入 SGLang 架构，继续沿着一次请求在 runtime 中如何调度、复用缓存和生成结构化输出来比较不同 serving 系统。
+
+## 本章面试题
+
+**Q1：vLLM 常见性能瓶颈如何分层定位？**
+回答要点：按入口/队列/调度/批/KV 块/显存/模型/attention/kernel/采样/stream/CPU/tokenizer/IPC/网络/TP/NCCL/磁盘/依赖；指标/阶段/trace/profile；区分排队/内存/计算/通信/内核/CPU/框架/客户端；用对照/压测/版本/参数确认，不凭经验。
+
+**Q2：Batch/并发/输出长度/上下文如何影响 vLLM 性能？**
+回答要点：更大 batch/并发提高吞吐但 KV/显存/排队/延迟/尾/抢占；输出/上下文增加 KV/decode 带宽/内存/时间；长输入 prefill 阻塞；短/长混/突发；按分布/SLO/容量/KV/批/调度调；记录长度/并发/模型/硬件。
+
+**Q3：常见调参项（max_num_seqs、gpu_memory_utilization、block_size、chunked prefill、enforce_eager、max_model_len）有什么取舍？**
+回答要点：max seqs/批→吞吐 vs KV/延迟/显存；memory utilization→KV 容量/余量/OOM；block size→碎片/块表/kernel；chunked prefill→TTFT/TPOT/混合；enforce eager vs CUDA graph→启动/延迟/兼容；max model len→KV/拒绝/上下文；版本/模型/硬件不同默认/效果需实测。
+
+**Q4：为什么 CUDA Graph、torch.compile/量化/FlashAttention 等优化不一定生效？**
+回答要点：形状/批/长度动态/capture 不匹配/回退；模型/算字/硬件/内核支持；量化精度/校准/格式/kernel；编译/启动/缓存；输入形状/图捕获/临时内存；需要看日志/版本/基准/是否启用；优化有适用条件/可能损害质量/兼容。
+
+**Q5：多租户/多模型/前缀缓存怎样影响性能与公平？**
+回答要点：长前缀/缓存命中/共享块/长请求/低优/多模型/上下文占显存/批/调度；KV/吞吐可能被少数占满/尾延迟/饥饿/隔离；多模型加载/权重/显存/切换；租户配额/优先级/缓存隔离/容量/限制/观测/公平；不能只看总吞吐。
+
+**Q6：Prefix caching/continuous batching/preemption 参数交互有哪些坑？**
+回答要点：prefix 命中/块共享/COW/容量与抢占/换出交互；preemption 触发后恢复/重算/延迟/重复前缀/缓存失效；chunked prefill 与 decode 混合/批/显存峰值；max seqs/block size/context 限制；版本实现不同，需看代码/文档/实验/固定负载。
+
+**Q7：vLLM 工程坑：模型加载/量化/并行/多模态/工具/API 兼容有哪些？**
+回答要点：模型架构/权重格式/tokenizer/模板/位置/量化/内核/驱动/版本/精度不匹配；TP/PP/EP/网络/显存；多模态/profile/预处理；工具/结构化输出/约束/流式/API 字段/错误/usage；长上下文/滑动/状态；升级/回滚/测试/日志/文档。
+
+**Q8：怎么设计调参/优化实验避免“抄参数”？**
+回答要点：固定模型/数据/负载/长度/硬件/版本/SLO/预算，建立基线/分阶段 profile；一次改一个参数/变量，做范围扫描/曲线/尾/吞吐/显存/质量/成本；检查交互/回归/公平/失败；记录假设/结果/日志/复现命令；在生产按小流量/灰度/回滚验证。
+
+**Q9：线上性能回退/事故怎样用框架指标定位？**
+回答要点：看版本/配置/模型/权重/模板/硬件/驱动/批/并发/长度/缓存/prefix/KV/调度/抢占/OOM/TP/网络/依赖；对比发布前 trace/指标/日志/每阶段/队列/失败/质量；回滚/降级/限流/扩缩/隔离；保留证据/复盘/回归/容量/压测。
+
+**Q10：面试中如何回答 vLLM 的性能调优？**
+回答要点：先定义 SLO/负载/瓶颈/基线/成本→分层路径（请求/队列/调度/KV/显存/模型/kernel/并行/CPU/网络/流/质量）→关键参数/机制/取舍→实验/观测/对照/失败/回滚→给限定/版本/硬件/模型；不说“调大某参数就好”。

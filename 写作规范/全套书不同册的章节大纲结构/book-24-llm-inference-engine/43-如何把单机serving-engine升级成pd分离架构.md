@@ -1,135 +1,175 @@
-# 第 43 章 如何把单机 Serving Engine 升级成 PD 分离架构
+# 第 43 章：如何把单机 Serving Engine 升级成 PD 分离架构 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章以教学版单机 engine 为起点，将请求状态、prefill/decode、KV ownership、worker 接口和 router/gateway 逐步显式化，形成可核验的 PD 拆分升级路径，并标明跨机传输和真实运行时未覆盖的部分。
+上一章讨论了哪些场景值得做 PD 分离。本章继续解决一个落地问题：**已经有一套单机 serving engine，怎样逐步改造成 Prefill 和 Decode 分开的系统？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 43.0 本讲范围与资料
+## 43.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：以教学版单机 engine 为起点，将请求状态、prefill/decode、KV ownership、worker 接口和 router/gateway 逐步显式化，形成可核验的 PD 拆分升级路径，并标明跨机传输和真实运行时未覆盖的部分。
+中心思想：本章从一个教学版单机 engine 出发，逐步讲清请求状态、Prefill/Decode、KV 所有权、worker 接口、Router/Gateway 和传输后端如何演进。
 
-### 43.1 本章目标
+## 43.1 本章目标
 
-本节列出本章的可检验目标，涵盖：单机 serving engine 中哪些模块会阻碍 PD 分离；为什么不能直接把 prefill() 和 decode() 拆成两个服务；升级前需要先抽象哪些接口；Request state、KV metadata、scheduler state 应该如何拆分；Prefill worker 和 Decode worker 的职责如何重新定义。
+中心思想：读完后，你应该能讲清：
 
-### 43.2 先看单机 Engine 长什么样
+## 43.2 先看单机 Engine 长什么样
 
-本节围绕“先看单机 Engine 长什么样”梳理：请求输入和采样参数；当前生成到第几个 token；KV cache block 分配结果；prefill 是否完成。
+中心思想：先看一个简化请求路径：
 
-### 43.3 为什么不能直接拆两个服务
+## 43.3 为什么不能直接拆两个服务
 
-如果这些问题没有答案，拆服务只会得到一个更慢、更脆弱的 unified engine。
+中心思想：直接把 `prefill()` 放到一个服务、把 `decode()` 放到另一个服务，只是把调用拆成了两个网络请求。它还没有回答这些问题：
 
-### 43.4 升级前要先做的模块边界
+## 43.4 升级前要先做的模块边界
 
-Model runner 可以读写 KV，但 KV block 的生命周期、分配、释放、metadata 应该由 KV manager 管。
+中心思想：开始改代码前，先让下面这些职责彼此清楚：
 
-### 43.5 单机 Engine 的状态拆分
+## 43.5 单机 Engine 的状态拆分
 
-这类状态不能只存在于某个 worker 的 Python 对象里，因为 decode worker 必须能根据它接管请求。
+中心思想：先列出单机 request 对象里有哪些内容，再给每类内容指定所有者。
 
-### 43.6 第一步：把 Prefill 和 Decode 变成显式阶段
+### 43.5.1 请求元数据
 
-很多教学 engine 里，prefill 和 decode 虽然概念上不同，但代码上混在 `step()` 里。
+中心思想：Router 和执行 worker 需要共享其中一部分。传输时要考虑数据量、访问权限和保留时间；不能因为需要分布式调度，就把完整 prompt 无限制复制到每个组件。
 
-### 43.7 第二步：抽象 Model Runner 接口
+### 43.5.2 请求阶段与进度
 
-也就是说，decode 应该通过 `kv_metadata` 找到已经生成的 KV，而不是依赖同一个 Python 对象引用。
+中心思想：Router 或请求协调模块负责跨组件阶段变化，worker 汇报自己开始、完成或失败的事件。阶段更新需要能处理重复回调和超时重试，避免同一请求被分配两次或在失败后又被旧 worker 改回“运行中”。
 
-### 43.8 第三步：抽象 KV Cache Manager
+### 43.5.3 KV 逻辑元数据与所有权
 
-PD 分离里最关键的不是 worker 拆分，而是 KV 生命周期。
+中心思想：注意：Prefill worker 内部的物理 block id 通常只在那个 worker 的 KV pool 里有意义。Decode worker 接收数据后会分配自己的目标 block；跨 worker 交接应使用能识别请求、布局和传输的 metadata/handle，而不是把源 worker 的整数 block id 当成目标地址。
 
-### 43.9 第四步：把 Scheduler 拆成两类
+### 43.5.4 进程内临时状态
 
-Unified engine 里通常只有一个 scheduler 需要关注：Prefill scheduler；Decode scheduler；prompt token 数；chunk size。
+中心思想：这些对象通常不能序列化后交给另一台机器。迁移时应交接可重建的逻辑信息或专门的传输句柄，而不是把本地 Python 对象塞进远程请求。
 
-### 43.10 第五步：引入 Router 状态机
+## 43.6 第一步：把 Prefill 和 Decode 变成显式阶段
 
-Router 在 PD 分离里不是普通负载均衡。
+中心思想：很多教学 engine 把 Prefill 和 Decode 都藏在一个 `step()` 里。第一步是把阶段写进请求状态，让代码和监控都能看出请求在做什么。
 
-### 43.11 第六步：把 Worker 角色显式化
+## 43.7 第二步：抽象 Model Runner 接口
 
-原来的 engine worker 是全能型 需要关注：接收 prompt token；运行 prefill；写入本地 KV；生成首 token 或 prefill logits。
+中心思想：一个很粗的教学接口可能只暴露：
 
-### 43.12 第七步：先做 Same-Node PD
+## 43.8 第三步：抽象 KV Cache Manager
 
-如果 same-node PD 都无法带来收益，直接 cross-node PD 通常更危险。
+中心思想：PD 改造里，KV 的生命周期要比 worker 的进程名更早设计清楚。至少要知道谁分配 KV，谁暂时持有源 KV，什么时候允许回收源 block，目标侧怎样申请空间，传输失败怎样释放两侧资源。
 
-### 43.13 第八步：接入 KV Transfer
+## 43.9 第四步：把 Scheduler 拆成两类
 
-第四，decode 不能在 KV 未 ready 时盲目开始。
+中心思想：统一 engine 常有一个 scheduler，把等待请求和运行请求组装成下一批。逻辑分离后，至少要分别表达 P 和 D 两类任务。
 
-### 43.14 第九步：重新设计 Streaming 路径
+## 43.10 第五步：引入 Router 状态机
 
-第二，Decode worker stream 给 router/API server，再由 API server 转发给 client。
+中心思想：Router 不只是把请求平均发到机器上。它还要知道请求当前在哪个阶段、已分配给哪个 worker、传输是否完成、客户端是否取消，以及超时后能否重试。
 
-### 43.15 第十步：引入 Backpressure
+## 43.11 第六步：把 Worker 角色显式化
 
-PD 分离后，系统不再是一个队列，而是多个队列 需要关注：prefill 太快，decode 接不住，KV 堆积；decode 太满，prefill 做了很多无效工作；transfer backlog 增长，TTFT p99 爆炸；router 继续接请求，最终所有队列一起雪崩。
+中心思想：原来的全能 worker 可能同时接请求、做 Prefill、做 Decode、分配 KV 和维护 stream。拆分时把职责变成明确的角色。
 
-### 43.16 第十一步：加完整观测
+## 43.12 第七步：先做 Same-Node PD
 
-没有观测，不要上线 PD 分离 需要关注：prefill GPU utilization；decode GPU utilization；prefill input tokens/s；decode output tokens/s。
+中心思想：从逻辑分离走到真实 worker 分离时，可以先在同一节点部署 Prefill 和 Decode worker，再扩大到节点间传输。这样便于控制网络拓扑变量，排查 KV 布局、状态机和资源回收问题。
 
-### 43.17 第十二步：灰度和回滚
+## 43.13 第八步：接入 KV Transfer
 
-注意：已经进入 decode 的 streaming 请求，不一定能无损回滚。
+中心思想：KV transfer 是 Prefill 到 Decode 的数据路径，不只是把一个 metadata 字典发过去。可以按以下步骤理解：
 
-### 43.18 一个推荐演进路线
+## 43.14 第九步：重新设计 Streaming 路径
 
-目标：让 engine 内部有清晰的 request state、prefill stage、decode stage、KV manager。
+中心思想：单机 engine 可能直接把 Decode token 写入 HTTP response。PD 分离后，Decode worker 不一定和客户端连接在同一进程甚至同一节点，需要决定 token 怎样返回。
 
-### 43.19 最小可行 PD 原型
+## 43.15 第十步：引入 Backpressure
 
-一个教学级最小 PD 原型可以这样设计 需要关注：多租户；prefix-aware routing；remote KV cache；自动扩缩容。
+中心思想：P/D 分离把一个执行池拆成多段队列。请求可能排在 Router、Prefill、KV transfer、Decode 准入或流式发送环节。如果 Prefill 一直接单，而 Decode 或传输处理不过来，系统会积累等待中的 KV 和请求。
 
-### 43.20 关键接口设计示例
+## 43.16 第十一步：加完整观测
 
-本节通过 submit、prefill 完成、KV transfer、decode 分配和流式输出接口，明确请求状态交接点以及失败恢复所需的信息。
+中心思想：没有分阶段观测时，PD 服务出问题很难区分“算得慢”还是“等得久”。每个请求都应带同一个 request ID，最好记录以下时间：
 
-### 43.21 容量规划怎么变
+## 43.17 第十二步：灰度和回滚
 
-Unified engine 里，容量规划通常看整体 QPS、GPU 利用率、显存和延迟。
+中心思想：先对新请求灰度，不要一开始把所有流量切到 PD。可以按模型、租户、输入长度、集群或请求比例选择实验流量。每种方式都要确保对照组有可比的工作负载。
 
-### 43.22 故障处理设计
+## 43.18 一个推荐演进路线
 
-很多线上问题不是请求失败本身，而是失败后 KV 没释放，最终把显存耗尽。
+中心思想：下面是一种便于逐步验证的路线。它适合作为改造计划，不是所有系统都必须经过的固定架构：
 
-### 43.23 数据一致性问题
+## 43.19 最小可行 PD 原型
 
-如果使用随机采样，需要考虑 RNG seed、temperature、top-p、repetition penalty 等状态是否在 decode worker 上完整恢复。
+中心思想：教学原型可以只包含四个角色：
 
-### 43.24 与 Prefix Cache 的关系
+## 43.20 关键接口设计示例
 
-不要一开始同时做 PD 分离、prefix-aware decode routing 和 remote KV cache。
+中心思想：下面伪代码展示交接责任，不是某个框架的真实 API：
 
-### 43.25 与 Chunked Prefill 的关系
+## 43.21 容量规划怎么变
 
-Chunked prefill 是升级 PD 前常见的中间态。
+中心思想：统一服务通常按总请求量和 GPU 资源做容量评估。拆成 P/D 后，要分别理解三种压力：
 
-### 43.26 常见改造反模式
+## 43.22 故障处理设计
 
-表现是 prefill service 和 decode service 都依赖同一个巨大 engine 对象，最终状态同步一团乱。
+中心思想：按请求在哪个阶段失败来定义处理方式：
 
-### 43.27 面试官会怎么问
+## 43.23 数据一致性问题
 
-回答要点：先不要直接拆服务，而是先显式化 request stage，抽象 model runner 的 prefill/decode 接口，抽象 KV cache manager 和 KV metadata，再引入 router 状态机、双 scheduler、prefill/decode worker role 和 KV transfer。落地上先做同进程逻辑 PD，再 same-node PD，最后 cross-node PD，并配套观测、backpressure、灰度和回滚。
+中心思想：把请求从 P 交给 D 时，要保证两边对“下一步从哪继续”理解一致。
 
-### 43.28 标准回答模板
+## 43.24 与 Prefix Cache 的关系
 
-本节梳理“你如何把单机 serving engine 改造成 PD 分离架构”的回答范围，聚焦以教学版单机 engine 为起点，将请求状态、prefill/decode、KV ownership、worker 接口和 router/gateway 逐步显式化，形成可核验的 PD 拆分升级路径，并标明跨机传输和真实运行时未覆盖的部分。
+中心思想：若原单机 engine 已经有 prefix cache，迁移时先决定谁负责查找和持有缓存。最简单的第一版通常让 Prefill 池负责 prefix cache 命中，再把本次请求要用的 KV 交给 Decode。
 
-### 43.29 小练习
+## 43.25 与 Chunked Prefill 的关系
 
-本节围绕“如何把单机 Serving Engine 升级成 PD 分离架构”安排架构或状态图、调度或系统设计、状态机建模、对比分析等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：Chunked Prefill 可以是统一 engine 到 PD 分离之间的优化，也可以在 PD 架构内继续使用。它把长输入拆成多个小段处理，减少单次 Prefill 对调度循环的占用，但仍需要按系统设计管理每段计算与 Decode 的顺序。
 
-### 43.30 本章总结
+## 43.26 常见改造反模式
 
-真正要做的是把单进程内的 generate 状态机拆成跨 router、prefill worker、decode worker、KV transfer backend 和 request state store 的分布式状态机。
+中心思想：**只拆服务名，不拆状态和资源。** 两边依赖同一个巨大 engine 对象或共享 GPU 队列，调试更难而资源干扰还在。
 
-## 研究证据记录
+## 43.27 面试官会怎么问
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-pd-disaggregation-evidence-2026-12-02.md)。
+中心思想：先显式化请求阶段和 KV 所有权，再把 Model runner、KV manager、Scheduler、Router 和 worker role 的职责分开；随后验证同进程逻辑 P/D、same-node PD，最后根据测量结果扩展到跨节点。
+
+### 43.27.1 问：如何把单机 serving engine 升级成 PD 分离？
+
+中心思想：先显式化请求阶段和 KV 所有权，再把 Model runner、KV manager、Scheduler、Router 和 worker role 的职责分开；随后验证同进程逻辑 P/D、same-node PD，最后根据测量结果扩展到跨节点。
+
+### 43.27.2 问：迁移时最关键的接口是什么？
+
+中心思想：请求状态交接和 KV connector。Decode 不能依赖 Prefill 进程里的对象引用；它需要可识别的请求/传输 ID、兼容的 KV 描述、目标侧资源和 transfer 成功确认。
+
+### 43.27.3 问：为什么不直接拆两个服务？
+
+中心思想：因为跨服务后还要解决 KV 数据搬运、请求状态、乱序事件、取消、超时、资源清理和流式连接。只拆 endpoint 不会自动建立这些机制。
+
+### 43.27.4 问：怎样降低上线风险？
+
+中心思想：先在单进程验证状态机，再做同节点原型；准备分阶段 tracing、反压、故障清理和 fallback；按一类流量灰度，满足预先定义的端到端目标后再扩大。
+
+### 43.27.5 问：容量规划有哪些变化？
+
+中心思想：分别估算 Prefill 输入工作量、Decode 输出和并发、KV 容量与传输能力。某个池扩容后是否让另一个池或 transfer 队列拥塞，也要一起测。
+
+## 43.28 标准回答模板
+
+中心思想：面试官问“你如何把单机 serving engine 改造成 PD 分离”，可以按“先状态、再接口、后部署、最后验证”的顺序回答：
+
+## 43.29 小练习
+
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 43.30 本章总结
+
+中心思想：单机 engine 迁移到 PD 分离，核心是把同一进程里的隐含状态和资源所有权变成跨 worker 可协调的明确接口。先拆清 request state、Prefill/Decode 阶段、KV 描述与生命周期，再引入 Router、worker role 和异步 transfer。
+
+## 43.31 研究证据记录
+
+中心思想：版本、第一手来源和边界见研究记录。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

@@ -1,127 +1,127 @@
-# 第 29 章 SGLang Scheduler 设计
+# 第 29 章：SGLang Scheduler 设计 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章把 SGLang scheduler 放回 runtime 主循环，沿 waiting/running 状态、prefill/decode 调度、KV 容量和新请求接纳解释每轮决策，并分析优先级、公平性、资源利用与响应延迟的取舍。
+前两章分别讲了 SGLang Runtime 和 Radix cache。现在把它们连起来：当 GPU 上已经有请求在生成，又来了几条新请求时，Runtime 怎样决定下一轮先处理谁、处理多少、是否有足够显存？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 29.0 本讲范围与资料
+## 29.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：把 SGLang scheduler 放回 runtime 主循环，沿 waiting/running 状态、prefill/decode 调度、KV 容量和新请求接纳解释每轮决策，并分析优先级、公平性、资源利用与响应延迟的取舍。
+中心思想：本章讲 Scheduler 的职责、每轮决策会看的信息，以及运维人员怎样从队列和显存现象找问题。这里的 token budget、sequence budget 和 KV budget 是三种容量检查视角；它们不一定分别对应一个同名的 SGLang 命令行参数。
 
-### 29.1 本章目标
+## 29.1 本章目标
 
-本节列出本章的可检验目标，涵盖：SGLang scheduler 和普通 continuous batching scheduler 的共同点；SGLang scheduler 为什么必须理解 RadixAttention 命中长度；waiting、running、prefill、decode、finished 等状态如何变化；token budget、sequence budget、KV budget 分别约束什么；cache-aware scheduling 如何影响 TTFT、吞吐和公平性。
+中心思想：读完后，你应该能：
 
-### 29.2 先看 scheduler 在 runtime 中的位置
+## 29.2 先看 scheduler 在 runtime 中的位置
 
-如果说 model runner 是“执行器”，memory pool 是“显存账本”，RadixAttention 是“prefix cache 索引”，那么 scheduler 就是“调度决策者”。
+中心思想：把一次请求的逻辑路径简化成：
 
-### 29.3 Scheduler 的输入
+## 29.3 Scheduler 的输入
 
-这些输入说明 scheduler 不是只看“请求列表”。
+中心思想：以退换货助手为例，Scheduler 每次做决定时，通常需要知道这些事情：
 
-### 29.4 Scheduler 的输出
+## 29.4 Scheduler 的输出
 
-所以 scheduler 输出不是简单的 request ids，而是 execution metadata 的源头。
+中心思想：Scheduler 选出的不是“回答文本”，而是下一轮要执行的工作安排，例如：
 
-### 29.5 请求状态机
+## 29.5 请求状态机
 
-FINISHED：遇到 EOS、stop、max_new_tokens、grammar 完成或其他正常结束条件。
+中心思想：从服务排障角度，可以把一个请求简化成下面的状态变化：
 
-### 29.6 Engine step：调度的基本节拍
+## 29.6 Engine step：调度的基本节拍
 
-Scheduler 不是只在请求到来时运行一次，而是在每个 engine step 运行。
+中心思想：一次 engine step 可以理解成 Runtime 的一轮工作：检查请求状态，挑出本轮要执行的任务，调用模型，再用执行结果更新请求。一个用户请求通常要经历不止一轮。
 
-### 29.7 Prefill 和 decode 为什么要一起调度
+## 29.7 Prefill 和 decode 为什么要一起调度
 
-因此 scheduler 的核心工作就是在 TTFT、TPOT、吞吐和显存之间做取舍。
+中心思想：Prefill 和 decode 都会占用计算与 KV 资源，但它们影响用户体验的方式不同。
 
-### 29.8 最小调度策略
+## 29.8 最小调度策略
 
-真实 SGLang scheduler 的关键就是把这些因素加进去。
+中心思想：先用一个教学版策略建立直觉：
 
-### 29.9 Token budget：本轮最多算多少 token
+## 29.9 Token budget：本轮最多算多少 token
 
-在 SGLang 中，重点是：prefill tokens 应该按未命中 suffix 计算，而不是总 prompt 长度。
+中心思想：Token budget 是“本轮要处理多少 token 工作”的视角。新请求可能要处理输入 token，正在生成的请求也需要继续 decode。
 
-### 29.10 Sequence budget：本轮最多跑多少序列
+## 29.10 Sequence budget：本轮最多跑多少序列
 
-Sequence budget 控制的是“请求数维度”的复杂度，token budget 控制的是“token 计算量维度”的复杂度。
+中心思想：一个 batch 里还要管理多少条请求，这是另一种容量视角。请求条数多，会增加状态、调度、采样和输出处理等开销；请求条数少但每条输入都很长，也可能让模型计算和 KV 使用很重。
 
-### 29.11 KV budget：能算不代表放得下
+## 29.11 KV budget：能算不代表放得下
 
-SGLang 因为有 RadixAttention，还要注意：有些 KV cache 虽然没有 active request 引用，但作为 prefix cache 保留在 radix tree 中。
+中心思想：即使本轮计算量看起来不大，请求也要有地方保存历史 KV 状态。prefill 会建立状态，decode 会继续追加；多个长上下文请求并发时，KV 显存可能先成为限制。
 
-### 29.12 Cache hit length 如何进入调度
+## 29.12 Cache hit length 如何进入调度
 
-然后 scheduler 用 `suffix_len` 估算 prefill cost。
+中心思想：退换货助手的每条请求都带着相同政策说明。假设某条新请求总输入很长，其中一段前缀已在 cache 中，Runtime 就可以从未命中的后缀继续处理。
 
-### 29.13 Cache-aware admission
+## 29.13 Cache-aware admission
 
-Cache-aware admission 可以提升吞吐和 TTFT，但要小心公平性。如果一直优先 cache hit 请求，cache miss 请求可能长期等待。
+中心思想：Admission 是决定等待请求什么时候进入运行阶段。若策略知道某请求已有较长前缀可复用，就能把它的剩余工作量和完全 miss 的请求区分开来。
 
-### 29.14 Decode-first 策略
+## 29.14 Decode-first 策略
 
-很多 serving scheduler 会倾向于先保证 running decode。
+中心思想：一种常见设计是先保证已运行请求能继续 decode，再用剩余容量接纳新的 prefill。这样通常有利于已有流式回答保持连贯，也能帮助请求尽快完成并释放活动资源。
 
-### 29.15 Prefill 配额和防饥饿
+## 29.15 Prefill 配额和防饥饿
 
-为了避免 waiting 请求长期得不到 prefill，scheduler 可以给 prefill 留预算。
+中心思想：为了让新请求不至于无限等待，调度设计可以给 prefill 留出机会，也可以随着等待时间提高某些请求的优先级。这类方法常被叫作配额、aging 或防饥饿策略。
 
-### 29.16 Chunked prefill
+## 29.16 Chunked prefill
 
-如果一次性 prefill，GPU 可能长时间被这个请求占用，其他 streaming 请求 TPOT 抖动。
+中心思想：长 prompt 一次性处理可能占据较多计算和显存。Chunked prefill 把长输入分段处理，让 Scheduler 有机会在不同轮次安排其他工作。
 
-### 29.17 Structured output 对调度的影响
+## 29.17 Structured output 对调度的影响
 
-Structured output 看起来是 sampler 或 grammar backend 的事，但它也会影响 scheduler。
+中心思想：如果请求要求模型输出 JSON，Runtime 可能需要 grammar backend 在生成过程中维护约束状态。它可能改变每轮生成的处理成本、合法停止条件和请求结束时间。
 
-### 29.18 Frontend program 分支对调度的影响
+## 29.18 Frontend program 分支对调度的影响
 
-SGLang 的特殊之处在于，它不只服务独立 chat 请求，还可能执行 frontend language 产生的复杂程序。
+中心思想：如果一个应用只调用模型一次，Scheduler 主要管理这次请求的生命周期。若应用在同一任务里并行生成多个候选，再做检查和汇总，Runtime 会看到更多生成工作。
 
-### 29.19 Streaming 和 abort
+## 29.19 Streaming 和 abort
 
-如果 scheduler 长时间不调度某个 running 请求，用户看到的输出会卡顿。
+中心思想：Streaming 请求会逐步返回结果。如果一个请求长时间没有继续 decode，用户会看到输出停顿；如果客户端已经取消，Runtime 也应该收到取消信号，避免无用工作持续占用资源。
 
-### 29.20 Eviction 和调度的交互
+## 29.20 Eviction 和调度的交互
 
-当 KV budget 不够时，scheduler 可能触发 eviction。
+中心思想：如果新请求需要 KV 空间，而内存池已经紧张，Runtime 可能延后请求、回收可淘汰缓存，或采用其他容量处理策略。
 
-### 29.21 Tail latency：p99 为什么难
+## 29.21 Tail latency：p99 为什么难
 
-Scheduler 不只是追求平均吞吐，还要控制 p95/p99。
+中心思想：平均延迟正常，不代表最慢的那批请求也正常。p99 可能被少数长 prompt、长输出、cache miss、排队高峰、KV 回收或上游检索抖动拉高。
 
-### 29.22 一个完整调度例子
+## 29.22 一个完整调度例子
 
-这就是 cache-aware scheduling 的直觉：prompt 总长度不是唯一成本，未命中 suffix 才是本轮 prefill 的关键成本。
+中心思想：现在有两个正在生成的请求，以及三条等待中的请求：
 
-### 29.23 一个简化 scheduler 伪代码
+## 29.23 一个简化 scheduler 伪代码
 
-本节围绕“一个简化 scheduler 伪代码”梳理：先清理 finished/aborted；Decode 和 prefill 都要进入同一个 token budget；Waiting 请求先做 RadixAttention match；调度 prefill 看 suffix length，而不是 prompt length。
+中心思想：本节不照着源码拼一份伪实现，只给出值班时可以按顺序核对的一轮检查单：
 
-### 29.24 常见误解
+## 29.24 常见误解
 
-不对。Scheduler 要同时处理 prefill、decode、KV cache、RadixAttention、budget、公平性、abort 和 streaming。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 29.25 面试官会怎么问
+## 29.25 面试官会怎么问
 
-回答要点：都要做 iteration-level scheduling、continuous batching、prefill/decode 平衡、token budget、sequence budget、KV cache 管理和 streaming 请求状态更新。
+中心思想：**问题一：Scheduler 每轮都在决定什么？**
 
-### 29.26 标准回答模板
+## 29.26 标准回答模板
 
-本节梳理“SGLang scheduler 怎么设计”的回答范围，聚焦把 SGLang scheduler 放回 runtime 主循环，沿 waiting/running 状态、prefill/decode 调度、KV 容量和新请求接纳解释每轮决策，并分析优先级、公平性、资源利用与响应延迟的取舍。
+中心思想：面试中可以这样回答：
 
-### 29.27 小练习
+## 29.27 小练习
 
-本节围绕“SGLang Scheduler 设计”安排架构或状态图、调度或系统设计、机制解释等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 29.28 本章总结
+## 29.28 本章总结
 
-SGLang scheduler 的核心不是“把请求凑成 batch”，而是在每个 engine step 做多目标资源分配。
+中心思想：Scheduler 持续协调等待请求与运行请求，让有限的计算和 KV 空间服务不同长度、不同状态的生成任务。它需要在 prefill、decode、cache hit、请求数、KV 容量、等待时间和公平性之间取舍。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-sglang-runtime-agent-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

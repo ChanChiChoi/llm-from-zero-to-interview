@@ -1,115 +1,115 @@
-# 第 23 章 Prefix Caching 与 Prompt Cache
+# 第 23 章：Prefix Caching 与 Prompt Cache 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章区分平台层 Prompt Cache 与引擎内 Prefix Caching 的缓存对象和边界，解释完整 KV block 的哈希匹配、前缀共享、命中/失效条件与调度影响，并判断适合复用的 workload。
+上一章讲了 engine、worker 和 model runner 怎样配合完成一次推理。本章看一个更具体的问题：如果很多请求都带着同一段很长的背景材料，推理引擎能不能不把这段材料反复计算？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 23.0 本讲范围与资料
+## 23.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：区分平台层 Prompt Cache 与引擎内 Prefix Caching 的缓存对象和边界，解释完整 KV block 的哈希匹配、前缀共享、命中/失效条件与调度影响，并判断适合复用的 workload。
+中心思想：本章要分清两层意思：
 
-### 23.1 本章目标
+## 23.1 本章目标
 
-本节列出本章的可检验目标，涵盖：Prompt cache、prefix cache、KV cache、result cache、semantic cache 的区别；Prefix caching 为什么主要优化 TTFT，而不是 TPOT；vLLM 为什么只缓存 full blocks；block hash 为什么要包含 parent hash、block tokens 和 extra hashes；新请求命中 prefix cache 后，scheduler 和 KV cache manager 如何处理。
+中心思想：读完本章，你应该能做到：
 
-### 23.2 先区分几类缓存
+## 23.2 先区分几类缓存
 
-本章重点是 prompt cache 和 prefix cache。
+中心思想：“缓存”只表示把某种已有结果留起来，方便以后复用。关键要问清楚：缓存的是什么、按什么条件命中、命中后省掉了哪一步？
 
-### 23.3 Prompt Cache 是什么
+## 23.3 Prompt Cache 是什么
 
-vLLM 的 prefix caching 属于第三类：缓存并复用已经计算好的 KV cache blocks。
+中心思想：Prompt Cache 不是一个所有框架都采用相同定义的底层数据结构。它更像一类产品能力：一段 prompt 被重复使用时，系统尽量避免重复做相同工作。
 
-### 23.4 Prefix Caching 优化什么指标
+## 23.4 Prefix Caching 优化什么指标
 
-如果一个请求有 8000 tokens prompt，其中前 7000 tokens 命中 prefix cache，那么本次真正需要 prefill 的可能只剩后 1000 tokens。
+中心思想：Prefill 是模型读取 prompt 并为其建立 KV 状态的过程。Decode 则是在已有上下文上逐步生成输出。若客服请求乙命中了甲请求中已算过的长前缀，乙就能少做一部分 prefill，通常有机会更早得到第一个输出 token，也就是改善 TTFT。
 
-### 23.5 为什么不能只按字符串缓存
+## 23.5 为什么不能只按字符串缓存
 
-同一个字符串在不同 tokenizer、不同 chat template、不同 special token 配置下，可能得到不同 token ids。
+中心思想：服务端看到的是聊天文本，模型执行时使用的却是经过模板处理和 tokenizer 转换后的输入。复用 KV 状态需要确认实际模型输入及相关条件兼容，不能只比较两段可见文本。
 
-### 23.6 vLLM 的核心做法：缓存 full KV blocks
+## 23.6 vLLM 的核心做法：缓存 full KV blocks
 
-代价是：如果共享前缀长度不是 block size 的整数倍，最后不足一个 block 的部分不能直接命中，需要重新计算。
+中心思想：把 block 想成一格固定大小的 KV 存储。vLLM v0.32.0 的设计文档说明，Prefix Caching 只把已经填满的 blocks 作为缓存项。
 
-### 23.7 block hash 为什么需要 parent hash
+## 23.7 block hash 为什么需要 parent hash
 
-在 causal attention 中，后面 token 可以 attend 到前面 token。即使当前 block tokens 一样，它们处在不同上下文之后，后续计算不能把两者简单当成同一个前缀结果。
+中心思想：只看当前 block 的 token 不够。考虑两段输入：
 
-### 23.8 extra hashes 包含什么
+## 23.8 extra hashes 包含什么
 
-因为 LoRA 会改变模型权重。同样 token 在不同 LoRA adapter 下计算出的 K/V 不同。
+中心思想：有些影响计算或缓存隔离的信息不在文本 token 里，需要通过额外信息区分。vLLM v0.32.0 文档列出的例子包括：
 
-### 23.9 新请求命中 prefix cache 的流程
+## 23.9 新请求命中 prefix cache 的流程
 
-一个新请求进入 scheduler 后，KV cache manager 可以先尝试找已经计算过的 blocks。
+中心思想：vLLM v0.32.0 的设计文档把 scheduler 和 KV cache manager 放在同一条分配路径中。用客服助手乙请求来走完整个过程：
 
-### 23.10 touch：命中后不能马上被淘汰
+## 23.10 touch：命中后不能马上被淘汰
 
-当一个请求命中了 cached block，而这个 block 当前没有 active request 使用时，它可能在 free queue 中。
+中心思想：当请求甲结束时，它用过的 block 可能已经没有活跃请求引用，但缓存映射仍然存在，因此这块空间可以留在 free queue 中，等待之后复用。乙查到它后必须先“touch”：
 
-### 23.11 请求结束后为什么 cache 还在
+## 23.11 请求结束后为什么 cache 还在
 
-它们没有 active request 引用，可以被分配器拿去复用显存；但在被真正 evict 之前，hash map 仍能找到它们，后续请求可以复用。
+中心思想：请求结束时，manager 会减少该请求对 block 的引用。引用归零后，完整的缓存 block 可以回到 free queue，同时保留 hash 映射和现有内容。
 
-### 23.12 Eviction：缓存不是永久的
+## 23.12 Eviction：缓存不是永久的
 
-当 free blocks 不够时，系统需要淘汰 cached blocks。
+中心思想：Eviction 是从缓存索引中移除一条可复用记录，并把对应物理 block 交给新的使用者。它只应发生在没有活跃请求引用的缓存块上。
 
-### 23.13 Prefix cache 和 continuous batching 的关系
+## 23.13 Prefix cache 和 continuous batching 的关系
 
-对 scheduler 来说，这个请求本轮 prefill 成本更接近 1024 tokens，而不是 8192 tokens。
+中心思想：Prefix cache 改变了 scheduler 需要安排的输入工作量。乙总 prompt 有 10 个 token，若 8 个已命中，那么本轮待 prefill 的后缀是 2 个 token。
 
-### 23.14 Prefix cache 和 Prompt Cache 的区别
+## 23.14 Prefix cache 和 Prompt Cache 的区别
 
-本节从缓存层次、缓存对象、命中单位和执行路径比较 Prompt Cache 与 runtime Prefix Caching，明确平台复用与 KV 前缀复用不能按同一口径计算。
+中心思想：下面的对比使用本章的术语约定。Prompt Cache 是宽泛说法，各家 API 和平台可能用它描述不同的实现或计费能力；Prefix Caching 则指这里讨论的 runtime 前缀 KV 复用。
 
-### 23.15 多模态 prefix cache 的特殊问题
+## 23.15 多模态 prefix cache 的特殊问题
 
-多模态请求通常会把图片、音频或视频变成 placeholder tokens 或 embedding。
+中心思想：图片请求常会把可读文本与图片占位符组合后交给模型，但占位符本身不能说明具体是哪张图片。若只看同一段文字和 placeholder token，两张不同图片可能看起来一样，实际送入模型的视觉表示却不同。
 
-### 23.16 cache salt 与多租户安全
+## 23.16 cache salt 与多租户安全
 
-假设跨租户共享 cache，攻击者可以构造某个 prompt，然后观察 TTFT 是否显著变低，从而推测其他租户是否请求过相同内容。
+中心思想：如果两个租户能共享相同的缓存块，租户乙可能通过响应延迟变化推测某段前缀是否已被租户甲使用。这是缓存命中行为可能暴露的信息，不是模型回答内容本身泄露。
 
-### 23.17 Hash 算法和碰撞风险
+## 23.17 Hash 算法和碰撞风险
 
-vLLM 文档提到，新版本默认使用更安全的 hash 算法来降低碰撞风险，并允许配置不同 prefix caching hash algorithm。
+中心思想：哈希把较长的块内容和上下文关系压成查找键。若两个不同输入意外得到同一键，可能导致错误地复用 KV。因此选择算法时要考虑碰撞风险、序列化稳定性、运行成本和部署方式，不能把“速度更快”当作唯一标准。
 
-### 23.18 Hybrid attention 下的 prefix cache
+## 23.18 Hybrid attention 下的 prefix cache
 
-普通 full attention 模型中，prefix cache 检查比较直观：从左到右扫描 full blocks，遇到第一个 miss 就停止。
+中心思想：普通 full attention 路径中，系统从前往后寻找最长的连续命中前缀，遇到 miss 就停止。但混合 attention 模型可能包含不同类型的 KV cache group，各组保留状态和查找前缀的规则并不相同。
 
-### 23.19 命中率为什么低
+## 23.19 命中率为什么低
 
-排查时不要只看业务说“我们的 system prompt 一样”。要看 tokenized prompt 的前缀是否真的一致。
+中心思想：“system prompt 一样”只是业务描述，不足以证明服务实际拿到相同前缀。排查时沿着请求构造到缓存查找逐步确认：
 
-### 23.20 Prefix cache 的副作用
+## 23.20 Prefix cache 的副作用
 
-请求结束后保留 blocks 可以提高命中率，但也会占用 cache pool，导致新请求更容易触发 eviction 或 preemption。
+中心思想：Prefix Caching 不是免费的性能开关：
 
-### 23.21 什么时候应该启用或重视 Prefix cache
+## 23.21 什么时候应该启用或重视 Prefix cache
 
-本节依据固定前缀长度、重复请求比例、内容稳定性与 KV 容量判断何时启用 Prefix Caching，并指出变动前缀和低复用负载下的收益限制。
+中心思想：当很多请求反复带着长而稳定的共享前缀，并且 prefill 是主要耗时之一时，Prefix Caching 值得重点评估。常见候选包括固定的 system prompt、工具说明、稳定版本的长文档、代码库上下文，以及确实会重复提交相同上下文的工作流。
 
-### 23.22 面试官会怎么问
+## 23.22 面试官会怎么问
 
-回答要点：prompt cache 是更宽泛的平台层概念，缓存 prompt 前缀处理结果；prefix cache 是 runtime 内部常见实现，复用前缀对应的 KV cache blocks。
+中心思想：**问：Prompt Cache 和 Prefix Caching 有什么区别？**
 
-### 23.23 标准回答模板
+## 23.23 标准回答模板
 
-本节梳理“vLLM 的 prefix caching 是什么”的回答范围，聚焦区分平台层 Prompt Cache 与引擎内 Prefix Caching 的缓存对象和边界，解释完整 KV block 的哈希匹配、前缀共享、命中/失效条件与调度影响，并判断适合复用的 workload。
+中心思想：如果面试官问“vLLM 的 Prefix Caching 是什么”，可以这样回答：
 
-### 23.24 小练习
+## 23.24 小练习
 
-本节围绕“Prefix Caching 与 Prompt Cache”安排场景推演、调度或系统设计、架构或状态图、机制解释等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 23.25 本章总结
+## 23.25 本章总结
 
-Prompt cache 是大模型推理平台中复用 prompt 前缀处理结果的宽泛概念；prefix caching 是 vLLM-like runtime 中基于 KV cache blocks 的具体实现。
+中心思想：回到客服助手的两条请求：两者共享固定背景资料，区别只在后面的具体问题。Prefix Caching 的工作是确认实际前缀、复用仍然可用的 KV blocks，并让乙只为自己的未命中部分继续 prefill。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

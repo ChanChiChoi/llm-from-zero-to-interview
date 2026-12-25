@@ -1,4 +1,4 @@
-# 第二十章：FlashAttention、PagedAttention 与 Attention Kernel 优化
+# 第 20 章：FlashAttention、PagedAttention 与 Attention Kernel 优化
 
 一家支持助手服务同时处理很多请求：有的用户提交 30K token 的长文档，有的只问一句短问题；请求会逐 token 生成，许多请求还共用同一段系统提示词。显存里既要保存模型计算过程，也要保存每条会话逐渐变长的 KV。这里的挑战不是一个“attention 太慢”能概括的：prompt 阶段要处理很多 query，decode 阶段只有少量新 query 却要读取长历史，KV 状态还要随请求变化动态分配。
 
@@ -108,3 +108,35 @@ PagedAttention 把每条请求的 KV 切成固定容量的逻辑 block，再由 
 面试时可以这样概括：**“我会先判断瓶颈在哪个阶段。Prefill 主要看 attention tile 和 HBM 流量；长历史、小 batch 的 decode 看 K/V 维并行和归并；多请求生成看 KV 分配、block table 和前缀共享。然后分别测 kernel、KV 利用率和端到端服务指标，并固定设备、shape、dtype、版本和请求分布。这样才能说明收益来自计算、显存管理还是并发提升。”**
 
 完整 serving 调度与压测方法见[第六册第六章《批处理与调度》](../../book-06-llm-deployment/chapters/06-批处理与调度.md)和[第二十四册第五十三章《构建 serving engine 的 benchmark 指标和调参实验框架》](../../book-24-llm-inference-engine/chapters/53-构建serving-engine的benchmark指标和调参实验框架.md)。本章关注的是 attention 计算路径与 KV block 寻址，block-sparse 和动态稀疏 kernel 则见[第二十六章](26-稀疏与块稀疏Attention.md)。
+
+## 本章面试题
+
+**Q1：FlashAttention 主要优化哪一层？**
+回答要点：优化 attention 的 GPU kernel 与内存访问：分块计算、在线 softmax、减少显存读写和中间矩阵物化，数学上仍是精确注意力。它不改变模型结构或 KV cache 的增长规律。
+
+**Q2：FlashAttention 为什么能省显存和时间？**
+回答要点：通过 tiling 在 SRAM 中完成 QK、softmax 和 PV 的部分和，避免把 n×n 矩阵写入 HBM 再读回，并减少重复 IO；具体加速受序列长度、head 维、硬件和实现影响。
+
+**Q3：FlashAttention 与 PagedAttention 的区别是什么？**
+回答要点：FlashAttention 优化单次 attention 计算的 kernel/内存路径；PagedAttention 优化 serving 时 KV cache 的物理内存分块与共享，解决碎片和动态分配。二者作用阶段不同，可组合。
+
+**Q4：PagedAttention 的 block table 做什么？**
+回答要点：把逻辑 KV block 映射到非连续物理块，按需分配 token 的缓存，减少预留/碎片并支持 prefix sharing；它不压缩 KV 内容，容量仍按 token×状态大小计算。
+
+**Q5：Prefix sharing 如何实现，什么时候会失效？**
+回答要点：多个请求共享相同只读前缀时复用其 KV block，写入时 copy-on-write；前缀 token、位置、模型/精度和注意力可见性不一致时不能共享。还要隔离权限和版本。
+
+**Q6：Flash-Decoding 解决什么问题？**
+回答要点：decode 阶段 query 很少，并行度低且要读长 KV，容易受带宽限制；沿 KV 长度切分并归约可增加 SM 利用率、降低长上下文 decode 延迟，但增加同步/归约开销。
+
+**Q7：为什么 kernel 快不代表服务整体更快？**
+回答要点：端到端受 prefill/decode 比例、batch 调度、KV 分配、内存带宽、网络和排队影响；kernel 只在某形状/长度加速可能被其它阶段抵消。需要服务级基准。
+
+**Q8：KV cache 的 block 管理和连续批处理如何配合？**
+回答要点：block table 允许动态增长和共享，continuous batching 让请求按 token 步混合执行；调度器要处理碎片、换入换出、抢占和配额，避免尾延迟恶化。
+
+**Q9：怎样评估 PagedAttention/prefix cache 的收益？**
+回答要点：固定模型、请求长度分布和并发，测吞吐、TTFT/ITL/P95、显存占用、缓存命中率和错误率；区分真实复用的前缀比例与实现开销，并测缓存失效/隔离场景。
+
+**Q10：什么时候需要组合多种 attention 优化？**
+回答要点：长上下文 prefill 需要高效注意力 kernel，decode 需要 KV 管理与并行 kernel，多请求需要分页与缓存复用；应逐层定位瓶颈，采用可测量、可回退的组合并记录版本。

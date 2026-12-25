@@ -1,135 +1,139 @@
-# 第 41 章 跨节点 Serving 和网络瓶颈
+# 第 41 章：跨节点 Serving 和网络瓶颈 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章分析跨节点 serving 中张量/流水/数据并行与 KV transfer 如何穿越互联网络，区分带宽、延迟、collective 和拓扑开销，说明网络进入关键路径的条件、瓶颈诊断及架构代价。
+线上服务从单机扩到多机时，最容易被忽略的问题是：到底有什么数据要跨机器移动？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 41.0 本讲范围与资料
+## 41.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：分析跨节点 serving 中张量/流水/数据并行与 KV transfer 如何穿越互联网络，区分带宽、延迟、collective 和拓扑开销，说明网络进入关键路径的条件、瓶颈诊断及架构代价。
+中心思想：本章比较五条常见通信路径：多个模型副本之间的请求分流，Tensor Parallel 的 rank 间通信，Pipeline Parallel 的 stage 间 activation，Prefill/Decode 分离中的 KV transfer，以及远端 KV Cache 的读写。
 
-### 41.1 本章目标
+## 41.1 本章目标
 
-本节列出本章的可检验目标，涵盖：跨节点 serving 为什么比单机多卡复杂得多；TP、PP、DP、PD 分离在跨节点时分别产生什么网络通信；为什么 TP 通常不适合跨低速网络；KV transfer、remote KV cache 和 prefix sharing 如何受网络影响；带宽、延迟、拥塞、拓扑距离如何影响 TTFT、TPOT 和吞吐。
+中心思想：读完本章，你应该能做到：
 
-### 41.2 跨节点 Serving 到底跨了什么
+## 41.2 跨节点 Serving 到底跨了什么
 
-所以不能笼统说“跨节点慢”。要问清楚：跨节点的是请求、激活、KV、权重分片通信，还是控制面 metadata。
+中心思想：用一次请求把通信路径拆开看：
 
-### 41.3 网络为什么会进入关键路径
+## 41.3 网络为什么会进入关键路径
 
-只影响 TTFT 的网络开销，有时还能接受。影响每个 decode step 的网络开销，通常更危险。
+中心思想：请求总耗时由一串可能重叠的工作组成：排队、输入处理、模型执行、KV 传输、Decode 和响应发送。有些工作可以并行；有些必须等前一步完成。网络只有在关键依赖上等待时，才会直接加到用户看到的延迟上。
 
-### 41.4 带宽和延迟不是一回事
+## 41.4 带宽和延迟不是一回事
 
-即使每次传的数据不大，如果通信频率极高，延迟也会累积成 TPOT。
+中心思想：**带宽**回答“持续传输时每秒能搬多少数据”；**延迟**回答“一次通信要等多久”。大块 KV 更容易受传输容量和拥塞影响；小而频繁的 collective 更容易受通信延迟和同步影响。
 
-### 41.5 常见互联层级
+## 41.5 常见互联层级
 
-跨节点 serving 通常要尽量把高频同步通信限制在高速互联范围内。
+中心思想：常见数据路径可能经过 GPU 间互联、主机 PCIe/NUMA、机内网卡、机架网络或更远的集群网络。NVLink、PCIe、InfiniBand、RoCE 和 Ethernet 是不同技术和部署配置的例子；名称本身不能告诉你当前链路的可用带宽或 p99 延迟。
 
-### 41.6 Data Parallel 跨节点
+## 41.6 Data Parallel 跨节点
 
-Serving 中的 Data Parallel 通常是多个独立 replica。
+中心思想：在常见的 Dense serving 部署中，DP 是多个模型副本分别处理不同请求。Router 把请求交给其中一个副本，Decode 期间各副本通常不需要为该请求交换张量。
 
-### 41.7 Tensor Parallel 跨节点
+## 41.7 Tensor Parallel 跨节点
 
-前者把高频 TP 通信留在节点内，只让 pipeline stage 跨节点传 hidden states。后者每层都可能跨节点 collective，TPOT 更容易变差。
+中心思想：Tensor Parallel 会把一个模型层内的张量工作分给多个 GPU rank。很多实现需要在层执行过程中让 rank 做 collective 或其他同步通信。
 
-### 41.8 Pipeline Parallel 跨节点
+## 41.8 Pipeline Parallel 跨节点
 
-PP 的跨节点通信频率通常低于 TP，因为它不是每层都 collective，而是在 stage 边界传 activation。
+中心思想：Pipeline Parallel 按模型层划分 stage，stage 之间传递 activation。一个请求从前面的 stage 运行到后面的 stage；生成每个新 token 时也要走完所需 stage。
 
-### 41.9 TP + PP 组合
+## 41.9 TP + PP 组合
 
-大模型 serving 常见组合是节点内 TP、节点间 PP。
+中心思想：假设有两台机器，每台 8 张 GPU，模型需要 16 张卡才能运行。一种清晰的教学拓扑是：每台机器内部使用 TP=8，两台机器按模型层分成 PP=2 个 stage。
 
-### 41.10 PD 分离跨节点
+## 41.10 PD 分离跨节点
 
-如果网络很差，跨节点 PD 可能把原来的 compute interference 变成 network interference。
+中心思想：PD 分离把输入处理和后续生成放到不同实例或资源池。两个池若在不同节点，Prefill 侧要把请求所需的 KV 状态交给 Decode 侧。传输可以在 Prefill 完成后发生，也可能按实现逐步进行；时机取决于 connector 和调度协议。
 
-### 41.11 KV Transfer 的网络成本
+## 41.11 KV Transfer 的网络成本
 
-KV transfer 的数据量与 prompt length、层数、KV heads、head dim、dtype 和 TP 切分有关。
+中心思想：KV transfer 的数据规模主要受输入中需要交接的 token 数、模型层数、KV heads、head dimension、KV 数据格式和并行布局影响。
 
-### 41.12 Remote KV Cache 的网络成本
+## 41.12 Remote KV Cache 的网络成本
 
-Remote KV Cache 和 PD KV transfer 很像，但访问模式可能不同。
+中心思想：Remote KV Cache 的读写模式可能比一次 PD 交接更复杂：一个 worker 先查元数据，命中后再从某个后端取块；后续请求可能在另一个 worker 命中同一份缓存。
 
-### 41.13 Router 也会制造网络瓶颈
+## 41.13 Router 也会制造网络瓶颈
 
-这就是 topology-aware routing 和 KV-aware routing。
+中心思想：Router 不只把 HTTP 请求转发给空闲 worker。跨节点部署中，它可能要选择 DP 副本、Prefill/Decode 配对、缓存位置，并判断哪些 worker 有足够 KV 空间。
 
-### 41.14 拓扑距离
+## 41.14 拓扑距离
 
-同样是“远端”，距离可能完全不同 需要关注：TP collective：尽量同机；PP activation：尽量同 rack 或高性能 fabric；PD KV transfer：最好 topology-aware 配对；remote KV cache：尽量按 locality 分片或复制。
+中心思想：拓扑距离不只是地理距离，还包括路径经过的交换机、共享带宽、网卡和拥塞域。两个节点即使在同一机房，也可能因为路径不同而表现差异很大。
 
-### 41.15 拥塞和尾延迟
+## 41.15 拥塞和尾延迟
 
-LLM serving 很怕 tail latency。
+中心思想：带宽平均值合格，不表示每个请求都稳定。多个 Prefill 同时传大块 KV、TP collective、远端缓存读取和 HTTP streaming 都可能争用链路或网卡队列。
 
-### 41.16 Control Plane 和 Data Plane
+## 41.16 Control Plane 和 Data Plane
 
-设计上要避免控制面阻塞数据面，也要避免数据面拥塞导致控制面心跳误判。
+中心思想：**Control Plane** 管理 worker 注册、健康状态、负载信息、路由和传输元数据；**Data Plane** 搬运请求内容、KV、activation、collective 张量和 streaming token。
 
-### 41.17 Streaming 输出路径
+## 41.17 Streaming 输出路径
 
-如果 streaming channel 和大对象 transfer 共用同一拥塞路径，也可能出现用户看到 token 断断续续的问题。
+中心思想：Streaming token 很小，但需要连续送达客户端。一个常见路径是：
 
-### 41.18 跨节点 Batch 和负载均衡
+## 41.18 跨节点 Batch 和负载均衡
 
-Continuous batching 在单机内已经复杂，跨节点后更复杂。
+中心思想：Continuous batching 在单机内动态组织请求；跨节点后还要先决定请求由哪个副本或 rank 处理。一次路由如果忽略缓存和网络，可能在“看起来负载均衡”的同时增加远端读取或 Prefill 重算。
 
-### 41.19 Admission Control
+## 41.19 Admission Control
 
-跨节点系统更需要 admission control 需要关注：同时进行的 KV transfer 数；每个 worker 的 pending transfer bytes；每个租户的长 prompt 并发；remote cache read/write QPS。
+中心思想：Admission Control 在系统来不及处理新请求时，决定接收、排队、限速或拒绝哪些请求。跨节点场景可以按请求数，也可以按 token、预计 KV 字节和传输队列容量做限制。
 
-### 41.20 Backpressure
+## 41.20 Backpressure
 
-Backpressure 是下游压力向上游传递 需要关注：网络排队；CPU staging buffer 堆积；GPU blocks 预留失败；请求超时。
+中心思想：Backpressure 是下游拥塞时让上游减慢或停止继续投递。PD 分离中，如果 Decode 没有空闲 KV 空间或 transfer 队列已满，Prefill 侧继续计算更多请求，会让已生成 KV 堆积。
 
-### 41.21 故障模式
+## 41.21 故障模式
 
-不要让半完成的 KV 长期占用 cache，也不要让 metadata 指向不存在的数据。
+中心思想：跨节点路径会新增链路和状态故障：
 
-### 41.22 观测指标
+## 41.22 观测指标
 
-关键是把延迟拆到阶段，否则只看总 latency 不知道瓶颈在哪。
+中心思想：把指标按请求阶段和通信类型组织：
 
-### 41.23 如何定位网络瓶颈
+## 41.23 如何定位网络瓶颈
 
-第一步，看是 TTFT 还是 TPOT 变差。
+中心思想：按这个顺序排查：
 
-### 41.24 部署策略
+## 41.24 部署策略
 
-本节围绕“部署策略”梳理：能用 DP 扩吞吐时，优先用 DP；单节点能放下模型时，尽量避免跨节点模型并行；需要 TP 时，优先把 TP 限制在单节点高速互联内。
+中心思想：部署时从模型能否放下和服务目标开始：
 
-### 41.25 调优思路
+## 41.25 调优思路
 
-调优跨节点 serving，不要一上来改复杂架构 需要关注：单机单卡；单机多卡 TP；多 replica DP；节点内 TP + 节点间 PP。
+中心思想：使用逐步扩展的对比方法：
 
-### 41.26 常见坑
+## 41.26 常见坑
 
-Serving 对尾延迟敏感，p99 transfer 或 p99 collective 会直接影响用户体验。
+中心思想：线上服务的 p95/p99 往往比平均网络吞吐更能解释用户看到的卡顿。每个判断都要落到一条具体请求的通信阶段和等待时间。
 
-### 41.27 面试官会怎么问
+## 41.27 面试官会怎么问
 
-回答要点：TP 每层都可能有 all-reduce/all-gather/reduce-scatter，decode 每个 token 都要经过所有层。如果跨节点，通信频率高、延迟累积，会直接影响 TPOT。
+中心思想：**问：DP 和 TP 跨节点有什么主要区别？**
 
-### 41.28 标准回答模板
+## 41.28 标准回答模板
 
-本节梳理“如何设计跨节点 LLM serving”的回答范围，聚焦分析跨节点 serving 中张量/流水/数据并行与 KV transfer 如何穿越互联网络，区分带宽、延迟、collective 和拓扑开销，说明网络进入关键路径的条件、瓶颈诊断及架构代价。
+中心思想：如果面试官问“如何设计跨节点 LLM serving”，可以这样回答：
 
-### 41.29 小练习
+## 41.29 小练习
 
-本节围绕“跨节点 Serving 和网络瓶颈”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：**练习一：标记通信路径**
 
-### 41.30 本章总结
+## 41.30 本章总结
 
-跨节点 serving 的核心问题是通信模式。DP 主要跨节点分流请求，通信最少；TP 是高频 collective，通常应限制在单节点高速互联内；PP 跨节点传 activation，适合模型单节点放不下的场景；PD 分离跨节点的关键瓶颈是 KV transfer；remote KV cache 则要比较 fetch 成本和 recompute 成本。
+中心思想：跨节点 serving 要先按通信对象分类。DP 主要分发请求，TP 在层执行中需要 rank 协作，PP 在 stage 间传 activation，PD 分离传递 KV，远端缓存还增加索引和恢复路径。
 
-## 研究证据记录
+## 41.31 研究证据记录
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-pd-disaggregation-evidence-2026-12-02.md)。
+中心思想：本章来源版本、证据边界和未验证项见研究记录。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

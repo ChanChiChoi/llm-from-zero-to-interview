@@ -1,81 +1,83 @@
-# 第 45 章 训练故障定位：loss 异常、hang、OOM、通信慢和 I/O 慢
+# 第 45 章：训练故障定位：loss 异常、hang、OOM、通信慢和 I/O 慢 章节大纲
 
-本章教读者从训练作业症状走到可验证的根因假设。主线以作业阶段、最早停止推进的 rank、step/batch、资源/通信/存储证据和运行版本为锚点，逐层缩小范围。训练容错和 checkpoint 基础由第21、22章承接；本章侧重故障发生时怎样诊断。
+## 本章中心思想
 
-PyTorch、NCCL 和集群行为随版本、拓扑与部署而异。文中仅把官方文档中的诊断功能作为明确标版本的例子；不提供未经验证的通用阈值、生产环境开关组合或“改一个环境变量就会修复”的结论。
+上一章建立了可观测性的共同语言。本章沿训练作业从排队到保存、恢复的生命周期，说明如何从异常现象逐步找出根因。训练问题可能同时涉及模型、数据、优化器、设备、通信、存储和平台状态；单条报错通常只显示了故障链的最后一环。
+
+## 小节中心思想与知识范围
 
 ## 45.0 本章范围：从训练症状到可验证的根因
 
-区分训练质量、作业进度、设备资源、通信和数据供给等故障类别，解释它们可能互相造成表象。读者应知道何时需要算法/数据排查、何时进入分布式系统和存储诊断。
+中心思想：常见症状包括 loss 波动或不下降、NaN/Inf、作业不再推进、显存或主机内存耗尽、通信异常、step 变慢、数据供给停顿，以及 checkpoint 保存或恢复失败。
 
 ## 45.1 建立故障时间线与证据基线
 
-从作业提交、排队、启动、最后成功 step、错误发生、重试和恢复事件重建时间线。记录 job/run、rank、node、step、代码/配置/数据版本、日志与状态；在修改参数或重启前保存最早异常和现场。
+中心思想：故障排查先定位“最后一次已知正常进展”。训练作业常有多个 rank、节点和 worker；它们的时钟、日志缓冲和报告延迟不一定一致。按事件时间和接收时间建立时间线，记录每个 rank 的最后 step、最后操作和最近心跳。
 
 ## 45.2 Loss spike 与训练质量退化
 
-区分短期 mini-batch 波动、聚合口径变化、持续趋势、train/eval 分歧和真实训练不稳定。检查数据批次、有效 token/样本数、目标/mask、学习率、优化器、模型/词表配置与版本差异；不用固定相对变化阈值作为根因判定。
+中心思想：训练 loss 由模型、数据、目标函数、mask、优化器和统计口径共同决定。偶发 batch 波动和持续趋势退化所需证据不同。先确认异常发生在哪个 step、数据 shard、rank 和训练阶段，再比较相同配置下的前后曲线。
 
 ## 45.3 NaN/Inf 与数值异常
 
-追踪第一个非有限值出现于输入、forward、loss、梯度还是 optimizer 更新；保留触发 step 和可复核 batch，检查 precision、动态 loss scaling、自定义算子及值域。以 PyTorch anomaly detection 为具体调试例子，并注明其可能减慢执行，不作为长期训练设置。
+中心思想：定位非有限值时，目标是找到第一个出现它的位置：输入、模型中间值、logits、loss、梯度，还是 optimizer 更新之后。只看最终的 loss=NaN 往往太晚，因为多个后续张量可能已经受到污染。
 
 ## 45.4 Loss 不下降与参数未更新
 
-先确认有效样本与 loss mask，再确认预期参数有梯度、optimizer.step 真的发生、学习率和冻结配置符合预期。小样本 overfit 可作为局部验证手段，但不是所有任务的完整正确性证明；需区分没有学习信号、梯度为零和更新链路未执行。
+中心思想：Loss 长时间不变时，先确认训练循环确实执行了预期更新。需要核对：
 
 ## 45.5 Hang、straggler 与最早异常 rank
 
-定义“作业状态仍在运行但进度停止”，通过 heartbeat、last step、每 rank 最后操作、worker 和节点状态找最早异常点。区分某个 rank 先退出/阻塞、数据 worker 卡住、collective 次序/shape 不一致与网络通信故障。PyTorch distributed debug 能提供一致性检查的版本特定例子。
+中心思想：Hang 表示作业状态仍在运行，但关键进度停止，例如 step、样本计数或 checkpoint 长时间不更新。先并排比较每个 rank 的最后 heartbeat、step、最近操作和节点状态：
 
 ## 45.6 OOM：先分内存域和发生阶段
 
-先识别 GPU device memory、CPU RAM、pinned memory、shared memory 或 checkpoint/storage 阶段，再定位 forward/backward/optimizer/eval/communication 等生命周期阶段。区分 PyTorch allocator allocated/reserved 与设备整体使用；PyTorch memory snapshot 看不到直接由 CUDA API 或 NCCL 等外部库分配的全部显存。
+中心思想：收到 OOM 后先确认失败的是哪类内存：
 
 ## 45.7 通信慢与 collective 故障
 
-区分通信耗时升高、rank 间计算不平衡、collective 未对齐和网络/拓扑错误。比较同一 step 的 per-rank 时间、collective 类型与 tensor shape、首次异常、拓扑/接口状态及 NCCL 日志；先按 NCCL 官方诊断层次检查 GPU、网络、runtime 和日志，再评估调优参数，不将 timeout rank 自动认作根因。
+中心思想：先区分“通信时间变长”和“collective 没有完成”。前者是性能问题，后者可能是 rank 失步、进程退出或网络/拓扑故障。检查同一 step 的 rank 时间、各 rank 是否进入相同 collective、操作类型和 tensor shape 是否一致，以及最早的进程或网络错误。
 
 ## 45.8 慢 step 与 GPU 利用率低
 
-用对齐的 profiler/timeline 区分数据等待、CPU dispatch、GPU kernel、同步/通信、保存和评估。解释异步执行、重叠与同步点为何让阶段时间不能随意相加；使用针对性采样窗口，考虑 profiler 对运行开销的影响。
+中心思想：Step time 变长时，先查看一段对齐的执行时间线，而不是把不同来源的计时值直接相加。数据读取、CPU preprocessing、GPU kernel、通信和检查点保存可能互相重叠；某些计时包含等待，另一些只统计设备活动。
 
 ## 45.9 数据与 I/O 慢
 
-沿样本读取、解压/解码、tokenize/transform、worker queue、共享内存和 host-to-device transfer 拆分耗时。比较 GPU 等待与数据等待证据，定位小文件、远端存储、CPU preprocessing、缓存和 worker 配置；worker 数量需按工作负载、CPU、存储位置和内存约束调优。
+中心思想：数据管线可以细分为读取、解压/解码、tokenize/转换、collate、worker 排队和 host-to-device copy。只看 GPU 利用率或存储吞吐难以定位瓶颈；需要确认训练主进程具体在等哪一段，以及每个 rank 是否处理相同分布和工作量。
 
 ## 45.10 Checkpoint 与恢复后异常
 
-检查保存的各阶段、manifest/完成标记、权重和优化器等运行状态、校验结果、存储路径与恢复日志。恢复后对照 global step、scheduler、precision/loss scaler、RNG、数据 sampler/cursor、并行拓扑和版本；指出特定 checkpoint 格式对跨 PyTorch 版本兼容性不作通用保证。
+中心思想：保存异常时，要拆开状态生成、rank 写出、临时文件完成、校验、manifest/完成标记和持久化确认。目录里出现部分文件不代表 checkpoint 已可恢复。
 
 ## 45.11 比较代码、配置、数据与环境
 
-将异常 run 与正常基线按 code commit、镜像/依赖、超参、并行策略、模型/数据版本、tokenizer、硬件拓扑和启动配置对照。逐项标出测量口径也发生变化的部分，避免把数据集或评估流程变化误判为训练回归。
+中心思想：出现回归时，要和一个确实可比的正常 run 对照。比较项应包括代码 commit、镜像与依赖、模型和 tokenizer、数据版本与抽样策略、学习率与 batch、精度与并行策略、GPU/NIC 拓扑和 checkpoint 版本。
 
 ## 45.12 最小复现与受控实验
 
-固定必要的代码、配置、数据修订和触发 batch，逐步缩小样本、rank、节点或算子范围。说明单机复现失败不排除分布式时序问题；每轮只改变可解释的因素，比较现象是否随假设改变。
+中心思想：最小复现是逐步减少故障所需的条件，并保留能再次触发问题的证据。可以从完整作业缩到一个 step、一份 batch、少量 rank 或局部节点，但每一步都要记录删去了什么条件。
 
 ## 45.13 贯穿场景：一个 rank 卡在数据供给，其他 rank 等待 collective
 
-按时间顺序组合作业事件、step/heartbeat、rank 日志、loader 状态、NCCL 诊断、数据/存储指标和最近版本变更，区分可观察事实、候选原因和验证动作。展示 collective timeout 可以是下游症状，之后如何修复数据等待并验证恢复。
+中心思想：某个多机训练作业停止推进，之后出现 NCCL timeout。先保存各 rank 日志、作业事件和最后 step。事件时间线显示 rank 3 在读取一批远端数据后没有 heartbeat 更新；其他 rank 的日志显示它们后来进入梯度 collective 并等待。
 
 ## 45.14 常见误区
 
-纠正“最后报错的 rank 就是根因”“GPU 利用率低就加 batch”“OOM 只靠减 batch”“NCCL timeout 必然是网络”“只加载权重就完成训练恢复”“单卡跑通就证明多机无问题”等简化判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
 ## 45.15 面试讨论
 
-要求候选人排查一次 loss NaN、多机 hang、OOM 或 step time 回归；回答需要先保护现场，指出证据采集顺序和根因分层，再提出最小验证实验、影响面和恢复办法。
+中心思想：给定一个多节点训练作业，出现 loss 突升、部分 rank 停止推进和 NCCL timeout。请说明：
 
 ## 45.16 练习
 
-设计一个异常训练 run 的证据时间线；区分 NaN 出现阶段；分析 CUDA OOM 记录与设备总显存不一致；定位 collective timeout 的最早异常 rank；分解 data wait 与 profiler trace；检查 checkpoint 恢复状态；设计不会混淆数据/配置差异的最小复现。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
 ## 45.17 小结
 
-归纳故障定位的路径：先确认现象和影响，保存现场；按时间和 rank 找最早异常；用版本、step、batch 和资源信号建立因果假设；通过受控实验验证；在恢复后检查状态连续性并记录证据边界。
+中心思想：训练故障定位从保存现场开始：确认作业状态、版本、时间线和各 rank 的最后进展。之后按症状检查模型数值、优化更新、内存域、通信、计算时间线、数据供给和 checkpoint 状态，逐步缩小原因。
 
-## 研究证据记录
+## 本章面试题
 
-本章的来源版本、证据边界和未验证项见[研究记录](../../../research/book23-training-fault-diagnosis-2026-12-02.md)。
+中心思想：本节提供机制、估算、配置/协议、故障/安全、容量/成本、系统设计和证据边界题目，并给回答要点。

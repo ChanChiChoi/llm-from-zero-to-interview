@@ -1,151 +1,151 @@
-# 第 28 章 RadixAttention 与 Prefix Sharing
+# 第 28 章：RadixAttention 与 Prefix Sharing 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章解释 RadixAttention 如何用 radix tree 共享多请求或多轮程序的公共 token 前缀，说明节点分裂/合并、KV block 映射、前缀匹配与淘汰如何影响 prefill 复用，并界定它与普通 prefix cache 的关系。
+上一章看了 SGLang Runtime 如何执行一条请求。本章只盯住一个问题：**如果很多请求开头都一样，系统能不能不把这段相同内容重复计算？**
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 28.0 本讲范围与资料
+## 28.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：解释 RadixAttention 如何用 radix tree 共享多请求或多轮程序的公共 token 前缀，说明节点分裂/合并、KV block 映射、前缀匹配与淘汰如何影响 prefill 复用，并界定它与普通 prefix cache 的关系。
+中心思想：本章从请求例子讲 prefix sharing，再解释 Radix tree 的匹配、切分、插入、保留与淘汰。重点是理解它对实际服务有什么帮助，以及怎么判断命中是否真的改善了延迟。
 
-### 28.1 本章目标
+## 28.1 本章目标
 
-本节列出本章的可检验目标，涵盖：Prefix sharing 为什么是复杂 LLM programs 的核心性能机会；RadixAttention 和普通 prefix cache 的直觉差异；Trie、radix tree、token prefix、KV cache value 分别是什么；Longest prefix match、insert、split、evict 的基本流程；RadixAttention 如何减少 prefill 计算。
+中心思想：读完后，你应该能用一个业务请求说明：
 
-### 28.2 Prefix sharing 是什么
+## 28.2 Prefix sharing 是什么
 
-Prefix sharing 指多个请求或多个 generation call 共享同一段 token 前缀。
+中心思想：Prefix sharing 就是多个请求开头有一段完全相同、可复用的模型输入。
 
-### 28.3 为什么 prefix sharing 能省 prefill
+## 28.3 为什么 prefix sharing 能省 prefill
 
-如果两个请求前 8000 个 token 相同，那么这 8000 个 token 的 K/V 在相同模型、相同 tokenizer、相同位置和相同附加条件下也是相同的。
+中心思想：Prefill 是模型读取输入 prompt、为后续生成准备状态的阶段。同一段输入如果反复出现，模型可能反复做同一段前向计算。
 
-### 28.4 为什么复杂 LLM 程序特别需要 prefix sharing
+## 28.4 为什么复杂 LLM 程序特别需要 prefix sharing
 
-SGLang 的思路是：frontend language 让程序结构更显式，backend runtime 用 RadixAttention 自动利用共享前缀。
+中心思想：复杂应用经常围绕同一份上下文连续调用模型。退换货助手可能先抽取订单事实，再生成三个候选回复，最后让模型检查哪个回复符合政策。
 
-### 28.5 普通 prefix cache 的局限
+## 28.5 普通 prefix cache 的局限
 
-第 23 章讲过 vLLM 的 prefix caching：它通常基于 KV block hash 复用已经计算过的 full blocks。
+中心思想：“普通 cache”可能指整条输入到结果的字典，也可能指推理系统里的 KV prefix cache。这两种缓存不要混为一谈。
 
-### 28.6 Trie 和 radix tree
+## 28.6 Trie 和 radix tree
 
-要理解 RadixAttention，先理解 trie 和 radix tree。
+中心思想：Trie（前缀树）把共享开头放在公共路径上。三条请求共享退换货政策，之后分别问配送时效、商品损坏和退款到账时间，树可以这样表示：
 
-### 28.7 RadixAttention 的数据结构直觉
+## 28.7 RadixAttention 的数据结构直觉
 
-真实实现会更复杂，尤其要和 GPU memory pool、paged KV layout、并发调度结合。但学习时先抓住这个抽象就够了。
+中心思想：可以把 Radix tree 想成一张目录：目录路径表示已见过的 token 前缀，路径关联着 KV cache 的位置。新请求来时，Runtime 沿着目录查找它能复用的公共开头。
 
-### 28.8 KV cache value 是什么
+## 28.8 KV cache value 是什么
 
-Radix tree 的 key 是 token prefix，value 不是最终文本答案，而是 KV cache。
+中心思想：Radix tree 记录的不是最终答案，而是模型处理历史 token 后留下的 KV cache 状态。它让模型继续处理后面的 token 时，可以读回之前上下文的状态。
 
-### 28.9 Longest prefix match
+## 28.9 Longest prefix match
 
-新请求到来时，RadixAttention 最重要的操作是最长前缀匹配。
+中心思想：新请求到来时，Runtime 从输入开头开始找最长的、当前可用的匹配前缀。找到的匹配越长，理论上越少重复处理输入；从第一个不匹配位置开始，后面的部分通常不能跳过来单独复用。
 
-### 28.10 为什么需要 split
+## 28.10 为什么需要 split
 
-二者共享 `[A B]`，但从第三个 token 开始分叉。
+中心思想：假设缓存目录里先记录了一条较长路径：“共同规则 + 政策条款 A + 订单 1001”。后来来了一条新请求：“共同规则 + 政策条款 B + 订单 1002”。
 
-### 28.11 Insert 流程
+## 28.11 Insert 流程
 
-当一个请求完成 prefill 或生成了新 token 后，runtime 可以把新 token 序列插入 radix tree。
+中心思想：有新的可复用 KV 状态时，Runtime 会把它登记到前缀目录。可以先按以下步骤理解：
 
-### 28.12 一个完整例子：多轮 chat
+## 28.12 一个完整例子：多轮 chat
 
-第一次请求结束后，树里可能有
+中心思想：员工连续咨询同一笔订单。第一轮请求带有系统规则、退换货政策和“我的商品缺件”；第二轮请求会把需要的对话历史和新问题一起提交。
 
-### 28.13 一个完整例子：few-shot batch
+## 28.13 一个完整例子：few-shot batch
 
-`P` 越长，RadixAttention 的收益越明显。
+中心思想：离线评测时，团队可能用同一组示例让模型回答几千条退换货问题。每条请求都有相同指令和示例，变化部分是当前订单和问题。
 
-### 28.14 一个完整例子：self-consistency
+## 28.14 一个完整例子：self-consistency
 
-有 RadixAttention 后，`P` 只需要计算一次，后续分支从同一个 KV prefix 开始 decode。
+中心思想：Self-consistency 会对同一个问题生成多个候选答案，再比较或投票。退换货助手可以对一个边界案例生成三种解释，再由检查步骤选出符合政策的一种。
 
-### 28.15 一个完整例子：Tree-of-Thought
+## 28.15 一个完整例子：Tree-of-Thought
 
-Tree-of-Thought 是 RadixAttention 最直观的例子之一。
+中心思想：Tree-of-Thought 会从一个问题扩展多个候选思路，再继续展开或评估。它天然形成“共同问题 → 不同分支 → 分支各自的后续内容”这样的结构。
 
-### 28.16 RadixAttention 和 attention kernel 的关系
+## 28.16 RadixAttention 和 attention kernel 的关系
 
-名字里有 Attention，容易让人误以为 RadixAttention 是一种 attention 计算公式。
+中心思想：名字里有 Attention，容易把 RadixAttention 当成另一种 attention 算法。工程上要把两层分开：
 
-### 28.17 和 memory pool 的协同
+## 28.17 和 memory pool 的协同
 
-如果 radix tree 里有节点，但 memory pool 中对应 KV 已经被覆盖，就会读错 cache。
+中心思想：树目录知道“缓存在哪里”，memory pool 负责“KV 实际占哪些内存”。两者必须维护一致：
 
-### 28.18 Ref count：哪些节点不能淘汰
+## 28.18 Ref count：哪些节点不能淘汰
 
-这和普通缓存不同：普通缓存淘汰最多导致下次 miss；KV cache 如果淘汰了正在运行请求需要读取的内容，会导致错误生成甚至崩溃。
+中心思想：当一个请求命中前缀并正在继续生成时，它还要读取该前缀对应的 KV。Runtime 会用锁、引用状态或同类保护机制，避免正在使用的缓存被当成可回收空间。
 
-### 28.19 Eviction：为什么通常淘汰叶子
+## 28.19 Eviction：为什么通常淘汰叶子
 
-Radix tree 中，内部节点可能被很多子路径共享。
+中心思想：显存紧张时，Runtime 需要释放一些 KV cache。当前 SGLang 官方淘汰说明把候选限制为可淘汰的叶子：KV 仍存在、没有正在使用它的请求锁，而且没有仍持有 KV 的子节点挡在下面。
 
-### 28.20 LRU 为什么不总是最优
+## 28.20 LRU 为什么不总是最优
 
-LRU 的直觉是：最近用过的 prefix 未来更可能再次被用到。
+中心思想：LRU（最近最少使用）按“多久没访问”选择缓存，简单且适合很多一般负载。可它只看访问新旧，不一定知道某段前缀每次能省多少计算。
 
-### 28.21 Scheduler 为什么要知道 cache hit length
+## 28.21 Scheduler 为什么要知道 cache hit length
 
-RadixAttention 的命中结果会改变 scheduler 对请求成本的估计。
+中心思想：两个请求的完整 prompt 长度相同，实际要重新处理的输入量可能不同。一个请求可能有很长的可用前缀，另一个可能完全没有命中。
 
-### 28.22 Cache-aware scheduling
+## 28.22 Cache-aware scheduling
 
-Cache-aware scheduling 指 scheduler 在选择请求时考虑 cache 命中情况。
+中心思想：Cache-aware scheduling 是一种调度思路：选择请求时，把缓存命中情况也作为成本信息。比如队列里有两条请求，一条完整输入较长但已经命中大部分前缀，另一条输入较短但没有命中；只看完整长度可能会误判谁更快处理。
 
-### 28.23 Token prefix 完全匹配，不是语义相似
+## 28.23 Token prefix 完全匹配，不是语义相似
 
-RadixAttention 匹配的是 token prefix 完全一致。
+中心思想：缓存匹配看的是模型输入 token 和缓存身份，不是“意思差不多”。以下变化都可能让前缀不同：
 
-### 28.24 正确性边界
+## 28.24 正确性边界
 
-工程上通常需要把这些条件编码进 cache key、cache namespace 或额外 metadata。
+中心思想：复用 KV 之前，系统必须确认缓存属于兼容的模型上下文。token 前缀相同是重要条件，但在实际服务里还要关注模型和 KV 布局、LoRA/adapter、cache salt 或其他隔离命名空间，以及多模态媒体身份。
 
-### 28.25 多模态场景
+## 28.25 多模态场景
 
-但真正送入模型的是视觉 encoder 产生的 embedding 或一组 image tokens。
+中心思想：多模态请求中，人看到的文本可能只有一个 `<image>` 占位符，模型实际处理的图像内容却不同。仅比较这个占位符不足以判断两条请求的视觉上下文相同。
 
-### 28.26 与 vLLM prefix caching 的对比
+## 28.26 与 vLLM prefix caching 的对比
 
-SGLang 的 RadixAttention 更强调复杂 LLM program 中的共享前缀自动复用。
+中心思想：两者都能在条件满足时复用已有 KV 前缀。比较它们时，聚焦实现选择和你的负载，不要先下“哪套框架一定更快”的结论。
 
-### 28.27 RadixAttention 不适合解决什么
+## 28.27 RadixAttention 不适合解决什么
 
-如果瓶颈在 decode TPOT，而不是 prefill TTFT，RadixAttention 的收益也可能不明显。
+中心思想：RadixAttention 不是万能加速按钮。它不能直接解决：
 
-### 28.28 典型收益场景
+## 28.28 典型收益场景
 
-如果满足这些特征，RadixAttention 很可能明显降低 TTFT 和 prefill 成本。
+中心思想：可以优先验证这类请求：
 
-### 28.29 常见性能现象
+## 28.29 常见性能现象
 
-这是正常现象。RadixAttention 主要减少 prefill，TPOT 更多取决于 decode step、KV 读取、batch size 和 attention backend。
+中心思想：命中率是线索，不是最终目标。应同时看命中长度、节省的输入处理工作（若版本暴露该数据）、端到端 TTFT、吞吐、显存和错误率。
 
-### 28.30 调试 RadixAttention 的思路
+## 28.30 调试 RadixAttention 的思路
 
-不要只看“开启了 RadixAttention”。开启不代表一定命中，命中也不代表一定提升端到端指标。
+中心思想：按这个顺序排查，比先改 LRU 参数更快：
 
-### 28.31 面试官会怎么问
+## 28.31 面试官会怎么问
 
-回答要点：它是 SGLang runtime 的自动 KV cache 复用机制，用 radix tree 管理 token prefix 到 KV cache 的映射，新请求通过最长前缀匹配复用已有 KV，只对未命中 suffix 做 prefill。
+中心思想：**问题一：RadixAttention 在工程上解决什么问题？**
 
-### 28.32 标准回答模板
+## 28.32 标准回答模板
 
-本节梳理“讲讲 SGLang 的 RadixAttention”的回答范围，聚焦解释 RadixAttention 如何用 radix tree 共享多请求或多轮程序的公共 token 前缀，说明节点分裂/合并、KV block 映射、前缀匹配与淘汰如何影响 prefill 复用，并界定它与普通 prefix cache 的关系。
+中心思想：面试时可以用下面这段作为起点，再按岗位要求补实现细节：
 
-### 28.33 小练习
+## 28.33 小练习
 
-本节围绕“RadixAttention 与 Prefix Sharing”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 28.34 本章总结
+## 28.34 本章总结
 
-RadixAttention 的核心不是改变 Transformer attention 的计算公式，而是在 serving runtime 中自动管理 prefix sharing。
+中心思想：RadixAttention 通过 Radix tree 管理可复用的 KV 前缀，主要机会是少做重复 prefill。树上的公共路径帮助系统识别请求共享部分；分叉、页面粒度、缓存空间、淘汰和 namespace 决定实际能复用多少。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-sglang-runtime-agent-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

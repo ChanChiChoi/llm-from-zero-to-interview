@@ -1,167 +1,171 @@
-# 第 39 章 Chunked Prefill 与 Disaggregated Prefill
+# 第 39 章：Chunked Prefill 与 Disaggregated Prefill 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章区分单引擎内的 chunked prefill 与跨引擎的 disaggregated prefill，说明长 prompt 分块怎样与 decode 调度交错以限制阻塞，并分析 chunk size、KV 传输和 ITL/TTFT 的条件化影响。
+上一章讨论了 Prefill 和 Decode 分到不同实例后，KV Cache 怎样从一边交给另一边。本章接着解决两个容易混为一谈的问题：长输入能不能分段处理？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 39.0 本讲范围与资料
+## 39.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：区分单引擎内的 chunked prefill 与跨引擎的 disaggregated prefill，说明长 prompt 分块怎样与 decode 调度交错以限制阻塞，并分析 chunk size、KV 传输和 ITL/TTFT 的条件化影响。
+中心思想：本章从一个长请求和几个短请求同时到来的场景出发，说明 Chunked Prefill 的执行过程、它与连续批处理的关系、分块大小的取舍，以及它和 Prefill/Decode 分离、KV 传输、Prefix Cache、Speculative Decoding、Pipeline Parallel 的边界。
 
-### 39.1 本章目标
+## 39.1 本章目标
 
-本节列出本章的可检验目标，涵盖：为什么长 prompt prefill 会成为 serving 瓶颈；Chunked Prefill 解决什么问题；Chunked Prefill 和普通 prefill 的区别；Disaggregated Prefill 和 PD 分离是什么关系；Chunked Prefill 如何影响 TTFT、TPOT 和吞吐。
+中心思想：读完本章，你应该可以做到：
 
-### 39.2 长 Prompt Prefill 的问题
+## 39.2 长 Prompt Prefill 的问题
 
-这就是前面章节说过的 prefill interruption。
+中心思想：假设服务里有三个请求：
 
-### 39.3 为什么不能总是一次性 Prefill
+## 39.3 为什么不能总是一次性 Prefill
 
-一次性 prefill 的流程很简单 需要关注：实现简单；KV 生成一次完成；状态机简单；没有 chunk 边界管理。
+中心思想：一次性处理输入的流程容易理解：
 
-### 39.4 什么是 Chunked Prefill
+## 39.4 什么是 Chunked Prefill
 
-Chunked Prefill 指的是把一个长 prompt 拆成多个 token chunk，分多次 prefill 执行。
+中心思想：Chunked Prefill 把输入 token 序列切成几段，在多次执行中逐步完成 Prefill。假设输入有 32,000 个 token，某次调度决定每轮最多处理 4,000 个输入 token，那么请求会被依次推进：
 
-### 39.5 Chunked Prefill 的直觉
+## 39.5 Chunked Prefill 的直觉
 
-可以把长 prompt prefill 想成一个很大的任务。
+中心思想：看一个只有一条长请求和一条 Decode 请求的简化过程。
 
-### 39.6 Chunked Prefill 解决什么问题
+## 39.6 Chunked Prefill 解决什么问题
 
-第一，降低 prefill 对 decode 的长时间阻塞。
+中心思想：它最直接解决的是**长 Prefill 一次占用太久时，调度器缺少中途调整机会**。在长短请求混合的工作负载中，合理安排 chunk 可以让短请求或已有 Decode 更早得到资源。
 
-### 39.7 Chunked Prefill 不解决什么问题
+## 39.7 Chunked Prefill 不解决什么问题
 
-如果系统仍然是 unified engine，P/D 仍然会共享同一组 GPU，只是 prefill interruption 被缓解。
+中心思想：Chunked Prefill 自己不会把 Prefill 和 Decode 放到不同机器，也不会替你选 Prefill 节点、分配 KV Cache、传输 KV、恢复失败请求或隔离租户。
 
-### 39.8 Chunked Prefill 和 Continuous Batching
+## 39.8 Chunked Prefill 和 Continuous Batching
 
-Continuous batching 的核心是：每个 step 动态组合请求，而不是固定一个 batch 从头跑到尾。
+中心思想：Continuous Batching（连续批处理）说的是请求怎样动态加入或离开批次：请求完成后释放位置，新请求可以进入后续批次，不必等一组固定请求全部结束。
 
-### 39.9 Chunk Size 的影响
+## 39.9 Chunk Size 的影响
 
-Chunk size 是 Chunked Prefill 的核心参数。
+中心思想：chunk 大小控制单个 Prefill 工作单元有多大。调小它，通常会增加长输入被拆分的次数，也让调度器有更多机会插入其他工作；调大它，分块次数会减少，但一次工作更重，其他请求等待它结束的时间也可能变长。
 
-### 39.10 Chunked Prefill 对 TTFT 的影响
+## 39.10 Chunked Prefill 对 TTFT 的影响
 
-对一个长 prompt 请求来说，first token 必须等完整 prompt 的 KV 都准备好，才能开始生成。
+中心思想：TTFT 是从请求进入服务到客户端收到首 token 的时间。长请求的首 token 需要等到模型处理了足够的输入上下文；chunking 不会跳过这段计算。
 
-### 39.11 Chunked Prefill 对 TPOT 的影响
+## 39.11 Chunked Prefill 对 TPOT 的影响
 
-Chunked Prefill 可以让 decode step 更频繁地插入，从而降低 TPOT tail latency。
+中心思想：TPOT 用来描述生成 token 的平均间隔表现；服务监控中也经常看 ITL 或 token 间隔的分位数。Prefill 如果在 Decode 工作之间以很大的、不可打断的批次运行，可能让活跃请求等待更久。
 
-### 39.12 Chunked Prefill 对吞吐的影响
+## 39.12 Chunked Prefill 对吞吐的影响
 
-从吞吐角度看，Chunked Prefill 有两面性。
+中心思想：吞吐取决于单位时间完成了多少有用工作，以及系统是否满足服务延迟要求。分块可能让调度器把不同类型的工作更好地混合，也可能增加调度和 KV 读取成本；它既可能提高吞吐，也可能降低吞吐。
 
-### 39.13 Chunked Prefill 的状态机
+## 39.13 Chunked Prefill 的状态机
 
-一个支持 Chunked Prefill 的请求，不再只有 `WAITING -> PREFILLING -> DECODING`。
+中心思想：没分块时，初学者通常把请求看作：
 
-### 39.14 Position 和 Attention Mask
+## 39.14 Position 和 Attention Mask
 
-虽然 prompt 被切成多个 chunk，但对模型来说，它必须等价于一次性处理完整 prompt。
+中心思想：分块不能让模型把每一段都当作一条从位置 0 开始的新输入。第二段仍是原 prompt 的后续位置；后面的 token 也必须能看到它按因果顺序应当看到的前文状态。
 
-### 39.15 KV Block 写入
+## 39.15 KV Block 写入
 
-Chunked Prefill 会逐步写入 KV block。
+中心思想：每段输入处理后，会产生这段输入对应的 KV 状态。运行时需要把状态写入请求可引用的 KV Cache 区域，并让后续段知道哪些前文 KV 已经有效。
 
-### 39.16 Chunk 边界和 Block 边界
+## 39.16 Chunk 边界和 Block 边界
 
-chunk size 和 KV block size 不一定相同。
+中心思想：Chunk 边界是一次执行结束的位置；KV block 边界是缓存管理单位的边界。两者不要求天然相同。
 
-### 39.17 Disaggregated Prefill 是什么
+## 39.17 Disaggregated Prefill 是什么
 
-它通常指把 prefill 阶段从统一 serving engine 中拆出来，使用独立的 prefill workers 或 prefill pool 来处理输入阶段。
+中心思想：Disaggregated Prefill 把 Prefill 和 Decode 分配到不同的实例或资源池。典型请求路径是：
 
-### 39.18 Chunked Prefill vs Disaggregated Prefill
+## 39.18 Chunked Prefill vs Disaggregated Prefill
 
-本节通过对照表梳理“Chunked Prefill vs Disaggregated Prefill”，围绕维度、Chunked Prefill、Disaggregated Prefill等维度分析机制差异和适用条件。
+中心思想：最容易记的方法是问两个问题：**一个长输入一次算多少？**这是 chunking；**输入和生成分别在哪运行？**这是 disaggregation。不要把“Prefill 分离”说成“Prefill 一定分块”，也不要把“分块 Prefill”说成“已经做了 P/D 分离”。
 
-### 39.19 三种架构对比
+## 39.19 三种架构对比
 
-特点：P/D 资源隔离，同时 prefill 内部也有更细粒度调度，但 KV transfer 和状态最复杂。
+中心思想：先看三种可落地的形态：
 
-### 39.20 Chunked Prefill 和 KV Transfer
+## 39.20 Chunked Prefill 和 KV Transfer
 
-在 PD 分离中，Chunked Prefill 会影响 KV transfer。
+中心思想：在同一引擎里，chunk 处理后生成的 KV 通常留在本地 KV Cache 中，供下一段或后续 Decode 使用。若 Prefill 与 Decode 分离，KV 最终还要让 Decode 侧可用。
 
-### 39.21 流水化 Prefill 和 Transfer
+## 39.21 流水化 Prefill 和 Transfer
 
-这样 final chunk 完成后，前面的 KV 可能已经传完。
+中心思想：下面是帮助理解的时间线。它假设系统允许 Prefill 按段产生可传输的 KV，并且 Decode 侧可以提前接收：
 
-### 39.22 Decode 能不能提前开始
+## 39.22 Decode 能不能提前开始
 
-一个常见问题是：Prompt 还没全部 prefill 完，decode 能不能开始？
+中心思想：先把“开始”拆成两件事：
 
-### 39.23 Prefill Chunk 的调度优先级
+## 39.23 Prefill Chunk 的调度优先级
 
-关键是不要让长 prompt 饿死短请求，也不要让长 prompt 自己永远跑不完。
+中心思想：分块让 scheduler 能在 chunk 边界重新选择工作，但 scheduler 需要决定谁先运行。常见策略可以按目标理解：
 
-### 39.24 Fairness：短请求和长请求
+## 39.24 Fairness：短请求和长请求
 
-没有 Chunked Prefill 时，长请求一旦开始 prefill，短请求只能等。
+中心思想：如果 scheduler 永远优先新短请求，长请求可能被一批又一批新请求挤到后面；如果一旦开始就让长请求跑完整个输入，短请求和活跃 Decode 又可能等得太久。
 
-### 39.25 Backpressure
+## 39.25 Backpressure
 
-Chunked Prefill 和 PD 分离结合时，backpressure 很重要。
+中心思想：当 Prefill 的速度高于 KV 传输或 Decode 消费速度时，已经算好的 KV 会排队等待。队列持续增长意味着系统正在积累未完成工作，显存或主存空间也可能被这些状态占用。
 
-### 39.26 Chunked Prefill 的 Metadata
+## 39.26 Chunked Prefill 的 Metadata
 
-它会影响 scheduler、KV manager、transfer backend 和 request state machine。
+中心思想：要在多个调度轮次中继续同一个 Prefill，运行时需要能找回请求的进度和上下文。概念上要管理：
 
-### 39.27 Chunked Prefill 的失败处理
+## 39.27 Chunked Prefill 的失败处理
 
-第二，chunk 已 prefill，但 transfer 失败。
+中心思想：分块会带来中途失败的可能：一个 chunk 失败、worker 重启、KV 写入失败、传输失败、请求被取消，或目标 Decode 实例失联。
 
-### 39.28 Chunked Prefill 和 Prefix Cache
+## 39.28 Chunked Prefill 和 Prefix Cache
 
-Chunked Prefill 可以和 prefix cache 结合。
+中心思想：Prefix Cache 命中后，系统可以复用此前算出的前缀状态，只对未命中的后缀继续 Prefill。若请求的输入很长，后缀仍然可能需要分块。
 
-### 39.29 Chunked Prefill 和 Speculative Decoding
+## 39.29 Chunked Prefill 和 Speculative Decoding
 
-Chunked Prefill 和 speculative decoding 是两类不同优化。
+中心思想：这两个名字都有“把工作拆小或提前做”的直觉，但作用阶段不同：
 
-### 39.30 Chunked Prefill 和 Pipeline Parallel
+## 39.30 Chunked Prefill 和 Pipeline Parallel
 
-一个长 prompt chunk 仍然可以通过 pipeline parallel 的多个 stage 执行。
+中心思想：Pipeline Parallel 把模型层分布到多个 stage；Chunked Prefill 把输入 token 序列拆成多次工作。这是两个不同维度的切分，可以单独使用，也可以组合。
 
-### 39.31 实现 Chunked Prefill 的简化伪代码
+## 39.31 实现 Chunked Prefill 的简化伪代码
 
-真实系统还要处理 KV block、position、attention metadata、prefix cache、优先级、abort 和 transfer。
+中心思想：下面用伪代码说明 scheduler 需要做的判断。它不是 vLLM、SGLang 或其他框架的真实实现，也没有规定线程、内核或 KV 分配 API：
 
-### 39.32 常见实现坑
+## 39.32 常见实现坑
 
-Chunked Prefill 常见坑包括 需要关注：position id 从每个 chunk 重新开始；chunk 之间 attention mask 不正确；前面 chunk 的 KV 没有加入后续 chunk 的 context；block table 更新不完整。
+中心思想：排查时先用请求轨迹把一条请求串起来：到达、排队、每个 chunk 开始和结束、KV 写入、传输、Decode 就绪、首 token、取消或完成。时间线上通常比单看某个总耗时更容易发现卡点。
 
-### 39.33 什么时候应该使用 Chunked Prefill
+## 39.33 什么时候应该使用 Chunked Prefill
 
-适合使用 Chunked Prefill 的场景 需要关注：prompt 长度分布长尾明显；系统中短请求和长请求混合；decode streaming 平滑度要求高；unified engine 中 prefill interruption 明显。
+中心思想：值得评估分块的典型信号是：真实流量中长输入和短请求并存；Decode token 间隔在长 Prefill 到达时出现尖峰；或者 batch 的单轮工作量过大，导致排队和尾延迟不稳定。
 
-### 39.34 如何调参
+## 39.34 如何调参
 
-调参目标不是单点最优，而是在吞吐、TTFT、TPOT 和公平性之间找到平衡。
+中心思想：把调参做成可复现的小实验：
 
-### 39.35 面试官会怎么问
+## 39.35 面试官会怎么问
 
-回答要点：把长 prompt 的 prefill 按 token chunk 切成多次执行，每个 chunk 仍经过完整模型层。它把一个大 prefill 任务拆成多个可调度单元，缓解长 prefill 阻塞 decode 和短请求的问题。
+中心思想：**问：Chunked Prefill 解决什么问题？**
 
-### 39.36 标准回答模板
+## 39.36 标准回答模板
 
-本节梳理“Chunked Prefill 和 Disaggregated Prefill 有什么区别”的回答范围，聚焦区分单引擎内的 chunked prefill 与跨引擎的 disaggregated prefill，说明长 prompt 分块怎样与 decode 调度交错以限制阻塞，并分析 chunk size、KV 传输和 ITL/TTFT 的条件化影响。
+中心思想：面试中可以这样回答：
 
-### 39.37 小练习
+## 39.37 小练习
 
-本节围绕“Chunked Prefill 与 Disaggregated Prefill”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：**练习一：画执行轨迹**
 
-### 39.38 本章总结
+## 39.38 本章总结
 
-Chunked Prefill 是把长 prompt prefill 切成多个 token chunk 执行，让 scheduler 可以在 chunk 边界做调度决策。
+中心思想：Chunked Prefill 把长输入处理拆成多个调度工作单元。它让调度器有机会在段与段之间重新安排任务，但不保证每种延迟或吞吐指标自动改善。
 
-## 研究证据记录
+## 39.39 研究证据记录
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-pd-disaggregation-evidence-2026-12-02.md)。
+中心思想：本章来源版本、证据边界和未验证项见研究记录。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

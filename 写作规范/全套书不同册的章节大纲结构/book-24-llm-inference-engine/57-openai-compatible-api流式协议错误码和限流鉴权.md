@@ -1,194 +1,239 @@
-# 第 57 章 OpenAI-compatible API、流式协议、错误码和限流鉴权
+# 第 57 章：OpenAI-compatible API、流式协议、错误码和限流鉴权 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章定义教学版 OpenAI-compatible API 的稳定边界，覆盖请求字段、流式事件、错误码、取消、usage、限流与鉴权，说明协议兼容要验证语义与状态生命周期而非只检查 HTTP 状态码。
+一个用户点下“发送”后，服务端要在几十个环节里把请求安全地送到模型，再把结果交回来。普通 JSON 接口会等完整答案生成后再响应；流式接口会先发出响应头，再一点点传回输出。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 57.0 本讲范围与资料
+## 57.0 本讲范围与资料
 
-本章聚焦教学版 serving engine 如何暴露 OpenAI-compatible API 的稳定工程边界。
+中心思想：本章讲一个面向文本生成的 OpenAI-compatible API 子集，覆盖请求校验、Chat Completions、SSE、错误、鉴权、限流、取消和日志。
 
-### 57.1 本章目标
+## 57.1 本章目标
 
-本节列出本章的可检验目标，涵盖：为什么很多 serving 系统要兼容 OpenAI API；/v1/chat/completions 和 /v1/completions 的核心差异；chat messages 如何转成 prompt 和 token ids；SSE streaming 协议如何组织增量输出；非流式和流式接口的状态管理差异。
+中心思想：读完后，你应该能够：
 
-### 57.2 为什么要兼容 OpenAI API
+## 57.2 为什么要兼容 OpenAI API
 
-OpenAI-compatible API 已经成为事实标准之一。
+中心思想：很多 SDK、业务服务、评测工具和开发者工具已经能发送 OpenAI 风格的请求。提供兼容接口，可以复用客户端接入方式，降低用户第一次调用的成本。
 
-### 57.3 常见 endpoint
+## 57.3 常见 endpoint
 
-它接收 messages，返回 assistant message。
+中心思想：文本生成服务常见入口可能包括：
 
-### 57.4 Chat Completions 和 Completions
+## 57.4 Chat Completions 和 Completions
 
-对 engine 来说，两者最终都会变成 token ids。
+中心思想：两个接口最终都要让模型拿到 token IDs，但到达 tokenizer 之前的工作不同。
 
-### 57.5 Chat template
+## 57.5 Chat template
 
-API 层要把 messages 渲染成模型期望的 prompt。
+中心思想：模型训练时可能看到特定的消息边界标记、角色标记和 assistant 起始标记。API 层要按这个模型对应的 chat template 将 messages 转为模型认识的输入。
 
-### 57.6 请求字段校验
+## 57.6 请求字段校验
 
-不要让明显非法请求进入 tokenizer、router 或 GPU engine。
+中心思想：请求进入 tokenizer 或 GPU 之前，先做低成本检查。接入时要对照本服务的 schema，而不是照抄一份字段清单后假设所有模型都支持它。
 
-### 57.7 从 API request 到 EngineRequest
+## 57.7 从 API request 到 EngineRequest
 
-API request 不应该直接作为 engine 内部对象。
+中心思想：API request 是面向调用方的协议对象；EngineRequest 是面向调度和生成的内部对象。两者分开后，可以在不让 scheduler 依赖 HTTP 细节的情况下维护 API 兼容层。
 
-### 57.8 非流式响应
+## 57.8 非流式响应
 
-API server 把请求交给 engine，然后等待完整输出。
+中心思想：非流式请求会等到生成结束，再一次性返回完整响应：
 
-### 57.9 流式响应
+## 57.9 流式响应
 
-流式接口会在生成过程中逐步返回 token delta。
+中心思想：流式响应会在生成过程中把小段结果发给客户端。Chat Completions 常见做法是在 HTTP body 中使用 SSE 格式：每个事件是一段 UTF-8 文本，事件之间用空行分开。
 
-### 57.10 SSE 的几个坑
+## 57.10 SSE 的几个坑
 
-本节串联 SSE 的事件终止符、代理缓存、客户端断连和 delta 语义，说明协议边界如何影响增量解析、及时传输与取消传播。
+中心思想：SSE 最常见的问题不是 JSON 内容错，而是客户端和中间代理没有及时收到完整事件。按事件边界、代理行为和请求生命周期逐项检查。
 
-#### 57.10.1 每个事件要以空行结束
+### 57.10.1 每个事件要以空行结束
 
-本节解释 SSE 以空行划分事件的协议边界，并说明缺少事件终止符时客户端会继续等待、无法及时解析增量。
+中心思想：SSE 事件以空行结束。缺少空行时，客户端可能继续缓存当前事件；如果连接在空行前结束，这个未完成事件不会被按完整事件派发。
 
-#### 57.10.2 不要缓存响应
+### 57.10.2 不要缓存响应
 
-如果经过 nginx 或网关，还要避免 proxy buffering。
+中心思想：服务端应设置正确的 `Content-Type: text/event-stream`，并配置反向代理和网关不要把整段响应缓存到结束后才转发。否则模型可能已经生成了多个 delta，客户端却只在最后一次性收到。
 
-#### 57.10.3 处理 client disconnect
+### 57.10.3 处理 client disconnect
 
-断开后必须 cancel engine request。
+中心思想：客户端关页或网络断开后，服务端要把取消信号传给 engine。通常需要完成几个状态变化：
 
-#### 57.10.4 delta 不是完整文本
+### 57.10.4 delta 不是完整文本
 
-stream chunk 里的 `delta.content` 是增量文本。
+中心思想：`delta` 表示本次新增的内容。客户端需要按协议把可拼接的增量组合起来；服务端无需每次重发完整历史文本。
 
-### 57.11 finish_reason
+## 57.11 finish_reason
 
-`finish_reason` 告诉用户生成为什么结束。
+中心思想：`finish_reason` 是面向客户端的结束原因，服务端应把内部结束状态映射到已公布的协议值。不要把内部 enum、异常类名或某个框架专有字符串直接暴露给调用方。
 
-### 57.12 Usage 统计
+## 57.12 Usage 统计
 
-prompt_tokens 应该来自 tokenizer 后的长度。
+中心思想：计费、配额和容量分析都依赖 usage，因此要说清每个字段的计算口径。
 
-### 57.13 错误响应格式
+## 57.13 错误响应格式
 
-本节约定 OpenAI-compatible 错误对象中 message、type 和 param 字段的用途，保证客户端能解析错误原因并避免暴露内部细节。
-### 57.14 错误码分层
+中心思想：在 headers 发出前，服务端可以返回 JSON 错误对象。建议提供稳定机器码、可读说明、关联 ID 和可选字段名：
 
-本节按请求校验、身份认证、权限、上下文长度和限流等失败原因划分 HTTP 错误码，要求客户端能据此区分可重试与不可重试问题。
+## 57.14 错误码分层
 
-#### 57.14.1 400 Bad Request
+中心思想：错误码要告诉调用方“请求是否有效、能否重试、该改什么”。下表是教学服务可采用的分层方式，HTTP status 与机器码组合才是完整语义；不能只看一个 status 就盲目重试。
 
-本节将字段缺失、类型错误和取值越界归为请求校验错误，明确 400 与身份认证失败、权限不足的处理边界。
+### 57.14.1 400 Bad Request
 
-#### 57.14.2 401 Unauthorized
+中心思想：请求结构、字段类型、参数取值或模型参数组合不合法时，可以返回 400，并给稳定的 `code` 和相关 `param`。这类错误通常需要调用方修改请求后再提交。
 
-本节说明缺失或无效凭证属于认证失败，需与认证成功但无模型/租户权限的 403 区分。
+### 57.14.2 401 Unauthorized
 
-#### 57.14.3 403 Forbidden
+中心思想：缺少凭证、凭证格式错误、无效或已撤销时，返回认证失败。不要在错误消息中回显凭证内容；服务端记录 key 的内部 ID 即可。
 
-本节说明凭证有效但用户无模型或 tenant 权限时返回授权失败，并将鉴权与请求字段校验分开处理。
+### 57.14.3 403 Forbidden
 
-#### 57.14.4 413 Context Length Exceeded
+中心思想：认证成功但当前 tenant/user 无权访问请求中的模型或功能时，返回权限错误。这样可以将“身份无效”与“身份有效但没有这项权限”分开处理。
 
-prompt tokens + max_tokens 超过模型或服务限制。
+### 57.14.4 413 Context Length Exceeded
 
-#### 57.14.5 429 Rate Limit
+中心思想：本节标题沿用大纲中的叫法，但要区分 HTTP 413 的标准语义和服务自定义的 context error：RFC 9110 中 413 表示请求内容过大；某些 API 可能把超出模型上下文的请求也映射到 413，另一些 API 会返回 400 加专用错误码。
 
-租户或用户超过 QPS、并发、token rate 或配额限制。
+### 57.14.5 429 Rate Limit
 
-#### 57.14.6 503 Service Unavailable
+中心思想：429 可以表示调用方触发速率、token、并发或预算策略；具体原因应通过稳定 `code` 区分。OpenAI 当前错误文档中 429 也涵盖速率以及余额/支出等限制；遇到 `Retry-After` 时，调用方应遵守其等待时间。
 
-服务过载、没有健康 worker、GPU 不可用、模型未加载。
+### 57.14.6 503 Service Unavailable
 
-### 57.15 流式错误怎么处理
+中心思想：服务当前无法处理请求，例如没有可用 worker、模型正在加载或系统暂时过载。若能确定是短暂状态，可返回 `Retry-After`；若原因是模型名错误或配置长期缺失，就应返回更准确、不可重试的错误。
 
-本节区分 stream 建立前可返回的 HTTP 错误与响应开始后的流内错误事件，说明两种阶段的错误表达和客户端处理边界。
+## 57.15 流式错误怎么处理
 
-#### 57.15.1 stream 开始前错误
+中心思想：流式处理有一个决定客户端行为的界线：HTTP headers/status 一旦发送，服务端就不能再把同一响应改成新的 HTTP status。应该根据错误发生时请求处于哪个状态来设计处理方式。
 
-如果还没发送任何 SSE event，可以直接返回普通 JSON 错误和对应 HTTP status。
+### 57.15.1 stream 开始前错误
 
-#### 57.15.2 stream 开始后错误
+中心思想：如果尚未发出响应头，鉴权失败、字段非法、模型权限不足、token 长度超限或入场失败，都可以返回对应 status 和普通 JSON 错误。
 
-如果已经发送了部分 token，HTTP status 已经是 200。
+### 57.15.2 stream 开始后错误
 
-### 57.16 鉴权
+中心思想：如果服务已经发出 200 和部分 token，后续 worker 故障不能再改为 HTTP 500。兼容层可以定义一个 SSE `event: error`，携带可公开的错误对象，再关闭响应；是否追加结束 sentinel，必须按本服务协议明确约定。
 
-日志里最多记录 api_key_id 或 hash 后的标识。
+## 57.16 鉴权
 
-### 57.17 权限模型
+中心思想：常见调用方式是在 HTTPS 请求头里发送 bearer 凭证：
 
-但 context length 这种检查必须等 tokenization 后才能准确判断。
+## 57.17 权限模型
 
-### 57.18 限流维度
+中心思想：认证回答“调用者是谁”，授权回答“这个身份能做什么”。先解析出 tenant 和凭证策略，再检查请求访问的模型、功能和资源范围。
 
-例如用户每分钟只发 2 个请求，但每个 prompt 100k tokens。
+## 57.18 限流维度
 
-### 57.19 token-based rate limit
+中心思想：LLM 请求成本差异很大。一个很短的请求和一个长上下文、高输出上限的请求，即使 QPS 相同，对 tokenizer、KV cache 和 GPU 的压力也不同。
 
-可以用 token bucket 做 tokens per minute 限制。
+## 57.19 token-based rate limit
 
-### 57.20 concurrency limit
+中心思想：token 限额可以采用“先预留、结束后结算”的办法。请求进入 tokenizer 后可获得输入 token 数；输出成本还未知，可以按请求允许的最大输出量预留预算。
 
-本节说明并发 slot 如何保护 engine 运行资源，并要求正常完成、生成错误和客户端断连等终止路径都释放占用。
-### 57.21 admission control 和 rate limit 的区别
+## 57.20 concurrency limit
 
-admission control 是系统容量维度的限制。
+中心思想：并发限制保护正在运行的请求和它们占用的执行资源。一个 request slot 需要有清楚的开始与结束定义。
 
-### 57.22 request_id、trace_id 和 idempotency_key
+## 57.21 admission control 和 rate limit 的区别
 
-本节区分 request_id、trace_id 与 idempotency_key 的作用：分别关联单次请求、跨服务追踪和重复提交控制。
+中心思想：这两个控制点都能拒绝请求，但拒绝原因不同：
 
-#### 57.22.1 request_id
+## 57.22 request_id、trace_id 和 idempotency_key
 
-本节说明 request_id 用于关联一次请求的日志、取消、路由映射和用户报障，并区分它与跨服务 trace_id 的作用范围。
+中心思想：三个 ID 解决不同问题。它们都不能替代彼此，也不应全部塞进高基数的 metrics label。
 
-#### 57.22.2 trace_id
+### 57.22.1 request_id
 
-本节说明 trace_id 如何贯穿 gateway、API server、tokenizer、router、worker 和输出流，支撑跨服务链路定位。
+中心思想：request_id 关联 API 层理解的一次调用。服务端应生成唯一 ID，返回给调用方，并用于应用日志、取消请求映射和客服排障。
 
-#### 57.22.3 idempotency_key
+### 57.22.2 trace_id
 
-如果它带着同一个 idempotency key 再发一次，服务端可以避免重复执行。
+中心思想：trace_id 用于把同一调用经过的多个服务联系起来，例如 gateway、API server、tokenizer、router、worker 和响应流。每一跳要传递或按可信规则创建 trace context，并限制敏感字段进入 span。
 
-### 57.23 日志和隐私
+### 57.22.3 idempotency_key
 
-本节为 LLM API 日志设定数据最小化和访问边界，优先记录 token 数、模型、租户、延迟和结束原因，调试 prompt 需受控。
-### 57.24 API 层指标
+中心思想：idempotency key 用来让客户端在不确定请求是否已被接收时安全重试，但服务端必须先定义具体语义。
 
-本节用 API 拒绝率、鉴权/校验错误和 router/engine 过载指标区分请求问题与服务端容量问题。
-### 57.25 OpenAI-compatible 不等于完全相同
+## 57.23 日志和隐私
 
-比如用户传了 `response_format={"type":"json_object"}`，以为服务一定输出 JSON。
+中心思想：Prompt、response、API key 都可能含敏感信息。默认日志应只保留排障所需的元数据：request ID、tenant 内部 ID、模型版本、prompt/completion token 数、状态码、稳定错误码、TTFT、端到端耗时和结束原因。
 
-### 57.26 最小请求处理流程
+## 57.24 API 层指标
 
-本节按低成本校验、鉴权与限流、tokenization、admission、engine 执行和流式返回组织请求处理顺序，并说明昂贵步骤何时发生。
-### 57.27 常见错误
+中心思想：API 层指标要和 engine 指标放在一起看，但 label 保持低基数。下面是可考虑的观测项：
 
-错误六：并发 slot 没有 finally release。
+## 57.25 OpenAI-compatible 不等于完全相同
 
-### 57.28 面试高频问题
+中心思想：把支持范围写成表格，SDK 使用者才知道实际会发生什么：
 
-回答要点：OpenAI API 是事实标准之一，兼容后可以复用 SDK、agent framework、评测工具和业务接入代码。但兼容要明确支持、忽略和不支持的字段，不能看起来兼容实际语义不一致。
+## 57.26 最小请求处理流程
 
-### 57.29 标准回答模板
+中心思想：可以按下面的执行顺序实现第一版：
 
-本节梳理“你会怎么把 LLM engine 包装成 OpenAI-compatible API”的回答范围，聚焦定义教学版 OpenAI-compatible API 的稳定边界，覆盖请求字段、流式事件、错误码、取消、usage、限流与鉴权，说明协议兼容要验证语义与状态生命周期而非只检查 HTTP 状态码。
+## 57.27 常见错误
 
-### 57.30 小练习
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-本节围绕“OpenAI-compatible API、流式协议、错误码和限流鉴权”安排教学实现、负载与指标实验等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+## 57.28 面试高频问题
 
-### 57.31 本章总结
+中心思想：它能复用已有 SDK 和调用习惯，但接口兼容不是字段长得像。要公开支持的字段、具体模型能力、stream payload、错误码和版本行为。新项目还要评估目标提供方当前推荐的接口形态。
 
-chat completions 的核心是把 messages 按模型 chat template 渲染成 prompt，再 tokenize 后交给 engine。
+### 57.28.1 为什么要做 OpenAI-compatible API？
 
-## 研究证据记录
+中心思想：它能复用已有 SDK 和调用习惯，但接口兼容不是字段长得像。要公开支持的字段、具体模型能力、stream payload、错误码和版本行为。新项目还要评估目标提供方当前推荐的接口形态。
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-distributed-engine-upgrade-evidence-2026-12-02.md)。
+### 57.28.2 请求怎么从 HTTP 进入 engine？
+
+中心思想：先限制 body 和连接成本，再认证身份、解析 JSON、校验字段和模型权限。之后用指定模型的 chat template 把 messages 渲染成 prompt，再 tokenize，检查上下文和配额，申请资源准入，构造内部 EngineRequest，最后提交到 engine。
+
+### 57.28.3 SSE 断开后怎么释放资源？
+
+中心思想：HTTP 连接断开是取消流程的起点，不是 GPU 工作已经停止的证据。API 层发送 cancel，scheduler 阻止后续步骤，engine 确认请求结束并回收 KV 后，服务再结算实际 usage 和归还并发资源。
+
+### 57.28.4 如何区分 429 和服务过载？
+
+中心思想：不能只靠状态码猜原因。服务应提供稳定错误码，并区分 tenant 配额、预算限制与系统暂时没有接收能力。调用方再依据 `Retry-After`、错误码和请求执行状态决定等待、修改参数或稍后重试。
+
+## 57.29 标准回答模板
+
+中心思想：面试官问“你会怎样把 LLM engine 包装成一个生产可用的兼容 API”，可以按下面顺序回答，并替换成自己项目的接口和数据：
+
+## 57.30 小练习
+
+中心思想：给一个 `stream=true` 的 chat 请求画出 API 到 engine 的流程。标出每一步需要哪些字段、哪些操作会访问 tokenizer/GPU，以及响应头在哪个位置发出。
+
+### 57.30.1 练习一：走一条请求
+
+中心思想：给一个 `stream=true` 的 chat 请求画出 API 到 engine 的流程。标出每一步需要哪些字段、哪些操作会访问 tokenizer/GPU，以及响应头在哪个位置发出。
+
+### 57.30.2 练习二：排查客户端收不到增量
+
+中心思想：API 日志显示 engine 每隔一段时间产出 delta，但浏览器只在请求结束后看到完整答案。按顺序检查直连 response、SSE 空行、代理 buffering、Content-Type 和客户端解析逻辑。
+
+### 57.30.3 练习三：模拟断连资源泄漏
+
+中心思想：客户端收到 3 个 chunk 后断网。列出请求状态、cancel 信号、engine 终态、KV 回收、usage 结算和并发 slot 的先后关系；再说明如果 engine 没确认取消就先释放 slot，会造成什么容量问题。
+
+### 57.30.4 练习四：设计错误契约
+
+中心思想：分别为无效 key、无模型权限、context 超限、tenant token 额度耗尽、worker 暂时无可用容量设计 status、稳定 `code`、用户处理建议和是否可重试。
+
+### 57.30.5 练习五：实现一个兼容性表
+
+中心思想：列出服务支持的 `model`、`messages`、`stream`、输出 token 上限、`usage` 和工具调用字段，写清每个模型是否支持，以及未支持参数会被拒绝还是忽略。
+
+## 57.31 本章总结
+
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 57.32 研究证据记录
+
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

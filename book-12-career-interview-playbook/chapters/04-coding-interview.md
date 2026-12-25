@@ -1,4 +1,4 @@
-# 第四章：Coding Interview：把模型语义写成可靠程序
+# 第 4 章：Coding Interview：把模型语义写成可靠程序
 
 大模型算法岗的 coding 面试，表面上是在共享编辑器里写几段 Python 或 PyTorch，实际上是在观察一件更难的事：你能不能把一个含糊的模型想法，翻译成输入输出明确、形状自洽、数值稳定、可以验证的程序。
 
@@ -2115,3 +2115,29 @@ Python 和 PyTorch 官方文档于 2026-12-01 复核；论文按列表中的固�
 初学者应先能够指出每个轴和每个 mask 的含义，知道 labels 为什么错位，知道 log probability 为什么不能直接当 probability。专家则要继续把实现放回训练目标、cache 状态、融合算子、低精度和单位任务成本中，解释一个优化究竟节省了什么，又引入了什么新边界。
 
 优秀的现场代码不一定最长，也不一定最短。它应该让别人能够看出输入如何流动、语义在哪里被保证、错误如何被发现，以及当规模从一个小例子扩大到真实模型时，哪些假设仍然成立。下一章进入 ML 与 LLM 基础面试，从这些可运行的模块回到概率、优化、泛化和训练目标，解释代码背后的数学。
+
+## 本章面试题
+
+**Q1：Coding 面试到底考什么？为什么“能跑/写得短”不是全部？**
+回答要点：考能否把问题转成清晰契约（输入/输出/形状/dtype/device/边界/错误）、写出正确可读代码、测试覆盖、复杂度/内存意识、调试定位、解释推理和协作。代码短可能隐藏假设/广 broadcast/缺测试/数值不稳；能跑也不代表对语义或规模正确。面试中先澄清输入/约束/接口，给最小正确实现/参考，再逐步优化/测试/说明取舍；留时间检查 shape/边界/异常和解释为什么，而不是直接堆代码。
+
+**Q2：张量的 shape/dtype/device/axis 为什么要先讲清？reshape、view、transpose、permute 有何区别？**
+回答要点：shape 每个轴应有语义（batch/seq/head/dim），dtype/device 要匹配运算与接口；错误常是轴顺序/广播/设备/dtype 隐式转换。reshape 可返回视图或拷贝、只改逻辑形状不回写元素顺序；view 要求连续内存/兼容 strides；transpose/permute 交换轴得到非连续视图，后续 matmul/reshape 可能需 contiguous 或改变语义；expand 是广播视图不复制、repeat 复制数据。面试时用具体 shape 手推每一步并检查是否能 view/内存开销。
+
+**Q3：因果语言模型损失怎样对齐 logits 和 labels？有哪些常见 bug？**
+回答要点：输入序列过模型得 logits[B,L,V]，预测下一个 token 应把 logits[:, :-1] 与 labels[:, 1:] 对齐；padding/ignore 位置不计损失，标签 shift 和 mask 要一致。损失通常对有效 token 求平均（或按全局有效 token 归一），分母要排除 ignore/padding；不能对 batch 各样本 mean 再平均导致长度偏差；logits 形状/词表/温度/softmax 与 log_softmax 数值稳定；测试要含 padding、短序列、全 ignore 和边界 token。
+
+**Q4：Mask 的语义和形状怎样规定？为什么先语义后形状？**
+回答要点：先确定要遮什么：padding 不能参与 attention/损失、causal 遮未来、prompt/context 不计算损失、某些样本/位置不可见；再决定生成 bool/int mask、形状/广播、softmax 前加 -inf 或 -1e9 与 dtype；不能让被 mask 位置仍影响权重/NaN。常见 bug：mask 方向反、维度 broadcast 错、用 0 代替 -inf、训练/推理 mask 不一致、padding token 计入 loss、空行 softmax 得到 NaN。用小手算/assert 和参考实现验证。
+
+**Q5：Multi-Head Attention 的投影、分头和合并怎样写清楚？**
+回答要点：输入 [B,L,D]，Q/K/V 线性投影到 [B,L,H,Dh]（或合并维 [B,L,H*Dh] 再 reshape/transpose 成 [B,H,L,Dh]）；scores=QK^T/sqrt(Dh)，加 causal mask 后 softmax 得权重，乘 V 再合并头/输出投影。要检查 H*Dh=D、transpose/contiguous、广播与 mask；GQA/MQA 共享 KV 头时重复/分组映射要正确，不能简单切错。训练需 dropout/输出投影/初始化；面试时用具体 B,L,H,Dh 走一遍并说明 FLOPs/内存/头数权衡。
+
+**Q6：位置编码与增量解码的 cache 契约是什么？**
+回答要点：位置编码（绝对/学习/RoPE/相对）给 token 顺序/距离信息；RoPE 在 Q/K 上按位置旋转，cache 必须保存已旋转/对应位置的 K/V 及当前 position/offset，解码新 token 用正确位置，不能从 0 重算。增量缓存要保存每层 K/V、序列长度、mask/attention 窗口、模型 dtype/设备；prefill 与 decode 的 position 对齐、截断/滑动窗口/批量拼接和 beam/投机分支要处理。换位置方案/长度外推/缓存 dtype 需验证数值与协议，不能只复制代码。
+
+**Q7：从 logits 到采样 token 的步骤与数值问题是什么？**
+回答要点：logits 先按温度缩放（T→0/贪心）、可选惩罚/屏蔽、top-k/top-p/min-p 过滤、重归一化再采样；mask 要在 softmax 前设 -inf；数值稳定用 log_softmax/减去 max、注意 fp16/bf16 溢出。温度改变分布尖锐度不是正确性；top-p 按累计概率质量、top-k 按数量；随机采样需 generator/seed 且 batch/设备影响可复现性。测试边界（全 -inf/NaN、温度 0、极小/大 logits）、贪心/采样分布与停止/EOS；采样参数与模型/模板版本一起记录。
+
+**Q8：Debug、测试、复杂度和代码质量怎样在面试中体现？**
+回答要点：先复现最小失败、固定输入/shape/dtype/seed，assert 中间形状/范围/设备，和参考/朴素实现对比，用梯度/数值检查定位；按输入→投影/reshape→mask→softmax→输出逐层缩小。测试覆盖正常/边界/异常/不同 batch/长度/设备/训练评估模式切换，数值容差说明；复杂度算时间/内存/显存（FLOPs、attention O(L²)、中间张量）并知道优化是否值得。代码质量是清晰命名/小函数/契约注释/错误信息/不隐藏广播或副作用/说明 trade-off；不要为短牺牲正确/可维护。

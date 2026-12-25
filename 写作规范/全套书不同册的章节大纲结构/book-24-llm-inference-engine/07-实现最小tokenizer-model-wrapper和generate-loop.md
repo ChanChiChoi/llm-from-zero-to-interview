@@ -1,83 +1,83 @@
-# 第 7 章 实现最小 tokenizer、model wrapper 和 generate loop
+# 第 7 章：实现最小 tokenizer、model wrapper 和 generate loop 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章实现不带 KV cache 的教学级单请求生成链路，将 tokenizer、model wrapper、logits 选择、停止条件和文本解码串联起来，并说明这条链路与 Transformers 高层 generate 接口的职责差异。
+从这一章开始，我们动手搭一条最小的生成链路。先不做服务端，也不做并发；我们只追踪一件事：把一段输入文本送进模型，拿到下一个 token，再把它接回输入，直到生成结束。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 7.0 本讲范围与资料
+## 7.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：实现不带 KV cache 的教学级单请求生成链路，将 tokenizer、model wrapper、logits 选择、停止条件和文本解码串联起来，并说明这条链路与 Transformers 高层 generate 接口的职责差异。
+中心思想：本章要从模型输出和代码执行路径理解生成，不是要重新实现 Transformer，也不是要复刻生产引擎。示例分成三个部件：
 
-### 7.1 本章目标
+## 7.1 本章目标
 
-本节列出本章的可检验目标，涵盖：加载 tokenizer；加载模型；把 prompt 转成 token ids；调用模型得到 logits；从 logits 里选出下一个 token。
+中心思想：读完本章，你应该能做到：
 
-### 7.2 最小组件拆分
+## 7.2 最小组件拆分
 
-本节按 tokenizer、model wrapper 和 generate loop 划分最小推理框架，明确文本编码、模型 forward、token 选择与迭代之间的接口责任，为后续逐步实现建立模块边界。
+中心思想：先把一次请求经过的步骤排成表，再看代码：
 
-### 7.3 TokenizerWrapper
+## 7.3 TokenizerWrapper
 
-Tokenizer 的职责是文本和 token 之间互转。
+中心思想：模型不直接读取“请解释这个报错”这样的字符串。tokenizer 会按照模型自己的词表和切分规则，把字符串变成一串整数。例如一个词可能对应一个 token，也可能拆成多个子词、字节片段或符号。
 
-### 7.4 ModelWrapper
+## 7.4 ModelWrapper
 
-ModelWrapper 的职责是隐藏具体模型调用细节，对外提供统一 forward 接口。
+中心思想：模型 wrapper 的目的不是增加一层“高级算法”，而是把设备、评估状态和前向调用放到一个清楚的位置。循环只需要知道：给它一串 ID，它返回 logits。
 
-### 7.5 Logits 是什么
+## 7.5 Logits 是什么
 
-模型 forward 的输出不是直接文本，而是 logits。
+中心思想：模型 forward 不会直接返回“建议检查空指针”。它先返回一张分数表：对序列中的每个位置，模型都给词表里的候选 token 一个分数。这个分数叫 logits，是 softmax 归一化前的预测分数，不是概率本身。
 
-### 7.6 最简单的 greedy 选择
+## 7.6 最简单的 greedy 选择
 
-本章先用 greedy decoding，也就是每次选择分数最高的 token。
+中心思想：先用最容易检查的规则：从最后一个位置的候选分数中，选分数最高的那个 token ID。这个方法叫 greedy decoding。
 
-### 7.7 最小 generate loop
+## 7.7 最小 generate loop
 
-注意，这段代码把 `next_token_id` 移回 CPU 后再拼接，是为了保持示例简单。真实实现里会尽量减少 CPU/GPU 来回拷贝。
+中心思想：把请求放到时间线上看，第一轮使用完整 prompt，拿到下一个 token；第二轮输入 prompt 加上第一轮生成的 token；第三轮再多带上第二个 token。
 
-### 7.8 更合理的设备处理
+## 7.8 更合理的设备处理
 
-上面的示例为了易懂，设备处理略粗糙。更合理的写法是让 token 始终在模型设备上，最后再 decode。
+中心思想：输入 token 和模型参数必须在能一起计算的设备上。上面的代码在进入循环前把 prompt 移到模型设备，生成出来的 token 也留在同一设备上；这样 torch.cat() 不会每轮先把 ID 拷回 CPU，再拷回 GPU。
 
-### 7.9 停止条件
+## 7.9 停止条件
 
-例如 batch 中有 8 个请求，其中 3 个已经 EOS，另外 5 个还在生成。框架要把已结束请求移出 running set，并释放它们的 KV Cache，而不是等所有请求一起结束。
+中心思想：如果循环只会追加 token，却没有结束条件，它就会一直生成。本章先保留两个最小条件：
 
-### 7.10 为什么这个版本很慢
+## 7.10 为什么这个版本很慢
 
-这就是下一步要引入 KV Cache 的原因。KV Cache 会让 decode 阶段只处理新 token，并复用历史 key/value。
+中心思想：每轮都把完整序列送进模型，意味着模型会再次处理之前已经出现过的 token。用一个很小的例子看得更清楚：prompt 有 4 个 token，接下来要生成 3 个 token。
 
-### 7.11 和 transformers.generate 的关系
+## 7.11 和 Transformers generate 的关系
 
-只有拆开之后，才能继续理解 scheduler 和 continuous batching。
+中心思想：model.generate() 是 Transformers 提供的高层生成入口。它会根据配置组合停止条件、greedy 或采样、logits 处理、缓存及其他生成能力。
 
-### 7.12 最小代码骨架
+## 7.12 最小代码骨架
 
-本节把 tokenizer、model wrapper、sampling 和 generate loop 组合为一条教学级生成路径，说明组件如何衔接以及该骨架尚未承担 KV cache、batch 和 streaming 的范围。
+中心思想：下面把 wrapper 和循环合在一个文件里。代码保持单请求和普通文本输入，不使用 chat template、KV Cache、batch 或 streaming。
 
-### 7.13 这个骨架如何升级
+## 7.13 这个骨架如何升级
 
-这个骨架随后会分别引入采样、KV Cache、batched prefill 和 batched decode；每次升级都保持 Request、ModelWrapper 和输出协议的边界不变。
+中心思想：后续章节会沿着本章已经看见的接口逐步增加能力：
 
-### 7.14 常见误区
+## 7.14 常见误区
 
-`generate()` 是封装接口。理解 serving engine 需要知道 forward、logits、token selection、cache 和 stopping 是如何配合的。
+中心思想：**误区一：会调用 model.generate() 就等于理解了生成循环。**
 
-### 7.15 面试追问
+## 7.15 面试追问
 
-本节集中追问“最小 generate loop 包含哪些步骤”、“logits 的形状是什么，为什么只取最后一个位置”、“greedy decoding 是什么，有什么优缺点”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：**1. 最小 generate loop 包含哪些步骤？**
 
-### 7.16 小练习
+## 7.16 小练习
 
-本节围绕“实现最小 tokenizer、model wrapper 和 generate loop”安排核心模块实现、机制推理等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：**练习一：跟一轮形状。**
 
-### 7.17 本章小结
+## 7.17 本章小结
 
-我们把生成过程拆成了文本编码、模型 forward、logits 选择、token 追加、停止判断和文本解码。这个版本故意不使用 KV Cache、不支持 batch、不支持 streaming，因此性能很差，但结构清晰。
+中心思想：本章沿着一次单请求把生成过程拆开：
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

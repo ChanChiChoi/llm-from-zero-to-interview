@@ -1,4 +1,4 @@
-# 第 18 章 KV Cache Block Manager
+# 第 18 章：KV Cache Block Manager
 
 上一章已经把 A 请求的逻辑 block 映射到物理显存。本章继续追踪这些物理块的生命周期：谁把空闲块交给请求，何时确认 K/V 已经写好，请求失败或结束后怎样归还？
 
@@ -367,3 +367,35 @@ Block Manager 把 KV Cache 的物理 block 变成可分配、可追踪和可回�
 它与 scheduler、worker 和 attention kernel 分工不同：scheduler 选择运行工作，manager 准备 cache slots 并维护映射，worker/kernel 计算和读写 K/V。prefix sharing 还要求安全管理共享引用；eviction、swap 和抢占重算属于额外策略，不应与普通释放混为一谈。
 
 下一章进入 Continuous Batching 与 iteration-level scheduling，沿等待队列和运行队列看 scheduler 如何在每轮选择请求，并把 token budget 与本章的 KV block 容量一起考虑。
+
+## 本章面试题
+
+**Q1：KV Cache Block Manager 的职责是什么？**
+回答要点：管理 GPU/CPU/远端 KV 块池：allocate/free/映射/引用计数/共享/COW/复制/交换/回收/统计；与 scheduler 提供可用块/容让/失败/阻塞/抢占；按请求/逻辑块/物理槽位/块表/内容 hash/prefix；正确性/并发/释放/隔离/性能。
+
+**Q2：Block allocator 怎样分配/回收/避免碎片？**
+回答要点：固定大小块池/freelist/位图或队列/多尺寸/尾块/按需分配/引用计数/free list/批/预分配；分配失败→排队/抢占/拒绝/OOM；块归还/清理/防重复释放/泄漏/并发锁/线程安全；碎片/利用率/延迟。
+
+**Q3：引用计数/COW 在 prefix cache/共享块中怎样工作？**
+回答要点：共享块 refcount 增加；写新 token/分支若共享块只读→复制新块（COW）更新块表/refcount，写时不影响其他请求；释放减 refcount 到 0 才回收；prefix 识别/版本/权限/失效/并发；错误导致覆盖/泄漏/越权。
+
+**Q4：Block Manager 怎样与 Scheduler 协作做抢占/换出？**
+回答要点：Scheduler 需新块/容量不足→Block Manager 报告可用/拒绝/可回收；抢占牺牲请求→recompute/swap/释放/部分块；evict/prefix/优先级/公平/恢复成本；KV 块不足/批/长度/准入/拒绝/超时；进程内/GPU/CPU 迁移一致。
+
+**Q5：为什么块大小/块表/碎片影响性能？**
+回答要点：块表内存/查找/间接访问；块小表大/管理/kernel 碎片/共享粒度；块大浪费/共享粗/复制大；内外碎片/尾块/空闲/预留/并发碎片；gather/非连续/吞吐/延迟；需按模型/负载/硬件实测/调优。
+
+**Q6：Block Manager 怎样处理请求取消/结束/异常/超时？**
+回答要点：释放请求所有逻辑/物理块/减少 refcount/清理块表/缓存/临时/swap/遥测；取消/异常/部分输出/重试/资源泄漏；与引擎/调度/KV 读写/流一致，防已释放块仍读/被复用覆盖/幽灵请求；审计/监控。
+
+**Q7：多 GPU/TP/PP/远端 KV 的 Block Manager 边界是什么？**
+回答要点：每 GPU/层/头分片、TP 需一致的逻辑/物理布局/通信/归约；PP 层间/微批/传 KV；远程/CPU/存储分层需地址/传输/延迟/一致/引用/失效/安全；块大小/映射/共享/复制/恢复/故障；调度/routing/迁移。
+
+**Q8：KV 量化/压缩/offload 与块管理怎样配合？**
+回答要点：块内 dtype/scale/块大小/布局/压缩/量化元数据/精度；offload CPU/NVMe/远端需块表/地址/传输/预取/逐出/失效/一致性/带宽；质量/精度/延迟/容量/内核支持；块管理要跨设备/分层/回收/监控。
+
+**Q9：Block Manager 的指标/调试/正确性怎样保证？**
+回答要点：块总数/空闲/已用/共享/COW/碎片/分配失败/回收/泄漏/换出/重算/等待；块表/seed/请求映射日志/trace；单测分配/释放/共享/COW/并发/取消/异常/OOM；对比参考实现/输出/内存不重复释放/不越界。
+
+**Q10：PagedAttention 的 Block Manager 与 vLLM 工程实现有哪些常见坑？**
+回答要点：块表/逻辑到物理映射/共享/COW/refcount 泄漏/重复释放/竞态/线程安全；前缀 hash/版本/权限/失效；block size/碎片/调度失败/抢占/OOM/释放/调度锁/CPU copy/kernel 兼容；升级/测试/观测/参数默认/负载。

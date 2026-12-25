@@ -34,7 +34,7 @@ Representation Engineering 关注模型内部高层表示。
 传统机制可解释性非常精细，但成本高。
 
 ### 8.4.3 优点
-1. 比完整机制逆向更快。 2. 适合高层行为监控。 3. 可以用于 steering。
+Representation Engineering 的优点是能在推理时读取/控制内部概念、无需大量重训、可跨提示/任务快速验证假设、便于做因果/机制研究；
 
 ### 8.4.4 缺点
 1. 方向可能不是因果机制本身。 2. 正负样本构造会影响结果。
@@ -82,7 +82,7 @@ Contrastive Activation Addition 这类方法来自一个直觉：
 它可以帮助：
 
 ### 8.7.3 风险
-同样的理解也可能被滥用。
+减弱拒答方向可能让模型更愿意回答有害/越权请求或降低安全边界；
 
 ### 8.7.4 机制与边界
 “单一方向”不应被过度理解成完整机制。
@@ -93,19 +93,19 @@ Contrastive Activation Addition 这类方法来自一个直觉：
 ## 8.8 Steering 的应用
 
 ### 8.8.1 风格控制
-例如：
+风格控制希望用少量方向调整语气/格式/长度/正式度，但可能影响内容/事实/安全或跨任务不一致；
 
 ### 8.8.2 Factuality 控制
-目标：减少幻觉，提高承认不确定性的倾向。
+Factuality steering 试图减少幻觉/提高证据支持，但方向可能只改变自信/措辞/拒答，而不提升事实来源或引用；
 
 ### 8.8.3 Safety 控制
-目标：增强拒绝危险请求、降低有害输出。
+Safety steering 可尝试改变拒答/风险行为，但方向多义/可被对抗/可能降低正常任务、跨语言/工具/多轮失效；
 
 ### 8.8.4 Persona 控制
-目标：改变角色、语气、专业程度。
+Persona 控制改变角色/语气/知识风格，可能影响诚实性、拒答、偏见和一致性；
 
 ### 8.8.5 Tool-use 控制
-目标：更谨慎或更主动地调用工具。
+Tool-use steering 可尝试影响工具选择/调用倾向，但工具动作有权限/副作用/协议/状态约束，模型倾向不能代替策略/执行器校验；
 
 ### 8.8.6 应用必须绑定任务契约
 同一个方向在不同任务上的“好”并不相同。对写作助手，简洁方向可能降低事实完整性；
@@ -133,16 +133,16 @@ Contrastive Activation Addition 这类方法来自一个直觉：
 ## 8.10 Steering 和其他方法的关系
 
 ### 8.10.1 和 Prompt Engineering
-Prompt engineering 更容易用，但更软。
+Prompt engineering 在输入文本层给指令/示例，最轻量但易受注入/上下文/模型遵循影响；
 
 ### 8.10.2 和 Fine-tuning
-Fine-tuning 改参数，steering 改推理时激活。
+Fine-tuning 持久改变权重、可学复杂行为但成本/灾难遗忘/数据需求高；
 
 ### 8.10.3 和 RLHF / DPO
-RLHF/DPO 通过偏好数据改变整体行为。
+RLHF/DPO 在训练/偏好层改变策略，可能更持久但受目标/奖励/数据与成本约束；
 
 ### 8.10.4 和 Mechanistic Interpretability
-Mechanistic interpretability 试图理解机制。
+机制可解释性解释内部特征/电路/因果，steering 用方向/激活干预改变行为；
 
 ### 8.10.5 和 Model Editing
 Model editing 通常修改参数或知识。
@@ -285,3 +285,6 @@ Steering 研究通常在特定模型、层位、数据集和推理实现上成�
 
 ## 8.19 本章总结
 Steering 是控制模型行为的一类方法，从 prompt 控制、解码控制，到激活层和表示层控制都有不同形式。
+
+## 本章面试题
+Q1：Steering 和 Representation Engineering 是什么？

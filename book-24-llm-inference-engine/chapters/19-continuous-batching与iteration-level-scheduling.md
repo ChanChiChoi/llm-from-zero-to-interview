@@ -1,4 +1,4 @@
-# 第 19 章 Continuous Batching 与 iteration-level scheduling
+# 第 19 章：Continuous Batching 与 iteration-level scheduling
 
 ## 19.0 本讲范围与资料
 
@@ -206,3 +206,35 @@ Continuous batching 的直觉是：生成过程每轮结束后，重新检查当
 Iteration-level scheduling 说的是调度的时间粒度，不是某一种固定的选请求策略。每轮安排要同时考虑 token 工作量和 KV block 空间；prefill 与 decode 的排序会把延迟影响分配给不同请求。
 
 判断机制是否适合一个服务，要看目标请求分布和运行数据：吞吐、队列等待、TTFT、TPOT 和 KV 使用率都要一起观察。掌握这套账本后，下一步可以继续追踪调度器如何维护请求状态、分配资源和处理取消等边界。
+
+## 本章面试题
+
+**Q1：Continuous Batching 与 iteration-level scheduling 是什么关系？**
+回答要点：Continuous batching 允许每个 decode iteration 动态加入/移除请求，批不要求同开始/同结束；iteration-level scheduling 是每步做调度/批/KV 检查/完成移除/新请求准入的策略实现；两者强调动态批/连续流，不是固定 batch。
+
+**Q2：为什么它比静态/请求级 batch 更适合 LLM serving？**
+回答要点：输出长度/到达时间/停止/上下文不可预知，静态批会被最长请求/最早等待拖住、短请求等/GPU 空/新请求进不来；连续批在 iteration 释放完成槽给新请求/按 KV/预算混批，提高利用率/吞吐/降低等待/支持流式。
+
+**Q3：Continuous Batching 的主要收益和代价有哪些？**
+回答要点：收益 GPU 利用率/吞吐/并发/等待/长短混批/流式；代价调度/KV 动态分配/释放/批变 shape/内核/CUDA graph/抢占/公平/尾延迟/前缀/状态/指标复杂度；大 batch 可能增延迟/KV/显存/碎片，需平衡。
+
+**Q4：Iteration-level 调度器每一步要做哪些决定？**
+回答要点：看运行/等待/完成/取消/超时/KV 可用/显存/块/预算→保留/加入/移除/抢占/换出/放弃/新请求准入→批组成/顺序/优先级/公平/prefill/decode/chunked/prefix→执行→更新输出/KV/状态→指标/日志。
+
+**Q5：Chunked Prefill 与 Process/Preemption 在连续批中怎样配合？**
+回答要点：长 prefill 可分块/按预算与 decode 交替，避免阻塞 TTFT/TPOT/显存峰值；抢占可释放/换出 KV/recompute；需 token 预算/块/KV/优先级/恢复/重算成本/公平/状态；Prefill chunk 边界/位置/mask/KV/输出正确；调度参数/负载压测。
+
+**Q6：前缀/缓存/共享 KV 在 continuous batch 中的机会与风险？**
+回答要点：相同前缀共享/复用/减少 prefill/显存/分配；需前缀识别/块 hash/模型/版本/位置/权限/隔离/失效/引用/COW；缓存命中/新请求准入/淘汰/公平/内存；共享错误会串/泄露/污染，需清理/监控/评估。
+
+**Q7：调度中的公平/优先级/SLO 怎样与 throughput 权衡？**
+回答要点：高优先级/低延迟/小请求可减少尾/满足 SLO 但压低大/低优吞吐/利用率；公平权重/配额/预留/年龄/抢占/分池；按租户/长度/优先级/TTFT/TPOT 目标分桶/调度；监控 p99/等待/拒绝/公平/成本。
+
+**Q8：Continuous Batching 的尾延迟/抖动从哪来？**
+回答要点：批内其他请求长/大 prefill/抢占/新请求加入/生成长度/取消/显存/KV 满/调度/内核/同步/网络/缓存；某请求被批延后/批 shape 变化/CUDA graph/CPU 开销/公平；需限批/优先级/分块/预留/超时/请求隔离/SLO。
+
+**Q9：为什么 continuous batching 需要完整的生命周期/释放/取消机制？**
+回答要点：请求在批运行中被取消/断开/超时/错误/抢占/完成；需立即停止/释放 KV/块/槽位/并发/输出/流/指标/计费，不能继续占用步/显存/被新请求读错；状态机/锁/引用/异步/可观测/测试覆盖。
+
+**Q10：怎样评估 continuous batching 是否有效？**
+回答要点：固定模型/硬件/长度/到达/并发/输出分布/缓存，比较静态/动态/不同 max seqs/批/调度/抢占/前缀；测吞吐/TTFT/TPOT/p50/p95/p99/公平/KV/显存/失败/成本；做突发/长短/取消/长输出/前缀/租户压力，分析收益/代价/边界。

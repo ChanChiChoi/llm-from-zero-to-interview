@@ -52,7 +52,7 @@ Polysemanticity 指一个 neuron 在多个语义上不同的场景中都激活�
 Superposition 是解释 polysemanticity 的一个重要假设。
 
 ### 7.4.5 Circuit 是什么
-Circuit 是由多个 feature、neurons、attention heads、MLP 和连接组成的子网络，用来实现某个功能。
+Circuit 指一组神经元/attention head/MLP 特征和连接完成特定计算（如归纳/复制/拒答）的子图；
 
 ### 7.4.6 Feature 是方向假设，不是现成的语义标签
 在机制分析中，“feature”经常被口语化为“某个概念”，但更准确的说法是：它是一个可被 描述、定位并通过实验检验的表示方向或激活模式。
@@ -86,7 +86,7 @@ Activation patching 用来判断某个中间激活是否对输出有因果作用
 假设一个机器坏了。
 
 ### 7.6.3 它解决什么问题
-普通 probing 只能说某个激活里“有信息”。
+Activation patching 解决“哪些组件/位置携带关键信息并因果影响输出”：固定 clean/corrupt 输入，在特定层/位置替换激活，看目标指标恢复，从而定位必要/充分的中间状态；
 
 ### 7.6.4 局限
 1. 需要构造 clean/corrupted 对。 2. 干预可能产生模型训练时没见过的激活组合。
@@ -247,19 +247,19 @@ Hook 全部层和位置会产生巨大的存储与带宽成本，SAE 训练也�
 ## 7.16 常见误区
 
 ### 7.16.1 误区：Attention 可视化就是解释
-纠正：attention pattern 只是线索，不是完整因果解释。
+Attention 权重图只显示归一化注意力分配，受 softmax、多头/多层、value/output 和残差影响；
 
 ### 7.16.2 误区：Probing 证明模型使用了某信息
-纠正：probing 证明信息可被读出，不等于模型实际用它决策。
+Probing 训练分类器从表示预测某属性/知识，只证明信息可线性/可解码存在，不证明模型在生成时使用它，也不是因果；
 
 ### 7.16.3 误区：找到一个 feature 就理解了模型
-纠正：模型行为通常由多个 feature 和 circuit 共同决定。
+找到一个 feature（或 SAE 特征/神经元）只给局部相关/可解释片段，不证明解释整个模型或行为；
 
 ### 7.16.4 误区：SAE 自动解决可解释性
-纠正：SAE 提供 feature decomposition，但还需要命名、验证和因果分析。
+SAE 提取可解释特征有助于分解叠加/监测，但它依赖字典大小/稀疏/重建、可能碎片/多义/遗漏、特征命名主观、跨层/分布不稳，且特征≠因果解释/安全保证。
 
 ### 7.16.5 误区：Mechanistic interpretability 已经能保证安全
-纠正：它很有潜力，但目前不能替代红队、评估、权限控制和治理。
+Mechanistic interpretability 能提供机制假设、定位异常和监测/干预线索，但覆盖不完整、方法/解释有偏、可被分布外/多路径/对抗影响，且难以证明“没有隐藏目标/欺骗”；
 
 ## 7.17 小练习
 
@@ -283,3 +283,6 @@ Hook 全部层和位置会产生巨大的存储与带宽成本，SAE 训练也�
 
 ## 7.19 本章总结
 Interpretability 是广义可解释性，Mechanistic Interpretability 更强调逆向工程模型内部机制。
+
+## 本章面试题
+Q1：Interpretability 与 Mechanistic Interpretability 有什么区别？

@@ -1616,3 +1616,9 @@
 - 在 Node.js 20.20.2、npm 10.8.2 环境将正文 shell 与 TypeScript 代码块原样抽取到 `/tmp` 临时目录；正文安装命令完成，新增 6 个依赖包，npm audit 未报告漏洞。`npx tsx src/index.ts` 曾实际启动，Server 的就绪日志写入 stderr，符合正文对 stdout/stderr 的描述。
 - 首轮 JSON-RPC 探测未完成：Server 对后续请求返回 `-32602`，指出本地验证器未在每个请求的 `_meta` 中携带 `io.modelcontextprotocol/clientCapabilities`；这是验证器请求构造缺项，不足以判断示例的 Tool/Resource/Prompt 回调是否正确。补全验证器元数据后，沙箱因 tsx 运行器创建本地 IPC socket 返回 `EPERM`；随后提出的沙箱外重跑在执行前被用户中止，因此没有得到完整互操作结果。
 - 正文代码状态由“静态审阅，未运行”改为“待验证”：安装与启动已运行，但 Tool 命中/未命中、Resource 读取和 Prompt 获取尚未验证。相关官方 MCP 规范和 SDK 事实沿用 research Section 43，本次未发现需新增记录的外部知识。未运行测试套件或构建，未更新 PDF；本册仍有第 19 章互操作验证和 52 个旧编号稿去留确认两个未结门禁。
+
+## 2026-12-25 后续清理与复核
+
+- 按有效 51 章目录/设计复核后，将旧 52 章稿整体移入 book-22-tool-protocol-ecosystem/archive/old-52-chapter-draft/，保留历史材料；有效 chapters/ 仅保留目录引用的 51 章，外部两处旧名链接同步为有效章节。
+- 51 章 H1 与第 37 章 H3 编号统一；每章新增 10 道本章面试题（共 510 题），设计总纲/目录/简介/目录同步，详见 progress/book-22-tool-protocol-ecosystem/2026-12-25-full-book-refinement.md 与 research/book-22-tool-protocol-ecosystem-2026-12-25.md。
+- 本轮不改变旧稿“待确认去留”的历史记录；现将其所在位置与有效 51 章边界记入交接。未运行协议实现或 PDF 构建。

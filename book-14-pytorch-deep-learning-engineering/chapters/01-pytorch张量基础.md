@@ -1,4 +1,4 @@
-# 第一章：PyTorch 张量基础
+# 第 1 章：PyTorch 张量基础
 
 假设我们要训练一个合同助手，手上有两条已经分词的请求。模型把它们补到相同长度后，查嵌入表（embedding）得到每个 token 的向量表示，计算注意力（attention），最后输出预测各候选 token 的未归一化分数（logits），再和目标 token 算损失（loss）。调试时，最常见的问题不是某个 API 的名字，而是某个环节把“两个请求、五个 token、三十二种候选”认成了别的维度，或把 padding 也算成了真实目标。
 
@@ -1173,3 +1173,29 @@ def audit_tensor(name, value):
 8. 能运行不等于语义正确；contract、边界样本和有限值检查要一起验证。
 
 下一章会在 tensor 基础上进入 autograd，理解 PyTorch 如何构建计算图、保存中间结果、执行 backward，以及为什么 `detach`、`no_grad`、梯度累积和 in-place 操作会影响训练行为。
+
+## 本章面试题
+
+**Q1：PyTorch Tensor 由哪些对象/属性构成？为什么说 shape 是第一优先级？**
+回答要点：Tensor 表示一块数据及其元数据：shape、dtype、device、stride/storage offset、requires_grad/grad 等；运算的合法性/语义/显存/性能都依赖这些。模型接口应先写清 shape contract（B/T/D/V/H/D_h 等各轴含义），例如 token id [B,T]→embedding [B,T,D]→linear [B,T,V]→logits/labels shift 后算 loss。先检查 shape/轴语义，再看数值/性能；只看元素个数或最终结果是否“能算”容易隐藏广播/转置/错轴等静默错误。
+
+**Q2：广播规则是什么？unsqueeze/expand 与常见 shape bug 有什么关系？**
+回答要点：广播从最右维对齐，各维相等/其中一维为 1/某维缺失才兼容；结果是逻辑扩展视图，不复制数据；unsqueeze 插入 size=1 维、squeeze 去除 size=1 维，expand 只允许把 size=1 扩展到更大（不能改非 1 维），并与原张量共享存储。常见 bug 是 batch/seq/head 维放错、广播意外对齐、expand 后原地写入/依赖连续内存、把 [B,T,D] 与 [T,B,D] 当同一语义；工程上显式命名轴、assert shape、使用小尺寸样例和参考计算验证，避免依赖隐式广播。
+
+**Q3：dtype、device 和精度转换会遇到什么问题？为什么建议显式管理？**
+回答要点：dtype 决定范围/精度/显存/算子支持（fp32/bf16/fp16/整数/量化类型）；device 决定 CPU/GPU 和跨设备拷贝；隐式 promotion/cast 可能改变数值/性能，CPU 标量等少数例外不代表一般自动迁移。常见问题：CPU/GPU 混用报错或隐式同步、half 溢出/下溢、整型索引/浮点混用、mask 常数不匹配、模型/输入 device 不一致。工程上在入口/模块注册/前向显式指定或检查 dtype/device，使用 autocast 限定区域并验证数值，混合精度/量化做质量/稳定性回归；不要依赖隐式转换或只把模型 .cuda() 忘记输入。
+
+**Q4：view、reshape、transpose、permute、contiguous 和 stride 的关系是什么？**
+回答要点：stride 描述各维移动一个索引在底层存储中跨多少元素；view 只在原 size/stride 能合并成目标逻辑形状时返回共享存储的视图，否则报错；reshape 在可行时 view、否则复制；transpose/permute 交换维度返回非连续视图，不复制数据；contiguous 按当前逻辑顺序复制成连续布局。合并多头/展平常需 transpose 后 contiguous 再 view/reshape，否则报错或得到错误元素顺序；还要注意 view/in-place 别名会改原张量。性能上 contiguous 可能引入显存拷贝，应测真实成本；正确性优先用参考/小尺寸检查元素对应，而不是只追求“不 copy”。
+
+**Q5：matmul、mm、bmm、einsum 有什么区别？怎样避免 shape/语义错误？**
+回答要点：mm 只做二维矩阵乘；bmm 做同 batch 的批量二维矩阵乘；matmul/@ 支持更多维，最后两维做矩阵乘、前面维度按广播/批量处理；einsum 用下标明确输入/输出/求和维，适合注意力/多路收缩但字符串写错会出现 shape 对而语义错。常见错误：把 batch 维当矩阵维、遗漏转置/最后两维、用 mm 处理 [B,...]、einsum 下标重复/漏维/输出顺序错。应先用小尺寸和显式循环/参考实现对照数值，再在目标 shape/device 上测性能；einsum 不是自动更快。
+
+**Q6：索引、切片、布尔 mask 和 gather 有什么语义/梯度/内存坑？**
+回答要点：基本切片/花式索引/布尔索引返回视图或副本的规则不同，赋值修改可能影响原张量；布尔 mask 选择会压缩维/改变顺序，gather 按索引从指定维取值（常做 per-token labels/类别选择），scatter 反向写回需处理重复索引。常见坑：mask 是 CPU/错误 dtype/shape、索引越界/负数、排序/去重、gather 维与 index shape 不对、对视图原地写、梯度只流向被选元素/重复索引归约。用极小张量手算索引结果和梯度，检查 shape/dtype/device 和是否需要 clone/detach；不要用 Python 循环模拟大规模 tensor 操作而忽略性能。
+
+**Q7：因果/填充 mask 如何构造？为什么 labels 的 ignore 和 attention mask 不是一回事？**
+回答要点：attention mask 控制 softmax 前哪些位置可见（causal：只能看当前及过去；padding：屏蔽 pad；additive mask 常用 -inf 或 dtype min，softmax 前加），labels mask 决定哪些位置计算 loss（padding/提示词置 -100/ignore_index）；两者语义不同，可能有不同 shape/广播（如 [B,T] 与 [B,1,T,T]），必须按 query/key 维对齐。常见错误：把 pad token 计入 loss、把未来位置泄漏到当前、在 softmax 后 mask、整行全被屏蔽导致 NaN、mask 常数在 fp16 溢出。应检查有效 token 数/标签对齐/因果性（看未来扰动不应影响过去输出）和小尺寸手算。
+
+**Q8：遇到 tensor 形状/数值/设备错误，怎样建立最小调试路径？**
+回答要点：先打印/记录关键 tensor 的 shape、dtype、device、stride、min/max/NaN、requires_grad 和来源；从输入/embedding/线性/attention/loss 逐层缩小，用最小 batch/seq/head/词表构造可复现例子，写期望 shape 与参考计算/手算对照；检查广播/转置/reshape/contiguous、索引/mask、dtype 转换、device、in-place 和随机性。一次只改一个因素，记录修复前后输出/梯度/显存/性能；不要只加 print 看最终 loss 或盲目换 dtype/device。对数据/模型/算子分别做单元检查，最后在真实 shape/硬件/并发/混合精度下回归。

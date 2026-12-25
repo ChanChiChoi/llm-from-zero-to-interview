@@ -1,91 +1,91 @@
-# 第 19 章 Continuous Batching 与 iteration-level scheduling
+# 第 19 章：Continuous Batching 与 iteration-level scheduling 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章解释 continuous batching 如何把调度粒度从整批完成降到每个 engine iteration，使已完成请求退出、新请求进入、运行请求继续 decode；同时分析 token/KV 预算、队列公平性与延迟之间的约束。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 19.0 本讲范围与资料
+## 19.0 本讲范围与资料
 
-本章讨论教学版 continuous batching 和 iteration-level scheduling，不展开 vLLM 真实 scheduler 源码、CUDA graph、worker / executor、multi-step scheduling、prefix cache policy、preemption / swap / recompute 实现、多卡流水、生产级优先级队列或 OpenAI-compatible server 参数全集。
+中心思想：本章沿着一个实际问题展开：A、B 正在生成时，A 先结束，C 又来了。推理服务能不能把 A 的位置交给 C？如果能，C 会不会立刻进入模型？这一轮又要检查哪些预算？
 
-### 19.1 本章目标
+## 19.1 本章目标
 
-本节列出本章的可检验目标，涵盖：为什么传统 static batching 不适合自回归 LLM serving；iteration-level scheduling 为什么出现，它和 request-level scheduling 的区别是什么；continuous batching 每一轮到底调度什么；prefill、decode、token budget 和 KV block budget 如何共同约束调度；为什么 continuous batching 需要 KV Cache block manager 配合。
+中心思想：读完后，你应该能拿一组正在生成的请求，说明哪些请求会继续 decode、哪些请求可以退出、等待中的请求何时有机会进入；能分清“本轮还能处理多少 token”和“KV Cache 还有多少可分配空间”；也能解释一次调度决定为什么可能改善吞吐，却让某个请求的首 token 等得更久。
 
-### 19.2 先看传统 batch 的问题
+## 19.2 先看传统 batch 的问题
 
-如果 A、B、C 被固定在同一个 batch 里，A 和 C 很快结束，但 batch 还要陪 B 跑很久。A、C 的计算位置空出来后，如果系统不能动态补入新请求，GPU 利用率会下降。
+中心思想：先用一个简化的固定 batch 模型看问题。A 和 B 一起开始生成，A 只需几步就输出结束标记，B 还要继续生成很多步。C 在它们运行期间到达。
 
-### 19.3 Orca 提出的 iteration-level scheduling
+## 19.3 Orca 提出的 iteration-level scheduling
 
-Orca 论文指出，Transformer 生成模型的 serving workload 具有 multi-iteration 特征：一个请求不是执行一次模型就结束，而是需要多次迭代，每次迭代通常生成一个 token。
+中心思想：Orca 论文把调度交互的粒度从“一个请求或一整批请求完成后”缩小到“模型完成一轮迭代后”。调度器让引擎先运行当前 batch 的一轮；这一轮结束后，检查请求状态，再决定下一轮执行哪些请求。
 
-### 19.4 Continuous Batching 的核心直觉
+## 19.4 Continuous Batching 的核心直觉
 
-本节将 continuous batching 概括为每个 engine step 重新选择运行请求，而不是固定一批请求直至全部结束；关键是动态接纳、退出和 KV/token 预算共同参与调度。
+中心思想：把模型运行看成一轮一轮的小任务，而不是一次启动后固定一批请求直到全部完成。每一轮结束时，服务都有机会做三类调整：移出已完成或已取消的请求，让未完成请求带着原有状态继续运行，并从等待队列里挑选符合条件的新请求。
 
-### 19.5 prefill 和 decode 为什么要一起调度
+## 19.5 prefill 和 decode 为什么要一起调度
 
-在 LLM serving 中，waiting 请求通常需要先做 prefill，running 请求通常需要继续 decode。
+中心思想：等待中的新请求 C 通常先做 prefill：模型读取它的输入提示词，为后续生成建立上下文。已经开始生成的 B 则通常做 decode：把刚生成的 token 接回上下文，再计算下一个 token。
 
-### 19.6 token budget：调度不是只数请求数
+## 19.6 token budget：调度不是只数请求数
 
-它们都是 8 个请求，但 batch B 的 prefill 计算和 KV Cache 需求远大于 batch A。
+中心思想：token budget 是调度器对“一轮最多安排多少 token 工作”的限制。vLLM v0.32.0 的 `max_num_batched_tokens` 文档把它描述为单次迭代可处理 token 数的上限；如果启用了相应能力，等待中的 prefill 可以根据剩余预算分块安排。
 
-### 19.7 KV block budget：能算不代表能放下
+## 19.7 KV block budget：能算不代表能放下
 
-一个请求能不能进入 prefill，不仅取决于本轮 token budget，还取决于 block manager 是否能给它分配足够的 KV blocks。
+中心思想：token budget 回答的是“本轮打算安排多少 token 工作”；KV block budget 回答的是“这些请求所需的 KV Cache 空间能不能分配”。
 
-### 19.8 一轮 continuous batching 的完整流程
+## 19.8 一轮 continuous batching 的完整流程
 
-真实系统会复杂得多，例如支持多 beam、LoRA、多模态、prefix cache、chunked prefill、speculative decoding、优先级和抢占，但主干逻辑就是这几步。
+中心思想：下面先看一轮调度在概念上要完成的工作。顺序是教学模型；具体框架可能把步骤合并、异步执行，或在请求进入队列时提前做部分检查。
 
-### 19.9 为什么 continuous batching 能提高吞吐
+## 19.9 为什么 continuous batching 能提高吞吐
 
-短请求完成后，可以在后续 iteration 中移出，新的 waiting 请求可以补入，不必让已完成请求占着 batch 位置。
+中心思想：在固定 batch 模型里，A 完成后留下的执行位置可能闲置，C 也可能还在队列里。允许在轮次边界移出 A、重新考虑 C，就有机会把本来空下来的执行能力交给仍有工作的新请求。
 
-### 19.10 它的代价和副作用
+## 19.10 它的代价和副作用
 
-系统需要维护 waiting、running、finished、aborted 等状态，还要在每轮处理资源分配、释放和异常清理。
+中心思想：每轮都能重新考虑 batch 成员，意味着服务必须长期维护请求状态：哪些在等、哪些在 prefill、哪些在 decode、哪些已结束或取消。每次成员变化还涉及 KV block 的分配、引用、释放以及异常清理。
 
-### 19.11 常见调度策略
+## 19.11 常见调度策略
 
-优先保证 running 请求每轮 decode，减少流式输出卡顿，再用剩余 budget 做 prefill。
+中心思想：策略的名字在不同系统里可能不同。下面按服务要解决的问题来区分，而不是假定某个框架使用这些名字或一定采用其中一种。
 
-### 19.12 TTFT、TPOT 和吞吐如何被影响
+## 19.12 TTFT、TPOT 和吞吐如何被影响
 
-例如，提高 `max_num_batched_tokens` 可能提升吞吐，但也可能让单轮执行时间变长，导致 TPOT 抖动。
+中心思想：TTFT 关心请求提交后多久看到第一个输出 token；TPOT 关心生成过程中相邻输出 token 的时间间隔；吞吐关心一段时间里系统处理的请求或 token 数。
 
-### 19.13 和 dynamic batching 的区别
+## 19.13 和 dynamic batching 的区别
 
-所以 continuous batching 可以看作是为 LLM 自回归 workload 定制的动态调度机制。
+中心思想：常见的 dynamic batching 会在一个短时间窗口里收集到达的独立请求，组成 batch 后执行。这个方式适合一次前向就能完成的任务；在生成服务里，如果每个请求还要反复生成很多轮，而 batch 只在整段请求完成后重组，新请求仍可能等很久。
 
-### 19.14 机制与边界：iteration-level scheduling 的本质
+## 19.14 机制与边界：iteration-level scheduling 的本质
 
-请求的生命周期可能持续几秒甚至几十秒，但 execution batch 只存在一个 engine iteration。
+中心思想：请求生命周期可能持续几秒甚至几十秒；execution batch 则是某一轮实际交给模型处理的请求集合。轮次结束后，执行集合可以变化，但未完成请求的上下文、生成进度和 KV 映射必须继续保留。
 
-### 19.15 最小实现时容易踩的坑
+## 19.15 最小实现时容易踩的坑
 
-如果 append slot 失败，不能半更新 request length 或 block table，否则后续 attention 会读错位置。
+中心思想：这些问题适合先通过状态表、分配失败路径和取消路径做代码审查。做性能调参之前，先确认状态转移正确，否则吞吐数字可能来自漏处理请求或错误复用资源。
 
-### 19.16 面试官会怎么问
+## 19.16 面试官会怎么问
 
-回答要点：它是在每个模型迭代 step 重新组织 batch 的调度机制，允许请求动态加入和退出，适合 LLM 多轮自回归生成。
+中心思想：**问：Continuous batching 是什么？**
 
-### 19.17 标准回答模板
+## 19.17 标准回答模板
 
-本节梳理“vLLM 的 continuous batching 是什么”的回答范围，聚焦解释 continuous batching 如何把调度粒度从整批完成降到每个 engine iteration，使已完成请求退出、新请求进入、运行请求继续 decode；同时分析 token/KV 预算、队列公平性与延迟之间的约束。
+中心思想：说完后可用 A/B/C 的一轮账本验证自己是否讲清机制：A 为什么退出、B 为什么保留、C 为什么只是“可以被考虑”、以及这一轮为什么既要看 token budget 又要看 KV 空间。
 
-### 19.18 小练习
+## 19.18 小练习
 
-本节围绕“Continuous Batching 与 iteration-level scheduling”安排架构或状态图、机制解释、调度或系统设计、机制推理等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：练习重点不是找唯一策略，而是把请求状态、资源约束、指标变化和工程取舍连起来。
 
-### 19.19 本章总结
+## 19.19 本章总结
 
-Continuous batching 是 vLLM-like serving engine 的核心能力之一。
+中心思想：Continuous batching 的直觉是：生成过程每轮结束后，重新检查当前请求集合。完成请求可以退出，未完成请求继续带着已有状态运行，等待请求在条件允许时可以被接纳。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

@@ -1,111 +1,135 @@
-# 第 46 章 mini-sglang 学习路线
+# 第 46 章：mini-sglang 学习路线 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章以 mini-SGLang 项目为路线图，追踪 API、request/tokenizer、scheduler、engine、KV/Radix cache 与 attention backend 的职责，说明它如何帮助理解 SGLang runtime，同时不把教学实现外推为生产等价物。
+前面几章分别用 tiny-llm 和 nano-vLLM 帮你补了两块基础：模型推理怎样一步步算出来，以及一个轻量 serving engine 怎样接收请求、管理 KV Cache、安排批次。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 46.0 本讲范围与资料
+## 46.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：以 mini-SGLang 项目为路线图，追踪 API、request/tokenizer、scheduler、engine、KV/Radix cache 与 attention backend 的职责，说明它如何帮助理解 SGLang runtime，同时不把教学实现外推为生产等价物。
+中心思想：本章参考 mini-sglang 官方仓库的 README、功能说明和架构说明。按 2026 年 12 月 9 日检索到的 main 分支内容，项目将自己定位为 SGLang 的紧凑实现，README 估计其 Python 代码约 5000 行，并列出 Radix Cache、Chunked Prefill、Overlap Scheduling、Tensor Paralleli…
 
-### 46.1 本章目标
+## 46.1 本章目标
 
-本节列出本章的可检验目标，涵盖：mini-sglang 和 nano-vLLM、tiny-llm 的学习重点有什么不同；为什么 mini-sglang 是理解 SGLang 的过渡项目；应该重点看 mini-sglang 的哪些能力，而不是重复读 vLLM-like 基础模块；Radix Cache 和普通 prefix cache 的区别；Overlap scheduling 解决什么问题。
+中心思想：读完本章，你应该能做到：
 
-### 46.2 三个教学项目的分工
+## 46.2 三个教学项目的分工
 
-如果只读 nano-vLLM，可能会理解 engine 骨架，但对 SGLang 的 prefix/program runtime 特色不够敏感。
+中心思想：可以按“从模型计算走到在线服务”的顺序看这三个项目。
 
-### 46.3 mini-sglang 的核心特征
+## 46.3 mini-sglang 的核心特征
 
-mini-sglang 是 SGLang 的紧凑实现，目标是用更小代码解释现代 LLM serving 系统的复杂性。
+中心思想：先把官方文档列出的能力当作“接下来可以验证的清单”，不要先把它们当作性能结论。
 
-### 46.4 和第 34 章的关系
+## 46.4 和第 34 章的关系
 
-也就是说，第 34 章是“怎么读源码”，本章是“为什么读、读出什么、怎么用它做项目”。
+中心思想：第 34 章给过 mini-sglang 的源码阅读入口。本章在此基础上把学习重点放到三件事：
 
-### 46.5 先带着 SGLang 问题读
+## 46.5 先带着 SGLang 问题读
 
-读 mini-sglang 前，先回忆 SGLang 要解决的问题。
+中心思想：读代码前，先选一个用户请求，例如“给一段代码做解释”，然后沿着系统问：
 
-### 46.6 第一重点：Radix Cache
+## 46.6 第一重点：Radix Cache
 
-Radix Cache 是 mini-sglang 最值得重点看的能力。
+中心思想：先看一个常见业务场景：每个请求都带同一份系统提示和工具说明，最后的问题各不相同。
 
-### 46.7 Radix Cache 和 PagedAttention 的关系
+## 46.7 Radix Cache 和 PagedAttention 的关系
 
-很多人会混淆 Radix Cache 和 PagedAttention。
+中心思想：它们处理的是两个不同的问题。
 
-### 46.8 第二重点：Chunked Prefill
+## 46.8 第二重点：Chunked Prefill
 
-mini-sglang 支持 chunked prefill，这和前面第 39 章、tiny-llm 第 2 周内容形成呼应。
+中心思想：Prefill 要处理用户已经发来的输入。输入很长时，一次把整段输入送进模型会形成很大的瞬时工作量。Chunked Prefill 把长输入拆成若干段，让服务逐段处理。
 
-### 46.9 第三重点：Overlap Scheduling
+## 46.9 第三重点：Overlap Scheduling
 
-mini-sglang 的一个重要能力是 overlap scheduling。
+中心思想：Scheduler 在 CPU 上做请求选择、状态更新和任务准备；GPU 负责模型计算。如果 GPU 每完成一步都必须等待 CPU 完整准备好下一步，CPU 侧的一些等待会降低设备利用率。
 
-### 46.10 第四重点：Online Serving
+## 46.10 第四重点：Online Serving
 
-nano-vLLM 和 tiny-llm 更偏 offline 或教学执行路径。
+中心思想：Online Serving 是通过服务接口接收外部请求并返回结果。mini-sglang 文档说明它提供 OpenAI 兼容的 Chat Completions 接口。
 
-### 46.11 第五重点：Interactive Shell
+## 46.11 第五重点：Interactive Shell
 
-mini-sglang 支持 interactive shell。
+中心思想：Interactive Shell 是从终端直接和模型对话的方式。mini-sglang 当前文档说明 Shell 会保留聊天历史，并提供 /reset 清空当前对话。
 
-### 46.12 第六重点：Tensor Parallelism
+## 46.12 第六重点：Tensor Parallelism
 
-mini-sglang 支持 tensor parallel。
+中心思想：模型放不进一张 GPU，或需要多卡共同执行时，可以通过 Tensor Parallelism 将部分模型权重和计算分到多张 GPU。mini-sglang 文档使用 tp 参数指定并行度，并说明多 GPU 下每张 TP GPU 对应一个 Scheduler Worker。
 
-### 46.13 第七重点：Kernel Backend
+## 46.13 第七重点：Kernel Backend
 
-FlashInfer 可以作为这一层的代表来理解。它不是 vLLM、SGLang、TensorRT-LLM 这种完整 serving engine，而是服务 attention、sampling、KV cache 等推理算子的 kernel / backend 组件。
+中心思想：Attention Backend 是注意力计算的具体实现。mini-sglang 当前功能文档列出 FlashAttention、FlashInfer 和 TensorRT-LLM FMHA，并说明 Prefill 与 Decode 可以使用不同后端；某些后端还限制 page size。
 
-### 46.14 第八重点：Structured Generation
+## 46.14 第八重点：Structured Generation
 
-完整 SGLang 很强调 structured generation 和 constrained decoding。
+中心思想：Structured Generation 是让输出遵守一个可检查的格式，例如 JSON Schema、正则表达式或语法规则。只在提示词里写“请输出 JSON”，并不能保证结果一定符合 JSON 格式；如果服务需要强约束，就要了解它是否支持 grammar 或 constrained decoding，以及客户端最终是否还会校验结果。
 
-### 46.15 第九重点：Tool / Agent Serving
+## 46.15 第九重点：Tool / Agent Serving
 
-SGLang 的另一个价值是更适合复杂 LLM program。
+中心思想：Tool Calling 通常包含几个不同环节：模型生成工具调用意图，服务解析工具名和参数，应用执行外部工具，再把执行结果放回对话继续生成。让模型生成一段像工具调用的文本，不等于工具真的被调用；解析器能识别调用，也不等于 serving runtime 替应用安全执行了数据库查询或代码。
 
-### 46.16 mini-sglang 和完整 SGLang 的差距
+## 46.16 mini-sglang 和完整 SGLang 的差距
 
-mini-sglang 是教学项目，不是完整生产系统 需要关注：更多模型架构；更多硬件后端；更完整的分布式部署；更复杂的 grammar backend。
+中心思想：mini-sglang 的定位是紧凑实现和学习入口。它可以帮助你看清服务请求和关键优化怎样组合，但不能据此认为它拥有完整 SGLang 的模型覆盖、功能范围、运维工具、故障恢复或生产部署能力。
 
-### 46.17 和生产 SGLang 源码怎么衔接
+## 46.17 和生产 SGLang 源码怎么衔接
 
-读完 mini-sglang 后，不要直接在完整 SGLang 里乱搜。
+中心思想：可以按照下面的顺序阅读，避免一开始就陷入大量文件：
 
-### 46.18 适合做的改造练习
+## 46.18 适合做的改造练习
 
-构造多个共享 system prompt 的请求，打印 radix tree split、insert、match、evict。
+中心思想：选一个普通 Chat Completions 请求，从 API Server 开始画到客户端收到第一个 token 和最终结束。每一步标出进程、消息或张量、请求状态。
 
-### 46.19 适合写进简历的项目描述
+### 46.18.1 练习一：画出请求时序图
 
-如果你基于 mini-sglang 做过改造，可以这样写 需要关注：SGLang 的特色在哪里；你做过可观测指标；你做过 ablation；你理解 prefix、scheduler、KV、sampler 之间的关系。
+中心思想：选一个普通 Chat Completions 请求，从 API Server 开始画到客户端收到第一个 token 和最终结束。每一步标出进程、消息或张量、请求状态。
 
-### 46.20 常见误区
+### 46.18.2 练习二：验证前缀复用
 
-很多 serving 性能问题不只在 GPU kernel，也在 CPU 调度和 metadata 准备是否阻塞 GPU。
+中心思想：准备一组前缀相同、问题不同的请求，再准备一组完全不同的请求。确保输入 token 数、输出长度和运行条件可比。对照开启 Radix Cache 与使用 naive cache 时的首 token 延迟、吞吐、缓存占用和显存峰值。
 
-### 46.21 面试官会怎么问
+### 46.18.3 练习三：检查 Overlap Scheduling
 
-回答要点：tiny-llm 适合理解底层算子和 serving 优化动机，nano-vLLM 适合理解 vLLM-like engine 骨架，mini-sglang 适合理解 SGLang-style runtime，重点是 Radix Cache、prefix sharing、chunked prefill、overlap scheduling、online serving、structured generation 和 tool/agent serving。
+中心思想：按 README 提供的入口做开启与关闭对照。除了吞吐，还要观察首 token 延迟、每 token 延迟、GPU 利用率和取消请求后的资源回收。确保两组使用同一批输入和相同运行条件。
 
-### 46.22 标准回答模板
+### 46.18.4 练习四：检查长输入下的 Chunked Prefill
 
-本节梳理“你怎么通过 mini-sglang 学 SGLang”的回答范围，聚焦以 mini-SGLang 项目为路线图，追踪 API、request/tokenizer、scheduler、engine、KV/Radix cache 与 attention backend 的职责，说明它如何帮助理解 SGLang runtime，同时不把教学实现外推为生产等价物。
+中心思想：选择短输入和长输入混合的请求集，逐步调整 prefill 分块大小。观察长请求是否更容易完成、短请求等待是否变化、峰值显存是否变化。保留一个基线值，不要只报告调参后最好的配置。
 
-### 46.23 小练习
+### 46.18.5 练习五：观察 TP 与 Backend
 
-本节围绕“mini-sglang 学习路线”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：在硬件允许时，对比单卡和多卡 TP，再分别比较可用的 Prefill/Decode 后端。记录配置是否真的生效、是否发生回退、瓶颈是否从计算转为通信。每次只改变一个主要变量，结果才容易解释。
 
-### 46.24 本章总结
+## 46.19 适合写进简历的项目描述
 
-它和 tiny-llm、nano-vLLM 的分工不同：tiny-llm 帮你理解底层计算和 serving 优化动机，nano-vLLM 帮你理解 vLLM-like engine 骨架，mini-sglang 帮你理解复杂 LLM program runtime、prefix sharing、Radix Cache、overlap scheduling、online serving、structured generation 和 tool/agent serving。
+中心思想：简历描述必须来自真实完成并可复现的工作。可以用下面的结构组织，不要把示例占位内容直接当成项目成果：
 
-## 研究证据记录
+## 46.20 常见误区
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-teaching-projects-evidence-2026-12-02.md)。
+中心思想：性能结论要绑定模型、硬件、输入长度、并发和测量方法。
+
+## 46.21 面试官会怎么问
+
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 46.22 标准回答模板
+
+中心思想：可以按“场景、机制、验证、边界”组织回答：
+
+## 46.23 小练习
+
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 46.24 本章总结
+
+中心思想：mini-sglang 适合在掌握基础推理和轻量 engine 后，继续学习在线服务怎样由多个组件协作完成。先追一条请求，再读缓存、分块 Prefill、重叠调度、TP 和 Attention Backend；每项能力都要对应一个可以测量的问题。
+
+## 46.25 研究证据记录
+
+中心思想：本章依据的官方资料、检索日期、支持的事实和适用边界见mini-sglang 学习路线研究证据。该记录用于保留本章采用的项目版本边界和来源，不代表本文已经运行这些 benchmark。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

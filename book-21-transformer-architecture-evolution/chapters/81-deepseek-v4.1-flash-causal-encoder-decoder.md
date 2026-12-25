@@ -1,4 +1,4 @@
-# 第 81 章 DeepSeek V4.1-Flash：CED、CSA2、缓存重算与原生多模态
+# 第 81 章：DeepSeek V4.1-Flash：CED、CSA2、缓存重算与原生多模态
 
 本章以开放权重仓库中的 DeepSeek-V4.1-Flash-1017 为当前模型对象，以 2026 年 9 月技术报告和固定配置说明其公开架构。需要回答的主问题是：长输入、逐 token 输出、可跨层共享的 global KV、每层局部的 SWA 状态和图像表示，分别由哪些结构处理？CED、CSA2、Bounded Replay、FP4 与 DSpark 又各自改变哪一部分计算或存储？
 
@@ -323,13 +323,19 @@ pixel-unshuffle 后的视觉特征通过 MLP projector 映射到语言主干的 
 
 答题时应区分 CED 的输入侧 global 表示生成与 decoder 的局部窗口重放，再区分 CSA2 的压缩、跨层 cache 复用和稀疏读取。CED 不能消除输出 decoder 层；CSA2 的 Reuse 不能省掉本层 query、SWA 和 attention 输出。公平比较需固定模型、输入输出长度、精度、cache 命中、batch 与硬件，并分别测 prefill、decode、存储和质量。
 
+CED 主要改输入/输出侧的表示与局部窗口重放，减少重复计算；CSA2 改全局 KV 的压缩、跨层共享和稀疏选择，减少历史读取。二者分别对应输入输出路径与全局注意力路径，评估时应分开测长短/质量/显存，不能只看总加速。
+
 ### 81.12.2 Bounded Replay 用什么近似换取什么资源
 
 从窗口内状态对更早隐状态的跨层依赖说明，为什么精确重建会向历史扩展；再说明只重放 128 个 token 如何减少持久化 SWA cache 与恢复计算，同时丢掉窗口边界之前的部分影响。讨论方案时把 global KV 命中、local miss、cache revision/position、replay token 数、恢复质量和尾延迟列为独立条件，不能把“作者报告质量影响很小”改成普遍无损保证。
 
+窗口内状态对更早隐状态的依赖会要求持续保存 KV；Bounded Replay 只保留/重算最近 128 token 来近似，减少持久缓存/显存。代价是窗口外历史被丢弃或依赖压缩表示，可能影响长程一致性与局部证据，应测边界长度与干扰。
+
 ### 81.12.3 1017 的指标变化能支持哪些结论
 
 先固定比较对象为 0909 报告模型与 1017 checkpoint，再核对任务、harness、采样和评分条件。公开配置相符支持所查看结构字段延续；benchmark 差异支持发布方在那些任务设置下报告了变化。没有 1017 的逐组件消融和本地目标引擎复现，就不能从分数变化归因 CSA2、cache 量化或某个 kernel。
+
+比较 0909 与 1017 checkpoint 时，先固定任务集、harness、采样/预算、评分器和模型版本；若模型、数据、实现或评测变了，指标差不能归因于某个组件。公开结果只支持该版本在该设置下的变化，需标明未独立复现。
 
 ## 81.13 练习：复算结构账本并设计验证
 
@@ -339,13 +345,19 @@ pixel-unshuffle 后的视觉特征通过 MLP projector 映射到语言主干的 
 
 依据报告与固定配置列出 encoder 和 decoder 各层的编号、压缩率及 Full/Reindex/Reuse 模式。验证 encoder 的 20 层由 2 个 SWA-only 层加 3 组 Full + 5 Reuse 组成；验证 decoder 的 20 层由 1 组 Full + 3 Reuse 加 4 组 Reindex + 3 Reuse 组成。再标明哪些结论来自报告模式表，哪些字段直接出现在配置中。
 
+按报告层表列 encoder/decoder 每层编号、压缩率（如 m/m'）、Full/Reindex/Reuse 角色和窗口；把共享 CSR/CNR 的层标成组，核对层序与配置字段一致。层表复原后，才能按层计算 KV/状态与可见性，而不是用一个平均值。
+
 ### 81.13.2 拆分两级 Top-K 的候选预算
 
 用 2,048 个 8-position blocks 计算候选池最大位置数，再与最终 Top-512 比较。然后用一个教学例构造块级筛选漏掉高分位置的情况，说明为什么只报告最后 Top-K recall 会忽略候选池损失。教学分数标记为合成设定，不能写成 V4.1 的模型观测。
 
+若候选池为 2048 个 8-position blocks，最大覆盖 2048×8 个位置；最终 Top-512 从候选中选位置，主 attention 只读这些位置。候选池和 Top-K 是两级预算，分别影响内存/索引计算与漏选风险，要分开统计并设计消融。
+
 ### 81.13.3 比较 SWA 持久化与有界重放方案
 
 为同一提示长度与 128-token 窗口建立两个方案的符号账本：持久化 SWA cache 需保留什么，Bounded Replay 需重算什么；两者分别关注存储字节、cache 读取、重放 token、cache miss 和恢复后质量。设计至少一种 revision、位置边界或窗口不一致的情形，说明它如何导致错误状态复用，并提出可观测的验证指标。
+
+持久化 SWA 方案为每个 token 保存窗口内 K/V（并按窗口/层/批量计字节）；Bounded Replay 只保存/重算最近固定 token 并丢弃更早局部状态。两者计算/显存/质量差异应量化，尤其检查窗口边界、长程引用和重算延迟。
 
 ## 81.14 来源与前置章节
 
@@ -362,3 +374,35 @@ pixel-unshuffle 后的视觉特征通过 MLP projector 映射到语言主干的 
 - Stanford MS&E 319，[Lecture 5: KV Caching, Sparse Attention, and Compression](https://web.stanford.edu/class/msande319/lectures/lecture-5-notes.pdf)：用于参考 KV、稀疏选择和压缩的课程讲解层次，不作为 V4.1 配置或性能证据。
 
 理解本章可回看第 74、77、78、80 章；MoE 通用路由见第 21 章。SWA/KV 管理、cache 分层、推测解码接受长度与目标引擎测量由第六册和第二十四册负责。
+
+## 本章面试题
+
+**Q1：DeepSeek V4.1-Flash 的模型身份与架构总图包含哪些部分？**
+回答要点：固定报告/配置版本可确认它是特定模型 revision，包含 encoder/decoder 或 causal encoder-decoder 路径、CSA2、层次稀疏索引、SWA bounded replay、FP4 global KV、MoE/Engram、mHC 与原生视觉等公开组件；未披露细节需保留未知。
+
+**Q2：CED 与 CSA2 各自减少哪部分工作？**
+回答要点：CED（causal encoder-decoder）让输入/输出走不同路径，减少重复或适配特定序列建模；CSA2 压缩/跨层共享 global KV 并用稀疏选择减少主 attention 读历史的工作。两者分别改输入输出结构和历史访问，需分开测量。
+
+**Q3：Bounded Replay 用什么近似换什么资源？**
+回答要点：只对最近固定窗口（如 128 token）重算/重放局部状态，而不持久保存全部 SWA KV；用有限历史近似换长期 KV/显存，可能丢失窗口外局部细节或改变长程一致性，需评测。
+
+**Q4：FP4 global KV 的字节账本怎样估算？**
+回答要点：按全局 KV 的层数、head/维度、压缩/共享方式、token 数和 FP4 payload+scale/元数据字节计算，再和 BF16/FP8 基线比；不能只按 4 bit×元素数忽略尺度/对齐/索引开销。
+
+**Q5：Hierarchical Sparse Indexer 先建候选池再重排是什么意思？**
+回答要点：用两级/高层次索引先粗筛 2048 个 8-position blocks 候选，再由更深/更细层做 Top-512 选择；减少主 attention 读取但需要索引打分/候选遗漏分析，成本不只主 attention。
+
+**Q6：MoE 与 Engram 在模型中承担什么不同作用？**
+回答要点：MoE 是条件计算专家扩大 FFN 容量；Engram 是条件记忆/知识路径（按公开报告描述，提供可访问的记忆/参数化存储）。二者分别影响计算和记忆访问，不等价，需看具体配置。
+
+**Q7：Single-Pass mHC 如何用前一层系数消除融合依赖？**
+回答要点：让 mHC 的混合/映射系数在单次前向中由当前/前一层状态计算，避免多步迭代或等待融合，降低延迟/通信；代价是表达/稳定性约束不同，需消融。
+
+**Q8：DSpark 半自回归草稿为什么仍需目标验证？**
+回答要点：DSpark 生成候选/草稿序列（可能并行/半自回归），最终 token 仍需目标模型验证/接受；草稿质量决定接受率，验证确保采样分布与目标一致，不能省目标前向。
+
+**Q9：1017 与 0909 指标变化能支持哪些结论？**
+回答要点：只能支持在相同任务/预算/评测下两个 checkpoint/日期的比较；模型、数据、harness、采样和评分条件变化时差异不能归因。需固定比较对象并标注版本/未复现。
+
+**Q10：训练与实现效率结果为什么不能归给单个组件？**
+回答要点：CED、CSA2、索引、FP4、MoE、mHC、视觉编码和训练配方同时变化；总体吞吐/质量提升不能拆给某一模块。需同预算消融和测量，本论文/报告结果仅在其设置下。

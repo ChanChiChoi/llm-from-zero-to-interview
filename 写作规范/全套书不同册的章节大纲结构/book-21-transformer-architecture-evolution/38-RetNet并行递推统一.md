@@ -1,27 +1,35 @@
-# 第三十八章：RetNet：Retention 机制与并行/递推统一
+# 第 38 章：RetNet：Retention 机制与并行/递推统一 章节大纲
 
-本章围绕 RetNet 如何让同一 retention 映射既能按整段序列并行计算，也能按位置递归更新状态，并进一步支持块内并行、块间递归。读者从已理解的 causal attention、线性代数记号和第三十七章的递归状态出发，读完应能推导 retention 的衰减加权和与状态更新之间的关系，辨认 multi-scale retention block 的构成，并判断固定衰减、有限矩阵状态及论文效率结果各自支持什么结论。
+## 本章中心思想
+
+本章围绕该章中心问题展开，具体小节与知识范围见下。
+
+## 小节中心思想与知识范围
 
 ## 38.1 RetNet 要处理的训练与生成约束
 
-本节说明整段训练的并行计算与自回归生成的逐步状态之间为何会形成架构取舍，并交代 RetNet 用带衰减的内容交互和可复用状态回应这一问题。重点界定本章解释的是 2023 年 RetNet 论文中的 retention 机制，不把它写成所有线性注意力或后续递归架构的通用定义；复杂度和性能判断须带上序列长度、状态宽度与实验条件。
+中心思想：Transformer 训练时能同时处理一段序列中的多个位置，但自回归生成仍要逐 token 读取不断变长的 KV cache。普通 RNN 每步只带一个状态，生成开销不随历史长度增长，却难以直接用整段并行计算来训练。
 
 ## 38.2 因果衰减交互如何写成递归状态
 
-本节说明 retention 如何用 causal decay matrix 对 query-key 交互按相对距离加权，再与 value 相乘；通过展开递归式，连接每个历史 key-value 外积的衰减贡献、固定形状的状态矩阵和当前位置的 query 读出。内容包括 query/key/value 的形状、因果下三角边界、逐位置衰减、位置相位变换的作用，以及一个状态如何随当前输入更新并产生当前输出。
+中心思想：先看单个 head。设序列长度为 $T$，每个位置的 query 和 key 宽度为 $d_k$，value 宽度为 $d_v$。RetNet 为历史交互使用一个下三角衰减矩阵：当前位置 $t$ 只能接收位置 $j\leq t$ 的信息，距离越远，贡献乘上的衰减因子越小。
 
 ## 38.3 Multi-Scale Retention block 的组成与数值尺度
 
-本节说明不同 head 的固定衰减率如何形成多个时间尺度，以及 retention 输出如何经逐头 GroupNorm、Swish 门控与输出投影组成 multi-scale retention。内容覆盖论文中的相对位置相位、头间衰减安排、retention score 的缩放与稳定化、残差和 FFN 结构；明确 score normalization 与 GroupNorm 不等于 softmax 概率归一化，也不把简化的分子/分母递推误称为 RetNet 的完整公式。
+中心思想：单一衰减率只给出一种时间尺度。RetNet 将不同固定衰减率分配给不同 retention head，论文给出的默认序列为：
 
 ## 38.4 Parallel、recurrent 与 chunkwise recurrent 三种执行形态
 
-本节说明三种形态为何来自同一衰减状态映射：parallel 在整段位置上计算因果交互，recurrent 逐 token 读写状态，chunkwise recurrent 在 chunk 内并行并在 chunk 间传递边界状态。内容包括块内历史贡献、块间输入状态衰减、块结束状态更新、固定 chunk 长度下随序列长度增长的成本，以及在相同初始状态、位置处理、mask、衰减和数值规范下比较三种计算的条件；不把位置依赖误写为相互独立，也不把理论一致性等同于任意实现的逐位相等。
+中心思想：三种形式改变的是计算顺序和中间结果的组织方式。Parallel retention 同时构造多个位置之间的因果交互，适合训练时利用矩阵并行；若按全部 token 两两交互来算，score 规模随 $T^2$ 增长。
 
 ## 38.5 Retention 状态的表达边界与相邻路线
 
-本节以可访问历史的方式区分 retention、softmax attention、一般线性注意力和 RWKV：RetNet 的 query 仍读取 key-value 聚合状态，但历史项受固定衰减并累积到有限矩阵；不同机制在权重归一化、状态更新、逐位置适应性和历史寻址方式上并不相同。内容说明多尺度衰减带来的归纳偏置及其容量边界，并将全面的跨架构比较留给第四十二章，服务状态生命周期留给推理与系统书册。
+中心思想：Retention 与 softmax attention 都用 query、key 和 value 建立内容交互。Full attention 在每个位置对可见历史的 key/value 逐条计算分数；RetNet 则先把带距离衰减的 key-value 外积累加进矩阵状态，再由 query 读取。
 
 ## 38.6 原论文的结果与效率主张边界
 
-本节概述原论文用何种模型规模、训练语料、token 预算、设备、序列长度和 chunk 设置报告语言建模、训练与推理结果，并区分机制推导、论文实验观察和普遍性能结论。读者应能说明固定状态相对历史长度的存储含义，识别不同 baseline、kernel 与硬件对吞吐比较的影响，不从 2023 年论文的设定推出 RetNet 对所有现代 Transformer、任务或设备都更快或更强。
+中心思想：RetNet 原论文在 The Pile、C4 和 The Stack 的整理语料上训练了 $1.3\mathrm{B}$、$2.7\mathrm{B}$ 和 $6.7\mathrm{B}$ 模型，训练预算为 $100\mathrm{B}$ tokens。
+
+## 本章面试题
+
+中心思想：本节提供架构机制、公式/手算、版本配置解读、对比设计、失败定位与证据边界题目，并给回答要点。

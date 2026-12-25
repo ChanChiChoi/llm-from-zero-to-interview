@@ -1,4 +1,4 @@
-# 第 3 章 工具 Schema 与 JSON Schema 约束
+# 第 3 章：工具 Schema 与 JSON Schema 约束
 
 工具定义要让模型知道可以提出什么请求，也要让接收方知道参数长什么样。本章以 JSON Schema Draft 2020-12 说明常见结构约束，再区分标准 schema、各 API 支持的 schema 子集，以及业务系统最终要检查的内容。工具输入 schema 描述的是调用参数；它不自动约束工具返回结果，也不替代业务判断或授权。
 
@@ -107,3 +107,35 @@ schema 也会影响请求处理成本。Anthropic 文档说明首次使用某个
 例如某个状态字符串可以符合 `enum`，但不代表当前用户有权取消对应订单；`order_id` 也可能是格式正确但不存在的编号。应用要结合实际数据、状态和认证身份再决定是否执行。OpenAI strict 与 Anthropic strict tool use 提供的是受支持 schema 子集上的结构约束，Google 也提醒结构合规不等于语义正确。[OpenAI Function Calling 指南](https://developers.openai.com/api/docs/guides/function-calling)、[Anthropic Strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)、[Gemini Structured Outputs](https://aistudio.google.com/docs/structured-output)
 
 因此，“通过 schema 校验”只回答参数是否符合某些可检查的形状和值约束。它不证明工具选择正确、参数符合用户意图、业务允许该操作或调用者已获授权。下一章讨论模型怎样选择工具与调用方式；参数的业务语义校验和工具权限分别在第五章与第十二章展开。
+
+## 本章面试题
+
+**Q1：工具描述与输入 schema 各自解决什么问题？**
+回答要点：描述帮助模型理解何时使用、能做什么与边界；schema 约束参数结构/类型/必填/枚举等。描述不能替代 schema 校验，schema 也不能保证工具语义/权限；两者应一起版本化并写入模型可见定义。
+
+**Q2：JSON Schema 的 required、type 和 enum 分别约束什么？**
+回答要点：required 指定对象必填字段；type 约束类型（string/number/array/object 等）；enum 限定允许取值。它们能拦住缺字段/错类型/非法枚举，但不检查对象是否存在、金额合理或用户是否有权。
+
+**Q3：怎样在 schema 中表达组合、条件与互斥字段？**
+回答要点：可用 oneOf/anyOf/allOf、if/then/else、not、dependentRequired 等表达多个合法分支或条件必填；但不同模型/API 只支持 JSON Schema 子集，复杂 schema 可能无法被模型正确生成或校验器支持。
+
+**Q4：标准 JSON Schema 与模型 API 支持子集为什么会有差异？**
+回答要点：完整 JSON Schema 包含引用、正则/格式、条件和复杂嵌套；模型服务的 structured outputs/function calling 常只支持一部分（如 strict 模式对 additionalProperties/required 的要求）。落地前要核对目标 API 文档并用支持子集验证。
+
+**Q5：为什么结构合规不等于调用正确？**
+回答要点：schema 只描述形状，不验证语义、状态、权限或业务规则。参数可能格式正确但对象不存在、数量/金额错误、缺少业务前置条件或违反用户意图；需额外业务校验、授权和确认。
+
+**Q6：输出 schema 约定有什么用途和局限？**
+回答要点：输出 schema 让模型返回可解析字段，便于程序消费/校验和错误分类；但模型仍可能生成结构正确而内容错误的结果，或 schema 未覆盖特殊错误/空结果状态。需校验、来源检查和失败分支。
+
+**Q7：工具 schema 应怎样处理缺省值和可选字段？**
+回答要点：在 schema 中明确哪些字段可选/默认值及约束，应用执行时按业务规则补默认或要求用户确认；模型不应擅自编造缺省。缺必要信息时澄清/拒绝比用猜测值执行更安全。
+
+**Q8：参数范围约束应放在哪一层？**
+回答要点：schema 可表达类型/最小最大值/长度/枚举；跨字段业务规则（如起始时间早于结束时间、总额≤预算）、资源归属和权限需运行时/业务服务校验。不要试图用 schema 表达全部业务规则。
+
+**Q9：为什么工具 schema 需要版本与废弃管理？**
+回答要点：字段增删/类型/语义变化会破坏模型提示、客户端解析和执行器；应版本化 schema、保留兼容期、标明废弃字段并让模型和校验器同步迁移。否则旧请求可能被新执行器误解释。
+
+**Q10：怎样验证一个工具的 schema 是否可靠？**
+回答要点：用正/负例测必填、类型、枚举、边界、复合分支和缺失字段；检查目标模型/API 是否支持 schema 特性；对执行端做业务/权限反例。记录校验失败类型和错误反馈，避免只测模型生成的 happy path。

@@ -1,128 +1,119 @@
-# 第 59 章 AI Infra 面试高频问题与标准回答
+# 第 59 章：AI Infra 面试高频问题与标准回答 章节大纲
 
-本章将第23册的系统设计和运维知识压缩为面试可用的回答框架。每道题给出回答主线、关键边界和可能追问，不把工具名清单当作标准答案，也不要求候选人背诵固定话术。回答应结合自己的实际经验；没有做过的项目要明确说是设计推演或学习实践。
+## 本章中心思想
 
-本章承接第1—58章，不替代详细章节。会引用 Kubernetes、PyTorch、vLLM、OpenTelemetry 等当前文档解释容易变化的实现事实；产品/版本状态要明确标注，接口和指标不能泛化为所有平台标准。
+前面 58 章分别讨论了 AI Infra 的系统、组件和运维场景。本章把这些知识压缩成面试回答框架：如何先确认问题边界，如何按数据路径和状态组织答案，如何说明风险、证据与取舍。
+
+## 小节中心思想与知识范围
 
 ## 59.0 本章范围与使用方法
 
-说明面试压缩版的目标、读者如何映射到前置章节以及版本敏感信息如何查证。将答题训练定位为组织推理和证据表达，不做唯一标准答案或统一分数门槛。
+中心思想：本章覆盖训练、调度、推理、RAG/Agent、模型发布、评估、可观测性、成本、安全和 SLO 等常见面试主题。每题给出回答主线和容易被追问的边界，详细实现分别参见前文对应章节。
 
 ## 59.1 开放题的回答结构
 
-建立“澄清目标与负载—边界与对象—主链路—关键机制—故障与治理—取舍与验证”的通用结构。提醒先回答问题再补细节，明示假设，用一个故障场景验证设计。
+中心思想：遇到“设计一个平台”或“怎么排查”这类题，可以按以下顺序组织：
 
 ## 59.2 什么是 AI Infra？
 
-回答 AI Infra 与 MLOps/LLMOps 的关系，覆盖基础设施、训练/推理、数据/评估、模型资产、应用工作流和治理。避免给学科下绝对边界或只报产品名字。
+中心思想：**问题：** AI Infra 和 MLOps、LLMOps 有什么关系？
 
 ## 59.3 大模型训练平台怎么设计？
 
-组织 TrainingJob 从提交、鉴权/配额、调度、launcher、执行观测、checkpoint、实验记录到产物注册的生命周期回答。区分平台职责与训练框架/作业代码职责。
+中心思想：**问题：** 设计一个大模型训练平台。
 
 ## 59.4 TrainingJob 和 Kubernetes Job 有什么不同？为什么需要 gang scheduling？
 
-说明通用批处理控制器和训练语义的差异；解释分布式任务何时需要 gang/minCount、拓扑和整体中断策略。更新 Kubernetes v1.37 gang scheduling Beta 与 feature gate 状态，并区分 Workload/PodGroup 核心功能和 Job 集成成熟度。
+中心思想：Kubernetes Job 是通用批任务控制器；训练平台还需要表达训练数据/代码版本、launcher、分布式 rank、checkpoint、实验和模型产物等语义。
 
 ## 59.5 多租户 GPU 调度怎么设计？
 
-按队列、配额/准入、放置、拓扑/碎片、公平性、抢占与恢复组织回答。指出公平策略和配额单位依负载定义，调度器要观察等待、碎片、占用与任务完成，而非只看平均 GPU 利用率。
+中心思想：**回答主线：** 把资源配额/准入和节点放置分开。准入侧按租户、队列、优先级与资源类型管理可消费额度；放置侧看 GPU 型号、节点健康、拓扑、网络、CPU/内存、本地存储和任务所需的 gang 条件。
 
 ## 59.6 GPU 利用率低、训练 Hang 或 Loss NaN 怎么排查？
 
-给出有顺序的诊断：确定影响范围与首次异常；区分数据、计算、通信、存储、调度和 checkpoint；使用 rank/worker 时间线和最早错误定位。提及 PyTorch distributed debug/collective mismatch 工具时说明诊断开销与环境安全边界。
+中心思想：先确定任务、step 和 rank 的范围，找最早异常，再按阶段排除：
 
 ## 59.7 高并发推理平台怎么设计？
 
-按请求入口、认证/配额、路由、准入/队列、runtime、模型资产、流式响应、扩缩和回滚组织答案。区分平台控制面与引擎执行层，解释调度和模型服务之间的接口。
+中心思想：**回答主线：** 请求先经过认证、租户配额和接入限流，再由路由选择模型版本/endpoint；准入与队列按容量和目标 SLO 控制排队。Runtime 处理 prefill、decode、KV cache 和流式输出；平台负责模型生命周期、扩缩、观测、灰度和回滚。
 
 ## 59.8 为什么只看 QPS 不够？
 
-用输入/输出 token、长度分布、并发序列、队列、缓存和服务目标解释请求成本差异。指标命名/计量遵从具体 runtime 与统计窗口，不把 token 作为唯一负载单位。
+中心思想：同样的 QPS 可能对应很不同的输入长度、输出长度、并发序列和缓存命中情况，导致 prefill、decode、显存与网络负载不同。应结合输入/输出 token 分布、活动序列、队列时间、模型和 endpoint、缓存命中、错误率及延迟分位观察。
 
 ## 59.9 TTFT、TPOT 和 inter-token latency 有什么区别？
 
-定义请求首 token 延迟、请求级输出 token 间隔和相邻流式 chunk 间隔的差异；用 vLLM 官方 metrics 当前定义作为实现例子。说明入口、排队、prefill、decode 与客户端网络边界会改变数字，不把不同 runtime 同名指标直接比较。
+中心思想：当前 vLLM 文档把 `time_to_first_token_seconds`、`request_time_per_output_token_seconds` 和 `inter_token_latency_seconds` 分开；其请求级 TPOT 口径按 `(end-to-end latency - TTFT) / (output_tokens - 1)` 计算，输出不超…
 
 ## 59.10 KV Cache、Continuous Batching 和前缀缓存分别解决什么？
 
-说明 KV cache 对解码计算和显存容量的作用、请求长度/并发的影响、continuous batching 如何动态组成运行批次。指出 prefix caching 需 token-identical shared prefix；在当前 vLLM 文档中它减少 prefill 重算，不直接加速 decode，且是否收益取决于 workload。
+中心思想：KV cache 保存历史 token 的 Key/Value，避免自回归生成每一步都从头重算上下文，但会占用随序列长度和并发变化的显存。Continuous batching 在请求完成、新请求到达时动态调整运行批次，提高可变长度生成的资源利用；它也增加调度和显存管理复杂度，并不保证每个请求延迟都下降。
 
 ## 59.11 模型路由和自动扩缩容怎么设计？
 
-区分等价实例的负载均衡与跨能力/成本/区域/模型版本的路由；结合队列、token 吞吐、TTFT/TPOT、KV 状态和冷启动决定 admission/autoscaling。说明缓存、降级、warm pool 与缩容 draining 的取舍。
+中心思想：普通负载均衡在相近实例之间分配请求；模型路由要先选能力、版本、区域、价格、安全等级和上下文适配的候选模型，再选具体 endpoint。决策需遵守租户权限和实验规则，并考虑队列、健康状态、成本预算和降级链路。
 
 ## 59.12 企业 RAG 平台怎么设计？
 
-按文档 ingest/解析与索引版本、用户身份、检索权限过滤、rerank、上下文组装、引用和 trace 组织回答。重点强调权限过滤应在检索路径生效；向量库只是组件之一。
+中心思想：**回答主线：** 文档经过解析、清洗、切分、embedding 和索引构建，形成可版本化的知识集合。查询时先基于调用者身份确定可访问文档，再检索、过滤、重排并组装上下文；响应关联引用、索引/embedding 版本和 retrieval trace。
 
 ## 59.13 Agent 平台怎么设计？
 
-涵盖 Agent definition、工具目录和权限、运行状态、预算/超时、审批、人类确认、trace/评估和副作用管理。区分模型提出动作与平台实际执行动作，说明工具调用需要授权、幂等和审计。
+中心思想：管理 Agent 定义、模型/Prompt 版本、工具 schema 与权限、运行状态、预算/超时、记忆、执行 trace 和评估。Runtime 每步检查剩余预算和动作权限，区分“模型提出工具调用”和“平台执行外部副作用”；高风险动作可要求用户确认或人工审批。
 
 ## 59.14 模型仓库和发布系统怎么设计？
 
-用 ModelVersion、ArtifactSet、Evidence、Release Manifest、Deployment/Alias 说明不可变版本、可变别名、评估/审批、灰度和回滚。区分 SLSA provenance/签名、checksum 与模型质量判断。
+中心思想：管理逻辑 Model、固定 ModelVersion、ArtifactSet、评估/安全 Evidence、Release Manifest、Deployment 和可变 alias。
 
 ## 59.15 大模型评估平台怎么设计？
 
-组织数据集/suite、模型和配置版本、runner、metric/judge、人评、样本与切片、统计边界、报告和发布 gate。说明 judge 不是事实裁判，在线实验需要数据分配和数据质量检查。
+中心思想：评估对象不只是一个分数。需要固定目标、数据集和切片、被测模型/应用、推理参数、metric/judge 版本和执行环境；保存样本级结果、失败原因、切片、不确定性、人工复核与报告。
 
 ## 59.16 AI Infra 可观测性怎么设计？
 
-从 signals、领域实体 ID、指标契约、trace/log 关联、高基数、敏感数据和 telemetry pipeline 自身健康回答。区分运行健康、模型质量、审计和成本账本。
+中心思想：收集和治理 metrics、logs、traces、领域事件，以及独立的成本和质量记录。用 trace/span、job/attempt、model/release、tenant 等不同 ID 建立关联；高基数或敏感明细不随意放入指标标签。
 
 ## 59.17 AI Infra 成本治理怎么做？
 
-说明资源和账单采集、tenant/team/project/job/model/endpoint 归因、单位成本和优化闭环。比较量化、缓存、批处理、路由、扩缩、存储留存等策略，并说明质量/SLO 回归检查。
+中心思想：先确定来源与归因口径，再按租户、项目、训练 job、模型、endpoint、评估 run 等维度聚合 GPU/加速器用量、存储、网络、provider usage 和遥测成本。
 
 ## 59.18 安全与多租户隔离包括什么？
 
-按工作负载身份、数据/模型授权、GPU/队列资源、网络与缓存、RAG/Agent、日志/trace、供应链、secret 和审计给出纵深隔离。说明 safetensors、签名或 checksum 的风险边界，以及高风险工具的确认/审批。
+中心思想：从工作负载身份和最小权限开始，覆盖训练数据、模型下载/发布、推理 endpoint、RAG 文档、Agent 工具、网络出口、secret、缓存、日志/trace、审计与成本归因。
 
 ## 59.19 SLO 和错误预算怎么回答？
 
-先定义 good event、分母、时间窗口和用户/作业目标，再讨论预算消耗、告警、发布速度和恢复。训练批任务不应照搬在线请求的可用性公式；不能用固定的示例目标代表普遍承诺。
+中心思想：先选用户或作业可感知的 SLI，写清 good event、分母、统计窗口和排除条件，再设置符合业务影响的目标。错误预算表示在目标窗口内可容忍的不合格事件；预算消耗速度可用来调整告警和发布风险。
 
 ## 59.20 推理 p99 突然升高怎么排查？
 
-用影响范围、负载切片、时间线/发布、排队与阶段、trace/log、容量和回滚走读。区分相关性与根因证明，并给出中止放量、恢复旧 Release 和验证恢复的步骤。
+中心思想：**推荐走读：**
 
 ## 59.21 常用公式与适用条件
 
-保留少数能在面试中做数量级估算的公式：全局 batch 的假设、dense Transformer 训练 FLOPs 粗估、KV cache 显存近似、请求级 TPOT 定义、event-based 错误预算和按总 token 的单位成本。逐项解释变量、假设和遗漏项；不要求套公式证明平台准备度。
+中心思想：公式只用于快速估算，先说清变量和假设，不用公式替代 profile、runtime metrics 或实测。
 
 ## 59.22 跨题取舍与追问
 
-总结延迟/吞吐/成本、资源利用率/公平性、质量/安全/自主度、中心治理/团队自治、完整遥测/隐私成本等常见取舍。提供追问方向，要求候选人说明输入变化时的设计响应。
+中心思想：面试官常通过改变条件检验设计是否真的理解：
 
 ## 59.23 回答自检
 
-采用定性清单检查是否回应题目、讲清对象与链路、指出关键状态/故障、说明验证证据和限制、比较至少一个取舍。不得用虚构权重/分数/覆盖率阈值作为面试通过门槛。
+中心思想：提交答案前检查：
 
 ## 59.24 模拟练习
 
-给出按训练、调度、推理、RAG/Agent、评估发布、可观测性、安全成本分类的口头练习，并要求候选人用假设、故障场景和经验边界重写答案。
+中心思想：每道题用两分钟回答，再用一分钟补故障与取舍：
 
 ## 59.25 常见弱回答及修复
 
-列出只报工具名、只看 QPS/GPU 利用率、忽略状态/数据/权限/恢复、把 canary 当 A/B、把签名当安全、只讲 happy path 等弱点，并给出应补的具体推理维度。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
 ## 59.26 本章小结
 
-强调面试回答不是背诵组件，而是把目标、对象、数据路径、故障、安全、成本、验证证据和取舍连起来。所有产品功能和接口要注明版本与适用范围。
+中心思想：AI Infra 面试考察的是把目标、对象、链路、故障、安全、成本、验证和取舍组织成清晰推理。高质量回答不需要覆盖所有组件；先说明场景和边界，再沿着系统真实状态走一遍，并用具体证据区分事实、假设和推断。
 
-## 研究来源与边界
+## 本章面试题
 
-- Kubernetes Gang Scheduling 与 Job workload integration 文档用于核对 v1.37 Beta/feature-gate 状态：<https://kubernetes.io/docs/concepts/scheduling-eviction/gang-scheduling/>、<https://kubernetes.io/docs/concepts/workloads/controllers/job/>。
-- PyTorch `torch.distributed` 文档用于核对 collective mismatch 与 distributed debug 能力：<https://docs.pytorch.org/docs/stable/distributed.html>。
-- vLLM Production Metrics、metrics design 和 Automatic Prefix Caching 文档用于核对 TTFT、请求 TPOT、inter-token latency、KV/队列指标和前缀缓存边界：<https://docs.vllm.ai/en/stable/usage/metrics/>、<https://docs.vllm.ai/en/latest/design/metrics/>、<https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/>。
-- 面试题中的系统设计主线结合本书第23册相关章节和其研究记录；公式仅作带假设的数量级估算，不作为生产测量替代品。
-
-当前产品文档会变化；本章明确引用时点和功能状态，读者应在真实面试或实施前核对目标版本。文中的回答示例是组织思路，不证明读者具有相关生产经验。
-
-- Hoffmann et al. 的 `6ND` 训练计算近似与 PagedAttention 的 KV-block 内存管理，用于限定公式卡的估算范围：<https://arxiv.org/abs/2203.15556>、<https://arxiv.org/abs/2309.06180>。
-
-## 研究证据记录
-
-本章的来源版本、证据边界和未验证项见[研究记录](../../../research/book23-interview-guide-2026-12-02.md)。
+中心思想：本节提供机制、估算、配置/协议、故障/安全、容量/成本、系统设计和证据边界题目，并给回答要点。

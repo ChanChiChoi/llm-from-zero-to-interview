@@ -1,4 +1,4 @@
-# 第十三章：Encoder-Free 统一多模态——先把术语说清楚，再讨论架构
+# 第 13 章：Encoder-Free 统一多模态——先把术语说清楚，再讨论架构
 
 “Encoder-free unified multimodal”听起来像一个非常明确的技术结论：模型没有视觉编码器，也没有音频编码器，所有模态直接进入同一个 Transformer。但在真实论文、模型卡和产品宣传中，`encoder-free` 的含义并不总是一致。有的作者指的是没有独立的视觉语言 encoder；有的指的是图像被离散 tokenizer 直接变成 token；有的只是强调理解和生成共享主干；还有的系统仍然使用 patchifier、codec、embedding、projection 或模态适配器。
 
@@ -88,6 +88,8 @@ Z_v=H_vW+b
 ### 13.2.1 接口统一
 
 客户端使用同一套消息格式传递文本、图片、音频、视频和工具事件。接口统一只说明输入输出协议，不说明内部参数是否共享。
+
+接口统一只说明 client/协议/模态字段/输出格式一致，不能推出编码器/主干/参数/训练目标/生成机制共享；同一 API 可能路由到不同模型/专家/OCR/ASR/工具。要判断统一层次需看技术报告/模型架构/token 空间/是否共享 backbone/是否共用输出头/训练目标/路由，并区分接口统一、表示统一、目标统一/模态专属前端仍存在。对产品声明只写“支持图文音视频输入/输出”只能证实接口能力，不能据此推断 encoder-free、原生统一或性能/安全保证。
 
 ### 13.2.2 表示统一
 
@@ -371,6 +373,7 @@ high-resolution image
 | [Transfusion（论文 v1）](https://arxiv.org/abs/2408.11039v1) | 文本 next-token loss 与图像 diffusion 可在共享模型中协同；论文还加入模态专属编码/解码层 | 共享 Transformer 等于没有模态专属模块，或音频、视频和工具能力自动成立 |
 | [ImageBind（论文 v2）](https://arxiv.org/abs/2305.05665v2) | 为六种模态分别使用 encoder 和线性投影头，再把归一化向量对齐到共同嵌入空间 | 共享嵌入空间等于统一 token 序列、共享自回归主干或无专用 encoder |
 | [Qwen3.5-Omni（技术报告 v2）](https://arxiv.org/abs/2604.15804v2) | 报告列出 AuT 音频 encoder、SigLIP2 视觉 encoder、Thinker/Talker 等组件，展示统一交互系统仍可保留专用前端 | unified、native 或流式交互等于 encoder-free；报告中的配置代表所有产品版本 |
+| [OneCAT（CVPR 2026 论文）](https://openaccess.thecvf.com/content/CVPR2026/papers/Li_OneCAT_Decoder-Only_Auto-Regressive_Model_for_Unified_Understanding_and_Generation_CVPR_2026_paper.pdf) | 报告 decoder-only 统一理解/生成/编辑，推理不依赖外部 ViT/vision tokenizer；模态专属 MoE 路由连续/离散视觉 token、统一 AR 目标、动态分辨率与 scale-aware adapter | 所有 encoder-free 路线结构相同；不需要任何 patch/前端；作者基准/延迟/质量可外推到其他模型、分辨率或生产 |
 
 这些路线并非同一评测下的横向性能对照。模型名右侧的括号固定论文版本；描述限定于该版本公开的方法，不比较作者报告的成绩。表格也给出阅读顺序：先看 token 如何形成，再看主干和目标共享到哪一层，最后检查哪些前端和输出部件仍然存在。若产品只公开“支持图片输入”，教材最多写接口能力；若技术报告只公开部分数据流，就不要补写未披露的 tokenizer、位置、mask 或处理器行为。
 
@@ -463,13 +466,19 @@ executor           -> permission check
 
 图片被缩小、视频被抽稀、音频被截断，却没有在 trace 中记录。模型看不到关键证据，最终表现像推理错误。
 
+静默缩放/截断会把证据丢失伪装成推理错误：图像被缩到看不清小字、视频抽帧漏动作、音频被截断/重采样、长文档截断未提示；需要在 processor/请求/trace 中记录原始/处理后分辨率、帧数/fps/时间范围、音频采样率/时长、上下文 token/截断边界/丢弃内容，并在响应/评估中标注证据不完整。评估要用同一请求对比原图/高清/裁剪、完整/抽稀视频、完整/截断音频，做反事实/人工核查；高风险/文字/金额/时间任务应要求高分辨率/完整片段/OCR/人工，不能静默降采样后仍给确定答案。
+
 ### 13.15.2 位置和 mask 错误
 
 文本问题与图片区域错配，未来视频帧可见，或多张图片边界丢失。输出仍可能流畅，必须通过 golden request 和反事实测试发现。
 
+位置/mask 错误常见于多图/视频/音频/多轮：图像 patch/区域顺序错位、文本-图像占位符与特征数不匹配、因果 mask 泄漏未来帧/跨样本、位置编码偏移/重置、多图边界丢失、cache/mask 使用方形下三角等。输出可能流畅但证据/时间/指代错误；需要 golden request/结构化 trace、token/位置/注意 mask 单元测试、未来扰动/换图/换帧反事实、prefill/decode 与全序列一致性检查。修复 mask/position/template 后要在多图/长视频/多轮/不同分辨率下回归，而不只看单图 VQA 平均分。
+
 ### 13.15.3 模态捷径
 
 模型过度依赖 OCR、caption 或字幕，忽略原始图像、音频和视频。添加错误转写、移除转写和提供金标准证据可以定位这种捷径。
+
+模态捷径是模型利用 OCR/caption/字幕/文本先验/元数据/模板而非原始图像/音频/视频证据：比如答案总依赖图中 OCR 或数据集字幕，移除/篡改 OCR/字幕/文本、遮挡图像/静音/抽帧/换图即可暴露。评估要保留仅视觉/仅文本/冲突/无证据条件、遮挡/反事实、跨来源/数据集/模型、grounding/证据支持；训练/数据要防模板/答案泄漏/字幕偏置，多模态模型要验证是否真正使用媒体（证据区域/时间/音频）而非语言先验；不能只用总体 VQA 分或 caption 相似度。
 
 ### 13.15.4 训练和部署不一致
 
@@ -798,5 +807,32 @@ manifest_complete=True
 8. Unified multimodal 系统中的视觉、文档、视频、语音评估和安全资料，见本册[第十一章的资料与证据边界](11-多模态评估与安全.md)。
 9. [Transformers 5.22.1 Multimodal chat templates](https://huggingface.co/docs/transformers/v5.22.1/en/chat_templating_multimodal)：processor 如何把文本、图片、音频和视频消息整理成该库的输入结构。
 10. Nagrani et al., [Attention Bottlenecks for Multimodal Fusion（arXiv v3）](https://arxiv.org/abs/2107.00135v3)；作者团队的[Google Research 解释](https://research.google/blog/multimodal-bottleneck-transformer-mbt-a-new-model-for-modality-fusion/)补充了全量跨模态注意力与 bottleneck 之间的计算取舍。其结果限于论文报告的音视频分类任务与实验设置。
+11. Li et al., [OneCAT: Decoder-Only Auto-Regressive Model for Unified Understanding and Generation（CVPR 2026 论文）](https://openaccess.thecvf.com/content/CVPR2026/papers/Li_OneCAT_Decoder-Only_Auto-Regressive_Model_for_Unified_Understanding_and_Generation_CVPR_2026_paper.pdf)：作者报告 decoder-only/模态专属 MoE/动态分辨率/scale-aware adapter；属于特定模型、数据和 benchmark，不能推出所有 encoder-free 实现或生产延迟/质量。
 
 这些论文支持各自公开的 token 化、融合或训练机制，不支持对未公开商业模型内部结构的推断。“Encoder-free”在不同资料中可能有不同范围，正文应明确说明它减少的是哪一类独立 encoder，以及哪些 tokenizer、patchifier、codec、projection 和 decoder 仍然存在。
+
+## 本章面试题
+
+**Q1：“Encoder-Free”准确指什么？为什么不是“没有前端处理”？**
+回答要点：Encoder-Free 通常指模型推理/训练不再依赖某个独立的大型视觉/音频 encoder（如 ViT/专用 codec/vision tokenizer）或把输入直接 patch 化/统一到主干；但它仍需要图像解码/缩放/裁剪/patchify/归一化/位置/时间戳/文本 tokenizer/可能轻量前端/输出 decoder；不同论文/产品对 encoder-free 定义不同（无外部 ViT、无视觉 tokenizer、无独立音频 encoder、端到端像素/波形 patch 等）。不能把它理解为没有 tokenizer/patch/file 处理/模态专属模块，也不能把 encoder-free 与 native/unified/end-to-end 等同；读声明要问去掉哪个组件/保留哪些前端/token 化/位置/mask/训练目标/证据；评估要看真实信息损失/质量/成本/部署复杂度。
+
+**Q2：统一多模态序列的数学抽象/序列布局/attention 形状是什么？**
+回答要点：把不同模态编码为 token/feature 序列并加模态/类型/位置/时间/来源/角色标记/特殊边界，再拼成统一序列 [B,L,D] 或按模态 memory；图像 patch 数、视频时空 patch、音频帧/codec token、文本 token、工具/动作事件各自长度/顺序/对齐；attention mask 控制因果/跨模态/图像块/时间/样本隔离，位置编码需表达 1D 文本/2D 空间/3D 视频/音频时间；输出头/decoder 按模态/任务选择。数学上统一序列不消除模态差异：不同 token 的语义/分辨率/时间尺度/生成目标/解码器/损失权重不同；要检查序列布局/位置/mask/特征维度/对齐/边界/归一化/压缩以及 token 数/attention 计算/显存/延迟，不能只看“都在一个 Transformer”。
+
+**Q3：位置结构为什么不能把统一序列当一维世界？RoPE/位置/时间/坐标怎样设计？**
+回答要点：统一序列顺序不等于真实空间/时间关系：文本有因果/顺序，图像有 2D 行/列/邻域/尺度，视频有 3D 空间+时间/镜头/帧率，音频有连续时间/采样率/事件重叠，工具/动作有事件顺序/状态；若只用 1D 顺序/线性位置，可能破坏 2D/时空邻域、跨模态时间对齐、长程/外推、分辨率和帧率变化。可用 2D/3D RoPE/factorized 位置/时间编码/相对位置/坐标/时间戳/模态边界/多尺度；但位置/分辨率/长度外推/插值/缓存/多图/长视频/音频对齐要验证，位置编码偏移或重置会错。评估要用空间/时间/遮挡/换序/换分辨率/不同帧率/跨帧/长时/多图引用反事实，不能只测文本困惑度/单图 VQA。
+
+**Q4：Mask 作为统一信息流的“控制面”怎样设计？常见跨模态泄漏是什么？**
+回答要点：mask 决定文本/图像/视频/音频/工具/历史/系统/输出之间谁能注意谁、哪些位置算 loss/可见、哪些未来/跨样本/跨图像/跨轮次被屏蔽、哪些模态/时间/区域可用；需区分 padding、causal、模态、图像边界、样本隔离、视频时间、缓存/位置、角色/权限/安全。常见泄漏：跨样本/packing 注意、未来视频帧/文本 token 可见、图像块/多图混边界、文本读未授权文档/工具返回、训练/推理 mask 不一致、cache/mask 方形/偏移/全屏蔽 NaN、assistant/prompt mask 错；会造成数据泄漏/评测虚高/时间因果错/越权/身份/事实错误。需 golden request/逐 token/位置/shape/attention 单元测试、未来扰动/换图/换帧/删证据/跨样本/多图/缓存 prefill-decode 一致性，审计 mask 版本/模板/序列。
+
+**Q5：连续/离散/混合 token 化路线怎样影响信息、生成目标和系统成本？**
+回答要点：连续 token（patch/feature/latent）保留细节/可微/高带宽但序列长/压缩/对齐/生成目标（diffusion/flow/回归）不同；离散 token（VQ/RVQ/codebook/codec）适合 AR/语言模型/压缩/统一词表但量化误差/码本/多码本/码率/重建/生成质量/推理步数/解码器复杂；混合/分层（连续特征+离散 token/多尺度/模态专家）兼顾但训练/路由/目标/延迟复杂。代码/音频/图像/视频的 token 率/帧率/分辨率/压缩/重建损失决定上下文/KV/成本/可保留细节，不能只比较 token 数或“统一词表”；要按任务质量/证据/生成/延迟/显存/数据/训练目标/部署协议评估，并区分前端 tokenizer/patchifier 与主干是否共享。
+
+**Q6：共享主干/统一训练目标为什么会有模态干扰和负迁移？怎样评估/缓解？**
+回答要点：多模态数据量/难度/噪声/梯度尺度/损失类型（AR CE、diffusion MSE/flow、对比、重构、偏好/RL、安全）不同，共享参数可能互相干扰/梯度冲突/多数模态主导/小模态或高分辨率细节退化/遗忘文本能力/优化不稳定；模态专属 tokenizer/位置/输出头/采样器/调度/容量/专家/适配器/MoE 可隔离但增加参数/路由/通信/部署复杂度；课程/分阶段/采样权重/loss 平衡/梯度裁剪/冻结/LoRA/模态专家/评估护栏可缓解。要按模态/任务/数据量/分辨率/步数做消融/负结果/共享 vs 分离/容量/路由/训练成本/跨模态/安全，不能因为共享主干/loss 平均下降就认为所有模态提升。
+
+**Q7：公开研究路线能支持 encoder-free/unified 的哪些结论？Qwen3.5-Omni/OneCAT 等说明什么？**
+回答要点：公开论文固定版本/架构/数据/目标/模型/基准；例如 Qwen3.5-Omni 技术报告列出音频 encoder/AuT、视觉 encoder/SigLIP2、Thinker/Talker，说明统一交互系统仍可保留专用前端，不能把 unified/native 等于 encoder-free；OneCAT CVPR 2026 报告 decoder-only 统一理解/生成/编辑、无外部 ViT/vision tokenizer、模态专属 MoE/统一 AR/动态分辨率/scale-aware adapter，但其仍是特定模型/数据/benchmark/作者报告，不能推所有 encoder-free 相同或外部 encoder 无用。要读论文方法/配置/限制/独立复现/消融/部署协议，区分“没有某独立 encoder”与“没有 patch/tokenizer/前端/模态模块”；比较质量/延迟/显存/参数/训练/数据/安全/成熟度，不能用命名/单个基准下结论。
+
+**Q8：Encoder-free 统一模型怎样做评估、故障审计与合同截图案例？**
+回答要点：评估要覆盖统一接口/真实架构声明、模态/token/位置/mask/processor/训练目标、分辨率/帧率/时间/长上下文/多图/多轮、OCR/表格/小字/grounding/生成/编辑/视频/音频/工具/安全/授权；做 token/位置/mask/shape/attention 单元测试、换图/遮挡/改数字/换时间/删证据/换模板/不同分辨率/压缩/量化/未来扰动/缓存 prefill-decode 一致性、人工/自动/任务/失败/成本。故障按：静默缩放/截断、位置/mask 错、模态捷径（依赖 OCR/字幕/文本先验忽略媒体）、tokenizer/量化/压缩丢信息、processor/模板不匹配、共享主干模态干扰、路由/权限/输出解码；用 oracle 对照（金标准 OCR/转写/证据/区域/时间）、反事实/消融/证据链区分模型/前端/数据/系统。合同截图要保留原图/裁剪/OCR/字段/坐标/版本/权限/置信/引用，比较 encoder-free vs OCR+模块化在高分辨率/表格/金额/条款/越权/延迟/成本上，报告未知/回退/安全，不能只看统一 token 省/单图答案。

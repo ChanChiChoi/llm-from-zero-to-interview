@@ -1,4 +1,4 @@
-# 第 44 章 nano-vLLM 学习路线
+# 第 44 章：nano-vLLM 学习路线
 
 前面已经讲过请求生成、KV Cache、调度、vLLM、SGLang 和 PD 分离。现在要把这些概念放回代码里。本章用 nano-vLLM 做一次“从请求入口一路读到 GPU 执行”的源码练习。
 
@@ -357,23 +357,23 @@ README 把 nano-vLLM 描述为轻量实现，并介绍 offline inference 和若�
 
 ## 44.20 面试官会怎么问
 
-### 问：nano-vLLM 适合用来学习什么？
+### 44.20.1 问：nano-vLLM 适合用来学习什么？
 
 讲它适合沿小型代码理解请求入口、engine loop、Sequence、Scheduler、KV block manager、Model Runner、Attention 和 Sampler；同时说明它是学习框架，不足以证明生产部署能力。
 
-### 问：你按什么顺序读？
+### 44.20.2 问：你按什么顺序读？
 
 从 `example` 和 `LLM.generate()` 开始，追 Sequence 的状态，然后看 engine step、scheduler、KV block 生命周期、model runner，最后看 Attention、Sampler 和模型结构。这个顺序跟请求真实流向一致。
 
-### 问：Block Manager 解决什么问题？
+### 44.20.3 问：Block Manager 解决什么问题？
 
 它负责把请求的逻辑 token 位置映射到实际 KV 空间，管理 block 的分配、追加、复用和释放。Sequence 保存请求进度，Attention 按映射读写，Scheduler 还要考虑可用容量。
 
-### 问：怎样确认一个调度策略有改善？
+### 44.20.4 问：怎样确认一个调度策略有改善？
 
 固定模型、硬件、流量和资源预算，重复对照不同策略；看端到端延迟分位数、吞吐、失败和 KV 使用，并按请求长度分组。还要解释哪个请求群体变好、哪个可能变差。
 
-### 问：nano-vLLM 和生产服务有什么差别？
+### 44.20.5 问：nano-vLLM 和生产服务有什么差别？
 
 从部署要求逐项核实 API、并发和流式语义、租户隔离、观测、失败恢复、硬件兼容和发布回滚。不要因为代码里有 Scheduler 或 Prefix Cache 就推断这些能力已满足生产要求。
 
@@ -410,6 +410,38 @@ nano-vLLM 适合用较小代码学习推理框架的主要部件。学习时固�
 
 把概念变成工程能力，还要做有对照的测量，说明改动影响了哪些请求和指标，并说清结果边界。下一章会继续用 `tiny-llm` 学习另一类教学项目，并对照本章的源码路线。
 
-## 研究证据记录
+## 44.24 研究证据记录
 
 来源、项目版本和结论边界见[研究记录](../../research/book24-nanovllm-learning-route-evidence-2026-12-09.md)。
+
+## 本章面试题
+
+**Q1：nano-vLLM 适合用来学习什么？**
+回答要点：小型 vLLM 思路的教学实现：请求/调度/批/KV/块管理/PagedAttention/continuous batching/worker/engine/采样/generate/stream(可能)；用于对照本册 16-25 章机制/读源码/画请求与 KV 流；非生产/完整特性，具体支持看版本/README/源码。
+
+**Q2：读 nano-vLLM 前应准备哪些概念/环境？**
+回答要点：Transformer/KV/attention/位置/mask/采样；prefill/decode/批/连续批/块/页表/前缀/调度/队列/worker/engine；PyTorch/CUDA/GPU 环境/依赖/模型权重/tokenizer；本册章节先读；准备最小模型/测试/日志/调试，不直接从模型 kernel 细节开始。
+
+**Q3：推荐按什么顺序读 nano-vLLM？**
+回答要点：README/结构→入口/配置/模型加载→请求/队列/调度→KV/块/块表/内存→model runner/forward/prefill/decode→采样/停止/流式/指标→完成/释放/错误/取消→对照 vLLM 生产差；每步画数据流/状态/资源并跑小实验验证。
+
+**Q4：nano-vLLM 的 Block Manager/KV 管理读什么？**
+回答要点：块池/块大小/块表/空闲块/分配/释放/引用/前缀/COW（如有）/请求块序列/槽位/位置/变长/尾部；KV tensor 形状/层/头/维/精度/设备/布局/读写；调度/预分配/容量/OOM/碎片；用人工小例追踪块分配/回收/请求映射。
+
+**Q5：nano-vLLM 的 Scheduler/连续批读什么？**
+回答要点：等待/运行/完成队列、每步选请求/批/token/KV/块/预算/长度/停止、prefill/decode 混合/抢占（如有）、完成移除/新入、释放/错误；与 worker/块管理/采样/流式交互；对照 continuous batching/vLLM 调度/公平/优先级/抢占/版本差异。
+
+**Q6：nano-vLLM 的 Engine/Worker/模型执行路径怎样走？**
+回答要点：入口/初始化模型/KV/块池→生成/调度循环→worker/model forward/KV/位置/mask/注意力/采样→停止/输出→释放/统计；单 GPU/多 GPU?/同步/异步?/批? 具体看实现；找关键类/函数/状态/数据/错误/指标/扩展点。
+
+**Q7：nano-vLLM 与生产 vLLM 差什么？**
+回答要点：规模/性能/内核/CUDA graph/量化/FlashAttention/全部模型/并行 TP/PP/EP/多机/PD/前缀/抢占/多租户/鉴权/限流/协议/流式错误/重试/观测/部署/安全/兼容/测试/维护；教学简化不是生产缺陷，但需明确不能直接上线/外推性能/安全/功能。
+
+**Q8：怎样确认你读懂了 nano-vLLM 的调度/KV 改动？**
+回答要点：画请求/块/批/状态图；写小测试/改一个参数（批/块/调度/前缀）观察 KV/显存/调度/输出/指标；对照参考/profiler/打印；找 bug/边界/失败；说明收益/代价/正确性；能复述源码路径/版本/环境/自己改动，不只背概念。
+
+**Q9：nano-vLLM 的源码学习常见坑/误区？**
+回答要点：只读不跑/版本过期/依赖/显存不足/模型不匹配；把简化实现当 vLLM 全貌/性能；忽略 KV/块/位置/缓存/释放/取消/异常；看不懂就跳 kernel/嵌套；无测试/日志/指标；混淆 prefill/decode/批/调度/层；不看 README/配置/版本/许可证。
+
+**Q10：面试中怎样用 nano-vLLM 讲推理框架？**
+回答要点：说明项目/版本/自己读/改的部分；从一次请求/调度/KV/批/释放讲机制，结合生产差异/取舍/失败/指标；诚实区分教学/生产/自己实现/未验证；被追问给源码路径/数据/实验/边界，不夸大项目经验。

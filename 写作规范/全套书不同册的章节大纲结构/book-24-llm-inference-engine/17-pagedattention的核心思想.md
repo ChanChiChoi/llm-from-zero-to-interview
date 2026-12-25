@@ -1,91 +1,91 @@
-# 第 17 章 PagedAttention 的核心思想
+# 第 17 章：PagedAttention 的核心思想 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章从连续 KV 缓冲区的浪费出发解释 PagedAttention 的逻辑块、物理块、block table 与按需分配，用请求增长和共享前缀说明分页映射如何减少碎片并支持动态管理，同时指出其适用边界。
+上一章讲了 vLLM 为什么要同时管理请求调度和 KV Cache。本章只盯住 cache 的存放方式：一条请求越生成越长，它的 K/V 状态怎样在 GPU 显存里增长，结束后又怎样留出空间给下一条请求？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 17.0 本讲范围与资料
+## 17.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：从连续 KV 缓冲区的浪费出发解释 PagedAttention 的逻辑块、物理块、block table 与按需分配，用请求增长和共享前缀说明分页映射如何减少碎片并支持动态管理，同时指出其适用边界。
+中心思想：本章聚焦逻辑 block、物理 block、block table、按需分配、attention kernel 的读取方式，以及这些机制和 continuous batching、prefix sharing 的关系。
 
-### 17.1 问题从 KV Cache 开始
+## 17.1 问题从 KV Cache 开始
 
-如果一个请求上下文很长，它需要大量 cache。如果很多请求同时运行，总 cache 占用会非常大。
+中心思想：第九章已经沿一条请求看过 KV Cache：prefill 把 prompt 送进模型并留下各层的 K/V；decode 每轮处理新 token，同时读取历史 K/V。
 
-### 17.2 连续 KV Cache 的浪费
+## 17.2 连续 KV Cache 的浪费
 
-假设每个请求都预留最大长度 4096 token 的 KV Cache。
+中心思想：先看一种容易理解的做法：按每条请求允许的最大长度，提前给它留一整段连续空间。假设教学系统最多允许每条请求保留 16 个 token 的 KV：A 最后只用了 10 个位置，B 只用了 6 个位置，但两条请求的 32 个位置都已经被各自圈住。
 
-### 17.3 操作系统分页的直觉
+## 17.3 操作系统分页的直觉
 
-操作系统不会要求一个进程的虚拟内存全部连续映射到物理内存。
+中心思想：操作系统分页提供了一个好用的类比：程序使用连续的逻辑地址，操作系统可以把它们映射到不连续的物理页。程序按逻辑顺序读取内容，不必知道每一页在物理内存的哪个位置。
 
-### 17.4 逻辑块和物理块
+## 17.4 逻辑块和物理块
 
-PagedAttention 把一个请求的 KV Cache 按 token 维度切成固定大小的逻辑块。
+中心思想：把 KV 按 token 位置切分后，会有两种 block 编号：
 
-### 17.5 Block Table
+## 17.5 Block Table
 
-当 attention 需要读取历史 token 的 KV 时，它先根据 token 位置找到逻辑 block，再通过 block table 找到物理 block。
+中心思想：每条请求都有自己的 block table。它记录这条请求的逻辑块分别落在哪些物理块，有些实现还会同时记录块内已填充的位置数。
 
-### 17.6 一个具体例子
+## 17.6 一个具体例子
 
-请求 A 和 B 的物理块交错分布，但对每个请求来说，逻辑 token 序列仍然是连续的。
+中心思想：继续使用每块 4 个位置的教学设定。假设 A 已经有 10 个 cache token，B 有 6 个；没有共享前缀。显存池里有编号 0 到 9 的物理块。
 
-### 17.7 PagedAttention 如何减少浪费
+## 17.7 PagedAttention 如何减少浪费
 
-物理 block 固定大小，可以从全局 free list 里复用。请求结束后，释放它占用的 blocks，其他请求可以继续使用。
+中心思想：和“每个请求按最大长度预留一整段”相比，block 管理按需给请求分配空间，不要求每条请求的所有块物理连续。这样能减少最大长度预留带来的空置，也降低因连续扩容造成的外部碎片问题。
 
-### 17.8 Block Size 的 trade-off
+## 17.8 Block Size 的 trade-off
 
-所以 block size 是性能和显存利用率之间的 trade-off。
+中心思想：block size 是每个物理块可以容纳多少 token 位置。它会同时影响末尾空位、映射表长度、前缀共享粒度和 kernel 访问方式。
 
-### 17.9 Attention 如何读取分页 KV
+## 17.9 Attention 如何读取分页 KV
 
-普通 attention 可能假设 KV Cache 是连续张量。
+中心思想：在 decode 中，新 token 的 query 仍要读取此前 token 对应的 K/V。分页以后，这些 K/V 可能跨越多个不相邻的物理 block；kernel 需要沿着请求的逻辑顺序，通过 block table 找到它们，再完成 attention 所需的读取和计算。
 
-### 17.10 与 `past_key_values` 的区别
+## 17.10 与 `past_key_values` 的区别
 
-第 9 章的最小 KV Cache 使用 `past_key_values`。
+中心思想：第九章的教学代码调用 Transformers v4.57.1 的 `DynamicCache`，通过模型接口传入和取回一条请求的历史状态。这个 API 说明模型怎样延续生成，不表示所有 `past_key_values` 都必须使用一种连续物理布局；不同 Transformers 版本和 cache 实现可以有不同内部表示。
 
-### 17.11 与 continuous batching 的关系
+## 17.11 与 continuous batching 的关系
 
-PagedAttention 通过 block table 和 block manager，让请求的 cache 独立管理，batch 只是每一轮执行时的临时组织方式。
+中心思想：第十六章讲过：scheduler 会在生成迭代之间重新考虑运行中的请求。这里的关键配合是，请求的 cache 不必固定绑定到某个 batch 行。
 
-### 17.12 Prefix Sharing 的基础
+## 17.12 Prefix Sharing 的基础
 
-prefix caching 后面会单独讲，本章只需要知道：block-based cache 管理让共享更自然。
+中心思想：假设 A、B 都从完全相同的 system prompt 开始，随后各自继续对话。如果它们的一段前缀按 runtime 的匹配规则形成了相同的完整 KV blocks，系统可以让两条请求引用相同的物理块，而不重复保存这段 KV。
 
-### 17.13 PagedAttention 不是免费午餐
+## 17.13 PagedAttention 不是免费午餐
 
-工程上没有纯收益设计。vLLM 的价值在于这些复杂度换来了高并发场景下更好的显存利用和调度能力。
+中心思想：分页方式换来更灵活的显存分配，也增加了需要一起维护的状态和执行要求。
 
-### 17.14 一个面试级类比
+## 17.14 一个面试级类比
 
-传统 KV Cache 像给每个请求分配一整段连续内存。请求长度不确定时，要么预留太多浪费，要么动态扩容导致碎片。
+中心思想：可以把连续 KV 分配想成给每位顾客预留一整排货架：按最长可能停留时间准备，短暂离开的顾客也占着空货架。PagedAttention 则像仓库把货架切成相同大小的格子：顾客需要多少格就先领多少，领满后再加；一张清单记录他的货在哪些格子。
 
-### 17.14A vAttention：PagedAttention 不是唯一的 KV 管理路线
+## 17.15 vAttention：PagedAttention 不是唯一的 KV 管理路线
 
-PagedAttention 是理解 LLM serving memory manager 的核心入口，但它不是唯一可能路线。
+中心思想：PagedAttention 将分页映射显式放在 serving runtime 和 attention kernel 的协作中。vAttention 研究的是另一种做法：先保留一段连续的 GPU 虚拟地址范围，需要时再通过 CUDA Virtual Memory Management 把物理显存映射到其中。
 
-### 17.15 常见误区
+## 17.16 常见误区
 
-误区一：PagedAttention 只是更快的 attention。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 17.16 面试追问
+## 17.17 面试追问
 
-本节集中追问“PagedAttention 的核心思想是什么”、“为什么连续 KV Cache 管理会浪费显存”、“logical block、physical block、block table 分别是什么”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：**问：PagedAttention 解决什么问题？**
 
-### 17.17 小练习
+## 17.18 小练习
 
-本节围绕“PagedAttention 的核心思想”安排场景推演、架构或状态图、机制解释、机制推理等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 17.18 本章小结
+## 17.19 本章小结
 
-PagedAttention 借鉴操作系统分页，把请求的逻辑 KV Cache 切成固定大小的 logical blocks，并映射到 GPU 上的 physical KV blocks。Block table 负责逻辑到物理的映射。
+中心思想：PagedAttention 把一条请求的 KV 按逻辑顺序分成 block，再通过 block table 映射到 GPU 上的物理 block。请求开始时取得所需空间；cache 增长到当前块写满后再申请新块；请求完成后，未被其他请求引用的块可以回收。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

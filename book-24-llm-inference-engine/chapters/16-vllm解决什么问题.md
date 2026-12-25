@@ -1,4 +1,4 @@
-# 第 16 章 vLLM 解决什么问题
+# 第 16 章：vLLM 解决什么问题
 
 第二部分我们从 0 搭了 MiniEngine。现在让它接收三个请求：A 已经开始 decode，B 刚做完 prefill，C 在 waiting queue 里等着。A 很快到达 EOS，B 还要生成很久，C 的 prompt 又比较长。
 
@@ -308,3 +308,35 @@ MiniEngine 帮我们看清基础请求流程，也让固定 DecodeGroup、简化
 PagedAttention 通过 block table 将逻辑 token block 映射到物理 KV block，让 cache 能按需增长和回收；iteration-level scheduling 让 scheduler 在每轮之后重新考虑运行请求。当前 vLLM V1 还用 token budget 统筹 running 与 waiting 请求，并把 scheduler、KV cache manager 和 GPU workers 放在更大的执行体系里协作。
 
 这些机制不是无成本的性能承诺。block 查找、cache 容量、抢占重算、模型支持、API 和部署方式都要按具体版本核对，并通过第十五章定义的同条件 workload 测量。下一章继续深入 PagedAttention，跟踪一个 KV block 怎样从逻辑位置映射到物理显存。
+
+## 本章面试题
+
+**Q1：vLLM 当年要解决的核心问题是什么？**
+回答要点：naive/HF generate 的 KV 连续预分配浪费、碎片/预留、批大小/请求到达/长短不齐导致 GPU 利用率低/吞吐/显存差；vLLM 通过 PagedAttention/分块 KV、continuous batching、调度/worker/engine 等系统化提升吞吐/并发/服务。
+
+**Q2：vLLM 的 PagedAttention 与 continuous batching 各解决什么？**
+回答要点：PagedAttention 管 KV 分页/块/共享/按需分配，减少碎片/浪费/支持变长/并发/prefix；continuous batching 按 iteration 动态批/完成移除/新请求加入，提升 GPU 利用率/吞吐/减少等待；两者共同但问题不同（存储/调度）。
+
+**Q3：为什么 KV Cache 管理是 LLM serving 的核心难点？**
+回答要点：KV 随上下文/输出/并发/层/头/精度增长，显存容量/带宽/碎片/共享/释放/调度决定最大并发/长度/吞吐/延迟/成本；权重固定但 KV 动态/不可预知/请求结束/取消/抢占/prefix/并行使管理复杂。
+
+**Q4：vLLM 的请求调度流程/组件怎样串联？**
+回答要点：API/engine 接收请求→Scheduler 选 running/waiting/preempt/prefix/预算→KV Block Manager 分块→Worker/Model Runner 执行 prefill/decode/kernel→Sampler/输出/stream→释放/统计/调度下一步；具体版本组件不同，但责任/状态需对应。
+
+**Q5：vLLM 为什么强调 GPU 利用率/吞吐而非单请求延迟？**
+回答要点：生产 serving 要大量并发请求摊薄权重/GPU、提高 tokens/s/成本；PagedAttention/continuous batching/大 batch 提升吞吐/显存利用，但可能增加排队/尾延迟/KV/批；不同 SLO 需调批/调度/预留，不是利用率越高越好。
+
+**Q6：vLLM 的并行（TP/PP/EP）和部署边界是什么？**
+回答要点：张量并行切权重/计算/每GPU 显存/通信，TP 对延迟/吞吐影响依模型/网络；流水并行切层/微批/气泡；专家并行 MoE；多副本/路由/多机/网络/KV 管理；并行不是免费/越大越好，需硬件/拓扑/模型/负载。
+
+**Q7：vLLM 的 Prefix Caching/Prompt Cache 与 KV 共享怎样工作？**
+回答要点：以 token 前缀/块 hash 识别相同前缀复用已算 KV/块；需模型/版本/位置/注意力/权限/块/失效/引用计数/隔离；节省 prefill/显存/延迟但跨请求/租户/版本安全与一致性；命中率/公平/管理成本。
+
+**Q8：vLLM 的性能瓶颈和参数调优有哪些常见方面？**
+回答要点：KV 容量/分页/碎片/前缀命中、调度/批/连续批/抢占、prefill/decode 混合/分块、GPU memory utilization/max seqs/batch、量化/精度/kernel/并行/CPU offload、编译器/cuda graph、输入输出长度/上下文/缓存；版本/模型/硬件依赖，需测量不能抄参数。
+
+**Q9：vLLM 的工程坑和架构边界有哪些？**
+回答要点：版本/API/模型/量化/硬件兼容、KV 分页/块/调度/抢占/前缀/并行/worker hang/OOM、吞吐-延迟/SLO/公平、多租户/安全/鉴权/协议/流式/取消、观测指标口径、自定义模型/扩展/维护；不是所有模型/硬件/负载都适用/最优。
+
+**Q10：面试中怎样评价 vLLM 的机制而不是背名词？**
+回答要点：从请求/KV/批/调度的资源路径讲：KV 浪费→分页/块/共享；静态批→continuous/调度/抢占；显存/吞吐/延迟/成本 trade-off；再讲组件/参数/瓶颈/版本/调优/失败/证据；与 SGLang 的差异化（Radix/调度/结构化/PD）对照。

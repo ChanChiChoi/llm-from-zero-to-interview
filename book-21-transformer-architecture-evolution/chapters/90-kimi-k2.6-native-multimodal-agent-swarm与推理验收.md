@@ -1,4 +1,4 @@
-# 第 90 章 Kimi K2.6：Native Multimodal、Agent Swarm 与推理验收
+# 第 90 章：Kimi K2.6：Native Multimodal、Agent Swarm 与推理验收
 
 本章用 Kimi K2.6 展示怎样从模型卡和论文重建一条公开的多模态架构路径，也说明产品里的 Agent Swarm 和推理验收属于模型之外的系统层。K2.6 模型卡公开了 MoE、MLA 和 MoonViT 等结构字段，并声明它与 K2.5 架构相同；图像和视频编码细节则见 K2.5 技术报告。因此，本章会把“模型卡直接披露”和“沿架构继承关系重建”明确分开。多模态基础见[第十五册的 Vision Encoder](../../book-15-multimodal-generative-models/chapters/03-vision-encoder.md)、[VLM 架构](../../book-15-multimodal-generative-models/chapters/04-vlm架构.md)和[Native Multimodal token 预算](../../book-15-multimodal-generative-models/chapters/14-native-multimodal-token-budget.md)；Agent 协作回链[第十七册第 14 章](../../book-17-agent-tool-use/chapters/14-agent-swarm并行协作.md)，推理验收回链[第二十四册第 32 章](../../book-24-llm-inference-engine/chapters/32-multi-turn-tool-use和agent-serving支持.md)。
 
@@ -171,7 +171,7 @@ KVV 通过表示指定模型版本、测试环境和验收项目下的实现符�
 
 **练习：** 依据 K2.6 固定模型卡与 K2.5 技术报告，制作三栏表：“K2.6 直接披露”“沿架构继承关系重建”“仍未知或需运行测量”。至少填入 MoE/MLA、MoonViT、四帧时空处理、pooling、projector、Agent Swarm 和 KVV；练习结果不得冒充权重运行或服务端测量。
 
-## 来源
+## 90.7 来源
 
 - [Kimi K2.6 模型卡固定 revision](https://huggingface.co/moonshotai/Kimi-K2.6/blob/81bcaaa7947338ce2641983d98947bca0cc1a4d4/README.md)
 - [Kimi K2.5 技术报告 v2](https://arxiv.org/abs/2602.02276v2)，§4.1–4.3
@@ -181,3 +181,35 @@ KVV 通过表示指定模型版本、测试环境和验收项目下的实现符�
 - [Kimi Vendor Verifier 官方说明](https://www.kimi.com/en/blog/kimi-vendor-verifier)
 - [Harvard CS2680 LLM Serving Basics slides：MLA](https://cs2680.seas.harvard.edu/slides/9_llm_serving_basics_1.pdf)
 - [Sebastian Raschka：Multi-Head Latent Attention](https://sebastianraschka.com/llm-architecture-gallery/mla/)
+
+## 本章面试题
+
+**Q1：读 Kimi K2.6 公开资料时要分开哪几层？**
+回答要点：模型结构（MoE/MLA/MoonViT 等）、权重精度/量化、Agent Swarm/工具等系统编排、benchmark/推理验收；模型卡字段与系统功能不能互相推算，版本/日期要固定。
+
+**Q2：K2.6 与 K2.5 在架构披露上的关系是什么？**
+回答要点：模型卡称 K2.6 沿用 K2.5 架构，公开 MoE/MLA/MoonViT 等；图像/视频编码细节需查 K2.5 技术报告。应区分 K2.6 直接披露和沿继承关系重建，未披露部分保留未知。
+
+**Q3：MoE 与 MLA 在 K2.6 文本主干中各做什么？**
+回答要点：MoE 在 FFN 位置按 token 路由专家，扩大总容量/控制激活；MLA 压缩 KV 表示并保留位置分支，降低长上下文缓存。二者分别条件计算和注意力存储，不改变视觉编码器。
+
+**Q4：MoonViT-3D 怎样把图像和视频送入主干？**
+回答要点：公开材料描述视觉编码器处理图像/视频帧为视觉 token，经投影/时间/空间建模进入文本主干；要核对帧采样、3D patch/位置编码和 token 预算，具体细节按技术报告。
+
+**Q5：Agent Swarm 为什么不是 MoE 路由？**
+回答要点：MoE 路由在模型内部按 token 选 FFN 专家；Agent Swarm 是模型外的多 Agent 编排/分工/工具调用，涉及提示、状态、合并和外部执行。位置/对象不同，不能把 Agent 数当专家数。
+
+**Q6：Kimi Vendor Verifier 验收的是什么？**
+回答要点：它是对推理实现/供应商的验收与测量（如精度/性能/一致性/部署配置），不是模型架构证明；要看 verifier 的任务、协议、版本和通过标准，不能从验收通过推断内部结构。
+
+**Q7：Agent benchmark 结果为什么属于系统配置？**
+回答要点：结果依赖 Agent harness、工具、提示、步数/预算、沙箱、评分器和任务版本；同一模型换 harness 可能不同。报告需固定这些条件并区分模型/系统贡献。
+
+**Q8：K2.6 的架构与系统能力怎样分别评估？**
+回答要点：架构层测配置/权重/长上下文/视觉结构；系统层测工具任务、Agent 协作、验收和成本；不要用系统 benchmark 推断 MoE/MLA 优势，也不要用架构字段预测 Agent 性能。
+
+**Q9：K2.6 公开证据的边界是什么？**
+回答要点：模型卡/报告只支持公开模型版本、配置、任务与设置的结果；训练数据/完整配方/部署内核可能未披露，benchmark 未独立复现。引用需给来源/日期/条件。
+
+**Q10：面试中怎样讲 Kimi K2.6 案例？**
+回答要点：先固定模型身份，分文本主干（MoE/MLA）、视觉（MoonViT-3D）和系统（Swarm/Verifier）；讲每个机制/接口和证据，最后说明架构与评测/编排的边界，不把总分归给模型结构。

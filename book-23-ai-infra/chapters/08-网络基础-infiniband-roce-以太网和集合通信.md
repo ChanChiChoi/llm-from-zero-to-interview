@@ -1,4 +1,4 @@
-# 第 8 章 网络基础：InfiniBand、RoCE、以太网和集合通信
+# 第 8 章：网络基础：InfiniBand、RoCE、以太网和集合通信
 
 训练任务的 GPU 能互相通信，不代表通信就不会拖慢训练。每个 GPU 上的进程都要按模型配置计算和交换数据；到了需要同步的地方，作业会等相关进程把这一步做完。
 
@@ -209,6 +209,38 @@ NCCL 网络诊断建议对不同 fabric 使用不同工具：InfiniBand 可查�
 
 先用 rank 时间线判断通信是否真的位于关键路径，再分开理解 RDMA、GPUDirect RDMA、网络 fabric 和 collective。InfiniBand、RoCE 和普通 Ethernet 要按工作负载、设备、运维与恢复条件比较。AllReduce 等操作规定数据结果，Ring、Tree 等实现决定数据怎样移动，通信库会按版本和拓扑选择路径。排查时从慢 rank 开始，结合微基准、设备计数器和真实任务复核。下一章转向训练数据、checkpoint 和模型文件所依赖的存储体系。
 
-## 证据与教学边界
+## 8.15 证据与教学边界
 
 AllReduce、AllGather、ReduceScatter、Broadcast 的定义以 [NCCL 2.32.3 Collective Operations](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)为准；Ring、Tree、CollNet、NVLS 和 PAT 的名称及选择行为以相应 [NCCL 版本文档](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)为准。RoCE 的配置示例仅适用于 [Cumulus Linux 5.19](https://docs.nvidia.com/networking-ethernet-software/cumulus-linux/Layer-1-and-Switch-Ports/Quality-of-Service/RDMA-over-Converged-Ethernet-RoCE/) 等明确标出的产品版本；AWS EFA 的同区和 placement group 约束仅适用于其云服务。正文中的数字轨迹是教学演算，未声称真实网络性能。完整证据和边界见[本章研究记录补充](../../research/book23-network-collectives-2026-12-01.md)。
+
+## 本章面试题
+
+**Q1：InfiniBand、RoCE 和以太网分别是什么？**
+回答要点：InfiniBand 是专用高性能网络（RDMA/低延迟/拥塞管理/verbs）；RoCE 是运行在以太网上的 RDMA（关心 PFC/ECN/无损/网络配置）；普通以太网 TCP/IP 通用但延迟/CPU/拥塞控制不同。实际比较看版本/硬件/配置/负载，不只看协议名。
+
+**Q2：为什么大模型训练需要 RDMA/集合通信？**
+回答要点：多卡梯度/参数/激活/专家路由频繁交换，传统 TCP/IP 复制/CPU 中断/协议栈会增加延迟/CPU；RDMA 允许网卡直读远端内存、减少 CPU 拷贝/协议开销，配合 NCCL/集合通信做 AllReduce/AllGather/ReduceScatter。
+
+**Q3：集合通信有哪些基本操作和通信量？**
+回答要点：AllReduce（梯度聚合，常用 ring/tree）、AllGather、ReduceScatter、Broadcast、All-to-All（MoE 专家路由）等；通信量/步数依算法/拓扑/消息/并行而变，如 ring AllReduce 约 2(N-1)/N×消息量。需和计算重叠/带宽匹配。
+
+**Q4：Roofline/带宽估算怎样用于通信？**
+回答要点：通信时间近似 消息字节/有效带宽 + 延迟项 + 竞争/同步；消息小受延迟/启动、消息大受带宽；集合算法/拓扑影响路径和并行流。把它放进 step 时间/通信比例估算，再用实测/时间线验证，不能只套峰值带宽。
+
+**Q5：InfiniBand 与 RoCE 的选型要看什么？**
+回答要点：延迟/带宽/端口/交换机/网卡/驱动/固件、拥塞/PFC/ECN 配置、无损网络运维能力、与 GPU 的 PCIe/NVLink 路径、RDMA 支持、扩展/成本/供应商/故障诊断；RoCE 更依赖以太网调优，IB 生态/运维不同。
+
+**Q6：网络拥塞和慢节点会怎样表现？**
+回答要点：训练 collective 出现长尾等待/某些 rank 慢、重传/丢包/PFC pause/ECN 触发、GPU 等待网络、扩展效率下降；推理/存储也可能受影响。需看 per-rank/端口/交换机计数、时间线和拥塞/队列，而不是只看平均吞吐。
+
+**Q7：网络设计如何避免 oversubscription 陷阱？**
+回答要点：计算上下行带宽比、交换机层级/端口/收敛比与 workload 类型（AllReduce/All-to-All/存储/推理），评估峰值/并发；高 oversubscription 在突发/All-to-All 时排队，低收敛成本高。需按实际流量/拓扑验证，不能只看名义带宽。
+
+**Q8：多机网络故障怎样定位？**
+回答要点：先按 rank/节点/交换机/网卡/链路/端口定位（哪些节点慢/错误/拥塞），查 NCCL/集合日志、交换机计数器、丢包/重传/PFC/ECN、驱动/固件、时钟/MTU/路由；隔离压力/环回/跨机测试，区分网络 vs 计算/数据/checkpoint。
+
+**Q9：集合通信与计算重叠为什么是优化关键？**
+回答要点：若通信单独串行，step 时间≈计算+通信；分桶/流水/异步/多流/梯度累积/通信压缩(如 fp16/fp8/稀疏?)可与反向重叠，但会受同步/依赖/拓扑/带宽/算法限制。需保持数值/收敛，验证端到端收益。
+
+**Q10：面试中怎样回答“网络是不是训练瓶颈”？**
+回答要点：先给拓扑/并行/消息量/通信比例估算，再说明证据（step 分解、per-rank 等待、collective/带宽/拥塞/慢节点、单/多机对照、profile）；给出可能瓶颈与需要测的项，不凭协议名或带宽峰值下结论。

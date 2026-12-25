@@ -1,4 +1,4 @@
-# 第 26 章 SGLang 解决什么问题
+# 第 26 章：SGLang 解决什么问题
 
 前面几章讲了 vLLM 如何管理 KV cache、调度请求和扩展 serving。现在转到 SGLang。
 
@@ -330,3 +330,35 @@ SGLang 的原始研究关注多次模型调用、控制流、共享前缀和结�
 今天的 SGLang 也提供通用 serving 和兼容 API；vLLM 同样持续增加缓存等能力。比较框架时，应说清研究侧重点与具体版本能力，不要把它们划成互不重叠的两类。
 
 对工程师来说，最实用的判断是：先画出真实请求流程，确认共享前缀、并行分支和格式约束是否构成主要成本，再用真实流量验证延迟、吞吐、质量和资源代价。
+
+## 本章面试题
+
+**Q1：SGLang 解决什么问题？**
+回答要点：面向 LLM/多轮/结构化/高并发 serving：用 RadixAttention/前缀共享、scheduler/批、chunked/overlap/异步、constrained decoding/语法、多模态/工具/Agent/P-D 等一站式 runtime；目标提高前缀复用/吞吐/延迟/复杂生成能力/易用性，具体版本/特性以官方文档为准。
+
+**Q2：SGLang 与 vLLM 的关注点有什么差异？**
+回答要点：vLLM 强调 paged KV/continuous batching/引擎通用高吞吐；SGLang 强调 runtime/RadixAttention 前缀树共享、语法/结构化生成、重叠调度/多轮/Agent、DSL/前/后端；重叠多，版本特性不同，不能简化为谁替代谁/只按 benchmark。
+
+**Q3：RadixAttention 与普通 Prefix Cache 有什么区别？**
+回答要点：RadixAttention 用 radix tree/前缀树组织 KV/前缀，支持多请求/多轮/分支共享/查找/插入/淘汰/引用；比简单匹配更系统处理前缀/共享 KV/调度；仍需块/KV/模型/版本/权限/一致性/失效/容量；具体实现/边界看论文/代码。
+
+**Q4：SGLang 的 runtime/frontend/backend 角色是什么？**
+回答要点：Frontend/API/DSL/请求/tokenize/语法/流式/路由；Runtime/scheduler/tokenizer manager/KV/cache/worker/通信；Backend/模型/attention/kernel/并行/硬件；可单机/多卡/分离/分布式，组件/版本实现不同；前端/运行时/后端边界需明确。
+
+**Q5：SGLang 在结构化生成/约束解码上的价值是什么？**
+回答要点：把 JSON/正则/语法/工具 schema 约束解码（logit mask/FSM/grammar/受限采样）集成 runtime，减少无效输出/解析失败/重试/提示工程，提高可用性；需语法编译/缓存/兼容/错误/性能/质量/安全/版本/模型/tokenizer；不是只换 prompt。
+
+**Q6：SGLang 对多轮/Agent/工具 serving 有什么支持？**
+回答要点：多轮上下文/前缀 tree 共享/工具调用/状态/流式/并发/Agent 协议/多模态/多模型；需权限/状态/取消/超时/工具副作用/隔离/审计/缓存一致性/长上下文/版本；框架支持不代表完整 Agent 平台/安全。
+
+**Q7：SGLang 的调度/调度器有什么特点（高层）？**
+回答要点：调度器管理队列/批/连续批/overlap/Radix 前缀命中/KV 内存/最大并发/token 预算/请求优先级/公平/抢占/取消/流式；可能 chunked/overlap 隐藏 CPU 开销、chunked prefill/解码批；与 scheduler/worker/通信协调；具体版本/参数不同。
+
+**Q8：SGLang 的 KV/前缀树/内存管理难点？**
+回答要点：Radix 树节点/前缀共享/引用/分支/复制/COW/回收/淘汰/块/碎片；KV 池/多 GPU/TP/PP/EP；长/多轮/多候选/工具/上下文/权限/隔离/版本/失效/一致性；共享内存/树查找/插入/锁/并发性能；需容量/指标/测试。
+
+**Q9：怎样评估 SGLang 是否适合目标场景？**
+回答要点：固定模型/硬件/负载（长度/多轮/前缀复用/结构化/工具/多模态/并发）/SLO/预算，比较 vLLM/其他/纯引擎；测质量/约束满足率/TTFT/TPOT/吞吐/显存/KV/前缀命中/失败/公平/运维/生态/版本/功能/迁移成本；看真实负载非仅示例。
+
+**Q10：面试中怎样讲 SGLang 而不是背功能列表？**
+回答要点：先问题（多轮/前缀复用/结构化/高并发/复杂依赖）→机制（RadixAttention/树/KV 共享/调度/受限解码/runtime）→收益/代价（显存/缓存/一致/隔离/内核/版本）→与 vLLM/引擎边界→证据/压测/适用条件；给请求/状态数据流。

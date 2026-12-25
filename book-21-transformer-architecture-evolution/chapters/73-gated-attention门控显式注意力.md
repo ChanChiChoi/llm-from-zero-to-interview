@@ -1,4 +1,4 @@
-# 第 73 章 Gated Attention：SDPA 输出后的输入依赖门控
+# 第 73 章：Gated Attention：SDPA 输出后的输入依赖门控
 
 本章的 Gated Attention 专指 Qiu 等人在 NeurIPS 2025 系统研究的 softmax attention 变体：在 Scaled Dot-Product Attention（SDPA）输出之后、输出投影之前，用当前输入产生的 sigmoid gate 调节每个注意力头的输出特征。它不是在 Gated DeltaNet 的递归状态更新门，也不泛指在局部、全局和递归路径之间做路由；第 63 章另讲 Gated MLA。本章默认读者了解 Q/K/V、softmax 和多头注意力，读完应能定位 G1、解释它改变和不改变的对象，并把论文结果限制在对应训练与评测条件内。
 
@@ -48,13 +48,19 @@ o_i=\mathrm{Concat}_h(\widetilde{a}_i^h)W_O.
 
 论文将 G1 放在 SDPA 输出后，将 G2 放在 value 投影后，并把 G3、G4 分别放在 key、query 投影后；G5 则位于最终多头输出投影之后。G3/G4 会影响产生 attention scores 的输入，G2 改变送入加权聚合的 value，G1 改变加权聚合后的头输出，而 G5 作用于已通过输出投影的结果。这些位置具有不同的计算关系，不能用一个通用公式互相替代。
 
+可以把一条路径按 SDPA 计算阶段标出 gate 的作用对象：Q/K 投影改变匹配分数，V 投影改变被读取内容，输出 gate 改变聚合结果，更后面的 gate 作用于残差/FFN。位点不同意味着可解释性和稀疏性不同，比较时要明确写 G1—G5 的定义。
+
 ### 73.2.2 head-specific/shared 和 headwise/elementwise 是两组独立选择
 
 head-specific/shared 描述不同注意力头是否有各自或共享的 gate；headwise/elementwise 描述一个头是共用一个标量，还是对输出向量的各维分别给值。前者改变头之间的独立调节能力，后者改变每头内部的调节分辨率。二者是正交选择，也不等于 GQA 中 query head 对 key/value head 的共享关系。
 
+共享方式决定 gate 参数的数量和适应性：per-head 可表达不同注意力模式但参数多，shared 更省但所有头共用同一调制；headwise 是每头一个标量、elementwise 是每通道向量。评估时要把两个维度交叉列出来，不能只写“加了 gate”。
+
 ### 73.2.3 乘法 sigmoid、加法与激活变体不可混作同一设置
 
 G1 的乘法 sigmoid 形式把各 gate 值限制在 $[0,1]$，用于缩放已经形成的输出特征；论文也比较了加法形式及 SiLU、非稀疏 sigmoid 等变体。其消融显示，设置会改变稀疏程度与结果，SDPA 后的乘法 sigmoid 表现最稳定。不能把某个变体的指标、稀疏性或训练表现归给所有名为 Gated Attention 的模块。
+
+乘法 sigmoid 的输出有界，适合做选择性缩放；加法形式是偏置，可能增大而非抑制；用 SiLU/其他激活还会改变值域与梯度。把它们称作“门控”时，必须给出公式、范围和初始化，否则比较结果无法复现。
 
 ## 73.3 为什么论文偏向 G1
 
@@ -74,9 +80,13 @@ o_i^h
 
 G1 的 gate 来自当前 query 所在位置的 hidden state $x_i$，而 attention 输出已经汇总了可见 value。逐维乘法在聚合结果与输出投影之间增加非线性，使同一组线性投影能够随当前 query 改变保留哪些输出特征。它调节的是 query 对应的聚合结果，并没有把聚合拆回对各历史 token 的离散选取。
 
+可写成 y_i = Attn(x_i) ⊙ σ(W_g x_i)，gate 由当前位置 query hidden 生成，因此同一来源权重下不同 query 仍可选择不同输出特征。它在 softmax 聚合之后作用，不能改变各来源的注意力权重本身。
+
 ### 73.3.3 G1、G2 的效果差别涉及查询依赖与稀疏性
 
 G2 在 value 进入加权求和前调节各来源表示，gate 依赖各 key/value 位置；G1 则依赖当前 query，并在求和后调节结果。论文的 15A2B 对照中两者都改善基线，但 G1 的 PPL 和整体基准结果更好。作者进一步把差异与 query-dependent、head-specific 的稀疏 gate 联系起来；这些观察不是“G1 识别到金标准证据”的因果证明。
+
+G2 作用在 value 进入加权和之前，gate 可按来源位置/value 生成，影响哪些信息进入聚合；G1 作用在聚合输出之后，依赖当前位置 query 并调制通道。前者更像筛选来源内容，后者更像筛选输出特征，二者的稀疏含义和训练梯度路径不同。
 
 ## 73.4 论文实验报告的质量、稳定性和额外成本
 
@@ -99,6 +109,8 @@ Gated Attention 的收益应按模型规模、训练数据、序列长度、优�
 ### 73.4.3 参数与延迟成本属于论文的实验配置
 
 在 15A2B 的表格中，headwise G1 增加的参数约为 1.6M，论文正文称少于 2M；作者报告门控带来的 wall-time latency 在其实验设置中小于 2%。这两个数字都不应外推为任意模型、硬件、kernel 的保证。G1 仍要先完成 QK 相似度、softmax 与 value 聚合；它不通过关闭显式 attention 来降低二次 attention 计算，也不自行缩减 KV cache。
+
+论文报告例如 headwise G1 增加约 1.6M 参数、整体低于 2M；这个数受模型宽度、层数、gate 粒度和是否共享影响。延迟还受 kernel、额外投影与内存流量影响；引用时应带上具体配置和硬件，不能外推为所有规模的成本。
 
 ## 73.5 Attention sink 与长上下文证据的边界
 
@@ -135,6 +147,8 @@ Qwen3-Next-80B-A3B-Instruct 的固定模型卡 revision 给出 48 层，重复 1
 
 Gated Attention 层仍执行显式 attention；G1 只调节其 SDPA 输出。该模型总体效率是包括 GDN 层比例、MoE、模型配置和实现路径在内的混合系统属性。输出门本身不是动态跳过 attention kernel 的路由器，也不能单独解释模型卡中的吞吐或长上下文主张；相关性能需保留官方报告的比较条件。
 
+G1 只改变 attention 输出幅度，并不减少 QK/PV 运算量；Qwen3-Next 一类模型的效率来自混合层比例、递归/局部层、MoE 与内核组合。若把整体吞吐写成 gate 的收益，就无法判断是架构哪一层起效，也不可迁移。
+
 ## 73.7 使用门控证据时不能跨越的推断
 
 G1 的 feature gate、softmax token weights、训练后 attention map 和真实执行成本是不同对象。阅读结果或设计消融时，需分别观察这些变量并对齐任务和训练条件；不从其中一项的变化单独推出其余结论。
@@ -143,9 +157,13 @@ G1 的 feature gate、softmax token weights、训练后 attention map 和真实�
 
 当许多 G1 特征值接近零时，表示某些 query/head 的 SDPA 输出特征被压低；softmax attention 仍对 mask 允许的 key 计算归一化权重。feature sparsity 不等同于删除 token、稀疏化 attention matrix、减少可见位置或节省 attention FLOPs。
 
+G1 的稀疏是输出特征被门控压低，某 query/head 的通道值接近零；softmax 稀疏是注意力权重集中在少数来源 token。前者不说明模型少看了历史，后者也不说明输出通道被抑制；分析时分别看 gate 分布和 attention 权重。
+
 ### 73.7.2 gate 值和 attention weight 都不能单独证明证据选择
 
 G1 的索引是 query、head 和输出特征维；attention weights 的索引则是 query 与来源 token。两者都可用于描述某种中间计算，但任何单张 gate heatmap 或 attention map 都不能单独说明哪条证据导致了正确答案。对具体任务的因果解释还需要与证据扰动、对照模型及任务结果相配的分析。
+
+G1 的值索引是 query×head×feature，attention weight 索引是 query×source。gate 高/低只说明输出特征缩放，attention 高只说明权重分配；要证明证据选择，需要做来源替换/删除与输出变化干预，而不能凭任一热图下结论。
 
 ### 73.7.3 2026 后续研究扩展机制解释但未解决大规模外推
 
@@ -157,3 +175,36 @@ G1 的索引是 query、head 和输出特征维；attention weights 的索引则
 
 比较 gate 位置、粒度与共享方式时，应固定模型规模、数据、训练 token、序列长度和优化预算，并分别报告语言模型质量、下游任务、gate 分布、attention map 与资源测量。若问题是计算节省，还要区分“结果乘小”与“实际不执行某 kernel”：只有后者才可能减少相应计算，而且必须在明确的实现、硬件和 workload 上测量。论文的 G1 结果并不证明 gate 的统计稀疏能自动变成执行稀疏。
 
+比较时应同时控制训练 token、模型规模、序列长度、优化器/学习率和评测任务，并给 gate 位置/粒度/共享方式的消融；只看论文表格中的最好一项会混淆容量、训练预算和实现收益。
+
+## 本章面试题
+
+**Q1：Gated Attention 的 gate 放在 SDPA 的哪些位置？**
+回答要点：可在 SDPA 输出后（G1）、value 投影后（G2）、key/query 投影（G3/G4）或更早位置加门控；位置决定它调节的是已聚合输出、value 内容还是匹配分数，效果与成本不同。
+
+**Q2：G1—G5 分别控制什么路径？**
+回答要点：按论文：G1 在 SDPA 输出后按 query 位置 hidden 门控输出；G2 在 value 投影后按 token 门控；G3/G4 分别作用于 key/query；G5 等是变体。具体编号依论文，核心是门控作用阶段和粒度。
+
+**Q3：head-specific/shared 与 headwise/elementwise 是两组独立选择吗？**
+回答要点：是。前者决定不同 head 是否有各自 gate；后者决定 gate 是每 head 一个标量还是每特征/通道一个向量。两者组合成不同粒度，参数/表达与成本各异。
+
+**Q4：乘法 sigmoid、加法与激活变体为什么不能混作同一设置？**
+回答要点：乘法 sigmoid 把 gate 限制在 [0,1] 做缩放，加法是偏置式调节，其他激活（如 SiLU/无界）改变值域/梯度；它们改变门控函数本身，比较时必须区分。
+
+**Q5：G1 为什么把 query-dependent 非线性放在加权聚合之后？**
+回答要点：SDPA 已按 attention 权重聚合历史 value；G1 用当前 query 位置的 hidden 生成 gate，对聚合后的输出特征做逐通道调节，决定哪些聚合信息通过。它在路由之后做选择/调制，和 value 门控不同。
+
+**Q6：G1、G2 的效果差别涉及查询依赖与稀疏性——怎么理解？**
+回答要点：G1 依赖当前 query，控制输出特征；G2 依赖各来源位置的 key/value，调节进入加权求和的贡献。前者是输出选择，后者是来源摄入；两者的门控条件和可稀疏结构不同，效果不能互换。
+
+**Q7：论文报告的质量、稳定性和额外成本应怎样看？**
+回答要点：报告在特定模型/数据/训练设置下的质量、稳定性和参数/延迟；例如 G1 headwise 参数约百万级、额外开销依实现。数字绑定论文配置，需目标硬件/模型消融。
+
+**Q8：Attention sink 与长上下文证据的边界是什么？**
+回答要点：有些 head 会集中注意少数位置（sink/首 token），gate 可能改变输出幅度；但这不等于模型使用了有效证据，也不能解决 lost-in-the-middle。长上下文质量仍需任务测试。
+
+**Q9：混合效率不能归结为 gate 单独节省 attention 计算——为什么？**
+回答要点：gate 只调制输出/输入，不减少 attention 的 QK/V 操作；Qwen3-Next 等模型总效率来自 3:1 hybrid stack（线性/局部层+少量 attention）、输出 gate、内核等组合，要分开归因。
+
+**Q10：gate 输出稀疏与 softmax token 稀疏有什么区别？**
+回答要点：gate 稀疏是输出特征/通道被压低（索引是 query/head/特征维）；softmax 稀疏是注意力权重集中在少数来源 token。前者不减少读哪些 token，也不等于证据选择；两者可同时存在但需分别分析。

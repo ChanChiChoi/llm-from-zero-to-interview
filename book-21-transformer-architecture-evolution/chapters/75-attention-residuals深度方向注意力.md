@@ -1,4 +1,4 @@
-# Attention Residuals：让网络沿深度选择历史表示
+# 第 75 章：# Attention Residuals：让网络沿深度选择历史表示
 
 Attention Residuals（AttnRes）把问题放在残差流的“深度轴”上：一个子层如何从此前多次计算中取得输入？标准残差将历史增量固定相加；Full AttnRes 为每次读入设置伪查询，并对历史来源做深度 softmax；Block AttnRes 则在块内累加、块间选择，以减少需要长期保存和传输的表示。本章按一次残差写入作为一个深度步骤。熟悉的 Transformer block 通常有 attention 与 FFN 两次写入，因此下文的子层数可能是 block 数的两倍。原始定义与实验来自 [Kimi Team 的 AttnRes 技术报告](https://arxiv.org/pdf/2603.15031)；Kimi K3 的公开配置是一个单独的模型实例，后文会与原论文实验分开讨论。
 
@@ -43,6 +43,8 @@ Full AttnRes 保留 token embedding 和每个已完成子层的输出增量。�
 ### 75.2.1 source bank 包含 embedding 与子层输出增量
 
 令 $v_0$ 表示当前 token 的 embedding，令 $v_i=f_i(h_i)$ 表示第 $i$ 个残差子层计算出的增量。目标子层 $l$ 读入时只能看到 $v_0,\ldots,v_{l-1}$；当前子层尚未产生的 $v_l$ 不在候选中。这样可区分两种容易混为一谈的对象：$h_l$ 是某次运算的输入状态，$v_i$ 是一项可以被单独检索和混合的历史写入。
+
+可以把 embedding 记作 v0，子层输出增量记作 vi，source bank 保存这些向量供后续层按 query 加权读取。这样每层的输入不再只是前一层 residual，而是对多层历史的可学习选择；代价是保存/读取的数量随深度增长，需要块化或压缩。
 
 ### 75.2.2 每个读入位置用一个可学习伪查询
 
@@ -279,3 +281,35 @@ AttnRes 后续工作分别调整路由 key 的维数、查询与 value 的角色
 ### 75.8.4 与 KDA、mHC 对齐问题后再决定采用哪条路线
 
 AttnRes 沿网络深度从历史子层或块表示中选择；[KDA](61-kda递归注意力.md)沿 token 序列递归更新状态；[mHC](78-mhc双随机残差连接.md)维护同一深度上的多条残差流并约束它们的混合矩阵。三者都影响信息流，但状态轴和作用机制不同。KDA 与全局 MLA 在 Kimi Linear 中的组合见[第 76 章](76-kda从delta规则到线性注意力.md)。比较时应固定模型、训练预算、数据、并行和任务，分别测量质量、保存状态、通信与推理延迟；不能因为它们都修改“残差流”就当作同一类注意力。
+
+## 本章面试题
+
+**Q1：标准残差把历史累积到同一条状态，Attention Residuals 改了什么？**
+回答要点：标准 residual 把每层输出逐层加到同一个 hidden 状态；AttnRes（attention residuals）保留各层/各子层的输出或增量表示，让后续层通过注意力按深度方向选择读取历史表示，而不是只靠固定加法。
+
+**Q2：source bank 包含 embedding 与子层输出增量是什么意思？**
+回答要点：把初始 embedding 和各层子层输出（或其增量）作为一组来源表示存起来，后续层对它们做 attention/加权读取；bank 随层数增长，需管理内存/计算。
+
+**Q3：用一个 token 复走 Full AttnRes 的读入过程怎样做？**
+回答要点：当前 token 在各层产生表示，将各层输出/增量收集为 source 向量；后续层用当前 query 与各 source 的 key 计算权重并加权读取 value，再进入该层计算；最后更新 source。
+
+**Q4：Block AttnRes 为什么保留块间摘要和块内 partial sum？**
+回答要点：全 AttnRes 保存每层来源成本高；Block 版本把多层压成一个块摘要/块级来源，块内用 partial sum 累积，减少来源数量与内存，但仍允许跨块按注意力选择。
+
+**Q5：怎样让深度读取在训练与推理中可承受？**
+回答要点：控制 source 数量（块化/压缩/最近窗口）、优化内核/重算、并行读取与缓存；需要权衡显存/通信与质量。训练可能需要 checkpointing，推理要管理 source 缓存。
+
+**Q6：Attention Residuals 的实验证据应分别看什么？**
+回答要点：看 loss/质量、梯度/训练稳定性、下游任务、显存/通信和延迟；论文在特定规模/实现下的损失/梯度改善不等于推理服务免费，需单独测量 overhead。
+
+**Q7：Kimi K3 架构采用与总体模型成绩怎样分开归因？**
+回答要点：K3 可能同时用 hybrid attention、AttnRes、MoE、多模态和训练配方；总体成绩不能归给 AttnRes 单项。要读消融/配置并固定其他因素。
+
+**Q8：后续变体与残差路线的选择边界是什么？**
+回答要点：还有 mHC（多流残差/双随机矩阵）、HC、DenseNet 式连接等；不同路线改变残差流宽度/混合/深度读取，收益与显存/通信/训练难度相关。按任务/规模/实现选择。
+
+**Q9：全 AttnRes 和 Block AttnRes 的资源账有什么差异？**
+回答要点：Full 保存/读取每层 source，显存和 attention 读取随深度增长；Block 压成块摘要，成本受块数影响；两者都需 key/query 投影和缓存，块大小/压缩方式是设计变量。
+
+**Q10：面试中怎样定位 Attention Residuals？**
+回答要点：说明它把残差从固定相加扩展为沿深度的条件读取（source bank/attention），可能改善信息路由/训练；再说块化/系统成本、实验条件与消融边界，不把模型总分归因于它。

@@ -1,83 +1,83 @@
-# 第 14 章 实现最小 HTTP API 服务
+# 第 14 章：实现最小 HTTP API 服务 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章实现最小 HTTP API 层，定义请求/响应契约与参数校验，说明 API server 如何向 engine 提交任务并读取结果，再处理非流式响应、SSE 事件、错误和客户端断连的责任边界。
+前面几章把推理链路放在进程内部：程序创建 `RequestState`，交给 MiniEngine，模型逐步生成 token。HTTP 服务要解决的是另一件事：把网络上的 JSON 请求安全地接进这条链路，再把结果送回客户端。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 14.0 本讲范围与资料
+## 14.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：实现最小 HTTP API 层，定义请求/响应契约与参数校验，说明 API server 如何向 engine 提交任务并读取结果，再处理非流式响应、SSE 事件、错误和客户端断连的责任边界。
+中心思想：本章接第十二章的 `RequestState`、`MiniEngine.submit()` 和 `MiniEngine.step()`，也接第十三章的 `StreamingEvent`、每请求输出队列和 `cancel_requested`。
 
-### 14.1 HTTP API 在架构中的位置
+## 14.1 HTTP API 在架构中的位置
 
-API Server 不应该直接调用模型 forward。它应该把请求交给 engine，然后从 stream queue 或结果对象中读取输出。
+中心思想：把接口按职责拆开看：
 
-### 14.2 最小 HTTP 接口契约
+## 14.2 最小 HTTP 接口契约
 
-请求体包含 prompt、max_new_tokens、sampling 参数和 stream 选项。服务应在入队前校验类型、范围、请求体大小与上下文限制；队列达到配置容量时拒绝新请求，并返回可识别的过载错误。
+中心思想：先约定一个教学接口：
 
-### 14.3 API 层应该校验什么
+## 14.3 API 层应该校验什么
 
-不要把所有错误都留给 engine。越早拒绝非法请求，越少浪费 GPU 资源。
+中心思想：把校验放在提交 engine 之前，是为了让明显无效的请求不要占用排队和 GPU 资源。最小服务至少检查下面四类。
 
-### 14.4 FastAPI 最小骨架
+## 14.4 FastAPI 最小骨架
 
-本节用 FastAPI 表达教学版 API server 的请求模型、字段校验和 engine 调用边界，说明 handler 负责协议而不直接执行模型 forward。
+中心思想：先声明 HTTP 接受的字段。数值边界是本服务的配置选择，代码中的上限不是行业标准；实际值要根据模型上下文、业务策略和 engine 能力配置。
 
-### 14.5 engine 后台循环
+## 14.5 engine 后台循环
 
-API 层把请求放入 queue 后，必须有后台循环持续调用 `engine.step()`。
+中心思想：第十二章的 `MiniEngine` 是同步对象：调用者反复执行 `step()`。HTTP handler 不应该各自调用它，所以教学服务加一个 engine 所有者线程，并用线程安全队列接收提交。
 
-### 14.6 等待非流式结果
+## 14.6 等待非流式结果
 
-非流式模式下，HTTP handler 可以等待请求完成。
+中心思想：API 创建请求时，先对 prompt 做 tokenization，再构造第十二章定义的 `RequestState`。下面的 helper 省略了模型配置读取，说明对象如何接上 bridge：
 
-### 14.7 SSE 流式响应
+## 14.7 SSE 流式响应
 
-本节用 SSE 把生成增量映射为事件流，说明 content、结束、错误与 usage 事件的组织，以及客户端断连如何传递为请求取消。
+中心思想：SSE 是 HTTP 响应体的一种文本格式。每个事件可以有 `event:` 和 `data:` 行，空行表示一个事件结束；SSE 定义传输格式，不替服务决定 delta、finish 或 usage 的业务含义。
 
-### 14.8 请求取消如何传回 engine
+## 14.8 请求取消如何传回 engine
 
-engine 的 scheduler 或 decode loop 应该检查 `request_state.aborted`，停止继续生成并释放资源。
+中心思想：沿着断连路径看一次：
 
-### 14.9 API 层和 sampling params
+## 14.9 API 层和 sampling params
 
-第 8 章我们实现了 sampling params。HTTP 请求里的参数应该传入 RequestState。
+中心思想：HTTP 字段是协议输入，`SamplingParams` 是 engine 要使用的逐请求配置。API 完成范围校验后，把值放入当前 `RequestState`：
 
-### 14.10 API 层的并发风险
+## 14.10 API 层的并发风险
 
-生产版通常会让 engine 单线程消费队列，API 层通过线程安全或异步队列提交请求。
+中心思想：本章把对象所有权说清楚，比在每个地方加锁更重要：
 
-### 14.11 队列满了怎么办
+## 14.11 队列满了怎么办
 
-如果 waiting queue 已经太长，还继续接收请求，会导致所有请求 TTFT 变差。
+中心思想：接收请求后，客户端通常会等待首 token。若 waiting queue 不断增长，新请求会先等更久；继续接受并不会让模型处理得更快，只会让更多用户一起变慢。
 
-### 14.12 OpenAI-compatible API 的差异
+## 14.12 OpenAI-compatible API 的差异
 
-本章先用 `/generate` 是为了专注 engine 和 API 的连接。
+中心思想：本章的 `/generate` 只接受一段 prompt 和少数采样参数。兼容某个 OpenAI API，需要实现那个 API 的完整请求和响应契约，不是把路由改成 `/v1` 或把字段名改成 `messages` 就结束。
 
-### 14.13 最小服务文件结构
+## 14.13 最小服务文件结构
 
-不要一开始把所有代码写进一个 `server.py`。拆分不是为了复杂，而是为了让每个模块职责清楚。
+中心思想：练习仓库可以先把代码放在少量文件里，但职责要能分清：
 
-### 14.14 常见误区
+## 14.14 常见误区
 
-误区一：HTTP API 直接调用 `model.generate()` 就是 serving engine。
+中心思想：**误区一：handler 里直接调用模型，就已经是 serving engine。** 这只能说明 Web 接口能触发一次生成，还没有说明请求排队、调度、并发所有权、准入和取消如何工作。
 
-### 14.15 面试追问
+## 14.15 面试追问
 
-本节集中追问“HTTP API 层和 serving engine 层应该如何解耦”、“非流式 /generate 的执行流程是什么”、“流式 SSE 接口如何从 engine 获取 token delta”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：**问：HTTP API 和 serving engine 怎样解耦？**
 
-### 14.16 小练习
+## 14.16 小练习
 
-本节围绕“实现最小 HTTP API 服务”安排教学实现等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 14.17 本章小结
+## 14.17 本章小结
 
-HTTP API 层负责接收 JSON 请求、校验参数、创建 RequestState、提交到 engine，并把非流式结果或流式事件返回给客户端。engine 层继续负责队列、调度、prefill、decode 和 streaming。
+中心思想：HTTP API 的工作是把外部请求校验后交给 engine，再把最终结果或事件流交还给客户端。单进程教学实现中，FastAPI handler 通过 bridge 入队；engine owner 线程独占调用 `submit()` 和 `step()`；非流式用 Future 等结果，流式用每请求事件队列传递增量。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

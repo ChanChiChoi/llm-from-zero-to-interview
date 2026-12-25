@@ -1,4 +1,4 @@
-# 第 34 章 mini-sglang 源码学习路径
+# 第 34 章：mini-sglang 源码学习路径
 
 ## 34.0 本讲范围与资料
 
@@ -362,3 +362,35 @@ Scheduler 决定当前哪些请求或 token 进入本轮工作，Engine 把计�
 阅读时始终把三个问题带在身边：当前对象是什么，它改变了什么状态或资源，下一步由谁接手。对版本相关的功能，先查当前文档和代码；对性能主张，用固定条件的实验验证；对尚未验证的部分，明确说出证据边界。
 
 下一章进入 Prefill 与 Decode 的资源画像。前面已经区分了两段执行路径，接下来会比较它们在计算、访存和延迟上的工作特点，并为后续 serving 架构取舍建立依据。
+
+## 本章面试题
+
+**Q1：mini-sglang 源码学习路径应该怎样安排？**
+回答要点：先读 README/架构/目录/模块/Runtime/Tokenizer/Scheduler/Radix/KV/Worker/ModelRunner/API/前端 DSL；按一次请求路径走读/调试；对照 vLLM/SGLang 生产差异（量化/并行/PD/约束/多模态/故障/观测）；做小改动+测试/指标，不从海量代码随机读。
+
+**Q2：读 mini-sglang 源码前要理解哪些前置？**
+回答要点：Transformer/attention/KV cache/位置/prefill/decode/采样/批处理/连续批/调度/HTTP/SSE/异步/锁/内存/GPU tensor/tokenizer/模板/Python/Rust(若用)等；先读本册 1-29 章相关概念，带着问题/状态/数据流看代码。
+
+**Q3：按一次请求走读 mini-sglang 要看哪些模块/状态？**
+回答要点：HTTP/API/前端请求→tokenizer/模板→请求入队/scheduler→KV/块/Radix 前缀/预算→worker/model runner/forward/采样→detokenizer/stream→取消/完成/释放；标 ID/状态/资源/错误/缓存/指标；比生产缺哪些并行/量化/容错/多模型。
+
+**Q4：mini-sglang 的 Radix/KV/块管理怎样读源码？**
+回答要点：树节点/前缀/分支/引用/查找/插入/删除/淘汰、块/页表/物理内存/KV 读写/位置、共享/COW/复制/释放、锁/并发、请求生命周期/取消；用小输入人工模拟树/块变化，核对内存/一致性/边界/复杂度/错误。
+
+**Q5：mini-sglang 的 Scheduler/调度循环怎样读？**
+回答要点：请求队列/状态、每轮选批/预算/最大 token/并发/KV 限制、prefill/decode/overlap/chunk、完成/取消/抢占、调度与 worker 同步/结果；对照生产 continuous/preemption/Chunked/PD/调度公平/指标；跑小实验改参数看行为。
+
+**Q6：mini-sglang 与 SGLang 生产实现的差距有哪些？**
+回答要点：规模/性能/内核/量化/FlashAttention/CUDA graph/并行 TP/PP/EP/多机/PD/KV 迁移/多模型/多租户/鉴权/限流/协议/错误/重试/容错/观测/部署/安全/兼容/测试/维护；教学项目用于理解机制，不直接生产/性能/安全承诺。
+
+**Q7：读 mini-sglang 时怎样做实验/验证理解？**
+回答要点：跑最小模型/测试，记录请求/输出/日志/调度/KV；改一个策略/参数（调度/前缀/批/KV）观察指标/正确性；用 print/profiler/trace/内存统计；写单元/对照/失败；比较改动前后与生产文档，记录版本/环境/假设。
+
+**Q8：mini-sglang 的 structured/多轮/工具/前端支持有多少？**
+回答要点：看源码/README/版本是否实现语法/约束/多轮/工具/DSL/多模态；教学可能只做核心/子集；不要把未实现当支持/把教学简化当生产行为；需结合实际框架文档/扩展/上层 Runtime 补足协议/权限/状态/安全。
+
+**Q9：怎样把 mini-sglang 的学习转到生产改造/面试？**
+回答要点：总结核心模块/状态/数据流/关键取舍；对照生产框架差异/工程问题/失败；设计一个升级（continuous/preemption/prefix/Tensor/观测）并实现/测试/压测；面试讲机制/自己做过/证据/限制，不夸大/背源码行号。
+
+**Q10：mini-sglang 学习常见误区/边界？**
+回答要点：只看代码不跑/不画请求/状态；把简化实现当生产最优/兼容；忽略并发/锁/内存/取消/异常；把 Radix/调度名词当理解；泄露代码/许可/依赖；版本过期/无测试/无指标；需小步实验/对照/记录/与 SGLang 官方区分。

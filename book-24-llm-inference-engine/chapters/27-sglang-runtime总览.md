@@ -1,4 +1,4 @@
-# 第 27 章 SGLang Runtime 总览
+# 第 27 章：SGLang Runtime 总览
 
 上一章说明了 SGLang 要解决的工程问题。本章沿着一个真实请求往下走：应用把一段对话交给 SGLang 后，系统怎样整理请求、安排 GPU 计算、复用 KV cache，最后把生成结果交回应用。
 
@@ -314,3 +314,35 @@ SGLang 的系统设计突出 RadixAttention/prefix cache 复用，也提供用�
 SGLang Runtime 把应用提交的生成任务变成可调度、可执行、可观测的推理工作。理解它时，沿着请求路径看入口、输入整理、请求状态、Scheduler、KV cache、模型执行、采样和输出；排障时用队列、TTFT、后续 token 间隔、缓存和设备状态找到问题所在。
 
 要带走的三个判断是：**SRT 不只是 HTTP Server；Radix cache 管理前缀 KV 复用，不等于 attention kernel；格式约束可以保证结构，不能代替业务事实校验。** 参数、指标和进程实现都要对照实际部署版本确认。
+
+## 本章面试题
+
+**Q1：SGLang Runtime 的总体结构和请求流是什么？**
+回答要点：API/前端/请求校验/tokenizer/语法/KV 前缀→Scheduler/队列/批/预算/内存管理→Runtime/worker/模型执行/attention/采样/受限解码→流式/输出/指标/取消→释放/缓存树；多机/TP/通信/多模型组件依版本。
+
+**Q2：SGLang runtime 里的 tokenizer manager/调度器/worker 等角色？**
+回答要点：常见实现含前端/TokenizerManager/请求/语法/流式、Scheduler/队列/批/KV/Radix 树/资源/策略、TpWorker/ModelRunner/模型/kernel/并行、Detokenizer/输出、Router/多实例；名称/划分随版本，但控制/调度/执行/协议/状态责任需辨认。
+
+**Q3：SGLang runtime 的调度循环怎样与执行重叠？**
+回答要点：调度/CPU tokenize/语法/KV/批决策与 GPU forward/采样/streaming 通过异步/队列/线程/进程重叠，减少 CPU/内核空泡；需正确处理请求状态/版本/取消/内存/依赖/背压/错误；overlap 不等于跳过同步/一致/正确性；版本实现/配置影响。
+
+**Q4：SGLang 的前端 DSL/API 与 runtime 的边界是什么？**
+回答要点：前端/DSL 描述生成/工具/多模态/约束/控制流/请求编排（可能编译为引擎调用）；runtime 管请求/调度/KV/模型/执行/流式/资源；DSL 不直接改 GPU/权限/网络，依赖 runtime 支持/版本/编译/安全/调试/限制。
+
+**Q5：SGLang 的 prefix/Radix 状态在 runtime 中怎样管理？**
+回答要点：Radix 树记录 token 前缀/KV 节点/子节点/引用/共享/分支/长度/块；请求进来查找/插入/共享/复制/COW/删除/淘汰；调度与 KV 内存/块/请求生命周期/多轮/权限/版本一致；树/缓存/锁/并发/容量/正确性/性能。
+
+**Q6：SGLang 如何支持多模型/多模态/工具/Agent？**
+回答要点：前端/运行时/worker 支持多请求/模型/图像/音频输入/工具/结构化/多轮/Agent 协议/路由/分离；需模型/编码/预处理/token 预算/KV/缓存/工具权限/状态/恢复/隔离/观测/版本；功能/支持程度依版本/模型/配置，非自动生产安全/质量。
+
+**Q7：SGLang 分布式/多 GPU/多机怎样扩展？**
+回答要点：TP/PP/EP/DP/多实例/router/PD/分离/多节点网络/通信/NCCL/KV 传输/前缀共享/调度；拓扑/带宽/延迟/KV 一致/故障/worker/角色/路由/版本；不是单机 runtime 加卡免费，需配置/压测/排障/容量。
+
+**Q8：SGLang runtime 的指标/可观测/调试入口有哪些？**
+回答要点：请求队列/状态/批/token/Token 数/TTFT/TPOT/吞吐/KV/Radix 命中/前缀/显存/worker/TP/语法失败/重试/流式/取消/错误/日志/trace；版本/参数/配置/metrics endpoint，结合 vLLM/OpenTelemetry 等；需口径/隐私/采样/关联/仪表板/告警。
+
+**Q9：SGLang runtime 常见性能/正确性问题？**
+回答要点：Radix/KV 树错误/共享冲突/内存泄漏/驱逐/COW；调度/overlap/队满/背压/长请求/批/KV 不足；语法/约束解码卡/错误/模型/tokenizer/版本；多模态/工具/流式/取消/状态；多 GPU/网络/故障；升级/配置/参数/依赖；需测试/隔离/回滚/日志。
+
+**Q10：面试中怎样走查一个 SGLang runtime 请求？**
+回答要点：前端请求/校验/tokenize/模板/语法→Scheduler/队列/批/KV/Radix 命中/预算→Worker/模型/prefill/decode/受限采样→Detokenizer/stream/usage/错误/取消→缓存/释放/指标；标状态/资源/并发/失败/版本/与其他组件接口，说明边界和取舍。

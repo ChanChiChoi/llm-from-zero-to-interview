@@ -1,4 +1,4 @@
-# 第三章：Tokenizer、模板与训练格式
+# 第 3 章：Tokenizer、模板与训练格式
 
 很多“模型不听话”的故障，根因不在模型结构，而在输入和监督边界。模型不停生成，可能是训练样本没有教它生成协议要求的结束标记，或线上停止配置不匹配；模型复述用户问题，可能是 user 的文字意外进入训练目标；模型忽略 system 指令，可能是训练和推理使用了不兼容的 chat template；工具调用无法解析，可能是训练数据里的 schema、工具名和线上协议不一致。
 
@@ -77,11 +77,13 @@ PAD 与 EOS 共用 ID 时，标签屏蔽可能产生误伤；具体例子和排�
 
 ## 3.4 BOS、EOS 和 PAD 的不同责任
 
-### BOS
+### 3.4.1 BOS
 
 有些模型由模板插入 BOS，有些模型由 tokenizer 的 `add_special_tokens` 插入。两者同时开启会产生重复 BOS，全部关闭又可能造成训练和推理边界不同。必须在渲染前后分别打印 token 序列，不要只看 decode 后的文本，因为某些 special token 在 decode 时会被隐藏。
 
-### EOS 与轮次边界
+实现中要确认 BOS 是模板添加还是 tokenizer 的 add_special_tokens 添加；两边同时开启会出现重复 BOS，全部关闭又可能丢失序列边界。检查渲染文本不够，应打印 input_ids 与模板版本，在训练、推理和评估各跑同一固定消息核对 token 序列。
+
+### 3.4.2 EOS 与轮次边界
 
 有的协议用 EOS 表示序列结束；有的聊天协议还会区分消息结束、assistant 轮次结束和工具交接。模型什么时候该停，取决于协议如何映射这些边界，以及生成器监听哪些停止条件。下面几种情况可能让模型不停生成或过早停止：
 
@@ -91,13 +93,15 @@ PAD 与 EOS 共用 ID 时，标签屏蔽可能产生误伤；具体例子和排�
 4. 多轮模板没有提供协议要求的消息结束边界，或把消息结束与 assistant 轮次结束混为一谈。
 5. stop string 与 token 级 EOS 不一致，文本层停止没有覆盖所有分词形式。
 
-### PAD
+EOS 既可能表示 assistant 轮次结束，也可能是序列停止或多个停止 token 之一；模板与生成参数要使用同一结束约定。EOS 被 mask 或漏掉会让模型学不到收尾、生成多余轮次或被截断，应检查结束 token 的位置、loss 目标和生成停止原因。
+
+### 3.4.3 PAD
 
 PAD 用于把不同长度的样本放入同一个 batch。常见做法是用 attention mask 标记 padding，并在损失目标中忽略对应位置；但 attention mask 与 loss mask 是不同字段，框架也可能用显式长度或位置元数据代替某个字段。关键是分别验证 padding 是否按预期影响可见上下文，以及对应目标是否实际进入损失。
 
 若 `pad_token_id` 与 `eos_token_id` 共用一个 ID，风险取决于 collator 如何辨认 padding。Transformers v5.24.0 的 `DataCollatorForLanguageModeling(mlm=False)` 示例会按 ID 相等屏蔽 labels；真实 EOS 若碰巧使用同一 ID，也可能一起变成忽略目标。按实际 padding 位置或长度生成 labels 的实现则有机会区分两者。这个固定版本的实现只用于说明一条具体路径，不能代表所有 collator。排查时同时保存 input IDs、attention mask、生成的 labels 和 generation 停止配置。[Transformers v5.24.0 collator 源码](https://github.com/huggingface/transformers/blob/v5.24.0/src/transformers/data/data_collator.py#L3403-L3410)
 
-### 预测位置和标签怎样对齐
+### 3.4.4 预测位置和标签怎样对齐
 
 语言模型在某个位置输出对下一个 token 的预测。训练代码需要把这个预测和“下一个 token”对应的 label 对齐。这个错位操作叫 causal shift：有些模型头部会做，有些训练代码会预先做。若两处都 shift，模型学到的目标就会错开。Transformers v5.24.0 的 GPT-2 头是一个固定版本例子：它取前一位置的 logits 和后一位置的 labels 计算损失。其他模型的实现要查对应源码，不能从 GPT-2 推出所有模型都一样。[GPT-2 源码](https://github.com/huggingface/transformers/blob/v5.24.0/src/transformers/models/gpt2/modeling_gpt2.py#L3474-L3484)
 
@@ -606,3 +610,35 @@ attention mask、labels 和 role spans
 Tokenizer 和格式不是训练前的琐碎准备，而是模型协议。special token 定义协议边界，chat template 决定角色序列，labels 和 loss mask 决定哪些位置构成学习目标，attention mask 决定输入可见性，causal shift 决定预测与目标怎样对齐，截断策略决定哪些信息留下，多模态映射和工具 schema 则约束媒体与结构化动作如何进入系统。
 
 排查这类问题时，最有效的方法是从一条原始消息开始，逐层保存渲染文本、token ID、decode、role、attention mask、loss mask、labels、截断区间和推理配置。先证明训练目标与推理协议兼容，再讨论模型能力；用最小样本和边界断言定位问题，再扩展到真实数据。只有协议映射、标签目标和停止规则都符合任务合同，格式问题才会从“模型很怪”变成可定位、可修复、可回归的工程问题。
+
+## 本章面试题
+
+**Q1：Tokenizer 为什么是协议而不只是切词工具？**
+回答要点：Tokenizer 决定 token ID、特殊 token、边界、序列长度和模型可接收的输入格式；训练、微调、推理和评估必须共享同一 tokenizer/版本与模板。换 tokenizer 或模板会改变模型看到的位置和统计模式，模型权重相同也可能行为不同。
+
+**Q2：BOS、EOS、PAD 各自的责任是什么？**
+回答要点：BOS 标记序列或样本起点，EOS 标记轮次/序列结束，PAD 只在批处理中补齐长度并应被 mask。它们由模板还是 tokenizer 添加必须核对，重复或缺失会改变边界、生成停止和 loss；检查渲染后的 token ID，而不是只看可读文本。
+
+**Q3：为什么 Chat template 不能当普通 prompt 随意改？**
+回答要点：模板决定角色标签、assistant 起点、工具调用语法、媒体 placeholder 和结束符，是模型训练和推理协议的一部分。训练用一套、线上一套会改变生成行为和停止边界；模板应版本化并和模型 checkpoint 一起发布。
+
+**Q4：Assistant-only loss 的边界和 shift 为什么会出错？**
+回答要点：Causal shift 后，目标 token 来自前一位输入；assistant 标签要落在模型实际生成的 assistant 区间，system/user/tool 和 prompt 部分应忽略。模板渲染、mask 位置或 ignore_index 配错会让模型在非目标位置学习，或 loss 分母不是实际监督 token 数；应打印对齐样本核对。
+
+**Q5：截断为什么是任务策略而不是简单切尾？**
+回答要点：截断会丢问题条件、系统约束、工具结果或 assistant 后半段，也可能在 token 边界破坏格式；应按任务保留优先级（系统约束、当前问题、关键证据、历史摘要）并记录截断率与丢失内容。对长文档可检索/分段，不能静默截掉关键字段。
+
+**Q6：比较两个 tokenizer 应看什么指标？**
+回答要点：同一批任务上比较 token 用量、截断率、上下文覆盖、格式合法率、延迟/成本和任务结果，并按语言、代码、数字和长文本切片。2026 年覆盖约 200 个模型、9 种语言的研究也没有发现单一内在指标能稳定预测下游表现，因此不能只看压缩率。
+
+**Q7：中文、代码和数学的 token 预算有什么不同？**
+回答要点：中文、英文、代码标点和数字的切分差异会让同样文本产生不同 token 数；代码缩进、标识符和长数字也可能被拆成多段。预算应按实际 tokenizer 统计，保留特殊 token 和模板开销，并检查截断对语法、数值和结构的影响。
+
+**Q8：多模态 placeholder 与特征对齐要注意什么？**
+回答要点：占位符必须在正确位置、数量与视觉特征 token 对齐，模板中的图像/音频边界要与模型期望一致；错误对齐会把媒体特征接到错误 token 或破坏轮次。应保存渲染序列、placeholder 位置、媒体版本和特征长度，并用单图/多图/多轮请求验证。
+
+**Q9：Tokenizer/模板变更时 checkpoint 兼容性怎么验证？**
+回答要点：加载成功只证明张量形状兼容，不证明模型熟悉新 tokenizer/模板。应在固定样本上比较 parse 率、assistant 起点、工具调用格式、生成停止、长度分布和任务指标；保存旧/新版本 manifest，必要时回滚或做适配训练。
+
+**Q10：格式故障的最小复现和回归应怎么设计？**
+回答要点：固定输入消息、模板、tokenizer、模型/版本、解码参数和截断配置，打印渲染文本与 token ID，定位 BOS/EOS/模板/mask 的差异；回归覆盖空消息、多轮、工具调用、长输入、多图和特殊字符。修复后重跑所有受影响格式切片。

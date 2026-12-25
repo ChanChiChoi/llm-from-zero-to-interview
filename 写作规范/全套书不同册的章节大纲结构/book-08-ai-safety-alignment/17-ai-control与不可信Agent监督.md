@@ -57,3 +57,6 @@
 
 ## 17.14 资料与证据边界
 1. AI Control: Improving Safety Despite Intentional Subversion：可信监控、可信编辑和不可信监控的早期协议研究；
+
+## 本章面试题
+Q1：AI Control 与“模型是否服从/对齐”的视角有什么不同？

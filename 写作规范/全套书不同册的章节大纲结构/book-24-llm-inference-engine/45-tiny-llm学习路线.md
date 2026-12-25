@@ -1,115 +1,139 @@
-# 第 45 章 tiny-llm 学习路线
+# 第 45 章：tiny-llm 学习路线 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章沿 tiny-llm 的课程/项目路径观察从模型前向到 serving 的能力扩展，区分其模型计算、采样、KV、批处理、分页注意力与应用主题，判断哪些适合作为本册机制学习入口及其硬件边界。
+上一章用 nano-vLLM 学了一个小型 serving engine 的内部结构。本章换一种学法：从一段最简单的模型生成代码开始，逐步看它怎样增加 KV Cache、批量调度和分页管理，最后成为一个小型 serving engine。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 45.0 本讲范围与资料
+## 45.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：沿 tiny-llm 的课程/项目路径观察从模型前向到 serving 的能力扩展，区分其模型计算、采样、KV、批处理、分页注意力与应用主题，判断哪些适合作为本册机制学习入口及其硬件边界。
+中心思想：本章按照检索日的官方课程路线讲解，从模型组件和单请求生成，逐渐走到多请求调度、chunked prefill 和 paged KV Cache。课程中的 Week 3 页面目前带有持续审核标记，章节顺序和实现细节可能继续调整；动手前请查看你固定版本的仓库和课程页面。
 
-### 45.1 本章目标
+## 45.1 本章目标
 
-本节列出本章的可检验目标，涵盖：tiny-llm 和 nano-vLLM 的学习重点有什么不同；为什么 tiny-llm 适合系统工程师学习 LLM inference serving；应该按什么顺序读 tiny-llm 的课程和源码；如何从 attention、RoPE、GQA、RMSNorm、MLP 过渡到完整模型推理；如何从单请求 generate 过渡到 KV cache 和 continuous batching。
+中心思想：读完本章后，你应该能够：
 
-### 45.2 tiny-llm 和 nano-vLLM 的区别
+## 45.2 tiny-llm 和 nano-vLLM 的区别
 
-本节通过对照表梳理“tiny-llm 和 nano-vLLM 的区别”，围绕项目、更适合学习、阅读主线等维度分析机制差异和适用条件。
+中心思想：这两个项目都能帮助你学推理系统，但进入问题的方向不同。
 
-### 45.3 tiny-llm 的课程式结构
+## 45.3 tiny-llm 的课程式结构
 
-tiny-llm 的一个优点是路线非常课程化 需要关注：Attention；RoPE positional encoding；Grouped Query Attention；RMSNorm 和 MLP。
+中心思想：当前课程有四个阶段，结构比旧版路线更完整：
 
-### 45.4 推荐阅读顺序
+## 45.4 推荐阅读顺序
 
-tiny-llm 最好按课程顺序读，而不是按目录随便跳。
+中心思想：先把 Week 1 的一次生成跑通并看懂，再进入 Week 2 的单请求优化，之后读 Week 3 的多请求和 KV 分页。Week 4 可以放在主线之后，当作应用层扩展。
 
-### 45.5 第一阶段：从 Attention 开始
+## 45.5 第一阶段：从 Attention 开始
 
-这个差异是后面 KV cache、FlashAttention、continuous batching 和 PD 分离的基础。
+中心思想：先用一个直观问题理解 Attention：**模型生成当前 token 时，需要从之前的 token 中找哪些信息？**
 
-### 45.6 第二阶段：RoPE 和位置
+## 45.6 第二阶段：RoPE 和位置
 
-RoPE 是很多 decoder-only LLM 的关键组件。
+中心思想：模型除了要知道前面有哪些 token，还要知道它们的先后位置。RoPE 是把位置信息融入 Attention 使用的 Q/K 表示的一种方式。
 
-### 45.7 第三阶段：Grouped Query Attention
+## 45.7 第三阶段：Grouped Query Attention
 
-GQA 是现代 LLM serving 非常重要的结构。
+中心思想：GQA 让多个 Q head 共用较少的 K/V head。可以用一个简单例子理解：如果有 32 个 Q head、8 个 KV head，那么每 4 个 Q head 可以共享一组 K/V。
 
-### 45.8 第四阶段：RMSNorm 和 MLP
+## 45.8 第四阶段：RMSNorm 和 MLP
 
-RMSNorm 和 MLP 看起来更偏模型结构，但也影响推理性能。
+中心思想：RMSNorm 和 MLP 是每层模型计算的一部分。它们不像 Scheduler 一样管理请求，但会影响一次模型执行用了多少计算和内存带宽。
 
-### 45.9 第五阶段：组装 Qwen-like 模型
+## 45.9 第五阶段：组装 Qwen-like 模型
 
-读到 Qwen3 model 时，要从组件视角切换到完整 forward 视角。
+中心思想：单个算子能运行，还需要按模型配置把它们串成完整网络。把一次 forward 想成这条路径：
 
-### 45.10 第六阶段：Generate Response
+## 45.10 第六阶段：Generate Response
 
-有了模型 forward，还不等于有推理服务 需要关注：prompt 如何 tokenize；第一次 forward 输入的是完整 prompt 还是最后 token；新 token 如何 append；eos 如何判断。
+中心思想：Generate 是最简单的自回归循环。模型先处理 prompt，产生一个 token；程序把这个 token 接到当前序列，再运行下一步，直到达到结束条件。
 
-### 45.11 第七阶段：Sampling
+## 45.11 第七阶段：Sampling
 
-Sampling 把 logits 变成 next token。
+中心思想：模型输出 logits，也就是每个候选 token 的分数。Sampling 决定怎样从这些分数选出实际输出的 token。
 
-### 45.12 第八阶段：KV Cache
+## 45.12 第八阶段：KV Cache
 
-KV cache 是从“模型推理”进入“推理系统”的分水岭。
+中心思想：KV Cache 用来保存已经处理过 token 的 K/V。没有缓存时，生成下一 token 要再次处理此前的上下文；有缓存后，prefill 阶段先处理 prompt 并保存每层 K/V，之后 Decode 主要处理新 token，把新 K/V 接到已有缓存。
 
-### 45.13 第九阶段：量化 Matmul
+## 45.13 第九阶段：量化 Matmul
 
-tiny-llm 包含 quantized matmul and linear，这是系统工程师很值得看的部分。
+中心思想：当前 Week 2 的量化路径主要围绕模型权重和投影计算展开。量化是用更紧凑的数值表示权重，再在模型执行时完成对应的矩阵计算；具体精度、打包格式和 kernel 以课程当前 checkpoint 为准。
 
-### 45.14 第十阶段：FlashAttention
+## 45.14 第十阶段：FlashAttention
 
-FlashAttention 通过分块和在线 softmax，避免把完整 attention score materialize 到显存。
+中心思想：FlashAttention 关注 Attention 的内存读写。朴素实现可能先把大量 token 两两比较的中间分数存到显存，再继续做后续计算；长 prompt 下，这些中间数据会很大。
 
-### 45.15 第十一阶段：Continuous Batching
+## 45.15 第十一阶段：Continuous Batching
 
-Continuous batching 是从单请求 generate 到 serving engine 的关键一步。
+中心思想：一次只服务一个请求时，GPU 可能在请求之间空等；把很多请求一次性绑成固定 batch，又会让短请求等长请求。Continuous Batching 的思路是每轮执行时重新看等待队列和正在生成的请求，按可用资源组成下一批工作。
 
-### 45.16 第十二阶段：Chunked Prefill
+## 45.16 第十二阶段：Chunked Prefill
 
-Chunked prefill 是处理长 prompt 和 decode 抖动的重要技术。
+中心思想：长 prompt 需要较多计算。如果把它作为一个不可打断的大任务执行，其他正在生成的请求可能等待较久。Chunked Prefill 把 prompt 分成若干段，让 scheduler 可以在合适的边界安排其他 Decode 工作。
 
-### 45.17 第十三阶段：Paged Attention
+## 45.17 第十三阶段：Paged Attention
 
-tiny-llm 的第 3 周进入 paged attention，非常适合作为从 fixed KV cache 到 block-based KV cache 的过渡。
+中心思想：KV Cache 会随着请求变长而增长。若每个请求都预留一整段连续大空间，容易浪费显存，也难以让不同长度、不同生命周期的请求灵活共享容量。Paged KV 把缓存拆成固定大小的页，由页表记录一个请求的 token 位置对应哪些物理页。
 
-### 45.18 tiny-llm 和本书章节映射
+## 45.18 tiny-llm 和本书章节映射
 
-可以把 tiny-llm 当成本书前半部分的代码练习索引。
+中心思想：这张表帮助你把课程主题映射到书中已学机制。实际课程页面的周次和实现顺序可能变化，先看当前课程概览再对照。
 
-### 45.19 适合做的改造练习
+## 45.19 适合做的改造练习
 
-每轮记录 waiting、running、batch size、prefill token 数和 decode request 数。
+中心思想：做实验前先固定模型、设备、prompt 和输出长度、并发量及版本。先记录基线，再一次只改一个变量。
 
-### 45.20 适合写进简历的项目描述
+## 45.20 适合写进简历的项目描述
 
-如果你基于 tiny-llm 做过实战，可以这样写 需要关注：你不是只跑了 demo；你理解每个模型组件的 shape 和推理作用；你知道 KV cache 为什么改变复杂度；你做过 batching、chunked prefill 或 paged attention 相关实验。
+中心思想：简历应写你实际实现和验证的内容，可以按下面格式组织：
 
-### 45.21 常见误区
+## 45.21 常见误区
 
-MLX 是实现环境，真正可迁移的是推理系统思想：KV cache、batching、attention 优化、block 管理。
+中心思想：**沿用旧版周次安排。** 当前课程已调整为四周，Week 2 和 Week 3 的内容也有变化；先看当前 README、课程前言和页面状态。
 
-### 45.22 面试官会怎么问
+## 45.22 面试官会怎么问
 
-回答要点：适合从底层实现理解 LLM inference serving 的演进路径：先实现 attention、RoPE、GQA、RMSNorm、MLP、模型加载、generate 和 sampling，再加入 KV cache、量化 matmul、FlashAttention、continuous batching、chunked prefill 和 paged attention。
+中心思想：说明它能让你从模型组件、单请求生成一路追到缓存、内核、批处理和 KV 分页；再补充它的运行环境和课程状态，避免把教学路径说成生产能力。
 
-### 45.23 标准回答模板
+### 45.22.1 问：tiny-llm 适合学什么？
 
-本节梳理“你怎么通过 tiny-llm 学推理系统”的回答范围，聚焦沿 tiny-llm 的课程/项目路径观察从模型前向到 serving 的能力扩展，区分其模型计算、采样、KV、批处理、分页注意力与应用主题，判断哪些适合作为本册机制学习入口及其硬件边界。
+中心思想：说明它能让你从模型组件、单请求生成一路追到缓存、内核、批处理和 KV 分页；再补充它的运行环境和课程状态，避免把教学路径说成生产能力。
 
-### 45.24 小练习
+### 45.22.2 问：tiny-llm 和 nano-vLLM 怎么配合学习？
 
-本节围绕“tiny-llm 学习路线”安排架构或状态图、机制解释、教学实现、状态机建模等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：tiny-llm 帮你理解各项机制为什么出现、计算和内存路径怎么变；nano-vLLM 帮你看这些机制怎样放进 engine、scheduler 和 block manager 的模块结构。
 
-### 45.25 本章总结
+### 45.22.3 问：KV Cache 和权重量化分别解决什么问题？
 
-它的价值在于把推理系统拆成一条清晰演进线：先实现 attention、RoPE、GQA、RMSNorm、MLP、模型加载、generate 和 sampling，再引入 KV cache、量化 matmul、FlashAttention、continuous batching、chunked prefill 和 paged attention。
+中心思想：KV Cache 避免生成后续 token 时重算整个 prompt 的历史状态；权重量化用更紧凑的表示保存/读取模型参数。它们作用在不同数据上，改善的瓶颈也不同。
 
-## 研究证据记录
+### 45.22.4 问：Chunked Prefill 为什么有用？
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-teaching-projects-evidence-2026-12-02.md)。
+中心思想：它将长 prompt 拆段，让 scheduler 有机会在段与段之间安排其他请求，从而减少长 Prefill 持续占用执行资源的影响；代价是位置、KV 和调度需要处理得更仔细。
+
+### 45.22.5 问：怎样证明一个 serving 优化有效？
+
+中心思想：固定模型、设备、请求分布和资源预算，说明指标定义，比较 TTFT、TPOT 高分位、吞吐、错误和内存使用，再按请求长度检查谁得益、谁受损。
+
+## 45.23 标准回答模板
+
+中心思想：如果面试官问“你怎么通过 tiny-llm 学推理系统”，可以这样回答：
+
+## 45.24 小练习
+
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 45.25 本章总结
+
+中心思想：tiny-llm 当前课程从模型组件和单请求生成开始，接着优化 KV 与单请求执行，再引入连续批处理、分块 Prefill 和分页 KV，最后扩展到 coding agent 应用流程。
+
+## 45.26 研究证据记录
+
+中心思想：课程版本、官方来源和未验证边界见研究记录。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

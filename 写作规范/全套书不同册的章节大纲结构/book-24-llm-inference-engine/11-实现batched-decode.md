@@ -1,95 +1,95 @@
-# 第 11 章 实现 batched decode
+# 第 11 章：实现 batched decode 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章把 decode 扩展到固定请求 batch，说明 RequestState 如何保存各请求的生成状态，mask、position 与 KV cache 如何随步增长，并处理结束请求、不同采样参数和批内对齐的实现限制。
+上一章把多条 prompt 一次送进模型，拿到了每条请求的首 token 和 batch cache。本章继续往前走：每轮把各请求刚生成的 token 送进模型，再为每条仍在生成的请求选一个新 token。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 11.0 本讲范围与资料
+## 11.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：把 decode 扩展到固定请求 batch，说明 RequestState 如何保存各请求的生成状态，mask、position 与 KV cache 如何随步增长，并处理结束请求、不同采样参数和批内对齐的实现限制。
+中心思想：本章实现固定请求集合的 batched decode，不加入新请求，也不在本章实现生产 scheduler。代码沿用第九章和第十章的单设备、左 padding、Transformers v4.57.1 `DynamicCache` 教学接口。
 
-### 11.1 从单请求 decode 到 batched decode
+## 11.1 从单请求 decode 到 batched decode
 
-这里的 batch 维度不是普通离线批处理那么简单。第 `i` 行 token、attention mask、position、KV cache slot 和 request state 必须严格对应。
+中心思想：单请求的一轮 decode 是：
 
-### 11.2 固定 batch 的前提
+## 11.2 固定 batch 的前提
 
-真实 continuous batching 会更复杂：每一轮都可能有新请求加入，也可能有旧请求退出。固定 batch 是理解它的第一步。
+中心思想：先限定问题，避免把 scheduler 和模型循环混成一团：
 
-### 11.3 RequestState 需要哪些字段
+## 11.3 RequestState 需要哪些字段
 
-最重要的是：每个请求都有自己的 `output_ids`、`finished`、`finish_reason`、`prompt_len` 和 `max_new_tokens`。
+中心思想：一个请求至少要知道自己的 ID、prompt 长度、已生成 token、下一个待送入模型的 token、停止条件和状态。不同请求的生成长度与采样参数都可能不同。
 
-### 11.4 batched prefill 后的状态
+## 11.4 batched prefill 后的状态
 
-注意：prefill 已经生成了第一个输出 token。decode loop 应该从这些首 token 继续往后生成。
+中心思想：第十章的返回值使用 `first_token_ids`，不是旧稿里的 `next_token_ids`。把 batch 行与 request ID 对齐后，先把这些首 token 写入请求状态：
 
-### 11.5 最小 batched_decode_step
+## 11.5 最小 batched_decode_step
 
-这和单请求 decode 最大区别只是 batch 维度从 1 变成 N，但系统层复杂度高很多。
+中心思想：每轮输入 `token_ids` 是 `[batch, 1]`。`valid_rows` 表示这些 token 中哪些属于仍活跃的请求：活跃行为 1，finished 占位行为 0。
 
-### 11.6 attention_mask 和 position_ids 如何增长
+## 11.6 attention_mask 和 position_ids 如何增长
 
-不同模型对 position 推断和 cache 接口的细节不同。教学版可以依赖模型自动处理，但生产实现不能忽略这个问题。
+中心思想：cache 和位置编号容易混淆。它们描述的是两个不同的坐标：
 
-### 11.7 固定 batch decode loop
+## 11.7 固定 batch decode loop
 
-这段代码能说明核心流程，但有一个问题：已经 finished 的请求仍然留在 batch 里参与 forward。
+中心思想：整轮循环可以按下面顺序阅读：准备上轮 token、forward 一步、只给活跃行采样、更新请求状态。若一行采到 EOS 或达到长度上限，下一轮就给它传占位 token，并把该行的新增 mask 设为 0。
 
-### 11.8 finished mask
+## 11.8 finished mask
 
-真实 GPU kernel 的效率不只由行数决定，但这个公式能帮助理解 finished 请求留在 batch 里的直接代价。
+中心思想：如果一个 batch 有 4 条请求，最长请求还需 decode 8 轮，而其他三条很早就结束，固定 batch 仍然每轮发出 4 行输入。finished 行的 mask 为 0，能避免占位 token 被当作有效历史，但通常不能让模型自动跳过整行计算。
 
-### 11.9 compact batch
+## 11.9 compact batch
 
-compact batch 的思路是：每轮只把未完成请求放进 batch。
+中心思想：压缩 batch 意味着每轮只保留未完成请求，并按相同索引选择 cache 和 mask。Transformers v4.57.1 的 `Cache` 对象提供 `batch_select_indices(indices)`，可选择 cache 的 batch 行；普通 tensor 状态也要用同一组索引选择。
 
-### 11.10 batch 顺序为什么重要
+## 11.10 batch 顺序为什么重要
 
-在 batched decode 中，第 `i` 行 token 必须对应 `past_key_values` 的第 `i` 行 cache。
+中心思想：在任何一次 forward 前，都要能从行号还原完整映射：
 
-### 11.11 每个请求不同 max_new_tokens
+## 11.11 每个请求不同 max_new_tokens
 
-这也是为什么 `RequestState` 必须保存自己的 `output_ids` 和 `max_new_tokens`。
+中心思想：停止上限必须按每条请求的输出长度单独检查，而且包含 prefill 已生成的首 token。例如 A 的 `max_new_tokens=1`，它在 prefill 后已经达到上限；B 的上限为 5，则 B 还可以继续生成 4 个 token。
 
-### 11.12 不同 sampling params
+## 11.12 不同 sampling params
 
-本节说明固定 batch 中每个请求仍保有自己的 sampling 参数，比较逐行应用 logits 处理、按参数分组和批量化处理时需要保持的语义一致性。
+中心思想：固定 batch 中可能同时有 greedy 请求，也有 top-p 或 temperature 不同的请求。模型先给出每行 logits；之后要对每一行应用该 request 的参数，再采样。
 
-### 11.13 固定 batch decode 的完整骨架
+## 11.13 固定 batch decode 的完整骨架
 
-它能跑通概念，但不是高效实现，因为 finished 请求仍在 batch 中。
+中心思想：下面把状态、占位输入和停止条件接起来。假设所有进入循环的请求已经由第十章完成 prefill，`RequestState` 已记录首 token；所有请求共用一个 sampler 设置。
 
-### 11.14 更接近 engine 的循环
+## 11.14 更接近 engine 的循环
 
-真实 vLLM 这类系统不会直接搬整个 `past_key_values`，而是通过 block table 和 cache block 管理请求到物理 cache 的映射。
+中心思想：生产引擎不会长期保留一组固定行。每轮 scheduler 会根据运行状态和可用 KV 空间，决定哪些请求继续执行、哪些请求结束、是否加入新请求。cache 的映射常由 block table 或类似结构维护，而不是 Python 里整块复制 `past_key_values`。
 
-### 11.15 batched decode 和 continuous batching 的区别
+## 11.15 batched decode 和 continuous batching 的区别
 
-batched decode 只解决“一起生成”的问题；continuous batching 还解决“每轮谁进入、谁退出、资源够不够”的问题。
+中心思想：本章的固定 batched decode 是：一批请求已就位，按同一行顺序一起 decode；finished 行占位或在显式压缩时移除。
 
-### 11.16 常见 bug
+## 11.16 常见 bug
 
-Bug 二：finished 请求还在追加 token。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 11.17 常见误区
+## 11.17 常见误区
 
-vLLM 还需要 continuous batching、PagedAttention、block manager、worker/executor 和复杂调度。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 11.18 面试追问
+## 11.18 面试追问
 
-本节集中追问“Batched prefill 和 batched decode 的输入输出有什么区别”、“Batched decode 中 input_ids 的形状通常是什么”、“为什么 batch row 和 KV Cache 顺序必须一致”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：面试官问“batched prefill 和 batched decode 的输入有什么不同”，先说 prefill 每行输入完整 prompt，decode 每行通常只输入上轮新生成的一个 token；两者都需要按行维护 request 与 KV cache 的对应关系。
 
-### 11.19 小练习
+## 11.19 小练习
 
-本节围绕“实现 batched decode”安排教学实现、机制推理等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 11.20 本章小结
+## 11.20 本章小结
 
-Batched decode 让多个请求每轮一起生成一个 token。它的关键不只是模型 forward，还包括 request 状态、batch 顺序、KV Cache 对齐、finished mask、逐请求停止条件、position_ids、attention mask 增长和输出回写。
+中心思想：Batched decode 每轮让多个请求各输入一个新 token，并从对应 logits 选出下一个 token。实现时要同时推进 request 状态、cache、mask、每行位置和输出；共享 cache 的 batch 行必须持续与 request ID 对齐。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

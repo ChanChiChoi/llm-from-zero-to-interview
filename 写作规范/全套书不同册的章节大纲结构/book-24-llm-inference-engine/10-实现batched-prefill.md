@@ -1,95 +1,95 @@
-# 第 10 章 实现 batched prefill
+# 第 10 章：实现 batched prefill 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章把单请求 prefill 扩展为变长输入 batch，围绕 padding side、attention mask、最后有效位置 logits 和批量 tokenizer/model 接口，说明如何让不同长度的输入正确参与同一次计算。
+上一章让一条请求先处理完整 prompt，再用 KV Cache 逐 token 生成。本章把入口扩展到多条请求：一次 forward 处理一批 prompt，为每行输入拿到首 token logits 和初始 cache。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 10.0 本讲范围与资料
+## 10.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：把单请求 prefill 扩展为变长输入 batch，围绕 padding side、attention mask、最后有效位置 logits 和批量 tokenizer/model 接口，说明如何让不同长度的输入正确参与同一次计算。
+中心思想：本章从 Hugging Face Transformers v4.57.1 的 tokenizer、generation 与 cache 接口展开，限定为 decoder-only 模型、单设备、无截断的文本 prompt，以及一个静态 batch 的 prefill。
 
-### 10.1 为什么需要 batched prefill
+## 10.1 为什么需要 batched prefill
 
-这样能提高 GPU 利用率，尤其是在多个 prompt 长度接近时。
+中心思想：如果 GPU 每次只处理一个 prompt，就要重复启动模型计算：
 
-### 10.2 最小输入示例
+## 10.2 最小输入示例
 
-模型需要张量输入，不能直接输入三个不同长度的 list。因此要 padding 到同一长度。
+中心思想：假设三条 prompt 经 tokenizer 后分别有 3、5、2 个 token：
 
-### 10.3 padding_side：左 padding 还是右 padding
+## 10.3 padding_side：左 padding 还是右 padding
 
-很多生成场景更偏向左 padding，因为每个序列的最后一个真实 token 对齐在最右侧，取 `logits[:, -1, :]` 更方便。
+中心思想：右 padding 会把短 prompt 的空位放在末尾：
 
-### 10.4 tokenizer 批量编码
+## 10.4 tokenizer 批量编码
 
-很多 causal LM 没有单独的 pad token，教学和推理中常用 eos token 作为 pad token。但要注意：pad token 只是填充，不应该被 attention 当成有效上下文。
+中心思想：Hugging Face tokenizer 可以一次编码多条字符串、补齐到本批最长长度，并返回 PyTorch tensor：
 
-### 10.5 Batched TokenizerWrapper
+## 10.5 Batched TokenizerWrapper
 
-我们可以给 `TokenizerWrapper` 增加批量接口。
+中心思想：下面的 wrapper 固定使用左 padding，并要求 tokenizer 有 pad token 或 EOS token。它返回 tokenizer 产生的真实 mask，不从 token ID 猜哪些位置是 padding。
 
-### 10.6 修改 ModelWrapper 支持 attention_mask
+## 10.6 修改 ModelWrapper 支持 attention_mask
 
-第 9 章的 `ModelWrapper` 已经支持 `past_key_values`。现在 prefill 要支持 padding，所以要传 `attention_mask`。
+中心思想：第九章的单请求 wrapper 处理一行输入。本章把 `input_ids` 和 mask 一起交给模型，并按 mask 计算每行的 `position_ids`。
 
-### 10.7 实现 batched_prefill
+## 10.7 实现 batched_prefill
 
-如果确定使用左 padding，也可以让 sampler 内部取 `logits[:, -1, :]`。但教学上更推荐保留 `gather_last_token_logits`，因为它能显式处理右 padding 和长度差异。
+中心思想：有了 tokenizer 和模型 wrapper 后，一次 prefill 的顺序是：批量编码、模型 forward、从每行拿到首 token logits、按行采样。
 
-### 10.8 右 padding 下如何取最后真实位置
+## 10.8 右 padding 下如何取最后真实位置
 
-然后 sampler 可以对 `[batch_size, vocab_size]` 的 logits 采样。
+中心思想：如果改用右 padding，短序列的最后真实位置不一定在 `seq_len - 1`。对“只有左 padding 或只有右 padding、每行至少一个有效 token”的简单 batch，可以从 mask 找到每行最后一个 1 的位置：
 
-### 10.9 Sampler 兼容 batch
+## 10.9 Sampler 兼容 batch
 
-如果右 padding 输入没有先 gather，sampler 内部取 `logits[:, -1, :]` 就会出错。
+中心思想：第八章的 sampler 输入是 `[batch, vocab]`，本章先通过最后位置选择把模型的 `[batch, seq_len, vocab]` logits 变成这个形状，所以不需要让 sampler 同时猜测两个接口：
 
-### 10.10 生成每个请求的首 token
+## 10.10 生成每个请求的首 token
 
-所以 batched prefill 的结果不能只是一个 tensor，还要回填到 request object。
+中心思想：`first_token_ids` 中每一行对应一个 prompt。假设 batch 行映射为 `[req-A, req-B, req-C]`，那返回的第 0 行 token 就只能追加到 `req-A`，不能因为请求完成顺序变化而按新的列表位置猜归属。
 
-### 10.11 Request 对象如何保存 prefill 结果
+## 10.11 Request 对象如何保存 prefill 结果
 
-真实 serving engine 还会记录每个请求对应的 cache block，而不是直接把整个 `past_key_values` 放在 request 里。
+中心思想：每个请求保存自身状态；整个 batch 的 cache 则由这批请求共同持有。教学对象可以这样分开：
 
-### 10.12 past_key_values 的 batch 维度
+## 10.12 past_key_values 的 batch 维度
 
-如果用了 padding，cache 的 `max_prompt_len` 包含 padded positions；有效 KV 长度仍然要由 attention mask 或 per-request length 来解释。
+中心思想：概念上，某一层的 cache 常可理解为：
 
-### 10.13 padding 带来的浪费
+## 10.13 padding 带来的浪费
 
-所以生产系统常按长度分桶，或用更高效的变长 attention / packed prefill，减少 padding 浪费。
+中心思想：一批 prompt 的长度是 $L_1, L_2, \ldots, L_B$，补齐到最长长度 $L_{\max}$ 后，输入张量包含 $B L_{\max}$ 个位置；真实输入一共只有 $\sum_i L_i$ 个 token。
 
-### 10.14 长 prompt、token budget 和 chunked prefill
+## 10.14 长 prompt、token budget 和 chunked prefill
 
-如果一个请求 prompt 很长，把它和短请求放在同一个 prefill batch 里，会拖慢整个 batch。
+中心思想：假设一轮计划最多处理 512 个真实 prompt token。队列里有长度 400 和 300 的请求时，二者不能同时完整放进这轮预算；scheduler 可以先选一个，或者根据系统策略将长 prompt 拆成多个 chunk。
 
-### 10.15 最小完整代码骨架
+## 10.15 最小完整代码骨架
 
-但只要后续要兼容右 padding、packed prefill 或复杂 request state，显式 gather 最后真实位置会更稳。
+中心思想：下面把前面讲过的入口串起来：保持请求顺序，获得一批输入，计算每行首 token logits，并让 sampler 返回同一顺序的首 token。它依赖本章前面定义的 wrapper 和第八章 sampler；不含请求队列、错误隔离或后续 decode。
 
-### 10.16 和生产 engine 的差距
+## 10.16 和生产 engine 的差距
 
-但它已经把多个 prompt 合成 batch，完成了从单请求到多请求执行的第一步。
+中心思想：这个版本回答的是“如何把一组 prompt 正确地放进一次 forward”。生产 engine 还要处理请求在计算过程中加入或结束、长度分桶、超长 prompt 切块、KV block 分配、请求取消、显存预算和不同请求的采样参数。
 
-### 10.17 常见误区
+## 10.17 常见误区
 
-真正执行前还要 padding、attention mask、设备放置、logits 位置选择和 cache 管理。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 10.18 面试追问
+## 10.18 面试追问
 
-本节集中追问“Batched prefill 的目标是什么”、“为什么不同长度 prompt 需要 padding”、“attention mask 在 batched prefill 中有什么作用”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：面试官问“为什么要做 batched prefill”，先回答：把多条 prompt 组成 batch，一次 forward 得到每条请求的首 token logits 和初始 KV Cache，通常有机会提高整体吞吐；但要看排队、prompt 长度差异、显存与 TTFT。
 
-### 10.19 小练习
+## 10.19 小练习
 
-本节围绕“实现 batched prefill”安排教学实现、机制推理、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 10.20 本章小结
+## 10.20 本章小结
 
-Batched prefill 把多个 prompt 合并成一个 batch，一次模型 forward 得到每个请求的首 token logits 和初始 KV Cache。关键难点包括 padding、attention mask、最后真实 token logits 的选择、batch 维度上的 cache 理解，以及长短 prompt 混合带来的 padding 浪费。
+中心思想：Batched prefill 把多条 prompt 整理成一个 batch，一次 forward 得到每条请求的首 token logits 和初始 KV Cache。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

@@ -1,4 +1,4 @@
-# 第六章：Diffusion 基础——从随机路径到可控采样
+# 第 6 章：Diffusion 基础——从随机路径到可控采样
 
 Diffusion 是一类把生成问题改写成“沿着一条随机路径逐步还原数据”的模型。训练时，我们从真实样本出发，按照事先规定的噪声过程得到不同噪声强度的样本，再训练网络预测噪声、干净样本、速度或 score。生成时没有真实样本可供参考，于是从随机噪声出发，反复调用这个网络和采样器，沿反方向回到数据分布附近。
 
@@ -14,9 +14,9 @@ Diffusion 是一类把生成问题改写成“沿着一条随机路径逐步还�
 
 本章从 DDPM 的离散高斯链开始，逐步连接到 score、采样器、CFG、latent diffusion、DiT 和相邻的新路线。每个公式都说明变量、适用范围和工程后果；最后用一个只依赖 Python 标准库的向量实验，检查闭式加噪、噪声预测、x0 重建、反向均值、score、CFG 和 latent 成本的算术是否一致。
 
-## 0. 研究对象、资料与边界
+## 6.0 研究对象、资料与边界
 
-### 0.1 本章回答什么问题
+### 6.0.1 本章回答什么问题
 
 本章要回答的不是“哪一个生成模型最好”，而是以下几个基础问题：
 
@@ -30,7 +30,7 @@ Diffusion 是一类把生成问题改写成“沿着一条随机路径逐步还�
 - latent diffusion 为什么降低空间成本，却不能消除 VAE 和 decoder 的代价；
 - DiT、蒸馏、consistency 和 flow matching 与 DDPM 的关系在哪里。
 
-### 0.2 资料层级
+### 6.0.2 资料层级
 
 | 资料 | 适合支持的判断 | 不应直接推出的判断 |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ Diffusion 是一类把生成问题改写成“沿着一条随机路径逐步还�
 
 论文结论必须绑定论文中的模型、数据、训练预算和评估协议。官方文档可以说明接口如何工作，却不能替目标设备上的吞吐、峰值显存和图像质量测量。
 
-### 0.3 小白先建立一张地图
+### 6.0.3 小白先建立一张地图
 
 先用一个数值坐标跟踪整条路径。它不是一张真实图片，只是把高维图像中的一个坐标单独拿出来算：干净值设为 `x_0=2`，某个时间步的累计信号系数为 `bar_alpha_t=0.81`，所以信号缩放为 `0.9`、噪声缩放约为 `0.4359`。若这次抽到的噪声是 `epsilon=0.5`，训练样本中的带噪值约为 `x_t=2.0179`。
 
@@ -77,15 +77,15 @@ Diffusion 是一类把生成问题改写成“沿着一条随机路径逐步还�
 - sampler 的数值阶数、随机性和 solver 假设；
 - 条件引导是否改变质量、多样性、对齐和成本。
 
-### 0.4 先说一个容易误导的比喻
+### 6.0.4 先说一个容易误导的比喻
 
 “加噪再去噪”是有用的直觉，但它不意味着模型在生成时真的知道原始图片。训练时使用 x0 构造监督；推理时只拥有当前 xt、时间步和条件。模型学到的是数据分布下的统计方向，不是某一张训练图片的逆向录像。
 
 同样，“预测噪声”也不是说输出一定就是人眼看到的随机颗粒。epsilon 是公式中用于构造 xt 的高维随机变量；网络输出的是对这个变量的估计，估计误差会影响 x0 重建和后续采样。
 
-## 1. 生成模型与扩散路径
+## 6.1 生成模型与扩散路径
 
-### 1.1 生成的目标是分布而不是复制
+### 6.1.1 生成的目标是分布而不是复制
 
 给同一个提示词生成多张图，合理结果可能在颜色、构图和细节上不同。系统的目标不是找回唯一一张“原图”，而是让可采样的结果在目标任务需要的结构、语义和统计特征上接近训练数据所代表的分布。设样本为 $x$、真实数据分布为 $p_{\mathrm{data}}(x)$，模型构造的可采样分布记为 $p_\theta(x)$。
 
@@ -105,7 +105,7 @@ x\sim p_\theta(x\mid c),
 
 “接近真实分布”不等于逐像素复制训练样本。一个生成系统可能在某些切片上表现好，在小字、手指、计数、版权相似性或长尾概念上表现差。生成质量必须按目标任务测量。
 
-### 1.2 与其他生成路线的区别
+### 6.1.2 与其他生成路线的区别
 
 自回归图像模型把图片编码成离散 token，然后按顺序预测：
 
@@ -117,7 +117,7 @@ GAN 让生成器直接产生样本，并通过判别器提供对抗反馈。VAE 
 
 这些是建模和优化路径的区别，不是“一个生成清晰图片，另一个不能”。不同路线可能结合使用，例如在 latent 空间中使用 diffusion，或用 Transformer 作为 diffusion denoiser。
 
-### 1.3 为什么扩散训练容易构造监督
+### 6.1.3 为什么扩散训练容易构造监督
 
 给定真实样本 x0，我们可以自己采样一个高斯噪声 epsilon，并按已知公式得到 xt。于是训练目标中的“正确答案”是我们刚刚采样的 epsilon，而不是依赖人工为每张图片写一个去噪标签。
 
@@ -138,9 +138,9 @@ GAN 让生成器直接产生样本，并通过判别器提供对抗反馈。VAE 
 
 因此，随机抽取 `t` 只是在训练中抽取一条可监督的局部状态；它不是对推理过程的简化模拟。生成时仍须按选定的时间网格完成一串有顺序的状态更新。
 
-## 2. DDPM 的 forward diffusion
+## 6.2 DDPM 的 forward diffusion
 
-### 2.1 一步加噪的定义
+### 6.2.1 一步加噪的定义
 
 先看一个坐标的一步更新：当前值是 `x_{t-1}=2`，取 `beta_t=0.1`，这一步保留系数 `alpha_t=0.9`，抽到的噪声为 `epsilon_t=0.5`。更新后约为 `1.8974+0.1581=2.0555`。前一项是缩小后的旧值，后一项是新注入的随机扰动；整张图像会对每个坐标执行同一类更新。
 
@@ -185,7 +185,7 @@ x_t
 
 本节默认时间步是整数 $t\in\{1,\ldots,T\}$，并要求每个 $\beta_t$ 都是有限实数且满足 $0<\beta_t<1$。如果 $\beta_t=0$，这一步没有注入噪声；如果 $\beta_t\geq1$，$\alpha_t$ 不再是合法的正信号系数。实际系统还要检查 schedule 生成的 $\bar{\alpha}_t$ 是否保持在 $(0,1)$，因为后面的 $s_t=\sqrt{1-\bar{\alpha}_t}$ 和 $\hat{x}_0$ 都依赖这些定义域。
 
-### 2.2 累积信号比例
+### 6.2.2 累积信号比例
 
 连续做两步时，如果每一步的 `alpha` 都是 `0.9`，旧信号的方差比例会累积为 `0.9×0.9=0.81`。因此两步之后的信号缩放是 `0.9`，合并后的噪声缩放约为 `sqrt(0.19)=0.4359`。把上一节的 `x_0=2` 和等效噪声 `epsilon=0.5` 代入，得到 `x_t≈2.0179`。这里的等效噪声是合并多次随机扰动后的一个高斯变量，不要求训练代码逐步生成中间状态。
 
@@ -236,7 +236,7 @@ x_t
 
 这个闭式公式是训练效率的关键。训练时随机抽取 t，只需一次前向加噪，就能构造 xt，而不必从 x1 一直模拟到 xt。
 
-### 2.3 信号、噪声与 SNR
+### 6.2.3 信号、噪声与 SNR
 
 沿用 `bar_alpha_t=0.81` 的例子，信号方差比例是 `0.81`，噪声方差比例是 `0.19`；若数据坐标也按单位方差归一化，二者之比约为 `4.263`。这个比值适合描述某个 schedule 的噪声强度，不是图片质量分数。一般先记下两项缩放：
 
@@ -263,7 +263,7 @@ x_t=a_t x_0+s_t\epsilon.
 
 若数据已归一化到单位方差，上式可简化为 `bar_alpha_t/(1-bar_alpha_t)`，也就是 `a_t^2/s_t^2`。早期时间步通常 SNR 较高，`x_t` 中的信号方差占比更高；晚期时间步则更接近噪声。SNR 描述的是给定 schedule 和数据尺度下的方差比，不能单独说明模型在该时间步预测得好不好。
 
-### 2.4 时间表的选择
+### 6.2.4 时间表的选择
 
 beta schedule 决定了训练样本在不同时间步的难度。常见设计包括线性变化、余弦变化和连续噪声水平参数化。
 
@@ -281,7 +281,7 @@ beta schedule 决定了训练样本在不同时间步的难度。常见设计包
 
 这类边界错配可以造成可观测偏差。论文提出把 schedule 调整为零终端 SNR、采用 `v` prediction、从最后时间步开始采样，并在其设置中使用 CFG rescale；这些做法要与 checkpoint 的训练目标和采样约定一起核对，不能只在推理时任意改一个 beta 数组。Diffusers v0.42.1 的文档也把零终端 SNR 重缩放与 `v_prediction`、末端 timestep spacing 等配置放在一起说明；这是特定实现的配置路径，仍要先核对目标 checkpoint 的训练契约（[Diffusers v0.42.1 scheduler 文档](https://huggingface.co/docs/diffusers/v0.42.1/using-diffusers/schedulers)）。若精确设 `bar_alpha_T=0`，后文 `x_0` 对 `ε` 预测的反解式会除以零，因此端点还必须由匹配的输出参数化和 solver 明确定义。
 
-### 2.5 一个标量直觉例子
+### 6.2.5 一个标量直觉例子
 
 当 `bar_alpha_t=0.81` 时，`x_0=2`、等效噪声为 `0.5` 会得到 `x_t≈2.0179`，它仍靠近干净值；当 `bar_alpha_t` 降到 `0.01`，信号缩放只剩 `0.1`，噪声缩放约为 `0.995`，同样的坐标和噪声会变成约 `0.6975`，结果主要受噪声影响。一般地，这两个缩放分别是：
 
@@ -293,9 +293,9 @@ s_t=\sqrt{0.19}\approx0.4359.
 
 一个更实用的读法是：`bar_alpha_t` 控制还剩多少数据方差，`1-bar_alpha_t` 控制加入多少噪声方差。两者相加为 1，但这不意味着每个具体坐标上的信号值和噪声值相加后固定为 1。
 
-## 3. 训练目标与参数化
+## 6.3 训练目标与参数化
 
-### 3.1 epsilon prediction
+### 6.3.1 epsilon prediction
 
 回到 `x_0=2` 的坐标例子：数据管线用真实噪声 `epsilon=0.5` 构造了 `x_t≈2.0179`。如果 denoiser 预测 `0.45`，这个坐标上的平方误差就是 `(0.5-0.45)^2=0.0025`。对图像向量里的许多坐标和训练样本重复这一比较，就得到常见的噪声预测目标：
 
@@ -324,7 +324,7 @@ MSE 的优势是目标清晰、实现简单。它并不意味着最终评估只�
 
 DDPM 论文使用这一简化噪声目标作为重要训练选择，同时说明它与变分目标的权重并不相同；不能把它当作所有扩散模型的定义（[Ho et al., DDPM v2](https://arxiv.org/abs/2006.11239v2)）。
 
-### 3.2 从 epsilon 预测恢复 x0
+### 6.3.2 从 epsilon 预测恢复 x0
 
 使用同一个带噪坐标，`a_t=0.9`、`s_t≈0.4359`、`x_t≈2.0179`。若模型给出的噪声估计是 `0.45`，反推出的干净值约为 `2.0242`；若估计恰好是 `0.5`，则能还原 `x_0=2`。这说明噪声估计误差会传到干净样本估计。因为 `x_t=a_t x_0+s_t epsilon`，直接解出 `x_0` 得：
 
@@ -339,7 +339,7 @@ DDPM 论文使用这一简化噪声目标作为重要训练选择，同时说明
 
 这个换算还要求 $a_t>0$，也就是 $\bar{\alpha}_t>0$；如果实现把最后一个时间步直接设成 $\bar{\alpha}_t=0$，就不能继续使用这个除法，而应采用该 scheduler 为端点定义的特殊处理。类似地，$x_0$ prediction 到 $\epsilon$ prediction 的换算要求 $s_t>0$，所以不能把无噪声的 $t=0$ 状态和带噪时间步混用。
 
-### 3.3 x0 prediction
+### 6.3.3 x0 prediction
 
 也可以让网络直接预测干净样本。对前面的教学坐标，目标就是 `2`；模型输出 `x_0_hat` 后，如果 sampler 需要噪声估计，就再根据同一条加噪关系换算：
 
@@ -357,7 +357,7 @@ DDPM 论文使用这一简化噪声目标作为重要训练选择，同时说明
 
 得到噪声估计。x0 prediction 对某些任务和损失权重有直观性，但当 s_t 很小时，epsilon 的换算会敏感。选择参数化时要考虑时间步范围、目标损失、数值精度和采样器要求。
 
-### 3.4 v prediction
+### 6.3.4 v prediction
 
 沿用 `a_t=0.9`、`s_t≈0.4359`、`x_0=2` 和 `epsilon=0.5`，速度参数化的目标值为 `v_t≈-0.4218`。这种写法把信号和噪声换成另一组坐标；它不是新增一种随机过程。定义为：
 
@@ -381,7 +381,7 @@ x_0=a_t x_t-s_t v_t,
 
 它可能让不同信噪比区域的训练和采样更容易平衡，但实际效果仍取决于 schedule、loss weighting、数据和实现。
 
-### 3.5 score prediction
+### 6.3.5 score prediction
 
 在前面的单坐标例子中，噪声 `0.5` 的缩放是 `0.4359`。该条件高斯分布在这个坐标上的 score 因而约为 `-0.5/0.4359=-1.147`，表示概率密度沿正方向下降。一般地，对给定干净样本 `x_0` 的条件 forward 分布 `q(x_t|x_0)`，其 score 是：
 
@@ -403,7 +403,7 @@ s_\theta(x_t,t,c)
 
 需要注意，这个公式写的是给定 x0 的条件高斯 score。连续 score-based 生成模型讨论的往往是边缘分布 p_t(x) 的 score，二者通过训练分布和条件期望联系起来，但不能不加说明地当成完全相同的对象。
 
-### 3.6 loss weighting 与时间采样
+### 6.3.6 loss weighting 与时间采样
 
 最简单的 MSE 对所有采样到的时间步使用相同形式，但不同时间步的信号噪声比例和任务难度不同。工程上可能使用：
 
@@ -419,7 +419,7 @@ s_\theta(x_t,t,c)
 
 以 `γ=5、SNR=20` 为例，`x_0` 目标乘数为 `min(20,5)=5`，噪声目标乘数为 `min(1,5/20)=0.25`，`v` 目标乘数为 `5/21≈0.2381`。同一 SNR 下三种目标的实际 loss 权重明显不同；照搬其中一个公式会改掉原本想要的 timestep 平衡。原论文在 ImageNet 256×256 等指定设置报告了更快的收敛，不能把报告的倍数推广到其他模型、schedule 或数据集。
 
-### 3.7 随机时间步训练伪代码
+### 6.3.7 随机时间步训练伪代码
 
 ~~~text
 for each clean sample x0 and condition c:
@@ -432,9 +432,9 @@ for each clean sample x0 and condition c:
 
 这段流程中没有真实的 reverse sample。训练使用的是已知的 forward 构造和目标噪声；reverse 采样在推理阶段才逐步展开。
 
-## 4. Reverse process：从噪声回到数据
+## 6.4 Reverse process：从噪声回到数据
 
-### 4.1 为什么需要学习反向分布
+### 6.4.1 为什么需要学习反向分布
 
 forward transition q(x_t|x_{t-1}) 是我们定义的，但直接反过来写 q(x_{t-1}|x_t) 还需要知道真实数据分布。模型因此要学习一个近似的反向分布。
 
@@ -466,7 +466,7 @@ x_{t-1};
 
 这项改动改变的是模型所学习的反向分布及训练目标，不等于换一个数值 solver。原论文在自己的图像实验中报告学习方差后可用约十倍更少的模型前向调用而样本质量变化很小；这是该论文模型和评测设置下的结果，不保证任意 checkpoint 都能如此减少步数（[Nichol and Dhariwal, Improved DDPM v1](https://arxiv.org/abs/2102.09672v1)）。
 
-### 4.2 已知 x0 时的后验
+### 6.4.2 已知 x0 时的后验
 
 训练时能访问原始样本 `x_0`，所以可以在数学上计算：已知这张干净样本和某个带噪状态 `x_t`，前一个状态 `x_{t-1}` 服从怎样的分布。对 DDPM 的高斯链，这个后验仍是高斯；它给出反向均值和方差的推导依据：
 
@@ -503,7 +503,7 @@ x_{t-1};
 
 推理时没有真实 x0，所以用网络的 epsilon、x0 或 v 估计替代它，构造 mu_theta。
 
-### 4.3 epsilon 参数化下的反向均值
+### 6.4.3 epsilon 参数化下的反向均值
 
 继续使用教学坐标，令 `bar_alpha_t=0.81`、`alpha_t=0.9`、`beta_t=0.1`、`x_t≈2.0179`，网络预测噪声为 `0.45`。代入反向均值公式得到约 `2.0183`。这只是这一步反向高斯分布的中心；后面是否再加随机噪声由 scheduler 的方差约定决定。一般的 epsilon 参数化均值为：
 
@@ -522,7 +522,7 @@ x_t
 
 这一公式中的 beta_t、alpha_t 和 bar alpha_t 必须来自同一套 schedule。若训练和推理使用不同的索引、归一化或时间网格，公式虽然能运行，数值路径却可能已经不再匹配。
 
-### 4.4 反向采样的随机项
+### 6.4.4 反向采样的随机项
 
 均值给出下一步的中心位置。若采用 DDPM 的随机反向分布，还要从该步的方差中抽取一个随机偏移；到最后一步通常不再额外加噪声。把随机偏移写成标准高斯变量 `z`，一步采样为：
 
@@ -540,7 +540,7 @@ z\sim\mathcal{N}(0,I).
 
 若使用 DDIM 或 ODE 风格采样，更新可以是确定性的或具有不同的随机性。采样器改变的是如何利用 denoiser，并不等于重新训练了 denoiser。
 
-### 4.5 Ancestral sampling 的文字版
+### 6.4.5 Ancestral sampling 的文字版
 
 ~~~text
 x_T ~ N(0, I)
@@ -553,9 +553,9 @@ return x_0
 
 这里的 x_T 只有在 schedule 和数据归一化匹配时才近似标准高斯。把任意范围的像素或 latent 直接当作与 N(0,I) 匹配，可能导致采样初始分布和训练分布不一致。
 
-## 5. 连续 score 与 SDE 视角
+## 6.5 连续 score 与 SDE 视角
 
-### 5.1 为什么还需要连续时间视角
+### 6.5.1 为什么还需要连续时间视角
 
 离散 DDPM 把路径切成有限个时间步；连续时间视角把这些小步看成越来越细的变化，以便用微分方程讨论噪声怎样持续变化，以及怎样沿反方向采样。连续路径可写成随机微分方程（SDE）：
 
@@ -567,7 +567,7 @@ dx=f(x,t)\,dt+g(t)\,dW_t,
 
 Score SDE 工作用连续 VP/VE 等过程连接噪声路径、score、反向时间 SDE 与 probability-flow ODE（[Song et al., Score SDE v2](https://arxiv.org/abs/2011.13456v2)）。这种视角可以放在同一概率过程框架中比较不同路径，但它引入了连续时间、数值积分和边界约定；不能因为写成 SDE，就自动得到更好的图片。
 
-### 5.2 Score 是什么
+### 6.5.2 Score 是什么
 
 把 score 理解成当前噪声状态附近的“密度坡度”：它指向 log density 增长最快的方向。在单坐标的条件高斯例子里，score 为负，说明从当前点往更大的方向移动会降低该条件密度。一般地，对时间 `t` 的边缘分布 `p_t(x)`，score 定义为：
 
@@ -589,7 +589,7 @@ s_\theta(x,t,c)
 
 epsilon prediction 可以通过时间相关的尺度转换为 score prediction，但必须使用与训练 schedule 对应的系数。
 
-### 5.3 Reverse-time SDE
+### 6.5.3 Reverse-time SDE
 
 前向 SDE 描述数据怎样随着时间增加而逐渐加噪；反向 SDE 则需要一个额外的方向修正，让状态沿时间反向回到数据分布。这个修正由 score 提供。对前向过程：
 
@@ -612,7 +612,7 @@ g(t)d\bar W_t,
 
 因此，看到同一个 `reverse_sde` 名称时，不能只比较 drift 的字符串形式。要同时记录时间变量的方向、$dt$ 的符号、score 的定义是条件还是边缘分布，以及 solver 是否已经在内部吸收了反向积分的负号。
 
-### 5.4 Probability flow ODE
+### 6.5.4 Probability flow ODE
 
 同一组边缘分布还可以用确定性轨迹连接：给定初始状态和理想 score，不再每一步抽取布朗噪声，也能按一条 ODE 路径推进。相应的 probability flow ODE 是：
 
@@ -627,9 +627,9 @@ f(x,t)-\frac{1}{2}g(t)^2s_\theta(x,t)
 
 SDE、ODE、DDPM 和 DDIM 可以放进同一张概念图中，但实现细节不能互换。尤其是 solver 所需的模型输出参数化、sigma 定义和时间坐标必须匹配。
 
-## 6. Scheduler 与采样器
+## 6.6 Scheduler 与采样器
 
-### 6.1 Scheduler 不是一个 beta 数组
+### 6.6.1 Scheduler 不是一个 beta 数组
 
 一个 scheduler 可能同时负责：
 
@@ -646,13 +646,13 @@ Diffusers v0.42.1 文档建议从 checkpoint 的默认 scheduler 开始；切换
 
 一个可运行的 scheduler 还应对输入做契约检查：时间步不能越过训练 schedule 的范围，prediction type 必须与 denoiser 输出一致，且所有需要开方或作分母的系数必须处在合法区间。把非法系数钳制成一个可运行的数值，可能掩盖训练和推理 schedule 已经不匹配的问题。
 
-### 6.2 DDPM ancestral sampling
+### 6.6.2 DDPM ancestral sampling
 
 DDPM ancestral sampling 保留与后验方差相关的随机项。原始 DDPM 配方通常采用较密的时间网格；后来可以用 DDIM、ODE solver、蒸馏或其他方法减少步骤，但改变步数后仍要在目标模型上验证质量和随机性。
 
 每一步的成本包括一次或多次 denoiser 调用、条件 cross-attention、scheduler 算术和可能的 VAE 操作。若使用 CFG，条件和无条件预测可能需要两次前向，除非实现把它们拼成一个 batch。
 
-### 6.3 DDIM
+### 6.6.3 DDIM
 
 DDIM 构造了与相同训练目标兼容的另一类非马尔可夫采样路径，可以使用更少的离散时间步，并在某些设置下使用确定性采样（[Song et al., DDIM v4](https://arxiv.org/abs/2010.02502v4)）。它不是“DDPM 的加速开关”这么简单：
 
@@ -662,13 +662,13 @@ DDIM 构造了与相同训练目标兼容的另一类非马尔可夫采样路径
 - 少步时数值误差更明显；
 - 相同 denoiser 也可能产生不同细节和多样性。
 
-### 6.4 Euler、Heun 与高阶 solver
+### 6.6.4 Euler、Heun 与高阶 solver
 
 Euler 方法使用局部一阶近似，Heun 使用额外信息改善局部近似；DPM-Solver 利用 diffusion ODE 的结构构造专门的数值方法，试图在较少函数评估下保持质量（[Lu et al., DPM-Solver v3](https://arxiv.org/abs/2206.00927v3)）。Karras 等人的 EDM 工作进一步把噪声水平/时间参数化、采样离散与网络预条件等设计项拆开分析，使 sampler、training 和 denoiser preconditioning 可以分别研究（[Karras et al., EDM v2](https://arxiv.org/abs/2206.00364v2)）。这里引用 EDM 是一个设计空间视角，不是说它的整套参数都能无条件移植到任意 VP、latent 或 text-to-image checkpoint。
 
 “高阶”不等于在任何模型上都更好。solver 假设的时间坐标、模型输出类型、噪声参数化和网络误差都会影响最终结果。一个实现若把 v prediction 当成 epsilon 送入只接受 epsilon 的 scheduler，理论阶数再高也没有意义。
 
-### 6.5 采样步数的实际账本
+### 6.6.5 采样步数的实际账本
 
 假设一个采样器走 30 个时间步，每步分别计算条件和无条件预测，那么单张图约需要 60 个 denoiser 样本评估量。实现把两组输入拼成一个 batch，可以减少 Python 层的调用次数，但不会把两组样本的计算量变成一组。令 `K` 为采样步数、`F` 为每步的模型评估等价数，主要 denoiser 工作量约为：
 
@@ -692,9 +692,9 @@ N_{\mathrm{eval}}
 
 否则“更快”可能只是降低了分辨率或换了初始噪声。
 
-## 7. Denoiser 架构：U-Net 与 DiT
+## 6.7 Denoiser 架构：U-Net 与 DiT
 
-### 7.1 U-Net 的多尺度路径
+### 6.7.1 U-Net 的多尺度路径
 
 U-Net 通常包含下采样路径、中间块和上采样路径：
 
@@ -710,7 +710,7 @@ noisy image or latent
 
 U-Net 适合多尺度图像结构，但每层的通道、分辨率、注意力位置和条件注入方式都会影响显存和速度。不能只画一个 U 形图就认为结构已经确定。
 
-### 7.2 DiT 的 token 化路径
+### 6.7.2 DiT 的 token 化路径
 
 假设 denoiser 收到 `64×64` 的 latent。patch size 取 2 时，每边切成 32 块，共 `1024` 个 token；patch size 改成 4 时，每边切成 16 块，共 `256` 个 token。若其余结构不变，完整 self-attention 的主要计算项会随 token 数平方变化，因此前一个设置的这一项约为后一个的 16 倍。一般地，图片或 latent 切成 patch 后的 token 数是：
 
@@ -734,7 +734,7 @@ L N^2 d,
 
 DiT 的研究价值在于把 denoiser 置于 Transformer scaling 的框架中，但它不是把 U-Net 的每个细节机械替换成 self-attention。patch size、位置表示、时间条件、调制方式、latent 空间和训练规模共同决定结果。
 
-### 7.3 时间和条件如何进入网络
+### 6.7.3 时间和条件如何进入网络
 
 时间 embedding 可以通过加法、FiLM、AdaLN 或其他调制方式进入 block。文本条件可以通过 cross-attention、拼接 token 或调制信号注入。不同注入点会改变网络在早期粗结构和后期细节阶段使用条件的方式。
 
@@ -746,7 +746,7 @@ DiT 的研究价值在于把 denoiser 置于 Transformer scaling 的框架中，
 - 输出通道对应 epsilon、v 还是其他目标；
 - scheduler 是否知道这个 prediction type。
 
-### 7.4 图像分辨率与计算
+### 6.7.4 图像分辨率与计算
 
 在像素空间，H×W 直接决定状态元素数量；在 latent 空间，VAE 下采样会减少空间尺寸，但通道数、denoiser 宽度和 attention 仍然有成本。对 DiT，patch size 又会改变 N；对 U-Net，分辨率和每层 feature map 会改变卷积和激活显存。
 
@@ -760,9 +760,9 @@ DiT 的研究价值在于把 denoiser 置于 Transformer scaling 的框架中，
 - CFG 额外 forward；
 - 采样步数。
 
-## 8. 条件生成与 cross-attention
+## 6.8 条件生成与 cross-attention
 
-### 8.1 文本条件进入 denoiser
+### 6.8.1 文本条件进入 denoiser
 
 文生图的一条常见路径是：
 
@@ -799,7 +799,7 @@ V=H_{\mathrm{text}}W_V.
 
 这只是说明信息通路，不表示某个词会稳定对应到一个清晰的像素区域。文本 token、空间特征和多层 denoising 共同决定结果。
 
-### 8.2 Classifier guidance 与 classifier-free guidance
+### 6.8.2 Classifier guidance 与 classifier-free guidance
 
 Classifier guidance 使用额外分类器的梯度把样本推向目标类别；其论文结果绑定 ImageNet 与指定模型/采样设置（[Dhariwal and Nichol, Classifier Guidance v4](https://arxiv.org/abs/2105.05233v4)）。Classifier-free guidance 则随机丢弃一部分训练条件，让同一个 denoiser 学到条件与空条件预测，再在生成时比较两种预测（[Ho and Salimans, CFG v1](https://arxiv.org/abs/2207.12598v1)）。
 
@@ -826,7 +826,7 @@ s
 
 Ho–Salimans 论文的参数记法则是 `ε_cfg=(1+w)ε_cond-wε_uncond`，代数上与上式相同，但 `s=1+w`，因此论文中的 `w=0` 对应条件预测，而不是无条件预测。实现和论文只要都把不同的基线记为 `guidance scale` 就很容易误读。以 Diffusers v0.35.1 的经典 Stable Diffusion pipeline 为例，`guidance_scale=1` 表示不启用 CFG；启用时该 pipeline 还可把 negative prompt 表示放进差分的无条件分支，因此它并非字面上的 null-condition prediction。读代码要核对组合式、输入分支和不启用 guidance 的基线，不能只按参数名推断（[Diffusers v0.35.1 pipeline 源码](https://github.com/huggingface/diffusers/blob/v0.35.1/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion.py)）。
 
-### 8.3 条件 dropout 的作用
+### 6.8.3 条件 dropout 的作用
 
 训练 CFG 时，部分样本会把条件置空或替换成 null condition。这样同一个网络学到条件和无条件两种预测。条件 dropout 的比例影响：
 
@@ -837,7 +837,7 @@ Ho–Salimans 论文的参数记法则是 `ε_cfg=(1+w)ε_cond-wε_uncond`，代
 
 如果训练时从未出现空条件，推理时再强行调用无条件分支，通常没有可靠依据。
 
-### 8.4 guidance 的质量和多样性折中
+### 6.8.4 guidance 的质量和多样性折中
 
 提高差分系数 `s` 往往会让结果更贴近条件方向，但也可能：
 
@@ -849,15 +849,15 @@ Ho–Salimans 论文的参数记法则是 `ε_cfg=(1+w)ε_cond-wε_uncond`，代
 
 因此 guidance scale 不是越大越好。评估至少要同时看 prompt 遵循、图像质量、多样性和失败率，并固定采样器、步数和 seed 集合。
 
-### 8.5 Negative prompt 的边界
+### 6.8.5 Negative prompt 的边界
 
 negative prompt 可以被视为另一个条件输入，或某些产品实现中的条件约束。它不是一个能自动删除所有不想要内容的“反向魔法”。negative prompt 的效果依赖 text encoder、训练数据、CFG 公式和采样器。
 
 本章只把它放在条件注入的边界上。具体产品模板、权重组合和图像编辑接口，应在对应系统章节中按版本核对。
 
-## 9. Latent diffusion：在压缩空间中扩散
+## 6.9 Latent diffusion：在压缩空间中扩散
 
-### 9.1 像素空间的成本
+### 6.9.1 像素空间的成本
 
 一张 `512×512` RGB 图像有 `512×512×3=786,432` 个像素状态元素。denoiser 在每个采样步都要处理这类状态，所以提高宽高会增加卷积、激活和注意力成本。一般地，宽高为 `H×W`、通道数为 `C` 的状态元素数量为：
 
@@ -865,7 +865,7 @@ negative prompt 可以被视为另一个条件输入，或某些产品实现中�
 N_{\mathrm{pixel}}=HWC.
 ~~~
 
-### 9.2 VAE 与 latent 状态
+### 6.9.2 VAE 与 latent 状态
 
 Latent diffusion 先用 VAE encoder 把图片映射为 latent z，再在感知压缩空间执行去噪；这是 Latent Diffusion 论文降低高分辨率像素空间计算压力的路线，但压缩误差和完整系统成本仍要单独核算（[Rombach et al., LDM v2](https://arxiv.org/abs/2112.10752v2)）：
 
@@ -893,7 +893,7 @@ image
 
 VAE 不是透明的无损搬运。压缩会影响纹理、小字、边缘和色彩；decoder 会引入自己的重建误差。latent diffusion 的质量应同时评估 latent denoiser 和 VAE 重建。
 
-### 9.3 空间压缩的数量级
+### 6.9.3 空间压缩的数量级
 
 以前面的 `512×512×3` 图像为例，若 VAE 将宽和高各压缩 8 倍，并输出 4 个 latent 通道，状态从 `786,432` 个元素变成 `64×64×4=16,384` 个，约为原来的 `1/48`。一般地，若宽高都压缩 `f` 倍，仅空间位置的比例为：
 
@@ -915,7 +915,7 @@ R_{\mathrm{state}}
 
 这是状态元素的教学估算，不是端到端延迟比。VAE、denoiser 宽度、attention、精度和采样步数仍会决定实际成本。
 
-### 9.4 latent scaling 与实现契约
+### 6.9.4 latent scaling 与实现契约
 
 一些系统会在送入 denoiser 前对 latent 乘一个缩放因子，或在 decoder 前做相反变换。这个 scaling 是实现契约的一部分：
 
@@ -926,9 +926,9 @@ R_{\mathrm{state}}
 
 如果只替换 VAE 而保留旧 denoiser 和 scheduler，latent 分布可能不匹配。检查模型时要把 VAE、scaling factor、归一化和 dtype 一起记录。
 
-## 10. 从少步采样到相邻生成路线
+## 6.10 从少步采样到相邻生成路线
 
-### 10.1 Progressive distillation
+### 6.10.1 Progressive distillation
 
 标准 diffusion 可能需要很多 denoiser evaluations。Progressive Distillation 用一个较慢的 teacher 轨迹生成监督，让 student 用更少步骤近似 teacher 的结果；原论文报告逐轮将采样步数减半的训练路线（[Salimans and Ho, Progressive Distillation v2](https://arxiv.org/abs/2202.00512v2)）。
 
@@ -941,7 +941,7 @@ R_{\mathrm{state}}
 
 因此“4 步模型”并不是凭空出现的，它通常把多步路径的行为压缩进另一个训练过程。
 
-### 10.2 Consistency models
+### 6.10.2 Consistency models
 
 Consistency 路线希望同一条概率流轨迹上的不同噪声水平映射到一致的 clean endpoint，因而可以支持较少步甚至一步生成；原始论文据此定义 consistency function 和对应训练目标，不等同于 DDPM 的 epsilon MSE（[Song et al., Consistency Models v2](https://arxiv.org/abs/2303.01469v2)）。
 
@@ -954,7 +954,7 @@ Consistency 路线希望同一条概率流轨迹上的不同噪声水平映射�
 
 不能因为结果看起来也从噪声变图片，就把 consistency loss 当作 epsilon MSE 的别名。
 
-### 10.3 Flow matching
+### 6.10.3 Flow matching
 
 先看一维直线路径：噪声端点 `-1`、数据端点 `2`，时间取 `t=0.25`，那么当前点在起点到终点四分之一处，即 `x_t=-0.25`；沿路径的目标速度是 `3`。若模型在此处预测 `2.5`，平方误差为 `0.25`。Flow Matching（流匹配）把这类问题推广到从噪声分布到数据分布的选定概率路径，并训练网络预测路径速度；它可以使用扩散路径，也可以使用非扩散路径。以下仅写出连接噪声与单个数据样本的直线路径（[Lipman et al., Flow Matching v2](https://arxiv.org/abs/2210.02747v2)）：
 
@@ -972,7 +972,7 @@ v_\theta(x_t,t,c)\approx u_t.
 
 训练会对许多端点对和时间取期望；真实生成则从噪声端沿学得的向量场积分到数据端。Rectified Flow（整流流）是特定的 ODE 运输/轨迹整流路线，论文研究迭代 rectification 如何让耦合样本间的路径更直；它与直线路径的 Flow Matching 有联系，但不是所有 Flow Matching 的同义词，少步效果也只在对应实验设定下成立（[Liu et al., Rectified Flow v1](https://arxiv.org/abs/2209.03003v1)）。
 
-### 10.4 如何选择路线
+### 6.10.4 如何选择路线
 
 如果目标是建立基本推理能力，先掌握 DDPM 的闭式加噪、epsilon 目标和反向均值；如果目标是理解连续采样，再学习 score/SDE 和 ODE；如果目标是少步部署，再研究 solver、蒸馏、consistency 或 flow matching。
 
@@ -987,9 +987,9 @@ v_\theta(x_t,t,c)\approx u_t.
 - 目标硬件；
 - 是否要支持编辑、控制或视频。
 
-## 11. 一个文本到图像系统的完整数据流
+## 6.11 一个文本到图像系统的完整数据流
 
-### 11.1 训练路径
+### 6.11.1 训练路径
 
 一条简化训练路径是：
 
@@ -1006,7 +1006,7 @@ image x0 + text c
 
 如果训练使用条件 dropout，还要记录哪些样本被置空条件。若使用 latent diffusion，还要记录 VAE 的版本和 scaling。
 
-### 11.2 推理路径
+### 6.11.2 推理路径
 
 ~~~text
 prompt
@@ -1021,7 +1021,7 @@ prompt
 
 这里的“安全检查”不能被理解为 diffusion 数学本身已经解决了内容安全。它是系统层的独立组件，可能包括输入策略、输出分类、人工复核、版权或隐私策略。
 
-### 11.3 训练和推理最容易不一致的地方
+### 6.11.3 训练和推理最容易不一致的地方
 
 - 训练使用 epsilon，推理 scheduler 按 v 解释；
 - 训练 latent 有 scaling，推理忘记 scaling；
@@ -1033,9 +1033,9 @@ prompt
 
 这些问题常常不会在代码启动时立刻报错，却会表现为 prompt 遵循下降、结构不稳定或采样质量异常。
 
-## 12. 常见失败模式与实验诊断
+## 6.12 常见失败模式与实验诊断
 
-### 12.1 输出几乎全黑或全白
+### 6.12.1 输出几乎全黑或全白
 
 可能原因：
 
@@ -1047,7 +1047,7 @@ prompt
 
 最小实验是固定一个 latent，分别绕过 denoiser 检查 VAE encode/decode，再打印每个时间步的均值、方差和最大绝对值。
 
-### 12.2 画面有主题但 prompt 遵循差
+### 6.12.2 画面有主题但 prompt 遵循差
 
 可能原因：
 
@@ -1059,7 +1059,7 @@ prompt
 
 可以固定 seed，分别用空 prompt、短 prompt、关键词交换和不同 guidance 做配对实验。
 
-### 12.3 文字和数字乱码
+### 6.12.3 文字和数字乱码
 
 可能原因：
 
@@ -1071,13 +1071,13 @@ prompt
 
 不能用“整体图像看起来不错”替代文字专项评估。应单独记录文字可读率、字符错误率和不同字号切片。
 
-### 12.4 结构重复、模式坍缩与训练分布
+### 6.12.4 结构重复、模式坍缩与训练分布
 
 如果不同随机 seed 生成的图片几乎相同，或大量 prompt 都得到相同构图，问题可能不在 sampler 一处：训练数据可能过度重复，条件覆盖过窄，模型过拟合某些布局，或者 guidance 把不同轨迹都推向同一方向。对 diffusion 来说，这不一定表现为 GAN 语境下的经典模式坍缩，但结果层面同样会表现为多样性下降。
 
 诊断时可以固定 prompt，采样多个 seed，记录感知相似度、对象数量和构图位置；再固定 seed，交换 prompt 中的关键条件。若 seed 改变而输出几乎不变，检查初始噪声是否真的进入 sampler；若 prompt 改变而输出不变，检查条件编码、cross-attention 和训练数据覆盖。质量提高但多样性降低时，还要单独比较 guidance scale，而不能只看单张样例。
 
-### 12.5 手指、人体或多物体关系异常
+### 6.12.5 手指、人体或多物体关系异常
 
 可能原因：
 
@@ -1089,7 +1089,7 @@ prompt
 
 配对测试应固定 prompt，只改变步数、guidance、seed 和分辨率中的一个变量，否则无法归因。
 
-### 12.6 采样加速后质量突然下降
+### 6.12.6 采样加速后质量突然下降
 
 可能原因：
 
@@ -1101,7 +1101,7 @@ prompt
 
 比较少步模型时要报告 NFE、总延迟、峰值显存、质量、多样性和失败率，而不是只报告步数。
 
-### 12.7 训练 loss 正常但生成失败
+### 6.12.7 训练 loss 正常但生成失败
 
 loss 正常只能说明训练批次上的数值目标在下降。还可能存在：
 
@@ -1114,7 +1114,7 @@ loss 正常只能说明训练批次上的数值目标在下降。还可能存在
 
 因此应保存固定小批次的 xt、target、prediction、x0_hat 和一条完整采样轨迹，做端到端回归。
 
-## 13. 最小可运行 diffusion 算术审计
+## 6.13 最小可运行 diffusion 算术审计
 
 下面的程序只使用 Python 标准库，用四维向量模拟核心公式。它不生成图片，也不代表真实 denoiser 的能力；它要检查的是：
 
@@ -1510,7 +1510,7 @@ all_checks_passed= True
 
 这些 checks 只证明四维教学算术彼此一致，并验证非法 schedule、时间步、向量长度、非数值/bool 元素、CFG 参数和 latent 尺寸不会静默通过。它们不证明网络预测准确，也不证明采样器在真实图片上有效。尤其是 latent_ratio 只按状态元素估算，不能当成端到端延迟或显存比例。
 
-## 14. 练习：从公式到采样系统
+## 6.14 练习：从公式到采样系统
 
 1. 解释为什么 forward process 可以固定，而 reverse process 需要学习。
 2. 给定 beta_1、beta_2 和一个 x0，手算 alpha、bar alpha 和闭式 xt。
@@ -1533,7 +1533,7 @@ all_checks_passed= True
 19. 用本章给出的 Stable Diffusion 2.1 schedule 系数解释非零终端 SNR 的训练/生成边界错配，并说明为何不能据此推断所有 checkpoint 都有相同问题。
 20. 用一个端点对和速度误差例子区分 Flow Matching 与 Rectified Flow，并说明二者不能互换名称或直接推出一步采样质量。
 
-## 15. 资料入口与证据边界
+## 6.15 资料入口与证据边界
 
 1. Ho et al., [Denoising Diffusion Probabilistic Models v2](https://arxiv.org/abs/2006.11239v2)。支持离散 forward/reverse diffusion、变分目标和噪声预测路线。
 2. Song et al., [Denoising Diffusion Implicit Models v4](https://arxiv.org/abs/2010.02502v4)。支持 DDIM 采样路径和确定性/随机性讨论。
@@ -1556,7 +1556,7 @@ all_checks_passed= True
 
 原始论文适合支持方法定义和论文实验，官方文档适合支持 API 行为，教学 demo 只支持公式算术。上述资料不能单独证明某个产品的图片质量、prompt 遵循、文字可读率、版权安全或单位成功任务成本；这些结论必须在目标系统和目标硬件上复测。
 
-## 16. 本章回顾
+## 6.16 本章回顾
 
 Diffusion 的主线可以压缩为：
 
@@ -1574,3 +1574,29 @@ DDPM 用离散高斯链建立最清楚的入口：alpha 和 bar alpha 给出闭�
 U-Net 和 DiT 是 denoiser 的不同结构选择；文本通过 cross-attention 或其他条件路径影响去噪；CFG 用有条件和无条件预测的差值增强条件方向。Latent diffusion 通过 VAE 降低状态空间的空间成本，却把 VAE 重建、latent scaling 和 decoder 误差加入系统契约。
 
 真正可靠的 diffusion 工程，不是记住“加噪、去噪、CFG、latent”几个名词，而是能把训练 schedule、prediction type、时间网格、采样器、条件路径、VAE、精度、步数和评估指标放在同一张账本里。下一章将进入 Stable Diffusion 与 DALL·E，具体讨论完整文生图系统如何组织 VAE、文本编码器、denoiser、prompt、控制和图像编辑。
+
+## 本章面试题
+
+**Q1：Diffusion 与普通生成模型的核心路径有什么区别？为什么用多步去噪？**
+回答要点：Diffusion 定义前向逐步加噪 q(x_t|x_{t-1})，把数据 x_0 变为近似噪声 x_T；训练一个去噪网络（U-Net/DiT）在给定 x_t、时间 t、条件 c 时预测噪声/干净样本/速度/score；生成从 x_T~N(0,I) 反复调用网络去噪到 x_0。多步把复杂分布生成分解为局部去噪任务，避免一步直接生成高维数据/模式覆盖/训练不稳定；代价是采样多步/慢/调度/噪声计划敏感，需要网络容量/数据/条件/采样器/质量-多样性/安全评估；不是“模型一步把噪声变图”。
+
+**Q2：DDPM 的 forward diffusion 和 closed-form 加噪公式是什么？参数怎样影响？**
+回答要点：给定 beta_t（如 1e-4..0.02，线性/cosine schedule），alpha_t=1-beta_t，bar_alpha_t=∏_{s<=t} alpha_s；q(x_t|x_0)=N(sqrt(bar_alpha_t) x_0, (1-bar_alpha_t) I)，等价 x_t=sqrt(bar_alpha_t)x_0+sqrt(1-bar_alpha_t)ε，ε~N(0,I)；t 越大/bar_alpha 越小噪声越强、数据信号越弱。beta/bar_alpha/schedule 决定信息破坏速度/训练难度/采样；数值/边界 t=0/T/float 精度/方差/初始分布要正确。可手算小 t/大 t 的均值/方差、重建/噪声比例；不同 schedule 不直接比结果，要固定并报告。
+
+**Q3：Diffusion 的训练目标与噪声/干净样本/速度参数化有什么关系？**
+回答要点：最常见预测 ε：最小化 ||ε - ε_θ(x_t,t,c)||² 加权；也可预测 x_0 或 v=sqrt(bar_alpha)ε - sqrt(1-bar_alpha)x_0（v-prediction 稳定低噪声/高分辨率），在给定参数化下由 x_t 和预测关系转换；损失常按时间步加权/简化，t 采样均匀或 importance/SNR；目标等价于去噪 score/变分下界的一部分（在假设/加权下）。参数化/权重/时间采样/schedule 影响不同噪声区梯度/质量/稳定性；预测 x_0 可能在大 t 不稳定，ε/v 也需裁剪/数值处理。手算 x_t/ε/x_0/v 关系与损失；评估不同参数化要固定网络/数据/采样预算。
+
+**Q4：Reverse process 和采样器怎样从噪声生成数据？DDPM 与 DDIM/少步的区别？**
+回答要点：反向 p_theta(x_{t-1}|x_t)=N(mu_theta(x_t,t), sigma_t² I)，网络预测噪声/均值/方差；DDPM 随机采样逐步去噪；DDIM 用确定性/半随机非马尔可夫更新从 x_T 到 x_0，可用更少步数但质量/多样性/模式覆盖/稳定性和 schedule 需验证；实际有 DPM-Solver/Euler/Heun/DPM++/flow 等 sampler/ODE/SDE 选择。采样步数/随机性/种子/CFG/噪声调度/模型训练目标要一致评估；少步可能细节/多样性/条件/安全下降，不能用同一步数跨不同 sampler 直接比较；手算一步均值/更新和采样路径，记录版本/配置。
+
+**Q5：Score matching、SDE/ODE 和 flow matching 与 DDPM 的关系是什么？**
+回答要点：扩散可写成连续时间随机微分方程（SDE，forward/reverse）与等价概率流 ODE；score 是 log 数据密度的梯度，denoising score matching 用加噪样本估计 score，DDPM 的噪声预测与 score 通过 x_t/方差关系联系；flow matching/rectified flow 学习速度场把噪声/简单分布传输到数据（常为 ODE），可用更直/少步路径但依赖插值/条件/数据/训练。不同表述各有假设/时间参数化/离散化/采样器/误差；可互相转换/近似但不是同名同保证；需看目标/网络/数据/采样步数/质量/多样性/延迟，不用“SDE 更高级/少步一定更好”代替实验。
+
+**Q6：Scheduler/采样器/guided sampling 对质量和成本有什么影响？**
+回答要点：scheduler 定义 beta/alpha/SNR/时间步和噪声水平；采样器决定离散化/随机/确定性/高阶近似/步数；步数/噪声/种子/求解器/CFG 影响细节/纹理/多样性/模式覆盖/条件遵循/失败；训练和采样 schedule 不匹配（如训练 t 分布/时间嵌入/参数化与 sampler 假设）会差。Classifier-free guidance 用有条件/无条件噪声预测组合，scale 提高条件/文本遵循但过高可饱和/过拟合/多样性/真实感/安全下降；负提示/条件 dropout 训练需匹配。要固定模型/数据/分辨率/步数/采样器/seed/guidance，评估质量/条件/多样性/失败/延迟/计算；步数/引导强度/调度是权衡不是越大越好。
+
+**Q7：Denoiser 架构（U-Net/DiT）、latent diffusion、条件注入和 VAE 怎样影响系统？**
+回答要点：U-Net 用编码-瓶颈-解码/跳跃连接/时间嵌入/cross-attention（文本/条件），DiT 用 Transformer 在 patch/latent token 上做去噪（patchify/位置/adaLN/cross-attn）；latent diffusion 先用 VAE 把图像压缩为 latent，再在 latent 上扩散，解码回像素；降低分辨率/计算但 VAE 重建/压缩率会丢小字/细节/颜色/高频。条件 c（文本/类别/图像/控制）需在训练/推理进入（cross-attn/adaLN/拼接/cFG dropout），文本 encoder/条件长度/位置/池化/注入层/时间步影响遵循；latent shape/channel/压缩比/patch/序列/注意力/显存/延迟/VAE 质量要一起看。评估要分开 VAE 重建/扩散质量/条件/安全，不能只报 FID 或分辨率。
+
+**Q8：Diffusion 系统常见失败和调试路径是什么？合同/图像案例怎样验证？**
+回答要点：失败可分数据/VAE/训练/参数化/损失/时间步/schedule/sampler/条件/CFG/安全/数值：如全模糊/噪声/模式崩溃/颜色偏/文字差/条件不遵循/过饱和/伪影/多步不一致/OOM/NaN；先固定模型/权重/VAE/数据/seed/步数/采样器/CFG/分辨率，比较训练 loss 与采样质量、重建 VAE、conditional/unconditional、不同 t/时间步、不同 scheduler/guidance，查数据标签/文本条件/训练推理 schedule/参数化/dtype/clip/数值稳定/过拟合/评估。任务评估用生成质量+条件遵循+多样性+安全+成本+人工；反事实换提示/遮挡条件/控制/不同分辨率检查，不把 FID 低当文字/事实/安全好。案例要给证据/失败切片/回退/版本边界。

@@ -1,95 +1,95 @@
-# 第 26 章 SGLang 解决什么问题
+# 第 26 章：SGLang 解决什么问题 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章说明 SGLang 面向复杂、多轮和结构化 LLM 程序时要解决的表达与执行问题，围绕前后端协同、RadixAttention 与 runtime 调度建立问题模型，并区分研究动机、框架实现和性能证据。
+前面几章讲了 vLLM 如何管理 KV cache、调度请求和扩展 serving。现在转到 SGLang。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 26.0 本讲范围与资料
+## 26.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：说明 SGLang 面向复杂、多轮和结构化 LLM 程序时要解决的表达与执行问题，围绕前后端协同、RadixAttention 与 runtime 调度建立问题模型，并区分研究动机、框架实现和性能证据。
+中心思想：本章把三个层次分开讲：
 
-### 26.1 本章目标
+## 26.1 本章目标
 
-本节列出本章的可检验目标，涵盖：SGLang 和 vLLM 的问题出发点有什么不同；为什么复杂 LLM 应用不是一次简单 generate()；SGLang 为什么强调 frontend language 和 backend runtime 协同设计；RadixAttention 要解决什么类型的 KV cache 复用问题；structured generation 为什么是 serving runtime 的一等能力。
+中心思想：读完后，你应该能用一个业务流程讲清楚：
 
-### 26.2 从 vLLM 的问题意识说起
+## 26.2 从 vLLM 的问题意识说起
 
-这些能力非常适合处理大规模在线请求：聊天、补全、RAG、批量生成、多租户 serving。
+中心思想：可以先用问题来理解，不用背框架名称：
 
-### 26.3 复杂 LLM 程序是什么
+## 26.3 复杂 LLM 程序是什么
 
-多个分支共享同一个题目和 few-shot examples。
+中心思想：合同审核这个例子里，业务步骤可能是：
 
-### 26.4 为什么普通 serving API 不够表达这些程序
+## 26.4 为什么普通 serving API 不够表达这些程序
 
-SGLang 的思路是：不要只把 LLM 当成黑盒 API，而是把 LLM 调用组织成可执行的程序，并让 runtime 看到这些结构。
+中心思想：普通 OpenAI-compatible 请求很适合让应用提交一次对话并拿回结果。复杂流程当然也可以由业务服务循环调用这个 API 来实现。
 
-### 26.5 SGLang 的核心思想：前后端协同设计
+## 26.5 SGLang 的核心思想：前后端协同设计
 
-如果只有 runtime，没有程序结构，后端很难知道哪些 LLM 调用可以共享 cache、哪些分支可以并行、哪些输出需要约束。
+中心思想：可以把 SGLang 分成两个部分：
 
-### 26.6 RadixAttention 解决什么问题
+## 26.6 RadixAttention 解决什么问题
 
-SGLang runtime 会把已经计算过的 prompt 和生成结果对应的 KV cache 保留在 radix tree 中。后续请求或后续 generation call 到来时，runtime 自动做 prefix matching，找到最长可复用前缀，避免重复 prefill。
+中心思想：合同审核会重复使用一段共同上下文：系统指令、风险检查标准和合同正文。不同风险检查只在后面追加各自的问题。
 
-### 26.7 为什么 radix tree 比单个 cache key 更适合复杂程序
+## 26.7 为什么 radix tree 比单个 cache key 更适合复杂程序
 
-这正适合 Tree-of-Thought、self-consistency、multi-turn chat、agent search 等工作负载。
+中心思想：假设三项风险检查都用同一份合同正文，但后续问题不同。如果只按“完整 prompt 的整体 key”查缓存，三个完整请求彼此不同，系统不容易直接利用它们共同的开头。
 
-### 26.8 SGLang 为什么强调 structured generation
+## 26.8 SGLang 为什么强调 structured generation
 
-Structured generation 的目标是：在 decoding 过程中约束 token 选择，让模型只能生成合法格式。
+中心思想：风险检查结果如果要交给后端系统，往往需要固定字段，例如“风险类型、条款位置、说明、建议动作”。如果模型输出多了一段解释文字，或者 JSON 字段结构不符合要求，后续程序就可能解析失败。
 
-### 26.9 SGLang 面向哪些 workload
+## 26.9 SGLang 面向哪些 workload
 
-所以 SGLang 不是只为了“把一个 chat endpoint 跑快一点”。它更关注复杂 LLM 应用的程序化表达和 runtime 优化。
+中心思想：先看工作负载是否真的有 SGLang 原始设计关注的结构：
 
-### 26.10 SGLang 和 vLLM 的区别：先给直觉
+## 26.10 SGLang 和 vLLM 的区别：先给直觉
 
-当然二者有重叠：都需要高性能 runtime、KV cache 管理、batching、多 GPU、OpenAI-compatible API。
+中心思想：先用一句容易记的话概括：
 
-### 26.11 为什么自动 KV cache 复用很重要
+## 26.11 为什么自动 KV cache 复用很重要
 
-如果每个 sample 都从头 prefill，重复计算 10 次。
+中心思想：以 self-consistency 为例：同一道题要生成多个候选答案。每次候选都需要相同的系统说明、题目和 few-shot 示例，只在采样路径上不同。
 
-### 26.12 SGLang 的前端语言解决什么痛点
+## 26.12 SGLang 的前端语言解决什么痛点
 
-SGLang frontend 的目标是让这些结构变成 runtime 可以理解的 program。
+中心思想：业务代码里常见的模型流程，是先调用一次模型、保存结果，再拼上下文调用第二次。如果这些调用都被包装成独立 HTTP 请求，runtime 看到的关系就少一些。
 
-### 26.13 OpenAI-compatible API 和 SGLang language 的关系
+## 26.13 OpenAI-compatible API 和 SGLang language 的关系
 
-SGLang 也支持 OpenAI-compatible API。
+中心思想：它们解决的不是同一层问题：
 
-### 26.14 SGLang 不是解决所有问题的银弹
+## 26.14 SGLang 不是解决所有问题的银弹
 
-不一定。它在共享前缀、多次 generation、结构化输出、复杂程序中优势明显；如果只是短 prompt 单次生成，收益可能没那么大。
+中心思想：用 SGLang 之前，先看它要优化的部分在业务总耗时里占多大：
 
-### 26.15 用一个例子理解 SGLang 的价值
+## 26.15 用一个例子理解 SGLang 的价值
 
-如果用普通 API 手写，容易重复 prefill 长文档、多次传输完整 prompt、结构化输出失败后重试。
+中心思想：回到合同审核服务。一次业务请求需要并行检查三类风险，再生成报告：
 
-### 26.16 和本书后续章节的关系
+## 26.16 和本书后续章节的关系
 
-第 28 章：RadixAttention 与 prefix sharing，讲 radix tree 如何维护 KV cache。
+中心思想：本章回答“SGLang 为什么存在”，后续章节再深入具体组件：
 
-### 26.17 面试官会怎么问
+## 26.17 面试官会怎么问
 
-回答要点：它解决复杂 LLM 程序的表达和高效执行问题，通过 frontend language 表达 generation、fork、choices、控制流和结构化输出，通过 runtime 的 RadixAttention、cache reuse、batching 等机制提高执行效率。
+中心思想：**问：SGLang 解决什么问题？**
 
-### 26.18 标准回答模板
+## 26.18 标准回答模板
 
-本节梳理“SGLang 解决什么问题”的回答范围，聚焦说明 SGLang 面向复杂、多轮和结构化 LLM 程序时要解决的表达与执行问题，围绕前后端协同、RadixAttention 与 runtime 调度建立问题模型，并区分研究动机、框架实现和性能证据。
+中心思想：面试官问“SGLang 解决什么问题”时，可以这样回答：
 
-### 26.19 小练习
+## 26.19 小练习
 
-本节围绕“SGLang 解决什么问题”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：自查时不要只写“前端语言 + RadixAttention + JSON”。要能把每个词连到一个业务问题、一项运行机制和一个验证办法。
 
-### 26.20 本章总结
+## 26.20 本章总结
 
-SGLang 的核心问题意识是：复杂 LLM 应用正在从单次 prompt-response 变成多步、有状态、有控制流、有结构化约束的 LLM programs。
+中心思想：SGLang 的原始研究关注多次模型调用、控制流、共享前缀和结构化输入输出。它通过前端表达模型程序，再由 runtime 尝试利用这些结构做 KV cache 复用、调度和约束解码。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-sglang-runtime-agent-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

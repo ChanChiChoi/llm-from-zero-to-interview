@@ -1,4 +1,4 @@
-# 第 7 章 实现最小 tokenizer、model wrapper 和 generate loop
+# 第 7 章：实现最小 tokenizer、model wrapper 和 generate loop
 
 从这一章开始，我们动手搭一条最小的生成链路。先不做服务端，也不做并发；我们只追踪一件事：把一段输入文本送进模型，拿到下一个 token，再把它接回输入，直到生成结束。
 
@@ -421,3 +421,35 @@ eval 切换模型中与训练/评估状态有关的模块行为；inference mode
 - 这份代码每轮重算完整序列，未支持 KV Cache、batch、streaming 或服务端调度。
 
 下一章会替换 greedy 选择，讲解 temperature、top-k、top-p 如何改变候选 token 的选择方式。
+
+## 本章面试题
+
+**Q1：实现最小 tokenizer、model wrapper 和 generate loop 各负责什么？**
+回答要点：tokenizer 负责文本↔token/特殊 token/模板/长度；model wrapper 封装模型加载/设备/dtype/前向/logits/位置/批/精度；generate loop 负责上下文/迭代/停止/采样/输出/KV 接入/异常；边界清楚才能替换实现/测正确性。
+
+**Q2：为什么 wrapper 要固定模型/权重/设备/精度/配置？**
+回答要点：同一代码/输入在不同权重/精度/设备/配置/位置/模板下输出/资源/数值不同；不固定无法复现/比较/定位 bug。记录 model ID/revision/dtype/device/tokenizer/上下文/随机性/环境。
+
+**Q3：最小 generate loop 的停止条件有哪些？**
+回答要点：EOS/自定义 stop token/stop string/max new tokens/最大总上下文/用户取消/超时/错误/工具/结束标记；处理截断/部分输出/停止串跨 token/流式/长度；停止后释放状态/正确 finish reason/usage。
+
+**Q4：Tokenization 的常见坑有哪些？**
+回答要点：特殊 token/模板/BOS/EOS/PAD、截断/超长、多语言/空格/编码、tokenizer 与模型版本不匹配、stop/token 边界、解码/编码往返、padding/side/批处理；可能错位/截断/重复/空输出，需测试/版本/校验。
+
+**Q5：Logits 到采样/输出的接口如何设计？**
+回答要点：模型返回 logits [batch,vocab]/位置/状态；支持 temperature/top-k/top-p/seed/禁止 token/约束/停止；采样需设备/精度/数值稳定、mask/重复/缓存/流式；输出 token 立即 decode 可能 UTF-8 多字节不完整，需增量解码缓冲。
+
+**Q6：最小 loop 怎样处理上下文长度超限？**
+回答要点：token 计数/模型最大位置/输出预留/模板/特殊 token；超限明确拒绝/截断策略/提示/错误，不能静默截断关键内容或越界位置；上下文长度/位置/KV/显存一起检查；长上下文可分块/滑动/摘要但需说明。
+
+**Q7：为什么最小实现要处理批和单请求的差异？**
+回答要点：单请求 batch=1/无 padding；批需 padding/mask/attention/位置/变长输入输出/padding 的 logits 丢弃/KV 对齐/调度/停止独立；最小实现先单请求再批可以隔离错误，但最终接口需可扩展 batch。
+
+**Q8：模型加载/设备/显存异常怎样暴露？**
+回答要点：检查权重/文件/配置/架构/精度/设备/驱动/显存/错误/加载日志；失败应明确错误（OOM/不支持 dtype/缺文件/版本不匹配/权限）而非空输出；加载/推理分阶段测试/健康。
+
+**Q9：最小框架如何做离线测试/对照？**
+回答要点：固定输入/prompt/参数/seed/模型，输出日志/对比参考实现/人工验收；覆盖特殊 token/空/长/多字节/停止/超时；保存环境/版本/预期，测试生成正确性和资源基线，再升级。
+
+**Q10：为什么最小 generate loop 不等于 serving？**
+回答要点：缺并发/队列/调度/动态批/KV 共享/流式协议/HTTP/鉴权/限流/错误/重试/监控/容量/部署/多模型；generate loop 只单请求模型执行骨架，服务化需后续章节能力。

@@ -1,115 +1,115 @@
-# 第 35 章 Prefill 和 Decode 的资源画像为什么不同
+# 第 35 章：Prefill 和 Decode 的资源画像为什么不同 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章比较 prefill 与 decode 的计算、访存和批处理画像，解释输入/输出长度、KV cache 与 scheduler 资源竞争如何影响 TTFT、TPOT 和吞吐，并为 chunked prefill 与 PD 分离建立机制基础。
+上一章沿着一条请求读过 API、tokenizer、scheduler、engine 和 KV cache。本章把镜头收窄到请求进入模型后的两段工作：Prefill 和 Decode。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 35.0 本讲范围与资料
+## 35.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：比较 prefill 与 decode 的计算、访存和批处理画像，解释输入/输出长度、KV cache 与 scheduler 资源竞争如何影响 TTFT、TPOT 和吞吐，并为 chunked prefill 与 PD 分离建立机制基础。
+中心思想：本章使用一条贯穿请求：用户发来长上下文问题时，GPU 上已经有其他请求在逐 token 输出。新请求会怎样影响旧请求？如果调度器优先照顾旧请求，新请求又会等多久？
 
-### 35.1 本章目标
+## 35.1 本章目标
 
-本节列出本章的可检验目标，涵盖：Prefill 和 Decode 在输入、输出和执行频率上的差异；为什么 Prefill 更偏大计算，Decode 更偏 KV cache 读取和调度；TTFT、TPOT 分别由哪些阶段主导；为什么长 Prefill 会干扰 Decode streaming；为什么 Decode-first 会导致 Prefill 饥饿。
+中心思想：读完后，你应该能沿着一个具体请求讲清：
 
-### 35.2 再看一次生成生命周期
+## 35.2 再看一次生成生命周期
 
-Decode 是“长”的：每次处理少量 token，但重复很多轮。
+中心思想：一次请求先经过分词和排队。模型随后处理输入 prompt；这一步叫 Prefill。处理结束后，模型能够选出第一个输出 token。接下来，模型要根据已有上下文和新生成的 token，反复计算后续 token；这段循环叫 Decode。
 
-### 35.3 Prefill 的执行画像
+## 35.3 Prefill 的执行画像
 
-模型要计算这些 token 的 hidden states，并为每层 attention 写入 KV cache。
+中心思想：用户一次可能提交几十、几千甚至更长的输入 token。Prefill 要让这些输入通过模型各层，建立上下文表示，并为后续生成写入需要的 KV cache。因而，一次 prefill 往往有比单个 decode step 更多的 token 位置可供并行处理，矩阵计算规模也更大。
 
-### 35.4 Decode 的执行画像
+## 35.4 Decode 的执行画像
 
-Decode 阶段每轮通常只输入上一步生成的 token。
+中心思想：Prefill 之后，模型每生成一个 token，都要等前一个 token 的结果出来，再继续下一轮。单个请求不能把还不存在的后续 token 一起送入模型，所以 Decode 的时间线更像反复执行的小步计算。
 
-### 35.5 Prefill/Decode 的资源差异假设
+## 35.5 Prefill/Decode 的资源差异假设
 
-本节把 prefill 与 decode 的资源差异作为需按 workload 和硬件检验的工程假设，区分计算、访存、批量形态及状态传输，避免把论文画像写成所有模型的固定结论。
+中心思想：先把常见画像当作需要验证的假设：
 
-### 35.6 TTFT 为什么主要看 Prefill
+## 35.6 TTFT 为什么主要看 Prefill
 
-其中 prefill time 经常是大头，尤其是长 prompt 场景。
+中心思想：用户从发出请求到看到第一个输出之间，服务要做的不只是模型计算。请求可能先等队列，再做模板处理、分词和输入校验，随后运行 prefill、选择第一个 token，最后把内容送过输出通道和网络。
 
-### 35.7 TPOT 为什么主要看 Decode
+## 35.7 TPOT 为什么主要看 Decode
 
-TPOT 是 time per output token。
+中心思想：TPOT 通常用来描述一个请求在首 token 之后，平均每个输出 token 花多少时间；ITL 则常指相邻两次流式输出之间的时间。普通逐 token 输出时，两者看起来相近，但定义和统计方式不总相同。
 
-### 35.8 长 Prefill 如何干扰 Decode
+## 35.8 长 Prefill 如何干扰 Decode
 
-如果 scheduler 把这个长 prefill 一次性放进 GPU 执行，那么 decode 请求可能长时间得不到调度。
+中心思想：继续看刚才的并发场景：请求 B 已在输出，新的长 prompt 请求 A 到达。
 
-### 35.9 Decode-first 为什么也有问题
+## 35.9 Decode-first 为什么也有问题
 
-为了保护 streaming，很多 scheduler 会偏向 decode。
+中心思想：如果调度器每轮都先安排已有 Decode，正在输出的请求会更容易保持稳定。但 GPU 的 token budget 和调度机会是有限的。持续有大量活跃 Decode 时，新到请求的 Prefill 可能只拿到很少预算，等待队列会逐渐增长，TTFT 也会变差。
 
-### 35.10 GPU 利用率视角
+## 35.10 GPU 利用率视角
 
-这对 kernel、batch shape、CUDA graph、attention backend 都不友好。
+中心思想：GPU 利用率能帮忙发现设备是否忙，但一个总百分比不能说明忙在什么工作上，也不能说明用户是否满意。
 
-### 35.11 KV cache 视角
+## 35.11 KV cache 视角
 
-这导致 Decode 对 KV layout、memory bandwidth 和 cache locality 更敏感。
+中心思想：Prefill 为 prompt 中新处理的 token 写入各层 KV；Decode 读取已有上下文对应的 KV，并为新 token 追加状态。上下文越长、同时运行的序列越多，KV 的显存容量和访问流量越需要关注。
 
-### 35.12 Batch shape 视角
+## 35.12 Batch shape 视角
 
-Prefill batch 和 Decode batch 的 shape 也不同。
+中心思想：Prefill 的 batch 通常要看这一轮总共处理多少输入 token；Decode 的 batch 则常要看有多少活跃序列以及它们各自的上下文长度。两个阶段的“batch 大小”不是同一个简单数字。
 
-### 35.13 Latency SLO 视角
+## 35.13 Latency SLO 视角
 
-在线系统通常同时有 TTFT SLO 和 TPOT SLO。
+中心思想：服务可以同时为 TTFT 和 TPOT/ITL 设目标。例如，产品可能要求大多数请求较快看到首字，同时要求生成过程中不能频繁停顿。具体阈值应由业务定义，不能从论文或其他公司的服务直接照抄。
 
-### 35.14 成本视角
+## 35.14 成本视角
 
-如果 decode workload 在一张适合大矩阵计算的 GPU 上小 batch 跑，GPU 可能利用率不高。
+中心思想：把阶段拆开不一定减少 GPU 数或账单。Prefill 与 Decode 分别需要加载模型并保留运行状态时，两个资源池都可能需要配置模型权重、KV 空间和冗余容量。
 
-### 35.15 输入输出比例决定压力
+## 35.15 输入输出比例决定压力
 
-不同业务的 prefill/decode 压力不同。
+中心思想：输入和输出长度能帮助判断服务更像 Prefill-heavy 还是 Decode-heavy，但不能只看两个平均数。还要看请求到达是否突发、并发数、prompt cache 命中、上下文长度分布、生成长度上限和不同请求是否共享资源。
 
-### 35.16 三类典型 workload
+## 35.16 三类典型 workload
 
-更偏 decode 压力，TPOT、speculative decoding 和 decode pool 重要。
+中心思想：下面三类是分析用的负载形状，不是行业定律：
 
-### 35.17 为什么 chunked prefill 还不够
+## 35.17 为什么 chunked prefill 还不够
 
-Chunked prefill 可以缓解长 prefill 阻塞 decode。
+中心思想：Chunked prefill 把一个较长的 prompt 分成多段处理，使调度器能把 Prefill 工作限制在一轮预算之内，并在合适的边界安排 Decode。
 
-### 35.18 PD 分离的基本动机
+## 35.18 PD 分离的基本动机
 
-现在可以概括 PD 分离的动机 需要关注：资源倾向不同；延迟指标不同；batch shape 不同；调度目标不同。
+中心思想：PD 分离把请求的 Prefill 与 Decode 放到不同的 worker 或资源池处理。一个常见流程是：Prefill worker 处理 prompt、建立 KV 状态；运行时把后续生成所需的 KV 和请求元数据传给 Decode worker；Decode worker 接手后续 token 生成，再把结果流回客户端。
 
-### 35.19 PD 分离不是免费午餐
+## 35.19 PD 分离不是免费午餐
 
-最大问题是 KV cache 如何从 Prefill worker 到 Decode worker。
+中心思想：Prefill worker 产生的 KV 状态必须能被 Decode worker 正确使用。转移时要对齐模型和运行配置、数据布局、张量分片、dtype、token 位置及请求元数据；传输失败或请求取消时，还要清理两边已经分配的资源。
 
-### 35.20 什么时候不需要 PD 分离
+## 35.20 什么时候不需要 PD 分离
 
-并不是所有系统都需要 PD 分离 需要关注：流量规模小；请求长度短；P/D 干扰不明显；单机 continuous batching 已经满足 SLO。
+中心思想：如果当前请求规模不大、prompt 与回答都较短、混合调度已经满足目标，增加 P/D 两个资源池会增加配置和运维工作，却不一定带来可感知收益。若团队还没有稳定的排队、分阶段延迟、KV 容量和错误指标，也很难判断拆分后的收益是否抵消了传输与空闲资源。
 
-### 35.21 观测指标
+## 35.21 观测指标
 
-要判断是否需要 PD 分离，先看指标 需要关注：prefill latency；input tokens/s；scheduled prefill tokens；prefill queue time。
+中心思想：要定位阶段问题，先把指标按用户可见时间、请求工作量和设备资源分组。实际指标名随框架和版本变化，表中列的是要观察的含义。
 
-### 35.22 面试官会怎么问
+## 35.22 面试官会怎么问
 
-回答要点：Prefill 一次处理大量 prompt tokens，更偏大矩阵计算和 KV 写入，影响 TTFT；Decode 每轮每请求通常一个 token，反复读取历史 KV，调度频繁，更影响 TPOT 和 streaming。
+中心思想：**Prefill 和 Decode 为什么可能有不同的资源画像？**
 
-### 35.23 标准回答模板
+## 35.23 标准回答模板
 
-本节梳理“为什么要做 PD 分离”的回答范围，聚焦比较 prefill 与 decode 的计算、访存和批处理画像，解释输入/输出长度、KV cache 与 scheduler 资源竞争如何影响 TTFT、TPOT 和吞吐，并为 chunked prefill 与 PD 分离建立机制基础。
+中心思想：面试回答可以按“机制、冲突、替代方案、证据、成本”组织，不要把下列内容当成必须背诵的结论：
 
-### 35.24 小练习
+## 35.24 小练习
 
-本节围绕“Prefill 和 Decode 的资源画像为什么不同”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 35.25 本章总结
+## 35.25 本章总结
 
-Prefill 更像大块输入计算，影响 TTFT；Decode 更像长时间逐 token 服务，影响 TPOT 和 streaming。二者混合调度会天然产生冲突：prefill 过多会卡 decode，decode-first 又会让 prefill 饥饿。
+中心思想：Prefill 处理输入 prompt，Decode 逐步生成后续 token。Prefill 往往形成更大的输入计算并影响 TTFT；Decode 需要连续推进、反复访问权重和 KV，因此常影响 TPOT/ITL。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-pd-disaggregation-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

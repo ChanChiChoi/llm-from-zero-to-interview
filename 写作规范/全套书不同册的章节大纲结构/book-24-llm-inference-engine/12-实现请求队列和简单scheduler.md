@@ -1,107 +1,107 @@
-# 第 12 章 实现请求队列和简单 scheduler
+# 第 12 章：实现请求队列和简单 scheduler 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章实现教学版请求队列和简单 scheduler，围绕 waiting/running/finished 状态、prefill 准入、decode 延续、token budget 与资源释放说明每轮如何选择工作，并界定它与生产级 KV 管理和多 worker 调度的差异。
+假设推理服务里现在有三条请求：A、B 已经开始生成，C 刚刚到达。A 每轮输入一个 token，B 也每轮输入一个 token；与此同时，C 还要先处理自己的整段 prompt。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 12.0 本讲范围与资料
+## 12.0 本讲范围与资料
 
-本讲只实现教学版请求队列和简单 scheduler。它要把 waiting queue、running set、finished set、prefill admission、decode continuation、token budget 和队列指标讲清楚，但不实现真正的 PagedAttention block manager、prefix cache、KV offload、抢占恢复、多 worker 调度、租户配额、streaming backpressure 或分布式执行。
+中心思想：本章实现一个同步、单设备的教学版队列和 scheduler，假设请求已经完成输入校验和 tokenization，prompt 是非空 token ID 列表。
 
-### 12.1 为什么需要 scheduler
+## 12.1 为什么需要 scheduler
 
-如果每次都等当前 batch 全部完成再处理下一批，新请求的 TTFT 会很差，GPU 也可能出现空洞。
+中心思想：如果 engine 一次取出几条请求，等其中最长的一条生成完才处理下一批，较早结束的请求会占着 batch 行，新到请求也只能排队。请求输出长度不同，这种“整批一起开始、整批一起结束”的做法会把短请求绑在长请求后面。
 
-### 12.2 最小状态集合
+## 12.2 最小状态集合
 
-教学版先不处理失败、取消、超时。真实系统至少还会有 `ABORTED`、`TIMEOUT`、`FAILED`、`PREEMPTED` 等异常状态。
+中心思想：沿用 A、B、C 追踪状态时，先分清请求状态和 cache group：
 
-### 12.3 调度指标公式
+## 12.3 调度指标公式
 
-假设请求 `i` 的到达时间是 `a_i`，开始 prefill 的时间是 `p_i`，首 token 可返回的时间是 `f_i`，完成时间是 `e_i`。
+中心思想：在谈公式前，先约定计时点。对请求 $i$，`a_i` 是它进入本章 waiting queue 的时间，`p_i` 是模型开始处理它的 prompt 的时间，`f_i` 是 prefill 采样完成、首 token 在 engine 内可用的时间，`e_i` 是请求在 engine 内生成结束的时间。
 
-### 12.4 RequestState 扩展
+## 12.4 RequestState 扩展
 
-最小 scheduler 不一定马上使用所有字段，但设计时应该预留。
+中心思想：第十一章的 `RequestState` 已经保存 prompt、输出 token、采样参数、随机数生成器和停止条件。本章再加入 scheduler 要用的状态与时间戳。
 
-### 12.5 RequestQueue
+## 12.5 RequestQueue
 
-真实系统可能会加入优先级、租户配额、deadline、prompt 长度分桶、aging、防饥饿和长短请求隔离。
+中心思想：最小队列用 FIFO，也就是先进入的请求先被检查。Scheduler 需要先查看一段队首请求，再决定它们能否一起进本轮；所以队列提供 `peek_many`，预算通过后再一次性 `pop_many`。
 
-### 12.6 Scheduler 的输入和输出
+## 12.6 Scheduler 的输入和输出
 
-这个策略仍然简单：running 中未完成请求继续 decode；只要 running 还有空位，并且 token budget 放得下，就从 waiting 中取请求做 prefill。
+中心思想：Scheduler 不直接跑模型。它收到等待队列和已有 decode groups，返回本轮的 `decode_groups`、`prefill_requests` 以及预算估算。
 
-### 12.7 为什么要同时限制 max running 和 token budget
+## 12.7 为什么要同时限制 max running 和 token budget
 
-教学版用 `max_running_requests` 和 `max_batched_tokens` 同时近似资源预算。
+中心思想：只限制同时运行的请求数不够。同样是两条请求，一条 prompt 可能只有几十个 token，另一条可能有几千个；请求数相同，prefill 输入形状和 cache 占用却可能差很多。
 
-### 12.8 Decode 优先和 Prefill 优先
+## 12.8 Decode 优先和 Prefill 优先
 
-两者没有绝对正确。长 prompt 的 prefill 会占用大量计算，如果每轮都让长 prefill 插队，正在 streaming 的用户会感觉输出卡顿；如果永远优先 decode，新请求可能排队很久，TTFT 变差。
+中心思想：当新 prompt 和正在生成的请求同时等待 GPU 时，调度顺序会直接影响用户看到的延迟。继续 decode 让已有用户更快拿到下一段输出；先做新请求 prefill，则新用户可能更快看到首 token。
 
-### 12.9 Engine 主循环
+## 12.9 Engine 主循环
 
-`step()` 表示 engine 的一次调度迭代。真实 serving engine 基本也是类似结构，只是每个函数内部复杂得多。
+中心思想：`step()` 表示一次调度迭代：scheduler 先选工作，engine 执行 decode，再执行新准入请求的 prefill，最后收集完成请求并清理已经全组结束的 cache group。
 
-### 12.10 run_prefill
+## 12.10 run_prefill
 
-这里隐藏了一个大问题：每批 prefill 都会返回自己的 `past_key_values`。如果要和已有 running requests 合并 decode，就需要统一管理 cache。
+中心思想：本章只接收已经 tokenized 的 `prompt_ids`，所以 prefill 函数负责左 padding、建立 mask、调用第十章的 `batched_prefill`，再按行采样首 token。
 
-### 12.11 decode group 的概念
+## 12.11 decode group 的概念
 
-一个 decode group 是一组一起 prefill、一起 decode 的请求，以及对应的 batched KV Cache。
+中心思想：每次独立 prefill 会产生自己的 batch cache。为了不在教学版里实现 cache 合并，本章把这批请求和它们的 cache 一起保存为一个 `DecodeGroup`。
 
-### 12.12 run_prefill with decode group
+## 12.12 run_prefill with decode group
 
-后续 decode 时，对每个 group 分别做 batched decode step。
+中心思想：下面的函数把 prefill 结果接成第十一章的 `BatchedDecodeState`。`first_token_ids[i]` 必须属于 `requests[i]`；`past_key_values` 与 `attention_mask` 属于整个有序 batch。
 
-### 12.13 run_decode 和 cache 对齐
+## 12.13 run_decode 和 cache 对齐
 
-这段代码表达了调度循环，但严格来说还缺少 active requests 对 `past_key_values` 的选择和回写。如果 group 里有请求 finished 后被跳过，cache batch 维度就可能对不上。
+中心思想：decode 函数每次只推进一个 group 一步。模型输入的每一行是该请求上一轮新生成的 token；对应 cache 行保存它的历史上下文。finished 行仍留在固定 batch 中，但输入 pad 占位 token，并在 mask 新增位置上写 0。
 
-### 12.14 固定 group 的 decode
+## 12.14 固定 group 的 decode
 
-固定 group 意味着：group 中的所有请求一直参与 decode forward，但 finished 请求的输出不再更新。
+中心思想：固定 group 的好处是 cache 行映射不变，容易检查；代价是短请求结束后，它的行还会随同组其他请求继续经过 forward。mask 可以让占位 token 不进入有效上下文，但不保证模型 kernel 跳过这一行计算。
 
-### 12.15 cleanup_finished
+## 12.15 cleanup_finished
 
-这里仍然没有释放 KV Cache block，因为我们还没有实现真正 cache manager。
+中心思想：完成清理做两件事：每个完成请求只通知一次；所有请求都完成的 group 从 engine 的列表移除。某个请求即使已经从 `inflight` 中拿走，仍会留在部分活跃 group 的 `requests` 列表里，直到整组结束，以维持 cache 行映射。
 
-### 12.16 最小调度循环示例
+## 12.16 最小调度循环示例
 
-本节沿一轮调度循环追踪请求入队、waiting/running 状态切换、prefill/decode 选择、token budget 消耗与结束清理，说明调度器如何推进请求。
+中心思想：用三个请求走完一轮。设 `max_batched_tokens=12`、`max_running_requests=3`，最大 prefill 请求数为 2。A 的 prompt 长 3，B 长 5，C 长 2。
 
-### 12.17 简单 scheduler 的局限
+## 12.17 简单 scheduler 的局限
 
-但它已经让系统从固定 batch 变成请求流调度，这是 serving engine 的关键一步。
+中心思想：这个 scheduler 已经会在请求级别维护 waiting queue，并在迭代边界继续 decode 或准入新请求；它仍有明显限制：
 
-### 12.18 从简单 scheduler 到 continuous batching
+## 12.18 从简单 scheduler 到 continuous batching
 
-本章的 waiting queue、running set 和 scheduler，就是 continuous batching 的骨架。
+中心思想：本章把请求决定放在每轮执行之间，这和 continuous batching 的核心思路接近：完成的请求可以退出，等待请求可以在后续迭代准入，不必等整个老 batch 完成。
 
-### 12.19 调度策略的 trade-off
+## 12.19 调度策略的 trade-off
 
-所以 scheduler 是 serving engine 的核心，而不是简单 FIFO 队列。
+中心思想：实际选择策略时，要同时观察用户延迟、队列和资源。下表不是排名，而是把策略改变会影响什么列清楚：
 
-### 12.20 常见误区
+## 12.20 常见误区
 
-队列只是输入，scheduler 还要考虑 running 请求、资源预算、prefill/decode 权衡和完成清理。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 12.21 面试追问
+## 12.21 面试追问
 
-本节集中追问“为什么 LLM serving 需要 scheduler”、“waiting queue、running set、finished set 分别是什么”、“scheduler 每轮要做哪些决策”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：**问：为什么 LLM 推理服务需要 scheduler？**
 
-### 12.22 小练习
+## 12.22 小练习
 
-本节围绕“实现请求队列和简单 scheduler”安排教学实现、机制推理等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 12.23 本章小结
+## 12.23 本章小结
 
-我们引入了 waiting queue、running requests、finished requests、RequestQueue、SimpleScheduler、token budget、queue wait、TTFT 和 MiniEngine 主循环。这个版本还很简化，但已经体现了 serving engine 的核心：请求不是手动组成固定 batch，而是不断进入队列，由 scheduler 每轮决定谁 prefill、谁 decode、谁结束。
+中心思想：本章把推理请求放进一条能逐轮追踪的生命周期：请求入队，scheduler 选择已有 group 的 decode 和新请求的 prefill，engine 执行模型，RequestState 更新，完成请求被通知，全组结束后才丢弃固定 group 的 cache 引用。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

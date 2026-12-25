@@ -1,4 +1,4 @@
-# 第 63 章 Gated MLA：潜变量缓存与通道输出门
+# 第 63 章：Gated MLA：潜变量缓存与通道输出门
 
 本章解释 Kimi K3 报告中的 Gated MLA。它包含三步：为每个历史 token 保存一个低维 KV latent；用全局 attention 从这些 token 位置读取信息；再用当前输入生成的逐通道 gate 调制 attention 输出。低秩压缩改变每个位置存什么，output gate 改变读出如何传到后续层，两者作用在不同位置。
 
@@ -86,6 +86,8 @@ $W_gx_t$ 根据当前输入产生 gate，sigmoid 将各通道缩放到 $0$ 与 $
 
 这个 gate 作用于已经聚合好的 attention 输出。不同输出通道可以根据当前位置的输入得到不同缩放，因此 gate 能控制哪些全局 attention 通道更强地传给后续计算。它不需要改写历史 latent，也不改变每个历史位置的 KV cache 大小。
 
+公式上可写成 o_i' = sigmoid(g(x_i)) ⊙ Attn_i，其中 g 由当前位置 hidden 得到逐通道 gate，⊙ 是逐元素乘。它把“选取哪些来源”和“哪些输出特征通过”分开；分析时不要把 gate 数值直接解释为 token 重要性，它作用于通道维。
+
 ### 63.4.2 输出门不是 latent/explicit 路由
 
 公式中的 gate 并未在“latent 输出”与“显式 KV 输出”之间做加权混合。Kimi K3 的 Gated MLA 路径本身对 latent cache 做 attention，再调制 attention result。gate 也不直接选择历史 token、替代 softmax attention 权重或删除缓存条目。
@@ -112,6 +114,8 @@ M_{\mathrm{MLA}}\approx T(d_c+d_R)b,
 
 DeepSeek-V2 风格的 decoupled RoPE MLA 每个位置还保存共享位置 key，理想元素量约为 $T(d_c+d_R)$；使用 NoPE 且无显式位置分支时约为 $Td_c$。两者都保留 token 位置，cache 随 $T$ 线性增长；查询仍对历史位置执行全局 attention。通用 cache 账本见[第 70 章](70-latent-cache压缩历史表示.md)。
 
+除 latent 内容缓存外，位置 key/维度也占用每 token 字节；若位置分支按层/头共享，账本要写清共享范围。评估显存时应将 latent、位置项、对齐/元数据与 batch 一起计算，并与标准多头 KV 的同精度基线比较。
+
 ### 63.5.2 Kimi K3 公布 rank 的理想估算
 
 Moonshot 的固定 Kimi K3 config 披露 24 个 Gated MLA 层和 $d_c=512$ 的 KV latent rank。跨 MLA 层，每个历史位置需要保留的理想 latent 元素数为：
@@ -135,3 +139,35 @@ Kimi K3 v2 报告定义了 Gated MLA 的 NoPE global-attention 路径和 Eq. 7 �
 官方模型资料披露 Kimi K3 使用 69 层 KDA 与 24 层 Gated MLA；3:1 层间模式及末端全局层的完整结构由第 65 章和[第 88 章](88-kimi-k3-hybrid-attention-block-attnres-stable-latentmoe.md)展开。本章只把这些版本事实用于定位 Gated MLA 的模型背景。
 
 论文公式支持“存在输入依赖的输出 gate”这一结构判断。整模型 benchmark 同时受 KDA、MLA、训练、数据、MoE、后训练和系统实现影响；没有对应的单独对照时，不能把整模型成绩单独归因于这个 gate。
+
+## 本章面试题
+
+**Q1：Gated MLA 改变了历史表示和输出调制的哪两部分？**
+回答要点：MLA 把每 token 的 K/V 压成 latent 缓存，减少存储；Gated MLA 在 attention 输出上增加输入依赖的通道门控，调节输出特征幅度。缓存压缩与输出门控是两个不同改动。
+
+**Q2：MLA 如何把 key/value 联合压到 latent？**
+回答要点：通过低秩投影把 K/V 表示为共享 latent（及各 head 投影），缓存 latent 而非完整多头 K/V；读取时投影恢复。压缩降低 KV 字节，但增加投影计算/读取逻辑。
+
+**Q3：位置路径为什么按模型版本区分？**
+回答要点：RoPE/解耦位置分支、NoPE 或位置在 Q/K 上的处理方式随架构版本不同；位置 key 是否缓存、是否共享和维度会影响字节与精确位置能力，必须看配置/论文。
+
+**Q4：Gated MLA 的输出门控怎样工作？**
+回答要点：由当前 token 的 hidden state 生成逐通道 gate，对 attention 聚合输出做乘性调节（可能加 sigmoid），再进入残差/FFN；它控制哪些特征通过，不改变哪些 token 被读取。
+
+**Q5：K3 配置中的 cache 账本要分别算哪些项？**
+回答要点：latent KV cache 的维度/层数/精度、位置分支、attention 输出/状态、其他并行/元数据；还要加投影/重算开销与 batch/长度。不能只用 head_dim×heads 的传统公式。
+
+**Q6：Token 级 latent cache 与递归状态有什么区别？**
+回答要点：Latent cache 通常按 token 保存压缩表示，仍随长度增长；递归状态按时间更新固定大小，长度不增。前者保留逐 token 可访问性（经投影），后者压缩更强但精确回查弱。
+
+**Q7：Kimi K3 的证据能支持到哪里？**
+回答要点：公开配置/模型卡可支持层数、latent 维度、门控/模块组合等结构事实；质量/效率结果绑定训练、上下文、任务和实现。未披露训练细节/内核不能从模型名推断。
+
+**Q8：输出门控会带来哪些训练/数值问题？**
+回答要点：门控饱和、初始化/缩放、梯度路径、与残差/归一化的交互、内核融合；需要稳定性设计和消融。门控不是免费的，也未必在所有任务有效。
+
+**Q9：怎样比较 Gated MLA 与标准 MLA？**
+回答要点：固定主干、数据、训练 token、上下文和实现，只改门控/位置/缓存配置做消融；报告质量、长上下文检索、显存/带宽、延迟和训练稳定性。
+
+**Q10：面试中怎样定位 Gated MLA？**
+回答要点：把它说成 MLA 的历史压缩加上输出侧条件门控，目标是在保持缓存效率的同时提高选择/表达；强调位置分支、缓存账本、实现与版本证据，不把它等同于 attention 稀疏化。

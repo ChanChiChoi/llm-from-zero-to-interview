@@ -1,87 +1,87 @@
-# 第 4 章 Prefill、Decode、KV Cache 和 Token Streaming
+# 第 4 章：Prefill、Decode、KV Cache 和 Token Streaming 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-所以，本章的目标是让你能用公式和最小代码解释：为什么长 prompt 拉高 TTFT，为什么 decode 影响 TPOT，为什么 KV cache 会卡住并发，以及为什么 streaming 必须和资源清理绑定。
+一条回答不是一次完整的模型计算。用户发来一份长报告后，服务先处理整份输入，模型才开始给出第一个 token；随后模型逐步生成，输出层把可显示的内容送给客户端。服务还要保存已经处理过的上下文，等请求完成或取消时再处理相关资源。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 4.0 本讲范围与资料
+## 4.0 本讲范围与资料
 
-所以，本章的目标是让你能用公式和最小代码解释：为什么长 prompt 拉高 TTFT，为什么 decode 影响 TPOT，为什么 KV cache 会卡住并发，以及为什么 streaming 必须和资源清理绑定。
+中心思想：本章解释 Prefill、Decode、KV cache 和 streaming 的基本机制，以及它们和等待时间、显存和请求调度的关系。公式是从 KV 张量形状推出来的教学估算；真实占用会受模型结构、并行方式、cache 格式、分页和运行时工作区影响。
 
-### 4.1 为什么这四个概念最重要
+## 4.1 为什么这四个概念最重要
 
-大模型推理看起来像一次 `generate()` 调用，但内部不是一次性计算完整答案。
+中心思想：继续跟踪一条请求：用户发来报告，服务完成输入准备后，模型处理 prompt；模型一旦选出第一个输出 token，响应可以开始发送；之后每一轮继续生成，并更新请求的 KV cache。
 
-### 4.2 Prefill 是什么
+## 4.2 Prefill 是什么
 
-如果用户输入了 2000 个 token，模型需要先对这 2000 个 token 做一次前向计算，得到每一层的 KV Cache，并产生下一个 token 的 logits。
+中心思想：Prefill 是模型第一次处理本次请求输入的阶段。比如报告已经被整理成一串 prompt token，模型需要用这些已知 token 计算各层的中间状态，并产生用于选择第一个输出 token 的分数。
 
-### 4.3 Prefill 的计算特点
+## 4.3 Prefill 的计算特点
 
-从资源角度看，prefill 更偏 compute-bound，也就是更依赖 GPU 计算能力。当然这不是绝对的，长上下文、注意力实现和 cache 写入也会带来内存压力。
+中心思想：Prefill 可以把整段已知输入交给模型处理。对许多常见 Transformer 模型和负载，这会形成较大的矩阵计算，通常能较好利用 GPU 的计算能力；长上下文也会带来注意力计算和 KV 写入压力，所以不能把 Prefill 永久归类成“只受算力限制”。
 
-### 4.4 Decode 是什么
+## 4.4 Decode 是什么
 
-prefill 之后，模型已经有了 prompt 的 KV Cache。此后每一轮只输入上一个 token，并读取历史 KV Cache，生成下一个 token。
+中心思想：Prefill 产生第一个输出 token 后，请求进入通常所说的 Decode 阶段。模型拿刚生成的 token 和已经保存的 KV 状态继续计算，选出下一个 token。
 
-### 4.5 Decode 的资源特点
+## 4.5 Decode 的资源特点
 
-Decode 常被认为更偏 memory-bound，因为模型需要不断读取历史 KV Cache。上下文越长，KV Cache 越大，读取压力越明显。
+中心思想：单条请求的 Decode 每轮只新增少量 token，但每一轮仍要读取模型权重，并结合这条请求的历史 KV 状态计算。若同时调度多条请求，同一轮模型计算可以服务多个序列；这会改变设备的计算和内存访问效率。
 
-### 4.6 Prefill 和 Decode 的差异
+## 4.6 Prefill 和 Decode 的差异
 
-例如，一个长 prompt prefill 可能占用大量计算资源，导致正在 decode 的请求输出卡顿。反过来，如果系统一直优先 decode，新请求的 TTFT 又会变差。
+中心思想：可以把两者的工作差异放在同一张表里看：
 
-### 4.7 KV Cache 是什么
+## 4.7 KV Cache 是什么
 
-Transformer 自注意力中，每个 token 会产生 key 和 value。生成下一个 token 时，模型需要关注历史 token。
+中心思想：Transformer 的注意力计算会为处理过的 token 产生 Key 和 Value（常写成 K 和 V）状态。继续生成时，模型需要让新 token 关注上下文。
 
-### 4.8 KV Cache 为什么占显存
+## 4.8 KV Cache 为什么占显存
 
-KV Cache 保存的是每层、每个历史 token、每个 attention head 的 key/value。
+中心思想：可以先从一个常见注意力层的张量形状推算单个 token 的 cache 大小。假设每层为每个 KV head 保存一份 Key 和一份 Value，则一条请求的估算为：
 
-### 4.9 KV Cache 管理的难点
+## 4.9 KV Cache 管理的难点
 
-vLLM 的 PagedAttention 就是为了解决 KV Cache 连续分配和碎片问题。它把 KV Cache 分成块，类似操作系统里的分页内存，让请求的逻辑 token 序列可以映射到非连续物理块。
+中心思想：有 cache 之后，服务要管理“谁在用、用了多少、何时归还”，这不只是一个张量变量。
 
-### 4.10 Token Streaming 是什么
+## 4.10 Token Streaming 是什么
 
-对用户体验来说，streaming 非常重要。哪怕总耗时一样，如果用户能很快看到第一个 token，并持续看到内容增长，就会感觉系统更快。
+中心思想：Streaming 是把生成结果分段送给客户端，而不是等整段回答完成后再一次性返回。它改变结果何时可见，不会凭空减少模型需要完成的计算。
 
-### 4.11 Streaming 的工程细节
+## 4.11 Streaming 的工程细节
 
-如果客户端中途断开，engine 必须把请求标记为 aborted，并释放 KV Cache。否则看起来用户已经走了，GPU 还在继续为这个请求生成。
+中心思想：模型内部按 token ID 处理内容，客户端看到的却是文本或结构化事件。两边不一定一一对应：一个 token 不一定是完整汉字或单词，一个网络事件也可以包含多个 token。
 
-### 4.12 四者如何串起来
+## 4.12 四者如何串起来
 
-可以看到，KV Cache 贯穿 prefill 和 decode，streaming 则把 decode 结果及时暴露给客户端。
+中心思想：把报告请求按时间顺序走一次：
 
-### 4.13 对 Scheduler 的影响
+## 4.13 对 Scheduler 的影响
 
-Scheduler 必须理解这些阶段，否则无法做出合理决策。
+中心思想：Scheduler 每轮要安排的不是抽象的“一个请求”，而是不同进度的工作：有的新请求还没处理 prompt，有的请求已经开始 Decode，有的已经达到结束条件。
 
-### 4.14 常见性能现象解释
+## 4.14 常见性能现象解释
 
-现象一：prompt 变长后，首 token 明显变慢。
+中心思想：这些是排查入口，不是根因结论。先固定模型、硬件、输入输出长度、并发与缓存条件，再比较相关阶段的观测，才能知道某次配置变更真正影响了什么。
 
-### 4.15 常见误区
+## 4.15 常见误区
 
-没有 KV Cache，自回归推理成本会非常高；KV Cache 管理不好，高并发 serving 会很快遇到显存瓶颈。
+中心思想：**误区一：Prefill 永远是计算瓶颈，Decode 永远是显存带宽瓶颈。**
 
-### 4.16 面试追问
+## 4.16 面试追问
 
-本节集中追问“Prefill 和 Decode 的区别是什么”、“为什么 Prefill 主要影响 TTFT，Decode 主要影响 TPOT”、“KV Cache 为什么能加速自回归生成”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：面试解释时，可以先跟着一条请求讲过程，再用估算和取舍回答追问：
 
-### 4.17 小练习
+## 4.17 小练习
 
-本节围绕“Prefill、Decode、KV Cache 和 Token Streaming”安排请求流程图、场景推演、核心逻辑伪代码、机制解释等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 4.18 本章小结
+## 4.18 本章小结
 
-Prefill 处理输入 prompt，决定首 token 等待；Decode 逐 token 生成，决定持续输出速度；KV Cache 复用历史 key/value，决定显存和并发边界；Token Streaming 把生成结果增量返回给用户，决定感知体验和连接生命周期。
+中心思想：Prefill 处理模型输入并帮助选出第一个输出 token；Decode 利用已有 KV cache 继续生成；cache 随保存的上下文和模型结构占用显存；streaming 则把可显示的结果逐步送到客户端。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

@@ -1,4 +1,4 @@
-# 第 4 章 Prefill、Decode、KV Cache 和 Token Streaming
+# 第 4 章：Prefill、Decode、KV Cache 和 Token Streaming
 
 一条回答不是一次完整的模型计算。用户发来一份长报告后，服务先处理整份输入，模型才开始给出第一个 token；随后模型逐步生成，输出层把可显示的内容送给客户端。服务还要保存已经处理过的上下文，等请求完成或取消时再处理相关资源。
 
@@ -301,3 +301,35 @@ cache 避免重复计算历史 token 的 K/V 状态；注意力仍需访问相�
 Prefill 处理模型输入并帮助选出第一个输出 token；Decode 利用已有 KV cache 继续生成；cache 随保存的上下文和模型结构占用显存；streaming 则把可显示的结果逐步送到客户端。它们沿着同一条请求路径发生，彼此影响。
 
 工程上要把计算机制、请求状态、cache 预算和输出边界放在一起判断。带条件的 KV 估算可以帮助初步规划，阶段时间线可以帮助定位等待；最终容量和性能取舍仍要用目标模型、目标硬件和真实负载验证。下一章会把这些现象转成 TTFT、TPOT、吞吐、并发、显存与成本等可比较指标。
+
+## 本章面试题
+
+**Q1：Prefill、Decode、KV Cache 和 Token Streaming 的关系是什么？**
+回答要点：Prefill 并行处理输入并建立 KV；decode 逐 token 依赖 KV/历史；streaming 把已生成 token 增量返回但不改变依赖；KV 容量/访存决定并发/延迟/成本，四者需从用户延迟到显存共同设计。
+
+**Q2：Prefill 为什么是计算密集型，decode 为什么是访存密集？**
+回答要点：Prefill 一次对许多输入 token 做矩阵/注意力，计算利用高；decode 每步一个/少量 token，要读取权重/历史 KV/大量显存，GPU 计算占比低、带宽/延迟敏感。批/分块/量化/并行/缓存影响两者不同。
+
+**Q3：KV Cache 保存什么，为什么能省计算？**
+回答要点：每层历史 token 的 key/value（或压缩 latent/状态），decode 新 token 只需用当前 query 读历史，不必重算旧 token 前向；代价是显存/带宽/容量/管理/共享/安全，长上下文/并发/输出放大。
+
+**Q4：Token Streaming 怎样改善体验，代价是什么？**
+回答要点：逐 token/chunk 返回降低感知等待/支持 TTFT 和可取消；但连接/缓冲/事件协议/反压/顺序/断线/错误/客户端慢/中间内容未验证等复杂，工具/安全动作需完整验证/确认。
+
+**Q5：为什么 prefill 和 decode 共享 GPU 时会互相干扰？**
+回答要点：一个请求的 prefill 占计算/显存/KV，可能延迟其他请求 decode（TTFT/TPOT 抖动）；decode 读 KV/权重抢带宽；调度/批/分块 prefill/优先级/隔离/PD 分离用于控制干扰，需测尾延迟/公平/资源。
+
+**Q6：KV Cache 大小有哪些决定因素？**
+回答要点：层数、KV head 数/每头维度/精度、序列/上下文/输出长度、批/并发、GQA/MQA/MLA/压缩、窗口/稀疏/混合状态、数据类型/块/对齐/碎片、prefix cache/共享、多模态/工具；公式只是基线。
+
+**Q7：为什么长上下文下 decode 可能越来越慢/昂贵？**
+回答要点：每步读更长 KV/更大显存/带宽、注意力计算增长、容量/驱逐/批下降/缓存/调度；TTFT/prefill 也增长但 decode 持续多 token 成本。压缩/窗口/稀疏/PD/缓存/分段/清理/限制输出可缓解但有质量/复杂边界。
+
+**Q8：批处理怎样影响 prefill/decode 延迟和吞吐？**
+回答要点：批提高 GPU 利用率/吞吐但增加每步计算/显存/等待/尾延迟；decode 小请求可连续批、prefill 可分块/优先级；请求长度/SLO/公平需调度；吞吐最大点未必满足 TTFT/TPOT SLO。
+
+**Q9：Token streaming 的协议/实现难点有哪些？**
+回答要点：SSE/WebSocket/HTTP chunk/事件格式/sequence/完成/错误/心跳、首 token 与终止、缓冲/flush、代理/压缩、客户端断开/取消、慢消费者背压、并发/顺序/重试/幂等、内容/安全过滤；协议兼容/流中错误处理。
+
+**Q10：怎样设计一个从请求到 token 的关键路径？**
+回答要点：入口/认证/验证→tokenize/模板→排队/调度→prefill/KV 分配→首 token→decode 循环（KV/批/采样）→streaming→停止/释放；标注每步输入/输出/资源/延迟/失败/指标/取消；用于容量/排障/SLO/优化。

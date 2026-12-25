@@ -1,23 +1,31 @@
-# 第 28 章 A2A Message、Part 与 Artifact 数据模型
+# 第 28 章：A2A Message、Part 与 Artifact 数据模型 章节大纲
 
-本章解释 A2A 如何把通信回合、承载内容的片段和任务交付物分成不同对象，使文本、文件引用与结构化数据能够进入统一协议合同。章节以 v1.0.1 规范模型为准，重点区分“向对方说什么”与“任务产出了什么”，不把 Part 的格式声明误当成内容可信或可安全执行的保证。
+## 本章中心思想
+
+第 27 章讲了 Task 怎样跟踪一项工作。本章继续看实际交换的内容：采购方怎样把要求和文件发给供应商审核 Agent，Agent 又怎样把检查结果交回来。
+
+## 小节中心思想与知识范围
 
 ## 28.1 Message 的角色、关联与元数据
 
-本节说明 Message 由 messageId、role、一个或多个 Parts 组成，并可关联 contextId、taskId、扩展和 metadata。ROLE_USER 与 ROLE_AGENT 表明协议消息的发送方；关联字段帮助确认消息属于哪个上下文或任务，但不提供权限判断，也不保证消息自动写入 Task history。
+中心思想：采购方给 Agent 发一条请求时，这条通信就是一个 Message。最先看三个字段：`messageId` 标识这条消息，`role` 表示它从哪一方发出，`parts` 承载消息内容。
 
 ## 28.2 Part 的互斥内容类型与媒体信息
 
-本节覆盖 Part 的四类互斥承载方式：文本、内联原始字节、URL 文件引用或 JSON 结构化 data，以及 filename、mediaType 和 metadata 等描述字段。一个 Part 只能选择一种主体内容；媒体类型有助于解释载荷类型，但不保证接收方支持、能解析或应信任该内容。
+中心思想：Part 是装一段内容的小容器。A2A v1.0.1 为它定义四种主体内容：文本 `text`、内联文件字节 `raw`、文件 URL `url` 和结构化 JSON `data`。
 
 ## 28.3 Artifact 作为 Task 的具体产物
 
-本节说明 Artifact 通过 artifactId、可选名称/描述、一个或多个 Parts 与 metadata 表达任务的实际交付物。它与一般消息中的说明或进度文本不同：Artifact 附属于 Task 并承载可检索结果；artifactId 在单个任务内唯一，不应与 taskId、messageId 或文件 URI 混用。
+中心思想：Task 用来跟踪一项工作；Artifact 用来承载这项工作产生的结果。比如 Agent 完成供应商证书核对后，可以返回一份可供采购人员阅读的报告，也可以返回一份采购系统能继续处理的 JSON 结果。
 
 ## 28.4 Artifact 更新、分块与既有产物引用
 
-本节讨论 TaskArtifactUpdateEvent 如何报告产物生成或更新，以及 append、lastChunk 对增量内容重组的含义。它还梳理后续 Task 引用既有 Artifact 或说明产物变化时的对象关系；此处只界定协议数据和关联，更新投递、断线恢复与数据留存放在异步交互章。
+中心思想：如果报告很大或 Agent 边处理边生成内容，它可以通过 `TaskArtifactUpdateEvent` 报告 Artifact 已生成或更新。事件包含 `taskId`、`contextId` 和 Artifact；还可以带 `append` 与 `lastChunk`。
 
 ## 28.5 文件引用与结构化载荷的边界
 
-本节区分内联 bytes 与 URL 引用带来的传输/可达性差异，以及任意 JSON data 的灵活性与调用方校验责任。协议提供内容容器，不保证文件 URL 可访问、其内容无恶意或符合业务 schema；服务端请求伪造、内容注入和数据来源治理由安全章节处理。
+中心思想：`raw` 和 `url` 都能表示文件，但传输过程不同：`raw` 把文件字节放进请求载荷；`url` 只把文件的位置放进请求，接收方还要访问该地址。选用 URL 时，双方需要约定地址有效多久、谁能访问、文件何时删除，以及请求使用什么身份。
+
+## 本章面试题
+
+中心思想：本节提供协议对象/合同、调用与失败、权限/安全、MCP/A2A、能力封装、评估/系统设计和版本边界题目，并给回答要点。

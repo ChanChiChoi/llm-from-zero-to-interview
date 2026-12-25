@@ -1,159 +1,163 @@
-# 第 40 章 多级 KV Cache：GPU、CPU 和远端缓存
+# 第 40 章：多级 KV Cache：GPU、CPU 和远端缓存 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章沿 GPU、CPU、local SSD/NVMe 与远端存储等层级比较 KV cache 的容量、访问延迟与搬运成本，解释热点迁移、淘汰、异步加载和多级缓存策略，并把结论限定到具体系统与 workload。
+前两章讨论了 KV Cache 怎样在 Prefill 和 Decode 之间交接，以及长输入怎样分段处理。本章把问题再往外扩一层：一个 KV block 现在不在 GPU 上时，系统要不要把它搬回来？
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 40.0 本讲范围与资料
+## 40.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：沿 GPU、CPU、local SSD/NVMe 与远端存储等层级比较 KV cache 的容量、访问延迟与搬运成本，解释热点迁移、淘汰、异步加载和多级缓存策略，并把结论限定到具体系统与 workload。
+中心思想：本章沿着一条 KV 状态路径讲解：GPU 上创建和使用，闲置时迁到较慢层级，收到后续请求时查找、搬回或重算，最后根据容量和引用情况淘汰。重点是读者能判断每一步为什么发生、会影响哪段延迟，以及需要监控什么。
 
-### 40.1 本章目标
+## 40.1 本章目标
 
-本节列出本章的可检验目标，涵盖：为什么只靠 GPU KV Cache 不够；GPU、CPU、SSD、远端 KV Cache 分别适合存什么；KV offload、swap、remote KV store 和 recompute 的区别；多级 KV Cache 的 promote、demote、prefetch 和 eviction 策略；多级 KV Cache 如何影响 TTFT、TPOT、吞吐和显存利用率。
+中心思想：读完本章，你应该能做到：
 
-### 40.2 为什么只靠 GPU KV Cache 不够
+## 40.2 为什么只靠 GPU KV Cache 不够
 
-以一个大模型为例，单 token 的 KV 可能是几十 KB 到几百 KB。prompt 长度一旦达到几万 tokens，单个请求的 KV Cache 就可能达到 GB 级。
+中心思想：GPU 显存既要放模型权重，也要给活跃请求保留 KV Cache。KV Cache 会随请求中的 token 增长；并发请求越多、上下文越长，缓存占用越大。PagedAttention 论文也将每请求 KV 的大容量和动态增长列为 serving 系统需要处理的问题。
 
-### 40.3 KV Cache 的访问冷热
+## 40.3 KV Cache 的访问冷热
 
-对一个正在 decode 的请求来说，历史 KV 每一步都要参与 attention。
+中心思想：在常规 full-attention Decode 中，当前 token 的注意力需要访问模型要求保留的历史状态。因此活跃请求的 KV 通常需要放在 attention kernel 能及时读取的位置。
 
-### 40.4 四个层级的基本画像
+## 40.4 四个层级的基本画像
 
-多级 KV Cache 不是越多层越好。每加一层，都要付出 metadata、调度、故障恢复和性能抖动的代价。
+中心思想：这是一张常见的工程画像，不是所有设备和后端都严格遵循同一个延迟顺序。例如，远端高速内存网络可能比繁忙的本地存储更快；是否更快要以实际拓扑和队列数据为准。
 
-### 40.5 GPU KV Cache
+## 40.5 GPU KV Cache
 
-如果为了缓存更多历史 prefix，把活跃 decode 的 KV 挤出去，通常得不偿失。
+中心思想：GPU 层服务于当前执行。最重要的任务是让活跃请求的 attention 能按预期读取 KV，并为正在进行的 Prefill 和 Decode 留出所需空间。
 
-### 40.6 CPU KV Cache
+## 40.6 CPU KV Cache
 
-如果 decode 每一步都要从 CPU 拉历史 KV，性能会非常差。因为 decode 是高频小步执行，TPOT 对延迟非常敏感。
+中心思想：CPU DRAM 常用作 GPU 的较大后备层。系统可以把暂时不在 GPU 工作集中的 KV 保存下来，等请求恢复或前缀再次命中时，再按需搬回更快层级。
 
-### 40.7 Local SSD / NVMe KV Cache
+## 40.7 Local SSD / NVMe KV Cache
 
-因此 SSD KV Cache 更适合“恢复前批量加载”，而不是 decode 过程中频繁访问。
+中心思想：本地 SSD/NVMe 可以容纳比 DRAM 更多的冷数据，也可能用于跨请求或进程重启后的缓存恢复。它常适合较冷、能够提前准备、复用后能省下较多 Prefill 的 KV。
 
-### 40.8 Remote KV Cache
+## 40.8 Remote KV Cache
 
-如果远端拉取发生在用户等待首 token 的关键路径上，TTFT 可能明显变差。如果发生在 decode 中间，TPOT 会抖动。
+中心思想：远端 KV Cache 可以由共享存储、独立 KV 服务、远端内存池或其他连接器实现。它的价值通常是跨 worker 复用、持久保存，或支持某种 Prefill/Decode 交接；远端命中不代表数据已经在当前 Decode GPU 上。
 
-### 40.9 Recompute 也是一个层级
+## 40.9 Recompute 也是一个层级
 
-很多人讲多级缓存时只讲 GPU、CPU、SSD、remote store，但在推理系统里，recompute 也应该被看成最后一层。
+中心思想：Recompute（重新计算）没有保存 KV，因此它不是存储层；它是缓存未命中或缓存取回不划算时的一条回退路径。
 
-### 40.10 Offload、Swap、Remote Cache 的区别
+## 40.10 Offload、Swap、Remote Cache 的区别
 
-本节通过对照表梳理“Offload、Swap、Remote Cache 的区别”，围绕概念、核心含义、典型方向、主要目的等维度分析机制差异和适用条件。
+中心思想：这些词在不同框架的文档里可能覆盖不同功能。工程讨论时先问清楚：数据从哪来、搬到哪、是否会暂停请求、以后由谁恢复。这样比只说“支持 offload”更准确。
 
-### 40.11 多级 KV Cache 的基本状态机
+## 40.11 多级 KV Cache 的基本状态机
 
-注意：状态机必须和 scheduler、block manager、prefix cache 一起工作。否则 scheduler 以为 KV 在 GPU，实际已经被换出，就会在 attention kernel 读错地址。
+中心思想：用一条请求说明缓存状态如何变化：
 
-### 40.12 Promote 和 Demote
+## 40.12 Promote 和 Demote
 
-Promote 和 demote 的难点不是拷贝本身，而是何时拷贝、拷贝多少、是否阻塞用户请求。
+中心思想：**Promote** 是把 KV 从较慢层级准备到较快层级；例如从 CPU 或存储读取后，放入 GPU 可以直接使用的缓存。**Demote** 是把较快层级里的暂时不用数据保存到较大后备层，或根据策略复制后释放 GPU 空间。
 
-### 40.13 Prefetch
+## 40.13 Prefetch
 
-Prefetch 是提前把 KV 搬到更快层级 需要关注：GPU 显存被无用 KV 占用；PCIe 或网络带宽被无用 transfer 占用；活跃请求受到干扰；刚 prefetch 的 KV 又被淘汰。
+中心思想：Prefetch 是在请求真正使用 KV 之前，先把可能会用到的数据读到更快层级。例子：请求已经排在队列前部，系统预期它马上运行，于是趁 GPU 处理其他请求时取回它的 KV。
 
-### 40.14 Eviction
+## 40.14 Eviction
 
-在普通缓存里，LRU 是常见策略。但 KV Cache 不能只看最近访问时间。
+中心思想：Eviction 是缓存容量不足时选择哪些可回收数据。LRU 会偏向保留最近访问过的条目；有些系统也提供频率、成本或自定义策略。不同策略适合的请求分布不同，不能只凭“最近使用”判断未来价值。
 
-### 40.15 多级 KV Cache 和 Prefix Cache
+## 40.15 多级 KV Cache 和 Prefix Cache
 
-Prefix cache 关注的是“相同前缀能不能复用”。
+中心思想：Prefix Cache 解决的是“输入前缀能否复用已计算状态”；多级缓存解决的是“这份状态现在在哪里，取回成本是多少”。两者经常协作，但 hit 只是查找结果，不等于数据已经在 GPU 上。
 
-### 40.16 多级 KV Cache 和 PD 分离
+## 40.16 多级 KV Cache 和 PD 分离
 
-PD 分离中，Prefill worker 生成 KV，Decode worker 使用 KV。
+中心思想：PD 分离让 Prefill 和 Decode 由不同实例或资源池执行。Prefill 生成的 KV 要交给 Decode；在最简单的做法中，这是一段阶段间传输。
 
-### 40.17 多级 KV Cache 和 Chunked Prefill
+## 40.17 多级 KV Cache 和 Chunked Prefill
 
-这在实现上很复杂，因为 decode 开始前必须确保完整 KV 可被 attention kernel 正确访问。
+中心思想：Chunked Prefill 会把输入处理拆成多段，因而实现可以在更细的边界上写出或传递 KV。但“每段一算完就一定写入远端”不是通用规则：有的系统会等更大的块，有的会按层或块流式传输，有的 connector 只支持完整状态交接。
 
-### 40.18 调度器需要知道什么
+## 40.18 调度器需要知道什么
 
-多级 KV Cache 不能只由 cache manager 自己决定。scheduler 必须感知 KV 的位置和移动成本。
+中心思想：只知道“Prefix Cache 命中 16,000 个 token”还不够。若这些 KV 在远端，取回它们可能比重新 Prefill 更慢；若在 GPU，复用成本又可能很低。
 
-### 40.19 一个成本模型
+## 40.19 一个成本模型
 
-所以面试里不要把成本模型说成万能公式。它只是帮助解释系统取舍。
+中心思想：不用先背一个复杂公式，先做一组可检查的估算。假设某条缓存有 2 GiB，传输链路在当前负载下实际可提供 20 GiB/s，那么光传这批数据的时间下限约为 100 ms；索引、排队、校验和本地恢复还会继续增加时间。
 
-### 40.20 正确性：KV 不是普通字节缓存
+## 40.20 正确性：KV 不是普通字节缓存
 
-KV Cache 看起来像一段 tensor，但它不是普通 byte cache。
+中心思想：KV 是模型对特定输入和运行配置产生的状态。只看原始 prompt 文本的哈希，不足以保证不同请求能安全复用同一份 KV。
 
-### 40.21 Metadata 设计
+## 40.21 Metadata 设计
 
-KV metadata 的一致性比 KV tensor 本身更容易出 bug。
+中心思想：运行时可以把 metadata 分成几类，不必一开始就设计一张包含所有字段的大表：
 
-### 40.22 引用计数和生命周期
+## 40.22 引用计数和生命周期
 
-Prefix KV 可能被多个请求共享 需要关注：被 attention 读取；被 prefix cache 命中；被 transfer；被 eviction。
+中心思想：假设 R1、R2、R3 都使用同一份 system prompt 前缀。R1 结束后，这份前缀仍可能被 R2 和 R3 使用，所以不能按“创建它的请求已经结束”直接释放。
 
-### 40.23 Partial Block 问题
+## 40.23 Partial Block 问题
 
-Paged KV Cache 通常按 block 管理。
+中心思想：很多分页 KV 实现按 block 管理缓存。若当前前缀只覆盖某个 block 的一部分，剩余位置可能尚未写完，或仍由原请求继续修改。
 
-### 40.24 多租户和安全隔离
+## 40.24 多租户和安全隔离
 
-公共 system prompt 可以单独标记为 global cache，但必须由平台明确声明，而不是自动跨租户共享。
+中心思想：KV 中包含由用户输入形成的模型状态。跨租户共享时，风险不只是读写权限，还可能通过命中速度推测另一个租户是否使用过某个前缀。
 
-### 40.25 网络瓶颈
+## 40.25 网络瓶颈
 
-Remote KV Cache 的瓶颈通常不是“能不能传”，而是“传输是否值得”。
+中心思想：远端读取的实际成本不止是数据大小除以链路标称带宽。还要看：
 
-### 40.26 压缩和量化
+## 40.26 压缩和量化
 
-如果面试官问“能不能把远端 KV 压缩存”，回答可以，但要强调正确性和延迟权衡。
+中心思想：压缩和量化解决的问题相近，但含义不同：
 
-### 40.27 和 Attention Kernel 的关系
+## 40.27 和 Attention Kernel 的关系
 
-Attention kernel 通常希望 KV 已经在 GPU 上，并且布局符合预期。
+中心思想：Attention kernel 需要按运行时约定读取 KV。很多 GPU serving 路径要求数据已位于 GPU 可访问的 block 中，并由 block table 或类似映射定位。
 
-### 40.28 一个简化实现
+## 40.28 一个简化实现
 
-这个伪代码省略了大量细节，但表达了重点 需要关注：先查 prefix；再看 KV 在哪里；再决定 promote、recompute 或等待；最后构建 GPU block table。
+中心思想：下面的伪代码只表达决策顺序，不代表某个框架的 API：
 
-### 40.29 常见策略组合
+## 40.29 常见策略组合
 
-一个务实的起步版本可以这样做 需要关注：GPU 只保留活跃 decode 和高频 full prefix blocks；CPU 保存 idle session KV 和刚被 preempt 的请求 KV；远端只保存明确可跨 worker 复用的公共 prefix；partial block 不进入全局 cache。
+中心思想：初版系统可以按需求逐步增加能力：
 
-### 40.30 常见坑
+## 40.30 常见坑
 
-decode 每步都跨 PCIe 读历史 KV，TPOT 会非常差。CPU 更适合恢复前 promote，而不是每步在线读取。
+中心思想：线上排查可以从一个请求开始，把时间点串起来：索引查询、命中位置、等待、读取、校验、GPU 恢复、Prefill 回退、首 token 和完成。这样能区分缓存没有命中、命中但取回慢、数据不兼容，还是算力队列本身已拥塞。
 
-### 40.31 观测指标
+## 40.31 观测指标
 
-一个高命中率但远端 fetch 很慢的系统，用户体验可能更差。
+中心思想：建议按“查找、搬运、使用、回退、资源”分组观察：
 
-### 40.32 调参思路
+## 40.32 调参思路
 
-如果为了提高 cache hit rate 导致 TPOT 抖动，通常是错误优化。
+中心思想：先明确希望缓存解决什么问题：降低重复 Prefill 计算、保留可恢复会话、减少 GPU 显存占用，还是支持跨 worker 复用。不同目标对应不同数据和指标。
 
-### 40.33 面试官会怎么问
+## 40.33 面试官会怎么问
 
-回答要点：GPU 显存容量有限，而 KV Cache 随序列长度和并发增长很快。活跃 decode KV 需要低延迟留在 GPU，但 idle session、可复用 prefix、PD 分离中等待消费的 KV 可以放到 CPU、SSD 或远端。
+中心思想：**问：为什么需要多级 KV Cache？**
 
-### 40.34 标准回答模板
+## 40.34 标准回答模板
 
-本节梳理“设计一个多级 KV Cache”的回答范围，聚焦沿 GPU、CPU、local SSD/NVMe 与远端存储等层级比较 KV cache 的容量、访问延迟与搬运成本，解释热点迁移、淘汰、异步加载和多级缓存策略，并把结论限定到具体系统与 workload。
+中心思想：如果面试官问“设计一个多级 KV Cache”，可以按请求路径回答：
 
-### 40.35 小练习
+## 40.35 小练习
 
-本节围绕“多级 KV Cache：GPU、CPU 和远端缓存”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：**练习一：手算容量**
 
-### 40.36 本章总结
+## 40.36 本章总结
 
-多级 KV Cache 的核心是把 KV 从 GPU 显存中的临时对象，升级成跨层级、跨节点、可迁移、可淘汰、可预取的系统级资源。
+中心思想：多级 KV Cache 把“缓存有没有命中”扩展成一条完整路径：在哪找到、如何取回、何时就绪、谁在引用、何时可以回收，失败后是等待还是重算。
 
-## 研究证据记录
+## 40.37 研究证据记录
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-pd-disaggregation-evidence-2026-12-02.md)。
+中心思想：本章来源版本、证据边界和未验证项见研究记录。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

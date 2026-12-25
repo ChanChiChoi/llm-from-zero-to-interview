@@ -1,4 +1,4 @@
-# 第 39 章 Chunked Prefill 与 Disaggregated Prefill
+# 第 39 章：Chunked Prefill 与 Disaggregated Prefill
 
 上一章讨论了 Prefill 和 Decode 分到不同实例后，KV Cache 怎样从一边交给另一边。本章接着解决两个容易混为一谈的问题：长输入能不能分段处理？Prefill 和 Decode 一定要运行在同一组 GPU 上吗？
 
@@ -549,6 +549,38 @@ Chunked Prefill 和 Disaggregated Prefill 是两个不同维度：一个改变�
 
 工程上先定义 SLO，复现长短请求混合负载，再沿着请求时间线观察排队、计算、KV 写入、传输和生成。最后用尾延迟、吞吐、公平性和资源成本做判断。
 
-## 研究证据记录
+## 39.39 研究证据记录
 
 本章来源版本、证据边界和未验证项见[研究记录](../../research/book24-chunked-prefill-disaggregated-prefill-evidence-2026-12-09.md)。
+
+## 本章面试题
+
+**Q1：Chunked Prefill 与 Disaggregated Prefill 的区别是什么？**
+回答要点：Chunked Prefill 在单引擎/调度内把长 prompt 分块与 decode/其他请求交错执行，控制 TTFT/显存/阻塞；Disaggregated Prefill 把 prefill 阶段拆到独立资源/池/服务（与 decode 分离/或 prefill 池），涉及 KV 传输/路由/架构；两者可组合但不是同层。
+
+**Q2：Chunked Prefill 解决什么问题？**
+回答要点：长输入 prefill 一次占大计算/显存/激活/延迟，阻塞 decode/新请求/尾/显存峰值；分块按预算/块大小与 decode/其他 prefill 交错，降峰值/改善 TTFT 公平/混合吞吐；但增加调度/位置/KV/中间/状态/跨块/前缀/取消/复杂度和可能延迟/吞吐。
+
+**Q3：Chunked Prefill 怎样影响 TTFT/TPOT/吞吐？**
+回答要点：分块减少长请求一次阻塞/显存峰值，但长请求 TTFT 可能增（分多次）或降（不与 decode 竞争/调度）；decode 步可与 chunk 混合改善利用率但可能增 TPOT/尾；batch/块大小/预算/优先级/模型/长度/内核/调度/负载；需压测 SLO/公平/成本。
+
+**Q4：Chunked Prefill 的实现/正确性难点有哪些？**
+回答要点：把 prompt 按 token/块拆，分块位置/因果 mask/已处理长度/KV 写/块表/前缀缓存/剩余 token/状态；下一次 chunk 读取历史/位置/注意力/缓存；与 decode 混合批/mask/位置/块/内核/显存；取消/错误/抢占/恢复/重试/完成/流式一致；不能把一块当完整输入/漏/重/错位。
+
+**Q5：Disaggregated Prefill 是什么，和 PD 分离有什么关系？**
+回答要点：把 prefill 工作从 decode 或主引擎拆成独立 prefill 服务/池/实例/硬件/调度，可在 PD 分离中作为 P 侧、也可多 P/多 D/独立扩容/批；需路由/KV 传输/请求状态/传输/一致/调度/故障；PD 分离更宽（P+D 分离），Disaggregated Prefill 强调 prefill 分离/资源池。
+
+**Q6：Disaggregated Prefill 的收益/代价是什么？**
+回答要点：收益独立扩缩/硬件/批/调度/TTFT/隔离/吞吐/多模型/复用/公平；代价 KV/状态传输/网络/路由/队列/失败/一致/取消/观测/发布/容量/运维/成本/复杂度；需要流量/长度/比例/网络条件/规模；不是所有场景。
+
+**Q7：Chunked Prefill 与 PD/Disaggregated 怎样选择/组合？**
+回答要点：先判断瓶颈是单引擎长 prefill 混跑/显存峰值还是跨池资源/SLO/独立扩容/网络；单机/小规模先 chunked/调度；大规模/长上下文/波动/隔离/独立硬件考虑 PD/Disagg；可组合（P 内 chunk? /传输 chunk?）；需评估 KV 传输/网络/调度的净收益/失败/回滚。
+
+**Q8：Chunked Prefill 的调度/优先级/公平怎样处理？**
+回答要点：chunk 预算/时长/批/优先级/租户/长短请求/新请求准入/decode 优先/抢占/取消；大请求可能多轮/饥饿/尾/公平；监控用户 TTFT/TPOT/等待/完成/公平/资源/失败；参数/自适应/负载/租户/模型/硬件；试验/回滚。
+
+**Q9：Chunked/Disaggregated Prefill 的指标/验证怎么做？**
+回答要点：测 TTFT/TPOT/尾/吞吐/显存/KV/块/chunk 数/等待/公平/失败/取消/中断/传输/网络/成本；负载长短混合/突发/长上下文/多轮/租户/故障；对照不 chunk/不拆分/不同块/批/比例；用 trace/profile/重复/边界/回滚/未验证。
+
+**Q10：面试中怎样回答 chunked vs disaggregated prefill？**
+回答要点：先澄清问题层/瓶颈/资源/SLO/规模/网络；分别讲 chunked 单引擎分块交错与 disagg 跨池/资源/传输；对比收益/代价/实现/验证；给选择条件和组合/反模式（为架构而拆/无网络评估/忽略 TTFT/TPOT/公平）；不确定/版本/实测边界。

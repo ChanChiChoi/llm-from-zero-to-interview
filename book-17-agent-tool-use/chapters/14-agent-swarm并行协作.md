@@ -176,7 +176,7 @@ $B$ 可表示 token、工具调用、GPU 时间、网络请求或人工审核额
 
 **Swarm 可观测性与归因。** 多个 Agent/子代理使追踪更复杂：
 
-- 每个 worker/session 有 trace context，span 记录任务/父任务、模型/版本、工具/权限决定、输入/输出 artifact 版本、状态/预算/租约/取消、外部执行回执；跨 worker 传播 trace 关联（OpenTelemetry GenAI 语义约定仍在 Development，字段按版本核对）；
+- 每个 worker/session 有 trace context，span 记录任务/父任务、模型/版本、工具/权限决定、输入/输出 artifact 版本、状态/预算/租约/取消、外部执行回执；跨 worker 传播 trace 关联（OpenTelemetry GenAI 语义约定在独立仓库演进，实验性字段和版本/opt-in 机制按使用版本核对）；
 - 共享索引/黑板保存 artifact 引用/版本/owner/状态，原始对话留各自 trace；审计记录“谁基于哪个版本证据、谁批准/执行、是否冲突、是否取消/补偿”；脱敏/访问/保留按数据敏感度；
 - 归因：整体失败沿首分歧定位到规划/分派、单 worker 错误、消息/状态同步、合并/验证、外部执行或权限；自报的“parallel speedup”要绑定任务、模型、预算、总 token、P95 墙钟、单位成功成本与成功切片，而不是只看并行 worker 数。
 

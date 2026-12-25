@@ -1,4 +1,4 @@
-# 第三章：nn.Module 与模型组织
+# 第 3 章：nn.Module 与模型组织
 
 `nn.Module` 是 PyTorch 组织模型的核心抽象。第一章讲的是 tensor，第二章讲的是 autograd；到了真实工程里，我们不会把所有参数、矩阵乘法和激活函数都散写在训练脚本中，而是把它们封装成一个个 module，再组合成完整模型。
 
@@ -10,7 +10,7 @@
 
 可沿三条连续链阅读：先从对象注册树走到参数、buffer 和 optimizer；再从模块状态走到 `state_dict`、checkpoint 和恢复；最后把这些规则放进大模型结构、故障排查、分布式和编译包装中。遇到“参数没更新、模型没迁移或 checkpoint 不匹配”时，都回到同一问题：该状态由哪个对象拥有，是否注册，谁在读取或更新它。
 
-## 0. 本章范围与资料
+## 3.0 本章范围与资料
 
 本章以 PyTorch 2.15 官方 `nn.Module`、`nn.Parameter`、`register_buffer`、`state_dict`、`load_state_dict`、容器、训练/评估模式、模型保存加载和 `torch.compile` 文档为 API 语义依据。文末列出可直接核验的资料入口，并区分 API 事实、工程惯例和目标系统复测；本章的本地代码运行记录会单独标明实际 PyTorch 版本。
 
@@ -1846,3 +1846,29 @@ assert all(checks.values())
 8. 大模型代码应按 embedding、block、attention、MLP、norm、head 等模块清晰组织。
 
 如果你能解释清楚 `nn.Module` 的注册机制、`Parameter` 和 buffer 的区别、`state_dict` 的内容、`train/eval` 的作用，以及常见加载报错的排查路径，就已经具备了阅读和维护大多数 PyTorch 模型代码的基础。
+
+## 本章面试题
+
+**Q1：nn.Module 解决什么问题？forward 与 __call__、注册树和状态管理是什么关系？**
+回答要点：nn.Module 把参数/子模块/buffer/训练状态组织成树，支持参数发现、device/dtype 迁移、state_dict、train/eval、hooks 和优化器分组；调用 model(x) 会触发 __call__（hooks/模式逻辑）再调用 forward，因此应重写 forward 而不是直接绕过 __call__。注册树通过 setattr 把 Parameter/Module 注册到 _parameters/_modules，普通属性不会自动被 optimizer/device/state_dict 管理；理解这一点能解释“参数没注册/没搬到 GPU/没保存”等 bug。
+
+**Q2：Parameter、buffer 和普通属性有什么区别？各自适合什么状态？**
+回答要点：Parameter 是可训练参数（requires_grad=True、进入 parameters()/optimizer/state_dict）；register_buffer 注册非参数状态（如固定 mask/位置编码/统计量），随 .to() 迁移并可按 persistent 决定是否进 state_dict；普通 Python 属性/列表不自动注册，不会迁移/保存/参与 optimizer。反例：用 torch.zeros 存在普通属性里当 mask，模型 .cuda() 后 mask 仍在 CPU；用列表装层/参数不会出现在子模块/参数树；buffer 需要梯度或 optimizer 更新时应用 Parameter。检查 named_parameters/named_buffers/state_dict 可发现注册遗漏。
+
+**Q3：Sequential、ModuleList、ModuleDict、ParameterList 有什么区别？动态层怎样正确注册？**
+回答要点：Sequential 按顺序串联且 forward 直接顺序执行，适合简单流水线但控制流/多输出/条件执行受限；ModuleList 是模块列表不自动 forward，用于循环/索引选择；ModuleDict 按 key 存模块用于分支/任务；ParameterList 管理一组参数。动态添加层必须用 add_module/ModuleList append/ModuleDict 等注册，不能把模块放在普通 Python list 或直接覆盖已有模块名；重复模块共享/命名/state_dict key 要清楚。用 named_modules()/state_dict() 核对注册和前缀，DDP/FSDP/compile 对包装/动态模块边界要求谨慎。
+
+**Q4：state_dict、保存/加载模型、strict=True/False、train/eval 和 .to() 各自管什么？**
+回答要点：state_dict 是模块参数/buffer（和可选优化器状态）映射，保存键名/张量；加载时模型结构、键名/shape/dtype/并行包装必须匹配；strict=True 缺键/多键报错，strict=False 可部分加载但需检查 missing/unexpected keys、冻结/初始化/版本兼容，不能默认放过。保存/加载模型权重不等于保存训练状态（optimizer/scheduler/step/RNG/data sampler/AMP scaler）；train()/eval() 只切换模块训练/评估标志（dropout/BN 等），不关闭梯度；.to(device/dtype) 迁移参数/buffer 但不会改普通 Python 属性/外部张量。要分别管理模型状态和训练状态。
+
+**Q5：train() 和 eval() 改变什么？为什么 model.eval() 后输出仍可能变化？**
+回答要点：train()/eval() 递归设置 training 标志，影响 dropout/批量归一化等模块的前向行为；它不关闭梯度计算，也不改变优化器/参数 requires_grad，所以验证仍需 no_grad/inference_mode。eval 后仍变化可能因为：忘记 no_grad 导致图/随机性、模型有自定义随机层未按 training 分支、数据顺序/预处理随机、BN running stats/不同 batch、dropout 子模块未正确注册/实现、GPU 非确定性/AMP、缓存/状态未重置。逐层对比 training 模式/随机种子/输入，检查 buffer/BN/dropout/自定义 forward；不要只调用 eval 就认为可复现。
+
+**Q6：hooks、apply、children/modules 遍历和参数分组/冻结要注意什么？**
+回答要点：apply 递归初始化/修改子模块；children 直接子模块、modules 递归全部；named_parameters/parameters 去重/共享参数，可能影响优化器分组/计数量；钩子可在 forward/backward 前后观察/修改输入输出/梯度，但频繁 .item()/CPU 同步/原地修改会伤性能/正确性。冻结参数设置 requires_grad=False 或仅把可训练参数交给 optimizer；LoRA/adapter 需检查 base 参数冻结、adapter 注册/保存/加载/合并；hooks 不会随 state_dict 保存，恢复训练/推理时要重新注册。遍历/修改时避免在迭代中增删子模块。
+
+**Q7：DDP、FSDP 和 torch.compile 对 Module 的边界有哪些影响？**
+回答要点：DDP 包装模块后参数名/state_dict 可能出现 module. 前缀，优化器应在包装前/按正确参数引用创建；FSDP 分片参数/优化器状态，state_dict 需 full/sharded 约定与 checkpoint 工具处理；两者都要求所有参数被正确注册、参与 forward/通信，冻结/未用参数/动态模块可能引发同步/挂起。torch.compile 对 forward/动态控制流、dict/list 结构、可变属性、graph break/重编译有影响，应验证编译前后数值/state_dict/训练步一致；这些是版本化接口边界，不保证任意包装/动态结构兼容。
+
+**Q8：参数未注册、eval 仍随机、加载 checkpoint 报错三类 bug 怎样定位和验证？**
+回答要点：未注册参数：检查 named_parameters/state_dict/optimizer param_groups 是否包含期望张量、模块是否用普通 list/dict 保存、是否被赋值成普通 tensor/重新赋值覆盖注册；用 .to(device)/device 检查。eval 随机：检查 model.eval() 是否递归生效、自定义 forward 的 training 分支/随机数、dropout/BN、数据/种子/AMP/缓存。加载报错：打印/比较 state_dict keys/shape/dtype、模型结构/包装前缀、strict 缺失/多余、checkpoint 版本/保存对象；先加载到干净模型并报 missing/unexpected，再决定迁移/映射/严格程度。三类都需最小复现和修复后回归。

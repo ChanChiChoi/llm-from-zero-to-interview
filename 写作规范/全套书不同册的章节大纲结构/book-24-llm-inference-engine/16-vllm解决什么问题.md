@@ -1,83 +1,83 @@
-# 第 16 章 vLLM 解决什么问题
+# 第 16 章：vLLM 解决什么问题 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章从 MiniEngine 的能力边界解释 vLLM 面对的问题，聚焦 PagedAttention、KV block 管理、continuous batching 与调度如何应对变长请求、缓存碎片和动态批处理，并区分论文贡献与版本实现。
+第二部分我们从 0 搭了 MiniEngine。现在让它接收三个请求：A 已经开始 decode，B 刚做完 prefill，C 在 waiting queue 里等着。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 16.0 本讲范围与资料
+## 16.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：从 MiniEngine 的能力边界解释 vLLM 面对的问题，聚焦 PagedAttention、KV block 管理、continuous batching 与调度如何应对变长请求、缓存碎片和动态批处理，并区分论文贡献与版本实现。
+中心思想：本章聚焦四件事：
 
-### 16.1 为什么要从 MiniEngine 过渡到 vLLM
+## 16.1 为什么要从 MiniEngine 过渡到 vLLM
 
-本节从 MiniEngine 已具备的基础链路及其批处理、KV 管理和调度限制出发，说明转向 vLLM 所要解决的并发、显存效率与请求动态变化问题。
+中心思想：MiniEngine 已经会把请求放进 waiting queue、选择请求做 prefill、让 DecodeGroup 继续生成，并在结束后清理请求。它适合教学，因为你能逐行追踪状态。
 
-### 16.2 vLLM 的核心定位
+## 16.2 vLLM 的核心定位
 
-它不是完整 AI Infra，也不是完整企业推理平台。它可以提供 HTTP server 和 API 兼容能力，但它的核心价值仍然在模型执行、调度和内存管理。
+中心思想：从工程分层看，vLLM 是模型推理与 serving engine。当前文档展示了 Python 离线入口、在线 API server、Engine Core、scheduler、KV cache 管理和 GPU worker 等组件；在线部署也可以提供 HTTP API。
 
-### 16.3 vLLM 之前的痛点
+## 16.3 vLLM 之前的痛点
 
-其中 `A_t` 是第 `t` 轮仍在 decode 的请求数。可以用几类问题理解 vLLM 的架构动机：KV block 如何分配和回收，scheduler 每轮选择哪些请求，兼容前缀如何复用，请求结束或失败后怎样清理状态，以及运行指标如何揭示瓶颈。
+中心思想：沿一次请求的生命周期看问题，比先背几个术语容易。
 
-### 16.4 PagedAttention 解决什么
+## 16.4 PagedAttention 解决什么
 
-它的直觉来自操作系统虚拟内存分页：不要要求一个请求的 KV Cache 在物理显存中连续存放，而是把 KV Cache 切成固定大小的 block，通过映射表把逻辑 token 位置映射到物理 block。
+中心思想：先看操作系统分页的直觉：程序使用逻辑地址，不要求对应内容在物理内存里一整段连续。PagedAttention 借用这种“逻辑位置和物理位置分开映射”的思路管理 KV Cache。
 
-### 16.5 Continuous Batching 解决什么
+## 16.5 Continuous Batching 解决什么
 
-Continuous batching，也叫 iteration-level scheduling，解决动态请求流问题。
+中心思想：静态批处理常见的问题是：一批请求被当作一个整体执行，快请求结束后仍受慢请求牵制，新请求要等这一批结束才能开始。Orca 论文提出在模型每次迭代之间重新调度：engine 返回本轮输出后，scheduler 可以移除完成请求，再选择下一轮请求。
 
-### 16.6 vLLM 和 MiniEngine 的对比
+## 16.6 vLLM 和 MiniEngine 的对比
 
-这个对比能帮助你理解 vLLM 不是“更复杂的 generate”，而是把 MiniEngine 的痛点系统工程化解决。
+中心思想：以下比较的是本书的教学版 MiniEngine 与 vLLM 当前 V1 文档所描述的系统方向。MiniEngine 是为了讲清机制而简化的，不是与 vLLM 同规格的竞品。
 
-### 16.7 vLLM 不只是 PagedAttention
+## 16.7 vLLM 不只是 PagedAttention
 
-面试里只说“vLLM 用 PagedAttention 提升吞吐”是不够的。要能讲请求如何进入、如何分配 block、如何调度 prefill/decode、如何释放 cache。
+中心思想：PagedAttention 很重要，但一个请求能完成还需要许多组件一起工作。当前 vLLM V1 架构文档把在线路径大致分成：
 
-### 16.8 vLLM 的请求视角
+## 16.8 vLLM 的请求视角
 
-这和我们前面写的 MiniEngine 生命周期相同，只是每个环节更精细、更高效。
+中心思想：把一次共享前缀请求从头跟到尾：
 
-### 16.9 为什么 KV Cache 是 vLLM 的核心
+## 16.9 为什么 KV Cache 是 vLLM 的核心
 
-LLM serving 的显存大头通常包括模型权重和 KV Cache。
+中心思想：模型权重通常是在服务启动时加载的一块固定成本。KV Cache 则随活动请求和已处理上下文变化：请求越多、上下文越长、输出越长，需要保留的状态通常越多。
 
-### 16.10 为什么调度是 vLLM 的核心
+## 16.10 为什么调度是 vLLM 的核心
 
-只有 KV Cache 管理还不够。请求还需要被合理调度。
+中心思想：有空闲 KV blocks 不代表请求就会自动高效运行。scheduler 还要决定每一步把计算预算给谁：继续推进正在生成的请求，还是处理等待请求的 prompt，是否分块处理长 prompt，cache 不够时要不要抢占某个运行请求。
 
-### 16.11 vLLM 适合什么场景
+## 16.11 vLLM 适合什么场景
 
-例如，极致低延迟单请求、特定硬件上的 TensorRT-LLM 优化、复杂结构化生成和 agent runtime，也可能选择其他框架或组合方案。
+中心思想：当你有多条在线生成请求、输入输出长度不一，需要服务端维护 KV Cache 并希望 scheduler 动态管理请求时，vLLM 是一个值得评估的候选。它还提供 API server、模型执行和多种调度/缓存功能，适合用来学习现代 serving engine 的组成。
 
-### 16.12 vLLM 与其他 runtime 的关系
+## 16.12 vLLM 与其他 runtime 的关系
 
-vLLM 的优势在于通用 LLM serving、PagedAttention、continuous batching、生态和易用性。
+中心思想：实际项目可能评估 vLLM、SGLang、TensorRT-LLM、TGI、Triton backend 或 llama.cpp 等系统。它们的目标硬件、模型覆盖、API、调度、KV 管理和部署方式不完全相同；不能只看一个榜单或一张吞吐表就下结论。
 
-### 16.13 如何阅读 vLLM 源码
+## 16.13 如何阅读 vLLM 源码
 
-例如看到 block table，就问：它是不是把逻辑 token block 映射到物理 KV block？看到 scheduler，就问：它这轮选择了哪些 prefill 和 decode？
+中心思想：读源码先固定版本。文档里的类名、文件路径、配置项和 process topology 会变化；当前 `latest` 文档只能说明检索时版本的架构，不能自动代表你线上部署的 tag。
 
-### 16.14 常见误区
+## 16.14 常见误区
 
-vLLM 的核心是 serving engine：KV Cache 管理、调度、batching、worker/executor 和 streaming，不是简单加速单次 generate。
+中心思想：**误区一：vLLM 只是把单次 `generate()` 跑得更快。** 它提供的是 serving engine 和相关入口，核心还包括多请求调度、KV Cache 和生命周期管理。
 
-### 16.15 面试追问
+## 16.15 面试追问
 
-本节集中追问“vLLM 主要解决什么问题”、“为什么 KV Cache 管理是 LLM serving 的核心”、“PagedAttention 的直觉是什么”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：**问：vLLM 主要解决什么问题？**
 
-### 16.16 小练习
+## 16.16 小练习
 
-本节围绕“vLLM 解决什么问题”安排架构或状态图、机制解释、机制推理等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 16.17 本章小结
+## 16.17 本章小结
 
-vLLM 解决的不是“如何调用模型生成文本”这么简单的问题，而是高并发 LLM serving 的系统问题：KV Cache 如何高效管理，请求如何动态调度，finished 请求如何释放资源，新请求如何加入运行中的 batch，显存如何更高效利用。
+中心思想：MiniEngine 帮我们看清基础请求流程，也让固定 DecodeGroup、简化 cache 管理和请求生命周期边界显现出来。vLLM 把 KV Cache 和调度作为 serving engine 的核心资源来管理。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

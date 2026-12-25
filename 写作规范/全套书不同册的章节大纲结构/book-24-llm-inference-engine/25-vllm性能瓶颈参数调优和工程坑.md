@@ -1,123 +1,123 @@
-# 第 25 章 vLLM 性能瓶颈、参数调优和工程坑
+# 第 25 章：vLLM 性能瓶颈、参数调优和工程坑 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章以请求生命周期和用户侧指标组织 vLLM-like 引擎调优，从 TTFT、TPOT、吞吐、显存、batch/token budget、并行和量化逐项定位瓶颈，要求先建立测量基线和 workload 条件再取舍参数。
+线上服务慢下来时，最容易做错的一步是先把 batch 调大、再加 GPU，最后换量化。这样做可能把一个问题换成另一个问题：第一个 token 来得更快了，后续输出却更卡；平均吞吐变高了，排在队尾的请求却更慢。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 25.0 本讲范围与资料
+## 25.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：以请求生命周期和用户侧指标组织 vLLM-like 引擎调优，从 TTFT、TPOT、吞吐、显存、batch/token budget、并行和量化逐项定位瓶颈，要求先建立测量基线和 workload 条件再取舍参数。
+中心思想：本章以 vLLM v0.32.0 的 V1 serving 文档为参数和指标的参考版本。不同版本、模型、硬件和部署方式的默认值可能变化；其他推理框架也可能使用不同名称或统计口径。
 
-### 25.1 本章目标
+## 25.1 本章目标
 
-本节列出本章的可检验目标，涵盖：vLLM-like 服务性能问题应该按哪些指标拆解；TTFT 高、TPOT 高、吞吐低、显存 OOM 分别怎么排查；max_num_batched_tokens、max_num_seqs、gpu_memory_utilization、max_model_len 分别影响什么；chunked prefill、prefix cache、preemption、TP/PP/DP 分别如何参与调优；为什么 GPU 利用率低不一定是模型 kernel 慢。
+中心思想：读完后，你应该能拿到一张服务监控图，按证据回答四个问题：
 
-### 25.2 调优前先拒绝一个误区
+## 25.2 调优前先拒绝一个误区
 
-这不是工程调优，而是碰运气 需要关注：当前瓶颈在哪里？；调这个参数会改善哪个指标？；会牺牲哪个指标？；对 p95/p99 是否有副作用？。
+中心思想：假设你负责一个企业知识库问答服务。它跑在四张 GPU 上，流量里既有短问题，也有带长文档的 RAG 请求。某天业务同学反馈“模型变慢了”。
 
-### 25.3 指标总览：不要只看 QPS
+## 25.3 指标总览：不要只看 QPS
 
-如果只有平均 QPS 和平均 latency，你几乎无法判断真正瓶颈。
+中心思想：先把指标按它能回答的问题分组。下面这些 vLLM 指标名是 v0.32 文档中的名称；具体部署应以当前运行版本暴露的 /metrics 为准。Production Metrics
 
-### 25.4 把请求生命周期拆开
+## 25.4 把请求生命周期拆开
 
-TTFT 主要由这些部分组成
+中心思想：把一次请求想成在服务站里经过几道窗口。每个窗口都要记录进入和离开的时间，才知道它在哪一站停久了。
 
-### 25.5 TTFT 高怎么排查
+## 25.5 TTFT 高怎么排查
 
-注意：提高 `max_num_batched_tokens` 可能改善 TTFT，但也可能让 decode TPOT 抖动，所以必须同时看 streaming 体验。
+中心思想：继续用知识库问答服务。以下仅是教学示例：某次发布后，客户端 p95 首 token 从约 0.8 秒升到约 1.7 秒；首 token 之后的输出速度基本没变。
 
-### 25.6 TPOT 高怎么排查
+## 25.6 TPOT 高怎么排查
 
-TPOT 高表示后续 token 输出慢，用户看到“打字很慢”。
+中心思想：TPOT 高时，用户通常已经看到首 token，但后续输出像慢速打字。先确定慢的是模型内部 decode，还是 token 已生成但没有顺利送到用户手上。
 
-### 25.7 吞吐低怎么排查
+## 25.7 吞吐低怎么排查
 
-本节围绕“吞吐低怎么排查”梳理：GPU utilization 低；output tokens/s 低；QPS 上不去；waiting queue 很短但 GPU 不满。
+中心思想：吞吐低有两种完全不同的情况：
 
-### 25.8 显存 OOM 怎么排查
+## 25.8 显存 OOM 怎么排查
 
-不要只看 `nvidia-smi`。vLLM 可能预分配 KV cache pool，显存不回落不一定是泄漏；要看 free blocks、used blocks、allocation failures 和 active requests。
+中心思想：先辨别是启动时 OOM，还是服务运行一段时间后 OOM。两类问题的证据不同。
 
-### 25.9 preemption 频繁意味着什么
+## 25.9 preemption 频繁意味着什么
 
-vLLM 优化文档中提到，当 KV cache 空间不足以处理所有 batched requests 时，系统可能 preempt 某些请求，后续 recompute。
+中心思想：可以把 KV cache 想成一组正在被请求占用的工作台。新请求需要空间时，服务可能先让某些请求暂停，释放部分工作台；等空间合适后再重新计算。vLLM V1 文档说明其默认抢占模式是 RECOMPUTE，重新计算会增加端到端耗时。
 
-### 25.10 `max_num_batched_tokens` 怎么调
+## 25.10 `max_num_batched_tokens` 怎么调
 
-`max_num_batched_tokens` 控制每个 engine step 最多处理多少 tokens。
+中心思想：把这个参数理解为 scheduler 一轮最多安排多少 token 工作。它不是并发请求数，也不等于一个请求的最大长度。一个 iteration 可能混合多个请求的 decode token 和 prompt prefill token。
 
-### 25.11 `max_num_seqs` 怎么调
+## 25.11 `max_num_seqs` 怎么调
 
-`max_num_seqs` 控制同时参与调度的最大 sequence 数。
+中心思想：把 max_num_seqs 理解成一次 iteration 最多处理多少条 sequence。它不是 QPS 上限，也不直接表示 GPU 上当前一定同时跑满这么多请求。
 
-### 25.12 `gpu_memory_utilization` 怎么调
+## 25.12 `gpu_memory_utilization` 怎么调
 
-`gpu_memory_utilization` 控制 vLLM 可使用 GPU 显存的比例，通常影响 KV cache 预留空间。
+中心思想：这个参数是 vLLM 实例可使用设备显存的比例限制，不等于“全部分给 KV cache 的比例”。引擎还要为权重、图捕获、工作区和运行时资源留空间。
 
-### 25.13 `max_model_len` 和上下文预算
+## 25.13 `max_model_len` 和上下文预算
 
-`max_model_len` 决定模型允许的最大上下文长度，也会影响 memory profiling 和容量估算。
+中心思想：max_model_len 是允许的 prompt 与输出上下文总长度上限。它不是一个承诺：任何请求都能在最大并发下以同样速度跑满这个长度。v0.32 文档允许从模型配置推导长度，也允许设置 auto 让服务选择显存能容纳的最大长度；自动选择结果依赖当前硬件与配置。
 
-### 25.14 Chunked prefill 怎么看
+## 25.14 Chunked prefill 怎么看
 
-Chunked prefill 把长 prompt prefill 拆成多个小块，和 decode 混合调度。
+中心思想：长 prompt 的 prefill 一次占用很多计算；decode 请求则需要频繁回来生成下一个 token。Chunked prefill 就像把一大批输入拆成几段，给长输入和正在生成的请求轮流安排执行机会。
 
-### 25.15 Prefix cache 怎么调
+## 25.15 Prefix cache 怎么调
 
-Prefix cache 的目标是减少重复前缀 prefill。
+中心思想：前缀缓存适合重复使用相同开头的请求，例如固定的 system prompt 或大量相同的工具说明。vLLM 的缓存按 KV block 中的 token 以及该 block 之前的 prefix token 形成 hash；真正复用的前提是 token 前缀匹配，不是文字大意相似。
 
-### 25.16 并行策略怎么参与调优
+## 25.16 并行策略怎么参与调优
 
-本节围绕“并行策略怎么参与调优”梳理解决单卡放不下和权重显存压力、可给 KV cache 腾空间、但增加通信，可能伤害 TPOT等关键内容，说明其在请求执行或资源管理中的作用。
+中心思想：用同一模型和请求流量来比较并行方式，先回答“单个模型副本能否装下”，再回答“需要更多副本提高总吞吐吗”。
 
-### 25.17 CPU 瓶颈和 NUMA 问题
+## 25.17 CPU 瓶颈和 NUMA 问题
 
-vLLM V1 多进程架构下，至少有 API server、engine core 和每个 GPU worker 需要 CPU。
+中心思想：GPU 利用率低但队列在增加时，要看 GPU 外面的工作有没有把任务送到 GPU。vLLM V1 的 API server 要处理 HTTP、tokenization 和输入处理；engine core 负责 scheduler；GPU worker 负责模型计算。
 
-### 25.18 Streaming 和输出链路坑
+## 25.18 Streaming 和输出链路坑
 
-如果 model token time 正常但 client receive time 抖动，继续优化 model runner 没意义。
+中心思想：模型已经生成 token，不等于用户已经收到 token。排查流式体验时要把三处时间分开记录：
 
-### 25.19 多模态 serving 的特殊调优
+## 25.19 多模态 serving 的特殊调优
 
-本节围绕“多模态 serving 的特殊调优”梳理：media loading CPU；processor cache；encoder cache；vision/audio encoder activation。
+中心思想：图像、视频和音频请求比纯文本多了媒体读取、processor、encoder 和中间张量。先记录每种模态的数量、尺寸或时长，再看 CPU 处理时间、processor cache 命中、encoder 用时、显存和实际 prompt token。
 
-### 25.20 量化不是只看显存
+## 25.20 量化不是只看显存
 
-量化可以降低权重显存，但不一定提升速度 需要关注：kernel 不一定更快；dequant 开销可能抵消收益；小 batch 下通信或调度仍是瓶颈；KV Cache 没有同步变小。
+中心思想：权重量化可能减少模型权重的显存占用，但不能据此直接推导出吞吐或延迟一定改善。实际表现取决于硬件是否支持相应实现、运行时选中的 kernel、batch 形状和工作负载。
 
-### 25.21 调优实验应该怎么做
+## 25.21 调优实验应该怎么做
 
-压测流量必须覆盖真实长度分布：短 prompt、长 prompt、短输出、长输出、RAG、多轮对话、峰值并发。
+中心思想：实验的关键是可复现，而不是参数组合得多。先固定模型、tokenizer、vLLM 版本、GPU 型号和拓扑、模板、采样参数，以及代表性的输入输出长度。
 
-### 25.22 常见线上事故和处理
+## 25.22 常见线上事故和处理
 
-处理：先看 queue、route、API server CPU、input length、prefix cache hit、RAG 前置耗时。不要先换 kernel。
+中心思想：事故处理中先保存一小段时间窗口的请求 ID、配置、版本、核心指标和相关日志。只看整个集群的平均值，常会把单实例、单业务或单长度分布的异常藏起来。
 
-### 25.23 上线调优的安全策略
+## 25.23 上线调优的安全策略
 
-调优可能改善平均吞吐，但伤害尾延迟或质量。生产系统要以 SLA 和成本综合判断。
+中心思想：让改动先经过一条可撤回的路径：
 
-### 25.24 面试官会怎么问
+## 25.24 面试官会怎么问
 
-回答要点：拆 queue、tokenizer、prefill、prefix cache、KV block admission、前置 RAG/tool 链路。看 input length、prefill tokens/s、waiting queue 和 cache hit length。
+中心思想：**问：vLLM 首 token 时间升高，你会先调哪个参数？**
 
-### 25.25 标准回答模板
+## 25.25 标准回答模板
 
-本节梳理“你会如何调优 vLLM serving”的回答范围，聚焦以请求生命周期和用户侧指标组织 vLLM-like 引擎调优，从 TTFT、TPOT、吞吐、显存、batch/token budget、并行和量化逐项定位瓶颈，要求先建立测量基线和 workload 条件再取舍参数。
+中心思想：如果面试官问“你会如何调优 vLLM serving”，可以用自己的经历替换下面的场景，但保留先观测、再改动、后验证的顺序：
 
-### 25.26 小练习
+## 25.26 小练习
 
-本节围绕“vLLM 性能瓶颈、参数调优和工程坑”安排调度或系统设计、对比分析、机制解释等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：自查标准：每个答案都能说清“观察什么、如何判断、先改什么、可能牺牲什么、怎样验证”。如果只列参数名，没有诊断证据，就还没有完成练习。
 
-### 25.27 本章总结
+## 25.27 本章总结
 
-TTFT 主要受 queue、tokenizer、prefill、prefix cache 和前置链路影响；TPOT 主要受 decode step、KV cache 读取、通信、调度和 streaming 链路影响；吞吐受 batch 填充、token budget、GPU/CPU 协同和并行策略影响；显存则由权重、KV cache、CUDA graph、workspace、prefix cache 和多模态缓存共同决定。
+中心思想：性能调优从一条用户请求开始。先用客户端与服务端的时间戳区分等待、prefill、decode 和返回链路，再结合请求长度、队列、KV、CPU/GPU 与缓存数据找瓶颈。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

@@ -1,135 +1,135 @@
-# 第 32 章 Multi-turn、Tool Use 和 Agent Serving 支持
+# 第 32 章：Multi-turn、Tool Use 和 Agent Serving 支持 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章把单轮生成扩展为带历史、分支与工具调用的多轮 agent serving，说明 chat template、tool schema/parser、工具权限执行、结果回灌、prefix reuse 与流式状态如何协作并受安全边界约束。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 32.0 本讲范围与资料
+## 32.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：把单轮生成扩展为带历史、分支与工具调用的多轮 agent serving，说明 chat template、tool schema/parser、工具权限执行、结果回灌、prefix reuse 与流式状态如何协作并受安全边界约束。
+中心思想：先从一个真实业务问题开始：用户说“查一下订单 A104，商品到货时破损了，帮我看看能不能退”。系统要先识别订单，再判断退货条件；如果确实要提交退货，还可能要等用户确认。
 
-### 32.1 本章目标
+## 32.1 本章目标
 
-本节列出本章的可检验目标，涵盖：Multi-turn chat 在 runtime 中为什么不是普通单请求；Tool use 的请求、生成、解析、执行、回灌流程是什么；SGLang tool parser、structured output、tool_choice 分别解决什么问题；Agent serving 为什么会产生多次 generation 和树状 prefix sharing；RadixAttention 如何帮助多轮和 agent trajectory 复用 KV cache。
+中心思想：读完本章，你应该能把一次工具型对话按时间顺序讲清楚：用户消息如何进入模型，模型如何提出工具调用，服务端如何把它解析出来，应用如何校验和执行，结果如何回到下一轮模型输入。
 
-### 32.2 从单轮 chat 到多轮状态
+## 32.2 从单轮 chat 到多轮状态
 
-从 OpenAI-compatible API 看，请求是 `messages` 列表。
+中心思想：普通单轮问答通常只需要一次模型请求。应用把 system 和 user 消息发给推理服务，模型生成一段回答，请求结束。
 
-### 32.3 多轮 chat 的 runtime 状态
+## 32.3 多轮 chat 的 runtime 状态
 
-很多系统会把应用层状态放在上层服务或 agent framework 中，而 SGLang Runtime 负责高效执行每次 generation。
+中心思想：做问题排查时，先问“这个状态由谁拥有”，通常比先查模型参数更有效。
 
-### 32.4 Chat template 为什么影响 cache
+## 32.4 Chat template 为什么影响 cache
 
-Multi-turn serving 的 cache 命中率，很多时候不是 runtime 算法问题，而是 prompt 拼接稳定性问题。
+中心思想：模型接收的不是应用里那份可读的 `messages` 字典，而是经过 chat template 转换后的 token 序列。模板会把角色、分隔符、工具说明和消息内容放到模型训练时习惯的格式里。
 
-### 32.5 Tool use 的基本流程
+## 32.5 Tool use 的基本流程
 
-注意：工具执行通常不在 LLM runtime 内部完成。
+中心思想：把工具调用看成一次“模型提出操作，应用决定怎么处理”的往返，能避免把模型输出误认为工具已经运行。
 
-### 32.6 Tool schema 是什么
+## 32.6 Tool schema 是什么
 
-在 SGLang 中，tool use 可以结合 tool parser、chat template、structured output 和 tool choice 来实现更可靠的函数调用。
+中心思想：Tool schema 是模型可见的工具说明和参数约定。它告诉模型：工具叫什么、适合什么任务、需要哪些字段，以及字段大致是什么类型。
 
-### 32.7 Tool parser 的作用
+## 32.7 Tool parser 的作用
 
-有的输出 JSON。 有的输出特殊 tag。
+中心思想：不同模型可能使用不同格式表达工具调用：有的用特殊 token 包围，有的生成 JSON 风格内容，有的采用其他约定。Tool parser 的作用是识别所选模型的输出，并转换成服务接口返回的结构化 `tool_calls`。
 
-### 32.8 Tool choice
+## 32.8 Tool choice
 
-SGLang 文档提到 tool_choice 可通过 EBNF grammar 等方式实现更可靠的工具调用行为。
+中心思想：Tool choice 用来限制模型本轮是否可以调用工具，或指定允许它调用哪一个工具。不同 API 和推理服务支持的选项可能不同；常见概念包括由模型自行决定、禁止调用、要求至少调用一个工具，或指定某个工具。
 
-### 32.9 Tool call 的结构化约束
+## 32.9 Tool call 的结构化约束
 
-本节围绕“Tool call 的结构化约束”梳理：JSON schema 约束 arguments；Structural tag 约束 begin/end 标签；EBNF 约束 tool_choice；Parser 解析模型专属格式。
+中心思想：从请求到执行，至少有五道不同的关口：
 
-### 32.10 工具执行不等于模型推理
+## 32.10 工具执行不等于模型推理
 
-Tool use 往往跨越 LLM runtime 和应用系统边界。
+中心思想：订单例子至少跨越两个运行环境：
 
-### 32.11 Agent loop 是什么
+## 32.11 Agent loop 是什么
 
-Agent loop 是多轮 tool use 的泛化。
+中心思想：Agent loop 是围绕模型和工具反复运行的控制流程：请求模型，判断它要回答还是调用工具；如果要调用，就校验并运行工具，再把结果交回模型。这个循环可以由业务应用或 Agent 框架实现。
 
-### 32.12 Agent trajectory 的 prefix sharing
+## 32.12 Agent trajectory 的 prefix sharing
 
-只对新增 observation 和下一轮 user/tool message 后的 suffix 做计算。
+中心思想：一次 Agent 任务的消息历史可以看成一条执行轨迹：稳定的 system 指令和工具描述在前面，后面逐渐增加用户消息、模型回复、工具调用和工具结果。
 
-### 32.13 Agent serving 和普通 chat serving 的差异
+## 32.13 Agent serving 和普通 chat serving 的差异
 
-因此 agent serving 不能只按单次 chat completion 的 QPS 来评估。
+中心思想：一个普通问答请求经常可以用一次生成完成。Agent 任务可能需要多次生成、多个工具调用、等待外部服务、分支选择和失败恢复。
 
-### 32.14 Scheduler 面临的新问题
+## 32.14 Scheduler 面临的新问题
 
-同一个 agent session 的后续 generation 如果打到同一个 runtime，更容易命中 prefix cache。
+中心思想：对推理 scheduler 来说，每次模型生成仍然是一次请求；对业务系统来说，这些请求可能属于同一项长任务。两种视角要分开。
 
-### 32.15 Session-aware routing
+## 32.15 Session-aware routing
 
-在多副本 serving 中，同一个 session 如果每轮都打到不同 runtime，prefix cache 命中会变差。
+中心思想：如果同一会话的前几轮和新一轮请求落到不同模型副本上，新副本未必留有这段对话的 KV cache。把同一会话尽量路由到同一副本，有机会保留局部缓存的复用机会。
 
-### 32.16 Context growth 和裁剪
+## 32.16 Context growth 和裁剪
 
-如果每轮裁剪策略不稳定，token prefix 会变化，cache 命中下降。
+中心思想：每次把工具结果加入历史，下一轮输入都可能变长。Agent 连续搜索网页、读取长文档或返回大段数据库内容时，输入 token 会很快增长，导致 prefill 变慢、显存压力增加，甚至超过上下文长度限制。
 
-### 32.17 Tool result 回灌
+## 32.17 Tool result 回灌
 
-工具结果通常作为 `role=tool` message 回到模型上下文。
+中心思想：工具执行后，应用要把结果按当前 API 协议放回消息历史。常见 Chat Completions 流程会在 assistant 工具调用后附加与调用 ID 匹配的 `tool` 消息。
 
-### 32.18 Tool errors 和恢复
+## 32.18 Tool errors 和恢复
 
-Serving runtime 需要支持 abort、timeout 和资源清理。
+中心思想：先区分失败发生在哪一层，再决定重试：
 
-### 32.19 Parallel tool calls
+## 32.19 Parallel tool calls
 
-Parallel tool calls 能降低 agent wall-clock latency，但会增加外部系统压力和错误处理复杂度。
+中心思想：当多个工具互不依赖时，可以并行执行来缩短等待。例如用户询问“订单 A104 目前在哪、是否符合退货期限”，查物流和查退货政策可能可以同时开始。
 
-### 32.20 Agent search 和分支
+## 32.20 Agent search 和分支
 
-这类 workload 比普通 chat 更接近 SGLang 论文里的复杂 LLM programs。
+中心思想：有些 Agent 会先探索多个可能路径，例如同时检索不同资料源、生成几个候选计划，再比较结果。每多一个分支，就会增加模型 token、工具请求、外部等待和失败处理。
 
-### 32.21 Agent serving 的指标
+## 32.21 Agent serving 的指标
 
-这些指标要分层看，否则很难判断慢在模型、runtime、工具还是 agent 逻辑。
+中心思想：指标要能回答“任务为什么慢、为什么失败、成本花在哪里”。建议至少分三层观察：
 
-### 32.22 安全边界
+## 32.22 安全边界
 
-Tool use 和 agent serving 必须考虑安全。
+中心思想：模型生成的工具调用只是待处理的建议。应用必须在执行前独立验证身份、权限和业务规则。OWASP 将因功能过多、权限过宽或自主程度过高而导致有害操作的风险归为 Excessive Agency，并建议限制扩展功能和权限、按用户上下文执行，并对高影响操作设置独立审批。
 
-### 32.23 和 speculative decoding 的关系
+## 32.23 和 speculative decoding 的关系
 
-Agent 场景中 speculative decoding 可能有帮助，也可能收益有限。
+中心思想：Speculative decoding 优化的是模型生成 token 的过程。若模型在 Agent 任务中需要生成较长的分析、说明或工具参数，它可能帮助缩短某一轮的生成时间；它不会替你执行工具，也不会让数据库或第三方 API 更快。
 
-### 32.24 和 structured output 的关系
+## 32.24 和 structured output 的关系
 
-Tool use 几乎天然需要 structured output。
+中心思想：Tool call 本身需要结构化字段，所以它和 structured output 有交集。schema 或语法约束可以减少参数格式不合要求的情况；parser 再把模型输出整理成调用记录；应用最后执行权限与业务校验。
 
-### 32.25 和 RadixAttention 的关系
+## 32.25 和 RadixAttention 的关系
 
-Multi-turn、tool use 和 agent serving 都是 RadixAttention 的典型收益场景。
+中心思想：RadixAttention 的价值之一是复用多次请求中完全相同的 token 前缀。SGLang 论文把这种缓存复用作为支持复杂、多次生成程序的关键设计之一，并在论文实验中展示了相关任务上的性能结果。
 
-### 32.26 常见工程坑
+## 32.26 常见工程坑
 
-后果：token prefix 变化，cache 命中率下降。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 32.27 面试官会怎么问
+## 32.27 面试官会怎么问
 
-回答要点：Agent workload 包含多次 generation、工具调用、结构化输出、多轮历史和分支控制流。SGLang 的 frontend/runtime 协同、RadixAttention、structured output、scheduler 能更好地表达和执行这些复杂 LLM programs。
+中心思想：**问：模型提出了一个工具调用，服务端下一步应该做什么？**
 
-### 32.28 标准回答模板
+## 32.28 标准回答模板
 
-本节梳理“SGLang 如何支持 multi-turn、tool use 和 agent serving”的回答范围，聚焦把单轮生成扩展为带历史、分支与工具调用的多轮 agent serving，说明 chat template、tool schema/parser、工具权限执行、结果回灌、prefix reuse 与流式状态如何协作并受安全边界约束。
+中心思想：“我会把 Agent serving 分成应用编排、推理服务和工具服务。应用保存会话与任务状态，把当前历史和工具 schema 发给模型；推理服务返回文本或结构化 tool call；应用先验证工具名、参数、用户授权和业务规则，再执行外部工具。
 
-### 32.29 小练习
+## 32.29 小练习
 
-本节围绕“Multi-turn、Tool Use 和 Agent Serving 支持”安排架构或状态图、机制解释、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：给一个订单助手设计最小工具流程。用户可以问“我的订单到哪了”，也可以请求“帮我提交退货”。
 
-### 32.30 本章总结
+## 32.30 本章总结
 
-Multi-turn、tool use 和 agent serving 是 SGLang 问题意识的集中体现：LLM 应用正在从单次生成变成多步、有状态、有工具、有分支的程序。
+中心思想：把整条流程记成一句话：**应用保存任务，模型提出下一步，推理服务生成结构化调用，应用验证并执行工具，再把可信且必要的结果送回模型。**
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-sglang-runtime-agent-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

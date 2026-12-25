@@ -1,4 +1,4 @@
-# 第 20 章 vLLM 请求调度流程
+# 第 20 章：vLLM 请求调度流程
 
 ## 20.0 本讲范围与资料
 
@@ -230,3 +230,35 @@ Prefill 处理 prompt 后，模型得到用于生成下一个 token 的结果。
 请求调度不是一个孤立的 scheduler 函数，而是一条从输入、等待、资源分配、模型执行，到输出和清理的状态链。Scheduler 决定本轮做什么；KV 管理确保执行所需空间可用；执行和输出结果再更新请求状态，决定它是否进入下一轮。
 
 排查线上问题时，按请求 ID 还原每个阶段的事件，并把队列等待、首 token、decode 间隔、结束原因和 KV 使用连起来看。先确认请求走到了哪一步，再定位对应职责和资源账本。这样既能解释 vLLM-like 系统如何实现 continuous batching，也能把面试讨论落到可验证的工程行为上。
+
+## 本章面试题
+
+**Q1：vLLM 请求调度流程从进入引擎到输出怎样走？**
+回答要点：API/engine 校验/请求加入→Scheduler 选 waiting/running/prefill/decode/抢占/预算→KV Block Manager 分配块/块表→Model Runner/Worker 执行模型/KV/采样→输出/stream/释放/统计→循环；具体版本实现/组件名不同，但状态/资源/调度关系。
+
+**Q2：vLLM Scheduler 管理哪些队列/请求状态？**
+回答要点：等待/运行/抢占/交换/完成/取消/异常；每请求状态/phase（prefill/decode）/token/块/优先级/到达/输出/停止；调度器按容量/KV/显存/预算选择、批、抢占、swap/recompute；与 worker/block manager/模型执行同步/反馈。
+
+**Q3：Prefill 与 decode 在 vLLM 调度中怎样安排？**
+回答要点：默认可能优先/分批/连续批，长 prefill 可抢占/分块/混合；调度看 waiting/running/预算/KV/块/显存/长度；新 prefill 会影响运行 decode 的 TTFT/TPOT/尾；需调批/优先级/chunked/prefill/decode 平衡/版本。
+
+**Q4：KV 不可用/显存不足/请求过长时调度器怎么办？**
+回答要点：准入拒绝/队列等待/KV 分配失败/抢占/swap/recompute/abort/降低批/限制最大并发/上下文/块；Scheduler 与 Block Manager 协作/阻塞/恢复；OOM/错误/取消/公平/用户体验/cliff；容量估算/限流/降级。
+
+**Q5：抢占（preemption）在 vLLM 中怎样实现/代价？**
+回答要点：显存/块不足时选牺牲请求/释放资源/状态保存；方式如 swap KV 到 CPU/丢弃后 recompute/部分；恢复需块/算/延迟/重复；选择/优先级/公平/频繁抢占/抖动/尾；监控/调参/边界。
+
+**Q6：Block Manager/Worker/Scheduler 如何同步？**
+回答要点：共享请求/块/调度表/状态/队列/事件/锁/异步/线程/进程；调度输出决定本步要计算的 token/序列/块/阶段，worker 执行后更新日志its/KV/采样/完成，scheduler 再决策；版本/一致/竞态/失败/OOM/停/重放；具体通信（ZMQ/消息/进程）。
+
+**Q7：为什么 vLLM 的调度指标要看每步而非仅整体？**
+回答要点：iteration 级 batch/新进/完成/抢占/块/等待/prefill/decode 比例/耗时/延迟/吞吐决定引擎表现；整体平均掩盖尾/抖动/饥饿；记录 step trace/队列/状态/资源/失败/每请求；定位调度/执行/KV/内核/网络瓶颈。
+
+**Q8：vLLM 的 Split/Prefill/Chunked 或其他调度扩展怎样看？**
+回答要点：分块 prefill 减少长请求阻塞/显存峰值/与 decode 混合；调度扩展/优先级/多模型/PD 分离等改变状态/路由/KV 迁移/跨进程/SLO；需实现/版本/配置/压测/兼容；不是在调度器加一个参数就免费。
+
+**Q9：调度器怎样处理取消/断连/超时/重试/失败？**
+回答要点：请求状态/取消 token/队列移除/worker 停止/释放 KV/块/槽位/流/工具/计费/重试幂等；调度决策/缓存/前缀/输出一致性；重复请求/attempt；错误传播/用户告知/日志/trace；压力/断连/长请求/泄漏测试。
+
+**Q10：面试中怎样讲 vLLM 调度而非背内部参数？**
+回答要点：从 waiting/running/资源/KV/块/迭代预算/prefill-decode/抢占/前缀/输出讲状态与决策；给一个场景（长请求+显存不足+新请求）走状态/资源/失败；批量/吞吐/SLO trade-off；版本/实现/参数依赖/实验验证，不把内部细节当通用标准。

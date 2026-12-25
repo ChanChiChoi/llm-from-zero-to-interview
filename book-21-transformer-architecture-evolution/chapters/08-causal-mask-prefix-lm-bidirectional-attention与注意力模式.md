@@ -1,4 +1,4 @@
-# 第八章：Causal Mask、Prefix LM、Bidirectional Attention 与注意力模式
+# 第 8 章：Causal Mask、Prefix LM、Bidirectional Attention 与注意力模式
 
 ## 8.1 可见性规则改变信息流
 
@@ -168,3 +168,35 @@ V_{ij}^{\mathrm{window}}=\mathbf{1}[0\le i-j<w].
 面试回答可以按“任务要什么信息—query 能看哪些 key—哪些 token 计 loss—实现怎样证明规则正确”这个顺序讲。这样能把 mask、训练目标和服务实现分开说明，而不是只背 encoder/decoder 名称。
 
 因果、双向、Prefix LM、encoder-decoder 和局部窗口定义了不同的信息读取范围；padding、loss、样本边界和 position ID 又约束不同对象。分析模型时，应分别核对架构、可见性、监督目标和 API 实现。
+
+## 本章面试题
+
+**Q1：Attention 的可见性规则如何改变信息流？**
+回答要点：Causal、bidirectional 和 prefix mask 决定每个 query 能读哪些 key，从结构上限制信息传播路径。改变 mask 就改变了当前 token 可条件化的历史范围，进而影响训练目标和推理用途。
+
+**Q2：因果注意力如何与 next-token prediction 对齐？**
+回答要点：每个位置只能看到自身及之前的 token，预测下一个 token；这样一次前向对所有位置产生一致的自回归训练信号，也保证生成时不会偷看未来。
+
+**Q3：双向注意力适合什么目标？**
+回答要点：适合编码、去噪（如掩码语言模型）或需要完整双向上下文的表示学习；它牺牲了单次自回归生成接口，但可让每个位置同时利用左右信息。
+
+**Q4：Prefix LM 的注意力模式是什么？**
+回答要点：前缀部分使用双向注意力，后续生成部分使用因果注意力；训练目标通常只对需要预测的后缀计算。它把可双向编码的上下文和自回归输出结合，但实现要处理 mask 与 loss 对齐。
+
+**Q5：Causal、Prefix 和 Bidirectional 的 mask 有什么区别？**
+回答要点：Causal 下三角可见；Bidirectional 全可见；Prefix 在输入前缀内部全可见、后缀对前缀可见且后缀内部因果。还要与 padding mask、位置和 loss mask 分开实现。
+
+**Q6：Attention mask、padding mask、loss mask 是一回事吗？**
+回答要点：不是。Attention mask 控制读取哪些位置；padding mask 防止 pad token 影响注意力和统计；loss mask 决定哪些 token 参与目标计算。实现中可能由不同张量/函数生成，需要逐项核对。
+
+**Q7：Packed sequence 为什么容易出错？**
+回答要点：把多个样本拼成一条序列时，若不隔离样本间的 attention mask、位置重置和 loss 边界，后一个样本会读到前一个样本，或位置编码错位。必须使用 document boundary mask 并核对样本 ID。
+
+**Q8：Local 与 sparse attention 如何改变可见范围？**
+回答要点：局部窗口只让 query 看最近一段；稀疏模式（扩张、block、global）在减少计算的同时保留某些远距离连接。它们改变可达路径，模型是否学会使用这些路径需要任务验证。
+
+**Q9：实现时最容易核对错哪些项？**
+回答要点：mask 形状和广播方向、pad/未来位置、位置 id 起点与重置、loss shift、packing 边界、float 精度下 mask 值。最好用小矩阵打印可见模式并做单元测试。
+
+**Q10：从一条可见边追到训练目标，应怎样推理？**
+回答要点：先画 query→key 的可见关系，再看每个位置的监督标签和 loss mask，确认当前输出条件于哪些 token、预测哪个 token；两者错位会导致训练目标泄漏或无效。

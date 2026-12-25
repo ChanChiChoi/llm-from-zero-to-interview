@@ -1,75 +1,75 @@
-# 第 8 章 实现 greedy、top-k、top-p 和 temperature sampling
+# 第 8 章：实现 greedy、top-k、top-p 和 temperature sampling 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章把下一个 token 的选择独立为 sampling 模块，讲清 logits 到概率的变换、greedy/top-k/top-p/temperature 的作用与组合关系，以及随机性、停止条件和实现边界。
+模型每一步都会给词表里的 token 打分。推理框架拿到这些分数后，还要决定下一个 token 怎么选：始终取最高分，还是按概率随机抽一个；如果随机抽，又要不要先屏蔽一部分候选。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 8.0 本讲范围与资料
+## 8.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：把下一个 token 的选择独立为 sampling 模块，讲清 logits 到概率的变换、greedy/top-k/top-p/temperature 的作用与组合关系，以及随机性、停止条件和实现边界。
+中心思想：本章讨论单次 decode 中“选下一个 token”的逻辑：greedy、temperature、top-k、top-p、它们的组合，以及 sampler 在推理服务中的位置。
 
-### 8.1 为什么要单独实现 sampling
+## 8.1 为什么要单独实现 sampling
 
-在 generate loop 中，模型 forward 只负责给出 logits。真正决定下一个 token 的，是 sampling 模块。
+中心思想：上一章的 generate loop 已经能循环调用模型，但它把选 token 写成了固定的 greedy。把这一步单独封装，模型计算和 token 选择就有了清楚的边界：
 
-### 8.2 logits、概率和采样
+## 8.2 logits、概率和采样
 
-模型输出 logits，logits 不是概率，而是未归一化分数。
+中心思想：模型输出的 logits 是候选分数，不是概率。为了看清选择过程，先用一个排障助手作例子：模型读到“压测延迟偏高，先……”后，下一 token 的四个候选分数经过 softmax，得到下面这组教学概率。
 
-### 8.3 Greedy Decoding
+## 8.3 Greedy Decoding
 
-Greedy 适合知识问答、分类式输出、格式稳定任务，也适合排查 serving engine 的确定性问题。
+中心思想：Greedy 每一步都取当前 logits 最大的 token。沿用上表，它会选 `检查`。
 
-### 8.4 Temperature
+## 8.4 Temperature
 
-实现时要注意 `temperature=0` 不能直接做除法，通常单独走 greedy。
+中心思想：现在不屏蔽任何候选，只改变分布本身。temperature 的做法是先把每个 logit 除以正数 $T$，再做 softmax：
 
-### 8.5 Top-k Sampling
+## 8.5 Top-k Sampling
 
-例如词表有 50000 个 token，但 `top_k=50`，那么每一步只从分数最高的 50 个 token 中采样。
+中心思想：Top-k 控制候选数量：每一步只让分数最高的 $k$ 个 token 进入后续抽样。用上表设 $k=2$，留下 `检查` 和 `确认`；它们原来的概率和是 $0.80$。
 
-### 8.6 Top-p Sampling
+## 8.6 Top-p Sampling
 
-Top-p 也叫 nucleus sampling。它不是保留固定数量 token，而是保留累计概率达到 p 的最小 token 集合。
+中心思想：Top-p 不固定候选数量，而是从最高概率开始累加，留下累计概率首次达到或超过 $p$ 的最小候选集合。上表设置 $p=0.90$：前两个候选累计到 $0.80$，还不够；加上第三个后到 $0.94$，于是保留前三个。
 
-### 8.7 组合顺序
+## 8.7 组合顺序
 
-不同框架在细节上可能略有差异，但核心思想一致：先修改候选分布，再采样。
+中心思想：把前面几种操作放进同一条路径，本章选择的教学顺序是：
 
-### 8.8 Sampler 类
+## 8.8 Sampler 类
 
-这样结构更清楚，后续加入 repetition penalty、stop token、logprobs 也更方便。
+中心思想：把参数收在一个对象里，可以让 generate loop 不必知道每种过滤的细节。下面是接续上段实现的结构示意：
 
-### 8.9 随机种子和可复现性
+## 8.9 随机种子和可复现性
 
-所以面试里不要轻易承诺“设置 seed 就一定完全可复现”。更稳妥的说法是：单机单请求简单路径可以尽量复现，复杂 serving 场景需要额外控制执行顺序和底层确定性。
+中心思想：greedy 不需要随机抽样；top-k/top-p 加 multinomial sampling 则会消耗随机数。最小脚本可以给抽样器传入显式 generator：
 
-### 8.10 参数如何影响输出
+## 8.10 参数如何影响输出
 
-这只是经验，不是硬规则。不同模型、任务和业务对参数的敏感度不同。
+中心思想：调参从任务验收开始，不从一组“通用最佳值”开始。比如，排障助手要看建议是否正确、有没有漏掉关键检查；代码助手要看测试是否通过；结构化输出要看 schema 校验通过率。
 
-### 8.11 Sampling 和 Serving Engine
+## 8.11 Sampling 和 Serving Engine
 
-在 serving engine 中，sampling 不是全局固定的。不同请求可能有不同参数。
+中心思想：在线推理的一个 batch 可能同时装着多个请求。假设调度器本轮把两个请求放入 batch：
 
-### 8.12 常见误区
+## 8.12 常见误区
 
-sampling 会影响输出长度、是否重复、是否命中 stop，从而影响 decode 轮数、TPOT 和成本。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 8.13 面试追问
+## 8.13 面试追问
 
-本节集中追问“logits 和概率有什么区别”、“greedy decoding 怎么实现”、“temperature 如何影响概率分布”等问题，检查读者能否沿本章机制解释执行过程，并补充适用条件和工程取舍。
+中心思想：面试官问“top-k 和 top-p 有什么区别，怎么选”时，可以沿一轮 decode 回答：模型先给词表 token 打 logits；temperature 改变 softmax 后的概率；top-k 按数量删候选，top-p 按累计质量删候选；最后在保留集合上重新归一化并抽样。
 
-### 8.14 小练习
+## 8.14 小练习
 
-本节围绕“实现 greedy、top-k、top-p 和 temperature sampling”安排机制推理、机制解释等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 8.15 本章小结
+## 8.15 本章小结
 
-Greedy 适合确定性和 debug；temperature 控制分布随机性；top-k 固定保留高分 token；top-p 根据累计概率动态保留候选集合。把采样逻辑封装成 sampler 后，generate loop 的结构更接近真实 serving engine。
+中心思想：Sampler 接在模型 logits 与 generate loop 之间：greedy 取最大分，temperature 改变分布形状，top-k 固定候选数量，top-p 固定候选累计概率质量；过滤后要在剩余候选上重新归一化，再按概率抽样。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-minimal-engine-and-benchmark-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

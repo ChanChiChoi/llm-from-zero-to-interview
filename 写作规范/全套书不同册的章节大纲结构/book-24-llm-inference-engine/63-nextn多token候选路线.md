@@ -1,63 +1,63 @@
-# 第 63 章 NEXTN：多 token 候选接口的 serving 契约
+# 第 63 章：NEXTN：多 token 候选接口的 serving 契约 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-NEXTN 不是跨项目统一的算法规范。本章解释不同模型/运行时如何使用这个名称，并提出候选进入 engine 后需要的公共契约：位置与版本、target 验证、提交/回滚、grammar、调度和回退。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 63.0 本章范围与证据
+## 63.0 本章范围与证据
 
-NEXTN 不是跨项目统一的算法规范。本章解释不同模型/运行时如何使用这个名称，并提出候选进入 engine 后需要的公共契约：位置与版本、target 验证、提交/回滚、grammar、调度和回退。
+中心思想：你看到两个服务启动参数都写着 `NEXTN`，能不能把同一个模型和配置从一个 runtime 搬到另一个？不能先这么假设。工程上要先确认：这个名字指模型自带的 MTP head、一个候选宽度参数，还是 runtime 用来选择算法的别名；再看实际加载了什么模块、候选是否经过 target 验证、最终哪些状态被提交。
 
-### 63.1 NEXTN 名称的歧义
+## 63.1 NEXTN 名称的歧义
 
-多 token prediction、MTP、NEXTN、EAGLE 与独立 draft 都可能指向“先提出候选，再由 target 验证”的工作流，但不一定指相同训练目标、候选模块或配置接口。阅读资料时先确认名称来自哪一个模型卡、代码仓库或 runtime release。
+中心思想：先把三个层次分开，读配置时就不容易把名字当成算法标准：
 
-### 63.2 DeepInfer 中的 NEXTN 实例
+## 63.2 DeepInfer 中的 NEXTN 实例
 
-截至 2026-12-02 检索到的 [DeepInfer environ.py](https://github.com/deepseek-ai/DeepInfer/blob/main/deepinfer/environ.py) 将 DEEPINFER_USE_NEXTN_DECODE 定义为该仓库的候选步数控制，默认值为 5，显式设为 0 可关闭；仓库还公开了 DEEPINFER_ENABLE_MTP_VARLEN 这一 variable-length MTP 开关。
+中心思想：以 DeepInfer 当前仓库为例，`DEEPINFER_USE_NEXTN_DECODE` 是它自己的 MTP/候选路径控制项。检索日的 `main` 中将它定义为整数，默认值为 5，并说明设为 0 可关闭；仓库示例说明可以通过环境变量覆盖。
 
-### 63.3 SGLang 中同名参数的语境
+## 63.3 SGLang 中同名参数的语境
 
-SGLang 的官方文档在特定平台配置中把 NEXTN 与内置 MTP/EAGLE 路径关联，并列出 standalone、NGRAM、DFLASH 等其他选择。该文档说明的是对应平台与 release 的参数语义；其他 SGLang 版本和硬件后端需要单独核对。
+中心思想：SGLang 文档把 `NEXTN` 列为推测解码的算法选择项；文档中的平台配置会把它和原生 MTP head 联系起来。当前 SGLang `main` 的参数解析代码又展示了一个重要细节：`NEXTN` 会被解析为 `EAGLE`；识别到特定 Gemma 4 assistant draft 时，会解析到 `FROZEN_KV_MTP`。
 
-### 63.4 候选到提交的通用流程
+## 63.4 候选到提交的通用流程
 
-只有提交后的 token 可以推进正式 KV、usage、grammar state 和 stream。候选模块是否并行生成、是否返回概率或是否包含多分支，属于具体实现接口。
+中心思想：把候选看成“尚未写入正式账本的草稿”。一次请求可以按下面的顺序检查：
 
-### 63.5 候选对象应绑定什么
+## 63.5 候选对象应绑定什么
 
-Serving adapter 至少要能将候选关联到 request id、target revision、candidate revision、tokenizer/template、parent position、token ids、sampling configuration 和临时状态句柄。若实现支持 grammar，还需要能恢复候选分支对应的 grammar state。
+中心思想：适配层要能判断一批候选是不是属于“当前这个请求、当前这个模型状态”。下面是设计检查单，不是声称所有 runtime 都有同名 API 字段：
 
-### 63.6 Target 验证、grammar 与工具调用
+## 63.6 Target 验证、grammar 与工具调用
 
-Grammar 状态只能随 accepted prefix 前进。target 拒绝候选时，parser、stream delta 和 usage 都退回到最后提交位置；候选中的工具 JSON 不能触发 executor。
+中心思想：看一个容易出事故的例子：模型正在输出工具调用，candidate 提前写出了 `{"name":"refund","amount":500}`。target 在第二个字段位置改选了另一个 token，那么后面的候选字符串就不能进入正式输出，更不能提前触发退款工具。
 
-### 63.7 Scheduler 的候选资源
+## 63.7 Scheduler 的候选资源
 
-候选路径占用 draft compute、verify workspace、临时 KV 和调度时间。scheduler 应把这些成本与正式 decode、prefill、队列等待和请求优先级一起考虑。
+中心思想：候选路径消耗的不是“免费 token”。除了 draft 计算，target 还要验证候选；engine 还要准备额外 KV、feature buffer、attention workspace 和调度时间。
 
-### 63.8 动态窗口与接受长度
+## 63.8 动态窗口与接受长度
 
-窗口调整可参考近期接受长度、验证耗时、队列压力和内存余量，并设置最小样本数、上下限和冷却时间，降低短期波动导致的频繁切换。
+中心思想：不要一看到接受率下降就立刻改一个全局阈值。先按请求类型、输入长度、并发和采样方式分桶，确认下降来自内容变化、资源拥塞还是配置没有生效，再选一个旋钮做对照。
 
-### 63.9 能力协商与显式降级
+## 63.9 能力协商与显式降级
 
-请求进入候选路径前，核对模型 head、tokenizer/template、position/cache、sampling、grammar、streaming 和目标 runtime 是否匹配。能力可以标记为原生支持、经 adapter 支持或不支持；不支持时应拒绝、路由或走明确的 target-only fallback。
+中心思想：把部署配置写成一张可审核的 manifest，启动时核对模型与 runtime 的实际组合。一个最小例子如下：
 
-### 63.10 Benchmark 与回放
+## 63.10 Benchmark 与回放
 
-对比 target-only 与候选路径时，固定模型/模板、采样、硬件、请求混合和并发。记录按任务分桶的接受长度、target calls、draft/verify 时间、临时状态、TTFT、TPOT/ITL、p99、显存、错误和 fallback。
+中心思想：先回答“有没有把路径跑起来”和“结果是否正确”，再问“是否更快”。DeepInfer 和 SGLang 的参数、执行方式不同，不能拿一个仓库的示例数值作为另一个服务的预期值。
 
-### 63.11 面试回答与练习
+## 63.11 面试回答与练习
 
-回答“NEXTN 是什么”时，先说明所指 runtime 与版本，再沿候选、target verify、commit/rollback 说明它在请求路径中的位置。最后列出兼容、资源和性能指标，并指出名称相同不代表算法相同。
+中心思想：回答“NEXTN 是什么”可以按这个顺序说：
 
-### 63.12 本章小结
+## 63.12 本章小结
 
-NEXTN 应作为有来源和版本上下文的候选接口名来读。跨实现可以共享候选验证与状态提交的系统问题，但不能共享未经核对的参数、模型兼容性或 benchmark 结论。
+中心思想：NEXTN 要连同模型、runtime、版本和参数语境一起读。服务端真正要守住的是候选归属、target 验证、前缀提交、临时状态回收、资源调度和明确降级。先确认实际运行路径，再做正确性回放和同负载 benchmark，才能判断它是否适合自己的请求与硬件。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-speculation-and-protocol-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

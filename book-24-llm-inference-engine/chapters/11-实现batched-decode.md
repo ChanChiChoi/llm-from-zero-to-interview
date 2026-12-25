@@ -1,4 +1,4 @@
-# 第 11 章 实现 batched decode
+# 第 11 章：实现 batched decode
 
 上一章把多条 prompt 一次送进模型，拿到了每条请求的首 token 和 batch cache。本章继续往前走：每轮把各请求刚生成的 token 送进模型，再为每条仍在生成的请求选一个新 token。
 
@@ -375,3 +375,35 @@ Continuous batching 则在模型的连续迭代之间更新活动请求集合：
 Batched decode 每轮让多个请求各输入一个新 token，并从对应 logits 选出下一个 token。实现时要同时推进 request 状态、cache、mask、每行位置和输出；共享 cache 的 batch 行必须持续与 request ID 对齐。
 
 固定 batch 可以保留 finished 行，用 mask 为 0 的占位输入换取代码简单；compact batch 可以少算无效行，但要同步选择 cache、mask 和请求状态。两者都还不是完整 serving 调度。下一章会引入请求队列和 scheduler，处理等待中的请求何时进入模型。
+
+## 本章面试题
+
+**Q1：Batched decode 的核心执行循环是什么？**
+回答要点：每 iteration 对所有活跃请求取上一步 token→batch 前向/读各自 KV→每请求位置/mask/KV 追加→各请求独立采样/停止→流式输出/移除完成请求→继续活跃集合；每步 shape/请求集合/长度/停止动态变化，需的状态/调度/KV/输出管理。
+
+**Q2：Decode 为什么是 memory-bound，批怎样改善？**
+回答要点：每步读权重+历史 KV、少量 token 计算，GPU 计算利用率低、显存带宽/延迟受限；批可摊薄权重读取/提高并行/吞吐，但 KV 读取随批/长度增大、显存/带宽/尾延迟上升，需平衡 batch/并发/SLO。
+
+**Q3：Batched decode 中每个请求的 KV 和位置怎样管理？**
+回答要点：每请求维护已生成长度/位置/槽位/块/停止/采样参数；每步把新 K/V 写到下一位置并 attention 读历史；padding/变长/有效长度/批变化/完成释放；共享/分页/位置/因果 mask 防串；动态移除需整理/索引/状态。
+
+**Q4：每个请求独立停止条件在 batch 中怎样处理？**
+回答要点：可能有不同 max_tokens/stop token/stop string/EOS/内容/取消/超时/错误，某请求先完成应从批移除/释放/流式结束/计数，其他继续；mask/取样/输出/预算脱离 batch；每步检查/避免 padding 继续采样/释放后仍计算。
+
+**Q5：Batched decode 的采样怎样做到每请求不同？**
+回答要点：每请求 temperature/top-k/top-p/seed/penalty/约束/stop/最大长度；对 batch logits 逐行 mask/采样/归一化/处理禁止 token；向量化/避免共享随机状态；输出每请求独立/可复现；key/日志/版本；不同采样影响长度/资源/KV。
+
+**Q6：批中请求长度不一导致 padding/浪费怎么办？**
+回答要点：padding 到最大 token/位置，短请求浪费计算/mask；可 varlen/ragged/flash attention/分桶/排序/packed/cuda graph/padding 管理/动态批；平衡 kernel/显存/复杂度/尾延迟；需要正确 mask/位置/KV/输出映射。
+
+**Q7：Batched decode 的显存/带宽瓶颈有哪些？**
+回答要点：KV 读取（长度×批×层/头×精度）+权重+激活/临时/输出/logits；随上下文/输出/批/并发增长，带宽/容量/碎片/共享/收集/写 KV；大 batch 可能降延迟/增吞吐但显存/KV 满；量化/压缩/分页/offload/减少批/限流。
+
+**Q8：Batched decode 与 prefill 混批为什么复杂？**
+回答要点：prefill 多 token/大计算/建 KV，decode 少 token/读 KV/延迟敏感；混合可填充 GPU/平滑但新 prefill 阻塞 decode、长度/KV/位置/调度不同、瞬态显存/带宽、TTFT/TPOT/公平/优先级难；需 chunked prefill/P-D/调度 admission/分池。
+
+**Q9：怎样优化 batched decode 的延迟/吞吐？**
+回答要点：批/连续批/动态；KV 分页/压缩/GQA/量化/共享；kernel fusion/cuda graph/FlashDecoding/投机/并行；请求调度/优先级/长度桶；限制最大输出/上下文/并发；减少同步/CPU 开销/网络；测 TTFT/TPOT/p99/吞吐/显存/成本/质量。
+
+**Q10：实现 batched decode 时怎样验证正确性和释放？**
+回答要点：单请求 vs 多请求/不同长度/停止/采样/seed/批加入/完成/取消/异常；对比 logits/token/输出/KV/位置；检查请求移除后 KV/显存/流/指标；长时间/并发/动态批有无泄漏/串扰；版本/硬件/精度。

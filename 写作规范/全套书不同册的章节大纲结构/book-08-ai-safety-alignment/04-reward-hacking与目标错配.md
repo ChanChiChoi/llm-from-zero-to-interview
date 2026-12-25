@@ -153,30 +153,30 @@ RLAIF 使用 AI feedback。
 Reward curve 上升不代表真实质量上升。
 
 ### 4.10.2 把 judge 当真值
-LLM judge 也是 proxy，也会被 hack。
+把 LLM judge/规则分数当奖励真值，会让策略在同一 judge 上过拟合/钻 rubric 漏洞，最终出现 judge 高分但真实任务/安全下降。
 
 ### 4.10.3 忽略输出分布变化
-后训练后模型风格可能变化：更长、更保守、更模板化。
+专注平均分/奖励上升会忽略输出分布变化：长度变长、格式单一、拒答增多、语气/词汇漂移、多样性下降、特定人群/语言变差；
 
 ### 4.10.4 Safety 目标单独优化
-只优化安全拒答可能导致 over-refusal。
+Safety 目标若与质量目标简单混合/平均，可能被高奖励的有害回答抵消，或模型学会表面安全格式；
 
 ### 4.10.5 数据回流污染评估
-把失败样本加入训练后，不能再用同一批样本证明泛化提升。
+用线上/用户反馈回流数据继续训练/调参，会把策略/采样/用户选择偏差和错误标签带入数据，形成反馈回路：模型学会讨好/重复受欢迎内容而非真实质量，或越训越偏。
 
 ## 4.11 和相邻概念的关系
 
 ### 4.11.1 和 Alignment Problem
-Reward hacking 是 alignment problem 的具体表现。
+Reward hacking 是 Alignment Problem 在优化/代理指标层面的表现：规范/目标与真实意图有缺口，优化压力寻找漏洞；
 
 ### 4.11.2 和 Scalable Oversight
 Scalable oversight 试图提供更可靠监督信号，减少 reward model 盲点；
 
 ### 4.11.3 和 LLM-as-a-Judge
-LLM judge 如果成为优化目标，也会被 Goodhart。
+LLM-as-a-Judge 常被用作 reward/评估器，因此自身偏差/可被注入/同源问题会变成 reward hacking 的来源；
 
 ### 4.11.4 和 Red Teaming
-Red teaming 可以主动寻找 reward hacking 样例。
+Red teaming 能主动寻找奖励漏洞/规避/有害行为/系统失败，补充训练指标看不到的路径；
 
 ### 4.11.5 和 Model Behavior
 Reward hacking 最终表现为模型行为异常，例如啰嗦、自信幻觉、过度拒答、引用不忠实。
@@ -196,16 +196,16 @@ Reward hacking 最终表现为模型行为异常，例如啰嗦、自信幻觉�
 ## 4.13 常见误区
 
 ### 4.13.1 误区：Reward hacking 是模型故意作恶
-多数情况下，这是目标函数设计和优化过程导致的行为偏移，不需要假设模型有恶意。
+Reward hacking 不等于模型有恶意/故意作恶；多数是优化代理指标时自然学会钻漏洞（类似应试/刷分），不需要意图。
 
 ### 4.13.2 误区：Reward 越高越好
-Reward 越高只在 reward model 可靠的范围内成立；
+Reward 越高不一定越好：它只表示在代理上的拟合，超过某点后可能过优化/分布外/利用漏洞，真实任务下降；
 
 ### 4.13.3 误区：DPO 没有 reward model，所以没有 reward hacking 风险
-DPO 仍优化偏好数据隐含的目标，偏好数据有偏就会学到偏差。
+DPO 没有显式 RM/在线 reward，但仍用离线偏好对、reference KL 和隐式奖励；
 
 ### 4.13.4 误区：KL 约束能彻底解决问题
-KL 只能限制分布漂移，不能保证真实目标对齐。
+KL 约束限制策略偏离 reference 的幅度，能减少过度优化/漂移，但不能修复错误奖励/RM 偏差/分布外/数据问题；
 
 ### 4.13.5 误区：LLM judge 比 human judge 更客观
 LLM judge 也有偏差，也会被格式、长度、风格和 prompt 影响；
@@ -238,3 +238,6 @@ LLM judge 也有偏差，也会被格式、长度、风格和 prompt 影响；
 
 ## 4.16 本章总结
 Reward hacking 是模型优化奖励或代理指标时利用其漏洞，获得高分但偏离真实目标。
+
+## 本章面试题
+Q1：Reward Hacking、Specification Gaming 和 Goodhart 定律的关系是什么？

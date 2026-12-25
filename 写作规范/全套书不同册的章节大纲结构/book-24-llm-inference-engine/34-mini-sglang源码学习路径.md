@@ -1,119 +1,119 @@
-# 第 34 章 mini-sglang 源码学习路径
+# 第 34 章：mini-sglang 源码学习路径 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章提供 mini-SGLang 源码学习路线，从运行请求和定位入口开始，追踪 runtime 状态、scheduler、KV/radix cache 与执行路径，帮助读者围绕机制提问和记录版本边界，而不是按类名漫游。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 34.0 本讲范围与资料
+## 34.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：提供 mini-SGLang 源码学习路线，从运行请求和定位入口开始，追踪 runtime 状态、scheduler、KV/radix cache 与执行路径，帮助读者围绕机制提问和记录版本边界，而不是按类名漫游。
+中心思想：本章带你沿着一条真实请求读 mini-SGLang：从客户端发出一条聊天请求，跟到 API、分词、调度、GPU 计算、KV cache，再一路跟到文本流回客户端。
 
-### 34.1 本章目标
+## 34.1 本章目标
 
-本节列出本章的可检验目标，涵盖：为什么要先读 mini-sglang，而不是直接啃完整 SGLang；阅读 mini-sglang 前应该具备哪些概念地图；如何按请求生命周期读源码；如何把代码模块映射到 SGLang Runtime 总览；如何重点观察 RadixAttention、scheduler、structured output。
+中心思想：读完后，你应该能做到四件事：
 
-### 34.2 为什么需要教学项目
+## 34.2 为什么需要教学项目
 
-mini-sglang 的学习目标不是“记住所有类名”，而是建立一套源码阅读坐标系。
+中心思想：第一次打开完整推理框架时，读者常会同时遇到模型实现、GPU kernel、并行通信、请求协议、调度策略和一堆配置。此时沿文件列表从头读，读到的细节很多，却不知道一个线上请求实际经过了哪里。
 
-### 34.3 阅读前的概念地图
+## 34.3 阅读前的概念地图
 
-读 mini-sglang 前，建议先把前面几章的概念串起来。
+中心思想：先记住贯穿本章的对象：一条聊天请求。为了具体说明，假设客户端发来“按公司的退款规则，帮我查订单并判断是否能退款”。这只是教学输入，不代表项目自带订单系统或退款工具。
 
-### 34.4 不建议的阅读方式
+## 34.4 不建议的阅读方式
 
-本节围绕“不建议的阅读方式”梳理文件名很多，不知道主线、配置细节太多，忘了请求生命周期、看到 scheduler 不知道它的输入输出等关键内容，说明其在请求执行或资源管理中的作用。
+中心思想：不要只按目录从第一个 Python 文件一路读下去。文件阅读顺序不一定等于请求执行顺序；模型和 kernel 里的细节也可能让你暂时离开当前要追的请求。
 
-### 34.5 推荐阅读顺序
+## 34.5 推荐阅读顺序
 
-第六步：RadixAttention / prefix sharing。
+中心思想：建议按“先看全程，再追一个关键决策”的顺序阅读：
 
-### 34.6 第一步：跑通最小请求
+## 34.6 第一步：跑通最小请求
 
-如果你拿到 mini-sglang 源码，第一步不是读代码，而是跑通最小请求。
+中心思想：在运行之前，先检查 README 中的系统和依赖条件。当前 README 的示例使用 Linux、NVIDIA GPU 和 CUDA 相关依赖，并提供了一个小模型的启动命令。
 
-### 34.7 第二步：找到入口层
+## 34.7 第二步：找到入口层
 
-本节通过对照表梳理“第二步：找到入口层”，围绕外部字段、内部字段、作用等维度分析机制差异和适用条件。
+中心思想：入口层要回答的第一个问题是：客户端发来的内容，在哪里变成引擎内部可以调度的请求？
 
-### 34.8 第三步：请求对象和状态机
+## 34.8 第三步：请求对象和状态机
 
-如果只看模型 forward，不看 request state，就读不懂 serving engine。
+中心思想：找到 request 结构后，先看哪些信息必须跟着请求走。通常需要区分输入 token、已生成 token、生成参数、已处理到哪里、是否结束，以及该请求占用了哪些 KV 位置。
 
-### 34.9 第四步：scheduler 主循环
+## 34.9 第四步：scheduler 主循环
 
-Scheduler 是最重要的模块之一 需要关注：waiting queue；running requests；token budget；sequence budget。
+中心思想：Scheduler 的工作不是“调用模型”这么简单。它要在等待中的请求、正在生成的请求、可用 KV 空间和本轮计算预算之间做选择，然后把可执行的工作交给 Engine。
 
-### 34.10 第五步：KV cache 和 memory pool
+## 34.10 第五步：KV cache 和 memory pool
 
-如果 mini-sglang 为了教学简化了 paged layout，也没关系。
+中心思想：模型生成时要反复利用前文的 Key/Value 中间结果。若每生成一个 token 都重新计算整段历史，开销会很大。因此 engine 会把这些中间结果放入 KV cache，decode 时读取旧位置并写入新位置。
 
-### 34.11 第六步：RadixAttention
+## 34.11 第六步：RadixAttention
 
-RadixAttention 是 mini-sglang 最值得重点看的部分之一。
+中心思想：本章沿用章节标题中的 RadixAttention 说法，但阅读 mini-SGLang 时要注意官方文档更常称其为 Radix Cache 或 RadixCacheManager。
 
-### 34.12 第七步：model runner
+## 34.12 第七步：model runner
 
-Model runner 把 scheduler 的计划转成模型 forward。
+中心思想：Scheduler 选好本轮工作后，Engine 才把计划转成模型执行。官方结构文档将模型、上下文、KV 管理、attention backend 和 CUDA graph 回放等职责放在 engine 相关模块附近。
 
-### 34.13 第八步：sampler
+## 34.13 第八步：sampler
 
-如果 mini-sglang 没有完整 structured output，也可以记录它缺失在哪里，以及完整 SGLang 会如何补上。
+中心思想：模型 forward 给出的是一组候选 token 的分数，不是最终发给用户的文本。Sampler 根据生成参数选择下一个 token，再由请求状态和停止条件决定是否继续。
 
-### 34.14 Structured output 源码怎么读
+## 34.14 Structured output 源码怎么读
 
-如果源码里用的是简化 grammar，也要抓住这个接口边界。
+中心思想：这一节的任务是教你核对能力，不是预设 mini-SGLang 一定实现了结构化输出。当前官方功能清单记录了 API、TP、chunked prefill、attention backend、CUDA graph、Radix Cache 和 overlap scheduling 等能力；该清单没有据此证明 mini-SGLang 的结构化输出完整路径。
 
-### 34.15 Tool use 源码怎么读
+## 34.15 Tool use 源码怎么读
 
-这是合理的，因为真实工具执行应该在应用层处理权限、超时和安全。
+中心思想：工具调用也要先确认代码在哪一层。模型可以输出一段表示工具调用的结构，parser 可以把它转成结构化事件，应用再决定是否真的调用外部服务。这三件事不等于同一个能力。
 
-### 34.16 Streaming 源码怎么读
+## 34.16 Streaming 源码怎么读
 
-Streaming 和 scheduler 是相互影响的。
+中心思想：流式输出不只是“把 token 一个个发出去”。模型产生 token ID 后，系统要增量 detokenize、组装 API 响应，再让客户端分段接收。不同 tokenizer 的字节边界和特殊 token 处理会影响何时能安全输出可见文本，因此网络收到的一个 chunk 不一定刚好等于一个模型 token。
 
-### 34.17 推荐做的 8 个实验
+## 34.17 推荐做的 8 个实验
 
-观察 scheduler 如何安排 prefill/decode。
+中心思想：有合适的运行环境后，可以按下面顺序做实验。实验的目标是验证机制或暴露测量问题，不是保证跑出某个性能提升。每次记下 commit、模型、GPU、配置、输入长度、并发、缓存状态和观测时间点。
 
-### 34.18 源码笔记模板
+## 34.18 源码笔记模板
 
-建议每个模块用同一个模板记笔记。
+中心思想：读每个模块时留下短而可复查的笔记，不要大段复制源码：
 
-### 34.19 如何从 mini-sglang 过渡到真实 SGLang
+## 34.19 如何从 mini-sglang 过渡到真实 SGLang
 
-读完 mini-sglang 后，再读真实 SGLang。
+中心思想：mini-SGLang 帮你建立阅读坐标，不能直接代替真实 SGLang 的实现审查。过渡时对每个职责问相同的问题：输入从哪里来，运行状态由谁持有，调度依据是什么，KV 谁分配和回收，错误和取消怎样传播，输出怎样到达客户端。
 
-### 34.20 和本书前面章节的对应关系
+## 34.20 和本书前面章节的对应关系
 
-本节通过对照表梳理“和本书前面章节的对应关系”，围绕源码模块、对应章节、重点问题等维度分析机制差异和适用条件。
+中心思想：源码中的模块可以帮助你回想前文机制，但章节映射是导航，不代表某模块只属于某一章：
 
-### 34.21 面试中怎么讲 mini-sglang
+## 34.21 面试中怎么讲 mini-sglang
 
-面试官不一定关心你背了多少文件名 需要关注：我先跑通最小请求；然后沿请求生命周期看入口、request state、scheduler、KV cache、model runner、sampler、output；我重点看了 RadixAttention 如何做 longest prefix match、insert、split 和 eviction；我用几个共享前缀请求验证了 radix tree 如何变化。
+中心思想：面试官通常更关心你能否讲出系统里的数据流和决策点，而不是问你背了多少文件。可以按照“入口、一次调度、资源生命周期、验证和边界”来组织答案。
 
-### 34.22 常见误区
+## 34.22 常见误区
 
-Serving engine 的难点在 scheduler、KV cache、streaming 和状态管理，不只是 forward。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 34.23 面试官会怎么问
+## 34.23 面试官会怎么问
 
-回答要点：先跑通最小请求，再沿 request lifecycle 阅读入口、request state、scheduler、KV cache、RadixAttention、model runner、sampler、output，不从文件顺序乱读。
+中心思想：**你会怎样开始读一个推理服务仓库？**
 
-### 34.24 标准回答模板
+## 34.24 标准回答模板
 
-本节梳理“你如何学习 mini-sglang 源码”的回答范围，聚焦提供 mini-SGLang 源码学习路线，从运行请求和定位入口开始，追踪 runtime 状态、scheduler、KV/radix cache 与执行路径，帮助读者围绕机制提问和记录版本边界，而不是按类名漫游。
+中心思想：下面是一种回答结构。方括号里的内容必须用你自己的仓库版本和实际观察替换；没有亲自运行的部分不要写成运行结果。
 
-### 34.25 小练习
+## 34.25 小练习
 
-本节围绕“mini-sglang 源码学习路径”安排架构或状态图、教学实现等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 34.26 本章总结
+## 34.26 本章总结
 
-读源码时要始终沿请求生命周期走：入口、request state、scheduler、KV cache、RadixAttention、model runner、sampler、structured output、streaming 和 cleanup。
+中心思想：读 mini-SGLang，从一条请求开始最容易建立系统视角：外部消息经过 API 与 tokenizer，进入 scheduler，由 engine 使用模型和 KV 完成本轮计算，再从 detokenizer 与 API 返回客户端。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-sglang-runtime-agent-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

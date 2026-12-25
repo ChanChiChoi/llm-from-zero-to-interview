@@ -1,4 +1,4 @@
-# 第二章：Autograd 与反向传播
+# 第 2 章：Autograd 与反向传播
 
 Autograd 是 PyTorch 把数学公式变成可训练模型的核心机制。你写 `loss.backward()` 时，PyTorch 会沿着前向计算留下的计算图，从 loss 反向追踪到模型参数，自动计算每个参数的梯度。
 
@@ -1314,3 +1314,29 @@ Autograd 的核心是动态计算图和链式法则。PyTorch 在 forward 时记
 工程上最重要的不是背 API，而是知道 autograd 的边界：`requires_grad` 决定是否追踪梯度，`detach` 会切断某个 tensor 的图连接，`no_grad` 和 `inference_mode` 会关闭一段代码的建图，in-place 操作可能破坏反向传播，`retain_graph=True` 不能滥用。
 
 如果能稳定回答“这个 loss 是否依赖这个参数”“这段代码有没有建图”“这个 tensor 是叶子还是中间结果”“梯度为什么是 None”“验证为什么要关梯度”，就已经具备了写训练脚本和排查大部分 PyTorch 梯度问题的基础。
+
+## 本章面试题
+
+**Q1：Autograd 的动态计算图怎样工作？前向和反向各发生什么？**
+回答要点：前向时对 requires_grad 为真且 grad mode 开启的操作记录算子/输入依赖和反向函数，形成本次 forward 的动态图；backward 从标量输出反向传播上游梯度，按链式法则/向量—雅可比积计算各中间/叶子梯度，默认释放中间 saved tensors/图（除非 retain_graph/create_graph）。动态意味着每次 forward 根据实际 Python 路径重建图，控制流/形状/设备不同可能改变图；推理用 no_grad/inference_mode 避免构建图。要能说明一个计算节点（如 y=xW+b、loss=CE）梯度 shape/来源，以及图只在本次迭代有效。
+
+**Q2：requires_grad、叶子/非叶子张量、.grad 和 backward 的关系是什么？**
+回答要点：requires_grad=True 的浮点张量会追踪梯度；叶子张量（通常模型参数）默认把梯度累积到 .grad，非叶子中间张量默认不保存 .grad（需要 retain_grad 才保留）；backward() 对标量或给定 grad 的非标量输出反向，梯度累加到叶子 .grad。梯度会累积而非覆盖，所以每步需 optimizer.zero_grad()（或 set_to_none=True）；detach 产生共享数据但断开图的张量；对非标量输出调用 backward 要传同 shape 的 grad。检查 grad 是 None/形状/数值/是否叶子，不要以为所有中间张量都能直接 .grad。
+
+**Q3：梯度累积和 loss 归一化怎样保持一次更新等价？**
+回答要点：若 micro-batch 的 loss 是各自平均，直接 backward 多次会让梯度被 micro-batch 数量/不等长 token 数平均错；应先对所有 micro-batch 的有效 token loss 求和，再除以整个有效 batch 的有效 token 总数（或按全局分母缩放），或在决定好累积窗口后统一归一化。梯度累积只是把有效 batch 拆分省显存，optimizer step/zero_grad/裁剪/scheduler 在窗口结束后执行；DDP 下还要结合 world size/global token 分母与 no_sync，不能每个 micro-batch 都 step/更新统计；丢弃最后不完整窗口也要明确分母/损失权重。
+
+**Q4：detach、no_grad、inference_mode 有什么区别？各自边界是什么？**
+回答要点：detach 返回与原张量共享存储但 requires_grad=False/断开图的视图，适合截断梯度/保存日志，但原地修改共享数据仍会影响原张量；no_grad 上下文关闭梯度记录，范围内普通运算不建图，但工厂函数显式 requires_grad=True/Parameter 仍可创建需梯度的张量；inference_mode 进一步针对推理禁用 autograd 相关机制/生成 inference tensor，推理更省但 inference tensor 在后续需梯度计算中可能受限。验证通常同时用 model.eval()+no_grad/inference_mode，但若把 inference tensor 保留到训练/autograd 路径需谨慎；释放/脱离图、clone/转换为普通 tensor 要验证。
+
+**Q5：为什么 in-place 操作容易破坏反向传播？实际应怎样取舍？**
+回答要点：反向可能需要前向保存的张量/旧值；in-place 修改被保存用于 backward 的张量会触发版本计数错误或使梯度算错，尤其是 view/共享存储、残差/激活复用、原地 mask/ReLU/归一化等。多数情况下先写非原地版本验证数值/梯度，再在明确显存/性能收益、确认没有其他分支依赖旧值、并检查版本计数/梯度正确后改用原地；不要因为 API 名字带下划线或“省内存”就默认使用。可用 clone/out-of-place 替代、减少同时保留的激活，或通过 activation checkpointing 换取显存。
+
+**Q6：autograd.grad、backward、高阶导数和 hook 各适合什么？有哪些限制？**
+回答要点：backward() 把梯度累加到叶子 .grad，适合标准训练；autograd.grad(outputs, inputs, grad_outputs=...) 返回指定输入的梯度、不累加到 .grad，可对中间变量/多输出/高阶导数使用；create_graph=True 会为导数构图求高阶导，retain_graph 常跟随/按需设置。Tensor/module hook 可观察/修改梯度或中间激活，但 hook 中 .item()/同步/原地改 grad 会影响性能/正确性；梯度 hook 返回新 grad 而非原地修改，注意训练每步反复触发。DDP 标准路径依赖参数 .grad 累积，不能用 autograd.grad 随替；高阶/复杂 hook 要小规模对照数值梯度。
+
+**Q7：Autograd 与 activation checkpointing、AMP GradScaler、DDP 的边界是什么？**
+回答要点：activation checkpointing 在前向丢弃部分激活、反向重算，需考虑 RNG/随机性/use_reentrant 行为，并保证重算图与输出一致；GradScaler 缩放 loss/梯度防 fp16 下溢，unscale 后才可裁剪，按有效 batch/accumulation 更新 scaler，不能每个 micro-batch 提前 unscale/update；DDP 依赖参数 .grad 累积，no_sync 要包住未同步的 forward+backward，离开后下一次同步；FSDP/DDP 与 compile/checkpoint 组合需验证 collective 顺序/参数状态。每项都要验证输出/梯度/显存/通信/恢复，不应只把 API 开关打开就认为正确。
+
+**Q8：grad 为 None、loss 不下降、NaN/梯度爆炸或恢复后异常，怎样按证据排查？**
+回答要点：先确认 loss/输入/labels/有效 token 与是否连接到参数（requires_grad/叶子/detach/冻结/没用上的分支），打印关键 grad 是否 None/shape/范数/NaN 和参数更新前后；区分数据/标签/mask、loss 归一化/零分母、学习率/优化器、AMP/GradScaler/裁剪顺序、in-place/版本错误、模型初始化/结构、checkpoint/恢复。用最小 batch/单层/固定种子和数值梯度/参考实现定位；一次改一个因素，保留 grad/loss/参数变化与版本记录，不盲目降学习率/加 clip 掩盖根因。修复后多步/多 seed/真实数据/显存回归。

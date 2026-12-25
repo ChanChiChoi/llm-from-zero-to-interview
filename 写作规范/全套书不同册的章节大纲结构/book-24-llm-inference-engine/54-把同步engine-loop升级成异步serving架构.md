@@ -1,143 +1,147 @@
-# 第 54 章 把同步 engine loop 升级成异步 serving 架构
+# 第 54 章：把同步 engine loop 升级成异步 serving 架构 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章把同步 engine loop 拆成 API server、tokenizer worker、scheduler/engine core 与输出通道等异步职责，分析队列、取消传播、背压、异常处理和状态所有权，强调 async 语法本身不等于异步架构。
+上一章讲了怎样用 benchmark 找瓶颈。假设压测时发现 GPU forward 本身并不长，但 GPU 两轮执行之间总有空档；同时，HTTP 接收、prompt tokenization、detokenization 和慢客户端发送都挤在一条主循环里。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 54.0 本讲范围与资料
+## 54.0 本讲范围与资料
 
-本节界定本章的学习范围与责任边界：把同步 engine loop 拆成 API server、tokenizer worker、scheduler/engine core 与输出通道等异步职责，分析队列、取消传播、背压、异常处理和状态所有权，强调 async 语法本身不等于异步架构。
+中心思想：本章用单机 serving engine 说明怎样从同步教学循环逐步拆出 API 接入、tokenizer、engine core 和流式输出等职责。队列、请求状态和消息是教学模型，不规定必须使用 asyncio、线程、进程或某种 RPC。
 
-### 54.1 本章目标
+## 54.1 本章目标
 
-本节列出本章的可检验目标，涵盖：同步 engine loop 为什么适合教学但不适合高并发 serving；serving engine 里哪些工作应该异步化；API server、tokenizer、engine、output worker 之间如何通过队列连接；request 生命周期如何跨异步组件流转；streaming 输出如何避免阻塞 GPU 调度。
+中心思想：读完后，你应该能：
 
-### 54.2 同步 loop 的隐藏问题
+## 54.2 同步 loop 的隐藏问题
 
-但真正需要卡住 GPU 调度的，也许只有 schedule、build batch、GPU forward、sample 和核心状态更新。
+中心思想：教学版 engine 常把所有事情放在一条循环里：
 
-### 54.3 哪些工作应该从主循环拆出去
+## 54.3 哪些工作应该从主循环拆出去
 
-一个 LLM serving 请求大致经历这些阶段 需要关注：HTTP/gRPC 接入；鉴权、参数校验、限流；prompt tokenization；admission control。
+中心思想：沿一条请求看职责：
 
-### 54.4 最小异步架构
+## 54.4 最小异步架构
 
-不要把复杂的 engine 内部对象直接暴露给 API server。
+中心思想：先建立四个边界：入口、输入准备、模型执行、输出传输。组件之间只传递完成各自职责所需的消息。
 
-### 54.5 API server 的职责
+## 54.5 API server 的职责
 
-否则 engine 会继续为已经没人接收的请求生成 token。
+中心思想：API server 面向网络和调用方，通常负责：
 
-### 54.6 Tokenizer worker
+## 54.6 Tokenizer worker
 
-真实系统里 tokenizer worker 可以是线程池，也可以是独立进程。
+中心思想：Tokenization 可以包括 chat template、文本编码、输入校验和多模态预处理。若长 prompt 或高 QPS 让这些 CPU 工作挤压 API event loop 或 engine host 调度，可以把它们交给 worker pool。
 
-### 54.7 Engine core loop
+## 54.7 Engine core loop
 
-engine core loop 仍然保持 iteration-level scheduling。
+中心思想：Engine core 仍要保证 scheduler、KV、模型执行和请求进度的一致性。基础模式可以按顺序完成一轮，再处理下一轮；API、tokenizer 和输出传输在旁路运行，不直接阻塞这一轮。
 
-### 54.8 OutputProcessor 不应该直接写网络
+## 54.8 OutputProcessor 不应该直接写网络
 
-HTTP stream 可能被 backpressure 卡住。
+中心思想：OutputProcessor 需要处理模型结果、请求进度、采样输出和结束条件。若它直接等待 HTTP socket，把网络慢写带入 scheduler/engine 主路径，就会让一个客户端的网络状况影响其他请求。
 
-### 54.9 Detokenizer 和 stream worker
+## 54.9 Detokenizer 和 stream worker
 
-detokenizer worker 从 output queue 读取 token id，转成 text，再写给对应 client。
+中心思想：流式输出不应假设“每个 token ID 独立 decode 后拼接”一定得到正确文本。一个字符可能跨多个 token，工具调用标记或停止字符串也可能需要结合前后文判断。
 
-### 54.10 backpressure
+## 54.10 backpressure
 
-本节为 tokenizer、engine 输入/输出和客户端 stream queue 设定容量边界，并比较队列满时的等待、超时、拒绝或取消策略。
+中心思想：有界队列能限制内存和未完成工作的数量，但“队列满了”必须有明确处理动作。Python asyncio Queue 在 maxsize 大于零时，put 会等到有空位；maxsize 为零或更小则代表无限队列，而且 asyncio Queue 不能直接作为线程安全队列使用。
 
-#### 54.10.1 tokenizer_queue 满
+### 54.10.1 tokenizer_queue 满
 
-说明入口请求超过 CPU tokenization 能力。
+中心思想：这说明入口送来的文本比 tokenizer worker 当前能处理的更多。API server 可以短暂等待，等待超时后执行 admission rejection，也可以根据部署情况增加 tokenizer workers。
 
-#### 54.10.2 engine_input_queue 满
+### 54.10.2 engine_input_queue 满
 
-说明 tokenizer 已经生成了很多请求，但 engine 接不动。
+中心思想：这说明 tokenization 已经完成，但 engine 没有足够能力接收或处理更多工作。此时应该让 admission control 提前拒绝或延后请求，而不是继续把请求塞到无上限 waiting queue。
 
-#### 54.10.3 engine_output_queue 满
+### 54.10.3 engine_output_queue 满
 
-说明 engine 生成 token 的速度超过输出侧消费能力。
+中心思想：输出侧跟不上 engine 产生事件的速度时，首先要保证 GPU 调度不会意外卡在慢网络上。可以用有界的逐请求输出缓冲、批量合并、超时和慢消费者取消来隔离。
 
-#### 54.10.4 client stream queue 满
+### 54.10.4 client stream queue 满
 
-本节说明客户端消费慢时 stream queue 如何积压，并比较有界排队、超时、丢弃或取消请求等背压处理。
+中心思想：某个客户端读得慢时，它的积压应有单独上限，不能占满所有请求的共享输出缓冲。可以先合并连续文本块；如果字节数或等待时间超过服务上限，就结束或取消这条请求，并把原因记入 trace。
 
-### 54.11 timeout 和 cancel
+## 54.11 timeout 和 cancel
 
-cancel 不是简单地从某个 dict 里删掉 request。
+中心思想：取消是跨组件的生命周期事件，不是删掉某个字典条目就结束。它可能发生在 tokenization、等待 admission、engine running、GPU step 在途、detokenization 或网络发送期间。
 
-### 54.12 admission control
+## 54.12 admission control
 
-异步架构需要 admission control 需要关注：tokenizer_queue 长度；engine_input_queue 长度；waiting queue 长度；running queue 长度。
+中心思想：Admission control 要在工作进入昂贵阶段前回答：系统能否在服务目标内接下这条请求？检查内容可以包括：
 
-### 54.13 状态所有权
+## 54.13 状态所有权
 
-API server 不应该直接改 request status。
+中心思想：不要把“只有 engine core 能改状态”推广到整个系统。每个组件应拥有自己的状态域，并通过事件和消息交接。
 
-### 54.14 线程、进程还是 asyncio
+## 54.14 线程、进程还是 asyncio
 
-本节比较 asyncio、线程和进程处理网络 I/O、共享状态与 CPU 密集工作的适用条件，并权衡 event loop 阻塞、线程同步和 IPC 成本。
+中心思想：选择并发工具时，先定位工作属于网络等待、CPU 计算还是 GPU 调度，再选隔离方式。
 
-#### 54.14.1 asyncio
+### 54.14.1 asyncio
 
-本节说明 asyncio 适合管理大量网络连接和流式 I/O；CPU 密集工作若阻塞 event loop，应交给线程或进程执行。
+中心思想：Asyncio 适合大量网络连接、超时管理和流式写入。它不会把同步 CPU 函数自动变成非阻塞工作：若 event loop 里直接执行很长的 Python tokenization，其他协程仍要等它结束。
 
-#### 54.14.2 线程
+### 54.14.2 线程
 
-本节讨论线程用于可释放 GIL 的 tokenizer、detokenization 和轻量共享内存工作时的收益，并指出共享状态的同步要求。
+中心思想：线程适合共享内存、阻塞 I/O 或会释放 GIL 的原生扩展工作。线程池接入简单，但共享状态需要同步；若 Python CPU 任务受 GIL 限制，增加线程不一定提高吞吐。
 
-#### 54.14.3 进程
+### 54.14.3 进程
 
-本节说明进程可隔离 worker 并并行处理 CPU 密集任务，同时要把序列化、IPC 和资源管理成本纳入设计。
+中心思想：进程可隔离 worker，也能让纯 Python CPU 工作并行执行；代价包括启动、内存复制或共享、序列化、IPC 和故障恢复。若消息很大或跨进程频率很高，这些代价可能抵消计算收益。
 
-#### 54.14.4 实用组合
+### 54.14.4 实用组合
 
-不要为了“全 async”把 GPU engine loop 写得过于复杂。
+中心思想：常见教学起点是：async API 处理连接；tokenizer worker pool 处理输入；engine core 独占调度和 KV 状态；output worker 负责解码与流式传输。
 
-### 54.15 异步架构下的指标
+## 54.15 异步架构下的指标
 
-本节按队列长度/阻塞/丢弃和各组件耗时观察异步链路，结合 cancel 与 timeout 判断积压位置及延迟来源。
+中心思想：拆分后，指标应回答积压发生在哪里、请求在哪里花时间、取消之后多久释放资源。用单调时钟记录阶段时长，并通过 request ID 和 trace ID 关联。
 
-#### 54.15.1 队列指标
+### 54.15.1 队列指标
 
-本节用各阶段队列长度、阻塞、超时和丢弃计数定位背压发生的位置，区分 tokenizer、engine 与客户端输出通道的积压。
+中心思想：对每个队列记录当前长度、高水位、排队时长、生产者等待、超时、拒绝和丢弃计数。队列长度是某个时刻的数量，队列等待是请求经历的时间，两者应一起看。
 
-#### 54.15.2 组件耗时
+### 54.15.2 组件耗时
 
-本节按请求校验、tokenization、engine 等待、调度、GPU forward、detokenization 和 stream send 分段计时，以区分 CPU、GPU 与网络瓶颈。
+中心思想：至少区分参数校验、tokenization、engine admission 等待、scheduler、GPU forward、detokenization 和 stream send。
 
-#### 54.15.3 cancel 和 timeout
+### 54.15.3 cancel 和 timeout
 
-如果 admission_reject_total 上升，但 p99 延迟稳定，说明限流可能在保护系统。
+中心思想：按原因统计客户端断开、入队超时、整体超时、慢消费者取消和 admission reject。还要观察从取消信号发出到 engine 停止推进、资源安全释放及输出通道关闭分别花了多久。
 
-### 54.16 异步拆分后的 benchmark 对比
+## 54.16 异步拆分后的 benchmark 对比
 
-说明异步队列或 tokenizer worker 成了新瓶颈。
+中心思想：异步化可能减少某些等待，也可能加入队列、IPC 和调度开销。对比前先提出一个能验证的假设，例如：“detokenization 和 stream send 占用了 engine 主线程；将它们移出之后，GPU step 空档会减少，而且慢客户端不会拖累其他请求。
 
-### 54.17 常见 bug
+## 54.17 常见 bug
 
-bug 一：output queue 满导致 engine loop 阻塞。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 54.18 面试高频问题
+## 54.18 面试高频问题
 
-回答要点：同步 loop 适合教学，但高并发下 tokenization、detokenization、网络发送、日志和 metrics 都可能阻塞 GPU 主循环。生产系统需要把 API server、tokenizer、engine core、output worker 拆开，让 GPU loop 只等待必须等待的调度、batch 构造、forward、sampling 和状态更新。
+中心思想：**问：为什么 serving engine 要从同步 loop 拆成异步架构？**
 
-### 54.19 标准回答模板
+## 54.19 标准回答模板
 
-本节梳理“生产级 LLM serving runtime 为什么要异步化”的回答范围，聚焦把同步 engine loop 拆成 API server、tokenizer worker、scheduler/engine core 与输出通道等异步职责，分析队列、取消传播、背压、异常处理和状态所有权，强调 async 语法本身不等于异步架构。
+中心思想：面试官问“生产级 LLM serving runtime 为什么要异步化”时，可以这样回答：
 
-### 54.20 小练习
+## 54.20 小练习
 
-本节围绕“把同步 engine loop 升级成异步 serving 架构”安排教学实现、负载与指标实验等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 54.21 本章总结
+## 54.21 本章总结
 
-tokenization、detokenization、网络 streaming、日志、metrics、慢 client、cancel 和 timeout 都会影响整体性能和稳定性。
+中心思想：异步 serving 的重点是**让可独立推进的工作不互相阻塞，同时为共享状态和失败事件设清楚边界**。
 
-## 研究证据记录
+## 54.22 研究证据记录
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-distributed-engine-upgrade-evidence-2026-12-02.md)。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

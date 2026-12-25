@@ -1,19 +1,27 @@
-# 第 20 章 MCP Tool 与 Function Calling 的分工
+# 第 20 章：MCP Tool 与 Function Calling 的分工 章节大纲
 
-本章比较 MCP tool 与 provider function calling 所处的不同边界，解释它们怎样组合而非互相替代。核心区别是模型 API 的调用输出合同与 Host/Client/Server 之间的互操作协议；实际 Host 可以把 MCP server 暴露的 tools 转成模型可见工具，但映射方式由产品/应用决定。
+## 本章中心思想
+
+用户问：“帮我找团队文档里关于灰度发布的说明。”系统要让模型提出搜索请求，再到文档服务里真正搜索，最后把结果交回模型整理。这里有两份容易混在一起的合同：一份告诉模型“可以请求哪些函数、参数怎么写”；另一份告诉应用“怎样找到某个工具服务，并按共同格式调用它”。
+
+## 小节中心思想与知识范围
 
 ## 20.1 模型可见的 Function Calling 合同
 
-本节回顾模型 API 接收工具描述、产生调用请求、应用执行并回填结果的交互形式。具体 tool name/argument/call ID 与 hosted tools 归属都依 provider/API 而变；Function Calling 本身不是跨工具服务器发现和认证协议。
+中心思想：应用先把一部分工具定义随请求交给模型。定义通常包含名称、用途和参数格式。模型看到用户的问题后，可以继续回答，也可以返回一个结构化调用请求。应用收到请求后，才决定是否执行以及由谁执行；执行结果再按该 API 的要求交回模型，模型据此继续回答。
 
 ## 20.2 MCP 的服务发现与工具请求
 
-本节说明 MCP Client 可向 Server 请求 `tools/list` 并通过 `tools/call` 调用已发现能力，消息有自身协议版本、能力、错误及 transport 语义。MCP 的 caller 是 Client/Host 侧协议端点，MCP 协议不直接规定下游 provider 模型生成什么 function call。
+中心思想：如果搜索逻辑放在独立的文档服务里，应用需要知道服务地址、有哪些能力以及该怎样请求。MCP 在 Host 内的 Client 与 Server 之间提供这份共同合同。
 
 ## 20.3 一种常见组合映射及其边界
 
-本节说明 Host 可将 MCP Tool descriptor 翻译为模型 API 的 function schema，再把模型生成的调用映射回 MCP `tools/call`，并将结果再映射回模型会话。字段、schema 支持、调用标识、错误表示和内容类型在映射时可能不完全等价，应识别信息损失和额外校验点。
+中心思想：Host 可以在中间做一层适配，把 MCP Server 提供的能力转换成模型 API 可见的函数。一次查询可以按下面的顺序走：
 
 ## 20.4 原语差异与选型问题
 
-本节按能力发布/发现、消息接口、上下文资源、Prompt 模板、认证授权与执行主体比较两者的责任范围。单应用内、单模型工具调用可直接使用 provider API；需要可复用 server/client 接口时 MCP 可增加互操作层，但标准接入并不自动消除模型侧调用合同。
+中心思想：单个应用维护少量函数、只需接入一个模型 API 时，直接用该 API 的 Function Calling 往往更简单，少一层服务发现和桥接。能力由独立团队维护、要供多个 Host 复用，或者还需要发布 Resource/Prompt 时，MCP 可以提供统一的 Client—Server 接口；如果模型要选择并调用这些 MCP 能力，就还要有 Host 适配或明确采用供应商托…
+
+## 本章面试题
+
+中心思想：本节提供协议对象/合同、调用与失败、权限/安全、MCP/A2A、能力封装、评估/系统设计和版本边界题目，并给回答要点。

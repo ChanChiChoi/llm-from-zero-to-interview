@@ -1,4 +1,4 @@
-# 第 45 章 tiny-llm 学习路线
+# 第 45 章：tiny-llm 学习路线
 
 上一章用 nano-vLLM 学了一个小型 serving engine 的内部结构。本章换一种学法：从一段最简单的模型生成代码开始，逐步看它怎样增加 KV Cache、批量调度和分页管理，最后成为一个小型 serving engine。
 
@@ -271,23 +271,23 @@ KV Cache 会随着请求变长而增长。若每个请求都预留一整段连�
 
 ## 45.22 面试官会怎么问
 
-### 问：tiny-llm 适合学什么？
+### 45.22.1 问：tiny-llm 适合学什么？
 
 说明它能让你从模型组件、单请求生成一路追到缓存、内核、批处理和 KV 分页；再补充它的运行环境和课程状态，避免把教学路径说成生产能力。
 
-### 问：tiny-llm 和 nano-vLLM 怎么配合学习？
+### 45.22.2 问：tiny-llm 和 nano-vLLM 怎么配合学习？
 
 tiny-llm 帮你理解各项机制为什么出现、计算和内存路径怎么变；nano-vLLM 帮你看这些机制怎样放进 engine、scheduler 和 block manager 的模块结构。
 
-### 问：KV Cache 和权重量化分别解决什么问题？
+### 45.22.3 问：KV Cache 和权重量化分别解决什么问题？
 
 KV Cache 避免生成后续 token 时重算整个 prompt 的历史状态；权重量化用更紧凑的表示保存/读取模型参数。它们作用在不同数据上，改善的瓶颈也不同。
 
-### 问：Chunked Prefill 为什么有用？
+### 45.22.4 问：Chunked Prefill 为什么有用？
 
 它将长 prompt 拆段，让 scheduler 有机会在段与段之间安排其他请求，从而减少长 Prefill 持续占用执行资源的影响；代价是位置、KV 和调度需要处理得更仔细。
 
-### 问：怎样证明一个 serving 优化有效？
+### 45.22.5 问：怎样证明一个 serving 优化有效？
 
 固定模型、设备、请求分布和资源预算，说明指标定义，比较 TTFT、TPOT 高分位、吞吐、错误和内存使用，再按请求长度检查谁得益、谁受损。
 
@@ -328,6 +328,38 @@ tiny-llm 当前课程从模型组件和单请求生成开始，接着优化 KV �
 
 下一章将继续看 `mini-sglang`，重点转向 runtime 调度、Prefix Sharing 和结构化生成等系统能力。
 
-## 研究证据记录
+## 45.26 研究证据记录
 
 课程版本、官方来源和未验证边界见[研究记录](../../research/book24-tinyllm-learning-route-evidence-2026-12-09.md)。
+
+## 本章面试题
+
+**Q1：tiny-llm 适合学什么？**
+回答要点：小型/教学 LLM 推理实现，强调从基础 CUDA/kernel/模型/KV/批/请求到服务或优化的核心机制；适合理解张量/attention/KV/调度/批/显存/性能路径；具体语言/支持/功能看仓库/版本/README，不能假设与 vLLM/SGLang 同。
+
+**Q2：tiny-llm 与 nano-vLLM 怎么配合学习？**
+回答要点：nano-vLLM 偏 vLLM 风格调度/KV/块/连续批/请求/engine；tiny-llm 可能偏 kernel/算子/最小模型/KV/生成/测量与服务基础；按目标补短板/对照机制/相同请求走两条路径；不要重复读同构部分/只看代码不动手；以版本/实际代码为准。
+
+**Q3：读 tiny-llm 需要哪些底层基础？**
+回答要点：CUDA/GPU 编程/tensor/内存/线程/共享内存/同步/kernel 启动；attention/矩阵/softmax/量化/精度；KV cache/prefill/decode/批/采样/模型结构/tokenizer；C++/Python/构建/驱动/测试/profiler；先用小 problem/实验理解再读 kernel。
+
+**Q4：tiny-llm 的 KV Cache/注意力/采样实现怎样读？**
+回答要点：看 tensor shape/布局/dtype/设备/层/头/位置/块/缓存读写/mask/softmax/缩放/归约/同步/边界；采样/greedy/top-k/top-p/temperature/停止；逐行核公式/维度/索引/性能/数值精度/错误；用小输入/参考/对比/打印，别只看名字。
+
+**Q5：tiny-llm 中 Chunked Prefill/KV/权重量化分别解决什么？**
+回答要点：Chunked Prefill：长输入分段与 decode/预算交错降峰值/阻塞；KV cache/量化：存/读历史 K/V/状态减显存/带宽但需精度/结构/精度兼容；权重量化：权重存储/带宽/算力降低但精度/内核/校准/格式；三者不同层的资源/质量/实现。
+
+**Q6：读 tiny-llm 的批/调度/请求/服务部分看什么？**
+回答要点：请求/输入输出/队列/批/内存/KV/调度/worker/流式/API/错误/取消/释放；与 prefill/decode/模型/kernel 接口/状态/数据流；是否支持 batch/continuous/并发/多模型/观测；对照生产缺什么；具体仓库可能子集，按 README/代码。
+
+**Q7：tiny-llm 的性能/正确性测试怎么做？**
+回答要点：固定模型/输入/硬件/精度/配置/seed，小输入/长/批/边界/位置/mask/KV/采样/停止；对比参考/PyTorch/未优化输出/logits/误差；测显存/带宽/时间/吞吐/内核/编译/同步/占用；记录版本/驱动/命令/结果/失败，不用单次最快值。
+
+**Q8：tiny-llm 和 CUDA/profiler 工具有什么关系？**
+回答要点：可用来学 kernel 启动/内存层次/同步/occupancy/带宽/计算/融合/CUDA graph/编译/profiler（Nsight/torch profiler/nsys 等）；通过实验/profile 找瓶颈/改 kernel/测正确性/精度/性能；不要只看理论/峰值，注意版本/硬件/工具。
+
+**Q9：把 tiny-llm 学到的用于生产要补什么？**
+回答要点：模型/权重/量化/精度/内核覆盖/并行/多机/调度/连续批/前缀/抢占/PD/多租户/鉴权/限流/协议/流式/错误/重试/观测/部署/安全/测试/生态/维护/合规；教学实现缺少生产组件，需读框架/平台/压测/灰度/回滚，不直接上线。
+
+**Q10：面试中怎样讲 tiny-llm 项目？**
+回答要点：清晰说明仓库/版本/你读/改/验证的部分；讲机制/数据流/kernel/KV/调度/性能/测试/失败/边界；区分教学/生产/自己动手/未运行；被追问给源码/实验/版本/取舍/风险，不把小型项目包装成大规模生产经验。

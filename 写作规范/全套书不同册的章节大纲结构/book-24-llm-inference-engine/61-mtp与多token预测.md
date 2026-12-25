@@ -1,67 +1,67 @@
-# 第 61 章 MTP：多 token 预测如何成为推测解码候选
+# 第 61 章：MTP：多 token 预测如何成为推测解码候选 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章区分三件事：训练时的未来 token 预测目标、模型中提供候选的预测头，以及 serving runtime 中的 draft/verify/commit 流程。MTP 可以是候选来源，但名称本身不说明头的结构、候选数、采样算法或缓存布局。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 61.0 本章范围与证据
+## 61.0 本章范围与证据
 
-本章区分三件事：训练时的未来 token 预测目标、模型中提供候选的预测头，以及 serving runtime 中的 draft/verify/commit 流程。MTP 可以是候选来源，但名称本身不说明头的结构、候选数、采样算法或缓存布局。
+中心思想：MTP（Multi-Token Prediction，多 token 预测）这个名字常被用来指几件相关但不同的事：
 
-### 61.1 自回归 decode 的串行依赖
+## 61.1 自回归 decode 的串行依赖
 
-decoder-only 模型在生成阶段通常根据当前上下文预测下一个 token，再把该 token 放入下一步上下文。输出越长，target model 就要重复执行越多轮；KV cache 能复用历史 K/V，但不会消除 token 间的因果依赖。
+中心思想：模型看到输入后，先预测一个 token，再把它接到已有上下文后面，继续预测下一个。token 是 tokenizer（分词器）切分后交给模型处理的单位，不一定刚好对应一个汉字或一个词。
 
-### 61.2 MTP 的训练目标
+## 61.2 MTP 的训练目标
 
-其中 K 是预测距离数，λ_k 是各位置的权重。具体实现可以改变 head 参数共享方式、hidden 变换、mask 和 loss normalization。
+中心思想：继续看一段训练文本：“发布前，先确认服务健康状态。”普通 next-token 训练会在每个位置练习预测紧接着的下一个 token。MTP 会把一个或多个更远位置的正确 token 也纳入训练目标，例如除了预测紧接着的 token，还训练模型预测后面距离更远的目标。
 
-### 61.3 训练目标不等于 serving 算法
+## 61.3 训练目标不等于 serving 算法
 
-训练 loss 下降说明模型在训练目标上改善，不能单独证明服务时连续候选更容易被 target 接受。Serving 还需要定义候选从哪里生成、target 如何验证、拒绝时如何采样、临时状态如何回滚，以及输出事件何时对客户端可见。
+中心思想：训练目标告诉我们模型练过什么；serving 算法定义候选如何提出与核验、拒绝时怎样继续，以及哪些结果可以交给用户。因此，说“模型支持 MTP”时，要区分它是用 MTP 做过训练，还是当前部署能启用候选生成与核验。
 
-### 61.4 一轮候选验证与提交
+## 61.4 一轮候选验证与提交
 
-设候选为 A B C D，target 接受 A B，在 C 处拒绝。正式输出只包含已接受前缀和按该算法规则产生的后续 token。
+中心思想：先看一轮完整流程：
 
-### 61.5 Greedy 与随机采样的正确性
+## 61.5 Greedy 与随机采样的正确性
 
-Greedy 路径可以按 target 在各验证位置的选择判断候选是否匹配。随机采样还要遵循相应 speculative sampling 的接受/拒绝规则；若拒绝时直接改用任意 token 或 target argmax，通常会改变目标分布。
+中心思想：Greedy 解码每一步都取 target 当前最偏好的 token。若候选 token 与 target 的 greedy 选择一致，就可以接受；一旦不一致，就用 target 在该位置的选择继续。
 
-### 61.6 KV、grammar、stream 和 usage 的提交边界
+## 61.6 KV、grammar、stream 和 usage 的提交边界
 
-候选和正式输出要有不同的状态所有者。只有 committed prefix 可以推进正式 KV、grammar/parser 状态、usage、finish reason 和用户可见 stream。
+中心思想：候选计算期间，系统同时维护两种状态：已经确认、可以对外继续使用的正式状态；以及尝试候选时产生、可能需要撤销的临时状态。grammar/parser 是结构化输出的语法与解析状态，例如正在生成 JSON 时当前还缺少哪个括号或字段。
 
-### 61.7 接受长度与成本估算
+## 61.7 接受长度与成本估算
 
-令 A 表示一轮中被接受的 draft token 数。对于常见线性验证路径，一轮还可能由 target 产生一个后续 token，因此平均推进量可近似为 E[A]+1；不同算法对 bonus token 和接受长度的计数可能不同，报告必须写清定义。
+中心思想：接受长度回答的是“一次 target 核验平均确认了几个候选 token”，不是“系统快了几倍”。先用一个小例子算清它：候选窗口上限设为 3，四轮分别接受 2、0、1、3 个候选 token。
 
-### 61.8 Scheduler 与候选窗口
+## 61.8 Scheduler 与候选窗口
 
-候选窗口越大，潜在推进量越高，临时 KV、验证工作区和调度成本也可能增加。scheduler 可以根据接受长度、队列等待、请求优先级和内存余量调整窗口或关闭候选路径；不要只按最近一次 acceptance 放大窗口，以免短期抖动造成资源振荡。
+中心思想：候选窗口是每轮最多尝试多少个未来 token。窗口加大，可能让一轮通过更多 token；同时，后面的候选更可能在较早位置发生分歧，草稿计算、核验工作区和临时 KV 也会增加。
 
-### 61.9 与模型、tokenizer 和模板的兼容
+## 61.9 与模型、tokenizer 和模板的兼容
 
-候选头需要与 base checkpoint 的 hidden 维度、层布局、position 语义、dtype/quantization 和并行配置匹配。tokenizer、特殊 token 与 chat template 也必须一致，否则候选 token id 可能对应不同语义。
+中心思想：部署前逐项确认：
 
-### 61.10 Benchmark 应报告什么
+## 61.10 Benchmark 应报告什么
 
-在 target-only baseline 与 MTP 路径之间固定模型、模板、sampling、硬件、并发和请求分布。至少报告接受长度直方图、target calls、candidate/verify 时间、TTFT、TPOT/ITL 的定义、p50/p95/p99、峰值显存、fallback 比例和输出正确性。
+中心思想：先用同一个 target-only 服务做基线，再启用 MTP。固定模型 checkpoint、tokenizer/template、采样参数、硬件、引擎版本和压测请求；按实际流量把普通聊天、代码、JSON/结构化输出、长上下文等请求分桶。
 
-### 61.11 失败处理与回退
+## 61.11 失败处理与回退
 
-需要覆盖候选全部被拒绝、target 超时、临时 KV 不足、grammar 不兼容、客户端取消和 artifact 不匹配。回退动作发生在提交或回滚边界：保留已提交 token，释放临时状态，后续请求走 target-only，并在 trace 中记录原因。
+中心思想：候选不一致是算法预期会遇到的正常情况，不应把每次拒绝都记为系统错误。即使本轮一个候选也没有接受，标准推测采样仍能由 target 在分歧位置产生后续 token；只是这一轮的推进量较少。
 
-### 61.12 面试回答与练习
+## 61.12 面试回答与练习
 
-回答“MTP 是什么”时，先区分未来 token 的训练目标与服务端候选路径；再沿 propose、target verify、接受/拒绝、提交 KV/stream 和回退解释；最后说明接受长度、额外计算、显存和 workload 如何共同决定收益。
+中心思想：面试官问“MTP 是什么，怎样判断它有用”时，可以沿一条实际请求回答：普通 decode 每轮等 target 产出一个 token；MTP 让 checkpoint 中的预测模块先提出几个候选；target 核验并只提交最长连续通过的前缀，拒绝位置由目标采样规则继续；KV、grammar、stream 和 usage 都要跟随正式提交更新。
 
-### 61.13 本章小结
+## 61.13 本章小结
 
-MTP 为未来 token 提供预测信号，serving runtime 仍需由 target 验证候选并只提交确认前缀。训练目标、模型 artifact、采样正确性、状态事务和端到端性能是相关但不同的证据层；任何收益都要在固定版本和目标 workload 上测量。
+中心思想：MTP 可以表示未来 token 的训练目标，也可以表示 serving 中的候选来源；具体头结构与运行路径由模型 artifact 和推理引擎决定。推测解码的关键动作是先提候选、再由 target 核验、只提交确认前缀。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-speculation-and-protocol-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

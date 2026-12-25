@@ -1,103 +1,103 @@
-# 第 20 章 vLLM 请求调度流程
+# 第 20 章：vLLM 请求调度流程 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章沿请求从进入 vLLM-like engine 到完成的路径，拆解 admission、waiting/running 状态、prefill/decode 选择、KV block 分配、输出与释放，说明调度步骤及其与具体版本源码的边界。
+本章围绕该章中心问题展开，具体小节与知识范围见下。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 20.0 本讲范围与资料
+## 20.0 本讲范围与资料
 
-本章讨论 vLLM-like 请求调度流程的教学抽象，不绑定某个 vLLM 版本的真实类名、进程拓扑、ZMQ 通信细节、CUDA graph、scheduler 源码、model runner 内部张量格式、OpenAI server 参数全集、LoRA、多模态、speculative decoding、structured output 或分布式 data parallel / tensor parallel 实现。
+中心思想：本章跟着一个在线请求走一遍：用户提交对话，服务把输入交给推理引擎；引擎安排 prefill 和 decode；生成出的 token 被转成流式文本；请求结束或被取消后，系统回收它占用的资源。
 
-### 20.1 本章目标
+## 20.1 本章目标
 
-本节列出本章的可检验目标，涵盖：vLLM-like 系统中 API server、LLMEngine、engine core、scheduler、worker、model runner、output processor 各自负责什么；一个请求从 HTTP 请求到 first token 再到 finished 的完整路径；waiting、running、scheduled、finished、aborted 等状态如何变化；scheduler 每一轮如何结合 token budget、KV block budget 和请求状态做选择；为什么输出处理和请求终止也会影响调度。
+中心思想：读完后，你应该能把请求路径讲完整：入口如何接收和整理输入，请求怎样等待调度，scheduler 怎样选本轮工作，KV Cache 和模型执行怎样衔接，输出如何回到客户端，完成或取消时怎样清理状态。
 
-### 20.2 先建立模块图
+## 20.2 先建立模块图
 
-API server 负责接入请求、校验参数、组织 OpenAI-compatible API、处理 streaming 连接。
+中心思想：先把模块看成职责分工，而不是固定的进程图。不同入口和版本可以把几项职责放在同一组件中，也可以拆到多个进程里。vLLM 的 V1 架构文档把在线 API server、engine core 和 GPU worker 分开说明；离线 Python API 的调用路径又不同于 HTTP 服务。
 
-### 20.3 请求进入系统：从原始输入到 Engine Request
+## 20.3 请求进入系统：从原始输入到 Engine Request
 
-Chat messages 需要根据 chat template 转成模型实际看到的文本或 token 序列。
+中心思想：假设客户端提交一条 chat 请求：包含 user 消息、生成上限 4 个 token，并要求流式返回。在线服务收到后，先检查模型名、消息格式、输入长度和生成参数是否可用。
 
-### 20.4 请求进入 waiting queue
+## 20.4 请求进入 waiting queue
 
-GPU 执行是 engine step 驱动的，需要按 token budget、KV block budget、优先级和并发限制来选择。
+中心思想：请求通过入口校验后，不一定马上运行模型。引擎可能先把它放入等待队列，等到调度轮次中资源和策略允许时再启动。
 
-### 20.5 Engine Core 的主循环
+## 20.5 Engine Core 的主循环
 
-vLLM 架构文档中，engine core 是运行 scheduler、管理 KV cache、协调 GPU workers 的核心进程或核心组件。
+中心思想：可以把引擎的基本工作理解成反复推进的一轮轮任务：收到新请求和取消事件，更新请求集合，为本轮选择工作，安排 KV 资源，执行模型，然后把结果送回输出处理，再进入下一轮。
 
-### 20.6 Scheduler 的输入
+## 20.6 Scheduler 的输入
 
-这里的 `max_num_batched_tokens` 控制计算规模，`max_num_seqs` 控制本轮 sequence 数，block manager 控制 KV Cache 安全。
+中心思想：Scheduler 做决定时至少要知道四类事情：有哪些请求在等、有哪些请求需要继续生成；本轮允许安排多少 token 工作和多少条序列；KV Cache 当前能提供多少可用空间；当前使用什么排队或优先级策略。
 
-### 20.7 Scheduler 的输出
+## 20.7 Scheduler 的输出
 
-如果只输出“请求列表”，model runner 不知道每个 token 对应哪些 block，也不知道哪些请求是 prefill、哪些是 decode。
+中心思想：Scheduler 产出的不是给用户看的文本，而是本轮执行计划。计划至少要让执行侧知道：哪些请求本轮要运行、各自处于什么阶段、具体处理哪些 token、KV Cache 的读写位置如何关联到请求、结果回来后该更新谁。
 
-### 20.8 请求状态机
+## 20.8 请求状态机
 
-请求进入 FINISHED、ABORTED 或 FAILED 等终态后，不应继续拥有可供执行的 KV blocks。若 blocks 仍被其他请求通过前缀复用，应在最后一个引用释放后再回收；同时要防止重复释放。
+中心思想：可以用这张表理解请求的主要阶段：
 
-### 20.9 从 WAITING 到 PREFILL
+## 20.9 从 WAITING 到 PREFILL
 
-如果当前系统 decode 压力很大，scheduler 可能暂时不接纳新的长 prompt，避免 TPOT 抖动。
+中心思想：请求从等待状态进入 prefill 前，Scheduler 和 KV 管理器要一起确认它能否启动。用实际排查语言来说，就是问：当前一轮还排得下它的 prompt 工作吗？
 
-### 20.10 从 PREFILL 到 RUNNING
+## 20.10 从 PREFILL 到 RUNNING
 
-如果这是普通生成请求，prefill 之后通常会产生第一个可采样位置的 logits，然后 sampler 采样出 first token。
+中心思想：Prefill 处理 prompt 后，模型得到用于生成下一个 token 的结果。普通自回归路径会根据 logits 和请求的采样设置选出第一个输出 token；系统记录首 token，并把增量内容交给输出处理和流式通道。
 
-### 20.11 RUNNING 阶段：每轮 decode
+## 20.11 RUNNING 阶段：每轮 decode
 
-这里要注意：decode 阶段不是重新处理整个上下文，而是依赖 KV Cache 读取历史 K/V，只处理新 token。
+中心思想：进入生成阶段后，请求通常不会在每一轮重新计算完整 prompt。历史 token 对应的 K/V 已保存在 KV Cache 中；下一轮主要处理新生成的 token，同时读取之前保留的上下文缓存，再得到下一个 token。
 
-### 20.12 Model Runner 看到的不是请求，而是执行 batch
+## 20.12 Model Runner 看到的不是请求，而是执行 batch
 
-这说明一件事：scheduler 选中请求后，还要把 request-level state 转换成 model-level batch。
+中心思想：应用层看到的是一个个请求；模型执行侧需要的是本轮实际输入和它们的关联信息。可以把转换理解成：把“请求 R 需要继续生成、请求 S 还在处理 prompt”翻译成一份可执行的本轮工作单。
 
-### 20.13 Output Processor 为什么也影响调度
+## 20.13 Output Processor 为什么也影响调度
 
-如果 output processor 发现某个请求已经匹配 stop string，它需要告诉 engine core：这个请求后续不要再调度了。
+中心思想：模型生成 token 后，服务通常还要把 token id 转成文本、维护增量输出、匹配 stop string，并确定请求是继续运行还是结束。这些工作会影响请求下一轮是否还应进入 scheduler。
 
-### 20.14 Streaming 输出路径
+## 20.14 Streaming 输出路径
 
-在线 serving 中，用户通常不想等完整回答生成完，而是希望 token-by-token 或 chunk-by-chunk 返回。
+中心思想：一次典型在线流式路径是：模型采样出 token，输出处理更新该请求的文本状态，streaming 层生成一个或一组增量，再经 HTTP 响应送到客户端。输出事件不保证每次只包含一个 token；服务可能为了减少开销而合并多个 token 后再发送。
 
-### 20.15 Abort 和 cleanup 流程
+## 20.15 Abort 和 cleanup 流程
 
-这会造成 silent KV leak：请求看起来结束了，但 block 还被占着。
+中心思想：取消可能来自用户、客户端断连、上层超时或服务内部错误。正常完成、取消和失败都要有明确的终止路径。
 
-### 20.16 一个完整请求生命周期例子
+## 20.16 一个完整请求生命周期例子
 
-本节用一条带 prompt 长度、输出上限和 block size 的请求轨迹，串起 vLLM-like 调度中的准入、prefill、decode、KV block 扩展与结束释放。
+中心思想：用一条短请求把前面的模块串起来。假设 prompt 有 10 个 token，最多生成 4 个 token，KV block size 为 4；本例没有前缀复用，按实际已处理长度逐步申请 block，并假设每轮立即发送一个输出 token。
 
-### 20.17 和第 19 章的关系
+## 20.17 和第 19 章的关系
 
-只有状态机，没有 continuous batching，系统又会退化成低效的固定 batch 或单请求生成。
+中心思想：第 19 章解释每轮为什么可以重新组成执行 batch：请求完成后退出，等待中的请求有机会加入。本章把这个机制放回完整请求生命周期中，说明入口、状态维护、资源分配、模型执行、输出和清理如何接在一起。
 
-### 20.18 常见工程坑
+## 20.18 常见工程坑
 
-例如 chat template 在 API 层和离线测试层不一致，导致同一个 prompt 在不同入口下 token ids 不同。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 20.19 面试官会怎么问
+## 20.19 面试官会怎么问
 
-回答要点：API server 接收请求，input processor 渲染和 tokenization，engine core 维护请求状态，scheduler 选择 prefill/decode，KV cache manager 分配 blocks，worker/model runner 执行 forward，sampler 采样 token，output processor detokenize、streaming 和判断结束。
+中心思想：**问：一个在线生成请求从进入服务到返回，大致经过什么？**
 
-### 20.20 标准回答模板
+## 20.20 标准回答模板
 
-本节梳理“请讲一下 vLLM 的请求调度流程”的回答范围，聚焦沿请求从进入 vLLM-like engine 到完成的路径，拆解 admission、waiting/running 状态、prefill/decode 选择、KV block 分配、输出与释放，说明调度步骤及其与具体版本源码的边界。
+中心思想：回答后可以补一个请求轨迹：输入 10 个 token、最多输出 4 个 token，解释 prompt 如何写入 KV、输出 token 如何逐轮回到模型、何时增加 block，以及取消后怎样释放。
 
-### 20.21 小练习
+## 20.21 小练习
 
-本节围绕“vLLM 请求调度流程”安排架构或状态图、核心逻辑伪代码、机制解释等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 20.22 本章总结
+## 20.22 本章总结
 
-vLLM 请求调度流程的核心不是某一个类名，而是一条稳定的系统链路：入口层接收和预处理请求，engine core 维护请求状态和调度循环，scheduler 决定每轮执行计划，KV cache manager 保障显存资源，worker/model runner 执行模型，output processor 处理输出和终止条件。
+中心思想：请求调度不是一个孤立的 scheduler 函数，而是一条从输入、等待、资源分配、模型执行，到输出和清理的状态链。Scheduler 决定本轮做什么；KV 管理确保执行所需空间可用；执行和输出结果再更新请求状态，决定它是否进入下一轮。
 
-## 研究证据记录
+## 本章面试题
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-vllm-scheduler-kv-evidence-2026-12-02.md)。
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

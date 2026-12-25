@@ -1,4 +1,4 @@
-# 第 94 章 Kimi K2.7 Code：稀疏 MoE、MLA、INT4 与长程编码证据
+# 第 94 章：Kimi K2.7 Code：稀疏 MoE、MLA、INT4 与长程编码证据
 
 Kimi K2.7 Code 被发布为面向编码任务的模型。它的模型卡称其建立在 Kimi K2.6 之上，固定 revision 的配置又公开了 MoE、MLA、长上下文和量化字段。阅读这类模型时，先把四件事分开：模型结构、权重如何表示、模型能力或训练变化的发布方主张，以及带有工具和评测环境的任务结果。它们可能相互影响，但不能相互替代。
 
@@ -106,6 +106,8 @@ K2.7 的 rank 和头维度能帮助重建 MLA 的表示形状，但要计算实�
 
 固定模型卡称 Kimi K2.7 Code 使用与 Kimi K2-Thinking 相同的 native INT4 quantization method。该句能说明发布方如何描述 checkpoint 的量化路线，不能独自说明每个权重张量的位宽、量化误差、runtime 计算精度或所有推理后端都采用相同实现。
 
+native INT4 声明说明权重表示/量化方式（具体是否为训练/推理原生、分组/尺度/激活精度需看模型卡）；它不等同于所有张量 INT4，也不直接说明层数/专家/MLA。显存要按权重位宽+尺度元数据+K V/激活分项计算。
+
 ### 94.4.2 group_size、symmetric 与 pack-quantized 配置
 
 配置文件的 `quantization_config` 标记 `quant_method` = `compressed-tensors`、`format` = `pack-quantized`，量化目标为 `Linear`。权重项写明 `num_bits` = $4$、`strategy` = `group`、`group_size` = $32$、`symmetric` = `true`。这些字段说明所匹配线性权重采用按组的对称四位整数表示并以打包格式存储；它们不是完整权重字节数或运行时速度数据。
@@ -129,6 +131,8 @@ K2.7 Code 的编码定位很重要，但它属于模型发布与任务评价层�
 ### 94.5.1 Coding-focused 与 built upon K2.6 不是架构变更说明
 
 coding-focused 描述模型面向的任务，built upon K2.6 描述发布方给出的开发关系。它们都没有指出是新增了什么 Transformer 模块。固定配置和部署指南反而将主要架构字段与 K2.6/K2.5 结构相连，因此应把编码改进视为模型版本行为证据，而不是新架构模块的证据。
+
+“coding-focused”描述训练/任务聚焦，“built upon K2.6”描述开发继承关系；两者都不说明新增/修改了哪些层、路由、位置或训练配方。要比较架构需查配置/模型卡字段，区分能力主张、训练数据与结构事实。
 
 ### 94.5.2 Coding benchmark 数值必须带上运行条件
 
@@ -184,7 +188,7 @@ y_{\mathrm{routed}} = 0.20 \times 1 + 0.16 \times 0 + 0.15 \times 2 + 0.13 \time
 
 K2.7 Code 的长程编码任务表现还依赖模型训练、提示、工具与评分环境，而这些因果信息没有被公开配置充分区分。面试时可以据此先问“这条结论属于哪个层”，再追问“对应什么来源、条件与未公开变量”。这比把激活参数、上下文长度、量化位宽和 benchmark 分数直接拼成性能结论更可靠。
 
-## 参考资料
+## 94.7 参考资料
 
 - [Kimi K2.7 Code 模型卡固定 revision](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/README.md)
 - [Kimi K2.7 Code 配置固定 revision](https://huggingface.co/moonshotai/Kimi-K2.7-Code/blob/74797c9c62378b951a1f6fcf5c4631024e9b8bef/config.json)
@@ -192,3 +196,35 @@ K2.7 Code 的长程编码任务表现还依赖模型训练、提示、工具与�
 - [DeepSeek-V2 技术报告 v5](https://arxiv.org/html/2405.04434v5)，§2.1–2.2
 - [MS&E 319 Lecture 4：Mixtures of Experts](https://web.stanford.edu/class/msande319/lectures/lecture-4-notes.pdf)
 - [LLM & VLM Course：Attention variants and the KV cache](https://mseyfi.github.io/llm-vlm/transformers/attention-variants-1-mha-mqa-gqa-mla.html)
+
+## 本章面试题
+
+**Q1：Kimi K2.7 Code 的模型卡与配置公开了哪些结构字段？**
+回答要点：公开配置/模型卡可能确认稀疏 MoE、MLA、长上下文/位置、INT4 量化与上下文窗口等；模型称为 K2.6 基础上，需对比两版配置/报告。未披露训练数据/路由/编码实现。
+
+**Q2：从公开字段还原稀疏 MoE 主干时要注意什么？**
+回答要点：区分总参数、活跃参数/top-k、专家数/共享专家、dense 层、注意力层数/MLA 维度、embedding/多模态；模型卡命名/metadata 可能简化，需要固定 revision 查 config。
+
+**Q3：MLA 与长上下文配置怎样一起读？**
+回答要点：MLA 压缩 KV latent/位置分支，影响每 token 缓存；上下文窗口/位置字段说明可处理长度，但有效检索还需训练/评测。INT4 权重减少参数显存，不自动减少 KV 或激活。
+
+**Q4：Native INT4 的“Native”能说明什么？**
+回答要点：可能说明权重以 INT4 格式存储/训练/推理支持（而非事后量化），但仍需看量化粒度/分组、尺度、激活精度和内核支持；名称不证明精度损失或速度提升。
+
+**Q5：“Code”与长程编码结果的证据边界是什么？**
+回答要点：公开报告可能展示编码 benchmark/任务成功率；结果绑定任务、语言、仓库、工具/harness、上下文/预算、评分器与模型版本。编码能力不等于通用推理或生产代码质量。
+
+**Q6：沿一个代码 token 复走结构路径应展示什么？**
+回答要点：token 进入 embedding→经 MoE 路由（top-k 专家/共享）→MLA attention（压缩 KV+位置）→多层残差/FFN→输出；同时标注 INT4 权重/激活、KV 精度和上下文长度对路径/成本的影响，明确是示意非运行日志。
+
+**Q7：INT4 与 MLA 的显存账本怎样分开？**
+回答要点：权重显存≈总参数×位宽/8+尺度元数据；KV cache 按 MLA latent 维度/层数/序列/batch/精度；激活/缓存另算。降低权重位数不按比例降低 KV。
+
+**Q8：K2.7 Code 与 K2.6 的继承/变化应怎样验证？**
+回答要点：比较公开配置/模型卡/报告的字段：层数、专家、MLA/上下文、量化、训练/后训练/代码任务；若未公开则标未知，不能按版本号假设架构变化。
+
+**Q9：长程编码代理场景需要哪些系统证据？**
+回答要点：工具/沙箱、仓库/测试环境、权限、上下文/压缩、步数/预算、失败恢复、diff/测试验收和成本；模型架构只一部分，编码 benchmark/Agent 结果不能替代系统验证。
+
+**Q10：面试中怎样回答 K2.7 Code 架构？**
+回答要点：先固定版本/配置，说明稀疏 MoE+MLA+长上下文+INT4 可确认部分；区分权重表示/模型结构/训练与代码能力证据；讲 INT4 与 KV 账本和 harness 边界，不把产品名当内部实现。

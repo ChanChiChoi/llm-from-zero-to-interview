@@ -1,4 +1,4 @@
-# 第八十三章 Qwen3.8-Flash-Next：QSA、Gated Residual、N-gram Embedding 与 Muon
+# 第 83 章：Qwen3.8-Flash-Next：QSA、Gated Residual、N-gram Embedding 与 Muon
 
 > 本章讨论 Qwen3.8-Flash-Next 这一开放权重 checkpoint 的内部架构与作者报告。它被 Qwen 官方称为 Qwen4 架构的早期预览；本章不把托管版 Qwen3.8-Flash、相邻型号或 serving runtime 当作同一证据对象。读者应能从固定配置重建信息流，并判断结构机制、训练选择和实验结论各自能支持什么。技术报告以 [Qwen Team 的 arXiv v1](https://arxiv.org/html/2608.30320v1) 为主，模型规格以 [固定 revision 模型卡](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/812d96e10a0dd82b69d749e68693698cf6c36daa/README.md) 与[固定配置](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/config.json)为准。
 
@@ -9,6 +9,8 @@
 ### 83.1.1 Flash-Next checkpoint 与托管模型的身份边界
 
 模型卡将 Flash-Next 描述为可下载的 checkpoint，并将 Qwen3.8-Flash 描述为基于它、带额外生产特性的托管版本。托管产品的默认上下文、工具能力、请求参数或线上延迟，不能反向证明 checkpoint 内部的架构；其他 Qwen3.8 型号的结构也不能仅凭家族名称迁移到 Flash-Next。本章只在这项身份区分影响结构判断时提及相邻对象，不把产品接口扩展为本章主题。
+
+Flash-Next 是开放 checkpoint，托管 Flash 可能带模板/后训练/服务配置；即使结构字段相同，能力/接口/上下文/价格也可能不同。引用时写清 checkpoint revision、API model ID 和日期，不把托管行为归给 checkpoint 结构。
 
 ### 83.1.2 主干、N-gram 表、MTP 与激活参数分别计账
 
@@ -238,6 +240,8 @@ Megatron 风格实现可能把 QKV、SwiGLU fc1 或 GDN 输入投影存成一个
 
 至少设计两组实验：一组固定总参数预算，扩表时同步调整 MoE 参数；另一组保持 MoE 预算不变、增加 N-gram 参数。分别报告训练 loss、多个下游任务、表容量、lookup 带宽和目标硬件上的存储成本。两组实验的因果问题不同；如果 loss 持续改善而任务收益饱和，应根据目标任务的边际收益与数据搬运成本选择表预算，而不是把 loss 当作总体能力的替代指标。
 
+一组固定总参数预算，扩 N-gram 表时缩小 MoE 专家；另一组固定 MoE 预算只加表。比较 loss、参数/显存、命中率、访问开销和长程/泛化效果，才能判断收益来自表容量还是总容量，并决定表预算。
+
 ### 83.9.3 如何隔离 GR、QSA 与 Muon 的因果贡献
 
 设计 matched ablations，共享 tokenizer、数据顺序、模型规模、token budget、训练 schedule 和评估 harness，再单独切换一个组件；如组件之间可能交互，再补交互项实验。对 GR 记录激活幅度、梯度稳定性与 post-training quality；对 QSA 记录 recall、长上下文任务分数和模块时间；对 Muon 记录训练 loss、稳定性与 optimizer step 成本。Flash-Next 的整模结果只能形成候选解释，不能替代这些控制变量证据。
@@ -253,3 +257,35 @@ Megatron 风格实现可能把 QKV、SwiGLU fc1 或 GDN 输入投影存成一个
 ### 83.10.2 related work 与 teaching sources 的边界
 
 第 62 章的 Gated DeltaNet 负责通用递归机制；[Muon 作者说明](https://kellerjordan.github.io/posts/muon/)帮助理解矩阵更新的近似正交化；[N-Grammer](https://arxiv.org/abs/2207.06366) 与 [Engram](https://arxiv.org/abs/2601.07372) 提供局部 token 序列寻址记忆的相关背景；[Stanford CS336 Spring 2026](https://cs336.stanford.edu/)及其 attention alternatives/MoE 课程材料可用于对照讲解顺序。这些来源不能替代 Qwen 报告对该模型的定义、配置与实验核验。
+
+## 本章面试题
+
+**Q1：Qwen3.8-Flash-Next checkpoint 与托管 Qwen3.8-Flash 的身份边界是什么？**
+回答要点：模型卡把 Flash-Next 描述为可下载 checkpoint，Qwen3.8-Flash 是托管/基于它的版本（带服务/模板/可能后训练）；仍管 checkpoint 的结构字段不代表托管 API 全部实现/配置，需分别锁定版本。
+
+**Q2：GDN 与周期性显式检索怎样分工？**
+回答要点：GDN（Gated DeltaNet 类）用递归状态高效处理历史；周期性显式检索/全局 attention 层按需访问历史 token，补足精确检索。混合比例/位置决定质量/成本，属模型配置。
+
+**Q3：QSA 先筛选上下文 micro-block 再稀疏 attention 是什么？**
+回答要点：QSA 把上下文分块，用 indexer/query 打分选择少量相关 micro-block，再只在选中块内做稀疏 attention；降低主 attention 读取，但索引器需训练/推理成本与候选遗漏风险。
+
+**Q4：QSA 的训练与评估为什么要一起适配索引器？**
+回答要点：索引器/稀疏路径若只推理时引入、训练未对齐，主模型可能不会使用被选块或分布不匹配；需要联合训练/稀疏适配（如 warmup、稀疏训练）并测召回/质量/延迟。
+
+**Q5：Gated Residual 的四条分支门控读取与写回是什么？**
+回答要点：在残差/block 中引入多条分支/门控路径（如 attention、FFN、卷积/状态等），每 token 生成 gate 控制读取与写回幅度；具体分支数和公式按配置。它改变信息路由/融合，不等于增加可见窗口。
+
+**Q6：N-gram Embedding 把局部 token 串变成条件查表是什么？**
+回答要点：把最近 n-gram/hash 映射到学习嵌入，与 token 表示结合，提供局部短语模式/记忆条件；参数表可能大、哈希冲突/覆盖和训练效率需管理，效果按任务验证。
+
+**Q7：N-gram loss 改善为什么不能直接决定表预算？**
+回答要点：表大小/哈希/hash 冲突/训练 token/参数预算共同影响；增大表可能改善 loss 但增加显存/稀疏访问/过拟合。要固定总参数或 MoE 预算做对照，测质量和系统成本。
+
+**Q8：Muon 与 AdamW 怎样按参数几何拆分优化职责？**
+回答要点：Muon 对矩阵参数使用正交化/谱范数更新，AdamW 用于其他参数（如 embedding/norm/1D）；拆分按参数形状/几何。学习率/权重衰减/正交化实现与混合比例需调参，不能默认更优。
+
+**Q9：组件放回模型账本后应分别看什么？**
+回答要点：GDN 状态、周期全局层 KV、QSA 索引器/micro-block 计算、N-gram 表、Gated Residual 参数、Muon 优化器状态；按显存/FLOPs/延迟/通信/训练稳定分别估算与实测。
+
+**Q10：怎样判断 Qwen3.8-Flash-Next 哪些结论成立？**
+回答要点：固定 checkpoint/配置，核对结构字段、训练数据/token、后训练和评测协议；公开报告质量/效率绑定这些条件。对未披露的训练/内核/模型细节保留未知，不能由名称推断。

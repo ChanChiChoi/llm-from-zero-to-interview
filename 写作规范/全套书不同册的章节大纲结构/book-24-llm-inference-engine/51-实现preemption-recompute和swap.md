@@ -1,139 +1,143 @@
-# 第 51 章 实现 preemption、recompute 和 swap
+# 第 51 章：实现 preemption、recompute 和 swap 章节大纲
 
-## 中心思想与范围
+## 本章中心思想
 
-本章围绕 KV block 压力实现 preemption、recompute 与 swap 的状态机，比较暂停请求、重算已处理 token 和搬移 KV 状态的资源/延迟代价，并说明恢复、失败和公平性边界。
+KV cache block 是有限资源。一个请求的 prompt 越长、生成越久，它占用的 KV blocks 通常也越多。在线服务中，scheduler 可能正在处理一批请求，又遇到新的长 prompt 或已有请求需要扩展 block；这时池里没有足够的空闲块。
 
-## 结构与知识范围
+## 小节中心思想与知识范围
 
-### 51.0 本讲范围与资料
+## 51.0 本讲范围与资料
 
-本章聚焦教学版 paged KV cache 在 KV block 压力下的 preemption、recompute 和 swap 状态机。
+中心思想：本章在教学版 paged KV cache 与 prefix cache 之上，处理 KV block 不足时的请求暂停和恢复。核心流程是：
 
-### 51.1 本章目标
+## 51.1 本章目标
 
-本节列出本章的可检验目标，涵盖：preemption 在推理框架里解决什么问题；preemption、eviction、abort、backpressure 的区别；recompute 和 swap 两种策略的核心差异；为什么 vLLM-like engine 通常更偏向 recompute；scheduler 在什么时机触发 preemption。
+中心思想：读完后，你应该可以：
 
-### 51.2 preemption 解决的不是算力问题
+## 51.2 preemption 解决的不是算力问题
 
-假设 block pool 里一共有 1000 个 blocks。
+中心思想：先看一个 block pool 只有 8 个物理块的教学场景。block size 取 4 个 token。服务里已经有两个请求 A、B，共用一个手册前缀块：
 
-### 51.3 四个概念不要混
+## 51.3 四个概念不要混
 
-prefix cache 的 eviction 只应该动没有 active request 引用的 cached blocks。
+中心思想：在上一章的教学模型里，cache 自己也持有 block 引用。因而 eviction 要先释放 cache 引用；若还有活动请求引用，block 不能回到 free pool。
 
-### 51.4 preemption 的两种策略
+## 51.4 preemption 的两种策略
 
-被 preempt 的 request 要让出 GPU KV。
+中心思想：请求 A 被暂停后，后面怎样继续？
 
-### 51.5 为什么通常优先讲 recompute
+## 51.5 为什么通常优先讲 recompute
 
-这会浪费计算，但避免了 CPU KV 存储、异步拷贝、pin memory、带宽竞争和 swap 状态一致性问题。
+中心思想：Recompute 保存的是较容易理解的请求逻辑状态：prompt token IDs、已经确认的 output token IDs、采样设置、停止条件和调度元数据。
 
-### 51.6 swap 为什么更复杂
+## 51.6 swap 为什么更复杂
 
-所以 swap 不是“把 tensor `.cpu()` 一下”这么简单。
+中心思想：Swap 看起来只是在 GPU 和 CPU 之间搬 tensor，真正需要管理的却是一组状态：
 
-### 51.7 request 状态机
+## 51.7 request 状态机
 
-第 48 章的 continuous batching 已经有 waiting 和 running。
+中心思想：在普通的 WAITING、RUNNING、FINISHED 之外，至少要能表示“逻辑请求还活着，但 GPU KV 已经释放”：
 
-### 51.8 recompute preemption 的最小实现
+## 51.8 recompute preemption 的最小实现
 
-如果这个 request 命中过 prefix cache，释放时要注意 ref count。
+中心思想：最小实现先说清楚触发时的三个不变量：
 
-### 51.9 recompute 恢复流程
+## 51.9 recompute 恢复流程
 
-被 preempt 的 request 不应该回到队尾当成全新请求，也不应该立刻无条件插队。
+中心思想：恢复不是把旧 request object 直接设回 RUNNING 就结束。Scheduler 再次选择它时，要确认 GPU 容量足够，然后重新建 block table 和已计算进度。
 
-### 51.10 为什么 output tokens 也要重算
+## 51.10 为什么 output tokens 也要重算
 
-然后直接 decode Y3，模型看不到 Y0/Y1/Y2 的 KV。
+中心思想：假设请求 A 的 prompt 是 P0、P1、P2，已经向用户输出 Y0、Y1、Y2。它下一步准备生成 Y3 时被暂停。
 
-### 51.11 scheduler 什么时候触发 preemption
+## 51.11 scheduler 什么时候触发 preemption
 
-第一个触发点：接纳 waiting 请求前，发现 KV blocks 不够。
+中心思想：常见的触发点有两个：
 
-### 51.12 victim 选择策略
+## 51.12 victim 选择策略
 
-低优先级、preempt 次数少、上下文短的请求更容易被选中。
+中心思想：教学版可以用“最后加入 running 集合的请求先被选中”作为简单基线。它容易实现，也与 vLLM 某些默认调度路径的 LIFO victim 选择说明相呼应；priority policy 或其他 runtime 可以使用不同策略。
 
-### 51.13 preempt 多少个请求
+## 51.13 preempt 多少个请求
 
-如果 victim 的某些 blocks 是 cached blocks，释放 active ref 后它们可能仍然被 prefix cache 持有。
+中心思想：缺口有多大，就要释放多少实际可分配 blocks；不应固定“每次只暂停一个”或“每次暂停两个”。
 
-### 51.14 preemption 和 prefix cache 的关系
+## 51.14 preemption 和 prefix cache 的关系
 
-cached blocks 没有 active request 使用时，仍然可能留在 block pool 中。
+中心思想：Prefix cache 与 preemption 会同时碰到同一批 blocks：
 
-### 51.15 preemption 和 chunked prefill 的关系
+## 51.15 preemption 和 chunked prefill 的关系
 
-这让系统有机会在 iteration boundary 上重新观察 free blocks、finished requests 和 waiting queue。
+中心思想：一个长 prompt 一次性进入 prefill，会在某一轮请求较多的计算和 KV 空间。Chunked prefill 把输入分成若干段，scheduler 能在段与段之间重新检查等待队列、decode 工作和 block 容量。
 
-### 51.16 swap 的最小数据结构
+## 51.16 swap 的最小数据结构
 
-GPU block table 和 CPU block table 都是逻辑 block index 到物理 block id 的映射。
+中心思想：若实现 swap，除了 request 自己的逻辑状态，还要能找到两边的物理数据：
 
-### 51.17 swap out 流程
+## 51.17 swap out 流程
 
-它会考虑异步 copy、stream、pinned memory 和批量拷贝。
+中心思想：Swap-out 的状态次序可以这样实现：
 
-### 51.18 swap in 流程
+## 51.18 swap in 流程
 
-swap in 成功后，request 可以继续 decode。
+中心思想：Swap-in 必须先确认 GPU 有位置接收 KV：
 
-### 51.19 swap 的一致性问题
+## 51.19 swap 的一致性问题
 
-BatchBuilder 后续生成 attention metadata 时，必须用新的 `request.block_table`。
+中心思想：Swap 正确性的核心是“逻辑顺序不变，物理地址可以换”。下面展示同一条请求的 block table 变化：
 
-### 51.20 recompute 和 swap 如何选择
+## 51.20 recompute 和 swap 如何选择
 
-swap 可能把瓶颈从 GPU memory 转移到 CPU memory 和总线带宽。
+中心思想：先问四个实际问题：context 有多长？暂停频率有多高？prefix cache 能复用多少？GPU/CPU 间可用带宽和 CPU block 容量是多少？
 
-### 51.21 对延迟指标的影响
+## 51.21 对延迟指标的影响
 
-所以 preemption 指标必须和 TTFT、TPOT、E2E latency 一起看。
+中心思想：Preemption 的影响取决于它发生在请求生命周期的哪个位置。
 
-### 51.22 需要记录哪些日志
+## 51.22 需要记录哪些日志
 
-本节通过对照表梳理“需要记录哪些日志”，围绕字段、含义等维度分析机制差异和适用条件。
+中心思想：每次 preemption 记录足以复盘决策和所有权变化的信息：
 
-### 51.23 需要暴露哪些指标
+## 51.23 需要暴露哪些指标
 
-本节通过对照表梳理“需要暴露哪些指标”，围绕指标、含义等维度分析机制差异和适用条件。
+中心思想：以下是建议观察的指标语义，名称仅为示意，不保证任一框架提供完全相同字段：
 
-### 51.24 压测场景一：突发长 prompt
+## 51.24 压测场景一：突发长 prompt
 
-这个场景用来验证 scheduler 在长 prompt 冲击下是否能保持服务不崩。
+中心思想：在持续的普通短请求流量中，间隔注入一批长 prompt。固定模型和并发参数，分别比较不启用与启用 chunked prefill 的配置，再记录是否发生 cache eviction 或 preemption。
 
-### 51.25 压测场景二：长输出 decode 压力
+## 51.25 压测场景二：长输出 decode 压力
 
-这个场景里 KV cache 压力不是一次性来自 prefill，而是 decode 逐步增长。
+中心思想：这次使用长度适中的 prompt，但让请求持续生成较长输出并提高并发。Prompt prefill 完成时可能还有可用 blocks；decode 随着新 token 进入 KV，会逐渐申请新 blocks。
 
-### 51.26 压测场景三：prefix cache 占满 blocks
+## 51.26 压测场景三：prefix cache 占满 blocks
 
-这个场景用来验证 prefix cache eviction 和 preemption 的优先级关系。
+中心思想：先让大量请求生成并保留可复用的共享前缀，再注入带不同长 prompt 的请求。确保场景中既有无活动引用的 cache-only blocks，也有被活动请求共享的 blocks。
 
-### 51.27 常见 bug
+## 51.27 常见 bug
 
-bug 一：preempt 后丢失 output tokens。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 51.28 面试高频问题
+## 51.28 面试高频问题
 
-回答要点：当 KV cache 空间不足以继续服务当前调度集合时，engine 可以 preempt 一部分 running 请求，释放它们占用的 GPU KV，后续再通过 recompute 或 swap 恢复。它是避免 OOM 的鲁棒性机制，不是性能优化。
+中心思想：**KV blocks 不够时，engine 可以怎么处理？**
 
-### 51.29 标准回答模板
+## 51.29 标准回答模板
 
-本节梳理“KV cache 不够时 serving engine 怎么办”的回答范围，聚焦围绕 KV block 压力实现 preemption、recompute 与 swap 的状态机，比较暂停请求、重算已处理 token 和搬移 KV 状态的资源/延迟代价，并说明恢复、失败和公平性边界。
+中心思想：面试官问“KV cache 不够时 serving engine 怎么办”，可以按下面的顺序回答：
 
-### 51.30 小练习
+## 51.30 小练习
 
-本节围绕“实现 preemption、recompute 和 swap”安排教学实现、负载与指标实验、调度或系统设计等练习，检验读者能否把主题机制用于状态分析、实现或工程判断。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
 
-### 51.31 本章总结
+## 51.31 本章总结
 
-最小教学版建议先实现 recompute：preempt 时释放 request 的 GPU KV blocks，保留 prompt tokens、output tokens 和采样状态；恢复时重新 prefill `prompt + output` 重建 KV。
+中心思想：Preemption 在 KV block 不足时暂停一个仍然要继续服务的请求，给其他工作腾出资源。它不等同于 cache eviction、abort 或 backpressure；共享 block 也意味着暂停请求的 block table 长度不等于实际释放量。
 
-## 研究证据记录
+## 51.32 研究证据记录
 
-- 来源版本、证据边界和未验证项见[研究记录](../../../research/book24-distributed-engine-upgrade-evidence-2026-12-02.md)。
+中心思想：本节说明该主题的中心问题、关键概念及其与相邻部分的边界。
+
+## 本章面试题
+
+中心思想：本节提供推理引擎原理、实现、KV/调度/缓存/并行/PD/协议/部署/评估等题目，并给回答要点。

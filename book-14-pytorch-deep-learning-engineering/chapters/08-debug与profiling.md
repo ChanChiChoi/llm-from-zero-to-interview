@@ -1,10 +1,10 @@
-# 第八章：Debug 与 Profiling
+# 第 8 章：Debug 与 Profiling
 
 深度学习工程能力的一大分水岭，不是能不能把模型跑起来，而是模型出问题时能不能快速定位。真实训练中常见问题包括 shape 不对、dtype 不对、device 不一致、loss 不下降、梯度为 None、NaN、OOM、DataLoader 太慢、GPU 利用率低、吞吐不稳定、验证和训练结果不一致、分布式卡住。Debug 和 profiling 的目标，就是把“感觉模型有问题”变成“定位到具体层、具体张量、具体 batch 或具体系统瓶颈”。
 
 本章不追求列出所有 PyTorch 调试工具，而是建立一套优先级清楚的排查方法：先确认数据和 shape，再确认 loss 和梯度，再确认数值稳定，再看显存，再看性能瓶颈。很多时候，系统化排查比背 API 更重要。
 
-## 0. 本章范围与资料
+## 8.0 本章范围与资料
 
 本章参考已核对 PyTorch 官方 `torch.autograd.detect_anomaly` / `set_detect_anomaly`、CUDA semantics、CUDA memory management、`torch.cuda.memory_allocated` / `memory_reserved`、`torch.cuda.synchronize`、`torch.profiler`、PyTorch profiler recipe、Performance Tuning Guide 和 DataLoader 相关文档口径。
 
@@ -1106,8 +1106,12 @@ checks= {'loss_is_scalar': True, 'shift_flat_match': True, 'valid_labels_exist':
 7. [`torch.compile` troubleshooting（PyTorch 2.15）](https://docs.pytorch.org/docs/2.15/user_guide/torch_compiler/torch.compiler_troubleshooting.html)
 8. [`fullgraph=True` graph-break 诊断（PyTorch 2.15）](https://docs.pytorch.org/docs/2.15/user_guide/torch_compiler/compile/programming_model.fullgraph_true.html)
 9. [DataLoader API（PyTorch 2.15）](https://docs.pytorch.org/docs/2.15/data.html)
+10. [torch.compile 编程模型（PyTorch 2.14 文档）](https://docs.pytorch.net.cn/docs/2.14/user_guide/torch_compiler/compile/programming_model.html)：Dynamo 追踪、graph break、guard、重编译、动态形状与 fullgraph/error_on_graph_break 说明。
+11. [ShapesSpec：统一动态形状 API（PyTorch devlog，2026-06-24）](https://docs.pytorch.com.tw/devlogs/dynamic_shapes/2026-06-24-shapes-spec)：compile/export/make_fx 动态形状规格的开发日志；API 仍在演进，按安装版本核对。
 
 这些资料可以确认工具调用约定；计时、吞吐、GPU 利用率、DataLoader 瓶颈和显存峰值仍必须在目标硬件、模型、数据和编译配置上实测。章节中的 CPU demo 验证的是 shape/loss/finite/hook/梯度和 profiler 接口逻辑，不代表 CUDA kernel 性能。教程构造的 NaN、OOM 和 rank hang 只是用于理解因果链，不能代替目标系统的故障复盘。
+
+2026-12-24 检索 PyTorch 2.14/2.12 的 torch.compile 编程模型文档与 2026-06-24 的动态形状开发日志时，可把编译排查进一步拆成：Dynamo 追踪、graph break、guard 失效导致的重编译、动态形状（dynamic shapes）和 fullgraph=True/error_on_graph_break 等入口；文档建议用日志/消融定位断点原因，而不是只追求断点数或把所有代码强制全图。2026-06 的 ShapesSpec 开发日志提出用统一规格描述 compile/export/make_fx 的动态形状，并强调 unbacked shape/避免静默特化；它属于仍在演进的 API/开发日志，是否可用、与当前版本/导出的兼容性需以安装版本和官方文档为准。工程上仍先验证 eager/compiled 语义一致，再在代表性 shape/dtype/stride 与稳态窗口下比较性能，不把编译冷启动/单个 shape 结果当收益。
 
 ## 8.23 本章总结
 
@@ -1125,3 +1129,29 @@ Debug 和 profiling 的核心是把问题分层。先确认数据、shape、dtyp
 8. `torch.compile` 要先核对数值，再覆盖代表性 shape 预热和测稳态；graph break 与重编译是诊断信号，不是性能结论。
 
 下一章会进入实现 Transformer 组件，用前面学到的 tensor、Module、训练循环和 debug 方法手写 attention、MLP、block、mask 和最小 decoder-only 模型。
+
+## 本章面试题
+
+**Q1：Debug 的基本原则是什么？“最小复现”和“第一个异常”怎样帮助定位？**
+回答要点：先定义预期/实际/成功判据/环境/版本，保留可复现输入/配置/随机种子/日志；从最小可运行例子逐步加入真实因素，一次只改变一个主要变量；沿数据→模型→损失→梯度→优化器→输出/性能路径找“第一个异常点”（不是最后报错处），区分现象/假设/根因；记录已排除/仍未知/修复验证。不要一开始大改模型/盲加 print/猜 API；复现要覆盖确定性/不同 batch/设备/精度/编译/分布式条件，修复后用原失败样本+相邻/变体+回归验证，避免删日志/降低负载掩盖。
+
+**Q2：Tensor shape/dtype/device/stride/grad/NaN 的元信息怎样系统打印和检查？**
+回答要点：在关键边界记录 shape、dtype、device、stride/is_contiguous、min/max/mean/NaN/Inf、requires_grad/是否叶子/.grad；逐层检查输入/embedding/投影/attention/loss/梯度/参数更新；检查广播/转置/reshape/contiguous、mask dtype/形状、索引/标签范围、CPU/GPU 混用、in-place 共享。用小尺寸/手算/参考实现对照，assert 期望 shape/dtype/device/有限性，记录样本/batch/step/rank 标识；不要打印超大张量/每步 .item() 造成同步，可在小样本/采样/调试 hook 使用，生产用条件日志/阈值告警。
+
+**Q3：NaN/Inf 从哪来？anomaly detection 和前向/反向 hook 怎样用？**
+回答要点：常见来源：数据异常/除零/log(0)/sqrt 负/softmax 全 mask 行/exp 溢出、fp16 溢出/下溢、学习率过大/梯度爆炸、初始化/权重、in-place/错误 mask、混合精度 scaler/loss、loss 分母为 0、分布式/通信/设备错误。先确认首个出现 NaN/Inf 的 step/层/前向或反向：开启 torch.autograd.set_detect_anomaly（仅调试、慢）获取 backward 定位，注册 forward hook 检查每层输出/输入是否有限，检查 grad/参数范数和更新，逐步缩到单层/单 batch/关闭 AMP/compile/并行。修复根因（数据、mask、数值稳定、精度/缩放/裁剪/学习率/初始化），重置优化器/状态后回归；不要只把 NaN 替换或一直降 lr 掩盖。
+
+**Q4：OOM 怎样调试？为什么 activation/图保留/验证/显存碎片都要查？**
+回答要点：记录 torch.cuda.memory_allocated/reserved/峰值、训练/验证/保存阶段、batch/seq/层/重计算、是否累积图/缓存/输出；常见原因：模型/优化器状态、激活/长序列/大 batch、backward 图未释放（每步拼接 loss/输出/指标在 GPU）、验证未 no_grad/eval/inference_mode、保存/日志/缓存/临时 tensor、DataLoader pin_memory/CPU 内存、碎片/allocator 保留、通信/并行 buffer。排查先缩小 batch/seq 验证是否激活相关，再查训练 vs 验证、是否每步 .item()/保留 graph、gc/del/empty_cache（谨慎）、memory_snapshot/profiler、OOM 的具体 traceback/阶段；按质量/稳定性/性能选择修 eval/释放引用、降序列、梯度检查点/累积、优化器/量化/并行，确认不是把 OOM 转移到 CPU/隐藏失败。
+
+**Q5：训练慢是数据、CPU、GPU、通信还是日志？怎样拆时间？**
+回答要点：在同步边界计时：DataLoader next 等待、H2D/预处理、forward、backward、optimizer、日志/评估/保存/通信；用固定步数预热后测稳态，torch.cuda.synchronize/events 或 profiler 看 GPU kernel/空闲；区分 CPU 瓶颈（Python/数据预处理/worker 不足/锁/GIL）、IO（磁盘/网络/解压）、GPU 计算/显存/频繁小 kernel/batch 小、同步点（.item()/打印/断言/同步 BatchNorm?）、通信/负载不均、验证/保存过频、编译冷启动。一次改一个因素并观察瓶颈是否转移；profiler/trace 用于解释而不是只生成大文件；吞吐按有效 token/step 和 SLO/成本，不用平均 GPU 利用率代替。
+
+**Q6：torch.profiler、CUDA events、benchmark.Timer 和 Nsight 各适合什么？注意什么？**
+回答要点：torch.utils.benchmark.Timer 适合小算子/函数稳定微基准，需预热/重复/同步/CUDA 设备/环境；torch.cuda.Event 适合 CUDA 流上的起止时间，要 warmup、flush cache/多迭代、synchronize 正确、避免 CPU 异步误差；torch.profiler 记录 CPU/CUDA op/kernel/内存/通信/chrome trace，适合找热点/调用链/同步，但 profiling 有开销、需采样/短窗口、注意隐私/文件大小；Nsight Systems/Compute 更底层时间线/kernel 指标，需要环境/权限、学习成本。单次计时/冷启动/包含 .item()/未同步/不同 shape/缓存状态会误导；基准应报告输入/输出 shape/dtype/设备/版本/预热/重复/中位数/波动，目标 workload 下的端到端指标优先。
+
+**Q7：torch.compile 的正确性和性能怎样验证？graph break、guard、重编译和动态形状是什么？**
+回答要点：先固定 eager 参考（输出/梯度/损失/随机性/容差/多 shape/dtype/stride/训练 eval），再编译同一模型/输入，确认数值/梯度/参数更新/状态_dict/训练/eval 一致；用 fullgraph=True/error_on_graph_break/TORCH_LOGS=graph_breaks,recompiles 定位断点/guard 失效/重编译，graph break 意味着退回 Python/eager/分段，未必报错但减少优化；动态输入 shape/值/控制流会触发重编译/特化，需覆盖代表性 shape 桶/设置 dynamic/避免不必要重编译。性能要预热/编译时间/稳态/内存/吞吐，比较 eager 和目标负载，注意编译缓存/版本/CPU/GPU/kernel/精度/通信；compile 不保证更快/兼容 DDP/FSDP/checkpoint/自定义算子，需版本化测试、fallback 与 2026 ShapesSpec 等新 API 仍按安装版本/文档核验。
+
+**Q8：一个训练慢且验证指标异常的案例，怎样从现象到证据做系统排查？**
+回答要点：先定义基线/目标：step 时间/有效 token/s、GPU/CPU/内存/通信、训练/验证 loss/指标/分母/数据/版本；确认改动/环境/数据/seed/精度/compile/DDP；用逐步计时/profiler 定位慢在数据/前向/反向/优化/日志/验证/保存/通信，用小 batch/单卡/关闭某功能做单因素对照；验证异常则先查 eval/no_grad、数据/标签/mask/泄漏/污染、shift/有效 token、评估分母与数学一致性、checkpoint/精度/更新、过拟合/过采样；分开“性能慢”和“质量差”的因果，不要同时改多处。记录最小复现、假设/排除/结果、修复前后与回归，最后在目标数据/硬件/并发/多 seed 验证并报告未知/边界。

@@ -1,4 +1,4 @@
-# 第 5 章 GPU 利用率、MFU、HFU 与训练效率指标
+# 第 5 章：GPU 利用率、MFU、HFU 与训练效率指标
 
 假设训练团队查看一项运行任务：GPU utilization 很高，但每天处理的有效 token 比计划少；loss 看起来还在正常下降。是 GPU 不够快，还是监控数字被误读了？这两个现象本身都不能回答。我们要把它们放进一份训练运行记录里，逐层确认模型有没有正常进展、任务每秒推进多少、设备正在做什么、计算效率怎样，以及墙钟时间花在了哪些停顿上。
 
@@ -174,27 +174,27 @@ Megatron Core Nightly 示例提供 `step_duration_ms`、`tokens_per_sec`、`thro
 
 ## 5.10 面试问题与练习
 
-### 问题一：GPU utilization、memory utilization 和 MFU 有什么区别？
+### 5.10.1 问题一：GPU utilization、memory utilization 和 MFU 有什么区别？
 
 回答时先说明具体来源：NVML GPU utilization 是采样窗口内有 kernel 执行的时间比例；NVML memory utilization 是设备全局内存读写活动时间比例；MFU 则是用模型所需 FLOPs、有效 token 吞吐和对应硬件峰值计算出的估算。三者不能互相替代，也不单独说明训练质量。
 
-### 问题二：为什么 HFU 高不一定说明训练更快？
+### 5.10.2 问题二：为什么 HFU 高不一定说明训练更快？
 
 HFU 可能把 activation rematerialization 等额外硬件运算计入分子。这些运算可能换取显存空间或更大 batch，但不直接等于更多有效 token。还要说明 HFU 的实现与计数方法敏感性，并回看 tokens/s、wall-clock 时间和训练质量。
 
-### 问题三：如何比较 1 卡和多卡训练的扩展效率？
+### 5.10.3 问题三：如何比较 1 卡和多卡训练的扩展效率？
 
 先说明固定的是总工作量还是每卡工作量，再分别使用 strong 或 weak scaling 口径。随后固定模型、精度、global/per-GPU batch、数据和软件配置，报告耗时或吞吐、rank 分布、通信暴露及 loss 变化。
 
-### 练习一：为一项训练任务计算 MFU
+### 5.10.4 练习一：为一项训练任务计算 MFU
 
 列出 $F_{\mathrm{model/token}}$ 的来源、有效 tokens/s、GPU 数和同一精度下的每卡 peak FLOPs/s。说明 attention、padding、MoE 或重计算如何处理，再写出至少两种会使结果不可比的条件。
 
-### 练习二：设计一次训练变慢排查
+### 5.10.5 练习二：设计一次训练变慢排查
 
 为数据等待、低效 kernel、通信暴露、rank skew 和 checkpoint 停顿各列一项支持证据、一项反证和一次复测方式。说明哪些 duration 会重叠，不能直接相加。
 
-### 练习三：比较 Strong 与 Weak Scaling
+### 5.10.6 练习三：比较 Strong 与 Weak Scaling
 
 分别设计固定总 token 工作量和固定每卡 token 工作量的测量。列出对应公式、global batch 的变化、训练质量指标，以及为何两条结果不能放在同一条件下直接排名。
 
@@ -204,6 +204,38 @@ HFU 可能把 activation rematerialization 等额外硬件运算计入分子。�
 
 面试时要能说明每个数字如何取得、能支持什么判断、还不能证明什么。下一章会按预训练、SFT、RLHF、评估、推理和 Agent 任务画像，解释不同 workload 为什么需要不同资源。
 
-## 证据与教学边界
+## 5.12 证据与教学边界
 
 PaLM 论文用于 MFU 定义、$6N$ 简化近似和 HFU 限制；Megatron-LM 只支持其研究中的 FLOPs 估算与并行配置影响，不外推成当前硬件性能。NVML 与 DCGM 用于 NVIDIA 指标语义，PyTorch Profiler、Nsight Systems、Megatron Core 仅作具体工具实现示例。Berkeley Fall 2026 课程支持 MFU、goodput 和墙钟进展的教学组织，不证明通用学习效果。本章没有在目标集群运行 profile 或 benchmark；公式均为需固定模型、precision、token 和时间口径的估算。来源与版本范围见[本章研究记录](../../research/book23-training-efficiency-2026-12-01.md)。
+
+## 本章面试题
+
+**Q1：GPU utilization、MFU、HFU 与有效吞吐有什么区别？**
+回答要点：GPU utilization 是设备忙碌/时间占比（可能包含等待/低效 kernel）；MFU 是模型有效 FLOPs 相对硬件峰值（通常按模型/硬件口径）；HFU 按实际执行硬件 FLOPs/峰值估算；有效吞吐是完成的有效 token/样本/step 速率。四个指标分母/含义不同，不能互换。
+
+**Q2：为什么 GPU utilization 高不代表训练有效率高？**
+回答要点：设备可能在做低效算子、padding、重计算、同步/通信等待、重复数据或低精度/小 kernel；utilization 只看是否占用，不看有效工作/吞吐/扩展。需结合 MFU、step time、tokens/s、stall/通信比例和任务质量。
+
+**Q3：tokens/s、step time 与 wall-clock goodput 如何区分？**
+回答要点：tokens/s 是吞吐，step time 是单次迭代时间，wall-clock goodput 是含故障/暂停/数据等待/checkpoint 等后单位墙钟时间的有效完成量。训练比较应固定 micro/micro-batch、序列长度、并行和硬件，报告端到端/有效吞吐与成本。
+
+**Q4：MFU 怎样估算，有哪些口径差异？**
+回答要点：MFU≈模型每 token/step 的有效 FLOPs ÷ 训练时间 ÷ 硬件峰值（或按设备数/时钟）。模型 FLOPs 常只计主要矩阵乘/attention，忽略 softmax/激活/重算/通信；硬件峰值按精度/稀疏/时钟口径不同，跨论文/设备需核对。
+
+**Q5：HFU 的术语和比较限制是什么？**
+回答要点：HFU 常用实际执行 FLOPs（含重算/低效实现）除以峰值估算，不同团队定义不同（是否含激活/attention/通信/稀疏/利用率）。没有统一公式，引用时说明包含项、精度、硬件峰值和时间口径；不能和 MFU 直接横比排名。
+
+**Q6：多卡扩展效率与通信暴露怎样测量？**
+回答要点：比较 1→N 卡在相同全局 batch/模型/序列或强/弱扩展定义下的吞吐/step 时间/成本；计算通信时间占比/理想线性上界、collective 字节/算法、并行切分和气泡。区分强扩展（固定问题）与弱扩展（问题随卡增），报告效率与绝对吞吐。
+
+**Q7：数据供给、checkpoint 和 rank 差异如何拖低效率？**
+回答要点：数据读取/preprocess/shuffle 慢会让 GPU 等输入；checkpoint 同步/异步写会占 I/O/停顿；某个 rank 慢/负载不均会导致 collective 等待。需按 step 分解：计算/通信/输入/checkpoint/同步/其余，区分全局与单 rank。
+
+**Q8：如何建立可解释的训练效率面板？**
+回答要点：分层指标：端到端 tokens/s/step time/成本、MFU/HFU/GPU busy、计算/通信/数据/checkpoint 时间、队列/失败/重试/恢复、各 rank/节点吞吐与显存、通信字节/带宽、模型/数据/配置版本。分母/口径固定，可下钻到 rank/trace。
+
+**Q9：案例：GPU 利用率高但有效吞吐低，怎样分析？**
+回答要点：看每步有效 tokens/FLOPs/MFU、kernel 类型/时长、重计算/低精度/通信等待、数据 pipeline 是否喂入无效/重复样本、grad accumulation/批设置、故障恢复和 checkpoint；用 profile/timeline 找热点，改一个变量并回归有效吞吐/质量。
+
+**Q10：一段完整训练示例中，MFU 公式怎样手算？**
+回答要点：先算每 token/step 模型有效 FLOPs（如 6ND 训练规则或按层精确计，考虑 attention/序列），乘有效 tokens/批/step 得有效 FLOPs；除以 step 墙钟时间得有效 FLOPs/s，再除以设备数×峰值得 MFU。说明公式简化、精度/稀疏、重算/通信和硬件峰值口径，并与 tokens/s、利用率对照。
