@@ -28,6 +28,8 @@
 
 ## 9.7 检查模板错位与训练失败
 
+从 20 步运行的 64 条零分输出追到原始生成，区分尾文、结构不合格与动作不一致。保持严格计分，单独诊断第一个对象；比较独立的 60 步预算时核对开发样本身份与学习率调度。
+
 按 Qwen assistant end token、role token、padding、causal label shift、loss mask、历史截断、chat template 与 target leakage 排查 loss 异常、重复输出、模型不停止、拒绝泛化或 assistant 只复述 prompt 等失败。比较两种监督目标后，用逐条错例、结构合法率与后续保留能力结果定位问题；决定改标签、模板、训练预算还是保留/淘汰分支时，区分代码执行正常、dev loss 变化与目标行为真正改善。
 
 ## 9.8 补齐偏好学习所需的自然语言响应 SFT 支线

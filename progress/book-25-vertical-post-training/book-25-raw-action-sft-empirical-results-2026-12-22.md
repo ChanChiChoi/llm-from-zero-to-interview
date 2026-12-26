@@ -1,5 +1,13 @@
 # 第25册 raw-action 后训练实证记录（2026-12-22）
 
+## 2026-12-26 · 从第二章导出重新训练
+
+后续复核：`diagnose_action_completions.py` 对 sft256-native 逐条核对，64 条都有首个动作对象和尾文，14 条首个动作与标签匹配。另从相同 Base 独立训练 sft256-native60，max/eval/save steps 同改为 60，退出 0。核对开发集 ID 和参考动作逐行一致，64 条格式通过，35 条精确匹配。不同总步数会改变 cosine 调度；不是同一轨迹。已写入 9.7。
+
+`/tmp/tmp.UnSVtOaXWG/sft` 经逐行审计得到 29,186/3,684 条。第六章双预检：256 条训练记录，长度上限 512，assistant_only 与 full_sequence 分别监督 2,461 和 59,981 个位置。预检使用 CPU，未加载模型。开发集固定抽 64 行。
+
+第五章同一快照、1 号 V100。首次离线运行因缺少 kernels-community/rotary v2 在第 0 步退出（train20.log）。改用 `USE_HUB_KERNELS=NO HF_HUB_OFFLINE=1` 后在新目录 sft256-native 跑完。训练器 train_sft_raw_event.py，参数 `--max-train-samples 256 --eval-limit 64 --max-seq-length 512 --precision fp32 --max-steps 20 --eval-steps 20 --save-steps 20 --gradient-accumulation-steps 4 --learning-rate 5e-5 --generation-batch-size 4 --max-new-tokens 24`。训练池大小不等于实际读过的样本数。保存 checkpoint-20 和 final_model，run-report.json 和 dev-action-predictions.jsonl 显示 64 条均未通过单键 action_name 对象解析，动作精确匹配为零。不能断言全部是 JSON 语法错误。接下来保持样本不变，回放实际生成并检查长度限制、模板及训练步数。
+
 ## 目的与范围
 
 本记录只保存本轮真实运行、故障定位、对照结果和交接。工作区 `/data/zzc/book25-runtime/` 是仓库外隔离运行环境，没有修改仓库训练脚本或第25册正文。结论限定于 ABCD raw-action-event 条件任务：已知当前行是 action event，只预测其记录的 `action_name`，不代表端到端客服策略、公开消费者回复质量或线上效果。

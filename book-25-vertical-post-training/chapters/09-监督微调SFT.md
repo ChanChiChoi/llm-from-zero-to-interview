@@ -316,6 +316,44 @@ python3 projects-25-vertical-post-training/customer-support-workflow/scripts/com
 
 ## 9.7 检查模板错位与训练失败
 
+**64 道题全部得零分，模型真的一道也没学会吗？**
+
+沿用第六章的 `work` 和第五章的单卡环境。我们先从同一份 1.5B Base 权重分别训练 20 步和 60 步。每次都在 256 条训练记录中取样，每次更新累积 4 个单样本批次。两次运行独立开始，不是从第 20 步恢复。请用新的输出目录，预留模型和优化器检查点所需的磁盘空间。
+
+```bash
+scripts=customer-support-workflow/scripts
+export USE_HUB_KERNELS=NO
+for steps in 20 60; do
+  run="$work/action-$steps"
+  uv run --locked --extra gpu python "$scripts/train_sft_raw_event.py" \
+    --input-dir "$work/sft" --output-dir "$run" --max-train-samples 256 \
+    --eval-limit 64 --max-seq-length 512 --precision fp32 \
+    --max-steps "$steps" --eval-steps "$steps" --save-steps "$steps" \
+    --gradient-accumulation-steps 4 --learning-rate 5e-5 \
+    --generation-batch-size 4 --max-new-tokens 24 || break
+  uv run --locked --extra gpu python "$scripts/diagnose_action_completions.py" "$run"
+done
+```
+
+这里有个推理探针没暴露的问题。首次离线运行时，程序在第 0 步尝试加载本地没有的 `kernels-community/rotary` 第 2 版算子，连第一次参数更新都没做。我们关闭可选的 Hub 算子后才跑通。遇到这类错误，先看失败发生在哪一行；此时调整学习率没有意义。
+
+20 步模型的 `run-report.json` 显示，动作精确匹配率和格式通过率都是零。打开 `dev-action-predictions.jsonl`，第一条预测是空值。可按相同的 `sample_id` 找到 `verifier-predictions.jsonl` 中模型实际写出的内容，开头明明是 `{"action_name":"pull-up-account"}`，而且和这道题的历史动作一致。问题出在右花括号之后：模型又接着写了一段无关文字。
+
+想象你把这份输出交给只接受一个 JSON 对象的程序。人知道读到哪里停，程序却不能擅自猜测第二段是不是更正了第一段。所以正式评分仍然要求整条输出合格。[诊断脚本](../../projects-25-vertical-post-training/customer-support-workflow/scripts/diagnose_action_completions.py)另做一次检查：用 `raw_decode` 读取开头的对象，记录它结束的位置，再看后面是否还有非空白字符。它只统计，不改写原始预测。
+
+结果是 64 条全都有完整的动作对象，也全都带有多余尾文。只看第一个对象，14 条动作与历史一致，另外 50 条仍然不一致。这就排除了“生成上限太短，连第一个对象都没写完”对这批零分的解释。即使能让模型在第一个对象之后立刻停笔，也不能解决另 50 条的选错问题。
+
+换成独立训练的 60 步模型，先核对两份预测里的样本编号和参考动作，64 行逐一对应。再用原来的严格标准判卷：
+
+| 训练预算 | 整条输出格式合格 | 首个对象的动作与记录一致 | 格式和动作同时正确 |
+| --- | ---: | ---: | ---: |
+| 20 步 | 0/64 | 14/64 | 0/64 |
+| 60 步 | 64/64 | 35/64 | 35/64 |
+
+这次不但尾文消失了，首个动作也多答对了 21 条。可如果只盯着格式通过率，剩下 29 条动作不一致的样本就会被忽略。反过来，单看精确匹配率从零升到 54.69%，又会错过前一个模型已经能写出动作对象的事实。
+
+能不能据此推荐所有人训练 60 步？这两个模型见过的样本量不同，训练器还会按总步数安排余弦学习率下降，前 20 步的学习率轨迹也不完全相同。我们比较的是两套训练预算，不是沿同一条训练轨迹多走 40 步。要看同一模型先学会什么，可以在一次训练中保留多个检查点，再用这批题逐次回放。
+
 训练进程结束只证明代码走完了，不证明监督目标正确。遇到问题时先按现象拆查：
 
 | 现象 | 先核对什么 | 可能原因和处理 |

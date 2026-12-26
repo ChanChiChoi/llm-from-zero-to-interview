@@ -1,5 +1,9 @@
 # 第五章模型与运行环境研究记录（2026-12-08）
 
+## 2026-12-26 · 模板对照
+
+核读 [Transformers 官方模板文档源码](https://github.com/huggingface/transformers/blob/main/docs/source/en/chat_templating.md) 的 add_generation_prompt 及分词说明。模板按模型约定组织消息，不能由模板存在推断模型接受过指令训练。本地脚本先渲染再关闭额外特殊标记，报告保留实际字符串；纯文本分支同时改变分隔方式与回答起始提示，不单独归因。
+
 ## 研究问题与范围
 
 核对第25册首轮可迁移运行探针所需的模型身份、Base/Instruct 区别、模型 revision、公开许可证标记、聊天模板接口和 V100 软件栈约束。检索日期为 2026-12-08 UTC；重点核对 Hugging Face 模型卡/API、PyTorch 安装与发行说明、NVIDIA GPU 资料。这里的公开规格不代表模型已在项目容器加载，也不代表任何训练任务已经运行。

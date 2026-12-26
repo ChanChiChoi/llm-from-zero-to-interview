@@ -12,7 +12,17 @@ uv sync
 uv run python customer-support-workflow/scripts/baseline_next_step.py --help
 ```
 
-默认环境包含数据处理和传统基线依赖，不包含模型权重、数据集或 GPU 训练栈。各训练分支暂按 `customer-support-workflow/` 下对应的 `requirements-*.txt` 准备依赖。下级 README 的 `--project` 命令从仓库根目录运行。
+默认环境包含数据处理和传统基线依赖，不包含模型权重、数据集或 GPU 训练栈。下级 README 的 `--project` 命令从仓库根目录运行。
+
+在 Linux x86_64、驱动兼容 CUDA 12.6 的 NVIDIA 机器上，可在本目录启用模型实验依赖。首次加载需要下载固定版本的权重；已有完整 Hub 缓存时，在命令末尾加 `--local-files-only`。
+
+```bash
+uv sync --locked --extra gpu
+uv run --locked --extra gpu python customer-support-workflow/scripts/probe_model_runtime.py \
+  --model Qwen/Qwen2.5-1.5B --output /tmp/book25-base15-probe.json
+```
+
+该组锁定 PyTorch、Transformers、Accelerate 和 PEFT。其他方法的专用依赖仍见对应 `requirements-*.txt`。后续 GPU 命令保留 `--extra gpu`；仅执行 `uv sync` 会恢复默认依赖。对照[单卡生成记录](customer-support-workflow/reports/base15-runtime-probe.json)时，既要看 `status`，也要读 `generation.response`：前者只说明程序跑完。
 
 ## 目录结构
 

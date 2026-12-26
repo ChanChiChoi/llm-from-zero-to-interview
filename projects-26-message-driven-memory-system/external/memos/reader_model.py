@@ -12,14 +12,15 @@ from memos.mem_reader.multi_modal_struct import MultiModalStructMemReader
 from memos.mem_reader.simple_struct import EmbedderFactory, LLMFactory
 
 
-def reader_for(model):
+def reader_for(model, encoder=None):
     config = MultiModalStructMemReaderConfig(
         llm={'backend': 'ollama', 'config': {'model_name_or_path': 'local'}},
         embedder={'backend': 'ollama', 'config': {'model_name_or_path': 'local'}},
         chunker={'backend': 'sentence', 'config': {
             'save_rawfile': False}})
-    encoder = Mock()
-    encoder.embed.side_effect = lambda texts: [[1., 0., 0.] for text in texts]
+    if encoder is None:
+        encoder = Mock()
+        encoder.embed.side_effect = lambda texts: [[1., 0., 0.] for text in texts]
     tokenizer = AutoTokenizer.from_pretrained('/tmp/26snap', local_files_only=True)
     chonkie_tokenizer = ChonkieTokenizer(tokenizer)
     with patch('chonkie.chunker.base.AutoTokenizer', return_value=chonkie_tokenizer), \

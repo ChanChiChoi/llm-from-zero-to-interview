@@ -1,5 +1,11 @@
 # 第25册第四章正文重写（2026-12-23）
 
+## 2026-12-26 · 第四章输入对照
+
+已完成逐行复核及串联运行：subflow_guideline、带逐行输出的 next_step、kb_action_sequence 全部退出 0。角色版对实际动作改对 217、改错 192，对发言改对 406、改错 255。正文附重算命令。临时输出为第二章工作目录中的 subflow_guideline.jsonl、next_step.jsonl 和 sequence.json。
+
+实跑 speaker_transitions、action_event、next_step。开发集角色版二分类矩阵 [[8160,1440],[1260,2424]]，纯文本 [[8009,1591],[1285,2399]]。新增净改善拆解，下一步按样本配对复核。Pandoc 在 /tmp/book25-pdf-tools/pypandoc/files/pandoc，仍缺 XeLaTeX。
+
 ## 任务与模式
 
 - 用户确认可修改第四章；采用模块 02 主题思想不变重写，保留有效 02a 的章标题和 4.1–4.6 标题。

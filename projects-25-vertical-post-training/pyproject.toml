@@ -3,3 +3,20 @@ name = "projects-25-vertical-post-training"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = ["numpy==2.5.5", "scikit-learn==1.9.1"]
+
+[project.optional-dependencies]
+galore = ["galore-torch==1.0", "bitsandbytes==0.50.2"]
+gpu = [
+    "torch==2.14.0+cu126; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "transformers==5.27.0",
+    "accelerate==1.16.0",
+    "peft==0.22.0",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true

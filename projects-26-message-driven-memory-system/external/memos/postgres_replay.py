@@ -88,12 +88,12 @@ def cluster(directory):
 
 
 @contextmanager
-def open_store(cls, directory):
+def open_store(cls, directory, dimension=3):
     with cluster(directory) as params:
         store = cls(SimpleNamespace(schema_name='probe', user_name='buyer', maxconn=6,
                                     host=params['host'], port=params.get('port', 5432),
                                     db_name=params['dbname'], user=params['user'],
-                                    password='', embedding_dimension=3))
+                                    password='', embedding_dimension=dimension))
         try:
             yield store
         finally:

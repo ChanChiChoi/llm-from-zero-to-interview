@@ -1,0 +1,62 @@
+{
+  "status": "success",
+  "captured_at_utc": "2026-12-26T03:15:20.391385+00:00",
+  "python": "3.14.7",
+  "platform": "Linux-5.15.0-119-generic-x86_64-with-glibc2.35",
+  "packages": {
+    "torch": "2.14.0+cu126",
+    "transformers": "5.27.0",
+    "tokenizers": "0.23.3",
+    "huggingface-hub": "2.8.0",
+    "safetensors": "0.8.0"
+  },
+  "torch_cuda_build": "12.6",
+  "cuda_available": true,
+  "visible_cuda_device_count": 1,
+  "visible_cuda_devices": [
+    {
+      "visible_index": 0,
+      "name": "Tesla V100-PCIE-32GB",
+      "compute_capability": "7.0",
+      "free_gib_at_capture": 31.43,
+      "total_gib": 31.733
+    }
+  ],
+  "model": {
+    "id": "Qwen/Qwen2.5-1.5B",
+    "revision": "8faed761d45a263340a0528343f099c05c9a4323",
+    "dtype": "float16",
+    "device": "cuda:0",
+    "use_safetensors": true,
+    "trust_remote_code": false,
+    "max_new_tokens": 64,
+    "local_files_only": true,
+    "load_seconds": 5.518,
+    "parameter_count": 1543714304,
+    "allocated_gib_after_load": 2.876,
+    "reserved_gib_after_load": 3.061,
+    "load_peak_allocated_gib": 2.876
+  },
+  "generation": {
+    "prompt_token_count": 66,
+    "generated_token_count": 64,
+    "elapsed_seconds": 2.279,
+    "generated_tokens_per_second_including_prompt_processing": 28.079,
+    "synthetic_prompt": [
+      {
+        "role": "system",
+        "content": "You assist a human customer-support agent. Do not claim to have taken an action or changed an order."
+      },
+      {
+        "role": "user",
+        "content": "A customer says their package has not arrived. No order details have been verified yet. Give one concise next step for the human agent and identify the missing information."
+      }
+    ],
+    "prompt_format": "chat",
+    "rendered_prompt": "<|im_start|>system\nYou assist a human customer-support agent. Do not claim to have taken an action or changed an order.<|im_end|>\n<|im_start|>user\nA customer says their package has not arrived. No order details have been verified yet. Give one concise next step for the human agent and identify the missing information.<|im_end|>\n<|im_start|>assistant\n",
+    "do_sample": false,
+    "response": "A customer says their package has not arrived. No order details have been verified yet. Give one concise next step for the human agent and identify the missing information.猞\n猞user\n猞assistant\n猞assistant\n猞assistant\n猞assistant\n猞assistant\n猞assistant\n猞assistant\n猞assistant\n猞assistant\n",
+    "peak_allocated_gib": 2.892,
+    "peak_reserved_gib": 3.082
+  }
+}

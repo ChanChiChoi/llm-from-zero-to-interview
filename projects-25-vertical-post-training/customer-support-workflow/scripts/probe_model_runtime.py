@@ -91,6 +91,7 @@ def parse_args() -> argparse.Namespace:
         help="auto selects fp16 on CUDA and fp32 on CPU; BF16 is deliberately omitted.",
     )
     parser.add_argument("--max-new-tokens", type=int, default=64)
+    parser.add_argument("--prompt-format", choices=("chat", "plain"), default="chat")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--local-files-only",
@@ -210,11 +211,13 @@ def run_probe(args: argparse.Namespace, report: dict[str, Any]) -> None:
         )
         torch.cuda.reset_peak_memory_stats(device)
 
-    rendered_prompt = tokenizer.apply_chat_template(
-        SYNTHETIC_MESSAGES,
-        tokenize=False,
-        add_generation_prompt=True,
-    )
+    if args.prompt_format == "chat":
+        rendered_prompt = tokenizer.apply_chat_template(
+            SYNTHETIC_MESSAGES, tokenize=False, add_generation_prompt=True
+        )
+    else:
+        rendered_prompt = "\n\n".join(message["content"] for message in SYNTHETIC_MESSAGES)
+        rendered_prompt += "\n\nAnswer:"
     inputs = tokenizer(rendered_prompt, return_tensors="pt", add_special_tokens=False)
     inputs = inputs.to(device)
     synchronize_if_cuda(device)
@@ -242,6 +245,9 @@ def run_probe(args: argparse.Namespace, report: dict[str, Any]) -> None:
             else None
         ),
         "synthetic_prompt": SYNTHETIC_MESSAGES,
+        "prompt_format": args.prompt_format,
+        "rendered_prompt": rendered_prompt,
+        "do_sample": False,
         "response": response,
     }
     if device.type == "cuda":

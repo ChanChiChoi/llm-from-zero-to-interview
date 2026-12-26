@@ -26,7 +26,20 @@ def identity(store):
         store.pool.putconn(connection)
 
 
-def main(capture):
+def probe(store, receipts):
+    results = []
+    for limit in (3, 1):
+        hits = store.search_by_embedding([1., 0., 0.], top_k=limit, user_name='buyer',
+                                         scope='UserMemory')
+        results.append(dict(limit=limit, hits=hits))
+        assert len(hits) == min(limit, len(receipts)), results
+        assert all(hit['id'] in receipts and hit['score'] == 1 for hit in hits), results
+        if limit == 3:
+            assert {hit['id'] for hit in hits} == set(receipts)
+    return results
+
+
+def main(capture, search_probe=None, encoder=None, rephrase=False):
     assert __debug__ and os.geteuid() != 0 and memos.__version__ == '2.0.33'
     rows = [json.loads(line) for line in Path(capture).read_text().splitlines()]
     assert [row['text'] for row in rows] == ['默认寄到甲地', '从今天起默认寄到乙地', '这单临时寄到丙地']
@@ -34,18 +47,21 @@ def main(capture):
         'searcher', 'embedder', 'reranker', 'graph_db', 'memory_manager', 'feedback_server',
         'redis_client', 'deepsearch_agent')}
     generator = Mock()
-    components['mem_reader'] = reader_for(generator)
+    components['mem_reader'] = reader_for(generator, encoder)
+    dimension = encoder.dimension if encoder else 3
     with patch.object(handlers, 'init_server', return_value=components):
         from memos.api.routers.server_router import router
     app = FastAPI()
     app.include_router(router)
     for case in ('captured', 'positive'):
         with tempfile.TemporaryDirectory() as directory, TestClient(app) as client:
-            with open_store(PostgresGraphDB, directory) as store:
+            with open_store(PostgresGraphDB, directory, dimension) as store:
                 assert not snapshot(store)
                 receipts = []
                 for row in rows:
                     text = row['text']
+                    if rephrase and case == 'positive' and text == '这单临时寄到丙地':
+                        text = '本单临时寄到丙地'
                     candidate = dict(key='地址', value=text, memory_type='UserMemory', tags=['地址'])
                     generator.generate.return_value = (row['raw'] if case == 'captured' else
                         json.dumps({'memory list': [candidate]}, ensure_ascii=False))
@@ -68,7 +84,7 @@ def main(capture):
                     receipts.extend(ids)
                 before = snapshot(store)
                 initial = identity(store)
-            with open_store(PostgresGraphDB, directory) as store:
+            with open_store(PostgresGraphDB, directory, dimension) as store:
                 after = snapshot(store)
                 restarted = identity(store)
                 assert initial[0] == restarted[0] and initial[1] != restarted[1]
@@ -76,6 +92,14 @@ def main(capture):
                 print(json.dumps(dict(case=case, reopened=after, receipts=receipts,
                     initial=initial, restarted=restarted), ensure_ascii=False), flush=True)
                 assert after == before
+                for key, text, status in after:
+                    node = store.get_node(key)
+                    assert (node['memory'], node['metadata']['status']) == (text, status)
+                if encoder is None:
+                    print(json.dumps(dict(case=case, cluster=restarted, vector=[1, 0, 0],
+                        retrieval=probe(store, receipts)), ensure_ascii=False), flush=True)
+                if search_probe and receipts:
+                    search_probe(client, components, store)
 
 
 if __name__ == '__main__':

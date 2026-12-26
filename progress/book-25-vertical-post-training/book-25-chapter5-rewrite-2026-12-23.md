@@ -1,5 +1,11 @@
 # 第25册第五章正文重写（2026-12-23）
 
+## 2026-12-26 · 本机 V100 复验
+
+补做 `--prompt-format chat` 与 `plain`，报告在工程 reports/base15-{chat,plain}.json。两次都成功；模板再次生成 64 token 并复读，纯文本生成 17 token，仅复述事实。更新 5.3–5.5 及章纲；不把内部坐席探针当成消费者评估。
+
+第 25 册独立环境已用 `uv sync --extra gpu` 安装。找到 `/home/zzc/book25-runtime/hf-cache`，旧 fixed-snap 的绝对链接已失效。将固定快照元数据和单独校验的权重链接到 `/tmp/tmp.UnSVtOaXWG/hf/hub` 下的标准快照目录，不改原缓存。1.5B 文件 SHA-256 为 `a961db72e75d52b18e6b0c9d379e51a26973b233385e0e127fdda7d648aec796`。设 HF_HOME 为上述 hf 目录、HF_HUB_OFFLINE=1、CUDA_VISIBLE_DEVICES=1，运行工程 README 的离线探针。FP16 生成峰值 2.892 GiB，输出重复问题和角色残片，非可用回复。仅确认基座能加载和生成，尚未定位模板、解码或模型因素，也不是消费者评测。
+
 ## 任务与模式
 
 - 用户要求进入第五章修改；采用模块 02 主题思想不变重写，保留有效 02a 章标题与 5.1–5.5 标题，读取旧正文与 research/book-25-vertical-post-training/book25-ch05-model-runtime-evidence-2026-12-08.md，本轮联网复核 PyTorch cu128/Volta 兼容线索。

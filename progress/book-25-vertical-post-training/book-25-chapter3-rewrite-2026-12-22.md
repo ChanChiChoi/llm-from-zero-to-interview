@@ -37,3 +37,7 @@
 
 - 用户要求：在第一章把 ABCD 的 10 类业务流程、55 种子流程/意图、30 个客服动作全部列出并加中文翻译。
 - 从固定版 ontology.json（data/ontology.json）读取清单，在第一章 ABCD 数据介绍后新增三张表：10 类 flow 中英对照；按所属 flow 分组的 55 个 subflow 中英；按 kb_query/interaction/faq_policy 分组的 30 个 action 中英。中文为阅读辅助翻译，不作为官方本体标签。
+
+## 2026-12-26 · 第三章任务轨道与顺序对照
+
+以退靴咨询贯穿六条轨道，补入可运行的顺序对照和章末追问。沿用第二章重建的 dev，实跑 audit_intent_action_contracts.py；3,684 → 2,781 → 2,411 行。与工程报告相比仅 dev_samples_sha256、manifest_sha256 不同，审核矩阵逐字节一致。不是模型分数，不授予菜单使用资格。

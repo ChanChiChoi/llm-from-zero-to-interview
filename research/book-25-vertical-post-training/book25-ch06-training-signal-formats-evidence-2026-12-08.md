@@ -1,5 +1,9 @@
 # 第六章训练信号格式与数据边界：研究证据
 
+## 2026-12-26 · 两种监督范围
+
+复核 [TRL 官方 SFT 文档源码](https://github.com/huggingface/trl/blob/main/docs/source/sft_trainer.md) 的 assistant_only_loss 与 completion_only_loss。前者依据助手消息区间，后者依据提示和补全的分界。项目 train_sft_raw_event.py 的同名 assistant_only 用前缀对齐和 -100 自行实现，只监督末尾补全。EncodedSFTDataset 按 labels[1:] 统计下一词位置，不是简单统计整个输入的非填充位置。
+
 ## 研究问题与范围
 
 - **日期：** 2026-12-08。

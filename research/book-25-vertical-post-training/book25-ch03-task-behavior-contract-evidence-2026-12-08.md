@@ -30,3 +30,7 @@
 
 - 直接查阅 OWASP GenAI Security Project 的 LLM01:2026 Prompt Injection 页面：说明模型输入中指令与数据共享 token 流缺少强制信任隔离，注入可来自用户输入、检索文档、工具返回、历史记忆和多模态输入，且输出可能驱动工具扩大影响；页面同时把敏感信息披露、过度代理和输出处理不当分列其他风险。来源：[LLM01:2026 Prompt Injection](https://genai.owasp.org/llm2026/llm012026-prompt-injection/)。
 - 本轮正文据此把“提示词不能替代应用层访问控制、权限和输出校验”作为安全条款主线；OWASP 与 NIST Generative AI Profile 提供风险分类和治理参考，不构成本项目业务政策、认证或阈值。
+
+## 2026-12-26 · 动作记录与建议的区别
+
+重新下载 [ABCD 官方说明](https://github.com/asappresearch/abcd/blob/master/README.md)，核对 AST、CDS 和 Action Prediction 的定义。动作预测对应坐席点击的按钮，不提供公开消费者措辞或企业审批。固定顺序是本项目用本地 kb.json 做的对照假设，不是作者规定的业务流程；统计口径见工程 scripts/audit_intent_action_contracts.py 的 dev_event_diagnostics。

@@ -1,5 +1,7 @@
 # 第 25 册：对话切分中的重复与近邻筛查证据
 
+2026-12-26 第二章复核：[scikit-learn 分组交叉验证说明](https://scikit-learn.org/stable/modules/cross_validation.html#cross-validation-iterators-for-grouped-data)说明相关样本应按共同来源隔离；[ABCD 官方数据说明](https://github.com/asappresearch/abcd)用于核对对话编号与逐轮目标。按编号隔离只排除同一编号重叠，不证明不同编号没有共同模板；正文抽签实验独立实现，不是交叉验证成绩。
+
 - **检索日期：** 2026-12-07
 - **研究问题：** 为什么在完整精确重复检查之后，还要对 train/dev 做近邻筛查？TF-IDF 与余弦近邻能支持什么结论？
 - **范围：** 公开 NLP 数据集的 train/test overlap 研究、scikit-learn 1.9.1 向量器/近邻 API，以及 ABCD 固定版数据结构。本文只记外部来源事实，不记录本地审计结果。

@@ -1,5 +1,9 @@
 # 第九章：监督微调实操研究记录（2026-12-08）
 
+## 2026-12-26 · 输出尾文诊断
+
+[Python JSONDecoder.raw_decode](https://docs.python.org/3/library/json.html#json.JSONDecoder.raw_decode) 返回值与解析结束位置。另行检查非空尾文只用于诊断，不能代替训练器 parse_action_name 对完整字符串、单键对象和非空动作名的要求。是否符合实际菜单仍是另一项检查。
+
 ## 研究问题与范围
 
 为客服项目的第一条 SFT 训练支线核验：示范数据怎样把预训练语言建模能力转为任务行为；对话模板与 causal-LM labels 怎样配合；prompt/completion、assistant-only 与完整序列损失的关系；训练结果应如何同时检查任务输出和一般能力保留。检索日期为 2026-12-08 UTC。研究用于编写第九章、检查现有 prompt-completion 转换器并准备小模型训练脚本；不表示项目已经完成 SFT。
