@@ -1,5 +1,18 @@
 # MemOS：重投任务和重放消息不是同一件事
 
+## PG-14：连续收到成功回执，重启后还剩哪些地址？
+
+同一买家依次说“默认寄到甲地”“从今天起默认寄到乙地”“这单临时寄到丙地”。两组各用一个新集群，通过 TestClient 调用原生同步 `/product/add`。逐步核对响应 ID 与新增行，关闭连接池并停止服务，再用原数据目录启动。两组各自的集群标识不变、启动时间改变。见[六次请求和两次重启记录](address-sequence-results.jsonl)。
+
+|生成接口返回内容|HTTP 与业务码|每步后买家记录数|重启后|
+|---|---|---|---|
+|[CPU 异常回答原文](cpu-address-capture.jsonl)|三次均 200|0 → 0 → 0|无记录，三次均无 ID|
+|每步受控返回一条原文候选|三次均 200|1 → 2 → 3|三个 ID、正文和 activated 状态均保留|
+
+这排除了正对照中“回执成功但重启丢行”的解释。三条并存不等于读错地址：本实验关闭重组、使用受控嵌入，未运行完整后台服务，也没有现场生成。RQ-049 要分别检查本单应选丙、下一单应选乙，区分候选、排序和最终采用，不能以全表可读代替召回。
+
+复现：非 root，在本目录使用装有 MemoryOS 2.0.33（摘要见 [SOURCE](SOURCE.md)）、chonkie 1.7.0 和分册 PG 客户端的 Python 3.13；基础 `uv sync` 尚不含前两项。将 `MEMOS_PG_BIN` 指向含 `initdb` 和 `pg_ctl` 的 PostgreSQL 16.2 二进制目录，安装服务端 vector 0.6.2 后执行 `python address_sequence_replay.py cpu-address-capture.jsonl`。脚本用私有短路径套接字，禁用 TCP，不连接已有业务库。
+
 ## PG-13：公开写入入口会暴露 Reader 解析失败吗？
 
 **预测与测试**（RQ-048，MEM-REL-001）：若接口区分解析失败与合法空提取，坏 JSON 与合法空响应的回执或持久化状态应不同。使用 `api_response_replay.py`，每种响应独立启动临时 PostgreSQL；经固定 2.0.33 原生 `/product/add` 路由与 `MultiModalStructMemReader`，只替换生成接口返回的原始文本。每库在请求前、请求后和关闭再打开连接后，用原生 `get_all_memory_items` 读取全表，并与回执 ID 对账。Qwen 原始回答来自 `/tmp/m26answers4`，未修复。

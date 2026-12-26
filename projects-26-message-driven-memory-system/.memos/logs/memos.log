@@ -1,0 +1,7 @@
+2026-12-26 09:58:17,022 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_reader.read_multi_modal.utils - WARNING - utils.py:142 - <module> - [FileContentParser] Failed to create text splitter: Missing required module - 'langchain_text_splitters'
+💡 Install command: pip install langchain_text_splitters==1.0.0
+💡 Install guide:   https://github.com/langchain-ai/langchain-text-splitters
+ will use simple splitter fallback
+2026-12-26 09:58:21,754 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.mem_scheduler.schemas.task_schemas - INFO - task_schemas.py:81 - <module> - [TASK_SCHEMAS] Module imported. env_MEMSCHEDULER_STREAM_KEY_PREFIX=None, default_stream_prefix=scheduler:messages:stream:v2.0
+2026-12-26 09:58:21,788 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.api.config - WARNING - config.py:207 - init - missing NACOS_SERVER_ADDR / AK / SK / DATA_ID
+2026-12-26 09:58:21,789 | trace-id | path=None | env=prod | user_type=opensource | user_name=memos | memos.api.config - INFO - config.py:181 - start_watch_if_enabled - NACOS_ENABLE_WATCH: False

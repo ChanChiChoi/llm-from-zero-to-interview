@@ -1,5 +1,7 @@
 # 动作预测与策略训练配置的证据边界（2026-12-25）
 
+2026-12-26 核对 [ABCD 官方 README 的 Scenario 和 Conversation](https://github.com/asappresearch/abcd#scenario)：`flow/subflow` 用于生成场景提示，坐席需要推断意图。不能将其描述成对话结束后才补标。候选排序是数据集的评测任务，不能据此说采集时真人从 100 条中挑选回复。
+
 2026-12-25，英文定向核对 ACL Anthology 与 arXiv 原论文摘要；检索词 ABCD action prediction、tau-bench retail、Tulu 3 post-training。问题：初学者如何区分训练任务、可复现配方与最终用户结果。以下为论文一手陈述，未复现实验。
 
 - Chen 等，[ABCD，NAACL 2021](https://aclanthology.org/2021.naacl-main.239/)：流程约束下的任务型对话，不提供任意企业的生产授权或退款政策。

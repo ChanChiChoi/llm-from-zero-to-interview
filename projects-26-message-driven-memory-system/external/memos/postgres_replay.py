@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-import pgserver
+import subprocess
 from psycopg2.extensions import parse_dsn
 from check_schedule import load_pinned
 
@@ -63,10 +63,33 @@ def adapter(path):
 
 
 @contextmanager
+def cluster(directory):
+    if not os.getenv('MEMOS_PG_BIN'):
+        import pgserver
+        server = pgserver.get_server(directory)
+        try:
+            yield parse_dsn(server.get_uri())
+        finally:
+            server.cleanup()
+        return
+    binaries = Path(os.environ['MEMOS_PG_BIN']).resolve()
+    data = Path(directory).resolve() / 'data'
+    if not data.exists():
+        subprocess.run([binaries / 'initdb', '-D', data, '-U', 'probe', '--no-locale',
+                        '-E', 'UTF8', '-A', 'trust'], check=True, stdout=subprocess.DEVNULL)
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='pg26-') as socket:
+        command = [binaries / 'pg_ctl', '-D', data, '-w', '-s']
+        subprocess.run([*command, 'start', '-l', data.parent / 'server.log', '-o',
+                        f"-c listen_addresses='' -k {socket} -p 25432"], check=True)
+        try:
+            yield dict(host=socket, port=25432, dbname='postgres', user='probe')
+        finally:
+            subprocess.run([*command, 'stop', '-m', 'fast'], check=True)
+
+
+@contextmanager
 def open_store(cls, directory):
-    server = pgserver.get_server(directory)
-    try:
-        params = parse_dsn(server.get_uri())
+    with cluster(directory) as params:
         store = cls(SimpleNamespace(schema_name='probe', user_name='buyer', maxconn=6,
                                     host=params['host'], port=params.get('port', 5432),
                                     db_name=params['dbname'], user=params['user'],
@@ -75,8 +98,6 @@ def open_store(cls, directory):
             yield store
         finally:
             store.close()
-    finally:
-        server.cleanup()
 
 
 def visible(store):

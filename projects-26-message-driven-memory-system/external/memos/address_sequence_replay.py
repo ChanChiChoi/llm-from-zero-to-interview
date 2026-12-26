@@ -14,6 +14,18 @@ def snapshot(store):
                   store.get_all_memory_items('UserMemory', user_name='buyer'))
 
 
+def identity(store):
+    connection = store.pool.getconn()
+    try:
+        with connection, connection.cursor() as cursor:
+            cursor.execute("""SELECT system_identifier, pg_postmaster_start_time()::text,
+                current_setting('server_version'), extversion FROM pg_control_system()
+                CROSS JOIN pg_extension WHERE extname='vector'""")
+            return cursor.fetchone()
+    finally:
+        store.pool.putconn(connection)
+
+
 def main(capture):
     assert __debug__ and os.geteuid() != 0 and memos.__version__ == '2.0.33'
     rows = [json.loads(line) for line in Path(capture).read_text().splitlines()]
@@ -55,9 +67,14 @@ def main(capture):
                         assert current[key] == (text, 'activated'), (key, current[key])
                     receipts.extend(ids)
                 before = snapshot(store)
+                initial = identity(store)
             with open_store(PostgresGraphDB, directory) as store:
                 after = snapshot(store)
-                print(json.dumps(dict(case=case, reopened=after, receipts=receipts), ensure_ascii=False), flush=True)
+                restarted = identity(store)
+                assert initial[0] == restarted[0] and initial[1] != restarted[1]
+                assert {entry[0] for entry in after} == set(receipts)
+                print(json.dumps(dict(case=case, reopened=after, receipts=receipts,
+                    initial=initial, restarted=restarted), ensure_ascii=False), flush=True)
                 assert after == before
 
 
