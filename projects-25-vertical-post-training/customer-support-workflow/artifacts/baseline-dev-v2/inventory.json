@@ -1,0 +1,52 @@
+{
+  "流程会话数": {
+    "train": {
+      "product_defect": 863,
+      "storewide_query": 872,
+      "shipping_issue": 814,
+      "subscription_inquiry": 718,
+      "account_access": 847,
+      "troubleshoot_site": 819,
+      "single_item_query": 840,
+      "order_issue": 831,
+      "purchase_dispute": 858,
+      "manage_account": 572
+    },
+    "dev": {
+      "account_access": 102,
+      "product_defect": 102,
+      "manage_account": 73,
+      "shipping_issue": 100,
+      "subscription_inquiry": 98,
+      "purchase_dispute": 107,
+      "troubleshoot_site": 104,
+      "order_issue": 104,
+      "single_item_query": 99,
+      "storewide_query": 115
+    },
+    "test": {
+      "storewide_query": 107,
+      "subscription_inquiry": 94,
+      "single_item_query": 106,
+      "troubleshoot_site": 103,
+      "purchase_dispute": 111,
+      "account_access": 99,
+      "shipping_issue": 106,
+      "order_issue": 105,
+      "manage_account": 68,
+      "product_defect": 105
+    }
+  },
+  "入选回执事件数": {
+    "account_access": 52,
+    "product_defect": 121,
+    "shipping_issue": 132,
+    "subscription_inquiry": 163,
+    "order_issue": 116,
+    "single_item_query": 101,
+    "purchase_dispute": 63,
+    "manage_account": 48,
+    "storewide_query": 112,
+    "troubleshoot_site": 7
+  }
+}

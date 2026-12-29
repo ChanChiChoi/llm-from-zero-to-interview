@@ -99,7 +99,8 @@
 ```bash
 cd projects-25-vertical-post-training
 uv sync
-uv run python customer-support-workflow/scripts/baseline_next_step.py --help
+cd ..
+python3 projects-25-vertical-post-training/customer-support-workflow/scripts/ch07_inspect_abcd.py
 ```
 
 Git 保存 `pyproject.toml` 和 `uv.lock`，不保存本地生成的 `.venv/`。第 25 册默认同步数据处理和传统基线依赖；GPU 训练依赖、数据与模型权重另按该册说明准备。

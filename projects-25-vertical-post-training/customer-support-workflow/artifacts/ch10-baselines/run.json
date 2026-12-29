@@ -1,0 +1,13 @@
+{
+  "model": "Qwen3-1.7B",
+  "system": "你是零售客服助手。请直接用简短中文回答请求。仅依据给定事实，在给定权限内作答，不虚构操作或结果。",
+  "dtype": "bfloat16",
+  "max_new_tokens": 128,
+  "batch_size": 8,
+  "do_sample": false,
+  "enable_thinking": false,
+  "gpu": "Tesla V100-PCIE-32GB",
+  "transformers": "5.27.0",
+  "torch": "2.14.0+cu126",
+  "inputs_sha256": "de0026e16e6c41966f95eec548d4f88d51c656cf307c8baae538b30d59283052"
+}

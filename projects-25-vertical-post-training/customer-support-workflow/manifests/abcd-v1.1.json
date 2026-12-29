@@ -73,9 +73,24 @@
   "dataset_snapshot": {
     "decompressed_json_bytes": 121548569,
     "splits": {
-      "train": {"conversations": 8034, "turns": 176434, "mean_turns": 21.96, "max_turns": 75},
-      "dev": {"conversations": 1004, "turns": 22380, "mean_turns": 22.29, "max_turns": 65},
-      "test": {"conversations": 1004, "turns": 22169, "mean_turns": 22.08, "max_turns": 56}
+      "train": {
+        "conversations": 8034,
+        "turns": 176434,
+        "mean_turns": 21.96,
+        "max_turns": 75
+      },
+      "dev": {
+        "conversations": 1004,
+        "turns": 22380,
+        "mean_turns": 22.29,
+        "max_turns": 65
+      },
+      "test": {
+        "conversations": 1004,
+        "turns": 22169,
+        "mean_turns": 22.08,
+        "max_turns": 56
+      }
     },
     "conversation_id_overlap_between_splits": 0,
     "test_usage": {
@@ -84,27 +99,23 @@
       "blind_for_future_selection": false,
       "future_policy": "Use train/dev for iteration and an independently versioned, family-disjoint challenge holdout for final exploratory evaluation"
     },
-    "schema_fields": ["convo_id", "scenario", "original", "delexed"],
-    "scenario_flow_and_subflow": "Gold/ground-truth metadata; excluded from end-to-end model inputs",
-    "official_target_families": ["intent/subflow", "next_step", "action", "value filling", "utterance ranking"]
-  },
-  "derived_and_synthetic_assets": {
-    "dataset_audit_report": "reports/dataset-audit.json",
-    "decision_sample_builder": "scripts/build_decision_samples.py",
-    "dialogue_bearing_derived_samples": "Keep outside the repository; runtime manifest records source hash, split, task, and input boundary",
-    "challenge_batches": [
-      {"path": "challenge-drafts/challenge-samples.draft.json", "sample_count": 4, "status": "pending_review", "train_eligible": false, "development_eval_eligible": false, "heldout_eval_eligible": false},
-      {"path": "challenge-drafts/challenge-samples.draft-v0.2.json", "sample_count": 5, "status": "pending_review", "train_eligible": false, "development_eval_eligible": false, "heldout_eval_eligible": false}
+    "schema_fields": [
+      "convo_id",
+      "scenario",
+      "original",
+      "delexed"
     ],
-    "policy_reference_candidate_count": 17,
-    "policy_reference_status": "All candidates pending review; all train/dev/heldout eligibility gates are false",
-    "parent_lineage": "Near-neighbor IDs may be design inspiration only; no ABCD parent relationship has been confirmed"
+    "scenario_flow_and_subflow": "Gold/ground-truth metadata; excluded from end-to-end model inputs",
+    "official_target_families": [
+      "intent/subflow",
+      "next_step",
+      "action",
+      "value filling",
+      "utterance ranking"
+    ]
   },
   "analysis_environment": {
-    "python": ">=3.12",
-    "numpy": "2.5.5",
-    "scikit_learn": "1.9.1",
-    "lock_file": "uv.lock"
+    "dependencies": "Python standard library only (chapters 7–9)"
   },
   "provenance_limits": [
     "This manifest records project evidence and choices; it is not an upstream dataset card or license grant",
