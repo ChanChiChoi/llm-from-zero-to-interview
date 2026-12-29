@@ -1107,10 +1107,13 @@ def main() -> int:
         "use_safetensors": True,
         "local_files_only": args.local_files_only,
     }
-    if fp16:
-        model_kwargs["dtype"] = torch.float16
+    requested_dtype = torch.float16 if fp16 else torch.float32
+    model_kwargs["dtype"] = requested_dtype
     set_cuda_oom_phase("base_model_load")
     model = AutoModelForCausalLM.from_pretrained(args.model, **model_kwargs)
+    parameter_dtypes = {parameter.dtype for parameter in model.parameters()}
+    if parameter_dtypes != {requested_dtype}:
+        raise RuntimeError(f"Requested {requested_dtype}, loaded parameters with {parameter_dtypes}")
     model_load_seconds = round(time.perf_counter() - load_started, 3)
     model.config.pad_token_id = tokenizer.pad_token_id
     model.config.use_cache = not (not args.eval_only and not args.no_gradient_checkpointing)
@@ -1331,7 +1334,8 @@ def main() -> int:
             "parameter_count": total_parameters,
             "trainable_parameter_count": trainable_parameters,
             "full_parameter_update": trainable_parameters == total_parameters,
-            "dtype": "fp16" if fp16 else "fp32",
+            "dtype": "fp16" if requested_dtype == torch.float16 else "fp32",
+            "verified_parameter_dtypes": sorted(map(str, parameter_dtypes)),
             "assistant_end_token": assistant_end_token,
             "assistant_end_token_id": assistant_end_id,
             "model_load_seconds": model_load_seconds,

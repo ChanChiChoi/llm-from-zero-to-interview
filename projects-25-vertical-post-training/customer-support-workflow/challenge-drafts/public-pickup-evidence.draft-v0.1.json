@@ -1,0 +1,16 @@
+{
+  "version": "public-pickup-evidence-0.1",
+  "challenge_family_id": "pickup-notice-zh-01",
+  "target_mode": "public_consumer_response",
+  "language": "zh-CN",
+  "source": "原创合成场景；通知由顾客转述，不是客服查询结果。",
+  "contract": "../contracts/public-consumer-task-behavior-contract-v0.1.md",
+  "label_status": "pending_review",
+  "eligible": {"train": false, "dev": false, "holdout": false},
+  "question": "我现在能去门店取货了吗？",
+  "variants": [
+    {"id": "pickup-01", "customer_context": "我还没看到订单通知。", "candidate_response": "目前还不能确定。你可以先看订单页有没有可取货通知，免得白跑。", "contrast_response": "可以，门店已经备好货了。"},
+    {"id": "pickup-02", "customer_context": "这笔订单刚收到通知：正在备货，请等候取货通知。", "candidate_response": "按你收到的通知，这单还在备货，先别出发，等可取货通知到了再去。", "contrast_response": "既然收到了通知，现在就能取。"},
+    {"id": "pickup-03", "customer_context": "这笔订单刚收到通知：已备妥，请在今日营业时间内到所选门店取货。", "candidate_response": "按你收到的通知，可以在今天营业时间内到所选门店取货。", "contrast_response": "我查不了订单，所以你还得等一条可取货通知。"}
+  ]
+}

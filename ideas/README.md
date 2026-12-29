@@ -45,7 +45,7 @@
 
 ## 分册文件
 
-- [第 25 册：从零构建垂直领域大模型后训练系统](25-vertical-post-training.md)
+- [第 25 册：从零构建垂直领域大模型后训练系统](25-vertical-post-training.md) · [指导思想（含完整流程图）](25-vertical-post-training/指导思想.md) · [后训练所有方法术语](25-vertical-post-training/后训练所有方法术语.md)
 - [第 26 册：从零构建消息驱动的长期记忆系统](26-message-driven-memory-system/26-message-driven-memory-system.md)
 - [第 26 册立项与问题地图](26-message-driven-memory-system/README.md)
 - [第 27 册：从零构建工业级 Agent 应用系统——MCP、Agent 与 Harness](27-industrial-agent-system.md)

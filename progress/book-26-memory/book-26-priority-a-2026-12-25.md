@@ -1,5 +1,15 @@
 # 第 26 册：优先级 A 五框架
 
+## 研究目标（第 66 条）
+
+2026-12-26：[五框架业务对照](../../projects-26-message-driven-memory-system/external/comparison.md) 汇集五份报告、书稿案例线索、治理边界和 P0–P2 建议。RQ-065–069 对应共同来源失效、画像归属、权威来源、更新责任和派生权限。复核固定包源码，沿用已有组件观测，未将后三套服务描述成端到端实测。接续应讨论交接进度、可信对象和撤回时限，不默认启动旧实验队列。以下为此前分步记录。
+
+2026-12-26：[MemOS 业务报告](../../projects-26-message-driven-memory-system/external/memos/report.md) 区分初写、精读和可选 Dream；RQ-063、064 记录跨 Agent 可见性及推断边界。未执行插件或追加去重实验。下一样本 Hindsight：当支持一条观察的来源中只有一条被纠正，系统应保留什么？
+
+逐个评估 Mem0、MemOS、Hindsight、EverOS、Cognee 如何承担调用方原本需要自行实现的记忆决策。每个样本给出业务场景、机制依据、反例、代价和自研取舍，最后用同一跨 Agent 案例合并判断。实验前回答：这个实验的不同结果，会不会改变我们对 Memory 的理解，或者改变我们未来的系统设计？不能改变就停止。以[业务测评](../../projects-26-message-driven-memory-system/external/comparison.md)为入口，不把旧 Goal 的测试清单作为完成条件。
+
+2026-12-26：以用户原话第 64 条及[研究模板](../../projects-26-message-driven-memory-system/external/TEMPLATE.md)为准。停止按 RQ 编号递推实验，RQ-062 留作背景。接续 MemOS 时，先解释近期对话与长期记忆如何分工、后台整理期间新更正如何影响跨 Agent 使用，再与 Mem0 对照。随后逐个研究 Hindsight、EverOS、Cognee 各自有代表性的记忆机制。以下旧记录中的下一步不再自动执行。
+
 2026-12-25：[PG-09、10](../../projects-26-message-driven-memory-system/external/memos/report.md)公开单读、批读、删除、重开和读取异常对照通过。下一步 RQ-046，原生 Reader 与本地模型；尚未验证公开语义搜索。
 
 2026-12-25：[PG-08](../../projects-26-message-driven-memory-system/external/memos/report.md)实测同步写路由部分失败，六个回执 ID 仅五个持久可搜。下一轮 RQ-044 补公开读删，尚缺真实 Reader、模型及生命周期问答。

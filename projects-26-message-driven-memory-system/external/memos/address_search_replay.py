@@ -8,7 +8,7 @@ from address_sequence_replay import main, tree_for
 
 
 def search_probe(client, components, store, phase='baseline', vectors=None, encoder=None, queries=None,
-                 budgets=(1,)):
+                 budgets=(1,), scopes=('UserMemory',)):
     tree = tree_for(store)
     components['naive_mem_cube'].text_mem = tree
     tree.embedder = components['embedder']
@@ -39,12 +39,12 @@ def search_probe(client, components, store, phase='baseline', vectors=None, enco
         for query in queries or ('本单寄到哪里？', '下一单默认寄到哪里？'):
             if vectors:
                 tree.embedder.embed.side_effect = lambda texts: [vectors[query] for _ in texts]
-            for budget, dedup in product(budgets, (None, 'no', 'sim')):
+            for scope, budget, dedup in product(scopes, budgets, (None, 'no', 'sim')):
                 traces.clear()
                 text_ids.clear()
                 search.reset_mock()
                 payload = dict(user_id='buyer', readable_cube_ids=['buyer'], query=query,
-                               top_k=budget, rerank=False, relativity=0, search_memory_type='UserMemory')
+                               top_k=budget, rerank=False, relativity=0, search_memory_type=scope)
                 if dedup:
                     payload['dedup'] = dedup
                 response = client.post('/product/search', json=payload)
@@ -56,7 +56,8 @@ def search_probe(client, components, store, phase='baseline', vectors=None, enco
                 assert limits == [budget if dedup == 'no' else 3 * budget]
 
 
-def conversion_probe(client, components, store, ranking=False, encoder=None, queries=None, budgets=(1,)):
+def conversion_probe(client, components, store, ranking=False, encoder=None, queries=None, budgets=(1,),
+                     scopes=('UserMemory',)):
     from pgvector.psycopg2 import register_vector
     from psycopg2.extensions import new_type, register_type
 
@@ -93,7 +94,7 @@ def conversion_probe(client, components, store, ranking=False, encoder=None, que
                              dict(zip(vectors, reversed(list(vectors.values())))))
             else:
                 search_probe(client, components, store, phase, encoder=encoder, queries=queries,
-                             budgets=budgets)
+                             budgets=budgets, scopes=scopes)
         print(json.dumps(dict(phase=phase, sample_types=sorted(samples))), flush=True)
         assert samples == {{'registered': 'Vector', 'list': 'list'}.get(phase, 'str')}
 

@@ -1,5 +1,21 @@
 # 第25册公开消费者范围与安全风险证据（2026-12-21）
 
+## 2026-12-26 · 服务结果与人工介入
+
+[Intercom 服务报告](https://www.intercom.com/help/en/articles/7837533-fin-ai-agent-reporting)分开记录确认解决和推定解决；[人工参与流程](https://www.intercom.com/help/en/articles/16198358-ask-a-teammate-for-help-with-fin-s-replies-human-in-the-loop)展示由人补充信息或决策、由助手继续答复的方式。两者是产品实例，不是统一行业标准。交易事项另核对实际状态，不能从聊天结束推断已经办理。
+
+## 2026-12-26 · 业务职责与系统边界
+
+[Shopify 订阅说明](https://help.shopify.com/en/manual/products/purchase-options/subscriptions/shopify-subscriptions)提供订阅购买管理实例；[Zendesk 多渠道分配说明](https://support.zendesk.com/hc/en-us/articles/4409149119514-About-omnichannel-routing)说明客服可用性、队列和接单分配的关系。两者用于区分口头答复和系统操作。简介四组场景是企业流程设计示例，不代表上述产品均提供这些功能，也不承诺本书实现零售后台。
+
+## 2026-12-26 · 企业退款与投诉复核
+
+[Shopify 退款操作说明](https://help.shopify.com/en/manual/fulfillment/managing-orders/refunding-orders)用于核对部分退款与支付方式的区别；[Zendesk 工单指标](https://support.zendesk.com/hc/en-us/articles/4408827693594)用于区分首次解决、最终解决和重开。两者为产品资料，不代表所有企业规则。简介中的双件退货、回电逾期及无人接手为教学情境，不是客户访谈或线上实绩。
+
+## 2026-12-26 · 从客服对话到公众服务任务
+
+[ABCD 原论文](https://aclanthology.org/2021.naacl-main.239/)支持从意图、动作和政策约束分析多轮流程，不证明具备面向公众的安全标签。[τ-bench](https://arxiv.org/abs/2406.12045)区分对话与任务最终状态，支持单独核对模拟工具结果。[XSTest](https://arxiv.org/abs/2308.01263)对比安全与不安全的相似提问，用于设计误拒检查。简介中的分组和客服例子是本册设计，不是原数据标注或实测成绩。
+
 ## 研究问题
 
 用户要求第25册的垂域模型以面向全球公众开放为假设，因此核对公开入口下哪些风险属于模型行为、哪些还需应用层约束，以及应如何限定本项目的安全主张。研究只支持范围和评估设计，不替项目决定真实客服政策、法律义务、语言覆盖或上线阈值。

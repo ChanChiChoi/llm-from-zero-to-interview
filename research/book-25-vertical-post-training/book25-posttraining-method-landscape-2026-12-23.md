@@ -1,5 +1,47 @@
 # 第25册后训练方法全景查漏（2026-12-23）
 
+## 2026-12-26｜轨迹比较、模型编辑与文本向量适配
+
+已核对以下九篇原论文的题名、编号及部分摘要，未逐项核实全文细节或复现实验。SP3O 原文针对一般偏好强化学习，不据此认定已在大模型后训练中验证。
+
+- [P3O](https://arxiv.org/abs/2310.00212)、[SP3O](https://arxiv.org/abs/2608.02951)、[LamPO](https://arxiv.org/abs/2605.21235)：区分整条轨迹比较、局部片段比较和组内优势分解。
+- [Meta-Rewarding](https://arxiv.org/abs/2407.19594) 评价评判本身；[Search-R1](https://arxiv.org/abs/2503.09516) 训练多轮搜索并屏蔽检索词元的策略损失。
+- [MEND](https://arxiv.org/abs/2110.11309) 学习梯度变换；[SERAC](https://arxiv.org/abs/2206.06520) 借助显式记忆选择性应用修订。
+- [LLM2Vec](https://arxiv.org/abs/2404.05961) 与 [NV-Embed 第 3.3 节](https://arxiv.org/abs/2405.17428) 训练的是向量编码能力，与利用检索证据生成答案分开。
+
+## 2026-12-26｜广搜后训练，再按训练对象归类
+
+以“大模型 后训练”和“large language models post-training”检索，参考[后训练综述](https://arxiv.org/abs/2503.06072)寻找遗漏；下列方法核对原论文摘要，未复现或比较效果。
+
+- [DEITA v2](https://arxiv.org/abs/2312.15685v2) 收录选样方案而非模型名；[主动查询 RLHF v2](https://arxiv.org/abs/2402.09401v2) 区分理论 APPO 和面向语言模型微调的 ADPO，此处只列后者。
+- [PAL](https://arxiv.org/abs/2406.08469)、[Personalized Soups](https://arxiv.org/abs/2310.11564)、[Spectral Souping](https://arxiv.org/abs/2605.20408) 分别学习偏好差异、独立维度策略与可在线组合的策略基。单独分组依据是保留用户间差异，而不是是否采用合并。
+- [HybridFlow](https://arxiv.org/abs/2409.19256) 区分控制流程和策略权重重分片；[AReaL](https://arxiv.org/abs/2505.24298) 解决采样与训练相互等待；[PACE](https://arxiv.org/abs/2609.36830) 处理异步轨迹滞后。只列专用于生成与策略更新协作的工程方法。
+
+## 2026-12-26｜跳出现有十五组的查漏
+
+已核对下列九篇原论文的 arXiv 编号与题名；部分页面超时，未逐项核实摘要细节及版本，未复现。分组是编辑取舍，不主张五组与 SFT、RL 或蒸馏互斥。
+
+- [ReFT v3](https://arxiv.org/abs/2404.03592v3)：方法族与具体实例 LoReFT 分列；收录依据是训练干预函数，非仅在推理时修改激活。
+- [LongLoRA v3](https://arxiv.org/abs/2309.12307v3) 与 [LongAlign](https://arxiv.org/abs/2401.18058)：区分扩展上下文和在长输入上学习指令，未将打包本身另列为方法。
+- [Coconut](https://arxiv.org/abs/2412.06769) 与 [CODI](https://arxiv.org/abs/2502.21074)：区分连续隐藏状态回送与自蒸馏，不由隐藏状态回送推断推理忠实性。
+- [LCPO](https://arxiv.org/abs/2503.04697) 与 [BudgetThinker](https://arxiv.org/abs/2508.17196)：只收控制预算的训练方案，不把推理截断或成品模型名当作独立算法。
+- [长文语言校准](https://arxiv.org/abs/2404.00474) 与 [CLC](https://arxiv.org/abs/2502.19110)：分别核对基于读者判断的奖励和不确定性感知改写。只收 CLC 的微调部分，不把完整框架的统计保证归给微调模型。
+
+## 2026-12-26｜检索、工具、造数与排序反馈
+
+以下是待逐项复核的论文线索。本轮联网未返回可读摘要或正文，未确认版本、段落和方法对应关系，未复现实验，不据此比较效果。
+
+- 同缩写：[奖励排序 RAFT v4](https://arxiv.org/abs/2304.06767v4) 选择训练回答；[检索增强 RAFT v2](https://arxiv.org/abs/2403.10131v2) 训练从干扰材料中选证。另见 [Self-RAG v1](https://arxiv.org/abs/2310.11511v1) 的检索判断与反思标记。
+- 自监督与数据生成：[Toolformer v1](https://arxiv.org/abs/2302.04761v1) 学习工具调用；[Magpie v2](https://arxiv.org/abs/2406.08464v2) 从对话模板生成指令；[指令反向生成 v3](https://arxiv.org/abs/2308.06259v3) 从已有文本反推指令。
+- [SCoRe v2](https://arxiv.org/abs/2409.12917v2) 用自身多轮轨迹学习纠错；[Quark](https://arxiv.org/abs/2205.13636) 用奖励分档标记做条件训练。
+- [RRHF](https://arxiv.org/abs/2304.05302)、[PRO](https://arxiv.org/abs/2306.17492)、[IRPO](https://arxiv.org/abs/2504.15477) 分别核对回答分数排序、列表逐次比较与位置相关反馈；[PanGu-Coder2 第 3 节](https://arxiv.org/pdf/2307.14936#page=3) 说明 RRTF 的采样、排序与训练流程。
+
+## 2026-12-26｜适配方法与训练样本构造补查
+
+- [PEFT 官方方法目录](https://huggingface.co/docs/peft/en/index)与 [TRL 官方目录](https://huggingface.co/docs/trl/en/index)：用于核对方法名称和已有实现入口，网页未锁定版本，不据此判断相对效果或本地可用性。
+- [LESS](https://arxiv.org/abs/2402.04333) 与[离线人类反馈学习](https://arxiv.org/abs/2308.12050)：分别待核对梯度选样和反馈学习方法。本轮联网未取得可读正文，上述目录与论文均作检索线索，不作为完成核验或复现的证据。
+- 从失败轨迹分叉到长短答案配对的八项是对数据工程做法的描述性命名，不作为八篇独立算法论文或已验证收益记录。
+
 ## 研究问题与范围
 
 - 完整阅读第25册简介中的后训练技术清单，检查是否覆盖当前公开资料中的主要后训练方法族，并为后续章节安排补入缺失项。
@@ -56,3 +98,45 @@
 
 - 以上新增条目主要是方法名录发现；除项目既有章节已有实操外，均尚未准备匹配数据、实际运行或验证效果。
 - TRL 文档只证明框架提供训练器入口；综述和技术文章只支持方法分类和名称，不支持本项目的收益、资源或生产适用性结论。
+
+## 2026-12-26 · 术语表扩查：反馈、网页操作、压缩与草稿训练
+
+以下为原论文摘要级核对，链接指向 arXiv 版本记录。仅用于辨别训练机制，未复现或比较收益。
+
+- E：[Safe RLHF](https://arxiv.org/abs/2310.12773) 区分奖励与成本，[Deliberative Alignment](https://arxiv.org/abs/2412.16339) 训练规范推理；[BCO](https://arxiv.org/abs/2404.04656) 用单条反馈，[SPPO](https://arxiv.org/abs/2405.00675) 用自博弈胜率，[S-SPPO](https://arxiv.org/abs/2606.01561) 校准语义近似的胜负对。
+- J：[WebRL](https://arxiv.org/abs/2411.02337) 从失败尝试构造在线课程，不只是回放原轨迹。
+- X：[Gisting](https://arxiv.org/abs/2304.08467)、[AutoCompressors](https://arxiv.org/abs/2305.14788)、[ICAE](https://arxiv.org/abs/2307.06945) 学习压缩输入表示，区别于 Q 组直接扩展可读窗口。
+- Y：[Medusa](https://arxiv.org/abs/2401.10774) 两种方案按主干是否更新区分；[EAGLE](https://arxiv.org/abs/2401.15077) 与 [EAGLE-3](https://arxiv.org/abs/2503.01840) 按预测特征还是词元区分。只收训练环节，不将推理时的候选验证另列为后训练。
+
+## 2026-12-26 · 术语表扩查：指令样本、知识边界与文档重排
+
+据原论文摘要和方法说明核对训练对象与监督信号，未复现实验。模型名用于标识对应训练方案，不另列模型产品。
+
+- A、B：[AlpaGasus](https://arxiv.org/abs/2307.08701) 用外部模型筛选，[IFD](https://arxiv.org/abs/2308.12032) 看模型自身的指令跟随难度；[COIN](https://arxiv.org/abs/2402.11138) 对比指令表示，[Response Tuning](https://arxiv.org/abs/2410.02465) 移除指令输入。
+- M：[AlphaEdit](https://arxiv.org/abs/2410.02355) 约束参数修改方向，[WISE](https://arxiv.org/abs/2405.14768) 隔离新旧知识并学习路由。
+- T：[R-Tuning](https://arxiv.org/abs/2311.09677) 构造拒答示范，[RLKF](https://arxiv.org/abs/2403.18349) 学习知识边界奖励，[SaySelf](https://arxiv.org/abs/2405.20974) 训练解释和置信度。这里关注知识不足，不是安全策略禁止回答。
+- I、Z：[RankRAG](https://arxiv.org/abs/2407.02485) 联合训练排序与作答，归 I。专门训练重排器的 [FIRST](https://arxiv.org/abs/2406.15657)、[Rank1](https://arxiv.org/abs/2502.18418)、[ReasonRank](https://arxiv.org/abs/2508.07050) 归 Z，分别学习编号分数、逐篇推理和列表推理，不同于 W 的独立向量编码。
+
+## 2026-12-26 · 术语表扩查：过程反馈、持续适配与跨语言迁移
+
+按原论文的方法说明区分训练信号和参数更新方式。仅核对方法，不据此推断项目收益；未复现实验。
+
+- E：[Math-Shepherd](https://arxiv.org/abs/2312.08935) 和 [OmegaPRM](https://arxiv.org/abs/2406.06592) 构造步骤标签；[PAV](https://arxiv.org/abs/2410.08146) 预测成功概率的变化；[Implicit PRM](https://arxiv.org/abs/2412.01981) 从结果监督分解出过程奖励，[PRIME](https://arxiv.org/abs/2502.01456) 进一步在线更新奖励模型与策略。
+- K、L：[mDPO](https://arxiv.org/abs/2406.11839) 加入图像条件比较；[DELLA-Merging](https://arxiv.org/abs/2406.11617) 按增量幅度分配丢弃概率，区别于 DARE。
+- O：[O-LoRA](https://arxiv.org/abs/2310.14152) 隔离任务子空间；[SOAR](https://arxiv.org/abs/2610.16664) 对齐后逐方向合并。两者主要解决连续学习的干扰。
+- AA：[少量多语示范混合](https://arxiv.org/abs/2401.01854) 和 [Bactrian-X 适配器方案](https://arxiv.org/abs/2305.15011) 分别共享或拆分语言适配参数；[隐式跨语言奖励](https://arxiv.org/abs/2503.04647) 迁移标注信号，[CRPO](https://arxiv.org/abs/2608.23149) 联合排序。描述性名称不是新增论文缩写，数据集不独立计项。
+
+## 2026-12-26 · 术语表扩查：代码执行反馈、记忆策略与偏好学习
+
+以下按原论文核对训练信号，未复现实验。只收训练策略，不把运行测试、存储记忆或搜索本身当作后训练。
+
+- E、G：[DPOP](https://arxiv.org/abs/2402.13228) 约束优选回答概率；[树搜索迭代偏好学习](https://arxiv.org/abs/2405.00451) 将步骤数据采集与策略更新组成循环。
+- AB：[CodeRL](https://arxiv.org/abs/2207.01780) 训练评判模型，[PPOCoder](https://arxiv.org/abs/2301.13816) 结合执行与结构反馈，[RLTF](https://arxiv.org/abs/2307.04349) 利用错误位置，[StepCoder](https://arxiv.org/abs/2402.01391) 结合补全课程与执行覆盖。已有 RRTF 侧重候选排序，仍归 E。
+- AC：[长文 MemAgent](https://arxiv.org/abs/2507.02259) 学习覆盖式更新，[Memory-R1](https://arxiv.org/abs/2508.19828) 分训管理与回答策略，[Mem-α](https://arxiv.org/abs/2509.25911) 训练分层写入，[多记忆源 MemAgent](https://arxiv.org/abs/2609.32521) 学习路由。两篇 MemAgent 是同名的不同工作。
+
+## 2026-12-26 · 术语表扩查：蒸馏目标与多模型协作
+
+按原论文摘要核对训练机制，RouteLLM 另查正文第 4.2、5 节。未复现实验。
+
+- H：[DistiLLM](https://arxiv.org/abs/2402.03898) 结合偏斜 KL 与样本复用，[TAID](https://arxiv.org/abs/2501.16937) 调节中间目标。[SKD](https://arxiv.org/abs/2410.11325) 修改生成文本，[SpecKD](https://arxiv.org/abs/2510.24021) 筛选损失位置，两者都不以训练解码草稿头为目的。
+- AD：[RouteLLM](https://arxiv.org/abs/2406.18665) 只收微调生成式分类器的方案；[Co-LLM](https://arxiv.org/abs/2403.03870) 学习逐词元分工；[CALM](https://arxiv.org/abs/2401.02412) 学习跨模型读取表示。三者保留多个模型参与推理，不是合并权重。

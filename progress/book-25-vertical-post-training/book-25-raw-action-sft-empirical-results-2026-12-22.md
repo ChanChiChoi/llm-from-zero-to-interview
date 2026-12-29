@@ -2,6 +2,24 @@
 
 ## 2026-12-26 · 从第二章导出重新训练
 
+**完整开发集比较已通过。** 会话 23972 中 `compare_sft_runs.py --allow-loss-scope-difference` 退出 0。两条 FP32 AdamW 分支用同一批 256 条训练样本跑 60 步，在相同的 3,684 道开发题上，assistant_only 命中 1,930，full_sequence 命中 1,782；净多 148 道（4.02 个百分点）。不同监督范围的 dev loss 不横比。保留 assistant_only 作历史动作基线，不据此选择面客模型，也不追加 ABCD 调参。GaLore 不属于这次比较。
+
+6.3–6.5 已改为退款案例，区分成对与单条评价、验证器与过程反馈、教师与学生生成。6.4.2 从 `all-assistant_only-60/dev-action-predictions.jsonl` 按 `valid_json`、`exact_match` 交叉计数，格式通过但动作不符 1,754 条；按 `(gold_action_name, predicted_action_name)` 分组，`select-faq` → `search-faq` 46 条。这是重算已有预测，不是强化学习实跑。下一步复核 6.6 和工程复现入口，按退靴证据变化设计下一章。
+
+正式 `all-assistant_only-60` 已完成。逐行对照 `sft/dev.lineage.jsonl` 和 `sft/dev.jsonl.gz` 的 ID、顺序与动作，3,684 个唯一 ID，3,684 条 JSON 合格，独立复算命中 1,930（52.3887%），报告宏 F1 0.268398。会话 61141 已进入 `all-full_sequence-60`，尚未比较。第六章已据训练文件及来源文件前三行重写 6.1，修正 6.2.3–4 及安全类近邻分组说法。下一步继续 6.3–6.5。
+
+第六章 6.6.2 新增公开客服安全草案 v0.1 分组实验。24 条、12 组，种子 42 按行留六条有六组跨集，按三个不同家族留出为零。仅审计分组，不改变审核资格；与内部坐席行为样本不是同一批。继续精修 6.1 和 6.2.3–6.5，尤其检查旧材料的角色与版本。
+
+接续顺序（原话 57）：先收尾第六章，再按顺序审视、实施和重写第七、八章。以下第九章动作预测只依赖第六章导出，是提前执行的独立对照，不代表前章完成。保留在跑评估并收取结果，不据此转入第十章。
+
+2406、21094 均退出 0。修正后 verified-assistant_only-60、verified-full_sequence-60、verified-galore60 开发子集命中 38、35、27/64，格式均通过。比较工具现核验训练和评估报告的实际参数类型；新报告通过精度检查，旧报告按预期被拒。正式全量评估使用会话 61141（卡 0，输出依次为 all-assistant_only-60、all-full_sequence-60、all-galore60；batch 4、生成 16、长度 512、最多 24 token），先查进程再读报告。旧 90089 与该组隔离。
+
+修正后 verified-assistant_only-20 训练与评估完成，checkpoint 和 final_model 各 338 个张量为 F32，格式 64/64，命中 29/64，峰值 28.772 GiB。旧 sft256-galore60（18531 已退出 0）最终 338 个张量均为 BF16，格式 0/64，优化器状态 1,200,150,528 字节，峰值 8.33 GiB。显式 FP32 的 verified-galore60 在会话 21094；其余修正后训练仍由会话 2406 顺序执行。
+
+**精度更正优先。** 对 sft256-native、sft256-native60、sft256-full60 三个模型逐个读取 safetensors 头部，每份 338 个张量均为 BF16。旧代码仅 fp16 分支传 dtype，报告的 fp32 是按开关推断。已显式传 dtype、校验所有参数并写入 verified_parameter_dtypes。会话 2406 在卡 0 顺序复跑 verified-assistant_only-20、verified-assistant_only-60、verified-full_sequence-60。会话 18531 卡 2 的 GaLore 是修正前启动，须另验精度。90089 正在跑旧模型开发集，循环第二项会读取新 runner，不能作为同配置正式对照；不要合并分数。后续均先检查活进程与实际报告。
+
+同预算全序列分支 `sft256-full60` 完成。逐行核对 64 条 ID 和标签，两边均合格，assistant_only 独对 4，full_sequence 独对 1，均对 31，均错 28。正式比较工具按预期拒绝子集。已启动顺序全量评估（会话 90089，工作目录 `/tmp/tmp.UnSVtOaXWG`，日志 `dev-assistant_only.log`、`dev-full_sequence.log`，输出 `dev-助手范围名` 即 `dev-assistant_only` 和 `dev-full_sequence`）。先查询原进程，不要重复启动。参数 `--eval-only --eval-limit 0 --max-seq-length 512 --precision fp32 --batch-size 2 --generation-batch-size 16 --max-new-tokens 24`。完成后核对两份 run-report 再运行 compare_sft_runs.py。GaLore 依赖已锁定、安装并验证导入，仍需实际训练。
+
 后续复核：`diagnose_action_completions.py` 对 sft256-native 逐条核对，64 条都有首个动作对象和尾文，14 条首个动作与标签匹配。另从相同 Base 独立训练 sft256-native60，max/eval/save steps 同改为 60，退出 0。核对开发集 ID 和参考动作逐行一致，64 条格式通过，35 条精确匹配。不同总步数会改变 cosine 调度；不是同一轨迹。已写入 9.7。
 
 `/tmp/tmp.UnSVtOaXWG/sft` 经逐行审计得到 29,186/3,684 条。第六章双预检：256 条训练记录，长度上限 512，assistant_only 与 full_sequence 分别监督 2,461 和 59,981 个位置。预检使用 CPU，未加载模型。开发集固定抽 64 行。

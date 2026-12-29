@@ -161,6 +161,15 @@ def training_identity_contract(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def validate_parameter_dtype(label: str, report: dict[str, Any]) -> None:
+    if report['code_provenance'].get('runner_file') != 'train_sft_raw_event.py':
+        return
+    model = report['model']
+    expected = {'fp16': 'torch.float16', 'fp32': 'torch.float32'}.get(model.get('dtype'))
+    if expected is None or model.get('verified_parameter_dtypes') != [expected]:
+        raise ValueError(f'{label}: missing or inconsistent measured parameter dtype')
+
+
 def validate_report(label: str, report: dict[str, Any]) -> None:
     if report.get("status") not in {"scored", "trained_and_scored"}:
         raise ValueError(f"{label}: report is not a scored run.")
@@ -178,6 +187,7 @@ def validate_report(label: str, report: dict[str, Any]) -> None:
             f"{label}: report is missing model, data, training, tokenizer, "
             "code-provenance, or artifact sections."
         )
+    validate_parameter_dtype(label, report)
     metrics = training.get("task_generation_metrics")
     if not isinstance(metrics, dict):
         raise ValueError(f"{label}: report has no task generation metrics.")
@@ -379,6 +389,7 @@ def validate_report(label: str, report: dict[str, Any]) -> None:
             source_artifacts.get("adapter_sha256")
             or source_artifacts.get("checkpoint_sha256")
         )
+        validate_parameter_dtype(label, source_report)
         source_identity = training_identity_contract(source_report)
         current_identity = training_identity_contract(report)
         for field in (

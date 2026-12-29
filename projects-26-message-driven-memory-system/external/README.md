@@ -6,8 +6,8 @@
 
 - [01 Mem0 综合报告](mem0/report.md)｜[地址案例与组件实验](mem0/README.md)｜[固定版本与源码导航](mem0/SOURCE.md)
 - [02 MemOS 综合报告](memos/report.md)｜[提交与清理实验](memos/write-lifecycle.md)
-- [03 Hindsight：多路命中与有效性](hindsight/report.md)
-- [04 EverOS：重发与重复表达](everos/report.md)
+- [03 Hindsight：共同来源、观察失效与重算](hindsight/report.md)
+- [04 EverOS：从事件切分到个人画像](everos/report.md)
 - [05 Cognee：会话与图的边界](cognee/report.md)
 
 按框架分目录，第一份样本为 Mem0。每份研究使用同一结构，便于回到[统一问题清单](../../ideas/26-message-driven-memory-system/memory问题全量清单-工作稿.md)横向对照。

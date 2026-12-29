@@ -26,6 +26,8 @@ uv run --locked --extra gpu python customer-support-workflow/scripts/probe_model
 
 ## 目录结构
 
+第九章的 GaLore 分支需在本册目录运行 `uv sync --locked --extra gpu --extra galore`，再以 `uv run --locked --extra gpu --extra galore python` 启动该分支。仅装 `gpu` 不包含 GaLore。可选包能够导入不代表显卡支持所有量化算子。
+
 - customer-support-workflow/：第25册当前主线的客服流程后训练项目（数据审计、合同、脚本、报告等）。
 - external/abcd/：从 ASAPP 官方 ABCD 仓库固定版本拷贝的只读参考资产及其来源说明。
 

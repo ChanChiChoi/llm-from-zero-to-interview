@@ -17,7 +17,7 @@
 ## 研究入口
 
 - DPO 原论文与 TRL v1.19.0 固定版文档/源码见 [`book25-ch15-dpo-evidence-2026-12-09.md`](../../research/book-25-vertical-post-training/book25-ch15-dpo-evidence-2026-12-09.md)。
-- 正文：[`15-DPO直接偏好优化.md`](../../book-25-vertical-post-training/chapters/15-DPO直接偏好优化.md)。
+- 正文：[`15-DPO直接偏好优化.md`](old_15-DPO直接偏好优化.md)。
 - 运行入口：`projects-25-vertical-post-training/customer-support-workflow/scripts/train_dpo.py`；依赖：`projects-25-vertical-post-training/customer-support-workflow/requirements-dpo.txt`。
 
 ## 后续接续

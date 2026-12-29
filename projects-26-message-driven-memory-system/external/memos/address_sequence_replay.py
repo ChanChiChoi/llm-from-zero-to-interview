@@ -10,8 +10,9 @@ from api_response_replay import FastAPI, TestClient, PostgresGraphDB, handlers, 
 
 
 def snapshot(store):
-    return sorted((row['id'], row['memory'], row['metadata']['status']) for row in
-                  store.get_all_memory_items('UserMemory', user_name='buyer'))
+    return sorted((row['id'], row['memory'], row['metadata']['status'])
+                  for scope in ('UserMemory', 'LongTermMemory')
+                  for row in store.get_all_memory_items(scope, user_name='buyer'))
 
 
 def identity(store):
@@ -39,7 +40,7 @@ def probe(store, receipts):
     return results
 
 
-def main(capture, search_probe=None, encoder=None, rephrase=False):
+def main(capture, search_probe=None, encoder=None, rephrase=False, generate=None):
     assert __debug__ and os.geteuid() != 0 and memos.__version__ == '2.0.33'
     rows = [json.loads(line) for line in Path(capture).read_text().splitlines()]
     assert [row['text'] for row in rows] == ['默认寄到甲地', '从今天起默认寄到乙地', '这单临时寄到丙地']
@@ -47,13 +48,15 @@ def main(capture, search_probe=None, encoder=None, rephrase=False):
         'searcher', 'embedder', 'reranker', 'graph_db', 'memory_manager', 'feedback_server',
         'redis_client', 'deepsearch_agent')}
     generator = Mock()
+    generator.generate.side_effect = generate
     components['mem_reader'] = reader_for(generator, encoder)
     dimension = encoder.dimension if encoder else 3
     with patch.object(handlers, 'init_server', return_value=components):
         from memos.api.routers.server_router import router
     app = FastAPI()
     app.include_router(router)
-    for case in ('captured', 'positive'):
+    for case in (('scope-replay' if getattr(generate, 'replay', False) else 'live',)
+                 if generate else ('captured', 'positive')):
         with tempfile.TemporaryDirectory() as directory, TestClient(app) as client:
             with open_store(PostgresGraphDB, directory, dimension) as store:
                 assert not snapshot(store)
@@ -63,8 +66,9 @@ def main(capture, search_probe=None, encoder=None, rephrase=False):
                     if rephrase and case == 'positive' and text == '这单临时寄到丙地':
                         text = '本单临时寄到丙地'
                     candidate = dict(key='地址', value=text, memory_type='UserMemory', tags=['地址'])
-                    generator.generate.return_value = (row['raw'] if case == 'captured' else
-                        json.dumps({'memory list': [candidate]}, ensure_ascii=False))
+                    if not generate:
+                        generator.generate.return_value = (row['raw'] if case == 'captured' else
+                            json.dumps({'memory list': [candidate]}, ensure_ascii=False))
                     generator.generate.reset_mock()
                     components['naive_mem_cube'].text_mem = tree_for(store)
                     prior_ids = {entry[0] for entry in snapshot(store)}
@@ -77,10 +81,13 @@ def main(capture, search_probe=None, encoder=None, rephrase=False):
                     assert response.status_code == body['code'] == 200
                     ids = [item['memory_id'] for item in body['data'] or []]
                     current = {key: (memory, status) for key, memory, status in snapshot(store)}
-                    assert len(ids) == int(case == 'positive'), (case, text, ids)
+                    if not generate:
+                        assert len(ids) == int(case == 'positive'), (case, text, ids)
                     assert set(current) - prior_ids == set(ids), (text, ids, current)
                     for key in ids:
-                        assert current[key] == (text, 'activated'), (key, current[key])
+                        assert current[key][1] == 'activated'
+                        if not generate:
+                            assert current[key][0] == text
                     receipts.extend(ids)
                 before = snapshot(store)
                 initial = identity(store)

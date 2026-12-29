@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 from typing import Iterator
@@ -92,7 +93,9 @@ def write_split(
 
     try:
         with (
-            gzip.open(temporary_data, "wt", encoding="utf-8", newline="\n") as data_out,
+            temporary_data.open("wb") as raw_output,
+            gzip.GzipFile(filename="", fileobj=raw_output, mode="wb", mtime=0) as compressed,
+            io.TextIOWrapper(compressed, encoding="utf-8", newline="\n") as data_out,
             temporary_lineage.open("w", encoding="utf-8", newline="\n") as lineage_out,
         ):
             for source_row_count, source_row in enumerate(
