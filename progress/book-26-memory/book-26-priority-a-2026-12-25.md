@@ -1,5 +1,7 @@
 # 第 26 册：优先级 A 五框架
 
+2026-12-29（第 86 条）：停止 [EverOS](../../projects-26-message-driven-memory-system/external/everos/report.md) 专项实验，不将画像算子观察等同于端到端验证。转入 [Cognee](../../projects-26-message-driven-memory-system/external/cognee/report.md)：先区分会话命中是否阻止合同进入候选、合同进入后是否被采信，再比较直接查合同与沿关系找适用条款的增益和维护代价。现有路由表是源码推导，不是合同问答实测。
+
 ## 研究目标（第 66 条）
 
 2026-12-26：[五框架业务对照](../../projects-26-message-driven-memory-system/external/comparison.md) 汇集五份报告、书稿案例线索、治理边界和 P0–P2 建议。RQ-065–069 对应共同来源失效、画像归属、权威来源、更新责任和派生权限。复核固定包源码，沿用已有组件观测，未将后三套服务描述成端到端实测。接续应讨论交接进度、可信对象和撤回时限，不默认启动旧实验队列。以下为此前分步记录。
