@@ -54,11 +54,13 @@ enterprise = [(name, work, marked(links[work.split()[0]]), evidence)
               for name, work, evidence in table(3)]
 scenes = []
 for index, (scene, issue, behavior, owner) in enumerate(table(4), 1):
-    key = f'S{index:02}'
-    assert rubrics[key][2] == scene and rubrics[key][3] == re.findall(r'[A-U]\d\d', issue)
-    row = by_id[key]
-    scenes.append((key, scene, issue, inputs[key]['请求'], behavior, row['规则'], row['模型'],
-                   row['模型判定依据'], owner))
+    family = [key for key in inputs if key.startswith(f'S{index:02}')]
+    assert len(family) == 20
+    for key in family:
+        assert rubrics[key][2] == scene and rubrics[key][3] == re.findall(r'[A-U]\d\d', issue)
+        row = by_id[key]
+        scenes.append((key, scene, issue, inputs[key]['请求'], behavior, row['规则'], row['模型'],
+                       row['模型判定依据'], owner))
 assert len(scenes) == sum(key.startswith('S') for key in inputs)
 write_table('capabilities.tsv', ['编号', '能力', '关联题整题通过（非能力评分）', '原要求'], capabilities)
 write_table('enterprise.tsv', ['职责', '交付', '关联回复题（非企业验收）', '另需验收的证据'], enterprise)
@@ -66,5 +68,5 @@ write_table('scenes.tsv', ['题号', '场景', '事项', '请求', '助手职责
 files = [chapter, Path(__file__), project / 'scripts/ch10_run_baselines.py', *sorted(pack.glob('*.json')),
          run / 'answers.jsonl', run / 'review.tsv', run / 'run.json']
 (out / 'sources.sha256').write_text(''.join(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(repo)}\n' for path in files))
-print(f'模型能力 {len(capabilities)} 行；企业职责 {len(enterprise)} 行；业务场景事项 {len(scenes)} 行')
+print(f'模型能力 {len(capabilities)} 行；企业职责 {len(enterprise)} 行；业务事项 {len(table(4))} 项，场景题 {len(scenes)} 行')
 print(f'场景回复通过 {sum(row[6] == "是" for row in scenes)}/{len(scenes)}；无关联题的能力 {sum(row[2] == "无关联题" for row in capabilities)} 项')

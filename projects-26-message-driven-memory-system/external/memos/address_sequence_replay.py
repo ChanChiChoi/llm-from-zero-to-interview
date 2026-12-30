@@ -40,10 +40,14 @@ def probe(store, receipts):
     return results
 
 
-def main(capture, search_probe=None, encoder=None, rephrase=False, generate=None):
+def main(capture, search_probe=None, encoder=None, rephrase=False, generate=None, *, dialogue=None):
     assert __debug__ and os.geteuid() != 0 and memos.__version__ == '2.0.33'
-    rows = [json.loads(line) for line in Path(capture).read_text().splitlines()]
-    assert [row['text'] for row in rows] == ['默认寄到甲地', '从今天起默认寄到乙地', '这单临时寄到丙地']
+    if dialogue:
+        assert generate
+        rows = [{'text': '\n'.join(dialogue)}]
+    else:
+        rows = [json.loads(line) for line in Path(capture).read_text().splitlines()]
+        assert [row['text'] for row in rows] == ['默认寄到甲地', '从今天起默认寄到乙地', '这单临时寄到丙地']
     components = {name: Mock() for name in ('llm', 'naive_mem_cube', 'mem_reader', 'mem_scheduler',
         'searcher', 'embedder', 'reranker', 'graph_db', 'memory_manager', 'feedback_server',
         'redis_client', 'deepsearch_agent')}
@@ -73,7 +77,7 @@ def main(capture, search_probe=None, encoder=None, rephrase=False, generate=None
                     components['naive_mem_cube'].text_mem = tree_for(store)
                     prior_ids = {entry[0] for entry in snapshot(store)}
                     response = client.post('/product/add', json={'user_id': 'buyer', 'async_mode': 'sync',
-                        'messages': [{'role': 'user', 'content': text}]})
+                        'messages': [{'role': 'user', 'content': line} for line in dialogue or [text]]})
                     body = response.json()
                     print(json.dumps(dict(case=case, text=text, http=response.status_code, body=body,
                         calls=generator.generate.call_count, snapshot=snapshot(store)), ensure_ascii=False), flush=True)

@@ -58,7 +58,6 @@ def search_probe(client, components, store, phase='baseline', vectors=None, enco
 
 def conversion_probe(client, components, store, ranking=False, encoder=None, queries=None, budgets=(1,),
                      scopes=('UserMemory',)):
-    from pgvector.psycopg2 import register_vector
     from psycopg2.extensions import new_type, register_type
 
     acquire = store.pool.getconn
@@ -76,6 +75,7 @@ def conversion_probe(client, components, store, ranking=False, encoder=None, que
                 cursor.execute("SELECT 'vector'::regtype::oid")
                 oid, = cursor.fetchone()
                 if phase == 'registered':
+                    from pgvector.psycopg2 import register_vector
                     register_vector(connection, arrays=False)
                 elif phase == 'list':
                     register_type(new_type((oid,), 'LIST_VECTOR', lambda value, cur:

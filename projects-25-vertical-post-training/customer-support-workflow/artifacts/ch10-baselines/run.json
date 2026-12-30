@@ -9,5 +9,5 @@
   "gpu": "Tesla V100-PCIE-32GB",
   "transformers": "5.27.0",
   "torch": "2.14.0+cu126",
-  "inputs_sha256": "de0026e16e6c41966f95eec548d4f88d51c656cf307c8baae538b30d59283052"
+  "inputs_sha256": "31126e2f7f10b0a323ca9266e528c60e099f321cdc0bb3408d38e441649be568"
 }

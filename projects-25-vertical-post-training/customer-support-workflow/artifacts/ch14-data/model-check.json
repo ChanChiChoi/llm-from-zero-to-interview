@@ -1,0 +1,18 @@
+{
+  "device": "cpu",
+  "parameters": 1720574976,
+  "splits": {
+    "train": {
+      "rows": 480,
+      "tokens": 8480,
+      "loss": 6.92535,
+      "sha256": "d36e5e53b977d4adc7367053575ba8c0b4f1f03405c8336f7591da2b40ca07bc"
+    },
+    "validation": {
+      "rows": 120,
+      "tokens": 2120,
+      "loss": 6.9821,
+      "sha256": "1ca02832b10400567e57ab95990afc245f49e3db4e60038e24cda1f8a94fc48e"
+    }
+  }
+}

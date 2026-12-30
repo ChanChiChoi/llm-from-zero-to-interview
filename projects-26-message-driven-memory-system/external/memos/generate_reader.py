@@ -10,7 +10,8 @@ def main():
     path = sys.argv[1]
     tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(
-        path, local_files_only=True, dtype=torch.float16, attn_implementation='eager'
+        path, local_files_only=True, dtype=torch.float32 if '--fp32' in sys.argv else torch.float16,
+        attn_implementation='eager'
     ).to('cpu').eval()
     for line in sys.stdin:
         if not line.startswith('{"text":'):

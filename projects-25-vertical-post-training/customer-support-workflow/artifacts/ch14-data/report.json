@@ -1,0 +1,1 @@
+{"frozen": 828, "generator": "synthetic-state-v1", "history": {"dev": 1004, "test": 1004, "train": 8034}, "rows": {"train": 480, "validation": 120}, "source_sha256": "2bdf53ac359543dcdc38d55bc6513e78df120363f8f44870716e909f4606de15", "supervised_tokens": {"train": 8480, "validation": 2120}, "tokenizer": "Qwen2Tokenizer"}
